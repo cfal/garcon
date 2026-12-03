@@ -86,7 +86,7 @@ test.skipIf(process.platform !== 'linux').each(['first prompt', 'delayed steer']
     expect(pids.size).toBeGreaterThanOrEqual(3);
 
     child.kill('SIGTERM');
-    await withTimeout(child.exited, 5_000, () => 'Ledger probe did not finish stopping');
+    expect(await withTimeout(child.exited, 5_000, () => 'Antigravity probe did not finish stopping')).toBe(0);
     const survivors = new Set(findFixtureStrays([marker]).map(({ pid }) => pid));
     expect([...survivors], 'an Antigravity probe child outlived its wrapper').toEqual([]);
   } finally {
@@ -98,10 +98,14 @@ test.skipIf(process.platform !== 'linux').each(['first prompt', 'delayed steer']
 }, 20_000);
 
 test.skipIf(process.platform !== 'linux').each([
-  { first: 'input EOF', command: null, code: 27, output: 'ready\n' },
-  { first: 'agent exit', command: 'break-agent', code: 23, output: 'ready\ntail\ndrained\n' },
-  { first: 'output exit', command: 'break-output', code: 29, output: 'ready\n' },
-])('joins the probe pipeline after $first without an external stop', async ({ command, code, output }) => {
+  { first: 'input EOF', command: null, agentMode: 'handle-term', code: 27, output: 'ready\n' },
+  { first: 'input EOF with a signal-killed agent', command: null, agentMode: 'ignore-term', code: 137, output: 'ready\n' },
+  { first: 'agent exit', command: 'break-agent', agentMode: 'handle-term', code: 23, output: 'ready\ntail\ndrained\n' },
+  { first: 'agent signal', command: 'kill-agent', agentMode: 'handle-term', code: 137, output: 'ready\ndrained\n' },
+  { first: 'output exit with agent status 29', command: 'break-output', agentMode: 'handle-term', code: 43, output: 'ready\n' },
+  { first: 'output exit with agent status 0', command: 'break-output', agentMode: 'exit-zero', code: 43, output: 'ready\n' },
+  { first: 'input failure before normal downstream exits', command: 'break-input', agentMode: 'finish-on-eof', code: 31, output: 'ready\ndrained\n' },
+])('joins the probe pipeline after $first without an external stop', async ({ command, agentMode, code, output }) => {
   await using home = await mkdtempDisposable(join(tmpdir(), 'antigravity-pipeline-'));
   const pipeline = fileURLToPath(new URL('../../support/supervised-probe-pipeline.ts', import.meta.url));
   const wrapper = join(home.path, 'wrapper.ts');
@@ -116,17 +120,23 @@ test.skipIf(process.platform !== 'linux').each([
   await writeFile(peer, String.raw`
     import { createInterface } from 'node:readline';
     const role = process.argv[2];
+    const mode = process.env.SYNTHETIC_AGENT_MODE;
     const write = (line) => Bun.write(Bun.stdout, line + '\n');
     let inputEnded = false;
     if (role === 'agent') {
-      process.on('SIGTERM', () => process.exit(inputEnded ? 27 : 29));
-      setInterval(() => {}, 1_000);
+      process.on('SIGTERM', () => {
+        if (mode === 'ignore-term') return;
+        process.exit(mode === 'exit-zero' ? 0 : inputEnded ? 27 : 29);
+      });
+      if (mode !== 'finish-on-eof') setInterval(() => {}, 1_000);
     }
     for await (const line of createInterface({ input: process.stdin })) {
+      if (role === 'input' && line === 'break-input') process.exit(31);
       if (role === 'agent' && line === 'break-agent') {
         await write('tail');
         process.exit(23);
       }
+      if (role === 'agent' && line === 'kill-agent') process.kill(process.pid, 'SIGKILL');
       if (role === 'output' && line === 'break-output') process.exit(43);
       await write(line);
     }
@@ -136,7 +146,7 @@ test.skipIf(process.platform !== 'linux').each([
 
   const marker = configDirMarker(home.path);
   const child = Bun.spawn([process.execPath, wrapper], {
-    env: { ...process.env, GARCON_CONFIG_DIR: home.path },
+    env: { ...process.env, GARCON_CONFIG_DIR: home.path, SYNTHETIC_AGENT_MODE: agentMode },
     stdin: 'pipe', stdout: 'pipe', stderr: 'inherit',
   });
   const replies = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
