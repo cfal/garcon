@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { canonicalPath, layoutConflicts, layoutPaths, layoutRootPaths } from './layout-paths.ts';
+import { canonicalPath, layoutConflicts, layoutPaths, readLayoutTree } from './layout-paths.ts';
 
 const typescriptProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
@@ -147,19 +147,15 @@ if (import.meta.main) {
       return [entry.slice(0, split), entry.slice(split + 1).trim()] as const;
     }));
   // One listing per commit names its layout roots and its protocol sources, by blob.
-  const watched = [...layoutRootPaths, ...layoutPaths(rustProtocol), ...layoutPaths(typescriptProtocol)];
-  const listings = new Map<string, Map<string, string>>();
+  const watched = [...layoutPaths(rustProtocol), ...layoutPaths(typescriptProtocol)];
+  const listings = new Map<string, ReturnType<typeof readLayoutTree>['entries']>();
   const listing = (commit: string) => {
     let entries = listings.get(commit);
     if (!entries) {
-      entries = new Map(git('ls-tree', '-z', commit, '--', ...watched).split('\0').filter(Boolean).map((entry) => {
-        const [meta, path] = entry.split('\t');
-        return [path!, meta!.split(' ')[2]!] as const;
-      }));
+      const tree = readLayoutTree(git, commit, watched);
+      entries = tree.entries;
       listings.set(commit, entries);
-      // A deeper path in the listing lists a root's children in place of the root itself.
-      const paths = [...entries.keys()];
-      const problem = layoutProblem(commit, layoutRootPaths.filter(root => paths.some(path => path === root || path.startsWith(`${root}/`))));
+      const problem = layoutProblem(commit, [...tree.roots.keys()]);
       if (problem) throw new Error(problem);
     }
     return entries;
@@ -167,7 +163,7 @@ if (import.meta.main) {
   // The listing has refused a tree holding both layouts, so a file has at most one blob.
   const blobAt = (commit: string, file: string) => {
     const entries = listing(commit);
-    return layoutPaths(file).map(path => entries.get(path)).find(Boolean);
+    return layoutPaths(file).map(path => entries.get(path)?.object).find(Boolean);
   };
   const revisions = new Map<string, number>();
   const blobRevision = (blob: string) => {

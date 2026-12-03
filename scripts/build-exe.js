@@ -3,16 +3,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GARCON_WORKER_NAMES } from '../legacy/server-agents/common/src/build/standalone-entrypoint.js';
+import { GARCON_WORKER_NAMES } from '../server/legacy/server-agents/common/src/build/standalone-entrypoint.js';
 import { collectAgentBuildContributions } from './agent-build-metadata.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EMBEDDED_WORKER_SOURCES = {
-  'search-indexer': 'legacy/server-agents/common/src/search/indexer-main.ts',
-  'search-reader': 'legacy/server-agents/common/src/search/reader-main.ts',
-  'token-fitting': 'legacy/server/controller/chats/token-fitting/worker-main.ts',
-  'transcript-rendering': 'legacy/server/controller/chats/transcript-rendering/worker-main.ts',
-  'ledger-activity': 'legacy/server/controller/ledger/activity-worker-main.ts',
+  'search-indexer': 'server/legacy/server-agents/common/src/search/indexer-main.ts',
+  'search-reader': 'server/legacy/server-agents/common/src/search/reader-main.ts',
+  'token-fitting': 'server/legacy/server/controller/chats/token-fitting/worker-main.ts',
+  'transcript-rendering': 'server/legacy/server/controller/chats/transcript-rendering/worker-main.ts',
+  'ledger-activity': 'server/legacy/server/controller/ledger/activity-worker-main.ts',
 };
 const distDir = path.resolve(repoRoot, 'web', 'build');
 const executableDir = path.resolve(repoRoot, 'dist');
@@ -155,7 +155,7 @@ async function bundleEmbeddedWorkers() {
 async function buildExecutable(targetId, embeddedFiles, contributions, embeddedWorkers) {
   const assetsEntrypoint = '__garcon_embed_static_assets__.js';
   const mainEntrypoint = '__garcon_build_exe_main__.js';
-  const serverMainPath = toPosixPath(path.join(repoRoot, 'legacy/server', 'main.js'));
+  const serverMainPath = toPosixPath(path.join(repoRoot, 'server/legacy/server', 'main.js'));
   const filesToEmbed = [
     ...embeddedFiles,
     ...contributions.flatMap((contribution) => contribution.embeddedDependencyMetadata),
@@ -196,7 +196,7 @@ async function buildCliExecutable(targetId) {
   if (!target.cliOutputName) return;
   const outFile = path.resolve(executableDir, target.cliOutputName);
   const result = await Bun.build({
-    entrypoints: [path.join(repoRoot, 'legacy/cli', 'main.ts')],
+    entrypoints: [path.join(repoRoot, 'server/legacy/cli', 'main.ts')],
     compile: compileOptionsForTarget(targetId, outFile),
   });
   if (!result.success) {
