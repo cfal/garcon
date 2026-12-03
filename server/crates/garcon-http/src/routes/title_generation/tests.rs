@@ -106,6 +106,18 @@ async fn rejects_a_missing_chat() {
 }
 
 #[tokio::test]
+async fn rejects_a_null_body_as_nonretryable_validation() {
+    let routes = title_routes(
+        |_| panic!("invalid input must not reach the registry"),
+        async |_, _, _| panic!("invalid input must not reach generation"),
+    );
+    let (status, body) = post(&routes, Value::Null).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(body["retryable"], false);
+}
+
+#[tokio::test]
 async fn rejects_a_blank_message() {
     let routes = title_routes(
         |_| panic!("invalid input must not reach the registry"),

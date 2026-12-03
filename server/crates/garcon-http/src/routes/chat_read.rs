@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use garcon_base::errors::{ErrorInput, NamedError, js_string};
+use garcon_base::{
+    domain_error::DomainError,
+    errors::{ErrorInput, NamedError, js_string},
+};
 use garcon_chats::store::{ChatRegistry, ChatRegistryPatch};
 use garcon_contract::{
     chat_id::ChatId,
@@ -41,13 +44,8 @@ pub fn create_chat_read_routes(
 }
 
 fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> RouteResult {
-    let null_property = |property| NamedError {
-        name: "TypeError".into(),
-        message: format!("null is not an object (evaluating '{property}')"),
-        code: None,
-    };
     if body.is_null() {
-        return Err(null_property("body.entries").into());
+        return Err(DomainError::new_validation("Request body must not be null").into());
     }
     let mut results = Vec::new();
     if let Some(entries) = body["entries"]
@@ -57,7 +55,12 @@ fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> Ro
         let now = to_iso_string(clock.now_ms())?;
         for entry in entries {
             if entry.is_null() {
-                return Err(null_property("entry.chatId").into());
+                return Err(NamedError {
+                    name: "TypeError".into(),
+                    message: "null is not an object (evaluating 'entry.chatId')".into(),
+                    code: None,
+                }
+                .into());
             }
             let value = &entry["chatId"];
             if matches!(value, Value::Null | Value::Bool(false)) || as_number(value) == Some(0.0) {

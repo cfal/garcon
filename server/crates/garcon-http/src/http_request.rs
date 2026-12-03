@@ -78,8 +78,12 @@ impl AuthenticateHttpRequest for HttpAuthentication {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Invalid URL")]
-pub struct InvalidRequestUrl;
+pub enum InvalidRequestUrl {
+    #[error("Invalid URL")]
+    Host,
+    #[error("Invalid absolute request target")]
+    AbsoluteTarget,
+}
 
 pub(crate) fn valid_host(value: &HeaderValue) -> bool {
     host_text(value).is_some_and(|host| Url::parse(&format!("http://{host}/")).is_ok())
@@ -94,19 +98,26 @@ fn host_text(value: &HeaderValue) -> Option<&str> {
     })
 }
 
-/// Constructs the handler URL using the request's Host and path.
-/// Bun uses Host even when the HTTP request target is an absolute URL.
+/// Constructs the handler URL only after route selection and authentication.
 pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
+    let uri = request.uri();
+    if let Some(scheme) = uri.scheme_str() {
+        if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            || !uri
+                .authority()
+                .is_some_and(|authority| !authority.as_str().contains('@'))
+        {
+            return Err(InvalidRequestUrl::AbsoluteTarget);
+        }
+        return Url::parse(&uri.to_string()).map_err(|_| InvalidRequestUrl::AbsoluteTarget);
+    }
     let host = request
         .headers()
         .get(HOST)
         .and_then(host_text)
-        .ok_or(InvalidRequestUrl)?;
-    let target = request
-        .uri()
-        .path_and_query()
-        .map_or("/", |target| target.as_str());
-    Url::parse(&format!("http://{host}{target}")).map_err(|_| InvalidRequestUrl)
+        .ok_or(InvalidRequestUrl::Host)?;
+    let target = uri.path_and_query().map_or("/", |target| target.as_str());
+    Url::parse(&format!("http://{host}{target}")).map_err(|_| InvalidRequestUrl::Host)
 }
 
 #[cfg(test)]
@@ -328,7 +339,7 @@ mod tests {
     #[test]
     fn takes_the_first_host_and_normalizes_the_handler_url_after_routing() {
         let request = Request::builder()
-            .uri("https://ignored.example/a/../wild//abc?q=%20")
+            .uri("/a/../wild//abc?q=%20")
             .header(HOST, "UPPERCASE.example:1234")
             .header(HOST, "second.example")
             .body(())
@@ -338,6 +349,57 @@ mod tests {
             request_url(&request).unwrap().as_str(),
             "http://uppercase.example:1234/wild//abc?q=%20"
         );
+    }
+
+    #[test]
+    fn absolute_form_uses_the_target_origin_instead_of_host() {
+        for host in [None, Some("ignored.example")] {
+            let mut request = Request::get("https://target.example:8443/a/../wild//abc?q=%20");
+            if let Some(host) = host {
+                request = request.header(HOST, host);
+            }
+            assert_eq!(
+                request_url(&request.body(()).unwrap()).unwrap().as_str(),
+                "https://target.example:8443/wild//abc?q=%20"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_an_absolute_ipv6_target_and_a_mixed_case_scheme() {
+        let uri = http::Uri::builder()
+            .scheme("HtTpS")
+            .authority("[2001:db8::1]:8443")
+            .path_and_query("/p?q=1")
+            .build()
+            .unwrap();
+        let request = Request::get(uri).body(()).unwrap();
+        assert_eq!(
+            request_url(&request).unwrap().as_str(),
+            "https://[2001:db8::1]:8443/p?q=1"
+        );
+    }
+
+    #[test]
+    fn absolute_form_rejects_invalid_targets_instead_of_using_host() {
+        for target in [
+            "ftp://target.example/p",
+            "https://user@target.example/p",
+            "https://target.example:65536/p",
+            "https://:8443/p",
+        ] {
+            let request = Request::get(target)
+                .header(HOST, "header.example")
+                .body(())
+                .unwrap();
+            assert!(
+                matches!(
+                    request_url(&request),
+                    Err(InvalidRequestUrl::AbsoluteTarget)
+                ),
+                "{target}"
+            );
+        }
     }
 
     #[test]

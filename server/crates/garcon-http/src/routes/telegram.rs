@@ -19,10 +19,10 @@ use garcon_stores::{
         TelegramSettingsStore,
     },
 };
-use http::{Method, StatusCode};
+use http::{Method, Response, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
@@ -58,8 +58,7 @@ pub struct TelegramRouteServices {
     pub telegram: Rc<TelegramSettingsStore>,
     pub settings: Rc<SettingsStore>,
     pub remote_settings: Rc<dyn RemoteSettingsSource>,
-    /// Telegram requests. A client that disconnects cancels nothing, as in the
-    /// original; only shutdown ends a request, before it persists anything.
+    /// Telegram requests that shutdown may cancel before they admit persistence.
     pub requests: TrackedTasks,
     /// Persistence a request has admitted. Shutdown drains it, never cancels it.
     pub writes: TaskTracker,
@@ -88,11 +87,12 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
         let route = Route::new(RouteMetadata::default(), move |request, _, context| {
             let services = services.clone();
             async move {
+                let signal = request.body().cancellation().clone();
                 let raw = match body {
                     Body::Ignored => Value::Null,
                     Body::Json => read_json_body(request).await?,
                 };
-                dispatch(services, action, raw, context).await
+                dispatch(services, action, raw, context, signal).await
             }
         });
         if matches!(action, Action::Test | Action::TokenTest) {
@@ -134,16 +134,26 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
     ])
 }
 
-// A request outlives its client, as in the original. Only shutdown ends it,
-// before it persists anything; what it has already admitted is drained.
 async fn dispatch(
     services: TelegramRouteServices,
     action: Action,
     raw: Value,
     context: crate::http_route_types::HttpRouteContext,
+    signal: CancellationToken,
 ) -> RouteResult {
     let (requests, writes) = (services.requests.clone(), services.writes.clone());
-    let run = async move { handle(&services, action, &raw, &context).await };
+    let run = async move {
+        let handle = handle(&services, action, &raw, &context);
+        if matches!(action, Action::Resolve) {
+            tokio::select! {
+                biased;
+                () = signal.cancelled() => Ok(Response::builder().status(499).body(None)?),
+                reply = handle => reply,
+            }
+        } else {
+            handle.await
+        }
+    };
     if matches!(
         action,
         Action::DeleteToken | Action::Link | Action::DeleteRecipient

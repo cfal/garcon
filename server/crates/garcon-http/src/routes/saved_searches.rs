@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use garcon_base::errors::{ErrorInput, js_string};
+use garcon_base::{
+    domain_error::DomainError,
+    errors::{ErrorInput, js_string},
+};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, clock::to_iso_string, json::as_number, trim};
 use garcon_stores::settings::{SavedChatSearch, SavedSearchPatch, SettingsStore};
@@ -138,7 +141,7 @@ async fn mutate(
         }
         Mutation::Reorder => {
             if body.is_null() {
-                return Err("Cannot read properties of null (reading 'oldOrder')".into());
+                return Err(DomainError::new_validation("Request body must not be null").into());
             }
             if let Err(message) = settings
                 .reorder_saved_searches(&body["oldOrder"], &body["newOrder"])

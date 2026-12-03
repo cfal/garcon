@@ -354,6 +354,41 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
 }
 
 #[tokio::test]
+async fn absolute_targets_use_normal_route_selection_and_authentication() {
+    LocalSet::new()
+        .run_until(async {
+            let runs = Rc::new(Cell::new(0));
+            let router = HttpRouter::new(
+                one_route("/probe", Method::GET, ok_route(RouteMetadata::default(), runs.clone())),
+                options(Rc::default(), false),
+                Rc::new(FixtureAuth),
+            );
+            let (addr, shutdown) = start(router).await;
+            let bad = "ftp://target.example/tools/probe";
+            assert_eq!(request(addr, "GET", bad, HOST).await.status, 401);
+            for target in [bad, "https://user@target.example/tools", "ftp://target.example/tools/missing"] {
+                let reply = request(addr, "GET", target, AUTHORIZED).await;
+                assert_eq!(reply.status, 400, "{target}");
+                assert_eq!(reply.json()["errorCode"], "VALIDATION_FAILED");
+                assert_eq!(reply.json()["retryable"], false);
+            }
+            assert_eq!(runs.get(), 0);
+
+            let mut socket = TcpStream::connect(addr).await.unwrap();
+            socket.write_all(b"GET http://target.example/tools/probe HTTP/1.0\r\nAuthorization: Bearer fixture\r\n\r\n").await.unwrap();
+            let mut result = String::new();
+            tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut result))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(result.starts_with("HTTP/1.0 200 "), "{result}");
+            assert_eq!(runs.get(), 1);
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_invalid_host_before_authentication_or_dispatch() {
     LocalSet::new()
         .run_until(async {
