@@ -15,7 +15,7 @@ use garcon_contract::chat_search::{
 };
 use garcon_js::to_iso_string;
 use serde_json::json;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -26,7 +26,11 @@ use crate::{
 use super::{SearchResult, SearchServiceError, TranscriptSearchService};
 
 const COALESCE: Duration = Duration::from_millis(250);
-const COUNTS_RETRY_DELAY: Duration = Duration::from_secs(1);
+const COUNTS_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+];
 
 #[cfg(test)]
 mod tests;
@@ -59,7 +63,7 @@ pub(super) struct Status {
     counts_revision: u64,
     active: bool,
     retry: Option<CancellationToken>,
-    retry_armed: bool,
+    retry_step: usize,
     emit: Option<CancellationToken>,
     emit_pending: bool,
 }
@@ -97,7 +101,7 @@ impl Default for Status {
             counts_revision: 0,
             active: false,
             retry: None,
-            retry_armed: false,
+            retry_step: 0,
             emit: None,
             emit_pending: false,
         }
@@ -192,13 +196,11 @@ impl TranscriptSearchService {
         status.resync = None;
         status.last_error = None;
         status.counts_dirty = false;
-        drop(status);
-        self.clear_counts_retry();
     }
 
     pub(super) fn clear_counts_retry(&self) {
         let mut status = self.status.borrow_mut();
-        status.retry_armed = false;
+        status.retry_step = 0;
         if let Some(retry) = status.retry.take() {
             retry.cancel();
         }
@@ -224,13 +226,16 @@ impl TranscriptSearchService {
         let refresh = {
             let mut status = self.status.borrow_mut();
             status.dirty = true;
-            if status.active {
+            if status.active || status.retry.is_some() {
                 return;
             }
             if !self.running() {
                 status.counts_dirty = false;
             }
             if status.counts_dirty {
+                if self.indexer.worker().is_none() {
+                    return;
+                }
                 status.active = true;
                 true
             } else {
@@ -315,7 +320,7 @@ impl TranscriptSearchService {
                 }
                 status.counts_dirty = false;
                 status.counts = counts;
-                status.retry_armed = false;
+                status.retry_step = 0;
             }
             self.status.borrow_mut().dirty = false;
             self.publish_status();
@@ -328,21 +333,24 @@ impl TranscriptSearchService {
     }
 
     fn schedule_retry(self: &Rc<Self>) {
-        let timer = {
+        let (timer, deadline) = {
             let mut status = self.status.borrow_mut();
-            if status.retry_armed || status.retry.is_some() || !self.running() {
+            if status.retry.is_some() || !self.running() || self.indexer.worker().is_none() {
                 return;
             }
-            status.retry_armed = true;
+            let delay = COUNTS_RETRY_DELAYS[status.retry_step];
+            status.retry_step = (status.retry_step + 1).min(COUNTS_RETRY_DELAYS.len() - 1);
             let timer = self.lifecycle_token().child_token();
             status.retry = Some(timer.clone());
-            timer
+            (timer, Instant::now() + delay)
         };
+        #[cfg(test)]
+        tests::retry_scheduled(deadline);
         let weak = Rc::downgrade(self);
         tokio::task::spawn_local(async move {
             tokio::select! { biased;
                 () = timer.cancelled() => {},
-                () = sleep(COUNTS_RETRY_DELAY) => {
+                () = sleep_until(deadline) => {
                     if let Some(service) = weak.upgrade() {
                         service.status.borrow_mut().retry.take();
                         service.note_status();

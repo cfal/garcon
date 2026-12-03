@@ -23,6 +23,15 @@ use url::Url;
 const DEADLINE: Duration = Duration::from_secs(15);
 
 #[tokio::test]
+async fn hangup_and_quit_shut_down_the_executor_and_reap_its_provider() {
+    garcon_cases::shutdown_process::assert_signal_shutdown(
+        env!("CARGO_BIN_EXE_garcon-executor"),
+        "executor",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn provider_and_executor_service_children_cannot_inherit_the_consumed_native_controller_credential()
  {
     let root = tempfile::tempdir().unwrap();

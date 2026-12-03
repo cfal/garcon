@@ -19,6 +19,7 @@ use garcon_ledger::{
 };
 use garcon_stores::shares::ShareStoreOptions;
 use http::Request;
+use http_body_util::BodyExt;
 use serde_json::json;
 use tokio::{fs, sync::Notify, task::LocalSet};
 
@@ -253,6 +254,70 @@ fn json_body(response: &http::Response<RouteBody>) -> Value {
         panic!("expected JSON body");
     };
     garcon_js::json::from_slice(body).unwrap()
+}
+
+#[tokio::test]
+async fn rejects_a_null_body_as_nonretryable_validation() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start(AdoptionMode::Current).await;
+            let (request, url) = Fixture::build_request(SHARE_PATH, Method::POST);
+            let request = request.map(|_| RequestBody::buffered("null".into(), Default::default()));
+            let response = invoke_raw_route(
+                &f.routes[SHARE_PATH][&Method::POST],
+                request,
+                url,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = json_body(&response);
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(body["retryable"], false);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shared_html_uses_the_request_origin_without_a_public_url() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::start(AdoptionMode::Current).await;
+            let token = f.publish().await;
+            let path = format!("/shared/{token}");
+            let absolute = format!("https://target.example:8443{path}");
+            let host_based = format!("http://header.example{path}");
+            let router = HttpRouter::new(
+                f.routes.clone(),
+                HttpRouteOptions {
+                    base_path: String::new(),
+                    auth_disabled: true,
+                    compression_enabled: false,
+                    server_instance_id: None,
+                    shutting_down: Rc::default(),
+                },
+                Rc::new(NoAuth),
+            );
+            for (target, canonical) in [(&path, &host_based), (&absolute, &absolute)] {
+                let request = Request::get(target.as_str())
+                    .header(http::header::HOST, "header.example")
+                    .header(http::header::ACCEPT, "text/html")
+                    .body(RequestBody::buffered(
+                        Default::default(),
+                        Default::default(),
+                    ))
+                    .unwrap();
+                let response = router.handle(request, ([127, 0, 0, 1], 0).into()).await;
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = response.into_body().collect().await.unwrap().to_bytes();
+                let html = std::str::from_utf8(&body).unwrap();
+                assert!(html.contains(canonical.as_str()), "{html}");
+            }
+            f.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]

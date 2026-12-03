@@ -118,6 +118,7 @@ impl TranscriptSearchService {
         }
         self.enabled.set(false);
         self.lifecycle_token().cancel();
+        self.clear_counts_retry();
         self.reject_ingest();
         self.reject_readers();
         self.stop_workers().await;

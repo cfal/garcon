@@ -81,14 +81,18 @@ impl Fixture {
     }
 
     async fn post(&self, entries: Value) -> Value {
+        let (status, result) = self.post_body(json!({"entries":entries})).await;
+        assert_eq!(status, StatusCode::OK);
+        result
+    }
+
+    async fn post_body(&self, body: Value) -> (StatusCode, Value) {
         let routes = create_chat_read_routes(&self.registry, self.clock.clone());
         let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
         let req = Request::post(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
             .body(RequestBody::buffered(
-                serde_json::to_vec(&json!({"entries":entries}))
-                    .unwrap()
-                    .into(),
+                serde_json::to_vec(&body).unwrap().into(),
                 Default::default(),
             ))
             .unwrap();
@@ -100,11 +104,13 @@ impl Fixture {
         )
         .await
         .unwrap();
-        assert_eq!(response.status(), 200);
         let RouteBody::Buffered(Some(body)) = response.body() else {
             panic!("expected JSON");
         };
-        garcon_js::json::from_slice(body).unwrap()
+        (
+            response.status(),
+            garcon_js::json::from_slice(body).unwrap(),
+        )
     }
 
     async fn persisted(&self, chat: &str) -> Option<String> {
@@ -117,6 +123,19 @@ impl Fixture {
             .as_str()
             .map(str::to_owned)
     }
+}
+
+#[tokio::test]
+async fn rejects_a_null_body_as_nonretryable_validation() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(None).await;
+            let (status, body) = f.post_body(Value::Null).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(body["retryable"], false);
+        })
+        .await;
 }
 
 #[tokio::test]

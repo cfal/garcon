@@ -182,8 +182,8 @@ fn options(shutting_down: Rc<Cell<bool>>, auth_disabled: bool) -> HttpRouteOptio
 }
 
 async fn start(router: HttpRouter) -> (SocketAddr, CancellationToken) {
-    let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
-    let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+    let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
     let router = Rc::new(router);
     let shutdown = CancellationToken::new();
     tokio::task::spawn_local(listener.serve(
@@ -354,21 +354,107 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
 }
 
 #[tokio::test]
-async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
+async fn absolute_targets_use_normal_route_selection_and_authentication() {
     LocalSet::new()
         .run_until(async {
-            let closing = Rc::new(Cell::new(false));
+            let runs = Rc::new(Cell::new(0));
             let router = HttpRouter::new(
-                compose_routes::RouteMap::new(),
-                options(closing.clone(), false),
+                one_route("/probe", Method::GET, ok_route(RouteMetadata::default(), runs.clone())),
+                options(Rc::default(), false),
                 Rc::new(FixtureAuth),
             );
             let (addr, shutdown) = start(router).await;
-            for (method, path) in [("GET", "/tools/unknown"), ("PUT", "/tools/api/v1/tickets")] {
-                let result = exchange(addr, method, path, "Host: a b\r\n").await;
-                assert!(result.starts_with("HTTP/1.1 500 "), "{result}");
-                assert!(result.contains("INTERNAL_ERROR"), "{result}");
+            let bad = "ftp://target.example/tools/probe";
+            assert_eq!(request(addr, "GET", bad, HOST).await.status, 401);
+            for target in [bad, "https://user@target.example/tools", "ftp://target.example/tools/missing"] {
+                let reply = request(addr, "GET", target, AUTHORIZED).await;
+                assert_eq!(reply.status, 400, "{target}");
+                assert_eq!(reply.json()["errorCode"], "VALIDATION_FAILED");
+                assert_eq!(reply.json()["retryable"], false);
             }
+            assert_eq!(runs.get(), 0);
+
+            let mut socket = TcpStream::connect(addr).await.unwrap();
+            socket.write_all(b"GET http://target.example/tools/probe HTTP/1.0\r\nAuthorization: Bearer fixture\r\n\r\n").await.unwrap();
+            let mut result = String::new();
+            tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut result))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(result.starts_with("HTTP/1.0 200 "), "{result}");
+            assert_eq!(runs.get(), 1);
+            shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_invalid_host_before_authentication_or_dispatch() {
+    LocalSet::new()
+        .run_until(async {
+            let auth = Rc::new(CountingAuth(Rc::default()));
+            let dispatched = Rc::new(Cell::new(0));
+            let closing = Rc::new(Cell::new(false));
+            let live = Route::new(RouteMetadata::default(), {
+                let dispatched = Rc::clone(&dispatched);
+                move |_, url, _| {
+                    dispatched.set(dispatched.get() + 1);
+                    async move {
+                        Ok(json_response(
+                            StatusCode::OK,
+                            &json!({"host": url.host_str()}),
+                        )?)
+                    }
+                }
+            });
+            let router = HttpRouter::new(
+                [("/api/v1/app/settings".into(), [(Method::GET, live)].into())].into(),
+                options(closing.clone(), false),
+                auth.clone(),
+            );
+            let (addr, shutdown) = start(router).await;
+            let live = "/tools/api/v1/app/settings";
+            let missing = "/tools/api/v1/runtime";
+            for host in ["bad host", "host:99999", "user:pass@host"] {
+                for path in [live, missing, "/tools"] {
+                    for auth_header in [
+                        "",
+                        "Authorization: Bearer forged\r\n",
+                        "Authorization: Bearer fixture\r\n",
+                    ] {
+                        let headers = format!("Host: {host}\r\n{auth_header}");
+                        for method in ["GET", "HEAD"] {
+                            let reply = request(addr, method, path, &headers).await;
+                            assert_eq!(reply.status, 400, "{method} {path}, Host: {host}");
+                            assert!(reply.body.is_empty());
+                        }
+                    }
+                }
+                let oversized = format!("Host: {host}\r\nX-Large: {}\r\n", "a".repeat(16_384));
+                for method in ["GET", "HEAD"] {
+                    let reply = request(addr, method, live, &oversized).await;
+                    assert_eq!(reply.status, 431);
+                    assert!(reply.body.is_empty());
+                }
+            }
+            assert_eq!(
+                request(addr, "PUT", live, "Host: a b\r\n").await.status,
+                400
+            );
+            assert_eq!(auth.0.get(), 0);
+            assert_eq!(dispatched.get(), 0);
+
+            let uppercase = "Host: UPPERCASE.example\r\nAuthorization: Bearer fixture\r\n";
+            assert_eq!(request(addr, "GET", missing, uppercase).await.status, 404);
+            let reply = request(addr, "GET", live, uppercase).await;
+            assert_eq!(reply.status, 200);
+            assert_eq!(reply.json(), json!({"host": "uppercase.example"}));
+            let reply = request(addr, "HEAD", live, uppercase).await;
+            assert_eq!(reply.status, 200);
+            assert!(reply.body.is_empty());
+            assert_eq!(auth.0.get(), 2);
+            assert_eq!(dispatched.get(), 2);
+
             let mut socket = TcpStream::connect(addr).await.unwrap();
             socket
                 .write_all(b"GET /tools/unknown HTTP/1.0\r\n\r\n")
@@ -381,12 +467,15 @@ async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
                 .unwrap();
             assert!(result.starts_with("HTTP/1.0 500 "), "{result}");
             assert!(result.contains("INTERNAL_ERROR"), "{result}");
+
             closing.set(true);
-            for headers in [HOST, "Host: a b\r\n"] {
-                let result = exchange(addr, "GET", "/tools/unknown", headers).await;
-                assert!(result.starts_with("HTTP/1.1 503 "), "{result}");
-                assert!(result.contains("SERVER_SHUTTING_DOWN"), "{result}");
-            }
+            assert_eq!(
+                request(addr, "GET", missing, "Host: a b\r\n").await.status,
+                400
+            );
+            let result = exchange(addr, "GET", missing, HOST).await;
+            assert!(result.starts_with("HTTP/1.1 503 "), "{result}");
+            assert!(result.contains("SERVER_SHUTTING_DOWN"), "{result}");
             shutdown.cancel();
         })
         .await;
@@ -446,6 +535,9 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let public = Route::new(metadata, |_request, url, context| async move {
                 assert_eq!(url.path(), "/fixture");
                 assert!(context.principal.is_none());
+                if url.query() == Some("fail=1") {
+                    return Err("synthetic handler failure".into());
+                }
                 Ok(Response::new(Some(Bytes::from_static(b"public"))))
             });
             let private = Route::new(
@@ -488,11 +580,11 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let mismatched = format!("{HOST}{CLI_SERVER_INSTANCE_HEADER}: obsolete\r\n");
             let result = exchange(addr, "GET", "/tools/fixture", &mismatched).await;
             assert!(result.starts_with("HTTP/1.1 200 "), "{result}");
-            let result = exchange(addr, "GET", "/tools/fixture", "Host: a b\r\n").await;
+            let result = exchange(addr, "GET", "/tools/fixture?fail=1", HOST).await;
             assert!(result.starts_with("HTTP/1.1 500 "), "{result}");
             assert!(result.contains("x-fixture: always"), "{result}");
             assert!(result.contains("INTERNAL_ERROR"), "{result}");
-            let result = exchange(addr, "POST", "/tools/private-fixture", "Host: a b\r\n").await;
+            let result = exchange(addr, "POST", "/tools/private-fixture", HOST).await;
             assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
             let result = exchange(
                 addr,

@@ -1,5 +1,4 @@
-//! Replays `tests/oracles/telegram-lifecycle.ts`: a Telegram request outlives
-//! the client that sent it, and every action runs to completion.
+//! Replays `tests/oracles/telegram-lifecycle.ts` across client disconnects.
 
 use std::{
     cell::{Cell, RefCell},
@@ -300,17 +299,11 @@ async fn disconnect_during(
 ) -> bool {
     let before = f.cancellations.borrow().len();
     let socket = parked(f.address, method, pathname, body).await;
-    let arrived = async {
-        while f.cancellations.borrow().len() <= before {
-            tokio::task::yield_now().await;
-        }
-    };
-    arrive(arrived).await;
-    let gone = f.cancellations.borrow()[before].clone();
     tokio::time::timeout(WAIT, &mut hold.reached)
         .await
         .expect("the handler parks in Telegram")
         .unwrap();
+    let gone = f.cancellations.borrow()[before].clone();
     drop(socket);
     arrive(gone.cancelled()).await;
     !f.busy()
@@ -318,10 +311,10 @@ async fn disconnect_during(
 
 // Waits for every handler to settle and reports whether they did.
 async fn settles(f: &Fixture) -> bool {
+    f.requests.close();
+    f.writes.close();
     let idle = async {
-        while f.busy() {
-            tokio::task::yield_now().await;
-        }
+        tokio::join!(f.requests.wait(), f.writes.wait());
     };
     tokio::time::timeout(WAIT, idle).await.is_ok()
 }
@@ -334,9 +327,14 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
         "resolve" => {
             let code = begin_link(f).await;
             let mut hold = f.script.hold("getUpdates");
-            let while_held =
-                disconnect_during(f, "POST", "/recipient/resolve", &mut hold, "").await;
             let changes = f.changes.get();
+            disconnect_during(f, "POST", "/recipient/resolve", &mut hold, "").await;
+            f.requests.close();
+            tokio::time::timeout(WAIT, f.requests.wait())
+                .await
+                .expect("the disconnected long poll settles before Telegram answers");
+            assert_eq!(f.script.dropped("getUpdates"), 1);
+            let while_held = !f.busy();
             f.script.answer("getUpdates", start_update(&code));
             hold.release();
             let after_answer = settles(f).await;
@@ -418,6 +416,23 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
     }
 }
 
+#[tokio::test]
+async fn disconnecting_aborts_a_held_telegram_long_poll_without_linking() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open().await;
+            assert_eq!(
+                scenario(&fixture, "resolve").await,
+                json!({
+                    "whileHeld": true, "afterAnswer": true, "changes": 0,
+                    "chatId": "", "updateOffset": null,
+                }),
+            );
+            fixture.close().await;
+        })
+        .await;
+}
+
 #[test]
 fn original_telegram_lifecycle_cases_match() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -452,4 +467,5 @@ fn original_telegram_lifecycle_cases_match() {
     assert_eq!(stats.total, SCENARIOS.len());
     assert_eq!(stats.passed, SCENARIOS.len());
     assert_eq!(stats.with_wildcards, 0);
+    assert_eq!(stats.known_differences, 1);
 }

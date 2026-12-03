@@ -213,6 +213,21 @@ async fn returns_404_when_updating_non_existent_saved_search() {
 }
 
 #[tokio::test]
+async fn rejects_a_null_reorder_body_as_nonretryable_validation() {
+    let (_root, store) = fixture().await;
+    let (status, body) = call_at(
+        &routes(&store, Rc::new(ManualClock::new(1000))),
+        Method::PUT,
+        "/api/v1/app/saved-searches/reorder",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(body["retryable"], false);
+}
+
+#[tokio::test]
 async fn reorders_saved_searches() {
     LocalSet::new()
         .run_until(async {

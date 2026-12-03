@@ -114,7 +114,7 @@ impl ExecutorManagementRoutes {
         url: &Url,
         context: HttpRouteContext,
     ) -> RouteResult {
-        let host = fetch_header_value(request.headers(), &HOST);
+        let host = public_host(&request);
         let body = match operation {
             ExecutorManagementOperation::Create | ExecutorManagementOperation::Update => {
                 read_json_body(request).await?
@@ -295,7 +295,7 @@ fn export_connection(
             advertised_url: None
         }
     ) {
-        let host = fetch_header_value(request.headers(), &HOST);
+        let host = public_host(request);
         Some(resolve_public_base(
             url,
             host.as_deref(),
@@ -310,6 +310,13 @@ fn export_connection(
         StatusCode::OK,
         &config.connection(id, public_base.as_ref().map(Url::as_str))?,
     )?)
+}
+
+fn public_host(request: &HttpRequest) -> Option<String> {
+    if request.uri().scheme().is_some() {
+        return None;
+    }
+    fetch_header_value(request.headers(), &HOST)
 }
 
 fn resolve_public_base(
