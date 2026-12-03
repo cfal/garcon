@@ -13,8 +13,8 @@ import {
   UserMessage,
   type ChatMessage,
 } from '../../../common/chat-types.js';
-import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import type { LedgerRowDraft } from '../../../server/legacy/server/controller/ledger/contracts.js';
+import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
 import {
   assistantContents,
   countUserContent,

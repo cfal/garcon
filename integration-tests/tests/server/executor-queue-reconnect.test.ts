@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
