@@ -91,13 +91,18 @@ export function assertSocketLedger(input: {
   const terminals = decoded.filter(row => row.kind === 'run-ended');
   assert.equal(terminals.length, 1, `${label}: durable terminal count`);
   const terminal = terminals[0];
+  assert(committedInput.ordinal < terminal.ordinal,
+    `${label}: durable input at ${committedInput.ordinal} must precede terminal at ${terminal.ordinal}`);
   assert(terminal.ordinal < tailRow.ordinal, `${label}: durable terminal did not precede causal tail`);
   assert.equal(terminal.outcome, turn.outcome, `${label}: durable terminal outcome`);
   if (turn.answer !== undefined) {
     const answers = decoded.filter(row => row.kind === 'provider-row'
       && row.message.type === 'assistant-message' && row.message.content === turn.answer);
     assert.equal(answers.length, 1, `${label}: durable answer count`);
-    assert(answers[0].ordinal < terminal.ordinal, `${label}: durable terminal before its answer`);
+    const answer = answers[0];
+    assert(committedInput.ordinal < answer.ordinal,
+      `${label}: durable input at ${committedInput.ordinal} must precede answer at ${answer.ordinal}`);
+    assert(answer.ordinal < terminal.ordinal, `${label}: durable terminal before its answer`);
   }
   let frontier = baseline.lastOrdinal;
   let finished = 0;

@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
-import { TranscriptNoticeMessage, UserMessage } from '../../../contract/chat-types.js';
+import { AssistantMessage, TranscriptNoticeMessage, UserMessage } from '../../../contract/chat-types.js';
 import type { AgentChildOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
 import { AgentRunFinishedMessage, ChatMessagesMessage, ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { decodeStoredLedgerRow, encodeLedgerDraft, type StoredLedgerRow } from '../../../legacy/server/controller/ledger/codec.js';
 import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
 import { ledgerRowsToTranscriptMessages } from '../../../legacy/server/controller/ledger/presentation.js';
-import { assertInterruptedChildEdge, assertSocketLedger, type PublicationWrite } from '../../support/ledger-publication-witness.js';
+import { assertInterruptedChildEdge, assertSocketLedger, type PublicationTurn, type PublicationWrite } from '../../support/ledger-publication-witness.js';
 
 const chat = '1000000000000001';
 const otherChat = '1000000000000002';
@@ -20,7 +20,7 @@ function stored(viewId: string, ordinal: number, draft: LedgerRowDraft): StoredL
 }
 
 function history(chatId = chat, viewId = view) {
-  const turn = { turnId: `${chatId}-turn`, clientRequestId: 'request', clientMessageId: 'input', content: 'Input', outcome: 'finished' } as const;
+  const turn: PublicationTurn = { turnId: `${chatId}-turn`, clientRequestId: 'request', clientMessageId: 'input', content: 'Input', outcome: 'finished' };
   function write(id: string, ordinal: number): PublicationWrite {
     const request = { chatId, transcriptViewId: viewId, clientMessageId: id, clientRequestId: id, content: `${id} content`,
       presentation: { style: 'notice' }, format: 'plain', disclosure: 'expanded' } as const;
@@ -46,8 +46,25 @@ function history(chatId = chat, viewId = view) {
     events, inputFrame, endFrame, terminal, idle, tailFrame, sentinelFrame, notice, frame };
 }
 
+function placeKnownReply(h: ReturnType<typeof history>, order: readonly ('input' | 'answer' | 'end')[]) {
+  const { witness } = h;
+  const [input, end] = witness.committed.rows;
+  witness.turn.answer = 'Known answer';
+  const answer = stored(witness.committed.viewId, 1,
+    { kind: 'provider-row', at, message: new AssistantMessage(at, witness.turn.answer) });
+  const byKind = { input, answer, end };
+  const turnRows = order.map((kind, index) => ({ ...byKind[kind], ordinal: index + 1 }));
+  witness.tail.receipt = { ...witness.tail.receipt, ordinal: 4 };
+  witness.sentinel.receipt = { ...witness.sentinel.receipt, ordinal: 5 };
+  const tail = h.notice(witness.tail);
+  const sentinel = h.notice(witness.sentinel);
+  witness.committed = { ...witness.committed, lastOrdinal: 5, rows: [...turnRows, tail, sentinel] };
+  h.events = [...turnRows.map(row => h.frame(row)), h.terminal, h.idle, h.frame(tail), h.frame(sentinel)];
+}
+
 test('publication witness accepts an honest pair and either interleaving of independent chats', () => {
   const a = history();
+  placeKnownReply(a, ['input', 'answer', 'end']);
   const b = history(otherChat, otherView);
   for (const [socket, events] of [['origin', [...a.events, ...b.events]], ['observer', [...b.events, ...a.events]]] as const) {
     for (const { witness } of [a, b]) assertSocketLedger({ ...witness, socket, events });
@@ -55,6 +72,10 @@ test('publication witness accepts an honest pair and either interleaving of inde
 });
 
 const badHistories: { name: string; failure: RegExp; mutate: (value: ReturnType<typeof history>) => void }[] = [
+  { name: 'accepted input after its durable terminal', failure: /durable input at 3 must precede terminal at 2/,
+    mutate: h => placeKnownReply(h, ['answer', 'end', 'input']) },
+  { name: 'known answer before its accepted input', failure: /durable input at 2 must precede answer at 1/,
+    mutate: h => placeKnownReply(h, ['answer', 'input', 'end']) },
   { name: 'early terminal', failure: /terminal before durable row 2/, mutate: h => {
     h.events.splice(1, 2, h.terminal, h.endFrame);
   } },
