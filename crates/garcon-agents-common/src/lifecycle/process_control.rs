@@ -88,12 +88,8 @@ pub fn probe_executable<T>(
         let absent = is_bare(binary)
             && path.is_some_and(|path| {
                 std::env::split_paths(path).all(|entry| {
-                    std::fs::metadata(path_candidate(entry, binary)).is_err_and(|error| {
-                        matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                        )
-                    })
+                    std::fs::metadata(path_candidate(entry, binary))
+                        .is_err_and(|error| cannot_be_executed(&error))
                 })
             });
         #[cfg(any(test, feature = "test-support"))]
@@ -109,6 +105,21 @@ pub fn probe_executable<T>(
         let _ = (binary, path);
     }
     Ok(launch())
+}
+
+/// Path resolution failures that `execve` meets on the same path, so the launch
+/// cannot start this candidate either. An unsearchable directory (`EACCES`)
+/// is one: every launch through it is a full process spawn that fails, and
+/// the spawn failure is then reported as an executable missing from PATH.
+#[cfg(unix)]
+fn cannot_be_executed(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    ) || matches!(
+        error.raw_os_error(),
+        Some(libc::EACCES | libc::ELOOP | libc::ENAMETOOLONG)
+    )
 }
 
 #[cfg(unix)]
@@ -228,6 +239,35 @@ mod tests {
             probe_executable("tool", path, || "attempted").unwrap(),
             "attempted"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_candidate_behind_an_unsearchable_directory_is_not_launched() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let hidden = directory.path().join("hidden");
+        std::fs::create_dir(&hidden).unwrap();
+        garcon_cases::fixtures::write_executable(&hidden.join("tool"), "#!/bin/sh\n", 0o700)
+            .unwrap();
+        // A PATH entry can link into an installation whose directory this user cannot search.
+        let path_entry = directory.path().join("bin");
+        std::fs::create_dir(&path_entry).unwrap();
+        std::os::unix::fs::symlink(hidden.join("tool"), path_entry.join("tool")).unwrap();
+        let path = Some(path_entry.as_os_str());
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // A privileged process searches any directory, so the link still resolves there.
+        let searchable = std::fs::metadata(path_entry.join("tool")).is_ok();
+        let hidden_probe =
+            probe_executable("tool", path, || ()).map_err(|error| error.raw_os_error());
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if searchable {
+            assert_eq!(hidden_probe, Ok(()));
+        } else {
+            assert_eq!(hidden_probe, Err(Some(libc::ENOENT)));
+        }
+        assert!(probe_executable("tool", path, || ()).is_ok());
     }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
