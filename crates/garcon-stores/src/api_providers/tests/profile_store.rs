@@ -59,7 +59,8 @@ fn observe_redacted(
 async fn starts_with_no_api_providers_and_ignores_environment_api_keys() {
     const CHILD: &str = "GARCON_TEST_PROVIDER_STARTUP_ENV";
     if std::env::var_os(CHILD).is_none() {
-        let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
             .args([
                 "--exact",
                 concat!(
@@ -69,20 +70,12 @@ async fn starts_with_no_api_providers_and_ignores_environment_api_keys() {
                 .split_once("::")
                 .unwrap()
                 .1,
+                "--nocapture",
             ])
             .env(CHILD, "1")
             .env("OPENROUTER_API_KEY", "synthetic-openrouter")
-            .env("ZAI_API_KEY", "synthetic-zai")
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            .env("ZAI_API_KEY", "synthetic-zai");
+        garcon_cases::child_test::run_passing_child_test(child).await;
         return;
     }
     assert_eq!(
