@@ -15,7 +15,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'account-credentials', 'garcon-cli-schedules', 'scheduled-prompt-toggles',
     'shell-agent', 'shell-search',
     'api-provider-assignments', 'cross-executor-handoff', 'execution-worker-process', 'executor-admission', 'executor-app',
-    'executor-bulk-isolation', 'executor-bulk-reconnect',
+    'executor-bulk-isolation', 'executor-bulk-reconnect', 'executor-save-worker-restart',
     'executor-cli-response-limits', 'executor-cli', 'executor-cli-loopback-proxy', 'executor-cli-management', 'executor-cli-targets',
     'executor-config-updates',
     'executor-delete-cleanup', 'executor-files', 'executor-generation-settings',

@@ -18,6 +18,8 @@ import { createVersion1RecordMigration } from '@garcon/server-agent-common/migra
 import { createAgentProducerAdapter } from '@garcon/server-agent-common/execution/producer-adapter';
 import type { AgentRuntimeExecution, AgentRuntimePublisher, AgentRuntimeResumeRequest, AgentRuntimeStartRequest } from '@garcon/server-agent-common/execution/runtime-events';
 import type { SessionSocket } from '../transport/message-session.js';
+import type { RpcLane } from '../transport/rpc-lane.js';
+import type { SessionTransport } from '../transport/session-transport.js';
 import { connectRemoteExecutor, servePairedRuntime } from './runtime-adapter.js';
 import { WebSocketLink } from '../transport/websocket-link.js';
 import { serveExecutionRuntime } from '../server/executor-rpc-server.js';
@@ -155,9 +157,9 @@ export async function remoteFixture(
   };
 }
 
-export function outgoingFault(link: WebSocketLink) {
+export function outgoingFault(link: WebSocketLink, lane: RpcLane = 'primary') {
   const fault = { inject: (_encoded: string): 'drop' | 'disconnect' | null => null };
-  link.onSession((session) => {
+  const install = (session: SessionTransport) => {
     const attach = session.attach.bind(session);
     session.attach = (socket) => attach({
       close: () => socket.close(),
@@ -172,7 +174,9 @@ export function outgoingFault(link: WebSocketLink) {
         socket.send(encoded);
       },
     });
-  });
+  };
+  if (lane === 'bulk') link.onBulkSession(install);
+  else link.onSession(install);
   return fault;
 }
 
