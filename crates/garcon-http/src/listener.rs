@@ -49,6 +49,12 @@ pub(crate) fn log_route_panic(report: &PanicReport) {
     ROUTE_LOGGER.with(|logger| report.log(logger, "Unhandled route error"));
 }
 
+pub(crate) async fn contain_http_connection(connection: impl Future<Output = ()>) {
+    if let Err(report) = contain_future("http.connection", connection).await {
+        ROUTE_LOGGER.with(|logger| report.log(logger, "HTTP connection failed"));
+    }
+}
+
 pub struct RequestBody {
     source: RequestBodySource,
     cancellation: CancellationToken,
@@ -259,11 +265,7 @@ impl Listener {
                     let connection = serve_connection(
                         socket, peer, self.body_limit, self.idle_timeout, handler,
                     );
-                    connections.spawn_local(async move {
-                        if let Err(report) = contain_future("http.connection", connection).await {
-                            ROUTE_LOGGER.with(|logger| report.log(logger, "HTTP connection failed"));
-                        }
-                    });
+                    connections.spawn_local(contain_http_connection(connection));
                 }
             }
         }
@@ -305,12 +307,12 @@ impl ConnectionIdle {
     }
 }
 
-struct ActivitySocket {
-    socket: TcpStream,
+struct ActivitySocket<I> {
+    socket: I,
     idle: Arc<ConnectionIdle>,
 }
 
-impl AsyncRead for ActivitySocket {
+impl<I: AsyncRead + Unpin> AsyncRead for ActivitySocket<I> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -326,7 +328,7 @@ impl AsyncRead for ActivitySocket {
     }
 }
 
-impl AsyncWrite for ActivitySocket {
+impl<I: AsyncWrite + Unpin> AsyncWrite for ActivitySocket<I> {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -387,25 +389,73 @@ async fn serve_connection<F, ResponseFuture>(
         let idle = Arc::clone(&request_idle);
         async move {
             idle.reset();
-            let response =
-                handle_request(request, peer, body_limit, Arc::clone(&idle), &*handler).await;
+            let response = handle_request(request, body_limit, Arc::clone(&idle), |request| {
+                handler(request, peer)
+            })
+            .await;
             idle.reset();
             Ok::<_, std::convert::Infallible>(response)
         }
     });
-    let mut connection = std::pin::pin!(
-        http1::Builder::new()
-            .max_buf_size(MAX_REQUEST_HEAD_BYTES)
-            .max_headers(MAX_REQUEST_HEADERS)
-            .serve_connection(
-                TokioIo::new(ActivitySocket {
-                    socket,
-                    idle: Arc::clone(&idle)
-                }),
-                service
-            )
-            .with_upgrades()
-    );
+    let connection = http1::Builder::new()
+        .max_buf_size(MAX_REQUEST_HEAD_BYTES)
+        .max_headers(MAX_REQUEST_HEADERS)
+        .serve_connection(
+            TokioIo::new(ActivitySocket {
+                socket,
+                idle: Arc::clone(&idle),
+            }),
+            service,
+        )
+        .with_upgrades();
+    drive_connection(connection, &idle).await;
+}
+
+/// Uses the same bounded request body and I/O idle handling without enabling upgrades.
+pub(crate) async fn serve_private_cli<F, ResponseFuture>(
+    socket: impl AsyncRead + AsyncWrite + Unpin,
+    body_limit: usize,
+    idle_seconds: u8,
+    handler: F,
+) where
+    F: Fn(HttpRequest) -> ResponseFuture + 'static,
+    ResponseFuture: Future<Output = HttpResponse>,
+{
+    let idle = Arc::new(ConnectionIdle {
+        timeout: rounded_idle_timeout(idle_seconds),
+        start: Instant::now(),
+        deadline_millis: AtomicU64::new(0),
+    });
+    let handler = Rc::new(handler);
+    let request_idle = Arc::clone(&idle);
+    let service = service_fn(move |request: Request<Incoming>| {
+        let handler = Rc::clone(&handler);
+        let idle = Arc::clone(&request_idle);
+        async move {
+            idle.reset();
+            let response = handle_request(request, body_limit, Arc::clone(&idle), &*handler).await;
+            idle.reset();
+            Ok::<_, std::convert::Infallible>(response)
+        }
+    });
+    let connection = http1::Builder::new()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(10))
+        .max_buf_size(MAX_REQUEST_HEAD_BYTES)
+        .max_headers(MAX_REQUEST_HEADERS)
+        .keep_alive(false)
+        .serve_connection(
+            TokioIo::new(ActivitySocket {
+                socket,
+                idle: Arc::clone(&idle),
+            }),
+            service,
+        );
+    drive_connection(connection, &idle).await;
+}
+
+async fn drive_connection(connection: impl Future, idle: &ConnectionIdle) {
+    let mut connection = std::pin::pin!(connection);
     let mut timer = std::pin::pin!(sleep_until(Instant::now()));
     poll_fn(|cx| {
         if connection.as_mut().poll(cx).is_ready() {
@@ -426,13 +476,12 @@ async fn serve_connection<F, ResponseFuture>(
 
 async fn handle_request<F, ResponseFuture>(
     request: Request<Incoming>,
-    peer: SocketAddr,
     body_limit: usize,
     idle: Arc<ConnectionIdle>,
-    handler: &F,
+    handler: F,
 ) -> HttpResponse
 where
-    F: Fn(HttpRequest, SocketAddr) -> ResponseFuture,
+    F: FnOnce(HttpRequest) -> ResponseFuture,
     ResponseFuture: Future<Output = HttpResponse>,
 {
     let hosts = request.headers().get_all(HOST);
@@ -473,14 +522,14 @@ where
         },
     );
     // Bun's error handler answers a thrown route error on the same connection.
-    let response =
-        match contain_future("http.request", async move { handler(request, peer).await }).await {
-            Ok(response) => response,
-            Err(report) => {
-                log_route_panic(&report);
-                into_http(route_error("Internal server error", 500.0, None, None))
-            }
-        };
+    let response = match contain_future("http.request", async move { handler(request).await }).await
+    {
+        Ok(response) => response,
+        Err(report) => {
+            log_route_panic(&report);
+            into_http(route_error("Internal server error", 500.0, None, None))
+        }
+    };
     if exceeded.get() {
         empty_and_close(StatusCode::PAYLOAD_TOO_LARGE)
     } else {

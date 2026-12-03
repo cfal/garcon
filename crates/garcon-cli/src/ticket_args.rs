@@ -327,7 +327,7 @@ fn parse_ticket_command(
         TicketAction::List | TicketAction::Read | TicketAction::History
     );
     for &key in parsed.values.keys() {
-        if !(matches!(key, "config-dir" | "runtime" | "server" | "json")
+        if !(matches!(key, "config-dir" | "runtime" | "json")
             || action_options(action).contains(&key)
             || !reading && matches!(key, "request-id" | "expected-store-id" | "from-chat"))
         {

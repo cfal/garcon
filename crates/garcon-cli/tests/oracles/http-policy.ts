@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
+import { createServer as createLocalServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../contract/cli-runtime-paths.ts';
 import { runtimeProofPayload } from '../../../../contract/server-runtime.ts';
@@ -11,10 +12,12 @@ import catalog from '../fixtures/catalog-query.json';
 import chatCatalog from '../fixtures/chat-catalog.json';
 import { searchCatalog, searchFixture } from './search-fixtures.ts';
 import { statusFixture } from './status-fixtures.ts';
+import { startPolicyIpc, type PolicyWireRequest } from './ipc-policy-transport.ts';
 
 const rustBinary = process.argv[2];
 const rustHarness = process.argv[3];
-const root = await mkdtemp(join(await realpath(tmpdir()), 'cli-http-policy-'));
+const fullReference = Boolean(rustBinary) || process.env.GARCON_POLICY_ORIGINAL_ONLY === '1';
+const root = await mkdtemp(join(await realpath(tmpdir()), 'gcp-'));
 const instanceId = 'synthetic-controller';
 const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';
@@ -85,17 +88,33 @@ type TargetRequest = {
 let targetRequests: TargetRequest[] = [];
 let redirected = 0;
 let proxyRequests = 0;
+let descriptorListenerRequests = 0;
 let submission: { chatId: string; clientRequestId: string } | undefined;
 let submittedBody: string | undefined;
 let submissionCount = 0;
 let controlRouteTimes: number[] = [];
 let brokenMutations: string[] = [];
+const nativeEndpoints: Awaited<ReturnType<typeof startPolicyIpc>>[] = [];
+let servingControllerId = instanceId;
+const restartTargets: Partial<Record<string, { method: string; path: string }>> = {
+  'gateway-restarted': { method: 'GET', path: '/api/v1/chats/turn-receipt' },
+  'wait-restarted': { method: 'GET', path: '/api/v1/chats/turn-receipt' },
+  'consult-restarted': { method: 'POST', path: '/api/v1/chats/run' },
+  'control-stop-replaced': { method: 'POST', path: '/api/v1/chats/stop' },
+};
+type FenceObservation = { wire: PolicyWireRequest; expected: string | null; serving: string };
+let admittedFences: FenceObservation[] = [];
+let refusedFences: FenceObservation[] = [];
 let hold: { path: string; method: string; entered: () => void; wait: Promise<void> } | undefined;
 const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
   proxyRequests++;
   return new Response('Synthetic proxy', { status: 502 });
 } });
-const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+const endpoint = Bun.serve({
+  hostname: '127.0.0.1', port: 0, fetch: request => handlePolicyRequest(request),
+});
+async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' | 'executor'; generation: string }) {
+  if (!ipc) descriptorListenerRequests++;
   const url = new URL(request.url);
   const body = await request.text();
   targetRequests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
@@ -129,7 +148,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const executorGateway = mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool';
       const endpointId = executorGateway ? gatewayInstanceId : instanceId;
       if (mode === 'selection-executor-timeout') {
-        endpoint.timeout(request, 7);
+        if (!ipc) endpoint.timeout(request, 7);
         await Bun.sleep(6_000);
         return new Response(null, { status: 503 });
       }
@@ -146,11 +165,13 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     }
     case '/api/v1/cli/context':
       if (mode === 'gateway-denied') return Response.json({ error: 'Synthetic access denied' }, { status: 403 });
-      if (mode === 'selection-executor-context') return new Response('', { status: 503 });
+      if (mode === 'selection-executor-context' && (!ipc || ipc.role === 'executor')) return new Response('', { status: 503 });
       const changed = mode === 'gateway-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt');
-      return Response.json({ serverInstanceId: changed ? 'synthetic-replacement' : instanceId,
-        defaultExecutorId: mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool'
-          ? executorId : 'local', workspaceName: 'synthetic' });
+      return Response.json({ serverInstanceId: ipc ? servingControllerId : changed ? 'synthetic-replacement' : instanceId,
+        defaultExecutorId: (ipc ? ipc.role === 'executor'
+          : mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool')
+          ? executorId : 'local', workspaceName: 'synthetic',
+        ...(ipc && { role: ipc.role, endpointGeneration: ipc.generation }) });
     case '/api/v1/models':
       if (mode === 'consult-held-catalog' && (url.searchParams.get('executorId') !== executorId || url.searchParams.get('agent') !== 'codex')) {
         return Response.json({ error: 'Expected the captured executor and agent' }, { status: 400 });
@@ -571,8 +592,9 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     default:
       return new Response(null, { status: 404 });
   }
-} });
+}
 const brokenBody = createServer((request, response) => {
+  descriptorListenerRequests++;
   if (mode === 'executor-transport-reset') {
     const url = new URL(request.url ?? '', 'http://127.0.0.1');
     if (url.pathname === '/api/v1/runtime') {
@@ -622,6 +644,188 @@ const brokenAddress = brokenBody.address();
 if (!brokenAddress || typeof brokenAddress === 'string') throw new Error('Truncated response fixture did not listen');
 const brokenUrl = `http://127.0.0.1:${brokenAddress.port}`;
 
+async function startNative(config: string, role: 'controller' | 'executor') {
+  if (!rustHarness) throw new Error('The native policy oracle requires its IPC test harness');
+  await mkdir(config, { recursive: true });
+  const fixture = await startPolicyIpc(rustHarness, config, role, async (request, role, generation, wire) => {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const fence = request.headers.get('x-garcon-server-instance');
+    if (request.headers.has('authorization') || path === '/api/v1/runtime') {
+      throw new Error('The native CLI attempted descriptor-era transport authentication');
+    }
+    if (path === '/api/v1/cli/context' && (wire.method !== 'GET' || wire.target !== path || wire.body.length !== 0)) {
+      throw new Error('The native CLI did not send a plain GET to discovery');
+    }
+    if (path !== '/api/v1/cli/context' && fence !== instanceId) {
+      throw new Error(`Missing or wrong controller fence on native ${request.method} ${path}`);
+    }
+    if (path !== '/api/v1/cli/context' && servingControllerId !== instanceId) {
+      refusedFences.push({ wire, expected: fence, serving: servingControllerId });
+      return { response: Response.json({
+        success: false, error: 'Garcon restarted; start a new CLI invocation',
+        errorCode: 'CLI_CONTROLLER_CHANGED', retryable: false,
+      }, { status: 409 }) };
+    }
+    if (path === '/api/v1/cli/context' && role === 'executor') {
+      if (mode === 'selection-executor-reset') return { close: true };
+      if (mode === 'selection-executor-timeout') {
+        if (!request.signal.aborted) {
+          await new Promise<void>(resolve => request.signal.addEventListener('abort', () => resolve(), { once: true }));
+        }
+        return { close: true };
+      }
+    }
+    if (mode === 'executor-transport-reset' && path === '/api/v1/executors') {
+      brokenMutations.push(request.method);
+      return brokenMutations.length === 1 ? { close: true } : { response: Response.json({ executors: [executor] }) };
+    }
+    if (mode === 'receipt-errors' && url.searchParams.get('turnId') === 'interrupted-body') {
+      return { response: new Response('{"success":true', { headers: { 'Content-Type': 'application/json' } }), truncated: true };
+    }
+    if (mode === 'receipt-errors' && (path === '/api/v1/chats/tags' || path === '/api/v1/chats/search/rebuild')) {
+      brokenMutations.push(`${request.method} ${path}`);
+      return request.method === 'GET' ? { close: true }
+        : { response: new Response('{"success":true', { headers: { 'Content-Type': 'application/json' } }), truncated: true };
+    }
+    const target = restartTargets[mode];
+    const restart = target?.path === path && target.method === wire.method;
+    if (restart) admittedFences.push({ wire, expected: fence, serving: servingControllerId });
+    const response = await handlePolicyRequest(request, { role, generation });
+    if (restart) {
+      servingControllerId = replacementInstance;
+      if (target.method === 'GET') return { close: true };
+    }
+    return { response };
+  });
+  nativeEndpoints.push(fixture);
+  return fixture;
+}
+
+async function startBusyExecutor(config: string) {
+  if (!rustHarness) throw new Error('The native policy oracle requires its IPC test harness');
+  if (process.platform === 'win32') {
+    return startPolicyIpc(rustHarness, config, 'executor', async () => {
+      throw new Error('The occupied pipe unexpectedly dispatched HTTP');
+    }, { occupyPipe: true });
+  }
+  const directory = join(config, 'executor', '.ipc');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const path = join(directory, 'cli.sock');
+  const counts = { streams: 0, contexts: 0, applications: 0 };
+  const sockets = new Set<Socket>();
+  const server = createLocalServer(socket => {
+    counts.streams++;
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('data', () => { counts.applications++; });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, resolve);
+  });
+  await chmod(path, 0o600);
+  return {
+    counts,
+    stop: () => new Promise<void>((resolve, reject) => {
+      for (const socket of sockets) socket.destroy();
+      server.close(error => error ? reject(error) : resolve());
+    }),
+  };
+}
+
+async function checkNativeSelection(config: string, args: string[], expected: Awaited<ReturnType<typeof run>>) {
+  if (!rustBinary) return;
+  const timestampCases = ['selection-controller-tie', 'selection-controller-newer', 'selection-executor-newer'];
+  const portablyRetired = ['selection-executor-proof', 'selection-invalid-schema', 'selection-invalid-json',
+    'selection-invalid-started', 'selection-invalid-kind'];
+  if (portablyRetired.includes(mode)) return;
+  const positive = ['selection-controller-sole', 'selection-executor-sole', 'selection-controller-explicit', 'selection-executor-explicit'];
+  const setupDirectory = join(config, 'executor', '.ipc');
+  const socket = join(setupDirectory, 'cli.sock');
+  const fixtures: { stop(): Promise<void> }[] = [];
+  const hold = async <T extends { stop(): Promise<void> }>(fixture: Promise<T>) => {
+    const started = await fixture;
+    fixtures.push(started);
+    return started;
+  };
+  const invoke = (runtime: string) => run([rustBinary, '--config-dir', config, '--runtime', runtime, 'list', 'agents', '--json']);
+  try {
+    const controller = ['selection-none', 'selection-executor-sole'].includes(mode)
+      ? undefined : await hold(startNative(config, 'controller'));
+    let worker: Awaited<ReturnType<typeof startPolicyIpc>> | undefined;
+    if (mode === 'selection-executor-busy') worker = await hold(startBusyExecutor(config));
+    else if (['selection-invalid-mode', 'selection-invalid-symlink'].includes(mode)) {
+      if (mode === 'selection-invalid-mode') {
+        await mkdir(setupDirectory, { recursive: true, mode: 0o777 });
+        await chmod(setupDirectory, 0o777);
+      } else {
+        await symlink(join(config, '.ipc'), setupDirectory, 'dir');
+      }
+    } else if (!['selection-none', 'selection-controller-sole', 'selection-executor-explicit-missing'].includes(mode)) {
+      worker = await hold(startNative(config, 'executor'));
+    }
+    if (mode === 'selection-executor-refused' && worker) {
+      if (process.platform !== 'win32') await rename(socket, socket + '.held');
+      await worker.stop();
+      if (process.platform !== 'win32') await rename(socket + '.held', socket);
+    }
+    if (timestampCases.includes(mode) || mode === 'selection-assertion') {
+      const actual = await run([rustBinary, ...args]);
+      const removedFlag = mode === 'selection-assertion';
+      if (actual.status !== (removedFlag ? 2 : 3) || actual.targetRequests.length !== 0
+        || (controller?.counts.streams ?? 0) + (worker?.counts.streams ?? 0) !== 0
+        || !(removedFlag ? /unknown option.*--server/i : /both controller and executor endpoints are present/).test(actual.stderr)) {
+        throw new Error(`Unexpected native selection in ${mode}: ${JSON.stringify(actual)}`);
+      }
+      return;
+    }
+    if (positive.includes(mode)) {
+      const actual = await run([rustBinary, ...args]);
+      if (!sameApplication(actual, expected)) throw new Error(`Native role selection changed the application result: ${JSON.stringify({ expected, actual })}`);
+      return;
+    }
+    if (controller) {
+      const positiveControl = await invoke('controller');
+      if (positiveControl.status !== 0 || controller.counts.contexts !== 1 || controller.counts.applications !== 1) {
+        throw new Error(`The sibling controller was not usable: ${JSON.stringify(positiveControl)}`);
+      }
+    }
+    const before = JSON.stringify(controller?.counts);
+    if (mode === 'selection-executor-busy' || (mode === 'selection-executor-refused' && process.platform !== 'win32')) {
+      const ambiguous = await invoke('auto');
+      if (ambiguous.status !== 3 || ambiguous.targetRequests.length || !ambiguous.stderr.includes('both controller and executor endpoints are present')) {
+        throw new Error(`An occupied worker was mistaken for an absent role: ${JSON.stringify(ambiguous)}`);
+      }
+    }
+    const actual = await invoke(mode === 'selection-none' ? 'auto' : 'executor');
+    const diagnostic: Record<string, RegExp> = {
+      'selection-none': /no controller or executor CLI endpoint/,
+      'selection-executor-explicit-missing': /CLI endpoint is absent/,
+      'selection-executor-busy': /CLI endpoint is busy/,
+      'selection-executor-context': /CLI context unavailable \(HTTP 503\)/,
+      'selection-executor-refused': process.platform === 'win32' ? /CLI endpoint is absent/ : /CLI socket is stale/,
+      'selection-executor-reset': /CLI context.*(closed|ended|incomplete|connection)|connection.*(closed|ended|incomplete)/i,
+      'selection-executor-timeout': /CLI context timed out/,
+      'selection-invalid-mode': /access to the CLI endpoint was denied/,
+      'selection-invalid-symlink': /CLI IPC directory must be a real directory, not a symlink/,
+    };
+    const reachesContext = ['selection-executor-context', 'selection-executor-reset', 'selection-executor-timeout'].includes(mode);
+    const streams = reachesContext || mode === 'selection-executor-busy' && process.platform !== 'win32' ? 1 : 0;
+    if (actual.status !== 3 || actual.stdout !== '' || !diagnostic[mode]?.test(actual.stderr)
+      || JSON.stringify(controller?.counts) !== before || (worker?.counts.applications ?? 0) !== 0
+      || (worker?.counts.contexts ?? 0) !== Number(reachesContext) || (worker?.counts.streams ?? 0) !== streams) {
+      throw new Error(`Unexpected native failure boundary in ${mode}: ${JSON.stringify({ actual, controller: controller?.counts, worker: worker?.counts })}`);
+    }
+  } finally {
+    await Promise.all(fixtures.map(fixture => fixture.stop()));
+    if (mode === 'selection-executor-refused') await rm(socket, { force: true });
+    if (['selection-invalid-mode', 'selection-invalid-symlink'].includes(mode)) {
+      await rm(setupDirectory, { force: true, recursive: true });
+    }
+  }
+}
+
 try {
   const descriptor = {
     schemaVersion: 1, instanceId, workspaceDir: root, startedAt,
@@ -633,6 +837,10 @@ try {
   await writeFile(cliRuntimeFile(gatewayRoot, 'executor'), JSON.stringify({
     ...gatewayDescriptor, kind: 'executor-cli', instanceId: gatewayInstanceId,
   }), { mode: 0o600 });
+  if (rustBinary) {
+    await startNative(root, 'controller');
+    await startNative(gatewayRoot, 'executor');
+  }
   const output = [];
   const rust = rustBinary ? [rustBinary, '--config-dir', root, '--runtime', 'controller'] : undefined;
   for (mode of ['argv-help', 'argv-version', 'argv-empty', 'argv-invalid-runtime', 'argv-duplicate', 'argv-unknown-option',
@@ -653,25 +861,35 @@ try {
       'argv-malformed-answer': ['permission-answer', chatId, 'occurrence', '--answers', 'not-json'],
       'argv-bad-categories': ['read', chatId, '1', '--include', 'reasoning,'],
     };
-    if (rustBinary) {
+    if (fullReference) {
       const args = invocation[mode]!;
       const expected = await run([process.execPath, 'legacy/cli/main.ts', ...args]);
-      const actual = await run([rustBinary, ...args]);
       if (['argv-local-file-cwd', 'argv-row-invalid-utf8', 'argv-resume-empty-stdin'].includes(mode)
         && (expected.status !== 2 || expected.targetRequests.length !== 0 || expected.stdout)) {
         throw new Error(`Invalid local input did not fail before discovery: ${JSON.stringify(expected)}`);
       }
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-        throw new Error(`CLI arguments mismatch: ${JSON.stringify({ expected, actual })}`);
+      if (rustBinary) {
+        const actual = await run([rustBinary, ...args]);
+        const obsolete = "  --server <url>               Assert the selected runtime's exact URL\n";
+        const originalSelection = 'auto selects the newer startedAt when both runtime files exist, with a stderr warning.\n';
+        const nativeSelection = "auto selects an endpoint only when exactly one role's endpoint is present under the config root; if both are present, it fails and asks you to specify --runtime controller or --runtime executor.\n";
+        const comparable = mode === 'argv-help'
+          ? { ...expected, stdout: expected.stdout.replace(obsolete, '').replace(originalSelection, nativeSelection) }
+          : expected;
+        if (!sameApplication(actual, comparable)) {
+          throw new Error(`CLI arguments mismatch: ${JSON.stringify({ expected, actual })}`);
+        }
       }
     }
   }
-  if (rustBinary) {
+  if (fullReference) {
     const args = ['--config-dir', root, '--runtime', 'controller', 'start', '--agent', 'codex', '--model', 'synthetic-model', '-'];
     const expected = await interruptStdin([process.execPath, 'legacy/cli/main.ts', ...args]);
-    const actual = await interruptStdin([rustBinary, ...args]);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-      throw new Error(`CLI stdin interrupt mismatch: ${JSON.stringify({ expected, actual })}`);
+    if (rustBinary) {
+      const actual = await interruptStdin([rustBinary, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error(`CLI stdin interrupt mismatch: ${JSON.stringify({ expected, actual })}`);
+      }
     }
   }
   for (mode of ['proxy', 'no-proxy', 'stale-proof', 'redirect', 'redirect-without-location', 'controller-changed', 'outcome-unknown', 'unsupported-schema']) {
@@ -683,9 +901,9 @@ try {
       throw new Error(`A loopback CLI request used the proxy: ${JSON.stringify(expected)}`);
     }
     output.push(expected);
-    if (rust) {
+    if (rust && mode !== 'stale-proof' && mode !== 'unsupported-schema') {
       const actual = await run([...rust, 'list', 'agents', '--json']);
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      if (!sameApplication(actual, expected)) {
         throw new Error(`HTTP policy mismatch: ${JSON.stringify({ expected, actual })}`);
       }
     }
@@ -713,7 +931,9 @@ try {
     }
     if (rustBinary) {
       const actual = await run([rustBinary, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      if (mode === 'gateway-denied') {
+        checkGatewayDenial(actual);
+      } else if (!sameApplication(actual, expected)) {
         throw new Error(`Executor gateway discovery mismatch: ${JSON.stringify({ expected, actual })}`);
       }
     }
@@ -732,7 +952,9 @@ try {
     }
     if (rustBinary) {
       const actual = await run([rustBinary, ...gatewayArgs, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (mode === 'gateway-restarted') {
+        checkRestartApplication(actual, original);
+      } else if (!sameApplication(actual, original)) {
         throw new Error(`Executor gateway context mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -751,13 +973,7 @@ try {
     }
     return result;
   };
-  const expectedReplacement = await observeReplacement(base);
-  if (rust) {
-    const actual = await observeReplacement(rust);
-    if (JSON.stringify(actual) !== JSON.stringify(expectedReplacement)) {
-      throw new Error(`Descriptor replacement mismatch: ${JSON.stringify({ expected: expectedReplacement, actual })}`);
-    }
-  }
+  await observeReplacement(base);
   await writeFile(descriptorPath, JSON.stringify(descriptor));
   if (process.platform !== 'win32') {
     mode = 'selection-config-alias';
@@ -768,7 +984,7 @@ try {
     if (original.status !== 0) throw new Error(`Config alias did not discover the controller: ${JSON.stringify(original)}`);
     if (rustBinary) {
       const actual = await run([rustBinary, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Descriptor alias mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -826,12 +1042,7 @@ try {
       throw new Error(`Runtime selection leaked a capability in ${mode}`);
     }
     output.push(expected);
-    if (rustBinary) {
-      const actual = await run([rustBinary, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-        throw new Error(`Runtime selection mismatch: ${JSON.stringify({ expected, actual })}`);
-      }
-    }
+    await checkNativeSelection(autoRoot, args, expected);
   }
   const definition = JSON.stringify(scheduleDefinition);
   const scheduleCases = [
@@ -887,7 +1098,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, 'schedule', ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Schedule command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -931,12 +1142,12 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, 'executor', ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Executor command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
   }
-  if (rust) {
+  if (fullReference) {
     mode = 'executor-transport-reset';
     const args = ['executor', 'wait', executorId, '--ready', '--json'];
     const observe = async (argv: string[]) => {
@@ -947,9 +1158,14 @@ try {
     await writeFile(descriptorPath, JSON.stringify({ ...descriptor, baseUrl: brokenUrl }));
     try {
       const original = await observe(base);
-      const actual = await observe(rust);
-      if (original.status !== 0 || original.reads.join(',') !== 'GET,GET' || JSON.stringify(actual) !== JSON.stringify(original)) {
-        throw new Error(`Executor wait did not recover after a transport reset: ${JSON.stringify({ expected: original, actual })}`);
+      if (original.status !== 0 || original.reads.join(',') !== 'GET,GET') {
+        throw new Error(`Original executor wait did not recover after a transport reset: ${JSON.stringify(original)}`);
+      }
+      if (rust) {
+        const actual = await observe(rust);
+        if (!sameApplication(actual, original)) {
+          throw new Error(`Executor wait did not recover after a transport reset: ${JSON.stringify({ expected: original, actual })}`);
+        }
       }
     } finally {
       await writeFile(descriptorPath, JSON.stringify(descriptor));
@@ -960,7 +1176,7 @@ try {
   output.push(expected);
   if (rustHarness) {
     const actual = await run([rustHarness, 'probe-reserved-executor-id', root, reservedExecutorId]);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    if (!sameApplication(actual, expected)) {
       throw new Error(`Executor path mismatch: ${JSON.stringify({ expected, actual })}`);
     }
   }
@@ -1033,7 +1249,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await observe([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Read or document mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1058,7 +1274,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await observe([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Credential file mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1069,12 +1285,14 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (mode === 'wait-restarted') {
+        checkRestartApplication(actual, original);
+      } else if (!sameApplication(actual, original)) {
         throw new Error(`Wait command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
   }
-  if (rustHarness) {
+  if (fullReference) {
     mode = 'receipt-errors';
     const client = new GarconClient({ baseUrl: endpoint.url.origin, instanceId, endpointInstanceId: instanceId,
       defaultExecutorId: 'local', localCapability: capability, workspaceName: null, workspaceDir: null });
@@ -1088,8 +1306,10 @@ try {
       defaultExecutorId: 'local', localCapability: capability, workspaceName: null, workspaceDir: null });
     const error = await brokenClient.getTurnReceipt(chatId, 'interrupted-body').catch((error: unknown) => error);
     if (!(error instanceof GarconTransportError)) throw new Error(`Original did not classify a broken body as transport: ${error}`);
-    const result = await run([rustHarness, 'probe-receipt-errors', root, brokenUrl]);
-    if (result.status !== 0) throw new Error(`Rust receipt error classification failed: ${JSON.stringify(result)}`);
+    if (rustHarness) {
+      const result = await run([rustHarness, 'probe-receipt-errors', root]);
+      if (result.status !== 0) throw new Error(`Rust receipt error classification failed: ${JSON.stringify(result)}`);
+    }
     brokenMutations = [];
     const tagsError = await brokenClient.setChatTags({ chatId, tags: [] }).catch((error: unknown) => error);
     if (!(tagsError instanceof GarconTransportError) || !tagsError.message.includes('no confirmed response')) {
@@ -1106,10 +1326,12 @@ try {
     if (expected !== 'GET /api/v1/chats/tags,POST /api/v1/chats/search/rebuild') {
       throw new Error(`Unexpected original preflight or mutation dispatch: ${expected}`);
     }
-    brokenMutations = [];
-    const probe = await run([rustHarness, 'probe-mutations', brokenUrl]);
-    if (probe.status !== 0 || brokenMutations.join(',') !== expected) {
-      throw new Error(`Rust preflight or mutation dispatch mismatch: ${JSON.stringify({ probe, brokenMutations })}`);
+    if (rustHarness) {
+      brokenMutations = [];
+      const probe = await run([rustHarness, 'probe-mutations', root]);
+      if (probe.status !== 0 || brokenMutations.join(',') !== expected) {
+        throw new Error(`Rust preflight or mutation dispatch mismatch: ${JSON.stringify({ probe, brokenMutations })}`);
+      }
     }
   }
   const consultCases = [
@@ -1162,7 +1384,10 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (mode === 'consult-restarted') {
+        checkRestartApplication(actual, original,
+          `transport recovery: the command for chat ${chatId} may have been accepted; recovery stopped: Garcon restarted; start a new CLI invocation (HTTP 409, CLI_CONTROLLER_CHANGED)\n`);
+      } else if (!sameApplication(actual, original)) {
         throw new Error(`Consultation mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1177,7 +1402,7 @@ try {
     }
     if (rust) {
       const actual = await run([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Remote path mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1210,7 +1435,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Fork command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1284,7 +1509,10 @@ try {
     if (rust) {
       const actual = await run([...rust, ...args]);
       checkTransitionDelay();
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (mode === 'control-stop-replaced') {
+        checkRestartApplication(actual, original,
+          `transport recovery: the stop command for chat ${chatId} may have been accepted; recovery stopped: Garcon restarted; start a new CLI invocation (HTTP 409, CLI_CONTROLLER_CHANGED)\n`);
+      } else if (!sameApplication(actual, original)) {
         throw new Error(`Control command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1310,7 +1538,7 @@ try {
     output.push(original);
     if (rustBinary) {
       const actual = await run([rustBinary, ...connection, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Status command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1370,7 +1598,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, 'ticket', ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Ticket command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1488,7 +1716,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Chat operation mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1507,7 +1735,7 @@ try {
     output.push(original);
     if (rustBinary) {
       const actual = await run([rustBinary, ...args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+      if (!sameApplication(actual, original)) {
         throw new Error(`Search read hint mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
@@ -1521,22 +1749,22 @@ try {
       output.push(original);
       if (rustBinary) {
         const actual = await run([rustBinary, ...readArgs]);
-        if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        if (!sameApplication(actual, original)) {
           throw new Error(`Search anchor mismatch: ${JSON.stringify({ expected: original, actual })}`);
         }
       }
     }
   }
-  if (rustBinary) {
+  if (fullReference) {
+    if (rustBinary && !rustHarness) throw new Error('The native maintenance check requires its IPC test harness');
     const [left, right] = await Promise.allSettled([
       observeMaintenanceDeadline(base.slice(0, 2)),
-      observeMaintenanceDeadline([rustBinary]),
+      rustBinary ? observeMaintenanceDeadline([rustBinary], rustHarness) : undefined,
     ]);
     if (left.status === 'rejected') throw left.reason;
     if (right.status === 'rejected') throw right.reason;
     const [original, actual] = [left.value, right.value];
-    if (original.status !== 0 || JSON.stringify(original) !== JSON.stringify(actual)
-      || original.requests.filter(({ method, path }) => method === 'PUT' && path === '/api/v1/app/settings').length !== 1) {
+    if (original.status !== 0 || (actual && JSON.stringify(original) !== JSON.stringify(actual))) {
       throw new Error(`Search maintenance acquired an ordinary request deadline: ${JSON.stringify({ expected: original, actual })}`);
     }
   }
@@ -1560,13 +1788,13 @@ try {
       }
       if (rust) {
         const actual = await run([...rust, ...args]);
-        if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        if (!sameApplication(actual, original)) {
           throw new Error(`One-shot mutation mismatch: ${JSON.stringify({ expected: original, actual })}`);
         }
       }
     }
   }
-  if (rust && process.platform !== 'win32') {
+  if (fullReference && process.platform !== 'win32') {
     const interruptCases = [
       { name: 'fork', args: ['fork', chatId], path: '/api/v1/chats/fork', method: 'POST', diagnosis: 'may have reached Garcon as chat <target>' },
       { name: 'row', args: ['add-row', chatId, '--type', 'notice', 'Synthetic row'], path: '/api/v1/chats/rows', method: 'POST',
@@ -1599,8 +1827,13 @@ try {
       mode = test.name === 'start-after-acceptance' ? 'consult-interrupt-start' : `interrupt-${test.name}`;
       const observe = async (argv: string[]) => {
         if (test.name === 'handoff') await rm(documentTarget, { force: true });
-        const result = await interruptAtRequest(argv, test.path, test.method);
-        const request = targetRequests.find(({ path, method }) => path === test.path && method === test.method);
+        const ipc = argv[0] === rustBinary;
+        const expectedPath = ipc && test.name === 'discovery' ? '/api/v1/cli/context' : test.path;
+        const result = await interruptAtRequest(argv, expectedPath, test.method);
+        const request = targetRequests.find(({ path, method }) => path === expectedPath && method === test.method);
+        if (ipc && test.name === 'discovery' && targetRequests.length !== 1) {
+          throw new Error('Native discovery interruption contacted another endpoint or dispatched a command');
+        }
         let stderr = result.stderr.replaceAll(root, '<root>');
         let stdout = result.stdout.replaceAll(root, '<root>');
         let body = request?.body.replaceAll(root, '<root>');
@@ -1641,67 +1874,99 @@ try {
         || (accepted && original.requests.some((request) => request.endsWith('/stop')))) {
         throw new Error(`Expected an interrupted ${test.name}: ${JSON.stringify(original)}`);
       }
-      const actual = await observe([...rust, ...test.args]);
-      if (JSON.stringify(actual) !== JSON.stringify(original)) {
-        throw new Error(`Interruption mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      if (rust) {
+        const actual = await observe([...rust, ...test.args]);
+        const commands = (observation: typeof original) => ({
+          ...observation, requests: observation.requests.filter(request =>
+            request !== 'GET /api/v1/runtime' && request !== 'GET /api/v1/cli/context'),
+        });
+        if (JSON.stringify(commands(actual)) !== JSON.stringify(commands(original))) {
+          throw new Error(`Interruption mismatch: ${JSON.stringify({ expected: original, actual })}`);
+        }
       }
     }
   }
   console.log(JSON.stringify(output));
 } finally {
-  endpoint.stop(true);
-  proxy.stop(true);
-  brokenBody.close();
-  await rm(root, { recursive: true, force: true });
+  try {
+    await Promise.all(nativeEndpoints.map(fixture => fixture.stop()));
+  } finally {
+    endpoint.stop(true);
+    proxy.stop(true);
+    brokenBody.close();
+    await rm(root, { recursive: true, force: true });
+  }
 }
 
-async function observeMaintenanceDeadline(command: string[]) {
+async function observeMaintenanceDeadline(command: string[], harness?: string) {
   const workspace = await mkdtemp(join(root, 'maintenance-'));
-  const requests: TargetRequest[] = [];
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    idleTimeout: 40,
-    async fetch(request) {
-      const url = new URL(request.url);
-      const body = await request.text();
-      requests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
-        bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance'),
-        method: request.method, body });
-      switch (`${request.method} ${url.pathname}`) {
-        case 'GET /api/v1/runtime': {
-          const challenge = url.searchParams.get('challenge') ?? '';
-          const proof = createHmac('sha256', capability)
-            .update(runtimeProofPayload(instanceId, challenge)).digest('base64url');
-          return Response.json({ schemaVersion: 1, instanceId, proof });
-        }
-        case 'GET /api/v1/cli/context':
-          return Response.json({ serverInstanceId: instanceId, defaultExecutorId: 'local', workspaceName: 'synthetic' });
-        case 'PUT /api/v1/app/settings': {
-          const { features } = JSON.parse(body);
-          // The response must outlast the ordinary 30-second request deadline.
-          await Bun.sleep(31_000);
-          return Response.json({ success: true, settings: { ...settings, features } });
-        }
-        default:
-          return new Response(null, { status: 404 });
+  const requests: { wire: PolicyWireRequest; bearer: string | null; instance: string | null }[] = [];
+  async function handle(request: Request, wire: PolicyWireRequest, generation?: string) {
+    const url = new URL(request.url);
+    requests.push({ wire, bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance') });
+    switch (`${wire.method} ${url.pathname}`) {
+      case 'GET /api/v1/runtime': {
+        const challenge = url.searchParams.get('challenge') ?? '';
+        const proof = createHmac('sha256', capability)
+          .update(runtimeProofPayload(instanceId, challenge)).digest('base64url');
+        return Response.json({ schemaVersion: 1, instanceId, proof });
       }
-    },
-  });
+      case 'GET /api/v1/cli/context':
+        return Response.json({ serverInstanceId: instanceId, defaultExecutorId: 'local', workspaceName: 'synthetic',
+          ...(generation ? { role: 'controller', endpointGeneration: generation } : {}) });
+      case 'PUT /api/v1/app/settings': {
+        const { features } = JSON.parse(await request.text());
+        // The response must outlast the ordinary 30-second request deadline.
+        await Bun.sleep(31_000);
+        return Response.json({ success: true, settings: { ...settings, features } });
+      }
+      default:
+        return new Response(null, { status: 404 });
+    }
+  }
+  let stop: (() => Promise<void>) | undefined;
   try {
-    await writeFile(cliRuntimeFile(workspace, 'controller'), JSON.stringify({
-      schemaVersion: 1, instanceId, workspaceDir: workspace, startedAt,
-      pid: process.pid, baseUrl: `http://127.0.0.1:${server.port}`, localCapability: capability,
-    }), { mode: 0o600 });
+    if (harness) {
+      const fixture = await startPolicyIpc(harness, workspace, 'controller', async (request, _role, generation, wire) =>
+        ({ response: await handle(request, wire, generation) }));
+      stop = fixture.stop;
+    } else {
+      const server = Bun.serve({
+        hostname: '127.0.0.1', port: 0, idleTimeout: 40,
+        async fetch(request) {
+          const url = new URL(request.url);
+          const body = [...new Uint8Array(await request.clone().arrayBuffer())];
+          return handle(request, { method: request.method, target: url.pathname + url.search, body });
+        },
+      });
+      stop = () => server.stop(true);
+      await writeFile(cliRuntimeFile(workspace, 'controller'), JSON.stringify({
+        schemaVersion: 1, instanceId, workspaceDir: workspace, startedAt,
+        pid: process.pid, baseUrl: server.url.origin, localCapability: capability,
+      }), { mode: 0o600 });
+    }
     const child = Bun.spawn([
       ...command, '--config-dir', workspace, '--runtime', 'controller', 'transcript-search', 'enable', '--json',
     ], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
     const [stdout, stderr, status] = await Promise.all([
       new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
     ]);
-    return { stdout, stderr: stderr.replaceAll(workspace, '<root>'), status, requests };
+    const [context, put] = requests.slice(harness ? 0 : 1);
+    const proof = harness ? undefined : requests[0];
+    const prefix = '/api/v1/runtime?challenge=';
+    if ((!harness && (!proof || proof.wire.method !== 'GET' || !proof.wire.target.startsWith(prefix)
+          || proof.wire.target.length === prefix.length || proof.wire.body.length !== 0
+          || proof.bearer !== null || proof.instance !== null))
+      || requests.length !== (harness ? 2 : 3) || !context || !put
+      || context.wire.method !== 'GET' || context.wire.target !== '/api/v1/cli/context' || context.wire.body.length !== 0
+      || context.bearer !== (harness ? null : `Bearer ${capability}`) || context.instance !== null
+      || put.wire.method !== 'PUT' || put.wire.target !== '/api/v1/app/settings'
+      || put.bearer !== context.bearer || put.instance !== instanceId) {
+      throw new Error(`Unexpected search maintenance traffic: ${JSON.stringify({ status, stderr, requests })}`);
+    }
+    return { stdout, stderr: stderr.replaceAll(workspace, '<root>'), status, request: put.wire };
   } finally {
-    await server.stop(true);
+    await stop?.();
   }
 }
 
@@ -1709,11 +1974,18 @@ async function run(args: string[]) {
   targetRequests = [];
   redirected = 0;
   proxyRequests = 0;
+  descriptorListenerRequests = 0;
+  servingControllerId = instanceId;
+  admittedFences = [];
+  refusedFences = [];
   submission = undefined;
   submittedBody = undefined;
   submissionCount = 0;
   controlRouteTimes = [];
-  const proxyUrl = mode === 'proxy' || mode === 'no-proxy' || mode === 'gateway-proxy' ? proxy.url.origin : '';
+  const native = args[0] === rustBinary || args[0] === rustHarness;
+  const streamsBefore = nativeStreamCount();
+  const poisonProxy = mode === 'proxy' || mode === 'no-proxy' || mode === 'gateway-proxy' || native && mode === 'gateway-denied';
+  const proxyUrl = poisonProxy ? proxy.url.origin : '';
   const noProxy = mode === 'no-proxy' ? '127.0.0.1' : '';
   const env = { ...process.env, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
     HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy };
@@ -1731,6 +2003,17 @@ async function run(args: string[]) {
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
+  if (native) {
+    const streams = nativeStreamCount() - streamsBefore;
+    if (mode.startsWith('argv-') && mode !== 'argv-remote-cwd' && (streams !== 0 || targetRequests.length !== 0)) {
+      throw new Error(`Native argument handling contacted discovery in ${mode}: ${JSON.stringify({ streams, targetRequests, status, stdout, stderr })}`);
+    }
+    checkNativeBootstrap();
+    if ((mode === 'argv-remote-cwd' || mode === 'gateway-denied') && (streams !== 1 || targetRequests.length !== 1)) {
+      throw new Error(`Expected one private context and no application dispatch in ${mode}: ${JSON.stringify({ streams, targetRequests })}`);
+    }
+  }
+  const restartFence = native && restartTargets[mode] ? checkRestartFence() : undefined;
   let clean = (text: string) => text.replaceAll(root, '<root>').replaceAll(proxy.url.origin, '<other-runtime-url>');
   if (mode.startsWith('ticket-') || mode === 'gateway-ticket-default') {
     for (const entry of targetRequests as { path: string; body: string }[]) {
@@ -1771,11 +2054,79 @@ async function run(args: string[]) {
       [targetRequests[models], targetRequests[settings]] = [targetRequests[settings], targetRequests[models]];
     }
   }
-  return { mode, stdout: clean(stdout), stderr: clean(stderr), status, targetRequests, redirected, proxyRequests };
+  return { mode, stdout: clean(stdout), stderr: clean(stderr), status, targetRequests, redirected, proxyRequests,
+    ...(restartFence && { restartFence }) };
+}
+
+function nativeStreamCount() {
+  return nativeEndpoints.reduce((count, fixture) => count + fixture.counts.streams, 0);
+}
+
+function checkNativeBootstrap() {
+  if (descriptorListenerRequests !== 0) throw new Error(`Native CLI contacted a descriptor listener in ${mode}: ${descriptorListenerRequests}`);
+  if (targetRequests.length === 0) return;
+  const context = targetRequests.filter(({ path }) => path === '/api/v1/cli/context');
+  if (context.length !== 1 || targetRequests[0] !== context[0]) {
+    throw new Error(`Native CLI did not bootstrap once before application traffic in ${mode}: ${JSON.stringify(targetRequests)}`);
+  }
+}
+
+function checkGatewayDenial(actual: Awaited<ReturnType<typeof run>>) {
+  const locator = process.platform === 'win32' ? 'local executor CLI pipe' : '<config-root>/executor/.ipc/cli.sock';
+  const expected = `discovery: executor runtime at ${locator}: CLI context unavailable (HTTP 403): Synthetic access denied. No fallback was attempted.\n`;
+  const [context] = actual.targetRequests;
+  if (actual.status !== 3 || actual.stdout !== '' || actual.stderr !== expected || actual.redirected !== 0 || actual.proxyRequests !== 0
+    || actual.targetRequests.length !== 1 || context?.method !== 'GET' || context.path !== '/api/v1/cli/context'
+    || context.query !== '' || context.body !== '' || context.bearer !== null || context.instance !== null) {
+    throw new Error(`Native gateway denial mismatch: ${JSON.stringify({ expected, actual })}`);
+  }
+}
+
+function checkRestartFence() {
+  const [admitted] = admittedFences;
+  const [refused] = refusedFences;
+  if (admittedFences.length !== 1 || refusedFences.length !== 1 || !admitted || !refused
+    || admitted.expected !== instanceId || admitted.serving !== instanceId
+    || refused.expected !== instanceId || refused.serving !== replacementInstance
+    || admitted.wire.method !== refused.wire.method || admitted.wire.target !== refused.wire.target
+    || admitted.wire.body.length !== refused.wire.body.length
+    || !admitted.wire.body.every((byte, index) => byte === refused.wire.body[index])) {
+    throw new Error(`Native restart fence mismatch in ${mode}: ${JSON.stringify({ admittedFences, refusedFences })}`);
+  }
+  return { admittedFences, refusedFences };
+}
+
+function checkRestartApplication(
+  actual: Awaited<ReturnType<typeof run>>,
+  expected: Awaited<ReturnType<typeof run>>,
+  diagnostic = expected.stderr,
+) {
+  const { restartFence, ...dispatched } = actual;
+  const target = restartTargets[expected.mode];
+  const oneDispatch = (observation: typeof expected) =>
+    observation.targetRequests.filter(request => request.path === target?.path && request.method === target.method).length === 1;
+  if (!restartFence || !oneDispatch(dispatched) || !oneDispatch(expected)
+    || !sameApplication(dispatched, { ...expected, stderr: diagnostic })) {
+    throw new Error(`Native restart application mismatch: ${JSON.stringify({ expected, actual, diagnostic })}`);
+  }
+}
+
+function sameApplication(
+  actual: { targetRequests: typeof targetRequests },
+  expected: { targetRequests: typeof targetRequests },
+): boolean {
+  const observe = (result: { targetRequests: typeof targetRequests }) => ({
+    ...result,
+    targetRequests: result.targetRequests
+      .filter(({ method, path }) => method !== 'GET' || (path !== '/api/v1/runtime' && path !== '/api/v1/cli/context'))
+      .map(({ bearer: _legacyCredential, ...request }) => request),
+  });
+  return JSON.stringify(observe(actual)) === JSON.stringify(observe(expected));
 }
 
 async function interruptAtRequest(argv: string[], path: string, method: string) {
   targetRequests = [];
+  descriptorListenerRequests = 0;
   submission = undefined;
   submittedBody = undefined;
   submissionCount = 0;
@@ -1792,6 +2143,7 @@ async function interruptAtRequest(argv: string[], path: string, method: string) 
     })]);
     child.kill('SIGINT');
     const [stdout, stderr, status] = await Promise.race([completed, deadline.promise]);
+    if (argv[0] === rustBinary) checkNativeBootstrap();
     return { stdout, stderr, status };
   } finally {
     clearTimeout(timer);

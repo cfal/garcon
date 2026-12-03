@@ -51,6 +51,7 @@ pub mod chat_title_contracts;
 pub mod chat_transient_feed;
 pub mod chat_types;
 pub mod chat_view;
+pub mod cli_endpoint;
 pub mod cli_presentation;
 pub mod cli_runtime_paths;
 pub mod client_chat_id;

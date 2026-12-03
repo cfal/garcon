@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
-use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, RuntimeEndpoint};
+use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use garcon_execution::{
     command_ledger::{CommandLedger, CommandTerminalStatus, LedgerAcceptInput, LedgerAcceptResult},
     remote_client::cli_dispatcher::{CliRouteResponse, ControllerCliRoutes, DelegatedCliContext},
@@ -20,6 +20,7 @@ use garcon_http::{
     routes::agent_turn_receipt::create_agent_turn_receipt_routes,
 };
 use garcon_interface::producer::AgentFinalResponse;
+use garcon_ipc::Endpoint;
 use garcon_js::{ManualClock, json::Opaque};
 use garcon_link::{
     cli_protocol::{CLI_REPLY_BYTES, CliHttpRequest, cli_request_bytes},
@@ -28,9 +29,8 @@ use garcon_link::{
 use http_body_util::{BodyExt, Full};
 use hyper::{HeaderMap, Method, Request, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
-use remote_faults::cli::{CONTROLLER, bind_dispatcher, gateway};
+use remote_faults::cli::{CONTROLLER, bind_dispatcher};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
 
 const CHUNK: usize = 64 * 1024;
 
@@ -91,7 +91,7 @@ impl ControllerCliRoutes for Routes {
     }
 }
 
-async fn request(endpoint: &RuntimeEndpoint, mutation: bool) -> (u16, Value) {
+async fn request(endpoint: &Endpoint, mutation: bool) -> (u16, Value) {
     let (method, path, body) = if mutation {
         (Method::POST, "/api/v1/chats/run", Bytes::from_static(b"{}"))
     } else {
@@ -101,7 +101,7 @@ async fn request(endpoint: &RuntimeEndpoint, mutation: bool) -> (u16, Value) {
 }
 
 async fn request_with_body(
-    endpoint: &RuntimeEndpoint,
+    endpoint: &Endpoint,
     method: Method,
     path: &str,
     body: Bytes,
@@ -111,13 +111,12 @@ async fn request_with_body(
 }
 
 async fn request_json(
-    endpoint: &RuntimeEndpoint,
+    endpoint: &Endpoint,
     method: Method,
     path: &str,
     body: Bytes,
 ) -> (u16, HeaderMap, Value) {
-    let addr = endpoint.base_url.strip_prefix("http://").unwrap();
-    let socket = TcpStream::connect(addr).await.unwrap();
+    let socket = endpoint.connect(None).await.unwrap().stream;
     let (mut sender, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
     let driver = tokio::task::spawn_local(conn);
     let response = sender
@@ -125,11 +124,7 @@ async fn request_json(
             Request::builder()
                 .method(method)
                 .uri(path)
-                .header("Host", addr)
-                .header(
-                    "Authorization",
-                    format!("Bearer {}", endpoint.local_capability),
-                )
+                .header("Host", "localhost")
                 .header(CLI_SERVER_INSTANCE_HEADER, CONTROLLER)
                 .header("Content-Type", "application/json")
                 .body(Full::new(body))
@@ -154,7 +149,7 @@ async fn missing_cli_handler_returns_the_original_retryable_service_error() {
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {
-            let endpoint = gateway(fixture).await;
+            let endpoint = fixture.start_cli_gateway().await;
             let (status, headers, body) =
                 request_json(&endpoint, Method::GET, "/api/v1/chats", Bytes::new()).await;
             assert_eq!(status, 503);
@@ -185,7 +180,7 @@ async fn a_forwarded_route_panic_answers_the_unhandled_route_error() {
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {
-            let endpoint = gateway(fixture).await;
+            let endpoint = fixture.start_cli_gateway().await;
             // The link and the dispatcher keep serving after each contained panic.
             for _ in 0..2 {
                 let (status, headers, body) =
@@ -235,7 +230,7 @@ async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {
-            let endpoint = gateway(fixture).await;
+            let endpoint = fixture.start_cli_gateway().await;
             for (path, original) in &turns {
                 let (status, forwarded) = request_with_body(&endpoint, Method::GET, path, Bytes::new()).await;
                 assert_eq!(status, 200, "{path}: {forwarded}");
@@ -270,7 +265,7 @@ async fn cli_http_gateway_rejects_and_cancels_oversized_replies_over_noise() {
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(Routes(state.clone()))),
         async |fixture| {
-            let endpoint = gateway(fixture).await;
+            let endpoint = fixture.start_cli_gateway().await;
             state.large.set(true);
             for (mutation, status, code) in [
                 (false, 413, "CLI_RESULT_TOO_LARGE"),
@@ -312,7 +307,7 @@ async fn encoded_request_limits_precede_route_effects_and_raw_errors_stay_opaque
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {
             calls.set(0);
-            let endpoint = gateway(fixture).await;
+            let endpoint = fixture.start_cli_gateway().await;
             let cap = cli_request_bytes(RpcLane::Bulk);
             let raw = format!("{{\"command\":\"{}\"}}", "x".repeat(cap - 15));
             assert!(raw.len() < cap);

@@ -54,7 +54,9 @@ jobs:
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
       - name: Build the shipped binaries
-        run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-cli
+        run: |
+          cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-cli
+          cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
 
       # Capture narrows backend loops without changing the routine Local lane's remote coverage.
       - name: Compare the original and shipped Local stacks

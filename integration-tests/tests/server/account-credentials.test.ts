@@ -7,9 +7,11 @@ import type { TicketBootstrap, TicketDetail, TicketWriteResult } from '../../../
 import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import { CLI_SERVER_INSTANCE_HEADER } from '../../../contract/server-runtime.js';
+import { cliConfigDir, cliImplementation, cliRuntime, runCli } from '../../support/cli-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { GarconProcess } from '../../support/garcon-process.js';
+import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 const shellPrompt = 'credential-shell> ';
 
@@ -94,20 +96,34 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         for (const login of [credentials, { username: 'owner-after', password: credentials.password }]) {
           expect((await request('/api/v1/auth/login', 'POST', login)).status).toBe(401);
         }
-        expect((await request('/api/v1/auth/login', 'POST', { username: 'owner-after', password: 'synthetic-password-after' })).status).toBe(200);
-        const connection = await discoverRuntime({ configDir: fixture.executionDirs.config,
-          runtime: executorId === 'local' ? 'controller' : 'executor' });
-        const cliFetch = (path: string, method = 'GET', body?: unknown) => fetch(`${connection.baseUrl}${path}`, {
-          method, headers: { Authorization: `Bearer ${connection.localCapability}`, 'Content-Type': 'application/json',
-            [CLI_SERVER_INSTANCE_HEADER]: connection.instanceId },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-        const listed = await cliFetch(`/api/v1/tickets?assignee=user:${credentials.username}`);
-        const listBody = await listed.json() as { items: unknown[] };
-        expect(listed.status, JSON.stringify(listBody)).toBe(200);
-        expect(listBody.items).toHaveLength(1);
-        expect((await cliFetch('/api/v1/auth/password', 'PATCH', { currentPassword: 'synthetic-password-after', newPassword: 'forbidden-password' })).status)
-          .toBe(403);
+        const passwords = { currentPassword: 'synthetic-password-after', newPassword: 'forbidden-password' };
+        const verifyCredentials = async () => {
+          const login = (password: string) => request('/api/v1/auth/login', 'POST', { username: 'owner-after', password });
+          expect((await login(passwords.currentPassword)).status).toBe(200);
+          expect((await login(passwords.newPassword)).status).toBe(401);
+        };
+        const runtime = cliRuntime(fixture);
+        const configDir = cliConfigDir(fixture, runtime);
+        const listed = await runCli(fixture, ['ticket', 'list', '--assignee', `user:${credentials.username}`, '--json'], runtime);
+        expect(listed, listed.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(listed.stdout).items).toHaveLength(1);
+        if (cliImplementation(runtime) === 'rust') {
+          const denied = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime,
+            'unlisted-password-change', { body: JSON.stringify(passwords) });
+          if (runtime === 'controller') expect(denied).toEqual({ status: 404, body: null });
+          else expect(denied).toEqual({ status: 403, body: {
+            success: false, errorCode: 'CLI_ACCESS_DENIED', error: 'This operation is not available through the CLI gateway', retryable: false,
+          } });
+        } else {
+          const connection = await discoverRuntime({ configDir, runtime });
+          const denied = await fetch(`${connection.baseUrl}/api/v1/auth/password`, {
+            method: 'PATCH', headers: { Authorization: `Bearer ${connection.localCapability}`, 'Content-Type': 'application/json',
+              [CLI_SERVER_INSTANCE_HEADER]: connection.instanceId },
+            body: JSON.stringify(passwords),
+          });
+          expect(denied.status).toBe(403);
+        }
+        await verifyCredentials();
         held.releaseEcho();
         await replacement!.waitForTurnTerminal(chatId, turn.turnId!);
         await replacement!.close(); replacement = null;
@@ -120,6 +136,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
           baseUrl = restarted.baseUrl;
           expect(await (await request('/api/v1/auth/user')).json()).toEqual({ user: { id: credentials.username, username: 'owner-after' } });
           expect((await request('/api/v1/auth/user', 'GET', undefined, originalToken)).status).toBe(401);
+          await verifyCredentials();
         } finally { await restarted.stop(); }
       } finally { held.releaseEcho(); socket.close(); await replacement?.close(); }
     }, { executionBackend: backend, serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh', PS1: shellPrompt } });

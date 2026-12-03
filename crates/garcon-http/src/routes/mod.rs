@@ -38,7 +38,6 @@ mod project_path_resolver;
 pub mod project_resolution;
 pub mod prompt_refinement;
 pub mod pull_request_reviews;
-pub mod runtime;
 pub mod saved_searches;
 pub mod scheduled_prompts;
 pub mod session_name;
@@ -55,20 +54,15 @@ pub mod usage;
 
 use std::rc::Rc;
 
-use garcon_base::server_runtime::ServerRuntimeState;
-
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
 use super::http_route_types::Route;
 
 pub fn create_edge_routes(
-    runtime: Rc<ServerRuntimeState>,
-    workspace_name: Option<String>,
     static_routes: r#static::StaticRoutes,
     auth_routes: &Rc<auth::AuthRoutes>,
 ) -> Result<RouteMap<Route>, DuplicateRoute> {
     compose_routes([
         &auth::create_auth_routes(auth_routes),
-        &runtime::create_runtime_routes(runtime, workspace_name),
         &scheduled_prompts::create_scheduled_prompt_render_routes(Rc::new(
             garcon_js::clock::SystemClock,
         )),

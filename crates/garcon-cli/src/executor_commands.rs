@@ -56,6 +56,7 @@ fn require_executor(
 fn is_retryable_executor_read_error(error: &GarconClientError) -> bool {
     match error {
         GarconClientError::Transport(_) => true,
+        GarconClientError::BeforeDispatch(_) => error.is_retryable_before_dispatch(),
         GarconClientError::Http(error) => {
             error.retryable
                 && error.error_code.as_deref() != Some("CLI_CONTROLLER_CHANGED")

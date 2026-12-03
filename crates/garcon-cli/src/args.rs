@@ -108,7 +108,6 @@ const STRINGS: &[&str] = &[
     "definition",
     "config-dir",
     "runtime",
-    "server",
     "executor",
     "parent",
     "agent",
@@ -210,7 +209,6 @@ pub fn parse_cli_args(
             connection: CliConnectionOptions {
                 config_dir: String::new(),
                 runtime: RuntimeSelection::Auto,
-                server_url: None,
             },
             json: false,
         });
@@ -233,7 +231,6 @@ pub fn parse_cli_args(
     let connection = CliConnectionOptions {
         config_dir,
         runtime,
-        server_url: nonempty(&parsed, "server")?.map(str::to_owned),
     };
     let agent = nonempty(&parsed, "agent")?;
     let provider = nonempty(&parsed, "provider")?;
@@ -652,7 +649,7 @@ fn reject_except(
     allowed: &[&str],
 ) -> Result<(), CliError> {
     for flag in parsed.values.keys() {
-        if !matches!(*flag, "config-dir" | "runtime" | "server") && !allowed.contains(flag) {
+        if !matches!(*flag, "config-dir" | "runtime") && !allowed.contains(flag) {
             return Err(argument_error(format!(
                 "--{flag} cannot be used with {command}"
             )));

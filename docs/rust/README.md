@@ -12,7 +12,7 @@ not a service that the native deployment needs to run.
 | `garcon-server` | A controller with an in-process Local executor. It can also connect to remote executors. Its `executor` subcommand runs only the worker role. |
 | `garcon-controller` | A controller without an in-process executor. It serves the same workspace and browser interfaces, uses remote executors for execution, and reports Local as unavailable. |
 | `garcon-executor` | A standalone worker. It hosts provider processes, native history, files, Git/GH and PTYs, but does not own the controller workspace or serve its browser API. It can accept a controller connection or dial the controller. |
-| `garcon-cli` | The command-line client. It connects to the discovered controller or to an executor's loopback CLI gateway; it does not access controller storage directly. |
+| `garcon-cli` | The command-line client. It connects to the controller or executor gateway over the selected private local endpoint; it does not access controller storage directly. |
 
 Use the same Garcon release for the controller, worker and CLI. See the
 [command-line guide](../cli.md) for configuration, runtime selection and
@@ -52,9 +52,10 @@ GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-server" \
 
 Open the URL printed as `Started at <url>` and complete first-run setup. In
 another shell, pass the same configuration root to the CLI with
-`garcon-cli --config-dir <directory> list agents`. It discovers the selected
-port from the runtime descriptor. To use a remote-only controller, substitute
-`garcon-controller`; start a worker with the listener or dial options from the
+`garcon-cli --config-dir <directory> --runtime controller list agents`. It
+connects to the private endpoint independently of the web port. To use a
+remote-only controller, substitute `garcon-controller`; start a worker with the
+listener or dial options from the
 [pairing guide](../cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 

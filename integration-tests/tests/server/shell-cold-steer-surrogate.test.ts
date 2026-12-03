@@ -1,39 +1,14 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { SERVER_RUNTIME_FILENAME, parseServerRuntimeDescriptor } from '../../../contract/server-runtime.js';
 import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
-import { hasNodeErrorCode } from '../../../legacy/server/common/errors.js';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { withTimeout } from '../../support/deferred.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const invalidSource = 'A non-empty, well-formed Unicode shell command without NUL bytes is required.';
-
-async function readRuntime(path: string) {
-  try {
-    return parseServerRuntimeDescriptor(JSON.parse(await readFile(path, 'utf8')));
-  } catch (error) {
-    if (hasNodeErrorCode(error, 'ENOENT')) return null;
-    throw error;
-  }
-}
-
-async function replacementUrl(path: string, previousInstance: string) {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const runtime = await readRuntime(path);
-    if (runtime && runtime.instanceId !== previousInstance) {
-      const baseUrl = new URL(runtime.baseUrl);
-      baseUrl.hostname = '127.0.0.1';
-      return baseUrl.href.replace(/\/$/, '');
-    }
-    await Bun.sleep(20);
-  }
-  throw new Error('The replacement controller did not publish its runtime descriptor');
-}
 
 for (const executionBackend of remoteBackendsForTrace()) {
   test(`refuses an ill-formed Shell steer queued before executor discovery (${executionBackend})`, async () => {
@@ -51,22 +26,21 @@ for (const executionBackend of remoteBackendsForTrace()) {
         });
         await client.waitForTurnTerminal(chatId, initial.turnId);
         const { transcriptViewId } = await client.getMessages(chatId, { limit: 1 });
-        const runtimePath = join(fixture.dirs.config, SERVER_RUNTIME_FILENAME);
-        const runtime = await readRuntime(runtimePath);
-        if (!runtime) throw new Error('Expected controller runtime');
         const link = proxy;
+        const listening = Promise.withResolvers<string>();
         const restart = fixture.restartGarcon({
           preserveExecutorWorker: true,
           beforeStart: async () => { link.blackhole(); link.disconnect(); },
+          onListenerReady: listening.resolve,
         });
         let observer: GarconTestClient | undefined;
         try {
           let cursor: number;
           try {
-            const baseUrl = await Promise.race([
-              replacementUrl(runtimePath, runtime.instanceId),
+            const baseUrl = await withTimeout(Promise.race([
+              listening.promise,
               restart.then(() => { throw new Error('Executor reconnected before the steer'); }),
-            ]);
+            ]), 10_000, () => 'The replacement controller did not report listener readiness');
             observer = await GarconTestClient.connect(baseUrl, {
               authToken, executorId: client.executorId, traceAfterControllerRestart: true,
             });

@@ -189,19 +189,12 @@ async fn canonical_project_directory(cwd: &str) -> Result<String, CliError> {
 async fn connected_client(
     connection: &mut CliConnectionOptions,
     signal: &CancellationToken,
-    output: &mut CliOutput<impl Write, impl Write>,
 ) -> Result<GarconClient, CliError> {
-    let runtime = discover_runtime(
-        RuntimeDiscoveryOptions {
-            config_dir: &connection.config_dir,
-            runtime: connection.runtime,
-            server_url: connection.server_url.as_deref(),
-            signal: Some(signal),
-        },
-        |message| {
-            let _ = output.diagnostic(message);
-        },
-    )
+    let runtime = discover_runtime(RuntimeDiscoveryOptions {
+        config_dir: &connection.config_dir,
+        runtime: connection.runtime,
+        signal: Some(signal),
+    })
     .await?;
     connection.runtime = match runtime.runtime {
         RuntimeKind::Controller => RuntimeSelection::Controller,
@@ -240,7 +233,7 @@ async fn dispatch(
                     read_schedule_definition_stdin(tokio::io::stdin(), signal_ref).await?;
                 apply_schedule_definition_stdin(&mut command, &definition)?;
             }
-            let client = connected_client(&mut command.connection, signal, output).await?;
+            let client = connected_client(&mut command.connection, signal).await?;
             run_schedule_command(&command, &client, output, signal_ref, mark_submission).await?;
         }
         Command::Executor(mut command) => {
@@ -248,7 +241,7 @@ async fn dispatch(
                 let input = read_executor_connection_stdin(tokio::io::stdin(), signal_ref).await?;
                 apply_executor_connection_stdin(&mut command, &input)?;
             }
-            let client = connected_client(&mut command.connection, signal, output).await?;
+            let client = connected_client(&mut command.connection, signal).await?;
             run_executor_command(&command, &client, output, signal_ref, mark_submission).await?;
         }
         Command::Ticket(mut command) => {
@@ -256,7 +249,7 @@ async fn dispatch(
                 let input = read_ticket_stdin(tokio::io::stdin(), signal_ref).await?;
                 command = apply_ticket_stdin(command, &input)?;
             }
-            let client = connected_client(&mut command.connection, signal, output).await?;
+            let client = connected_client(&mut command.connection, signal).await?;
             run_ticket_command(&command, &client, output, signal_ref, mark_submission).await?;
         }
         Command::Start {
@@ -269,9 +262,9 @@ async fn dispatch(
             if invocation.executor_id.is_none() {
                 invocation.cwd = canonical_project_directory(&invocation.cwd).await?;
             }
-            let client = connected_client(&mut selector, signal, output).await?;
+            let client = connected_client(&mut selector, signal).await?;
             if let Some(executor) = &invocation.executor_id {
-                invocation.cwd = if executor == &client.default_executor_id {
+                invocation.cwd = if executor == client.default_executor_id() {
                     canonical_project_directory(&invocation.cwd).await?
                 } else {
                     requested_cwd.filter(|cwd| is_absolute_executor_path(&json!(cwd))).ok_or_else(||
@@ -313,7 +306,7 @@ async fn dispatch(
         }
         Command::Resume(invocation, input) => {
             let prompt = stdin_input(input, prompt_empty, false, signal).await?;
-            let client = connected_client(&mut selector, signal, output).await?;
+            let client = connected_client(&mut selector, signal).await?;
             run_prompt(
                 ConsultationInvocation::Resume(&invocation),
                 &prompt,
@@ -331,7 +324,7 @@ async fn dispatch(
             presentation,
         } => {
             let message = stdin_input(input, message_empty, false, signal).await?;
-            let client = connected_client(&mut selector, signal, output).await?;
+            let client = connected_client(&mut selector, signal).await?;
             let result = resume_chat_async(
                 ResumeChatAsyncInput {
                     chat_id: &chat_id,
@@ -373,7 +366,7 @@ async fn dispatch(
                 Some(input) => Some(stdin_input(input, message_empty, false, signal).await?),
                 None => None,
             };
-            let client = connected_client(&mut selector, signal, output).await?;
+            let client = connected_client(&mut selector, signal).await?;
             let deps = ChatForkDependencies::default();
             let on_target = |target: &ChatId| progress.fork_target = Some(target.clone());
             if let Some(message) = message {
@@ -445,7 +438,7 @@ async fn dispatch(
         Command::Row(command, input) => {
             let content = stdin_input(input, "", true, signal).await?;
             validate_add_row_content(&content)?;
-            let client = connected_client(&mut selector, signal, output).await?;
+            let client = connected_client(&mut selector, signal).await?;
             let response = add_row(&command, &content, &client, signal_ref, create_id).await?;
             if json_output {
                 write_json(output, &add_row_json_envelope(context(&client), &response))?;
@@ -454,7 +447,7 @@ async fn dispatch(
             }
         }
         command => {
-            let client = connected_client(&mut selector, signal, output).await?;
+            let client = connected_client(&mut selector, signal).await?;
             match command {
                 Command::List(command) => {
                     run_catalog_query(&command, &client, output, signal_ref).await?
@@ -583,7 +576,7 @@ async fn run_prompt(
 
 fn context(client: &GarconClient) -> CliAutomationContext<'_> {
     CliAutomationContext {
-        workspace: client.workspace_name.as_deref(),
+        workspace: client.workspace_name(),
         server_instance_id: client.server_instance_id(),
     }
 }

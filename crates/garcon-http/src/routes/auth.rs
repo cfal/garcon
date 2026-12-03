@@ -143,7 +143,7 @@ impl AuthRoutes {
     async fn register(&self, request: HttpRequest, context: HttpRouteContext) -> RouteResult {
         self.require_enabled()?;
         self.register_limiter
-            .check(request.headers(), Some(context.peer.ip()))?;
+            .check(request.headers(), context.peer_ip())?;
         let signal = request.body().cancellation().clone();
         let body = self.readers.read_username_write(request, &signal).await?;
         context.assert_workspace_write()?;
@@ -156,7 +156,7 @@ impl AuthRoutes {
     async fn login(&self, request: HttpRequest, context: HttpRouteContext) -> RouteResult {
         self.require_enabled()?;
         self.login_limiter
-            .check(request.headers(), Some(context.peer.ip()))?;
+            .check(request.headers(), context.peer_ip())?;
         let signal = request.body().cancellation().clone();
         let body = self.readers.read(request, &signal).await?;
         context.assert_workspace_write()?;
@@ -177,7 +177,7 @@ impl AuthRoutes {
             .ok_or_else(|| forbidden("Sign in to change credentials."))?;
         if self
             .credential_limiter
-            .check(request.headers(), Some(context.peer.ip()))
+            .check(request.headers(), context.peer_ip())
             .is_err()
         {
             return Err(DomainError::new(
@@ -216,7 +216,7 @@ impl AuthRoutes {
             return Err(forbidden("Only browser sessions can log out.").into());
         }
         self.logout_limiter
-            .check(request.headers(), Some(context.peer.ip()))?;
+            .check(request.headers(), context.peer_ip())?;
         if self.logout_active.replace(true) {
             return Err(DomainError::new(
                 ErrorCode::AUTH_BUSY,

@@ -10,7 +10,7 @@ they own, not by the binary that happens to link them.
 | --- | --- |
 | `garcon-server` | The combined executable: controller plus Local executor, with a worker subcommand. Keep application policy in the role crates. |
 | `garcon-controller` | Controller configuration, composition, listener lifecycle, workspace lease and shutdown. The standalone binary does not construct a Local executor. |
-| `garcon-executor` | Worker composition, provider roster, RPC handlers and loopback CLI gateway. Hosts the same runtime capabilities used by Local. |
+| `garcon-executor` | Worker composition, provider roster, RPC handlers and private local CLI gateway. Hosts the same runtime capabilities used by Local. |
 | `garcon-cli` | Commands, runtime discovery, HTTP client and presentation. A direct controller request and a delegated request use the same client contract. |
 | `garcon-http` | Browser HTTP routes and WebSockets, authenticated request handling, static assets, per-chat event delivery and controller-side CLI route dispatch. |
 | `garcon-execution` | Turn admission and settlement, queues, executor selection and continuity, controller-side remote client, fork and handoff orchestration. |
@@ -24,6 +24,7 @@ they own, not by the binary that happens to link them.
 | `garcon-link` | Secure, paired primary/bulk transport, RPC protocol, connection lifecycle and continuity primitives. Does not select execution targets. |
 | `garcon-contract` | Shared DTOs, protocol payloads, parsers and projections. No provider or storage ownership. |
 | `garcon-interface` | Runtime capability, provider integration and producer traits. Keep provider-specific code behind these ports. |
+| `garcon-ipc` | Account-private local streams, endpoint addresses and generation verification shared by the CLI client and both server roles. |
 | `garcon-base` | Shared logging, process, concurrency, persistence and diagnostic primitives. |
 | `garcon-js` | JavaScript-compatible JSON, numbers, strings, dates and paths where existing contracts require them. |
 | `garcon-tls`, `garcon-outbound` | TLS configuration and shared outbound network primitives. |

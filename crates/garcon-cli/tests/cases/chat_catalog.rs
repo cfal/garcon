@@ -20,7 +20,6 @@ fn chat_catalog_filters_paginates_and_formats_like_the_original() {
                 connection: CliConnectionOptions {
                     config_dir: "/synthetic".into(),
                     runtime: RuntimeSelection::Controller,
-                    server_url: None,
                 },
                 filter: text(function, args.first())?.unwrap().into(),
                 limit: args[1].as_u64().unwrap(),
