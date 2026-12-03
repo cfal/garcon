@@ -51,6 +51,9 @@ flowchart LR
 
 ## Inventory And Verification
 
+Source builds use the Cargo workspace in `server/`. The packaging commands
+still run from the repository root and stage artifacts under `dist/`.
+
 The draft contains exactly 11 assets:
 
 - `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,

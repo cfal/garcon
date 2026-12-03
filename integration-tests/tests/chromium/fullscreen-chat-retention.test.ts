@@ -12,7 +12,7 @@ import type {
   PersistedWorkspaceLayoutNode,
   PersistedWorkspaceLayoutV2,
 } from "../../../common/workspace-layout.js";
-import { TranscriptLedgerStore } from "../../../legacy/server/controller/ledger/store.js";
+import { TranscriptLedgerStore } from "../../../server/legacy/server/controller/ledger/store.js";
 import {
   withChromiumFixture,
   type ChromiumFixture,

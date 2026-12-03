@@ -1,0 +1,11 @@
+{
+  "module": "server/crates/garcon-ledger/tests/codec_oracle.ts",
+  "tests": [],
+  "inputs": "server/crates/garcon-ledger/tests/inputs/codec.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 255,
+  "sha256": "72ba38f0065adb30d46a363293ccea3b95889058de27411da3d85f016c48387f"
+}
