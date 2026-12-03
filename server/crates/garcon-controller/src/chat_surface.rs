@@ -14,7 +14,7 @@ mod startup_events;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 #[cfg(test)]
-pub(crate) use startup::{STARTUP_METADATA_CLOSE_GATE, StartupMetadataCloseGate};
+pub(crate) use startup::{StartupMetadataCloseGate, StartupObserver};
 
 use std::{collections::HashSet, path::Path, rc::Rc};
 

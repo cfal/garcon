@@ -5,7 +5,7 @@ use garcon_base::{
 use tokio::sync::oneshot;
 
 use super::*;
-use crate::chat_surface::{STARTUP_METADATA_CLOSE_GATE, StartupMetadataCloseGate};
+use crate::chat_surface::{StartupMetadataCloseGate, StartupObserver};
 
 async fn refuses_bad_state_at_startup(file_name: &str, in_workspace: bool) {
     for is_directory in [false, true] {
@@ -71,23 +71,81 @@ async fn refuses_to_listen_with_corrupt_or_unreadable_settings_at_startup() {
 }
 
 #[tokio::test]
+async fn startup_repair_gate_belongs_to_the_controller_being_started() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let other_root = tempfile::tempdir().unwrap();
+            let (release, hold) = oneshot::channel();
+            let resources = ControllerResources {
+                startup_observer: StartupObserver {
+                    repair: Some(hold),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+
+            let other = Controller::start_without_local(config(other_root.path()))
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), other.shutdown())
+                .await
+                .expect("the other controller took the repair gate")
+                .unwrap();
+
+            let controller = Controller::start_with_resources(
+                config(root.path()),
+                async |_| Ok(None),
+                resources,
+                Rc::new(create_logger("server")),
+                bind_listener,
+            )
+            .await
+            .unwrap();
+            assert!(!controller.chats().startup_tasks().is_empty());
+            release.send(()).unwrap();
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let resources = ControllerResources::default();
-            let outer_cleanup = resources.closed.clone();
             let (arm, armed) = oneshot::channel();
             let (resume, wait) = oneshot::channel();
             let (closed, reached) = oneshot::channel();
-            assert!(
-                STARTUP_METADATA_CLOSE_GATE
-                    .replace(Some(StartupMetadataCloseGate {
+            let resources = ControllerResources {
+                startup_observer: StartupObserver {
+                    metadata_close: Some(StartupMetadataCloseGate {
                         resume: wait,
                         closed,
-                    }))
-                    .is_none()
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let outer_cleanup = resources.closed.clone();
+
+            let other_root = tempfile::tempdir().unwrap();
+            let other = Controller::start_with_resources(
+                config(other_root.path()),
+                async |context| {
+                    fs::write(context.workspace_dir.join("chat-boards.json"), b"{bad").await?;
+                    Ok(None)
+                },
+                ControllerResources::default(),
+                Rc::new(create_logger("server")),
+                async |_, _, _| panic!("listener bound after chat surface startup failed"),
             );
+            let error = tokio::time::timeout(Duration::from_secs(10), other)
+                .await
+                .expect("the other controller took the metadata close gate")
+                .err()
+                .expect("malformed chat boards");
+            assert!(error.to_string().contains("chat-boards.json"), "{error}");
 
             let mut startup = tokio::task::spawn_local(Controller::start_with_resources(
                 config(root.path()),
@@ -134,6 +192,49 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
                 .release()
                 .await
                 .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn dropped_or_failed_setup_drops_both_startup_gates() {
+    LocalSet::new()
+        .run_until(async {
+            for run_setup in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let (release, repair) = oneshot::channel();
+                let (resume, wait) = oneshot::channel();
+                let (closed, mut reached) = oneshot::channel();
+                let resources = ControllerResources {
+                    startup_observer: StartupObserver {
+                        repair: Some(repair),
+                        metadata_close: Some(StartupMetadataCloseGate {
+                            resume: wait,
+                            closed,
+                        }),
+                    },
+                    ..Default::default()
+                };
+                let setup = Controller::start_with_resources(
+                    config(root.path()),
+                    async |_| Err("Synthetic Local setup failure".into()),
+                    resources,
+                    Rc::new(create_logger("server")),
+                    async |_, _, _| panic!("listener bound after setup failed"),
+                );
+                if run_setup {
+                    let error = setup.await.err().expect("setup should fail");
+                    assert_eq!(error.to_string(), "Synthetic Local setup failure");
+                } else {
+                    drop(setup);
+                }
+                assert!(release.is_closed(), "setup left the repair gate armed");
+                assert!(resume.is_closed(), "setup left the close gate armed");
+                assert_eq!(
+                    reached.try_recv(),
+                    Err(oneshot::error::TryRecvError::Closed)
+                );
+            }
         })
         .await;
 }
