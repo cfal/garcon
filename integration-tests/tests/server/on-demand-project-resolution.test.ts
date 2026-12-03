@@ -12,6 +12,7 @@ import { userContents } from '../../support/chat-assertions.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { waitForIndexedAppend } from '../../support/search-settlement-barrier.js';
 
 describe('on-demand project resolution', () => {
   test('keeps unavailable chats readable and rejects new work until the folder returns', async () => {
@@ -59,9 +60,10 @@ describe('on-demand project resolution', () => {
         resolution: { kind: 'unavailable', reason: 'not-found' },
       });
 
+      const restoredContent = 'run after project restore';
       const retryRequest = fixture.client.directRunRequest({
         chatId,
-        content: 'run after project restore',
+        content: restoredContent,
         agent: fixture.directAgents.openAi,
         clientRequestId: 'request-project-restore',
         clientMessageId: 'message-project-restore',
@@ -92,15 +94,27 @@ describe('on-demand project resolution', () => {
       expect(await resolveChatProject(fixture.client, chatId, projectPath)).toMatchObject({
         resolution: { kind: 'available', effectiveProjectKey: projectPath },
       });
-      const resumed = await fixture.client.runChat({
-        ...retryRequest,
-        transcriptViewId: before.transcriptViewId,
-      });
+      const reply = fixture.fakeProviders.openAi.holdNext({ lastUserText: restoredContent });
+      const inputCursor = fixture.client.markEvents();
+      let resumed: Awaited<ReturnType<GarconTestClient['runChat']>>;
+      let replyCursor: number;
+      try {
+        resumed = await fixture.client.runChat({
+          ...retryRequest,
+          transcriptViewId: before.transcriptViewId,
+        });
+        await reply.received;
+        await waitForIndexedAppend(fixture.client, inputCursor, 'restored project input');
+        replyCursor = fixture.client.markEvents();
+      } finally {
+        reply.releaseEcho();
+      }
       await fixture.client.waitForTurnTerminal(chatId, resumed.turnId);
       expect((await fixture.client.getMessages(chatId)).transcriptViewId).toBe(
         before.transcriptViewId,
       );
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount + 1);
+      await waitForIndexedAppend(fixture.client, replyCursor, 'restored project reply');
     });
   }, 30_000);
 
