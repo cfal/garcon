@@ -2,6 +2,81 @@
 
 Compare Bun and Rust within each session only. The earlier run and the lift candidate used different machines.
 
+## Agent Catalog, Pin, Delete and Paging Lift (2026-12-02, 8 vCPUs)
+
+Targets from [BENCHMARKS-E2E.md](BENCHMARKS-E2E.md), where native trailed Bun: the agent catalog (+81%), pin (+16%) and delete (+8%), and transcript pages at 16 clients, still 8 to 10% behind Bun after the section below. Base is `cd4e2fd20`. "Probe" is base plus the PATH probe change; "new" is probe plus stable ledger statement plans. All native builds use the `dist` profile.
+
+### Method
+
+- Intel Xeon E3-1270 v6, 8 available cores, Linux 6.8.0-142-generic, overlay root filesystem, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- Chat actions: a focused driver (not committed) on the end-to-end benchmark's integration fixture (authentication, the scripted OpenAI-compatible provider, the fixture's system `PATH`) and one Direct chat with one turn. Per configuration it times sequential catalog reads, then reads the catalog from `garcon-bench` for 5 s after 1 s of warm-up at one client (rate and CPU per request of the server process tree), then times 40 pin toggles and, after 20 unmeasured forks, 20 deletes.
+- Pages: the transcript-page rows of [the driver](parity/bench.ts) (seeded 10,000-row ledger, 100-row pages, 16 clients, 5 s after 2 s of warm-up), run by a focused copy.
+- Configurations rotate per round, three rounds per run. Each value is the median of the per-round values with the observed range. Every build and run held the machine-wide lock, and before each configuration the driver waited for a 1-minute load below 3. In run B that wait timed out in the first two rounds (start loads 10.2 to 10.7, from other sessions' work outside the lock); runs A, C and P started every configuration at 2.3 to 2.98. Start loads are listed with each table.
+
+### Where the Time Went
+
+A temporary instrumented build (removed before commit) timed each step.
+
+- **Agent catalog:** the route waits for every integration's catalog snapshot. Pi's snapshot runs model discovery on every read while the Pi CLI is missing, as the original does, since a missing binary is not cached. On this host `/usr/local/bin/pi` links into a directory the user cannot search. Bun's spawn searches `PATH` as `which` does and fails without starting a process; the native probe skipped the launch only when every candidate's `stat` failed with `ENOENT` or `ENOTDIR`, so `EACCES` made it try a spawn for each `PATH` entry up to the unsearchable one and then a forked `execvp`. In the instrumented build at loads of 7 to 10 that held the event loop for 4 to 66 ms per read (1.1 ms of CPU per read in the `dist` build at a load below 3), and every other entry of the response waited behind it. The outcome reported, `Executable not found in $PATH: "pi"`, was the same as without the launch.
+- **Pin:** the pin write publishes a settings snapshot, which reads the same catalog inline before the response is written, so pin carried the same Pi launch. The writes themselves match the original step by step (one atomic write with a file and a directory sync).
+- **Delete:** the same steps, writes and syncs as the original in the same order: the ownership journal, `chats.json`, closing and renaming the chat's ledger, the journal again, then the two settings writes, with provider release detached. No extra sync, rewrite or wait was found, and at a load below 3 base did not trail Bun (table below). Nothing was changed.
+- **Pages:** of the route's 405 us per read under 16 clients, the lookups of the current session row and of the newest resend candidate took about 34 us each although they return at most one row, and the 100-row page query 73 to 83 us before its rows were decoded. SQLite 3.54.1, bundled with rusqlite, recompiles a cached statement of the form `view_id = ? ... ORDER BY ordinal` every time the view is bound again (`StatementStatus::RePrepare` equals runs minus one); Bun's SQLite 3.53.4 keeps the plan. On the seeded ledger, alone: the session query took 19.9 us with and 3.9 us without recompilation, the newest resend row 15.4 and 4.5 us, the 100-row page 40.3 and 27.9 us.
+
+### Changes
+
+- `probe_executable` also treats `EACCES`, `ELOOP` and `ENAMETOOLONG` from a candidate's `stat` as absence. `execve` meets the same error on that path, so no candidate it skips could have started; any other existing candidate is still launched and classified by the real spawn. Pi model discovery, Cursor's CLI probes and the Claude and Amp auth checks use it.
+- Ledger connections enable SQLite's query planner stability guarantee (`SQLITE_DBCONFIG_ENABLE_QPSG`), so a statement keeps the plan chosen when it was prepared, as the original's SQLite does for these statements. `EXPLAIN QUERY PLAN` is unchanged for the page and resend statements, the session statement names its index, and a plan never changes results.
+
+### Results
+
+Agent catalog from `garcon-bench` at one client (run C, start loads 2.84 to 2.98):
+
+| Configuration | Requests/s | CPU per read (us) | p50 (us) |
+| --- | ---: | ---: | ---: |
+| Bun original | 2,550 (2,540..2,558) | 406 (405..409) | 368 |
+| Native base | 702 (698..711) | 1,422 (1,401..1,439) | 1,396 |
+| Native probe | 2,927 (2,925..2,950) | 316 (315..317) | 331 |
+| Native new | 2,936 (2,899..2,994) | 316 (313..320) | 328 |
+
+Run B (start loads 10.2 to 10.7, third round 2.87 to 5.32) gave the same order: Bun 2,433 req/s and 423 us, base 695 and 1,439 us, probe 2,877 and 323 us, new 2,839 and 329 us. Native now serves the catalog 15% faster than Bun at 22% less CPU; base was at 28% of Bun's rate.
+
+Chat actions, request to response (run A: Bun, base and new, start loads 2.88 to 2.98; run C: all four, 2.84 to 2.98):
+
+| Flow | Run | Bun original | Native base | Native probe | Native new |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Agent catalog, 200 sequential reads (ms) | A | 2.14 (2.04..2.36) | 2.41 (2.35..2.62) | | 1.83 (1.82..2.23) |
+| Pin chat, 40 toggles (ms) | A | 84.13 (73.63..97.98) | 87.54 (75.50..101.79) | | 72.74 (63.56..78.83) |
+| Pin chat, 40 toggles (ms) | C | 83.95 (80.62..92.42) | 93.18 (91.08..96.30) | 70.01 (61.93..74.41) | 70.54 (64.82..75.02) |
+| Delete chat, 20 deletes (ms) | A | 253.36 (246.99..307.49) | 254.86 (238.31..375.85) | | 228.01 (227.97..307.52) |
+| Delete chat, 20 deletes (ms) | C | 267.65 (233.43..364.98) | 233.84 (233.73..249.71) | 247.06 (219.76..268.71) | 245.65 (235.34..249.07) |
+
+Pin was lower than base in every round of both runs, and the probe change alone accounts for it. Delete is bound by file and directory syncs on this disk (single syncs took 36 to 185 ms under load); the native builds overlap each other and Bun, so this session shows no delete gap to close.
+
+The end-to-end benchmark itself (`integration-tests/bench/e2e-benchmark.ts`, 10 iterations in sessions of 5, once with base and once with new; start loads 1.98 and 2.94, end loads 3.59 and 5.12) confirms the catalog: native minus Bun went from +3.9 ms (6.5 against 2.6 ms) to +0.2 ms (2.7 against 2.5 ms). Its 10-sample medians of the sync-bound actions are within that session's noise: pin went from -8.0 to +11.6 ms against Bun and delete from -49.9 to -0.3 ms, while rename, whose code neither change touches, went from +8.1 to +18.9 ms.
+
+Transcript pages at 16 clients (run P):
+
+| Workload | Bun original | Native base | Native new | New vs. Bun | New vs. base | Start loads (Bun / base / new) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Transcript page, newest (req/s) | 2,868.4 (2,836.0..2,902.0) | 2,622.0 (2,560.8..2,630.0) | 3,234.6 (3,051.6..3,328.0) | +12.8% | +23.4% | 2.86, 2.47, 2.56 / 2.88, 2.54, 2.34 / 2.78, 2.75, 2.43 |
+| Transcript page, deep (req/s) | 2,804.0 (2,798.0..2,816.0) | 2,651.6 (2,648.4..2,670.0) | 3,140.0 (3,005.8..3,318.0) | +12.0% | +18.4% | same |
+
+| Workload | Bun CPU/op (us) | Base CPU/op (us) | New CPU/op (us) | Bun p99 (ms) | Base p99 (ms) | New p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Transcript page, newest | 371 | 382 | 310 | 11.68 | 8.31 | 6.12 |
+| Transcript page, deep | 370 | 377 | 318 | 11.66 | 8.00 | 6.40 |
+
+Every round of the new build was faster than every round of base and of Bun.
+
+### Tried Without Effect
+
+- Building the bundled SQLite without `SQLITE_ENABLE_STAT4`, which Bun's build lacks: the page statements were still recompiled on every rebind, at the same cost. Not committed.
+
+### Regression Guards
+
+- `a_candidate_behind_an_unsearchable_directory_is_not_launched` (`garcon-agents-common`) fails if a probe launches through a directory it cannot search.
+- `ledger_reads_keep_their_compiled_plan_when_the_view_is_bound_again` (`garcon-ledger` storage tests) fails if ledger statements are recompiled when the view is bound again.
+
 ## Merged Optimizations (2026-12-02, 8 vCPUs)
 
 The two lift branches below, merged at `cd4e2fd20`, against their base `4399d3633` and the Bun original, in one session. This checks the rows each branch targeted after both are combined, plus two control rows neither branch should move.
