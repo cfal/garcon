@@ -64,7 +64,8 @@ jobs:
           log="$RUNNER_TEMP/ipc-endpoint.log"
           TMPDIR=/tmp cargo test --locked -p garcon-ipc --lib -- --show-output | tee "$log"
           grep -q 'test unix::tests::both_roles_count_encoded_bytes_including_the_leaf ... ok' "$log"
-          grep -q '^test result: ok\. 13 passed; 0 failed; 1 ignored;' "$log"
+          grep -q 'test unix::tests::peer_close_before_credential_check ... ok' "$log"
+          grep -q '^test result: ok\. 14 passed; 0 failed; 1 ignored;' "$log"
           echo 'Both roles bound a 103-byte path and refused a 104-byte path.'
 
       - name: Test peer credentials and stale namespace with two macOS accounts
