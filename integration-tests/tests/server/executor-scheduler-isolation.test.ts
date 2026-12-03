@@ -3,11 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ScheduledPrompt, ScheduledPromptDefinitionInput } from '../../../common/scheduled-prompts.js';
-import { ScheduledPromptDispatcher } from '../../../legacy/server/controller/scheduled-prompts/dispatcher.js';
-import { ScheduledPromptRunLog } from '../../../legacy/server/controller/scheduled-prompts/run-log.js';
-import { ScheduledPromptScheduler, cronExpressionForUtcInstant, type CronRuntime } from '../../../legacy/server/controller/scheduled-prompts/scheduler.js';
-import { ScheduledPromptStore } from '../../../legacy/server/controller/scheduled-prompts/store.js';
-import { remoteFixture } from '../../../legacy/server/remote/__tests__/integration-fixture.js';
+import { ScheduledPromptDispatcher } from '../../../server/legacy/server/controller/scheduled-prompts/dispatcher.js';
+import { ScheduledPromptRunLog } from '../../../server/legacy/server/controller/scheduled-prompts/run-log.js';
+import { ScheduledPromptScheduler, cronExpressionForUtcInstant, type CronRuntime } from '../../../server/legacy/server/controller/scheduled-prompts/scheduler.js';
+import { ScheduledPromptStore } from '../../../server/legacy/server/controller/scheduled-prompts/store.js';
+import { remoteFixture } from '../../../server/legacy/server/remote/__tests__/integration-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 
 class ManualCron implements CronRuntime {

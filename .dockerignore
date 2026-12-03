@@ -3,10 +3,10 @@
 web/build
 native/**
 !native/package.json
-target
-crates/*/tests/cases
-parity/**
-!parity/package.json
+server/target
+server/crates/*/tests/cases
+server/parity/**
+!server/parity/package.json
 dist
 out
 .idea
