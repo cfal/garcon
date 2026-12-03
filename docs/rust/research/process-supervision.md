@@ -2,19 +2,19 @@
 
 ## Where the original uses it
 
-- `legacy/server/runtime/git/run.ts:20-43,174-228` spawns Git directly with an
+- `server/legacy/server/runtime/git/run.ts:20-43,174-228` spawns Git directly with an
   executor-local cwd, separate bounded output pipes and a choice of stdin.
   It explicitly owns cancellation of the process group.
-- `legacy/server-agents/codex/src/agents/codex/app-server/client.ts:112-141,576-598`
+- `server/legacy/server-agents/codex/src/agents/codex/app-server/client.ts:112-141,576-598`
   holds a long-lived piped stdio process and escalates on shutdown.
-- `legacy/server-agents/claude/src/agents/claude/claude-cli.ts:940`,
+- `server/legacy/server-agents/claude/src/agents/claude/claude-cli.ts:940`,
   `cli-process-transport.ts:66,249-252,291`, and
-  `legacy/server-agents/common/src/acp/transport.ts:60-72,110,189` use separate
+  `server/legacy/server-agents/common/src/acp/transport.ts:60-72,110,189` use separate
   pipe/exit controls for protocol processes.
 - Not all agents use Bun.spawn:
-  `legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:1,94-105`
+  `server/legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:1,94-105`
   uses Node child_process and observes termination beyond server readiness.
-  `legacy/server-agents/common/src/lifecycle/process-exit-fence.ts:35-44` fences
+  `server/legacy/server-agents/common/src/lifecycle/process-exit-fence.ts:35-44` fences
   state until the process actually exits, not just until a signal is issued.
 
 ## Behavior the port must keep

@@ -2,11 +2,11 @@ import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import createFilesRoutes from '../../../legacy/server/controller/routes/files.js';
-import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';
-import { FilesService } from '../../../legacy/server/runtime/files/service.js';
-import { ExecutionRuntime } from '../../../legacy/server/runtime/execution-runtime.js';
-import { runtimeAdapter, RUNTIME_BACKENDS } from '../../../legacy/server/remote/__tests__/runtime-adapter.js';
+import createFilesRoutes from '../../../server/legacy/server/controller/routes/files.js';
+import { ChatRegistry } from '../../../server/legacy/server/controller/chats/store.js';
+import { FilesService } from '../../../server/legacy/server/runtime/files/service.js';
+import { ExecutionRuntime } from '../../../server/legacy/server/runtime/execution-runtime.js';
+import { runtimeAdapter, RUNTIME_BACKENDS } from '../../../server/legacy/server/remote/__tests__/runtime-adapter.js';
 
 for (const backend of RUNTIME_BACKENDS) test(`an HTTP disconnect cancels a tree read without an unhandled route error (${backend})`, async () => {
   const root = await mkdtemp(join(tmpdir(), 'files-http-cancel-'));

@@ -2,13 +2,13 @@
 
 ## Where the original uses it
 
-- `legacy/server/controller/auth/service.ts:14-21,44-56,115-134` uses Bun's asynchronous
+- `server/legacy/server/controller/auth/service.ts:14-21,44-56,115-134` uses Bun's asynchronous
   password API with bcrypt cost 12 for writes and auto-detected verification.
   `common/auth.ts:36-65` measures password length in UTF-16 code units.
-- `legacy/server/controller/auth/token.ts:18-64` signs and verifies HS256 tokens
+- `server/legacy/server/controller/auth/token.ts:18-64` signs and verifies HS256 tokens
   with `jsonwebtoken@9.0.3`, then validates claims against the durable account
-  and session. `legacy/server/controller/config.ts:139,266` defaults expiry to `30d`.
-  `legacy/server/controller/auth/store.ts:35-65` loads a string secret from the auth
+  and session. `server/legacy/server/controller/config.ts:139,266` defaults expiry to `30d`.
+  `server/legacy/server/controller/auth/store.ts:35-65` loads a string secret from the auth
   store; the generated secret is 32 random bytes encoded as hex.
 
 ## Behavior the port must keep
@@ -28,7 +28,7 @@
   `sid`, a nonempty `sub`, a positive safe-integer `credentialRevision`,
   an implicit `iat` in seconds and a numeric `exp`. Credential changes re-sign
   the existing session's exact expiry instead of extending it
-  (`legacy/server/controller/auth/token.ts:18-32`, `common/auth.ts:92-101`).
+  (`server/legacy/server/controller/auth/token.ts:18-32`, `common/auth.ts:92-101`).
 - Preserve `jsonwebtoken` duration parsing: string values go through `ms`
   then floor to whole seconds with the issue timestamp; a bare numeric string
   is milliseconds, not seconds. At verification, normal expiry fails when
@@ -76,7 +76,7 @@ key. Duration samples use a fixed issue time of 1700000000.
 
 ## Sources
 
-- Original modules above; installed `legacy/server/node_modules/jsonwebtoken/{sign.js,verify.js,lib/timespan.js}`
+- Original modules above; installed `server/legacy/server/node_modules/jsonwebtoken/{sign.js,verify.js,lib/timespan.js}`
   and `ms` dependency.
 - [Bun password hashing docs](https://bun.com/docs/runtime/hashing) and
   [bcrypt source](https://docs.rs/bcrypt/0.19.3/src/bcrypt/lib.rs.html).

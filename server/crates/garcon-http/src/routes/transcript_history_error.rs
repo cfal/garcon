@@ -1,0 +1,198 @@
+//! Ports `server/legacy/server/controller/routes/transcript-history-error.ts`.
+
+use std::error::Error;
+
+use garcon_base::{
+    domain_error::as_domain_error,
+    http_error::json_error,
+    log::{Logger, create_logger},
+};
+use garcon_contract::{
+    chat_view::{ChatHistoryState, UnavailableChatHistoryResponse},
+    error_codes::ErrorCode,
+};
+use garcon_ledger::{
+    errors::{LedgerError, safe_fence_diagnostic},
+    view_reader::TranscriptHistoryUnavailableError,
+};
+use http::StatusCode;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    http_route::response,
+    http_route_types::RouteResult,
+    json_route::{json_response, unknown_error_response},
+};
+
+pub(super) fn stale_transcript_view() -> RouteResult {
+    Ok(json_error(
+        "Transcript view changed while paging",
+        409.0,
+        Some("STALE_TRANSCRIPT_VIEW"),
+        Some(false),
+        None,
+    )?
+    .map(Some))
+}
+
+pub(super) fn transcript_history_error(
+    error: &(dyn Error + 'static),
+    chat_id: &str,
+    signal: &CancellationToken,
+) -> RouteResult {
+    transcript_history_error_with_logger(error, chat_id, signal, &create_logger("routes:chats"))
+}
+
+pub(super) fn transcript_history_error_with_logger(
+    error: &(dyn Error + 'static),
+    chat_id: &str,
+    signal: &CancellationToken,
+    logger: &dyn Logger,
+) -> RouteResult {
+    if signal.is_cancelled() {
+        return Ok(response(StatusCode::from_u16(499)?, None));
+    }
+    describe_history_error(error, chat_id, logger)
+}
+
+fn describe_history_error(
+    error: &(dyn Error + 'static),
+    chat_id: &str,
+    logger: &dyn Logger,
+) -> RouteResult {
+    let unavailable = error.downcast_ref::<TranscriptHistoryUnavailableError>();
+    if let Some(unavailable) = unavailable
+        && matches!(
+            &unavailable.history_state,
+            ChatHistoryState::Degraded { error_code, .. } if error_code == "LEDGER_FENCED"
+        )
+    {
+        if let Some(cause) = unavailable.source() {
+            logger.warn(&format!(
+                "Transcript ledger read is fenced. {:?}",
+                safe_fence_diagnostic(cause)
+            ));
+        } else {
+            logger.warn("Transcript ledger read is fenced.");
+        }
+        return history_unavailable(chat_id, unavailable.history_state.clone());
+    }
+    logger.error(&format!(
+        "sessions: error reading messages for {chat_id}: {error}"
+    ));
+    if matches!(
+        error.downcast_ref::<LedgerError>(),
+        Some(LedgerError::StaleView { .. })
+    ) {
+        return stale_transcript_view();
+    }
+    if as_domain_error(error)
+        .is_some_and(|error| error.code == ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE)
+    {
+        return history_unavailable(
+            chat_id,
+            ChatHistoryState::Degraded {
+                error_code: "CARRYOVER_HISTORY_UNAVAILABLE".into(),
+                retryable: false,
+            },
+        );
+    }
+    if let Some(unavailable) = unavailable {
+        return history_unavailable(chat_id, unavailable.history_state.clone());
+    }
+    unknown_error_response(error)
+}
+
+fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteResult {
+    Ok(json_response(
+        StatusCode::OK,
+        &UnavailableChatHistoryResponse {
+            history_state,
+            chat_id: chat_id.to_owned(),
+            messages: [],
+        },
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use garcon_base::{
+        domain_error::DomainError,
+        log::{LogLevel, LogMethod, ScopedLogger, Sink},
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Logs(RefCell<Vec<(LogMethod, String)>>);
+
+    impl Sink for Logs {
+        fn write(&self, level: LogMethod, line: &str) {
+            self.0.borrow_mut().push((level, line.to_owned()));
+        }
+    }
+
+    #[test]
+    fn logs_only_sanitized_fence_identifiers_and_never_the_underlying_cause_detail() {
+        const CHAT: &str = "1000000000000001";
+        const PRIVATE: &str = "/synthetic-private-path/ledger.sqlite";
+        let cause = LedgerError::Fenced {
+            chat_id: CHAT.into(),
+            cause: DomainError::new_validation(format!("cannot open {PRIVATE}")).into(),
+        };
+        let error =
+            TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(cause.into()));
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
+        let reply = describe_history_error(&error, CHAT, &logger).unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"chatId":CHAT,"messages":[],
+            "historyState":{"kind":"degraded","errorCode":"LEDGER_FENCED","retryable":false}})
+        );
+        let records = logs.0.borrow();
+        let [(level, line)] = records.as_slice() else {
+            panic!("unexpected log events: {records:?}");
+        };
+        assert_eq!(*level, LogMethod::Warn);
+        assert!(
+            line.starts_with(
+                "[routes:chats] Transcript ledger read is fenced. SafeFenceDiagnostic"
+            )
+        );
+        assert!(line.contains(r#"cause_name: "ValidationDomainError""#));
+        assert!(line.contains(r#"cause_code: "VALIDATION_FAILED""#));
+        assert!(!line.contains(CHAT));
+        assert!(!line.contains(PRIVATE));
+    }
+
+    #[test]
+    fn tlv5_test_09_probes_generic_history_error_forwarding() {
+        const PRIVATE: &str = "synthetic-private-generic-history-error";
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
+        let reply =
+            describe_history_error(&std::io::Error::other(PRIVATE), "diagnostic-chat", &logger)
+                .unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body["errorCode"], "INTERNAL_ERROR");
+        assert!(!body.to_string().contains(PRIVATE));
+        let records = logs.0.borrow();
+        let [(level, line)] = records.as_slice() else {
+            panic!("unexpected log events: {records:?}");
+        };
+        assert_eq!(*level, LogMethod::Error);
+        assert!(
+            line.starts_with(
+                "[routes:chats] sessions: error reading messages for diagnostic-chat:"
+            )
+        );
+        eprintln!("Native generic history diagnostic: {line}");
+    }
+}
