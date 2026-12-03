@@ -18,7 +18,6 @@ Common options and environment variables:
 - `GARCON_BASE_PATH` / `--base-path`: URL mount for the webapp, API, and WebSockets. Defaults to the origin root; requires a restart, not a rebuild.
 - `GARCON_PUBLIC_URL` / `--public-url`: external HTTP(S) base URL for executor onboarding and shared-page metadata. Its pathname must match the configured base path.
 - `GARCON_TRUST_PROXY` / `--trust-proxy`: use `X-Forwarded-For` and `X-Real-IP` for client addresses in rate limits. Set it only behind a proxy that overwrites those headers.
-- `--runtime-origin`: overrides the listener origin the controller publishes in `runtime.json` for CLI discovery.
 - `GARCON_CONFIG_DIR` / `--config-dir`: base config directory. Defaults to `~/.garcon` from `HOME`; Windows uses `%USERPROFILE%\.garcon` and ignores `HOME`.
 - `GARCON_WORKSPACE` / `--workspace`: named workspace under the config directory.
 - `GARCON_WORKSPACE_DIR` / `--workspace-dir`: explicit workspace directory.
@@ -69,8 +68,8 @@ example, an nginx `location /tools/garcon/` with `proxy_pass http://127.0.0.1:80
 rewrite response bodies. Forwarded headers never determine the mount. Configure
 the external scheme and host with `--public-url` when TLS terminates upstream.
 
-Controller CLI discovery includes the mount automatically. The executor's private
-CLI gateway and independent listener remain unchanged. Deployments assume one
+The mount applies to public HTTP and WebSockets, not the private CLI endpoint.
+The executor's private CLI gateway and independent listener are unchanged. Deployments assume one
 Garcon instance per server/origin; URL prefixes do not isolate browser storage.
 When moving an existing installation to a different prefix, close its tabs and
 clear its old service-worker registration/site data before reopening it. This
@@ -157,7 +156,7 @@ Disabling either grant cancels the old CLI authorization lease without stopping
 the worker or its running agents. Provider credentials already disclosed to a
 worker cannot be recalled by revoking an assignment.
 
-Worker-launched terminals and provider subprocesses inherit the config root and `GARCON_RUNTIME=executor`. Ordinary shells default to automatic selection, described below. Access grants are workspace-wide, including permission decisions and agent execution on other hosts. Provider sandboxes may independently block loopback HTTP.
+Worker-launched terminals and provider subprocesses inherit the config root and `GARCON_RUNTIME=executor`. Ordinary shells default to automatic selection, described below. Access grants are workspace-wide, including permission decisions and agent execution on other hosts. A provider sandbox can independently deny access to the local CLI endpoint.
 
 Every executor connection requires [Noise NNpsk0 encryption](https://github.com/cfal/noise-ws/tree/6cf4a4b2ab25d300316a21c23cbcef1bb3558556), on both `ws:` and `wss:`. Each physical reconnect negotiates fresh keys before the existing authenticated Garcon session resumes. There is no plaintext fallback. Upgrade the controller and all workers together. The pinned library is new and unaudited; vector, interoperability, and integration tests are not a security audit. Bun 1.4.2 or later is required.
 
@@ -221,8 +220,9 @@ executor IDs, unlike the executor-scoped execution catalog from `list providers`
 Inbound creation inherits the controller's public URL by default. An optional
 `--advertise-url` supplies a reachable, secret-free per-executor override; the
 literal `{executorId}` is expanded atomically before saving, preserving arbitrary
-proxy paths and query strings. Generated URLs are not saved. Direct HTTP requests
-can fall back to their Host as a suggestion, which may be loopback for a local CLI.
+proxy paths and query strings. Generated URLs are not saved. Requests on the
+web listener can fall back to their validated Host as a suggestion. The private
+CLI listener's internal HTTP authority is not a public address.
 Forwarded CLI requests have no public Host: without an explicit override they
 require `GARCON_PUBLIC_URL` / `--public-url` on the controller, for both creation
 and `connection` reveal. Otherwise they fail with a configuration error rather
@@ -1107,30 +1107,49 @@ If queued messages exist, stopping pauses the queue. Resume it in Garcon before 
 
 ## Connection Rules
 
-The CLI uses two connection settings:
+The CLI connects to a controller or executor running under the same OS account:
 
-- `--config-dir <directory>` / `GARCON_CONFIG_DIR`, default `~/.garcon`.
-- `--runtime auto|controller|executor` / `GARCON_RUNTIME`, default `auto`.
+- `--config-dir <directory>` / `GARCON_CONFIG_DIR` selects the config root (default `~/.garcon`, or `%USERPROFILE%\.garcon` on Windows).
+- `--runtime auto|controller|executor` / `GARCON_RUNTIME` selects the role (default `auto`).
 
-For each setting, an explicit flag wins over its environment variable. Empty environment values are unset. `--workspace`, `--workspace-dir`, and their environment variables belong to controller configuration only. The CLI learns the active controller's workspace from the authenticated API; it does not select a workspace directory. `--runtime-file` and `GARCON_CLI_RUNTIME` are removed. `--server` remains an optional assertion that must exactly match the selected runtime's URL, not a way to redirect credentials.
+Flags override environment variables; empty environment values are unset.
+Workspace flags configure controller storage only. The CLI learns the active
+workspace from the controller. It does not use the controller's web URL, even
+when the web listener uses `--port 0` or a path prefix. Upgrade the CLI,
+controller and worker together. `--server` and `--runtime-origin` are no
+longer accepted; remove them from commands and launch scripts. Leftover
+`runtime.json` files from earlier versions are unused and may be deleted;
+no current Garcon process reads them.
 
-When upgrading, restart controllers and workers to publish the new fixed runtime files. Replace CLI workspace or runtime-file selectors with the intended config root and role. Flags now override environment variables, unlike earlier releases: review launch scripts that set both to different values before restarting, because the selected storage root will change.
+On Linux and macOS, the controller listens at `<config-dir>/.ipc/cli.sock` and
+the executor at `<config-dir>/executor/.ipc/cli.sock`. The directories and
+sockets are owner-private. Each full socket path must fit in **103 bytes**,
+including the directory and filename; if it does not, choose a shorter config
+root. Use a filesystem that supports local Unix sockets. Native Windows uses
+a private local named pipe for each config root, account and role. There is no
+port discovery file, bearer token, proxy, redirect or TCP fallback for the local
+CLI connection. In a container or WSL, run the CLI in the same environment as
+its endpoint; sharing a config folder alone does not share a live connection.
 
-Startup atomically publishes a private JSON file containing the actual bound address/port, a random per-process bearer token, instance identity, and `startedAt` timestamp:
+`auto` selects only when exactly one endpoint is present. If both are present,
+choose `--runtime controller` or `--runtime executor`, even if one endpoint
+is stale or busy. If neither is present, start the intended role or correct the
+config root. An explicit role inspects only its own endpoint. After selection,
+a stale endpoint, wrong owner, denied gateway or disconnected controller fails
+the command rather than selecting the other role. A stale socket after a crash
+is reclaimed by the next legitimate process for that role, not by the CLI.
+Diagnostics go to stderr, not JSON stdout.
 
-```text
-<config-dir>/runtime.json                 controller
-<config-dir>/executor/runtime.json  executor
-```
+Every connection verifies the OS peer. The CLI captures the local endpoint
+generation and controller instance before running a command. It will not send
+a pending operation through a replacement endpoint or retry it against a new
+controller. Start a new invocation to connect to the current instance; recover
+ambiguous writes using the operation's own rules.
 
-These are runtime metadata, not configuration. Named and explicit-directory controllers both publish at the root, so `--port 0` works without giving the CLI a port or workspace. After taking its lease, each process clears its role's predecessor file before initialization, publishes fresh metadata when listening, and removes only its own instance on clean shutdown. Crashes can leave stale files; discovery never deletes them.
-
-`auto` reads only these two locations. With one file, it selects that role. With both, it compares `startedAt` (not filesystem modification time), chooses the newer runtime, and prints a warning on **stderr** naming the selection and how to select a role explicitly. Equal timestamps choose the controller. Malformed or insecure files are errors, not candidates to silently skip. With neither file, the CLI reports that no runtime is available under the selected root. Explicit `controller` or `executor` selection reads only that role's file and does not warn about the other role.
-
-Timestamps express preference, not liveness. After selection, the CLI verifies the endpoint's identity with a capability-free HMAC challenge before sending its bearer token, then fetches authenticated controller context. A stale file, failed verification, denied gateway, or disconnected controller fails the command; it never triggers fallback to the other role or rereads a replacement during discovery. Selection and controller identity remain fixed throughout the invocation, including retries. Starting another role can change the target of a later `auto` invocation. An explicit role prevents switching roles, but still selects whichever process currently holds that role, potentially with a different controller workspace after restart. Warnings never contaminate JSON stdout.
-
-The CLI never sends a request to a loopback controller or executor gateway through a proxy, whatever `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` say, so the bearer token stays on the host. This covers the identity probe, the context request and every command request. Loopback is decided from the URL being requested: the literal name `localhost` in any case, with or without a trailing dot, any address in `127.0.0.0/8`, `::1`, and an IPv4-mapped loopback address. Other names, including `*.localhost`, keep the environment's proxy handling. Discovery accepts only loopback runtime URLs. The CLI never follows redirects: a redirected request fails, so the decision made for the requested URL holds for the whole request.
-
-Controllers export their resolved `GARCON_CONFIG_DIR` and `GARCON_RUNTIME=controller` to terminals and provider subprocesses. Workers export the same root setting and `GARCON_RUNTIME=executor`. Explicit CLI flags can override either value. Nested controllers and workers install their own role before spawning children. Generated follow-up commands and ticket retry prefixes carry the resolved root and explicit role, preserving their origin across separate invocations.
+Controllers and executors pass the resolved `GARCON_CONFIG_DIR` and their
+explicit `GARCON_RUNTIME` to provider subprocesses and terminals. Generated
+follow-up commands and ticket retry prefixes carry that root and explicit role.
+The executor still needs the separate workspace CLI grant. Do not weaken
+provider sandbox rules to reach a local endpoint.
 
 Run `garcon-cli --help` for the complete command and option reference.

@@ -64,7 +64,11 @@ docker compose exec garcon garcon-cli --runtime controller executor list --json
 docker compose exec --workdir /projects/my-repo garcon garcon-cli list agents --json
 ```
 
-The CLI discovers the process inside its own container through `GARCON_CONFIG_DIR`. Do not mount another container's runtime descriptor or copy controller CLI credentials to a worker. `--runtime` selects a local role, not a remote HTTP address; `--executor` selects an execution target through that authenticated origin.
+The CLI connects to the private endpoint inside its own container through
+`GARCON_CONFIG_DIR` and `--runtime`. Use the same container and OS account as
+the controller or worker; a shared config volume or published web port does
+not by itself provide a CLI connection. `--runtime` selects a local role, not a
+remote HTTP address; `--executor` selects an execution target through that authenticated origin.
 
 ## Executor Connects To Controller
 
