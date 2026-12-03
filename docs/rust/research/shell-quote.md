@@ -2,13 +2,13 @@
 
 ## Where the original uses it
 
-- `legacy/server-agents/codex/src/agents/codex/app-server/command-display.ts:7-17`
+- `server/legacy/server-agents/codex/src/agents/codex/app-server/command-display.ts:7-17`
   calls `shell-quote@1.12.0` parse with a variable sentinel; lines 19-89
   recognize exact wrapper argv shapes after a balanced-quote precheck.
-- `legacy/cli/shell-quote.ts:1-3` is a separate implementation for generated CLI
-  commands, imported by `legacy/cli/connection-options.ts:2`, `legacy/cli/chat-status.ts:8`
-  and `legacy/cli/chat-search.ts:25`. It always wraps in single quotes. The
-  `legacy/server/package.json` shell-quote declaration has no corresponding
+- `server/legacy/cli/shell-quote.ts:1-3` is a separate implementation for generated CLI
+  commands, imported by `server/legacy/cli/connection-options.ts:2`, `server/legacy/cli/chat-status.ts:8`
+  and `server/legacy/cli/chat-search.ts:25`. It always wraps in single quotes. The
+  `server/legacy/server/package.json` shell-quote declaration has no corresponding
   production import in `server/`; do not assume the package's quote
   routine is the CLI output contract.
 
@@ -54,5 +54,5 @@ package's `quote` and `parse` functions.
 
 ## Sources
 
-- Installed `legacy/server/node_modules/shell-quote/{index.js,quote.js,parse.js}`
+- Installed `server/legacy/server/node_modules/shell-quote/{index.js,quote.js,parse.js}`
   (1.12.0), and the original call sites above.

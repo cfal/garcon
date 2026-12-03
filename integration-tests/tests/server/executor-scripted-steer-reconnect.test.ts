@@ -4,7 +4,7 @@ import type {
   AgentRunFinishedMessage,
   ExecutorsChangedMessage,
 } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { ClaudeSessionStartGate } from '../../support/claude-session-start-gate.js';
 import { withTimeout } from '../../support/deferred.js';
