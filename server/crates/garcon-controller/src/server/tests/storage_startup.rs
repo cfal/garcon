@@ -28,7 +28,7 @@ async fn refuses_bad_state_at_startup(file_name: &str, in_workspace: bool) {
             fs::write(&file, b"{synthetic-malformed").await.unwrap();
         }
 
-        let error = match Controller::start(config, Rc::new(UnavailableLocalExecutor)).await {
+        let error = match Controller::start_without_local(config).await {
             Ok(controller) => {
                 controller.shutdown().await.unwrap();
                 panic!("controller accepted an unreadable {file_name}");
@@ -96,7 +96,7 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
                     fs::write(workspace.join("chat-boards.json"), b"{bad").await?;
                     let rename = hold_rename(&workspace.join("chat-metadata.json"), 0);
                     assert!(arm.send((workspace, rename)).is_ok());
-                    Ok(Rc::new(UnavailableLocalExecutor) as Rc<dyn ExecutionRuntimeApi>)
+                    Ok(None)
                 },
                 resources,
                 Rc::new(create_logger("server")),

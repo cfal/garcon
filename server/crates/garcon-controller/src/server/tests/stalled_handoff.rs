@@ -42,7 +42,7 @@ use tokio::{sync::Notify, task::LocalSet};
 use super::{
     Controller, ControllerResources, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, bind_listener, config,
 };
-use crate::server::unavailable_local_executor::rollback_fixture::DisposeProbe;
+use crate::server::rollback_fixture::DisposeProbe;
 
 struct StalledReopen(Notify);
 
@@ -280,7 +280,7 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 let runtime_local = local.clone();
                 let mut controller = Controller::start_with_resources(
                     config,
-                    async move |_| Ok(runtime_local as Rc<dyn ExecutionRuntimeApi>),
+                    async move |_| Ok(Some(runtime_local as Rc<dyn ExecutionRuntimeApi>)),
                     ControllerResources::default(),
                     Rc::new(logger),
                     bind_listener,

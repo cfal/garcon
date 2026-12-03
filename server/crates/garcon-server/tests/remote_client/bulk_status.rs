@@ -8,7 +8,7 @@ use garcon_base::executor_connection_url::{create_executor_secret, executor_conn
 use garcon_contract::executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError};
 use garcon_controller::{
     config::{ConfigEnvironment, parse_server_config},
-    server::{Controller, UnavailableLocalExecutor},
+    server::Controller,
     workspace_version::open_workspace,
 };
 use garcon_executor::testing::{WorkerFixture, WorkerFixtureRelayOptions};
@@ -118,7 +118,7 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
     let config = parse_server_config(
         &[
             "--port=0".to_owned(),
-            "--bind-address=0.0.0.0".to_owned(),
+            "--bind-address=127.0.0.1".to_owned(),
             format!("--config-dir={project}/config"),
             format!("--workspace-dir={project}/workspace"),
         ],
@@ -145,10 +145,8 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
     let (remote, link) = if controller_dials {
         let secret = create_executor_secret().unwrap();
         let link = worker_link(secret.clone());
-        let address = link.listen(0, "0.0.0.0", None).await.unwrap();
-        let mut address = url::Url::parse(&address).unwrap();
-        address.set_host(Some("127.0.0.1")).unwrap();
-        let connection = executor_connection_url(address.as_str(), &secret).unwrap();
+        let address = link.listen(0, "127.0.0.1", None).await.unwrap();
+        let connection = executor_connection_url(&address, &secret).unwrap();
         let remote = store.create(json!({"direction":"controller-connects", "label":"Fixture worker", "connectionUrl":connection, "noTls":true}), None).await.unwrap();
         (remote, link)
     } else {
@@ -174,9 +172,7 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
         |host| Rc::new(Provider::new(host)).integration(),
     )
     .unwrap();
-    let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
-        .await
-        .unwrap();
+    let controller = Controller::start_without_local(config).await.unwrap();
     let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     if !controller_dials {
         link.dial(&format!("ws://{address}/executor/{}", remote.id))
