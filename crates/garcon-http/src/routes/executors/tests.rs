@@ -127,7 +127,7 @@ impl Fixture {
             .await
             .unwrap();
         let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Rc::new(OfflineLocal),
+            local: Some(Rc::new(OfflineLocal)),
             config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),

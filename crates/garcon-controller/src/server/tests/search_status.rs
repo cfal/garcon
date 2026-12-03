@@ -4,7 +4,6 @@ use std::{
     net::{SocketAddr, TcpStream as BlockingSocket},
     path::Path,
     process::Command,
-    rc::Rc,
     task::Poll,
     time::Duration,
 };
@@ -21,7 +20,7 @@ use tokio::{
     task::LocalSet,
 };
 
-use super::{UnavailableLocalExecutor, config};
+use super::config;
 use crate::server::Controller;
 
 const SEARCH_STATUS: &str = TranscriptSearchStatusMessage::TYPE;
@@ -149,9 +148,7 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
             let socket = tokio::task::spawn_blocking(move || {
                 open_browser_socket(target.blocking_recv().unwrap())
             });
-            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
-                .await
-                .unwrap();
+            let controller = Controller::start_without_local(config).await.unwrap();
             address
                 .send(SocketAddr::from((
                     [127, 0, 0, 1],
@@ -181,9 +178,7 @@ async fn sends_the_startup_status_only_to_sockets_attached_before_its_publicatio
             let mut config = config(root.path());
             config.auth_disabled = true;
             // Time stays paused, so the startup publication waits for the test to advance the clock.
-            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
-                .await
-                .unwrap();
+            let controller = Controller::start_without_local(config).await.unwrap();
             // The listener binds the wildcard address, which Windows cannot dial.
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let mut before = attach(address).await;

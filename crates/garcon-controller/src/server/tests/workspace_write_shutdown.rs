@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf, rc::Rc};
+use std::{net::SocketAddr, path::PathBuf};
 
 use garcon_base::{
     json_file_store::testing::{RenameGate, hold_rename},
@@ -12,7 +12,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Controller, SHUTDOWN_TIMEOUT, UnavailableLocalExecutor, add_chat, config};
+use super::{Controller, SHUTDOWN_TIMEOUT, add_chat, config};
 
 const CHAT: &str = "1787000000000001";
 const PARENT: &str = "1787000000000002";
@@ -57,9 +57,7 @@ pub(super) async fn start_with_http_chats(
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.auth_disabled = true;
-    let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
-        .await
-        .unwrap();
+    let controller = Controller::start_without_local(config).await.unwrap();
     // Store paths come from the lease's real path, not the configured spelling.
     let workspace = controller.lease.workspace_dir().to_owned();
     for chat in chats {

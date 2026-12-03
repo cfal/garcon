@@ -66,7 +66,9 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             let controller = Controller::start_with_resources(
                 config,
                 async move |_| {
-                    Ok(local as Rc<dyn garcon_interface::execution_runtime::ExecutionRuntimeApi>)
+                    Ok(Some(
+                        local as Rc<dyn garcon_interface::execution_runtime::ExecutionRuntimeApi>,
+                    ))
                 },
                 ControllerResources {
                     clock: Some(clock.clone()),

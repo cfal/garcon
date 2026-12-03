@@ -825,7 +825,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let executors = ExecutorManager::start(ExecutorManagerOptions {
-            local: runtime,
+            local: Some(runtime),
             config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             logger: Rc::new(create_logger("terminal-controller-test")),

@@ -114,7 +114,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) trust_proxy: bool,
     pub(crate) shared_page: SharedPageOptions,
     pub(crate) instance_id: String,
-    pub(crate) local: Rc<dyn ExecutionRuntimeApi>,
+    pub(crate) local: Option<Rc<dyn ExecutionRuntimeApi>>,
     pub(crate) config: Rc<ExecutorConfigStore>,
     pub(crate) preambles: Rc<PreambleStore>,
     pub(crate) max_sessions: f64,
@@ -209,7 +209,9 @@ pub(crate) async fn start_chat_surface(
         Ok(artifacts) => Rc::new(artifacts),
         Err(error) => {
             // The manager takes over Local disposal only after this stage.
-            if let Err(dispose) = local.dispose().await {
+            if let Some(local) = local
+                && let Err(dispose) = local.dispose().await
+            {
                 logger.warn(&format!(
                     "Failed to dispose Local after startup failure: {dispose}"
                 ));

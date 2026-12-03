@@ -212,7 +212,7 @@ impl Fixture {
             .unwrap();
         let executors = ExecutorManager::start(ExecutorManagerOptions {
             config,
-            local: Rc::new(Local(probe.clone())),
+            local: Some(Rc::new(Local(probe.clone()))),
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
             logger: Rc::new(create_logger("file-routes-test")),

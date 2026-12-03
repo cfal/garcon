@@ -81,7 +81,7 @@ pub type ResolveExecutorCredential = Rc<
 >;
 
 pub struct ExecutorManagerOptions {
-    pub local: Rc<dyn ExecutionRuntimeApi>,
+    pub local: Option<Rc<dyn ExecutionRuntimeApi>>,
     pub config: Rc<ExecutorConfigStore>,
     pub remote_factory: Rc<dyn RemoteExecutorFactory>,
     pub resolve_credential: ResolveExecutorCredential,
@@ -146,7 +146,7 @@ impl ManagedRemote {
 }
 
 pub struct ExecutorManager {
-    pub local: Rc<dyn ExecutionRuntimeApi>,
+    local: Option<Rc<dyn ExecutionRuntimeApi>>,
     pub config: Rc<ExecutorConfigStore>,
     local_integrations: Integrations,
     local_info: Option<ExecutorInfo>,
@@ -174,7 +174,9 @@ impl ExecutorManager {
         let manager = match Self::initialize(options).await {
             Ok(manager) => manager,
             Err(error) => {
-                local.dispose().await?;
+                if let Some(local) = local {
+                    local.dispose().await?;
+                }
                 return Err(error);
             }
         };
@@ -186,14 +188,15 @@ impl ExecutorManager {
     }
 
     async fn initialize(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
-        let (local_info, local_integrations) =
-            if options.local.availability() == ExecutorAvailability::Ready {
-                let info = options.local.get_info(None).await?;
-                let integrations = load_integrations(options.local.as_ref(), &info).await?;
-                (Some(info), integrations)
-            } else {
-                (None, Rc::default())
-            };
+        let (local_info, local_integrations) = if let Some(local) = &options.local
+            && local.availability() == ExecutorAvailability::Ready
+        {
+            let info = local.get_info(None).await?;
+            let integrations = load_integrations(local.as_ref(), &info).await?;
+            (Some(info), integrations)
+        } else {
+            (None, Rc::default())
+        };
         let manager = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let owner = weak.clone();
             let config = options.config;
@@ -249,7 +252,10 @@ impl ExecutorManager {
         }
         if executor_id == LOCAL_EXECUTOR_ID {
             return self.local_info.is_some()
-                && self.local.availability() == ExecutorAvailability::Ready;
+                && self
+                    .local
+                    .as_ref()
+                    .is_some_and(|local| local.availability() == ExecutorAvailability::Ready);
         }
         self.entry(executor_id).is_some_and(|entry| {
             entry.config.borrow().enabled
@@ -307,7 +313,7 @@ impl ExecutorManager {
             return Err(unavailable());
         }
         if executor_id == LOCAL_EXECUTOR_ID {
-            return Ok(self.local.clone());
+            return self.local.clone().ok_or_else(unavailable);
         }
         self.entry(executor_id)
             .and_then(|entry| entry.executor.borrow().clone())
@@ -673,7 +679,9 @@ impl ExecutorManager {
                 .collect();
             join_all(remotes.iter().map(|executor| executor.dispose())).await;
             manager.remotes.borrow_mut().clear();
-            manager.local.dispose().await?;
+            if let Some(local) = &manager.local {
+                local.dispose().await?;
+            }
             manager.changes.clear();
             manager.availability.clear();
             Ok(())

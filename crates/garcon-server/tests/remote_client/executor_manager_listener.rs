@@ -6,7 +6,6 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::{AgentExecutionTarget, ExecutorSnapshotAvailability},
 };
-use garcon_controller::server::UnavailableLocalExecutor;
 use garcon_execution::{
     directory::ExecutionIntegrationDirectory,
     executor_manager::{ExecutorManager, ExecutorManagerOptions},
@@ -97,7 +96,7 @@ impl SharedListener {
         .unwrap();
         let warnings = Rc::new(Warnings::default());
         let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Rc::new(UnavailableLocalExecutor),
+            local: None,
             config: ExecutorConfigStore::open(dir).await.unwrap(),
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),

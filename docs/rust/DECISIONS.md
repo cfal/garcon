@@ -658,15 +658,13 @@ Decision: Local stays in the executor list and is reported unavailable with a
 fixed reason. Starting a chat requires a remote executor. No new paths: the
 existing handling of an unavailable executor applies.
 
-Consequences: the unavailable Local is a full `ExecutionRuntimeApi` handle, so
-the controller is composed the same way with or without a real Local. Its ID
-is `local` and its availability is offline; `get_info`, the integration and
-service lookups, and model discovery answer the existing not-dispatched
-UNAVAILABLE error with the text "Local executor is unavailable";
-subscriptions never fire and dispose is idempotent. The executor manager lists such a
-Local from its availability, without fetching info, and so without an
-instance ID, a project base path, or capabilities; that listing and the thin
-main of the controller-only binary belong to the controller-only unit.
+Consequences: the controller accepts an optional Local runtime. If it is
+absent or starts offline, the executor manager lists `local` as offline
+without fetching runtime information. The snapshot has no instance ID,
+project base path, or capabilities, and its error is `UNAVAILABLE` with the
+message "Local executor is unavailable". Requests for its services fail
+through the manager's existing unavailable-executor check; they never
+fall back to a remote.
 
 ## ADR-031: Provider requests identify as Garcon and never cross origins
 

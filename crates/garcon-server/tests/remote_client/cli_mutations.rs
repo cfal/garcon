@@ -25,7 +25,6 @@ use garcon_contract::{
     executors::{CreateExecutorRequest, ExecutorConnectionTarget},
     preambles::ChatPreambleSelection,
 };
-use garcon_controller::server::UnavailableLocalExecutor;
 use garcon_execution::{
     executor_manager::{ExecutorManager, ExecutorManagerOptions},
     executor_manager_ports::BindReverseRequests,
@@ -100,7 +99,7 @@ impl Stores {
         registry.flush().await.unwrap();
         let settings = SettingsStore::open(path, Default::default()).await.unwrap();
         let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Rc::new(UnavailableLocalExecutor),
+            local: None,
             config: ExecutorConfigStore::open(path).await.unwrap(),
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),

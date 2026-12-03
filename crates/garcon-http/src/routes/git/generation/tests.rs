@@ -124,7 +124,7 @@ impl Fixture {
             })
             .unwrap();
         let executors = ExecutorManager::start(ExecutorManagerOptions {
-            local,
+            local: Some(local),
             config: ExecutorConfigStore::open(root).await.unwrap(),
             remote_factory: factory,
             resolve_credential: Rc::new(|_, _, _| {
