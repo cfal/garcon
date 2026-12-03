@@ -10,8 +10,6 @@ type TestPathLookup =
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
-    io,
-    process::{ExitStatus, Stdio},
     rc::Rc,
     time::Duration,
 };
@@ -20,24 +18,23 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use futures::{
-    FutureExt,
-    future::{LocalBoxFuture, Shared},
-};
+#[cfg(all(test, unix))]
+use futures::future::LocalBoxFuture;
 use garcon_agents_common::{
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, panic_error,
         publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
-        child_kill_guard::{ChildKillDisarm, ChildKillGuard},
+        child_kill_guard::ChildKillGuard,
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
-        process_control::{TerminationSignal, spawn_with_child_path},
-        process_exit_fence::{
-            DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationTimings,
-            UnconfirmedProcessExit,
+        command_runner::{
+            CommandChild, CommandDiagnostics, CommandReaders, CommandStdin, Termination,
+            collect_output, spawn_command, start_termination,
         },
-        process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
+        process_exit_fence::{
+            DEFAULT_TIMINGS, ProcessExitFence, TerminationTimings, UnconfirmedProcessExit,
+        },
     },
     shared::{
         idle_session_purger::{
@@ -48,12 +45,9 @@ use garcon_agents_common::{
         single_query_control::{SingleQueryControlOptions, with_single_query_control},
         single_query_input::capture_single_query_input_failure,
     },
-    spawn_failure::spawn_failure,
 };
 use garcon_base::event_loop::spawn_started;
-use garcon_base::panic_containment::{
-    PanicReport, contain_future, contain_sync, defer, test_fault,
-};
+use garcon_base::panic_containment::{PanicReport, contain_sync, test_fault};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -79,10 +73,9 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::{Child, ChildStdout},
-    sync::{mpsc, oneshot, watch},
-    task::spawn_local,
+    io::{AsyncBufReadExt, BufReader},
+    process::ChildStdout,
+    sync::{mpsc, oneshot},
     time::timeout,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -298,40 +291,10 @@ async fn run_factory_exec(
     let binary = config.binary()?;
     let env = build_factory_environment(config, airgap)?;
     let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-    let mut child = spawn_with_child_path(&binary, path, |command| {
-        command
-            .args(args)
-            .env_clear()
-            .envs(&env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-    })
-    .map_err(|error| spawn_failure(&binary, error))?;
-    let mut stdin = child.stdin.take();
-    let (output, failed) = tokio::join!(child.wait_with_output(), async move {
-        capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory").await
-    });
-    let output = output?;
-    let code = exit_code(output.status);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
-    if code != 0 {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.strip_prefix('\u{feff}').unwrap_or(&stderr);
-        let details = trim(if stderr.is_empty() { stdout } else { stderr });
-        return Err(if details.is_empty() {
-            format!("Factory exec failed with code {code}")
-        } else {
-            format!("Factory exec failed with code {code}: {details}")
-        }
-        .into());
-    }
-    if let Some(error) = failed {
-        return Err(error);
-    }
-    Ok(stdout.to_owned())
+    let child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
+        command.args(args).env_clear().envs(&env);
+    })?;
+    collect_output(child, Some(prompt), "Factory", "Factory exec").await
 }
 
 pub async fn run_single_query(
@@ -404,10 +367,12 @@ impl StartedTracker {
 
 type Turn = Rc<TurnState>;
 type Session = Rc<SessionState>;
-/// Whether the exit was confirmed; an error when settling the termination panicked.
-type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
-
-const TERMINATION_SITE: &str = "factory_cli.termination";
+const COMMAND_DIAGNOSTICS: CommandDiagnostics = CommandDiagnostics {
+    provider: "Factory",
+    stdout_site: "factory_cli.read_stdout",
+    abandoned_reader_site: "factory_cli.abandoned_reader",
+    termination_site: "factory_cli.termination",
+};
 
 struct TurnState {
     operation: AgentRuntimeOperation,
@@ -417,7 +382,7 @@ struct TurnState {
     aborted: Cell<bool>,
     source_retired: Cell<bool>,
     termination: RefCell<Option<Termination>>,
-    process: RefCell<Option<Rc<FactoryChild>>>,
+    process: RefCell<Option<Rc<CommandChild>>>,
     started: Option<StartedTracker>,
 }
 
@@ -736,135 +701,69 @@ impl FactoryCliRuntime {
             should_airgap_factory_invocation(&execution.model, resume),
         )?;
         let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-        let mut child = spawn_with_child_path(&binary, path, |command| {
+        let mut child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
             command
                 .args(args)
                 .current_dir(&execution.project_path)
                 .env_clear()
-                .envs(&env)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true);
-        })
-        .map_err(|error| spawn_failure(&binary, error))?;
-        // Kills the child if its stdout reader unwinds; the reaper disarms it at exit.
+                .envs(&env);
+        })?;
         let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         let mut stdin = child.stdin.take();
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("Factory process stdout is unavailable")?;
-        let stderr = child.stderr.take();
-        let child = Rc::new(FactoryChild::supervise(
+        let (child, readers) = CommandReaders::supervise(
             child,
-            kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
-        ));
+            kill_on_unwind,
+            "Factory process stdout is unavailable",
+        )?;
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         if !resume {
             self.0.provisional.borrow_mut().push(session.clone());
         }
-
-        // Settles the turn as an early exit unless the reader settles it, even if the
-        // reader task is dropped before its first poll.
-        let failure = Rc::new(RefCell::new(None::<PanicReport>));
-        let abandoned = defer({
-            let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
-            let (child, failure) = (child.clone(), failure.clone());
-            move || {
-                let report = failure.borrow_mut().take();
-                let _ = contain_sync("factory_cli.abandoned_reader", || {
-                    runtime.fail_abandoned_reader(&session, &turn, child, report.as_ref());
-                });
-            }
-        });
-        // Field order drops the kill guard first, so the settlement fences a dying child.
-        let guards = (kill_on_unwind, abandoned);
-        spawn_local({
-            let (runtime, session, turn, child) =
-                (self.clone(), session.clone(), turn.clone(), child.clone());
-            async move {
-                // Captures the pair whole, so an unpolled task drops it in field order.
-                let guards = guards;
-                let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
-                match contain_future("factory_cli.read_stdout", read).await {
-                    // A settled reader has observed the exit or started a graceful termination.
-                    Ok(()) => {
-                        guards.0.iter().for_each(ChildKillGuard::disarm);
-                        guards.1.disarm();
-                    }
-                    Err(report) => {
-                        drop(guards.0);
-                        failure.replace(Some(report));
-                        if let Some(report) = &*failure.borrow() {
-                            report.log_agent(
-                                &*runtime.0.logger,
-                                "Factory stdout reader failed.",
-                                &[("sessionId", session_log_id(&session))],
-                            );
-                        }
-                    }
-                }
-            }
-        });
-        if let Some(mut stderr) = stderr {
-            let runtime = self.clone();
-            let id = session.id.borrow().clone();
-            spawn_local(async move {
-                let mut buffer = [0; 4096];
-                while let Ok(count @ 1..) = stderr.read(&mut buffer).await {
-                    for line in String::from_utf8_lossy(&buffer[..count]).split('\n') {
-                        if !trim(line).is_empty() {
-                            runtime.0.logger.info(
-                                "Factory stderr output.",
-                                Some(&fields([(
-                                    "sessionId",
-                                    json!(if id.is_empty() { "pending" } else { &id }),
-                                )])),
-                            );
-                        }
-                    }
-                }
-            });
-        }
+        readers.start(
+            &COMMAND_DIAGNOSTICS,
+            self.0.logger.clone(),
+            {
+                let (runtime, session, turn, child) =
+                    (self.clone(), session.clone(), turn.clone(), child.clone());
+                move |stdout| async move { runtime.read_stdout(session, turn, child, stdout).await }
+            },
+            {
+                let session = session.clone();
+                move || session_log_id(&session)
+            },
+            {
+                let (runtime, session, turn, child) =
+                    (self.clone(), session.clone(), turn.clone(), child.clone());
+                move |report| runtime.fail_abandoned_reader(&session, &turn, child, report)
+            },
+        );
         let signal = execution
             .execution_admission
             .as_ref()
             .map(|admission| admission.signal());
         assert_factory_execution_open(execution)?;
         let failed = {
-            let send = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory");
-            tokio::pin!(send);
+            let sending =
+                capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory");
+            tokio::pin!(sending);
             match signal {
-                None => send.await,
+                None => sending.await,
                 Some(signal) => tokio::select! {
                     biased;
-                    _ = signal.cancelled() => {
+                    () = signal.cancelled() => {
                         drop(self.terminate(session, turn));
-                        send.await
+                        sending.await
                     }
-                    result = &mut send => result,
+                    result = &mut sending => result,
                 },
             }
         };
         drop(stdin);
         if let Some(error) = failed {
-            if !turn.aborted.get() {
-                let code = exit_code_after_input_failure(child.wait()).await;
-                if !turn.aborted.get()
-                    && !signal.is_some_and(CancellationToken::is_cancelled)
-                    && let Some(code) = code
-                {
-                    return Err(PromptInputExitFailure {
-                        provider: "Factory",
-                        code,
-                        cause: error,
-                    }
-                    .into());
-                }
-            }
-            return Err(error);
+            return Err(child
+                .prompt_failure("Factory", error, &turn.aborted, signal)
+                .await);
         }
         assert_factory_execution_open(execution)
     }
@@ -873,35 +772,37 @@ impl FactoryCliRuntime {
         &self,
         session: Session,
         turn: Turn,
-        child: Rc<FactoryChild>,
+        child: Rc<CommandChild>,
         stdout: ChildStdout,
     ) {
         // Pipe draining is independent of event routing, including native path discovery.
         let (send, mut receive) = mpsc::channel(256);
         let read = async {
             let mut stdout = BufReader::new(stdout);
-            let mut line = Vec::new();
+            let mut bytes = Vec::new();
             loop {
-                line.clear();
-                match stdout.read_until(b'\n', &mut line).await {
-                    Ok(_) if !line.ends_with(b"\n") => break,
-                    Err(error) => {
-                        self.0.logger.warn(
-                            "Factory stdout read failed.",
-                            Some(&fields([
-                                ("sessionId", json!(&*session.id.borrow())),
-                                ("error", json!(error.to_string())),
-                            ])),
-                        );
-                        break;
+                bytes.clear();
+                if let Err(error) = stdout.read_until(b'\n', &mut bytes).await {
+                    self.0.logger.warn(
+                        "Factory stdout read failed.",
+                        Some(&fields([
+                            ("sessionId", json!(&*session.id.borrow())),
+                            ("error", json!(error.to_string())),
+                        ])),
+                    );
+                    break;
+                }
+                if !bytes.ends_with(b"\n") {
+                    break;
+                }
+                let event = {
+                    let text = String::from_utf8_lossy(&bytes);
+                    if trim(&text).is_empty() {
+                        continue;
                     }
-                    _ => {}
-                }
-                let text = String::from_utf8_lossy(&line);
-                if trim(&text).is_empty() {
-                    continue;
-                }
-                match js_json::parse(&text) {
+                    js_json::parse(&text)
+                };
+                match event {
                     Ok(event) => {
                         if send.send(event).await.is_err() {
                             break;
@@ -973,7 +874,7 @@ impl FactoryCliRuntime {
         &self,
         session: &Session,
         turn: &Turn,
-        child: Rc<FactoryChild>,
+        child: Rc<CommandChild>,
         report: Option<&PanicReport>,
     ) {
         let message = report.map_or_else(
@@ -1211,7 +1112,7 @@ impl FactoryCliRuntime {
                 &*self.0.logger,
                 "Factory publisher rejected an event.",
                 &[
-                    ("sessionId", session_log_id(session)),
+                    ("sessionId", Value::String(session_log_id(session))),
                     ("eventType", json!(event_type)),
                 ],
             );
@@ -1238,57 +1139,29 @@ impl FactoryCliRuntime {
     }
 
     fn terminate(&self, session: &Session, turn: &Turn) -> Termination {
-        if let Some(termination) = &*turn.termination.borrow() {
-            return termination.clone();
-        }
-        turn.aborted.set(true);
-        let process = turn.process.borrow().clone();
-        let Some(process) = process else {
-            retire_source(session, turn);
-            self.complete_turn(session, turn);
-            return async { Ok(true) }.boxed_local().shared();
-        };
-        let id = session.id.borrow().clone();
-        let settled = self.0.exits.terminate(&session.exit_key(), process, {
-            let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
-            move || {
-                retire_source(&session, &turn);
-                runtime.complete_turn(&session, &turn);
-            }
-        });
-        let logger = self.0.logger.clone();
-        // Contained before it is shared, so a panic while the termination
-        // settles fails every waiter's abort, as the original's rejected
-        // promise does, instead of poisoning the turn's termination.
-        let termination = contain_future(TERMINATION_SITE, {
-            let (logger, id) = (logger.clone(), id.clone());
-            async move {
-                let exited = settled.await;
-                test_fault::maybe_panic(TERMINATION_SITE);
-                if !exited {
-                    logger.error(
-                        "Factory process exit unconfirmed after SIGKILL.",
-                        Some(&fields([("sessionId", json!(id))])),
-                    );
-                }
-                exited
-            }
-        })
-        .map(move |contained| {
-            contained.map_err(|report| {
-                report.log_agent(
-                    logger.as_ref(),
-                    "Factory process termination failed",
-                    &[("sessionId", json!(id))],
-                );
-                report.summary()
-            })
-        })
-        .boxed_local()
-        .shared();
-        turn.termination.replace(Some(termination.clone()));
-        spawn_local(termination.clone());
-        termination
+        start_termination(
+            &turn.termination,
+            &COMMAND_DIAGNOSTICS,
+            self.0.logger.clone(),
+            || {
+                turn.aborted.set(true);
+                let process = turn.process.borrow().clone();
+                let Some(process) = process else {
+                    retire_source(session, turn);
+                    self.complete_turn(session, turn);
+                    return None;
+                };
+                let id = session.id.borrow().clone();
+                let settled = self.0.exits.terminate(&session.exit_key(), process, {
+                    let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
+                    move || {
+                        retire_source(&session, &turn);
+                        runtime.complete_turn(&session, &turn);
+                    }
+                });
+                Some((id, settled))
+            },
+        )
     }
 
     async fn rollback(&self, session: &Session, turn: &Turn, remove_session: bool, error: String) {
@@ -1416,105 +1289,12 @@ fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaqu
         .collect()
 }
 
-struct FactoryChild {
-    #[cfg(unix)]
-    pid: Option<u32>,
-    #[cfg(windows)]
-    kills: mpsc::UnboundedSender<()>,
-    exited: watch::Receiver<Option<i32>>,
-}
-
-impl FactoryChild {
-    fn supervise(mut child: Child, disarm: Option<ChildKillDisarm>) -> Self {
-        #[cfg(unix)]
-        let pid = child.id();
-        #[cfg(windows)]
-        let (kills, mut requests) = mpsc::unbounded_channel();
-        let (sender, exited) = watch::channel(None);
-        spawn_local(async move {
-            #[cfg(not(windows))]
-            let status = child.wait().await;
-            #[cfg(windows)]
-            let status = loop {
-                tokio::select! {
-                    status = child.wait() => break status,
-                    request = requests.recv() => {
-                        if request.is_none() { break child.wait().await; }
-                        let _ = child.start_kill();
-                    }
-                }
-            };
-            // A failed wait may already have reaped the child, so no later unwind may signal it.
-            disarm.iter().for_each(ChildKillDisarm::disarm);
-            if let Ok(status) = status {
-                sender.send_replace(Some(exit_code(status)));
-            }
-        });
-        Self {
-            #[cfg(unix)]
-            pid,
-            #[cfg(windows)]
-            kills,
-            exited,
-        }
-    }
-
-    async fn wait(&self) -> Result<i32, ()> {
-        wait_exit(self.exited.clone()).await
-    }
-}
-
-impl TerminatingProcess for FactoryChild {
-    fn exited(&self) -> LocalBoxFuture<'static, Result<(), ()>> {
-        let exit = self.exited.clone();
-        async move { wait_exit(exit).await.map(|_| ()) }.boxed_local()
-    }
-
-    fn kill(&self, signal: TerminationSignal) -> io::Result<()> {
-        if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
-            return Ok(());
-        }
-        #[cfg(unix)]
-        if let Some(pid) = self.pid {
-            garcon_agents_common::lifecycle::process_control::signal_process(
-                i32::try_from(pid).map_err(io::Error::other)?,
-                signal,
-            )?;
-        }
-        #[cfg(windows)]
-        {
-            let _ = signal;
-            let _ = self.kills.send(());
-        }
-        Ok(())
-    }
-}
-
-async fn wait_exit(mut exit: watch::Receiver<Option<i32>>) -> Result<i32, ()> {
-    exit.wait_for(Option::is_some)
-        .await
-        .ok()
-        .and_then(|exit| *exit)
-        .ok_or(())
-}
-
-fn exit_code(status: ExitStatus) -> i32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return 128 + signal;
-        }
-    }
-    status.code().unwrap_or(1)
-}
-
 /// The session ID a Factory log names, before Droid reports one.
-fn session_log_id(session: &Session) -> Value {
+fn session_log_id(session: &Session) -> String {
     let id = session.id.borrow();
-    json!(if id.is_empty() {
-        "pending"
+    if id.is_empty() {
+        "pending".to_owned()
     } else {
-        id.as_str()
-    })
+        id.clone()
+    }
 }
