@@ -26,6 +26,10 @@ docs/rust/                 Port decisions, map, rules, benchmarks and research
 The native crates follow the boundaries below; [docs/rust/MAP.md](rust/MAP.md) maps
 each original module to its crate.
 
+When adding a file or directory directly under `server/`, add its name to
+`serverWorkspaceEntries` in [scripts/layout-paths.ts](../scripts/layout-paths.ts)
+so the history gates don't mistake it for the old TypeScript server.
+
 ## Structure
 
 The TypeScript reference server, under `server/legacy/`:

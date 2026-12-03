@@ -295,7 +295,7 @@ network-namespace harness is required for the current change.
 
 Extend the existing suites under `server/legacy/server/controller/api-providers/__tests__`, `server/legacy/server/controller/executors/__tests__` and `server/legacy/server/remote/__tests__`, and provider-settings/catalog frontend tests. Add black-box coverage under `integration-tests/tests/server` and browser workflow coverage under `integration-tests/tests/e2e`. Test the common denial/selection logic independently as well as through HTTP, RPC, and persistence boundaries.
 
-Implementation gates are `bun run check`, `bun run test` with applicable web coverage, focused integration/browser suites, and a timed fresh `cargo run --release -p garcon-server -- --port 0` startup check.
+Implementation gates are `bun run check`, `bun run test` with applicable web coverage, focused integration/browser suites, and a timed fresh `cargo run --release -p garcon-server -- --port 0` startup check from `server/`.
 
 ## Recorded Decisions
 
