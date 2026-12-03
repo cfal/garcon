@@ -163,6 +163,24 @@ async fn with_paused_retry_time(test: impl Future<Output = ()>) {
     tokio::time::resume();
 }
 
+async fn finish_retry_shutdown(
+    service: &TranscriptSearchService,
+    shutdown: impl Future<Output = ()>,
+) {
+    let retry = service
+        .status
+        .borrow()
+        .retry
+        .clone()
+        .expect("shutdown must start with an armed count retry");
+    tokio::join!(shutdown, async {
+        retry.cancelled().await;
+        // Worker joining may sleep briefly after exit notification.
+        tokio::time::resume();
+    });
+    tokio::time::pause();
+}
+
 fn reply_counts(command: IndexerCommand, counts: Option<SearchStatusCounts>) {
     assert!(matches!(command.request, IndexerRequest::StatusSnapshot));
     let result = counts
@@ -286,7 +304,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
                 held.try_recv(),
                 Err(mpsc::error::TryRecvError::Empty)
             ));
-            service.close().await;
+            finish_retry_shutdown(&service, service.close()).await;
         }))
         .await;
 }
@@ -312,11 +330,14 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
                     advance_to(deadline + Duration::from_millis(1)).await;
                 }
             }
-            if disable {
-                service.disable_and_delete(&signal).await.unwrap();
-            } else {
-                service.close().await;
-            }
+            finish_retry_shutdown(&service, async {
+                if disable {
+                    service.disable_and_delete(&signal).await.unwrap();
+                } else {
+                    service.close().await;
+                }
+            })
+            .await;
             tokio::time::advance(Duration::from_secs(31)).await;
             assert!(held.recv().await.is_none());
             if disable {
