@@ -7,8 +7,8 @@ const layouts = [
   ['cli', 'legacy/cli', 'server/legacy/cli'],
   parityLayouts,
 ] as const satisfies readonly (readonly [original: string, ...later: string[]])[];
-const sharedLayouts = ['common', 'contract'] as const;
-const identities = [...layouts, sharedLayouts];
+export const sharedLayoutRoots = ['common', 'contract'] as const;
+const identities = [...layouts, sharedLayoutRoots];
 
 export const layoutRootPaths: readonly string[] = identities.flat()
   .sort((left, right) => right.length - left.length);
@@ -35,7 +35,7 @@ export function checkoutLayout(files: readonly string[]) {
   const matched = workspaces.filter(workspace => files.includes(workspacePath(workspace.directory, 'Cargo.toml')));
   if (matched.length !== 1) throw new Error('Expected exactly one Cargo workspace layout');
   const { directory, generation } = matched[0]!;
-  const shared = files.includes(`${sharedLayouts[1]}/package.json`) ? sharedLayouts[1] : sharedLayouts[0];
+  const shared = files.includes(`${sharedLayoutRoots[1]}/package.json`) ? sharedLayoutRoots[1] : sharedLayoutRoots[0];
   const active = new Set<string>([...layouts.map(layout => layout[generation]), shared]);
   const activeDirectories = new Set([...active].map(topDirectory));
   const artifacts = workspaces.flatMap(workspace => workspaceFiles.map(path => ({
@@ -51,7 +51,7 @@ export function checkoutLayout(files: readonly string[]) {
     const top = topDirectory(path);
     return layoutDirectories.has(top) && !activeDirectories.has(top);
   }
-  const retiredPackage = (name: string) => sharedLayouts.some(root => root !== shared && name === `@garcon/${root}`);
+  const retiredPackage = (name: string) => sharedLayoutRoots.some(root => root !== shared && name === `@garcon/${root}`);
   return { retired, retiredPackage, crateRoot: crateLayouts[generation], parityRoot: parityLayouts[generation] };
 }
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { checkoutLayout } from '../layout-paths.ts';
-import { liveLayoutSites, markdownLinkProblems, repositoryInputExists, rustPathSites, tsPathSites } from '../repository-layout-checks.ts';
+import { liveLayoutSites, markdownLinkProblems, repositoryInputExists, rustPathSites, tsPathSites, tsSharedPathOperands } from '../repository-layout-checks.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const nested = checkoutLayout(['server/Cargo.toml']);
@@ -77,6 +77,38 @@ test('relative Markdown links resolve inside the checkout', () => {
   const violations = trackedFiles().filter(file => file.endsWith('.md')).flatMap(file =>
     markdownLinkProblems(root, file, readFileSync(join(root, file), 'utf8')));
   expect(violations.join('\n')).toBe('');
+});
+
+test('computed paths use the active shared directory', () => {
+  const files = trackedFiles();
+  const layout = checkoutLayout(files);
+  const violations = files.filter(file => /\.[cm]?[jt]sx?$/.test(file) && (
+    /^(?:integration-tests|scripts)\//.test(file) || file.startsWith(layout.crateRoot + '/')
+  )).flatMap(file => tsSharedPathOperands(file, readFileSync(join(root, file), 'utf8'))
+    .filter(site => layout.retired(site.path)).map(site => `${file}:${site.line}: retired reference to ${site.path}`));
+  expect(violations.join('\n')).toBe('');
+}, 30_000);
+
+test('finds planted relative, bare, and split operands without confusing local common directories', () => {
+  const layout = checkoutLayout(['Cargo.toml', 'contract/package.json']);
+  const source = [
+    "const webRoot = join(import.meta.dir, '../../../web');",
+    "const repoRoot = resolve(webRoot, '..');",
+    "join(webRoot, '../common');",
+    "join(repoRoot, 'common', 'chat-filter-query.ts');",
+    "resolve('./common');",
+    "join(webRoot, '../contract');",
+    "join(import.meta.dir, 'common');",
+    "Promise.resolve('common');",
+  ].join('\n');
+  const sites = tsSharedPathOperands('integration-tests/tests/search-gate/example.test.ts', source);
+  expect(sites.map(({ line, path, anchor, text }) => ({ line, path, anchor, text }))).toEqual([
+    { line: 3, path: 'common', anchor: 'web', text: '../common' },
+    { line: 4, path: 'common', anchor: '.', text: 'common' },
+    { line: 5, path: 'common', anchor: '.', text: './common' },
+    { line: 6, path: 'contract', anchor: 'web', text: '../contract' },
+  ]);
+  expect(sites.filter(site => layout.retired(site.path)).map(site => site.line)).toEqual([3, 4, 5]);
 });
 
 test('rejects planted missing links and lexical or symlink escapes', () => {

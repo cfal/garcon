@@ -69,7 +69,7 @@ async function loadSidebarSearchStore(): Promise<{
       alias: {
         $lib: join(webRoot, 'src/lib'),
         $app: join(webRoot, 'src/lib/mocks/app'),
-        $shared: join(webRoot, '../common'),
+        $shared: join(webRoot, '../contract'),
       },
     },
     optimizeDeps: { noDiscovery: true },
