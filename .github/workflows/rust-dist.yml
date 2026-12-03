@@ -1,0 +1,142 @@
+name: Validate Linux Distribution
+
+on:
+  workflow_call:
+    inputs:
+      artifact-version:
+        description: Version of the same-run Linux artifacts on pull requests
+        type: string
+
+jobs:
+  rust-dist:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
+        with:
+          toolchain: 1.99.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ github.event_name == 'pull_request' && 'dist-probe' || 'dist-build' }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
+      - name: Build the shipped binaries
+        if: github.event_name != 'pull_request'
+        run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
+
+      - name: Build the CLI IPC test probe
+        run: cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
+
+      - name: Download the same-run Linux x64 Rust bundle
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-v${{ inputs.artifact-version }}-linux-x64
+          path: dist-input/bundle
+
+      - name: Download the same-run static Linux executor
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-executor-v${{ inputs.artifact-version }}-linux-x86_64-musl
+          path: dist-input/static-executor
+
+      - name: Verify and stage the downloaded binaries
+        if: github.event_name == 'pull_request'
+        run: bun scripts/stage-rust-dist-inputs.js dist-input/bundle dist-input/static-executor
+
+      - name: Exercise native CLI discovery over Unix sockets
+        run: bun crates/garcon-cli/tests/oracles/ipc-client.ts target/dist/garcon-cli
+
+      - name: Check private controller IPC and public browser isolation
+        run: |
+          bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/dist/garcon-controller target/dist/garcon-cli
+          bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/dist/garcon-controller target/dist/garcon-cli --configured-origin
+
+      - name: Test independent native CLI restarts in both dial directions
+        env:
+          GARCON_TEST_CONTROLLER: rust
+          GARCON_TEST_WORKER: rust
+          GARCON_TEST_RUST_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/dist/garcon-executor
+          GARCON_TEST_RUST_CLI_BINARY: ${{ github.workspace }}/target/dist/garcon-cli
+          GARCON_TEST_RUST_CLI_PROBE: ${{ github.workspace }}/target/dist/examples/ipc-restart-probe
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/cli-ipc-restart.log"
+          bun test --max-concurrency=1 integration-tests/tests/server/executor-cli-ipc-restart.test.ts 2>&1 | tee "$log"
+          grep -Eq '^\s*4 pass\s*$' "$log"
+          if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then
+            echo 'No native CLI restart case may be skipped' >&2
+            exit 1
+          fi
+
+      - name: Run native smoke suites
+        env:
+          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/target/dist
+        run: bash parity/native-smoke-stage.sh
+
+      - name: Install the x86-64 musl toolchain
+        if: github.event_name != 'pull_request'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file
+          rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
+
+      - name: Package the static Linux executor
+        if: github.event_name != 'pull_request'
+        run: bun scripts/build-exe.js --static-executor
+
+      - name: Verify and smoke-test the static executor with the host controller
+        run: |
+          set -euo pipefail
+          directory=dist/rust-static-executor
+          name=garcon-executor-linux-x86_64-musl
+          binary="$directory/$name"
+          (cd "$directory" && sha256sum --check --strict "$name.sha256")
+          file "$binary"
+          ldd "$binary" || true
+          headers=$(readelf -lW -dW "$binary")
+          printf '%s\n' "$headers"
+          if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
+            echo "Static executor has an ELF interpreter or a shared library dependency" >&2
+            exit 1
+          fi
+          bun scripts/smoke-rust-processes.js target/dist --static-executor "$binary"
+
+      - name: Upload the static Linux executor
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: garcon-executor-linux-x86_64-musl
+          path: dist/rust-static-executor/
+          if-no-files-found: error
+
+      # The original must replay its own recordings, so a TypeScript change to
+      # recorded behavior fails here until the recordings are made again.
+      - name: Replay recordings against the original
+        run: bun run parity:replay
+
+      - name: Replay recordings against the native controller
+        run: bun parity/cli.ts replay --build target/dist/garcon-server --report parity/replay-report-native.md
+
+      - name: Check the committed native replay report
+        run: git diff --exit-code parity/replay-report-native.md
