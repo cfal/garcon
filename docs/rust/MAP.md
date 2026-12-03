@@ -10,7 +10,7 @@ they own, not by the binary that happens to link them.
 | --- | --- |
 | `garcon-server` | The combined executable: controller plus Local executor, with a worker subcommand. Keep application policy in the role crates. |
 | `garcon-controller` | Controller configuration, composition, listener lifecycle, workspace lease and shutdown. The standalone binary does not construct a Local executor. |
-| `garcon-executor` | Worker composition, provider roster, RPC handlers and loopback CLI gateway. Hosts the same runtime capabilities used by Local. |
+| `garcon-executor` | Worker composition, provider roster, RPC handlers and private local CLI gateway. Hosts the same runtime capabilities used by Local. |
 | `garcon-cli` | Commands, runtime discovery, HTTP client and presentation. A direct controller request and a delegated request use the same client contract. |
 | `garcon-http` | Browser HTTP routes and WebSockets, authenticated request handling, static assets, per-chat event delivery and controller-side CLI route dispatch. |
 | `garcon-execution` | Turn admission and settlement, queues, executor selection and continuity, controller-side remote client, fork and handoff orchestration. |

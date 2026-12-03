@@ -38,20 +38,22 @@ Authority policy: explicit controller-side, per-executor opt-in to workspace-lev
 
 No CLI-specific controller-worker channel, traffic scheduler, generic HTTP proxy, controller-side CLI subprocess, durable forwarding queue, new mutation ledger, result cache, or automatic agent recovery. Per-chat CLI capabilities are separate work. Existing executor-aware ticket project inference is reused. Controller-interpreted provider-output commands keep their existing path and authorization rules.
 
-## Existing Behavior
+<a id="existing-behavior"></a>
+
+## Original Baseline
 
 The following links record the original investigation baseline, not the
 current local discovery or executor targeting rules.
 
-| Boundary | Current behavior and implication |
+| Boundary | Behavior at the baseline |
 | --- | --- |
-| [CLI discovery](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/discovery.ts) | Reads a named workspace's private `server-runtime.json`, restricts the URL to loopback, and verifies an HMAC challenge before trusting the endpoint. The descriptor's instance is currently also the controller generation. |
+| [CLI discovery](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/discovery.ts) | Read a named workspace's private `server-runtime.json`, restricted the URL to loopback, and verified an HMAC challenge before trusting the endpoint. The descriptor's instance was also the controller generation. |
 | [CLI HTTP client](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/garcon-client.ts) | Centralizes authenticated JSON HTTP requests and response parsing. Selected idempotent submissions reuse their command IDs after verifying the same controller instance. There is no CLI WebSocket client. |
 | [CLI orchestration](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/consultation.ts) | New starts send the CLI's cwd but no executor ID. Catalog calls also omit executor identity, including calls during resume and handoff. A proxy alone would route some remote work to Local. |
 | [Receipt polling](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/receipt-poller.ts) | Synchronous start/resume/wait uses separate bounded HTTP requests for receipts, with bounded transport recovery. It does not stream the entire agent turn through one request. |
-| [Worker composition](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/worker.ts) | Deliberately disables spawned-CLI discovery. At current HEAD, the executor, providers, and PTYs survive reconnect; only serving/RPC bindings are replaced. Reuse the existing process-level `currentRpc` binding. |
-| [Reverse RPC](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/manager.ts) | The controller currently accepts only `credentials.resolve`. Adding CLI access extends this explicit reverse-service boundary; it must not expose every controller route. |
-| [RPC implementation](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/rpc.ts) | Supports concurrent bidirectional calls, UUID correlation, and cancellation. Current HEAD retires every disconnected session without replay. A handler can call back into the worker without another connection. |
+| [Worker composition](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/worker.ts) | Disabled spawned-CLI discovery. The executor, providers, and PTYs survived reconnect; only serving/RPC bindings were replaced. |
+| [Reverse RPC](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/manager.ts) | The controller accepted only `credentials.resolve`. CLI access extends that explicit reverse-service boundary without exposing every controller route. |
+| [RPC implementation](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/rpc.ts) | Supported concurrent bidirectional calls, UUID correlation, and cancellation. Disconnected sessions retired without replay. A handler could call back into the worker without another connection. |
 | [HTTP route contracts](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/lib/http-route-types.ts) | Raw route handlers are callable with a request and explicit principal context. Reuse these handlers or their owning services instead of performing an authenticated HTTP request back into the controller. |
 
 ## Ownership
@@ -368,7 +370,7 @@ Catalog-dependent ordinary runs need an optional expected ownership epoch. Inclu
 
 Construct the gateway beside `TerminalRuntime` in the worker's process scope. Prepare it before launching provider and PTY children. Replace only the active session binding inside `link.onSession`; replacing the link does not stop the private listener or rotate its local generation.
 
-Inherit the config root and explicit role, not a captured controller generation or controller bearer. A long-lived shell then discovers its role's current process each time it starts a new CLI. Clear inherited workspace variables before installing worker context. Verify inheritance through each provider's environment construction and the PTY spawn path; do not introduce provider imports into core.
+Inherit the config root and explicit role, not a captured endpoint or controller generation. A long-lived shell then discovers its role's current process each time it starts a new CLI. Clear inherited workspace variables before installing worker context. Verify inheritance through each provider's environment construction and the PTY spawn path; do not introduce provider imports into core.
 
 Bind the gateway to the authenticated stable executor relationship. A changed executor identity is not an ordinary controller restart: refuse to silently repoint retained shells at that different relationship. Explicit re-enrollment is separate from reconnect. Independent workers on a host use separate config roots and gateways.
 
