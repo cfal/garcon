@@ -4,9 +4,6 @@ import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
-const occupiedChatIdMessage =
-  "This prompt's chat ID is already in use. Continue in that chat, or clear the prompt to use a new chat ID.";
-
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled task actions preserve order and prepare editable chats (${executionBackend})`, async () => {
     await withChromiumFixture(`scheduled-actions-${executionBackend}`, async ({ page, integration }, phase) => {
@@ -150,12 +147,18 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       const releasePreview = Promise.withResolvers<void>();
       await otherPage.route(previewPath, async route => {
         await releasePreview.promise;
-        await route.continue();
+        try {
+          await route.continue();
+        } catch (error) {
+          if (!otherPage.isClosed()) throw error;
+        }
       });
       const previewRequested = otherPage.waitForRequest(previewPath);
+      // An earlier assertion can fail before the request is awaited.
+      void previewRequested.catch(() => {});
       const otherPrompt = otherPage.getByPlaceholder('How can I help you today?');
       const otherDialog = otherPage.getByRole('dialog').filter({ has: otherPrompt });
-      const fetchingPreambles = otherDialog.getByText('Fetching preambles…', { exact: true });
+      const fetchingPreambles = otherDialog.getByRole('status').filter({ hasText: 'Fetching preambles…' });
       const otherEdited = `Other tab ${edited}`;
       try {
         await otherPage.goto(integration.garcon.baseUrl);
@@ -182,7 +185,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await previewRequested;
         await browserExpect(fetchingPreambles).toBeVisible();
         await otherDialog.getByRole('button', { name: 'Start session', exact: true }).click();
-        await browserExpect(otherDialog.getByText(occupiedChatIdMessage, { exact: true })).toBeVisible();
+        await browserExpect(otherDialog.getByRole('status').filter({ hasText: 'chat ID is already in use' })).toBeVisible();
         await otherPrompt.press('Control+Enter');
         await browserExpect(otherPrompt).toHaveValue(otherEdited);
         await browserExpect(fetchingPreambles).toBeVisible();
@@ -198,7 +201,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
       await browserExpect(prompt).toHaveValue(otherEdited);
       await newChat.getByRole('button', { name: 'Start session', exact: true }).click();
-      await browserExpect(newChat.getByText(occupiedChatIdMessage, { exact: true })).toBeVisible();
+      await browserExpect(newChat.getByRole('status').filter({ hasText: 'chat ID is already in use' })).toBeVisible();
       await browserExpect(prompt).toHaveValue(otherEdited);
       expect(starts).toHaveLength(1);
     }, undefined, { executionBackend, projectRoots: 'separate' });
