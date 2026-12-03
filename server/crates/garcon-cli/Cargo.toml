@@ -36,6 +36,7 @@ rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 garcon-cases.workspace = true
+hyper = { version = "1", features = ["server"] }
 tempfile.workspace = true
 
 [[test]]
