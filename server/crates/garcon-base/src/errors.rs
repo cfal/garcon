@@ -38,6 +38,8 @@ use crate::{
 
 mod node_io_codes;
 
+const TIMEOUT_ERROR_NAME: &str = "TimeoutError";
+
 #[derive(Clone, Copy)]
 pub enum ErrorInput<'a> {
     Error(&'a (dyn Error + 'static)),
@@ -59,7 +61,7 @@ impl<'a> ErrorInput<'a> {
 /// The `TimeoutError` an operation reports when its own deadline passes.
 pub fn timeout_error() -> Box<dyn Error> {
     Box::new(NamedError {
-        name: "TimeoutError".to_owned(),
+        name: TIMEOUT_ERROR_NAME.to_owned(),
         message: "The operation timed out.".to_owned(),
         code: None,
     })
@@ -93,6 +95,16 @@ pub fn error_message<'a>(error: ErrorInput<'a>, fallback: Option<&'a str>) -> Co
 
 pub fn has_node_error_code(error: ErrorInput<'_>, code: &str) -> bool {
     structured_error_code(error) == Some(code)
+}
+
+/// Matches the outer error's diagnostic name, not its code, message, or sources.
+pub fn is_abort_error(error: &(dyn Error + 'static)) -> bool {
+    error_metadata(error).name == "AbortError"
+}
+
+/// Matches the outer error's diagnostic name, not its code, message, or sources.
+pub fn is_timeout_error(error: &(dyn Error + 'static)) -> bool {
+    error_metadata(error).name == TIMEOUT_ERROR_NAME
 }
 
 pub fn diagnostic_error_code(error: ErrorInput<'_>) -> &str {
@@ -234,6 +246,113 @@ pub fn js_string(error: ErrorInput<'_>) -> Cow<'_, str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("diagnostic fixture")]
+    struct ExplicitDiagnostic(&'static str);
+
+    impl DiagnosticError for ExplicitDiagnostic {
+        fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+            ErrorMetadata::named(self.0)
+        }
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("outer failure")]
+    struct SourceOnly(#[source] Box<dyn Error>);
+
+    #[test]
+    fn classifies_cancellation_names_without_unwrapping_sources() {
+        const ABORT: [bool; 2] = [true, false];
+        const TIMEOUT: [bool; 2] = [false, true];
+        const NEITHER: [bool; 2] = [false; 2];
+
+        let named = |name: &str| NamedError {
+            name: name.into(),
+            message: String::new(),
+            code: None,
+        };
+        let boxed = abort_error();
+        let rc: Rc<dyn Error> = Rc::new(named("TimeoutError"));
+        let boxed_wrapper = Box::new(named("AbortError"));
+        let diagnostic = ExplicitDiagnostic("AbortError");
+        let shared_abort = SharedDiagnosticError::from_diagnostic(ExplicitDiagnostic("AbortError"));
+        let shared_timeout = share_error(timeout_error());
+        let shadowed =
+            SharedDiagnosticError::new(Rc::new(named("AbortError")), ErrorMetadata::named("Error"));
+        let shared_name_only = SharedDiagnosticError::new(
+            Rc::new(named("Error")),
+            ErrorMetadata::named("TimeoutError"),
+        );
+        let discovery = ModelDiscoveryUnavailableError::new("", Vec::new());
+        let discovery_abort = discovery.clone().with_diagnostic("AbortError", "OTHER");
+        let discovery_timeout = discovery.clone().with_diagnostic("TimeoutError", "OTHER");
+        let code_and_message_only = NamedError {
+            name: "Error".into(),
+            message: "The operation was aborted.".into(),
+            code: Some("AbortError".into()),
+        };
+        let provider_failure = AgentIntegrationError::new(
+            garcon_interface::errors::AgentIntegrationErrorCode::PROVIDER_FAILURE,
+            "AbortError",
+            false,
+            None,
+        );
+        let cases: &[(&str, &(dyn Error + 'static), [bool; 2])] = &[
+            ("boxed referent", boxed.as_ref(), ABORT),
+            ("Rc referent", rc.as_ref(), TIMEOUT),
+            ("Box as the error", &boxed_wrapper, NEITHER),
+            ("name-only abort", &named("AbortError"), ABORT),
+            ("name-only timeout", &named("TimeoutError"), TIMEOUT),
+            (
+                "custom abort message",
+                &abort_error_with_message("Stopped"),
+                ABORT,
+            ),
+            ("keyed lock", &LockAborted, ABORT),
+            ("shared diagnostic abort", &shared_abort, ABORT),
+            ("shared diagnostic timeout", &shared_timeout, TIMEOUT),
+            ("shared metadata masks its source", &shadowed, NEITHER),
+            (
+                "shared metadata alone is sufficient",
+                &shared_name_only,
+                TIMEOUT,
+            ),
+            ("discovery diagnostic abort", &discovery_abort, ABORT),
+            ("discovery diagnostic timeout", &discovery_timeout, TIMEOUT),
+            ("plain discovery failure", &discovery, NEITHER),
+            ("erased diagnostic", &diagnostic, NEITHER),
+            ("abort in source only", &SourceOnly(abort_error()), NEITHER),
+            (
+                "timeout in source only",
+                &SourceOnly(timeout_error()),
+                NEITHER,
+            ),
+            ("case-folded abort", &named("abortERROR"), NEITHER),
+            ("case-folded timeout", &named("TIMEOUTerror"), NEITHER),
+            ("similar name", &named("OpenCodeTimeoutError"), NEITHER),
+            ("trailing space", &named("AbortError "), NEITHER),
+            (
+                "code and message without the name",
+                &code_and_message_only,
+                NEITHER,
+            ),
+            (
+                "generic decoded provider failure",
+                &provider_failure,
+                NEITHER,
+            ),
+            (
+                "native I/O timeout",
+                &io::Error::from(io::ErrorKind::TimedOut),
+                NEITHER,
+            ),
+        ];
+        for &(label, error, expected) in cases {
+            let actual = [is_abort_error(error), is_timeout_error(error)];
+            assert_eq!(actual, expected, "{label}");
+        }
+    }
 
     #[test]
     fn standard_cancellation_errors_keep_their_javascript_names_and_messages() {

@@ -4,9 +4,9 @@ use std::{error::Error, rc::Rc};
 
 use futures::{StreamExt, future::LocalBoxFuture};
 use garcon_base::{
-    errors::{NamedError, error_metadata},
+    errors::{NamedError, error_metadata, is_abort_error},
     event_loop::EventLoopSteps,
-    keyed_lock::{KeyedLock, LockAborted},
+    keyed_lock::KeyedLock,
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -380,11 +380,11 @@ impl<C> TranscriptAdoptionService<C> {
         if let Err(aborted) = check_signal(signal) {
             return aborted;
         }
-        let metadata = error_metadata(error.as_ref());
-        if metadata.name == LockAborted::NAME {
+        if is_abort_error(error.as_ref()) {
             return error;
         }
         if let Some(logger) = &self.options.logger {
+            let metadata = error_metadata(error.as_ref());
             let reason = metadata
                 .code
                 .filter(|code| !code.is_empty())
