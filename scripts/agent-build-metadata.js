@@ -7,7 +7,7 @@ const PROVIDER_PACKAGE_PATTERN = /^@garcon\/server-agent-(?!interface$|common$)[
 export async function collectAgentBuildContributions(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? path.join(import.meta.dir, '..'));
   const serverPackagePath = path.resolve(
-    options.serverPackagePath ?? path.join(repoRoot, 'server/legacy/server', 'package.json'),
+    options.serverPackagePath ?? path.join(repoRoot, 'legacy/server', 'package.json'),
   );
   const serverPackage = await readJson(serverPackagePath);
   const dependencies = serverPackage.dependencies ?? {};

@@ -2,15 +2,15 @@
 
 ## Where the original uses it
 
-- `server/legacy/server/controller/server.ts:825-858` installs one Bun WebSocket handler for browser
-  and executor upgrades. `server/legacy/server/controller/ws/upgrade.ts:21-92` routes those requests,
+- `legacy/server/controller/server.ts:825-858` installs one Bun WebSocket handler for browser
+  and executor upgrades. `legacy/server/controller/ws/upgrade.ts:21-92` routes those requests,
   authenticates the browser, and reserves admission before attempting the upgrade.
-- `server/legacy/server/controller/config.ts:147-149` defaults to a 960 s idle timeout, 2 MiB browser
-  outbound backlog and 16 MiB browser inbound payload. `server/legacy/server/controller/ws/server-sockets.ts:46-105`
+- `legacy/server/controller/config.ts:147-149` defaults to a 960 s idle timeout, 2 MiB browser
+  outbound backlog and 16 MiB browser inbound payload. `legacy/server/controller/ws/server-sockets.ts:46-105`
   applies the shared native limits and the browser's own payload limit.
-- `server/legacy/server/controller/ws/transport.ts:9-28` negotiates compression and opts in per send.
-  `server/legacy/server/controller/ws/primary-delivery.ts:20-45,99-108` enforces the browser send budget
-  for both direct messages and broadcasts. `server/legacy/server/controller/ws/chat.ts:545` subscribes
+- `legacy/server/controller/ws/transport.ts:9-28` negotiates compression and opts in per send.
+  `legacy/server/controller/ws/primary-delivery.ts:20-45,99-108` enforces the browser send budget
+  for both direct messages and broadcasts. `legacy/server/controller/ws/chat.ts:545` subscribes
   the browser peer to `chat`; the JSON ping handler at line 358 sends a JSON pong
   independently of WebSocket control frames.
 
@@ -21,23 +21,23 @@
   protocol token; if the client offers the exact `garcon-v1` token, the controller
   explicitly selects it regardless of offer order. Without that override, Bun
   may echo an offered token rather than omitting the response header
-  (`server/legacy/server/controller/lib/websocket-auth.ts:8-16`, handshake probe below).
+  (`legacy/server/controller/lib/websocket-auth.ts:8-16`, handshake probe below).
 - Count a reassembled message in bytes, not characters or fragments. The
   shared native limit is the greater of the browser limit and the Noise frame
   limit. The browser's post-delivery check closes with `1009` and
   `Message exceeds the configured size limit`; exceeding the shared limit never
   reaches that check. Noise branches before the browser check
-  (`server/legacy/server/controller/ws/server-sockets.ts:51-53,68-87`).
+  (`legacy/server/controller/ws/server-sockets.ts:51-53,68-87`).
 - Measure queued outbound bytes at the client-facing socket, not at a relay hop,
   and do not stall other peers behind a slow one. In the original the browser's
   smaller limit is checked *after* sending; when exceeded, retire just that peer
   and terminate without a close frame. The separate shared native limit is at
-  least 32 MiB. See ADR-010 and `server/legacy/server/controller/ws/primary-delivery.ts:30-39`.
+  least 32 MiB. See ADR-010 and `legacy/server/controller/ws/primary-delivery.ts:30-39`.
 - Preserve close code/reason on application close, including revocation, and
   distinguish a close frame from transport termination. Stop delivery to a
   retired peer immediately; do not wait for a peer's close response to release
-  application ownership (`server/legacy/server/controller/ws/primary-delivery.ts:42-69,78-95`;
-  `server/legacy/server/controller/server.ts:844-855`).
+  application ownership (`legacy/server/controller/ws/primary-delivery.ts:42-69,78-95`;
+  `legacy/server/controller/server.ts:844-855`).
 - Automatic pings are empty control frames. Inbound traffic resets native idle
   detection; it is not a matching-pong watchdog. The vendored timeout splits
   the timeout into idle time and a 4, 8, or 16 s ping grace, with a four-second
@@ -46,7 +46,7 @@
 - Keep the app's broadcast subscription and per-peer send checks. Do not
   replace `PrimarySocketDelivery.publish` with raw Bun topic publishing
   semantics: a positive send count is summed, otherwise return -1 if any
-  peer queued, else 0 (`server/legacy/server/controller/ws/primary-delivery.ts:99-108`).
+  peer queued, else 0 (`legacy/server/controller/ws/primary-delivery.ts:99-108`).
 
 ## Rust crates
 
@@ -56,8 +56,8 @@ hyper's `http1`, `server`, and `client` with hyper-util's `tokio` adapter;
 the benchmark enables `connect` and `handshake` on tokio-tungstenite
 with defaults off. Both compiled on Rust 1.99.1 with
 `cargo test -p garcon-bench -p garcon-server --locked`. See
-[`server/Cargo.lock`](../../../server/Cargo.lock) and both crates' manifests
-under `server/crates/`.
+[`Cargo.lock`](../../../Cargo.lock) and both crates' manifests
+under `crates/`.
 
 The native browser transport uses `yawc 0.5.0` (MPL-2.0), with default
 features off and `zlib` enabled. Neither tungstenite 0.27.0 nor 0.30.0

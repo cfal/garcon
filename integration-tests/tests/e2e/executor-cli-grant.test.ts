@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
+import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import type { ExecutorSnapshot } from '../../../common/executors.js';
 import { cliConfigDir, cliImplementation } from '../../support/cli-fixture.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';

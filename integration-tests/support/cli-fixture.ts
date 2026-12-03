@@ -20,9 +20,9 @@ export function cliImplementation(runtime?: RuntimeKind): 'original' | 'rust' {
 
 export function cliCommand(runtime?: RuntimeKind): string[] {
   if (cliImplementation(runtime) === 'original') {
-    return [process.execPath, fileURLToPath(new URL('../../server/legacy/cli/main.ts', import.meta.url))];
+    return [process.execPath, fileURLToPath(new URL('../../legacy/cli/main.ts', import.meta.url))];
   }
-  const target = resolve(REPO_ROOT, 'server', process.env.CARGO_TARGET_DIR ?? 'target');
+  const target = resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR ?? 'target');
   const name = process.platform === 'win32' ? 'garcon-cli.exe' : 'garcon-cli';
   return [process.env.GARCON_TEST_RUST_CLI_BINARY ?? join(target, 'release', name)];
 }

@@ -28,8 +28,6 @@ jobs:
         uses: dtolnay/rust-toolchain@1.99.1
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: server -> target
 
       - name: Install the shells the Shell suites run
         run: |
@@ -56,14 +54,15 @@ jobs:
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
       - name: Build the shipped binaries
-        working-directory: server
-        run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-cli
+        run: |
+          cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-cli
+          cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
 
       # Capture narrows backend loops without changing the routine Local lane's remote coverage.
       - name: Compare the original and shipped Local stacks
         env:
-          GARCON_NIGHTLY_DIST_DIR: ${{ github.workspace }}/server/target/dist
-        run: bash server/parity/local-nightly-stage.sh "$GITHUB_SHA" "$RUNNER_TEMP/local-parity"
+          GARCON_NIGHTLY_DIST_DIR: ${{ github.workspace }}/target/dist
+        run: bash parity/local-nightly-stage.sh "$GITHUB_SHA" "$RUNNER_TEMP/local-parity"
 
       - name: Upload first reports and launch evidence
         if: ${{ always() }}
@@ -72,10 +71,10 @@ jobs:
           name: local-parity-${{ github.sha }}
           path: |
             ${{ runner.temp }}/local-parity/
-            server/parity/evidence/${{ github.sha }}/nightly-local-*.md
-            server/parity/evidence/${{ github.sha }}/raw/nightly-local-*/**/*.xml
-            server/parity/evidence/${{ github.sha }}/raw/nightly-local-*/**/*.xml.launches
-            server/parity/evidence/${{ github.sha }}/raw/nightly-local-*/**/*.xml.strays
+            parity/evidence/${{ github.sha }}/nightly-local-*.md
+            parity/evidence/${{ github.sha }}/raw/nightly-local-*/**/*.xml
+            parity/evidence/${{ github.sha }}/raw/nightly-local-*/**/*.xml.launches
+            parity/evidence/${{ github.sha }}/raw/nightly-local-*/**/*.xml.strays
           if-no-files-found: ignore
           retention-days: 7
 

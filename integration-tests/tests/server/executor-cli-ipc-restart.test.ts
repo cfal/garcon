@@ -15,8 +15,9 @@ type Operation = 'read' | 'create';
 
 for (const executionBackend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   for (const replacement of ['controller', 'executor'] as const) {
-    test.skipIf(!probeBinary || process.env.GARCON_TEST_CONTROLLER !== 'rust' || process.env.GARCON_TEST_WORKER !== 'rust')(
+    test.skipIf(process.env.GARCON_TEST_CONTROLLER !== 'rust' || process.env.GARCON_TEST_WORKER !== 'rust')(
       `A pinned CLI cannot retarget across ${replacement}-only replacement (${executionBackend})`, async () => {
+        if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
         await withIntegrationFixture('cli-ipc-replacement', async fixture => {
           const executorId = fixture.client.executorId;
           const controllerPid = fixture.garcon.pid;

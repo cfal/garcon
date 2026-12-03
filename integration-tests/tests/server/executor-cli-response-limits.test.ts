@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ControllerCliDispatcher } from '../../../server/legacy/server/controller/executors/cli-dispatcher.js';
-import { CLI_EXECUTOR_ID } from '../../../server/legacy/server/remote/__tests__/cli-fixture.js';
-import { linkOptions } from '../../../server/legacy/server/remote/__tests__/integration-fixture.js';
-import { startCliGateway } from '../../../server/legacy/server/remote/server/cli-gateway.js';
-import { CLI_REPLY_BYTES } from '../../../server/legacy/server/remote/transport/cli-protocol.js';
-import { ExecutorRpcConnection } from '../../../server/legacy/server/remote/transport/rpc-connection.js';
-import { RpcAdmissionBudgets } from '../../../server/legacy/server/remote/transport/rpc-admission.js';
-import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
+import { ControllerCliDispatcher } from '../../../legacy/server/controller/executors/cli-dispatcher.js';
+import { CLI_EXECUTOR_ID } from '../../../legacy/server/remote/__tests__/cli-fixture.js';
+import { linkOptions } from '../../../legacy/server/remote/__tests__/integration-fixture.js';
+import { startCliGateway } from '../../../legacy/server/remote/server/cli-gateway.js';
+import { CLI_REPLY_BYTES } from '../../../legacy/server/remote/transport/cli-protocol.js';
+import { ExecutorRpcConnection } from '../../../legacy/server/remote/transport/rpc-connection.js';
+import { RpcAdmissionBudgets } from '../../../legacy/server/remote/transport/rpc-admission.js';
+import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
 
 for (const dialer of ['controller', 'worker'] as const) {
   test(`CLI HTTP gateway rejects and cancels oversized replies over Noise (${dialer} dials)`, async () => {

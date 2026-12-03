@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { collectAgentBuildContributions } from '../agent-build-metadata.js';
-import { defaultAgentIntegrations } from '../../server/legacy/server/runtime/agents/default-agent-integrations.js';
+import { defaultAgentIntegrations } from '../../legacy/server/runtime/agents/default-agent-integrations.js';
 
 const temporaryDirectories = [];
 
@@ -16,8 +16,8 @@ afterEach(async () => {
 async function createFixture(options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'garcon-build-metadata-'));
   temporaryDirectories.push(root);
-  const serverDir = path.join(root, 'server/legacy/server');
-  const packageDir = path.join(root, 'server/legacy/server-agents', 'fixture');
+  const serverDir = path.join(root, 'legacy/server');
+  const packageDir = path.join(root, 'legacy/server-agents', 'fixture');
   const dependencyDir = path.join(root, 'dependencies', 'fixture-sdk');
   await mkdir(path.join(serverDir, 'node_modules', '@garcon'), { recursive: true });
   await mkdir(path.join(packageDir, 'src'), { recursive: true });

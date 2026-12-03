@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { withTimeout } from '../../support/deferred.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';

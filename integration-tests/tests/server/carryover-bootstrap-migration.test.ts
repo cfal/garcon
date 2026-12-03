@@ -10,12 +10,12 @@ import {
   type ChatMessage,
   UserMessage,
 } from '../../../common/chat-types.js';
-import { encodeCarryOverPages } from '../../../server/legacy/server/controller/chats/carryover/page-codec.js';
-import { rollbackLegacyCarryOverMigration } from '../../../server/legacy/server/controller/migrations/carryover/chat-carryover-rollback.js';
-import { ChatRegistry } from '../../../server/legacy/server/controller/chats/store.js';
-import { transcriptViewId } from '../../../server/legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
-import { CURRENT_WORKSPACE_VERSION } from '../../../server/legacy/server/controller/migrations/index.js';
+import { encodeCarryOverPages } from '../../../legacy/server/controller/chats/carryover/page-codec.js';
+import { rollbackLegacyCarryOverMigration } from '../../../legacy/server/controller/migrations/carryover/chat-carryover-rollback.js';
+import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';
+import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { CURRENT_WORKSPACE_VERSION } from '../../../legacy/server/controller/migrations/index.js';
 import {
   type IntegrationDirectories,
   type IntegrationFixture,
