@@ -23,6 +23,31 @@ of native Rust directly.
 Its `--previous` input must come from the new two-stack format; the older
 three-stack report remains a historical measurement.
 
+## Original Unit Replay
+
+From the repository root, run `bun server/parity/cli.ts unit replay-all origin/main`.
+Rust Parity runs it on every pull request, without path filters: the original
+and its oracles load code and fixtures outside the Rust workspace and parity
+directories. The step records the checkout, the base, and the corpus and case
+totals. A push creating a watched branch uses the checkout's first parent as
+its base and fails if that parent is unavailable.
+
+For each corpus present in either the base or `HEAD`, the gate requires a
+complete `cases.jsonl` and `manifest.json` pair at `HEAD`. It validates the
+case count and SHA-256 in the `HEAD` manifest and compares the original's
+results with the `HEAD` recording. Missing files, empty corpora, and
+mismatches fail. The gate does not compare individual base case identities:
+a correctly re-recorded smaller, non-empty corpus can pass.
+
+A change that moves or retires a corpus must identify the exact old path and
+the SHA-256 of its base `cases.jsonl`. Name the successor corpus and what it
+covers, or explain the removed contract and why nothing replaces it. Update
+the native replay test and unit coverage table. For a pure move, verify that
+the case bytes at the new path match the old bytes, and replay them there.
+The first change that needs this must add a narrowly checked, base-bound
+declaration and a negative control. No globs, skip switch, dummy corpus, or
+inferred rename can stand in for that declaration.
+
 ## Trace Recording Provenance
 
 The recorder writes the launch proof and its digests. They are not
