@@ -271,7 +271,10 @@ async function rejectStart(): Promise<never> {
     }
   };
   // Leaves initialize pending when stdout closes, without waiting indefinitely on a bad client.
-  const deadline = new Promise<false>(resolve => setTimeout(() => resolve(false), 2_000));
+  const defaultTimeoutMs = 30_000;
+  const overrideMs = Number(process.env.SCRIPTED_LEDGER_REJECT_TIMEOUT_MS);
+  const timeoutMs = overrideMs > 0 && overrideMs < defaultTimeoutMs ? overrideMs : defaultTimeoutMs;
+  const deadline = new Promise<false>(resolve => setTimeout(() => resolve(false), timeoutMs));
   if (await Promise.race([readFrame(), deadline]).catch(() => false)) {
     appendFileSync(join(process.env.HOME!, 'agy-rejected-sources'), `${process.pid}\n`);
   }
