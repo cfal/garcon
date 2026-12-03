@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { canaryArchives, canaryChecksums, canaryRoleFiles, verifyCanaryAssets } from '../canary-assets.js';
 import { releaseInputs } from '../release-assets.js';
 
 const workflow = name => Bun.YAML.parse(readFileSync(resolve(import.meta.dir, `../../.github/workflows/${name}.yml`), 'utf8'));
@@ -79,33 +80,56 @@ test('only the publishers can mutate releases, and only the stable publisher can
 
 test('canary publication is serialized and limited to a successful canonical main build', () => {
   const build = workflow('build-exe');
+  const musl = build.jobs['canary-musl'];
+  const verify = build.jobs['canary-verify'];
   const publish = build.jobs.canary;
-  const plan = build.jobs['canary-dry-run'];
   expect(Object.keys(build.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
   expect(build.on.push).toEqual({ branches: ['main'], tags: ['v*'] });
+  expect(musl.needs).toBeUndefined();
+  expect(musl.if).toBe("github.repository == 'cfal/garcon' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))");
+  expect(verify.needs).toEqual(['version', 'build-exe', 'canary-musl']);
+  expect(verify.if).toBe("github.repository == 'cfal/garcon' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))");
+  expect(publish.needs).toBe('canary-verify');
   expect(publish.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'");
   expect(publish.permissions).toEqual({ contents: 'write' });
+  expect(musl.permissions).toEqual({ contents: 'read' });
+  expect(verify.permissions).toEqual({ contents: 'read' });
   expect(publish.concurrency).toEqual({ group: 'garcon-canary-publish', 'cancel-in-progress': false });
-  expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary_dry_run && github.repository == 'cfal/garcon'");
-  expect(plan.permissions).toEqual({ contents: 'read' });
   expect(build.on.workflow_dispatch.inputs.canary_dry_run).toMatchObject({ type: 'boolean', default: false });
-  for (const job of [publish, plan]) {
-    expect(job.needs).toEqual(['version', 'build-exe']);
+  expect(build.jobs['build-exe'].needs).toBe('version');
+  expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
+  const plan = verify.steps.find(step => step.name === 'Print the publication plan');
+  expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary_dry_run");
+  for (const job of [musl, verify, publish]) {
     expect(job['continue-on-error']).toBeUndefined();
     for (const step of job.steps) {
-      expect(step.if).toBeUndefined();
+      if (step !== plan) expect(step.if).toBeUndefined();
       expect(step['continue-on-error']).toBeUndefined();
       expect(step.permissions).toBeUndefined();
     }
     expect(job.steps[0].with['persist-credentials']).toBe(false);
-    const inputs = job.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
-    expect(inputs.map(step => step.with)).toEqual([
-      { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x64', path: 'canary-input/bundle' },
-      { name: 'garcon-executor-v${{ needs.version.outputs.version }}-linux-x86_64-musl', path: 'canary-input/executor' },
-    ]);
   }
-  expect(publish.steps.at(-1).run).toBe('bun scripts/release-canary.js publish canary-input/bundle canary-input/executor');
-  expect(plan.steps.at(-1).run).toBe('bun scripts/release-canary.js dry-run canary-input/bundle canary-input/executor');
+  const downloads = job => job.steps.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with);
+  expect(downloads(verify)).toEqual([
+    { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x64', path: 'canary-input/bundle' },
+    { name: 'canary-musl-binaries', path: 'canary-input/musl' },
+  ]);
+  const muslBuild = musl.steps.find(step => step.name === 'Build the four static binaries');
+  expect(muslBuild.run).toBe('cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl --bin garcon-server --bin garcon-controller --bin garcon-executor --bin garcon-cli');
+  expect(musl.steps.some(step => step.uses?.startsWith('Swatinem/rust-cache@'))).toBe(true);
+  expect(musl.steps.at(-1).with.name).toBe('canary-musl-binaries');
+  expect(musl.steps.at(-1).with.path.trimEnd().split('\n')).toEqual(['server', 'controller', 'executor', 'cli']
+    .map(role => `target/x86_64-unknown-linux-musl/dist/garcon-${role}`));
+  expect(verify.steps.filter(step => step.run).map(step => step.run)).toEqual([
+    'bun install --frozen-lockfile',
+    'bun scripts/prepare-canary.ts canary-input/bundle canary-input/musl canary-assets',
+    'bun scripts/release-canary.js dry-run canary-assets',
+  ]);
+  expect(verify.steps.at(-1).with).toMatchObject({ name: 'canary-verified-assets', path: 'canary-assets/' });
+  expect(downloads(publish)).toEqual([{ name: 'canary-verified-assets', path: 'canary-assets' }]);
+  expect(publish.steps.map(step => step.run ?? step.uses.split('@')[0])).toEqual([
+    'actions/checkout', 'oven-sh/setup-bun', 'actions/download-artifact', 'bun scripts/release-canary.js publish canary-assets',
+  ]);
 });
 
 test('canary checks main before any mutation and moves the tag only after the assets', () => {
@@ -121,7 +145,7 @@ test('canary checks main before any mutation and moves the tag only after the as
     "POST 'releases'",
     'PATCH `releases/${current.id}`',
     'gh release upload',
-    'upload bundleName, executorName',
+    'upload ...archives',
     'upload checksumName',
     'DELETE `releases/assets/${asset.id}`',
     "POST 'git/refs'",
@@ -131,10 +155,49 @@ test('canary checks main before any mutation and moves the tag only after the as
   expect(script.slice(mutations[0].index, mutations[1].index)).toContain('body: pendingNotice, draft: true');
   expect(script.slice(mutations[1].index, mutations[2].index)).toContain('[pendingNotice, current.body]');
   expect(script.slice(mutations.at(-1).index)).toContain('draft: false, body: releaseBody(new Date().toISOString())');
-  const inventory = script.indexOf("throw new Error('Canary release is missing an expected asset");
-  expect(inventory).toBeGreaterThan(mutations[5].index);
-  expect(inventory).toBeLessThan(mutations[6].index);
-  expect(script).toContain("prerelease: true,\n      make_latest: 'false'");
+  const beforePruning = script.indexOf("throw new Error('Canary release is missing an expected asset before pruning')");
+  const exact = script.indexOf("throw new Error('Canary release is missing an expected asset or still has extra assets')");
+  expect(beforePruning).toBeGreaterThan(mutations[4].index);
+  expect(beforePruning).toBeLessThan(mutations[5].index);
+  expect(exact).toBeGreaterThan(mutations[5].index);
+  expect(exact).toBeLessThan(mutations[6].index);
+  expect(script.indexOf('await verifyCanaryAssets(directory, archives)')).toBeLessThan(guard.index);
+  expect([...script.matchAll(/\brun\(\['([^']+)'/g)].map(match => match[1])).toEqual(['git', 'gh']);
+  expect(script).toContain("prerelease: true,\n    make_latest: 'false'");
+});
+
+test('canary names pin an eight-digit hash and each role has only its own files', () => {
+  const archives = canaryArchives('0123456789abcdef0123456789abcdef01234567');
+  expect(archives).toEqual([
+    'garcon-server-linux_x86_64-01234567-musl.tar.gz',
+    'garcon-controller-linux_x86_64-01234567-musl.tar.gz',
+    'garcon-executor-linux_x86_64-01234567-musl.tar.gz',
+  ]);
+  expect(() => canaryArchives('01234567')).toThrow('Expected a full canary commit SHA');
+  const bundle = ['bin/garcon-server', 'bin/garcon-controller', 'bin/garcon-executor', 'bin/garcon-cli', 'SHA256SUMS',
+    'web/build/index.html', 'web/build/_app/build.js', 'orphan'];
+  expect(canaryRoleFiles('server', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-server',
+    'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
+  expect(canaryRoleFiles('controller', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-controller',
+    'canary-manifest.json', 'web/build/_app/build.js', 'web/build/index.html']);
+  expect(canaryRoleFiles('executor', bundle)).toEqual(['LICENSE', 'bin/garcon-cli', 'bin/garcon-executor',
+    'canary-manifest.json', 'garcon-executor.sha256']);
+});
+
+test('the publishing verifier rejects missing, extra, or changed assets without opening archives', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'release-canary-assets-'));
+  try {
+    const archives = canaryArchives('0123456789abcdef0123456789abcdef01234567');
+    for (const archive of archives) await writeFile(join(directory, archive), archive);
+    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('expected inventory');
+    await writeFile(join(directory, 'SHA256SUMS'), await canaryChecksums(directory, archives));
+    await verifyCanaryAssets(directory, archives);
+    await writeFile(join(directory, 'stale.tar.gz'), 'obsolete');
+    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('expected inventory');
+    await rm(join(directory, 'stale.tar.gz'));
+    await writeFile(join(directory, archives[0]), 'changed');
+    await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the three archives');
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('both workflow version boundaries propagate validator failure before publishing outputs', async () => {
