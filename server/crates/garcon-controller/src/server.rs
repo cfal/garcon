@@ -27,6 +27,7 @@ use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
+use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
@@ -176,28 +177,9 @@ async fn run_until_shutdown(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
 ) -> Result<(), Box<dyn Error>> {
-    #[cfg(unix)]
-    let shutdown_signal = {
-        use tokio::signal::unix::{SignalKind, signal};
-
-        let mut terminate = signal(SignalKind::terminate())?;
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        async move {
-            tokio::select! {
-                _ = terminate.recv() => {}
-                _ = interrupt.recv() => {}
-            }
-        }
-    };
-    #[cfg(windows)]
-    let shutdown_signal = {
-        let mut interrupt = tokio::signal::windows::ctrl_c()?;
-        async move {
-            interrupt.recv().await;
-        }
-    };
+    let signal = ShutdownSignal::register()?;
     let controller = Controller::start_with_optional_local(config, start_local).await?;
-    wait_for_shutdown(controller, shutdown_signal).await
+    wait_for_shutdown(controller, signal.wait()).await
 }
 
 async fn wait_for_shutdown(
