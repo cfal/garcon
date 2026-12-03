@@ -54,6 +54,7 @@ describe('delegated startup progress', () => {
         content: 'Independent parent work while the child compacts.', agent: fixture.directAgents.openAi });
       await fixture.client.waitForTurnTerminal(parent, next.turnId);
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === child)?.processingPhase).toBe('running');
+      await fixture.client.waitForStartupPreferences('beforeCompactionObserver');
       const observer = await fixture.connectObserver('during-compaction');
       expect(messagesOfType((await observer.getMessages(child)).messages, 'transcript-notice')
         .some((notice) => notice.detail?.type === 'agent-start-progress' && notice.detail.phase === 'compacting-context')).toBe(true);
