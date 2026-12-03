@@ -8,6 +8,11 @@ on:
       - 'v*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      canary_dry_run:
+        description: Verify Linux canary assets and print the publication plan without changes
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -151,7 +156,7 @@ jobs:
 
   native:
     needs: version
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.canary_dry_run)
     permissions:
       contents: read
     uses: ./.github/workflows/native-app.yml
@@ -227,3 +232,62 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release/* \
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "$GITHUB_REF_NAME" --generate-notes --notes-file docs/release-notes.md
+
+  canary:
+    name: Publish canary
+    needs: [version, build-exe]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: garcon-canary-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-v${{ needs.version.outputs.version }}-linux-x64
+          path: canary-input/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-executor-v${{ needs.version.outputs.version }}-linux-x86_64-musl
+          path: canary-input/executor
+      - name: Replace canary release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release-canary.js publish canary-input/bundle canary-input/executor
+
+  canary-dry-run:
+    name: Plan canary publication
+    needs: [version, build-exe]
+    if: github.event_name == 'workflow_dispatch' && inputs.canary_dry_run && github.repository == 'cfal/garcon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-v${{ needs.version.outputs.version }}-linux-x64
+          path: canary-input/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-executor-v${{ needs.version.outputs.version }}-linux-x86_64-musl
+          path: canary-input/executor
+      - name: Verify assets and print the plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release-canary.js dry-run canary-input/bundle canary-input/executor
