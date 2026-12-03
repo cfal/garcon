@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
-import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
