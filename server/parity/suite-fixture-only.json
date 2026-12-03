@@ -1,5 +1,6 @@
 {
-  "tests/server/antigravity-ledger-probe.test.ts": "ACP probe wrapper supervision.",
+  "tests/server/antigravity-probes.test.ts": "ACP probe wrapper supervision.",
+  "tests/server/antigravity-rejected-start-probe.test.ts": "ACP probe behavior when startup is rejected.",
   "tests/server/codex-fixture.test.ts": "Scripted CLI fixture isolation.",
   "tests/server/fake-chat-completions-model.test.ts": "Fake model behavior.",
   "tests/server/fake-claude-model.test.ts": "Fake model behavior.",
