@@ -12,11 +12,11 @@ on:
       - bun.lock
       - bunfig.toml
       - patches/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - clippy.toml
-      - crates/**
+      - server/Cargo.toml
+      - server/Cargo.lock
+      - server/rust-toolchain.toml
+      - server/clippy.toml
+      - server/crates/**
       - scripts/build-web.js
       - scripts/runtime-shell.ts
       - scripts/rust-packaging.js

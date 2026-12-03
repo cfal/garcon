@@ -2,10 +2,10 @@
 
 ## Where the original uses it
 
-- `legacy/server/controller/server.ts:825-827` shares the Noise acceptor on the
-  controller's HTTP listener. `legacy/server/controller/ws/upgrade.ts:27-33`
+- `server/legacy/server/controller/server.ts:825-827` shares the Noise acceptor on the
+  controller's HTTP listener. `server/legacy/server/controller/ws/upgrade.ts:27-33`
   routes executor sockets separately from browser sockets.
-- `legacy/server/remote/transport/websocket-link.ts:181-205,245-305` mounts
+- `server/legacy/server/remote/transport/websocket-link.ts:181-205,245-305` mounts
   the listener, owns admission, and dials independently of which side
   is the worker. Primary and bulk policy is Garcon's, not the library's.
 - `bun.lock:56,427` pins `@cfal/noise-ws 0.1.0` at
@@ -62,7 +62,7 @@ out of them and requires confirmation records.
 
 ## Sources
 
-- Installed `legacy/server/node_modules/@cfal/noise-ws/src/{options,handshake,cipher,records,connection}.ts`,
+- Installed `server/legacy/server/node_modules/@cfal/noise-ws/src/{options,handshake,cipher,records,connection}.ts`,
   `test/vectors.test.ts`, and `interop/README.md`. The Go interop runner
   tests 20 bidirectional transcripts against `flynn/noise v1.1.0`;
   it was not rerun for this note.

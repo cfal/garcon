@@ -2,7 +2,7 @@
 
 ## Where the original uses it
 
-`legacy/server/controller/chats/recent-title-icons.ts:9-20` calls
+`server/legacy/server/controller/chats/recent-title-icons.ts:9-20` calls
 `emoji-regex@11.0.0` for every title. Lines 23-47 maintain the rolling
 recency list (default 20).
 
@@ -40,6 +40,6 @@ Observed with the original `extractTitleIcons` on Bun 1.4.3.
 
 ## Sources
 
-- Installed `legacy/server/node_modules/emoji-regex/index.mjs` and its
+- Installed `server/legacy/server/node_modules/emoji-regex/index.mjs` and its
   `package.json` (11.0.0);
   [upstream emoji-regex](https://github.com/mathiasbynens/emoji-regex).
