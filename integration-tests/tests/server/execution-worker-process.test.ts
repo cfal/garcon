@@ -8,7 +8,8 @@ import { parseConnectionUrl } from '../../../server/legacy/server/remote/transpo
 import { RemoteExecutorClient } from '../../../server/legacy/server/remote/client/executor-client.js';
 import { connectRemoteExecutor } from '../../../server/legacy/server/remote/__tests__/runtime-adapter.js';
 import { ExecutorRpc } from '../../../server/legacy/server/remote/transport/rpc.js';
-import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
+import { cliEnvironment } from '../../support/cli-environment.js';
+import { spawnCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
 
@@ -25,7 +26,7 @@ for (const ending of ['shutdown', 'intentional crash', 'unexpected exit'] as con
       for (const directory of Object.values(directories)) await mkdir(directory, { recursive: true });
       worker = await ExecutorProcess.start({
         repoRoot: resolve(import.meta.dir, '../../..'), directories, environment: { PATH: '/usr/bin:/bin' },
-        connection: { kind: 'listen', port: 0 },
+        connection: { kind: 'listen', port: 0, bindAddress: '127.0.0.1' },
       });
       const connection = parseConnectionUrl(await worker.connectionUrl());
       const url = new URL(connection.socketUrl);
@@ -63,7 +64,7 @@ test('re-adding a running worker under a new executor identity requires restarti
     for (const directory of Object.values(directories)) await mkdir(directory, { recursive: true });
     worker = await ExecutorProcess.start({
       repoRoot: resolve(import.meta.dir, '../../..'), directories, environment: { PATH: '/usr/bin:/bin' },
-      connection: { kind: 'listen', port: 0 },
+      connection: { kind: 'listen', port: 0, bindAddress: '127.0.0.1' },
     });
     const connection = parseConnectionUrl(await worker.connectionUrl());
     const url = new URL(connection.socketUrl);
@@ -86,7 +87,18 @@ test('re-adding a running worker under a new executor identity requires restarti
           reverseCalls.push(call.method);
           return { serverInstanceId: 'synthetic-controller', defaultExecutorId: executorId, workspaceName: null };
         });
-        expect(await throwingRejectionOf(discoverRuntime({ configDir: directories.config, runtime: 'executor' }))).toThrow('HTTP 503');
+        const cli = spawnCli(['--config-dir', directories.config, '--runtime', 'executor', 'chats', '--json'],
+          { env: cliEnvironment({ HOME: directories.home }), stdout: 'pipe', stderr: 'pipe' }, 'executor');
+        try {
+          const [exitCode, stdout, stderr] = await withTimeout(Promise.all([
+            cli.exited, new Response(cli.stdout).text(), new Response(cli.stderr).text(),
+          ]), 10_000, () => 'The mismatched worker did not reject the CLI');
+          expect({ exitCode, stdout }).toEqual({ exitCode: 3, stdout: '' });
+          expect(stderr).toContain('HTTP 503');
+        } finally {
+          if (cli.exitCode === null && cli.signalCode === null) cli.kill();
+          await cli.exited;
+        }
         expect(reverseCalls).toEqual([]);
         const description = await rpc.call('', 'executor.describe', null);
         expect(description.info.executorId).toBe('22222222-2222-4222-8222-222222222222');

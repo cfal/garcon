@@ -1,0 +1,169 @@
+use std::{error::Error, io, path::Path};
+
+use bytes::Bytes;
+use garcon_cli::{
+    discovery::{RuntimeDiscoveryOptions, discover_runtime},
+    garcon_client::{GarconClient, GarconClientError},
+};
+use garcon_contract::{
+    chat_command_contracts::{parse_agent_run_command_request, parse_agent_stop_command_request},
+    chat_export_contracts::TranscriptExportFormat,
+    chat_fork_command_parsing::parse_fork_chat_command_request,
+    cli_runtime_paths::RuntimeSelection,
+    server_runtime::CLI_SERVER_INSTANCE_HEADER,
+    ticket_commands::parse_http_ticket_mutation_request,
+};
+use garcon_ipc::{Endpoint, Generation, RuntimeKind};
+use http::{Method, Request, header};
+use http_body_util::{BodyExt, Full};
+use hyper_util::rt::TokioIo;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio_util::task::AbortOnDropHandle;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+pub(super) async fn invoke(
+    config: &str,
+    runtime: RuntimeSelection,
+    kind: RuntimeKind,
+    operation: &str,
+    input: &str,
+) -> Result<()> {
+    let raw_operation = match operation {
+        "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
+        "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
+        "unlisted-password-change" => Some((Method::PATCH, "/api/v1/auth/password")),
+        _ => None,
+    };
+    let raw_endpoint = if raw_operation.is_some() {
+        let endpoint = Endpoint::resolve(Path::new(config), kind).await?;
+        let generation = endpoint.connect(None).await?.generation;
+        Some((endpoint, generation))
+    } else {
+        None
+    };
+    let discovered = discover_runtime(RuntimeDiscoveryOptions {
+        config_dir: config,
+        runtime,
+        signal: None,
+    })
+    .await?;
+    let client = GarconClient::new(discovered.connection);
+    let value = if let (Some((method, path)), Some((endpoint, generation))) =
+        (raw_operation, raw_endpoint)
+    {
+        let input: RawBody = serde_json::from_str(input)?;
+        raw_request(
+            &endpoint,
+            generation,
+            method,
+            path,
+            input
+                .instance
+                .as_deref()
+                .unwrap_or(client.server_instance_id()),
+            input.body,
+        )
+        .await?
+    } else {
+        shipped_operation(&client, operation, input).await?
+    };
+    super::report(value)?;
+    Ok(())
+}
+
+fn response(value: impl Serialize) -> Result<Value> {
+    Ok(serde_json::to_value(value)?)
+}
+
+async fn shipped_operation(client: &GarconClient, operation: &str, input: &str) -> Result<Value> {
+    match operation {
+        "handoff" => {
+            let request = parse_agent_run_command_request(&serde_json::from_str(input)?)?;
+            response(client.run_chat(&request, None).await?)
+        }
+        "export" => {
+            let chat_id: String = serde_json::from_str(input)?;
+            response(
+                client
+                    .get_transcript_export(&chat_id, TranscriptExportFormat::Markdown, &[], None)
+                    .await?,
+            )
+        }
+        "receipt" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Receipt {
+                chat_id: String,
+                turn_id: String,
+            }
+            let receipt: Receipt = serde_json::from_str(input)?;
+            response(
+                client
+                    .get_turn_receipt(&receipt.chat_id, &receipt.turn_id, None)
+                    .await?,
+            )
+        }
+        "stop" => {
+            let request = parse_agent_stop_command_request(&serde_json::from_str(input)?)?;
+            response(client.stop_chat(&request, None).await?)
+        }
+        "fork" => {
+            let request = parse_fork_chat_command_request(&serde_json::from_str(input)?)?;
+            response(client.fork_chat(&request, None).await?)
+        }
+        "ticket-bootstrap" => response(client.get_ticket_bootstrap(None).await?),
+        "ticket-mutate" => {
+            let request = parse_http_ticket_mutation_request(&serde_json::from_str(input)?)?;
+            response(client.mutate_ticket(&request, None).await?)
+        }
+        _ => Err(io::Error::other("unknown shared-test probe operation").into()),
+    }
+}
+
+pub(super) async fn create_stale_executor(
+    client: &GarconClient,
+) -> std::result::Result<(), GarconClientError> {
+    let request =
+        serde_json::from_value(json!({ "label": "Stale", "direction": "executor-connects" }))
+            .expect("valid test executor definition");
+    client.create_executor(&request, None).await.map(|_| ())
+}
+
+#[derive(Deserialize)]
+struct RawBody {
+    instance: Option<String>,
+    body: String,
+}
+
+// These assertions supply a deliberately old instance, an ill-formed JSON string
+// value, or a path the shipped CLI intentionally cannot address.
+async fn raw_request(
+    endpoint: &Endpoint,
+    generation: Generation,
+    method: Method,
+    path: &str,
+    instance: &str,
+    body: String,
+) -> Result<Value> {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::CONNECTION, "close")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(CLI_SERVER_INSTANCE_HEADER, instance)
+        .body(Full::new(Bytes::from(body)))?;
+    let connected = endpoint.connect(Some(generation)).await?;
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(connected.stream)).await?;
+    let _driver = AbortOnDropHandle::new(tokio::spawn(connection));
+    let reply = sender.send_request(request).await?;
+    let status = reply.status().as_u16();
+    let body = reply.into_body().collect().await?.to_bytes();
+    Ok(json!({
+        "status": status,
+        "body": if body.is_empty() { Value::Null } else { serde_json::from_slice(&body)? },
+    }))
+}

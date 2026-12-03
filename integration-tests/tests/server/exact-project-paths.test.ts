@@ -1,15 +1,17 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { spawnCli } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliImplementation, spawnFixtureCli } from '../../support/cli-fixture.js';
 import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
 import { GarconClient } from '../../../server/legacy/cli/garcon-client.js';
+import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../../common/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
 import type { PreambleSelectionPreviewResponse } from '../../../common/chat-preamble-selection-contracts.js';
 import { normalizeExpandSnippetResponse, type ExpandSnippetResponse, type SnippetExpansionContext } from '../../../common/snippets.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
+import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 test('exact project paths survive validation, prompt context, folder changes and forwarded handoff', async () => {
   await withIntegrationFixture('exact-project-paths', async fixture => {
@@ -66,11 +68,13 @@ test('exact project paths survive validation, prompt context, folder changes and
 
     if (executorId !== 'local') await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
     const runtime = executorId === 'local' ? 'controller' : 'executor';
-    const cli = new GarconClient(await discoverRuntime({ configDir: fixture.executionDirs.config, runtime }));
+    const configDir = cliConfigDir(fixture, runtime);
+    const original = cliImplementation(runtime) === 'original'
+      ? new GarconClient(await discoverRuntime({ configDir, runtime })) : null;
     const before = await client.getChatSnapshot(chatId);
     if (before.transcript.availability !== 'available') throw new Error('Expected a materialized transcript');
     const agent = fixture.directAgents.anthropic;
-    const moved = await cli.runChat({
+    const handoff: AgentRunCommandRequest = {
       chatId, transcriptViewId: before.transcript.transcriptViewId,
       clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), command: 'Synthetic handoff request',
       handoff: {
@@ -81,14 +85,16 @@ test('exact project paths survive validation, prompt context, folder changes and
           modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none', agentSettings: agent.agentSettings,
         },
       },
-    });
+    };
+    const moved = original ? await original.runChat(handoff)
+      : await invokeCliProbe<AgentTurnCommandResponse>(configDir, runtime, 'handoff', handoff);
     await client.waitForTurnTerminal(chatId, moved.turnId);
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(project);
-    const child = spawnCli(['resume', chatId, 'Synthetic CLI continuation'], {
+    const child = spawnFixtureCli(fixture, ['resume', chatId, 'Synthetic CLI continuation'], {
       cwd: project,
-      env: cliEnvironment({ GARCON_CONFIG_DIR: fixture.executionDirs.config, GARCON_RUNTIME: runtime }),
+      env: cliEnvironment(),
       stdout: 'pipe', stderr: 'pipe',
-    });
+    }, runtime);
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
     expect(stdout).toContain('Synthetic CLI continuation');

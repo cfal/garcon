@@ -9,7 +9,8 @@ import {
   SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS,
   SHARED_CHAT_RATE_LIMIT_WINDOW_MS,
 } from '../../../server/legacy/server/controller/routes/shares.js';
-import { withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliImplementation, withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { inspectCliContext } from '../../support/ipc-cli-probe.js';
 
 for (const basePath of ['', '/garcon', '/tools/garcon']) {
   for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -80,8 +81,16 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         expect((await request(`/shared/llm/${share.shareToken}`)).status).toBe(429);
         expect((await fetch(origin + share.shareUrl, { headers: { Accept: 'text/html' } })).status).toBe(429);
 
-        const discovery = await discoverRuntime({ configDir: fixture.dirs.config, runtime: 'controller' });
-        expect(new URL(discovery.baseUrl).pathname).toBe(basePath || '/');
+        const checkDiscovery = async () => {
+          if (cliImplementation('controller') === 'rust') {
+            expect(new URL(fixture.garcon.baseUrl).pathname).toBe(basePath || '/');
+            expect((await inspectCliContext(fixture, 'controller')).target).toBe('local');
+          } else {
+            const discovery = await discoverRuntime({ configDir: cliConfigDir(fixture, 'controller'), runtime: 'controller' });
+            expect(new URL(discovery.baseUrl).pathname).toBe(basePath || '/');
+          }
+        };
+        await checkDiscovery();
         for (const runtime of (executionBackend === 'in-process' ? ['controller'] : ['controller', 'executor']) as ('controller' | 'executor')[]) {
           const result = await runCli(fixture, ['chats', '--json'], runtime);
           expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
@@ -89,8 +98,7 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         }
         if (basePath === '/tools/garcon' && executionBackend === 'in-process') {
           await fixture.restartGarcon();
-          const restarted = await discoverRuntime({ configDir: fixture.dirs.config, runtime: 'controller' });
-          expect(new URL(restarted.baseUrl).pathname).toBe(basePath);
+          await checkDiscovery();
           expect((await runCli(fixture, ['chats', '--json'])).stdout).toContain(chatId);
         }
       }, { executionBackend, serverEnvironment: { GARCON_BASE_PATH: basePath } });

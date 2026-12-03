@@ -4,15 +4,38 @@ import { pumpLines } from './garcon-process.js';
 
 export const probeBinary = process.env.GARCON_TEST_RUST_CLI_PROBE;
 type Role = 'controller' | 'executor';
-type Operation = 'context' | 'read' | 'create';
+type Operation = 'context' | 'read' | 'create' | 'create-executor';
 type Pinned = { event: 'pinned'; endpointGeneration: string; controllerInstance: string; target: string; workspaceName: string | null; storeId: string | null; requestId: string };
 type Outcome = { kind: 'success' } | { kind: 'beforeDispatch'; generationMismatch: boolean; message: string }
-  | { kind: 'http'; status: number; errorCode: string | null } | { kind: 'other'; message: string };
+  | { kind: 'http'; status: number; errorCode: string | null; message: string } | { kind: 'other'; message: string };
 type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
 
-export async function holdOperation(fixture: IntegrationFixture, role: Role, operation: Operation, project: string) {
+type SharedOperation = 'handoff' | 'export' | 'receipt' | 'stop' | 'fork' | 'ticket-bootstrap' | 'ticket-mutate'
+  | 'stale-schedule-delete' | 'malformed-ticket' | 'unlisted-password-change';
+
+export async function invokeCliProbe<T>(configDir: string, role: Role, operation: SharedOperation, input: unknown): Promise<T> {
   if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
-  const config = cliConfigDir(fixture, role);
+  const probe = Bun.spawn([probeBinary, configDir, role, `invoke:${operation}`, JSON.stringify(input)], {
+    stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+  });
+  try {
+    const [code, stdout, stderr] = await withTimeout(Promise.all([
+      probe.exited, new Response(probe.stdout).text(), new Response(probe.stderr).text(),
+    ]), 60_000, () => `IPC probe timed out: ${operation}`);
+    if (code !== 0) throw new Error(`IPC probe failed (${operation}, ${code}): ${stderr}`);
+    return JSON.parse(stdout) as T;
+  } finally {
+    if (probe.exitCode === null && probe.signalCode === null) probe.kill();
+    await probe.exited;
+  }
+}
+
+export async function holdOperation(fixture: IntegrationFixture, role: Role, operation: Operation, project: string) {
+  return holdOperationAt(cliConfigDir(fixture, role), role, operation, project);
+}
+
+async function holdOperationAt(config: string, role: Role, operation: Operation, project: string) {
+  if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
   const probe = Bun.spawn([probeBinary, config, role, operation, project], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
   const stderr = new Response(probe.stderr).text();
   const pinned = Promise.withResolvers<Pinned>();
@@ -56,7 +79,11 @@ export async function holdOperation(fixture: IntegrationFixture, role: Role, ope
 }
 
 export async function inspectCliContext(fixture: IntegrationFixture, role: Role) {
-  const probe = await holdOperation(fixture, role, 'context', '');
+  return inspectCliContextAt(cliConfigDir(fixture, role), role);
+}
+
+export async function inspectCliContextAt(config: string, role: Role) {
+  const probe = await holdOperationAt(config, role, 'context', '');
   await probe.close();
   return probe.snapshot;
 }

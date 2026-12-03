@@ -17,6 +17,8 @@ use garcon_contract::{
 use garcon_ipc::{Endpoint, Error, RuntimeKind};
 use serde_json::{Value, json};
 
+mod ipc_shared_operations;
+
 #[cfg(windows)]
 #[path = "ipc_restart_probe_windows.rs"]
 mod windows_teardown;
@@ -45,6 +47,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "executor" => (RuntimeSelection::Executor, RuntimeKind::Executor),
         _ => return Err(io::Error::other("invalid role").into()),
     };
+    if let Some(operation) = operation.strip_prefix("invoke:") {
+        return ipc_shared_operations::invoke(config, runtime, kind, operation, project).await;
+    }
     let endpoint = Endpoint::resolve(Path::new(config), kind).await?;
     let generation = endpoint.connect(None).await?.generation;
     let discovered = discover_runtime(RuntimeDiscoveryOptions {
@@ -54,10 +59,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await?;
     let client = GarconClient::new(discovered.connection);
-    let bootstrap = if operation == "context" {
-        None
-    } else {
-        Some(client.get_ticket_bootstrap(None).await?)
+    let bootstrap = match operation.as_str() {
+        "read" | "create" => Some(client.get_ticket_bootstrap(None).await?),
+        _ => None,
     };
     let request_id = uuid::Uuid::new_v4().to_string();
     report(json!({
@@ -65,9 +69,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "target": client.default_executor_id(), "workspaceName": client.workspace_name(),
         "storeId": bootstrap.as_ref().map(|value| &value.version.store_id), "requestId": request_id,
     }))?;
-    let Some(bootstrap) = bootstrap else {
+    if operation == "context" {
         return Ok(());
-    };
+    }
     let mut release = String::new();
     if io::stdin().read_line(&mut release)? == 0 {
         return Ok(());
@@ -78,7 +82,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .mutate_ticket(
                 &HttpTicketMutationRequest {
                     request_id,
-                    expected_store_id: bootstrap.version.store_id,
+                    expected_store_id: bootstrap
+                        .expect("create pins the ticket store")
+                        .version
+                        .store_id,
                     from_chat_id: None,
                     payload: TicketMutationPayload::Create {
                         input: TicketCreateFields {
@@ -98,6 +105,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .await
             .map(|_| ()),
+        "create-executor" => ipc_shared_operations::create_stale_executor(&client).await,
         _ => return Err(io::Error::other("invalid operation").into()),
     };
     let outcome = match result {
@@ -107,7 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "generationMismatch": matches!(error.cause.as_deref().and_then(|cause| cause.downcast_ref::<Error>()), Some(Error::GenerationMismatch)),
         }),
         Err(GarconClientError::Http(error)) => {
-            json!({ "kind": "http", "status": error.status, "errorCode": error.error_code })
+            json!({ "kind": "http", "status": error.status, "errorCode": error.error_code, "message": error.to_string() })
         }
         Err(error) => json!({ "kind": "other", "message": error.to_string() }),
     };
