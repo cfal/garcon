@@ -163,7 +163,7 @@ test('malformed JSON traps keep the configured raw content-type fields without a
   expect(http?.headers).toBeUndefined();
 });
 
-async function captureWireReply(method: string, reply: string): Promise<Json> {
+async function captureWireReply(method: string, reply: string, address = '127.0.0.1'): Promise<Json> {
   const probe = createServer((socket) => {
     socket.once('data', () => socket.end(reply));
   });
@@ -171,7 +171,7 @@ async function captureWireReply(method: string, reply: string): Promise<Json> {
   await once(probe, 'listening');
   try {
     const port = String((probe.address() as AddressInfo).port);
-    const origin = `http://127.0.0.1:${port}`;
+    const origin = `http://${address}:${port}`;
     const target = { ...server, port, origin, baseUrl: origin };
     const step: ScenarioStep = { name: 'framing', http: { method, path: '/sample', auth: 'none' } };
     return normalizeCapture(await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date())), target);
@@ -197,6 +197,21 @@ test('HEAD framing fields are optional, but bytes after the response head are re
   await expect(captureWireReply('HEAD', `${start}Content-Length: 3\r\n\r\nbad`)).rejects.toThrow('HEAD response carried bytes');
   await expect(captureWireReply('HEAD', `${start}Content-Length: x\r\n\r\n`)).rejects.toThrow('invalid Content-Length');
   await expect(captureWireReply('HEAD', `${start}Content-Type: invalid\r\n\r\n`)).rejects.toThrow('invalid Content-Type');
+});
+
+test('HEAD rejects conflicting Transfer-Encoding and Content-Length, but allows transfer metadata alone', async () => {
+  const start = 'HTTP/1.1 200 OK\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n';
+  expect(framingDifference(http('HEAD', 200, {}), await captureWireReply('HEAD', `${start}\r\n`))).toBeNull();
+  await expect(captureWireReply('HEAD', `${start}Content-Length: 20\r\n\r\n`)).rejects.toThrow('both Transfer-Encoding and Content-Length');
+  expect(() => framingDifference(http('HEAD', 200, {}), http('HEAD', 200, {
+    'content-length': '20', 'transfer-encoding': 'chunked',
+  }))).toThrow('both Transfer-Encoding and Content-Length');
+});
+
+test('HEAD dials an IPv6 literal without brackets', async () => {
+  const reply = 'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n';
+  // The mapped address reaches the same IPv4 loopback listener.
+  expect(framingDifference(http('HEAD', 200, {}), await captureWireReply('HEAD', reply, '[::ffff:127.0.0.1]'))).toBeNull();
 });
 
 test('206 compares the exact range bytes, Content-Range and Content-Type but not a valid optional length', async () => {
@@ -225,6 +240,42 @@ test('431 ignores only length, and unlisted status/method combinations stay stri
   const wildcardStatus = { request: { method: 'GET', path: '/sample', auth: 'none' }, status: '[..]', headers: {}, body: { kind: 'empty' } };
   expect(framingDifference(wildcardStatus, http('GET', 431, { 'content-length': '0' }))?.path)
     .toBe('$.headers["content-length"]');
+});
+
+test('HEAD does not relax Content-Type on a 431 or 206', async () => {
+  const head431 = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n';
+  expect(framingDifference(http('HEAD', 431, {}), await captureWireReply('HEAD', `${head431}Content-Length: 0\r\n\r\n`))).toBeNull();
+  expect(framingDifference(http('HEAD', 431, {}), await captureWireReply('HEAD', `${head431}Content-Type: text/plain\r\n\r\n`))?.path)
+    .toBe('$.headers["content-type"]');
+  await expect(captureWireReply('HEAD', `${head431}Content-Length: 99\r\n\r\n`)).rejects.toThrow('Content-Length does not match');
+
+  const headers = { 'content-type': 'text/plain', 'content-range': 'bytes 0-9/20' };
+  const head206 = 'HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes 0-9/20\r\n';
+  expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: text/plain\r\nContent-Length: 10\r\n\r\n`))).toBeNull();
+  expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: application/json\r\n\r\n`))?.path)
+    .toBe('$.headers["content-type"]');
+  await expect(captureWireReply('HEAD', `${head206}Content-Length: 9\r\n\r\n`)).rejects.toThrow('Content-Length does not match');
+});
+
+test('431 capture rejects duplicate length and conflicting transfer framing', async () => {
+  const start = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n';
+  await expect(captureWireReply('GET', `${start}Content-Length: 0\r\nContent-Length: 0\r\n\r\n`)).rejects.toThrow('invalid Content-Length');
+  await expect(captureWireReply('GET', `${start}Content-Length: 99\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n`))
+    .rejects.toThrow('both Transfer-Encoding and Content-Length');
+  const body = byteBody(Buffer.from('x'));
+  expect(framingDifference(http('GET', 431, {}, body), await captureWireReply('GET', `${start}Content-Length: 1\r\n\r\nx`))).toBeNull();
+  expect(() => framingDifference(http('GET', 431, {}, body), http('GET', 431, { 'content-length': '0' }, body)))
+    .toThrow('Content-Length does not match');
+});
+
+test.each(['GET', 'HEAD'])('431 replay validates %s length before discarding it', (method) => {
+  const original = http(method, 431, {});
+  for (const value of ['-1', '0, 0', '0, 1']) {
+    expect(() => framingDifference(original, http(method, 431, { 'content-length': value }))).toThrow('invalid Content-Length');
+  }
+  expect(() => framingDifference(original, http(method, 431, { 'content-length': '99' }))).toThrow('Content-Length does not match');
+  expect(() => framingDifference(original, http(method, 431, { 'content-length': '0', 'transfer-encoding': 'chunked' })))
+    .toThrow('both Transfer-Encoding and Content-Length');
 });
 
 test('recording drops only framing noise and refuses to wildcard a required HTTP field', () => {

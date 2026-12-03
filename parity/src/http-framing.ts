@@ -5,9 +5,9 @@ import { isObject, wildcardPaths, type Json } from './wildcard.js';
 export class InvalidHttpFraming extends Error {}
 
 export function httpFraming(method: string, status: number) {
-  if (method === 'HEAD') return 'head';
-  if (method === 'GET' && status === 206) return 'range';
   if (status === 431) return '431';
+  if (status === 206 && (method === 'GET' || method === 'HEAD')) return 'range';
+  if (method === 'HEAD') return 'head';
   return null;
 }
 
@@ -15,32 +15,37 @@ export function byteBody(bytes: Uint8Array) {
   return { kind: 'bytes' as const, sha256: createHash('sha256').update(bytes).digest('hex'), length: bytes.length };
 }
 
-function contentLength(value: string): bigint {
-  if (!/^\d+$/.test(value)) throw new InvalidHttpFraming(`invalid Content-Length: ${value}`);
-  return BigInt(value);
+export function validateBodyLength(length: number | bigint | null, advertised: string | null, transferEncoding: string | null): void {
+  if (advertised === null) return;
+  if (transferEncoding !== null) throw new InvalidHttpFraming('response has both Transfer-Encoding and Content-Length');
+  if (!/^\d+$/.test(advertised)) throw new InvalidHttpFraming(`invalid Content-Length: ${advertised}`);
+  if (length !== null && BigInt(advertised) !== BigInt(length)) {
+    throw new InvalidHttpFraming(`Content-Length does not match the ${length}-byte payload: ${advertised}`);
+  }
 }
 
-export function validateHeadHeaders(headers: Headers): void {
-  const length = headers.get('content-length');
-  if (length !== null) contentLength(length);
+export function validateHeadHeaders(headers: Pick<Headers, 'get'>): void {
+  // HEAD may advertise the GET representation's length or transfer coding,
+  // but RFC 9112 forbids sending both fields in one message.
+  validateBodyLength(null, headers.get('content-length'), headers.get('transfer-encoding'));
   const type = headers.get('content-type');
   if (type !== null) {
     try { new MIMEType(type); } catch { throw new InvalidHttpFraming(`invalid Content-Type: ${type}`); }
   }
 }
 
-export function validateRange(range: string | null, length: number, advertised: string | null): void {
+export function validateRange(range: string | null, length: number | null,
+  advertised: string | null, transferEncoding: string | null = null): void {
   const fields = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(range ?? '');
   if (!fields) throw new InvalidHttpFraming('206 response is missing a valid Content-Range');
   const first = BigInt(fields[1]!);
   const last = BigInt(fields[2]!);
   const total = fields[3]!;
-  if (last < first || (total !== '*' && last >= BigInt(total)) || last - first + 1n !== BigInt(length)) {
-    throw new InvalidHttpFraming(`Content-Range does not describe the ${length}-byte response: ${range}`);
+  const sliceLength = last - first + 1n;
+  if (last < first || (total !== '*' && last >= BigInt(total)) || (length !== null && sliceLength !== BigInt(length))) {
+    throw new InvalidHttpFraming(`Content-Range does not describe a valid response slice: ${range}`);
   }
-  if (advertised !== null && contentLength(advertised) !== BigInt(length)) {
-    throw new InvalidHttpFraming(`Content-Length does not match the ${length}-byte range: ${advertised}`);
-  }
+  validateBodyLength(sliceLength, advertised, transferEncoding);
 }
 
 function framingCase(value: Json) {
@@ -58,7 +63,7 @@ function readHttpFraming(value: Json): Json {
   const framed = framingCase(value);
   if (!framed || !isObject(value)) return value;
   const { body } = framed;
-  if (framed.kind === 'head' && body.kind !== 'empty') throw new Error('Recorded HEAD response is not empty');
+  if (framed.method === 'HEAD' && body.kind !== 'empty') throw new Error('Recorded HEAD response is not empty');
   if (framed.kind === 'range' && framed.headers['content-encoding'] === undefined
     && body.kind === 'text' && typeof body.value === 'string'
     && body.value.isWellFormed() && !body.value.includes('{{') && wildcardPaths(body.value).length === 0) {
@@ -71,25 +76,36 @@ export function projectHttpFraming(value: Json): Json {
   const framed = framingCase(value);
   if (!framed || !isObject(value)) return value;
   const headers = { ...framed.headers };
-  const advertised = headers['content-length'];
-  delete headers['content-length'];
-  if (framed.kind === 'head') delete headers['content-type'];
+  const header = (name: string) => {
+    const value = headers[name];
+    if (value === undefined) return null;
+    if (typeof value !== 'string') throw new InvalidHttpFraming(`invalid ${name} field`);
+    return value;
+  };
+  const advertised = header('content-length');
+  const transferEncoding = header('transfer-encoding');
   const { body } = framed;
-  if (framed.kind === 'range' || (framed.kind === '431' && body.kind !== 'empty')) {
-    if (body.kind !== 'bytes' || typeof body.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.sha256)
-      || typeof body.length !== 'number' || !Number.isSafeInteger(body.length) || body.length <= 0) {
-      throw new Error(`Expected exact ${framed.kind === 'range' ? '206' : '431'} response bytes`);
+  if (framed.method === 'HEAD') validateHeadHeaders({ get: header });
+  if (framed.kind === 'head') {
+    delete headers['content-type'];
+  } else {
+    const type = header('content-type');
+    if (type !== null && wildcardPaths(type).length > 0) throw new Error(`Expected exact ${framed.status} Content-Type`);
+    let length = 0;
+    if (framed.method !== 'HEAD' && (framed.kind === 'range' || body.kind !== 'empty')) {
+      if (body.kind !== 'bytes' || typeof body.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.sha256)
+        || typeof body.length !== 'number' || !Number.isSafeInteger(body.length) || body.length <= 0) {
+        throw new Error(`Expected exact ${framed.status} response bytes`);
+      }
+      length = body.length;
     }
     if (framed.kind === 'range') {
-      const range = headers['content-range'];
-      const type = headers['content-type'];
-      if (type !== undefined && (typeof type !== 'string' || wildcardPaths(type).length > 0)) {
-        throw new Error('Expected exact 206 Content-Type');
-      }
-      if (advertised !== undefined && typeof advertised !== 'string') throw new Error('invalid 206 Content-Length');
-      validateRange(typeof range === 'string' ? range : null, body.length, typeof advertised === 'string' ? advertised : null);
+      validateRange(header('content-range'), framed.method === 'HEAD' ? null : length, advertised, transferEncoding);
+    } else {
+      validateBodyLength(length, advertised, transferEncoding);
     }
   }
+  delete headers['content-length'];
   return { ...value, headers, body };
 }
 
@@ -105,9 +121,10 @@ export function replayHttpFraming(expected: Json, actual: Json): [Json, Json] {
 
 function requiredFields(value: NonNullable<ReturnType<typeof framingCase>>) {
   const { kind, method, status, body, headers } = value;
-  return { method, status, body, ...(kind === 'range' ? {
-    range: headers['content-range'], type: headers['content-type'],
-  } : {}) };
+  return { method, status, body,
+    ...(kind !== 'head' ? { type: headers['content-type'] } : {}),
+    ...(kind === 'range' ? { range: headers['content-range'] } : {}),
+  };
 }
 
 export function requireStableHttpFraming(first: Json, second: Json, name: string): void {

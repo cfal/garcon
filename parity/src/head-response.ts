@@ -29,7 +29,8 @@ function parseHead(bytes: Buffer) {
 export async function captureHeadResponse(url: URL, headers: readonly (readonly [string, string])[], signal: AbortSignal) {
   if (url.protocol !== 'http:') throw new InvalidHttpFraming('HEAD capture requires the HTTP/1.1 listener');
   const request = [`HEAD ${url.pathname}${url.search} HTTP/1.1`, ...headers.map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n');
-  const socket = createConnection({ host: url.hostname, port: Number(url.port || 80), signal });
+  const host = url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname;
+  const socket = createConnection({ host, port: Number(url.port || 80), signal });
   try {
     socket.write(request, 'latin1');
     let response: ReturnType<typeof parseHead> | undefined;
