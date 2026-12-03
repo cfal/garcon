@@ -43,6 +43,9 @@ use tokio::task::LocalSet;
 
 pub(super) const CHAT: &str = "1783725900000000";
 
+#[path = "queue_commands/queued_steer.rs"]
+mod queued_steer;
+
 pub(super) struct Transcript;
 
 impl TranscriptViewAdoption for Transcript {

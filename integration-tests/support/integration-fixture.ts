@@ -74,6 +74,13 @@ export interface IntegrationDirectories {
   home: string;
 }
 
+export interface GarconRestartTimings {
+  closeMs: number;
+  seedMs: number;
+  listenMs: number;
+  reconnectMs: number;
+}
+
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
   executorReadiness?: ExecutorReadiness;
@@ -472,15 +479,31 @@ export class IntegrationFixture {
     preserveExecutorWorker?: boolean;
     /** Observes startup events instead of waiting for the search startup barrier on this restart. */
     observeStartupEvents?: boolean;
+    onTimings?: (timings: GarconRestartTimings) => void;
   } = {}): Promise<void> {
+    const closeStarted = performance.now();
     await this.#closeClients();
     await this.garcon.stop();
     this.#noteControllerCrash();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
+    const seedStarted = performance.now();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon(undefined, options.beforeConnect, options.observeStartupEvents);
+    const seededAt = performance.now();
+    await this.#startReplacementGarcon(
+      undefined, options.beforeConnect, options.observeStartupEvents, options.onTimings !== undefined,
+    );
+    if (options.onTimings) {
+      const timing = this.garcon.listenerTiming;
+      if (!timing) throw new Error('Missing replacement listener timing.');
+      options.onTimings({
+        closeMs: seedStarted - closeStarted,
+        seedMs: seededAt - seedStarted,
+        listenMs: timing.probedAt - timing.spawnedAt,
+        reconnectMs: performance.now() - timing.probedAt,
+      });
+    }
   }
 
   async crashAndRestartGarcon(options: {
@@ -703,6 +726,7 @@ export class IntegrationFixture {
     port?: number,
     beforeConnect?: GarconTestClientOptions['beforeConnect'],
     observeStartupEvents = false,
+    probeListener = false,
   ): Promise<void> {
     const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
@@ -714,6 +738,7 @@ export class IntegrationFixture {
       environment: this.#serverEnvironment,
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
+      probeListener,
     }, this.#executorReadiness);
     this.garcon = started;
     this.client = await GarconTestClient.connect(started.baseUrl, {

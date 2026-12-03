@@ -517,9 +517,10 @@ mod tests {
         assert!(staging.retained("chat").is_empty());
     }
 
-    #[test]
-    fn an_abandoned_staging_discard_does_not_warn_about_a_cleanup_failure() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+    #[tokio::test]
+    async fn an_abandoned_staging_discard_does_not_warn_about_a_cleanup_failure() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
             .args([
                 "--exact",
                 concat!(module_path!(), "::a_stale_discard_cannot_release_retention_of_the_same_view_in_a_new_generation")
@@ -527,15 +528,9 @@ mod tests {
                     .unwrap(),
                 "--nocapture",
             ])
-            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
+            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+        let output = garcon_cases::child_test::run_passing_child_test(child).await;
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{stdout}\n{stderr}"
-        );
         assert!(
             !stderr.contains("Transcript staging view cleanup failed"),
             "{stderr}"

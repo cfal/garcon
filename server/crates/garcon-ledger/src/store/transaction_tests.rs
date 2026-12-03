@@ -24,6 +24,124 @@ use crate::{
 
 const AT: &str = "2026-01-01T00:00:00.000Z";
 
+#[tokio::test]
+async fn full_database_rolls_back_the_batch_without_publishing_or_hiding_committed_history() {
+    LocalSet::new()
+        .run_until(check_full_database_rollback())
+        .await;
+}
+
+async fn check_full_database_rollback() {
+    let root = tempfile::tempdir().unwrap();
+    let open = || {
+        let store = Rc::new(
+            TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+        );
+        Rc::new(TranscriptLedgerService::new(store, Default::default()))
+    };
+    let rows = |contents: &[&str]| AgentProducerEvent::Rows {
+        rows: contents
+            .iter()
+            .map(|text| AgentProducedRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    timestamp: AT.into(),
+                    content: (*text).into(),
+                    questions: None,
+                }),
+                provider_meta: None,
+            })
+            .collect(),
+    };
+    let ledger = open();
+    let store = ledger.store();
+    for chat in ["limited", "other"] {
+        store
+            .initialize_current_view(
+                chat,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    }
+    let sink = ledger.open_producer("limited", "test").unwrap().sink();
+    sink.publish(rows(&["committed"])).unwrap();
+    ledger.drain_commit_notifications().await;
+    let old = store.current_rows("limited").unwrap();
+    assert!(matches!(&old[..], [row] if row.ordinal == 1));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _listener = ledger.subscribe(Rc::new({
+        let events = events.clone();
+        move |event| {
+            events.borrow_mut().push(event);
+            TranscriptCommitWork::Complete(Ok(()))
+        }
+    }));
+    let (before, page_size, previous_limit) = store
+        .read("limited", |entry| {
+            let pragma = |name| {
+                entry
+                    .db
+                    .pragma_query_value(None, name, |row| row.get::<_, u32>(0))
+            };
+            let pages = pragma("page_count")?;
+            let old_limit = pragma("max_page_count")?;
+            entry.db.pragma_update(None, "max_page_count", pages)?;
+            assert_eq!(pragma("max_page_count")?, pages);
+            Ok((entry.db.total_changes(), pragma("page_size")?, old_limit))
+        })
+        .unwrap();
+    let oversized = "x".repeat(page_size as usize * 4);
+    let failure = sink.publish(rows(&["fits", &oversized])).unwrap_err();
+    assert_eq!(
+        crate::errors::safe_fence_diagnostic(failure.as_ref()).cause_code,
+        "SQLITE_FULL"
+    );
+    store
+        .read("limited", |entry| {
+            // SQLite counts the first completed insert even though it rolled back.
+            assert_eq!(entry.db.total_changes() - before, 1);
+            assert!(entry.db.is_autocommit());
+            entry
+                .db
+                .pragma_update(None, "max_page_count", previous_limit)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.high_watermark("limited").unwrap().ordinal, 1);
+    assert_eq!(store.current_rows("limited").unwrap(), old);
+    let retry = sink.publish(rows(&["small retry"])).unwrap_err();
+    assert!(
+        matches!(retry.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { chat_id, .. }) if chat_id == "limited")
+    );
+    let healthy = ledger.open_producer("other", "test").unwrap().sink();
+    healthy.publish(rows(&["independent"])).unwrap();
+    ledger.drain_commit_notifications().await;
+    assert!(
+        matches!(&events.borrow()[..], [event] if matches!(event.as_ref(),
+            TranscriptCommitEvent::Rows { chat_id, rows, .. } if chat_id == "other" && *rows == store.current_rows("other").unwrap()))
+    );
+    ledger.close().unwrap();
+
+    let reopened = open();
+    assert_eq!(reopened.store().current_rows("limited").unwrap(), old);
+    reopened
+        .open_producer("limited", "test")
+        .unwrap()
+        .sink()
+        .publish(rows(&["after reopen"]))
+        .unwrap();
+    let durable = reopened.store().current_rows("limited").unwrap();
+    assert!(
+        matches!(&durable[..], [first, next] if first == &old[0] && next.ordinal == 2 && matches!(&next.data,
+            LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) } if message.content == "after reopen"))
+    );
+    reopened.drain_commit_notifications().await;
+    reopened.close().unwrap();
+}
+
 async fn staged_replacement(
     root: &std::path::Path,
 ) -> (

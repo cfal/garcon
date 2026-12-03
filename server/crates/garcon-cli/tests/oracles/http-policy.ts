@@ -79,9 +79,10 @@ const executor = { id: executorId, label: 'Synthetic', enabled: true, kind: 'rem
   executorServices: { files: true, git: false, gh: false, terminals: true, directoryCreation: false } };
 
 let mode = 'proxy';
-let targetRequests: {
+type TargetRequest = {
   path: string; query: string; bearer: string | null; instance: string | null; method: string; body: string;
-}[] = [];
+};
+let targetRequests: TargetRequest[] = [];
 let redirected = 0;
 let proxyRequests = 0;
 let submission: { chatId: string; clientRequestId: string } | undefined;
@@ -189,10 +190,6 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       }] : [] });
     case '/api/v1/app/settings':
       if (request.method === 'PUT') {
-        if (mode === 'search-maintenance-unbounded') {
-          endpoint.timeout(request, 40);
-          await Bun.sleep(31_000);
-        }
         const { features } = JSON.parse(body);
         return Response.json({ success: true, settings: { ...settings, features: mode === 'search-bad-enable' ? undefined : features } });
       }
@@ -1530,12 +1527,16 @@ try {
       }
     }
   }
-  if (rust) {
-    mode = 'search-maintenance-unbounded';
-    const args = ['transcript-search', 'enable', '--json'];
-    const original = await run([...base, ...args]);
-    const actual = await run([...rust, ...args]);
-    if (original.status !== 0 || JSON.stringify(original) !== JSON.stringify(actual)) {
+  if (rustBinary) {
+    const [left, right] = await Promise.allSettled([
+      observeMaintenanceDeadline(base.slice(0, 2)),
+      observeMaintenanceDeadline([rustBinary]),
+    ]);
+    if (left.status === 'rejected') throw left.reason;
+    if (right.status === 'rejected') throw right.reason;
+    const [original, actual] = [left.value, right.value];
+    if (original.status !== 0 || JSON.stringify(original) !== JSON.stringify(actual)
+      || original.requests.filter(({ method, path }) => method === 'PUT' && path === '/api/v1/app/settings').length !== 1) {
       throw new Error(`Search maintenance acquired an ordinary request deadline: ${JSON.stringify({ expected: original, actual })}`);
     }
   }
@@ -1652,6 +1653,56 @@ try {
   proxy.stop(true);
   brokenBody.close();
   await rm(root, { recursive: true, force: true });
+}
+
+async function observeMaintenanceDeadline(command: string[]) {
+  const workspace = await mkdtemp(join(root, 'maintenance-'));
+  const requests: TargetRequest[] = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    idleTimeout: 40,
+    async fetch(request) {
+      const url = new URL(request.url);
+      const body = await request.text();
+      requests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
+        bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance'),
+        method: request.method, body });
+      switch (`${request.method} ${url.pathname}`) {
+        case 'GET /api/v1/runtime': {
+          const challenge = url.searchParams.get('challenge') ?? '';
+          const proof = createHmac('sha256', capability)
+            .update(runtimeProofPayload(instanceId, challenge)).digest('base64url');
+          return Response.json({ schemaVersion: 1, instanceId, proof });
+        }
+        case 'GET /api/v1/cli/context':
+          return Response.json({ serverInstanceId: instanceId, defaultExecutorId: 'local', workspaceName: 'synthetic' });
+        case 'PUT /api/v1/app/settings': {
+          const { features } = JSON.parse(body);
+          // The response must outlast the ordinary 30-second request deadline.
+          await Bun.sleep(31_000);
+          return Response.json({ success: true, settings: { ...settings, features } });
+        }
+        default:
+          return new Response(null, { status: 404 });
+      }
+    },
+  });
+  try {
+    await writeFile(cliRuntimeFile(workspace, 'controller'), JSON.stringify({
+      schemaVersion: 1, instanceId, workspaceDir: workspace, startedAt,
+      pid: process.pid, baseUrl: `http://127.0.0.1:${server.port}`, localCapability: capability,
+    }), { mode: 0o600 });
+    const child = Bun.spawn([
+      ...command, '--config-dir', workspace, '--runtime', 'controller', 'transcript-search', 'enable', '--json',
+    ], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+    const [stdout, stderr, status] = await Promise.all([
+      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+    ]);
+    return { stdout, stderr: stderr.replaceAll(workspace, '<root>'), status, requests };
+  } finally {
+    await server.stop(true);
+  }
 }
 
 async function run(args: string[]) {

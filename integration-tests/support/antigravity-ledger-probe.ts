@@ -5,10 +5,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { withTimeout } from './deferred.js';
 import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import { completeJsonLines } from './json-lines.js';
 import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
+import { superviseProbePipeline } from './supervised-probe-pipeline.js';
 
 interface StoredRow {
   ordinal: number;
@@ -73,8 +73,7 @@ export async function writeAntigravityLedgerProbe(home: string): Promise<string>
     '#!/bin/sh',
     'if [ "$1" != acp ]; then exec "$SCRIPTED_AGY" "$@"; fi',
     'if [ -f "$PWD/agy-reject-start" ]; then',
-    '  printf "%s\\n" "$$" >> "$HOME/agy-rejected-sources"',
-    '  exit 42',
+    '  exec "$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" reject-start',
     'fi',
     'exec "$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" supervise "$@"',
     '',
@@ -223,46 +222,32 @@ async function probe(source: string, mode: string | undefined): Promise<void> {
 async function supervise(args: string[]): Promise<number> {
   const source = String(process.pid);
   const relay = [process.execPath, fileURLToPath(import.meta.url), source];
-  const stopping = Promise.withResolvers<number>();
-  const stop = () => stopping.resolve(0);
-  const children: Bun.Subprocess[] = [];
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
-  try {
-    await probe(source, 'source-start');
-    const input = Bun.spawn(relay, { stdin: 'inherit', stdout: 'pipe', stderr: 'inherit' });
-    children.push(input);
-    const agent = Bun.spawn([process.env.SCRIPTED_AGY!, ...args], {
-      stdin: input.stdout, stdout: 'pipe', stderr: 'inherit',
-    });
-    children.push(agent);
-    const output = Bun.spawn([...relay, 'output'], {
-      stdin: agent.stdout, stdout: 'inherit', stderr: 'inherit',
-    });
-    children.push(output);
-    const completed = Promise.all([input.exited, agent.exited, output.exited]).then(([, , code]) => code);
-    return await Promise.race([completed, stopping.promise]);
-  } finally {
-    const signal = (name: 'SIGTERM' | 'SIGKILL') => {
-      for (const child of children) {
-        if (child.exitCode === null && child.signalCode === null) child.kill(name);
-      }
-    };
-    signal('SIGTERM');
-    const exited = Promise.all(children.map(child => child.exited));
-    try {
-      await withTimeout(exited, 250, () => 'Ledger probe children did not exit after SIGTERM');
-    } catch {
-      signal('SIGKILL');
-      await exited;
-    } finally {
-      process.off('SIGTERM', stop);
-      process.off('SIGINT', stop);
+  await probe(source, 'source-start');
+  return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], [...relay, 'output']);
+}
+
+async function rejectStart(): Promise<never> {
+  const stdin = Bun.stdin.stream().getReader();
+  const readFrame = async () => {
+    for (;;) {
+      const { done, value } = await stdin.read();
+      if (done) return false;
+      if (value.includes(0x0a)) return true;
     }
+  };
+  // Leaves initialize pending when stdout closes, without waiting indefinitely on a bad client.
+  const defaultTimeoutMs = 30_000;
+  const overrideMs = Number(process.env.SCRIPTED_LEDGER_REJECT_TIMEOUT_MS);
+  const timeoutMs = overrideMs > 0 && overrideMs < defaultTimeoutMs ? overrideMs : defaultTimeoutMs;
+  const deadline = new Promise<false>(resolve => setTimeout(() => resolve(false), timeoutMs));
+  if (await Promise.race([readFrame(), deadline]).catch(() => false)) {
+    appendFileSync(join(process.env.HOME!, 'agy-rejected-sources'), `${process.pid}\n`);
   }
+  process.exit(42);
 }
 
 if (import.meta.main) {
   if (process.argv[2] === 'supervise') process.exitCode = await supervise(process.argv.slice(3));
+  else if (process.argv[2] === 'reject-start') await rejectStart();
   else await probe(process.argv[2]!, process.argv[3]);
 }

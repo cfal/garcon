@@ -25,6 +25,27 @@ pub async fn run_child_test(command: Command) -> Output {
     run_child_test_within(command, CHILD_TEST_BUDGET).await
 }
 
+/// Runs an exact-name child test that must pass. A missing filter match exits
+/// successfully in libtest, but does not count as a passing test.
+pub async fn run_passing_child_test(command: Command) -> Output {
+    let output = run_child_test(command).await;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let summary = stdout
+        .lines()
+        .rev()
+        .find(|line| line.starts_with("test result: "));
+    assert!(
+        output.status.success()
+            && summary.is_some_and(
+                |line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")
+            ),
+        "expected exactly one passing child test ({})\nchild stdout:\n{stdout}\nchild stderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    output
+}
+
 async fn run_child_test_within(mut command: Command, budget: Duration) -> Output {
     let capture = tempfile::tempdir().expect("a directory for the child's output");
     let stdout_path = capture.path().join("stdout");
@@ -108,8 +129,7 @@ mod tests {
 
     #[tokio::test]
     async fn returns_what_a_finished_child_printed() {
-        let output = run_child_test(child("exit")).await;
-        assert!(output.status.success());
+        let output = run_passing_child_test(child("exit")).await;
         assert!(String::from_utf8_lossy(&output.stdout).contains("synthetic stdout"));
         assert!(String::from_utf8_lossy(&output.stderr).contains("synthetic stderr"));
     }

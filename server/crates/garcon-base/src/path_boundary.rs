@@ -160,6 +160,9 @@ pub async fn assert_real_within_base(root: &str, target: &str) -> Result<String,
     Ok(real_target)
 }
 
+#[cfg(all(test, windows))]
+mod windows_tests;
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

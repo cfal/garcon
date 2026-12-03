@@ -70,7 +70,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(performance.now() - requested).toBeLessThan(29_000);
         expect((await client.listChats()).sessions.some((chat) => chat.id === chatId)).toBe(false);
         proxy!.restore();
-        proxy!.disconnect();
       }, {
         executionBackend,
         interceptExecutorConnection: async (url) => { proxy = await tcpLinkProxy(url); return proxy.url; },

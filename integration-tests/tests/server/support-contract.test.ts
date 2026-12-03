@@ -1,11 +1,16 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
+import type { BulkAttemptFailure } from '../../../server/legacy/server/remote/transport/bulk-connection.js';
+import { createExecutorSecret } from '../../../server/legacy/server/remote/transport/connection-url.js';
+import { RpcAdmissionBudgets } from '../../../server/legacy/server/remote/transport/rpc-admission.js';
+import { ExecutorRpcConnection } from '../../../server/legacy/server/remote/transport/rpc-connection.js';
+import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
@@ -14,6 +19,7 @@ import {
 } from '../../support/antigravity-ledger-probe.js';
 import { BoundedLog } from '../../support/bounded-log.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
+import { observePending, waitForFileText } from '../../support/executor-bulk-fixture.js';
 import { FakeAnthropicServer } from '../../support/fake-anthropic-server.js';
 import { FakeClaudeModel } from '../../support/fake-claude-model.js';
 import { FAKE_GEMINI_API_KEY, FakeGeminiModel, geminiText } from '../../support/fake-gemini-model.js';
@@ -68,6 +74,7 @@ import {
   type OpenCodeProcessState,
 } from '../../support/opencode-process-supervisor.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 import {
   classifyStrays,
   configDirMarker,
@@ -845,6 +852,30 @@ describe('integration support contracts', () => {
     expect(processIdentityAlive(process.pid, `${startTimeTicks}-reused`)).toBe(false);
   });
 
+  test('observes saved bytes without mistaking a truncate for the write', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-file-write-observation-'));
+    const file = join(root, 'file.txt');
+    const cancel = new AbortController();
+    try {
+      await writeFile(file, 'original');
+      const truncated = Promise.withResolvers<void>();
+      const observed = observePending(waitForFileText(file, text => {
+        if (text === '') truncated.resolve();
+        return text === 'complete';
+      }, cancel.signal));
+      const writer = await open(file, 'w');
+      try {
+        await withTimeout(truncated.promise, 2_000, () => 'File observer did not read the truncated file');
+        expect(observed.settled).toBe(false);
+        await writer.writeFile('complete');
+      } finally { await writer.close(); }
+      expect(await withTimeout(observed.result, 2_000, () => 'File observer did not read the completed write')).toBe('complete');
+    } finally {
+      cancel.abort();
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   test('holds new link proxy connections unanswered until they are released', async () => {
     const accepted: Socket[] = [];
     const target = createServer(socket => {
@@ -853,12 +884,12 @@ describe('integration support contracts', () => {
     });
     await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
     const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
+    const held = proxy.holdConnections();
     const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
     try {
-      proxy.holdConnections();
       await new Promise<void>(resolve => client.once('connect', resolve));
       client.write('held bytes');
-      for (let retry = 0; retry < 500 && proxy.heldConnections === 0; retry++) await Bun.sleep(2);
+      await withTimeout(held, 5_000, () => 'Proxy did not hold the connection');
       expect(proxy.heldConnections).toBe(1);
       expect(proxy.connections).toBe(0);
       expect(accepted).toHaveLength(0);
@@ -868,6 +899,19 @@ describe('integration support contracts', () => {
       expect(proxy.heldConnections).toBe(0);
       expect(proxy.connections).toBe(1);
       expect(accepted).toHaveLength(1);
+
+      const nextHeld = proxy.holdConnections();
+      const next = connect(Number(new URL(proxy.url).port), '127.0.0.1');
+      const closed = new Promise<void>(resolve => next.once('close', () => resolve()));
+      try {
+        await withTimeout(nextHeld, 5_000, () => 'Proxy did not hold the next connection');
+        expect(proxy.heldConnections).toBe(1);
+        proxy.disconnect();
+        proxy.releaseConnections();
+        await withTimeout(closed, 5_000, () => 'Held client did not disconnect');
+        expect(proxy.heldConnections).toBe(0);
+        expect(proxy.connections).toBe(1);
+      } finally { next.destroy(); }
     } finally {
       client.destroy();
       await proxy.close();
@@ -891,6 +935,34 @@ describe('integration support contracts', () => {
       expect(await delivered.atLeast(heartbeat.length + payload.length)).toEqual(Buffer.concat([heartbeat, payload]));
     });
   });
+
+  test('cutting only the worker leg reports peer bulk loss over the live primary', async () => {
+    const options = { executorId: 'test-executor', secret: createExecutorSecret(), noTls: true };
+    const controller = new WebSocketLink({ ...options, role: 'controller' });
+    const worker = new WebSocketLink({ ...options, role: 'worker' });
+    const proxy = await tcpLinkProxy(new URL(worker.listen(0, '127.0.0.1')));
+    try {
+      controller.dial(proxy.url);
+      const [primary, peer] = await withTimeout(Promise.all([controller.ready, worker.ready]), 5_000, () => 'primary link handshake');
+      const loss = Promise.withResolvers<BulkAttemptFailure>();
+      const remote = new ExecutorRpcConnection(worker, peer, { admission: new RpcAdmissionBudgets() });
+      const local = new ExecutorRpcConnection(controller, primary, { admission: new RpcAdmissionBudgets(), bulkFailed: loss.resolve });
+      local.activate();
+      const [bulk] = await Promise.all([local.bulk.wait(), remote.bulk.wait()]);
+      expect(proxy.activeConnectionIds).toEqual([1, 2]);
+      const path = proxy.capture(2);
+      try {
+        path.disconnectLeg('listener');
+        expect(await withTimeout(loss.promise, 5_000, () => 'worker bulk-loss notice')).toMatchObject({
+          sessionId: bulk.transport.id, primarySessionId: primary.id, phase: 'ready', reason: 'Peer lost the bulk connection',
+        });
+        expect(primary.connected).toBe(true);
+        expect(peer.connected).toBe(true);
+      } finally { path.disconnect(); }
+    } finally {
+      await Promise.all([controller.dispose(), worker.dispose(), proxy.close()]);
+    }
+  }, 15_000);
 
   test('bounds what a held proxy direction reads, so its sender meets backpressure', async () => {
     await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
@@ -1448,56 +1520,6 @@ describe('integration support contracts', () => {
       });
       expect(wrongMediaType.status).toBe(400);
       expect(fake.protocolViolations()).toHaveLength(2);
-    } finally {
-      fake.stop();
-    }
-  });
-
-  test('requires consumed holds to be released or explicitly aborted', async () => {
-    const fake = FakeOpenAiServer.start({ defaultDelayMs: 0 });
-    try {
-      const held = fake.holdNext({ lastUserText: 'unresolved' });
-      const response = fetch(`${fake.baseUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: fakeOpenAiRequestHeaders(),
-        body: JSON.stringify({
-          model: 'integration-echo',
-          messages: [{ role: 'user', content: 'unresolved' }],
-          stream: true,
-        }),
-      });
-      await held.received;
-      expect(() => fake.assertNoProtocolViolations()).toThrow('remained unresolved');
-      held.releaseText('resolved');
-      await response;
-      fake.assertNoProtocolViolations();
-    } finally {
-      fake.stop();
-    }
-  });
-
-  test('tracks expected aborts and rejects a late held release attempt', async () => {
-    const fake = FakeOpenAiServer.start({ defaultDelayMs: 0 });
-    try {
-      const held = fake.holdNext({ lastUserText: 'abort-me' });
-      const controller = new AbortController();
-      const response = fetch(`${fake.baseUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: fakeOpenAiRequestHeaders(),
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: 'integration-echo',
-          messages: [{ role: 'user', content: 'abort-me' }],
-          stream: true,
-        }),
-      }).catch((error) => error);
-      await held.received;
-      const aborted = held.expectAbort();
-      controller.abort();
-      expect((await aborted).lastUserText).toBe('abort-me');
-      expect(held.releaseText('stale')).toBe(false);
-      await response;
-      fake.assertNoProtocolViolations();
     } finally {
       fake.stop();
     }
@@ -2203,3 +2225,109 @@ function collectProxyBytes(socket: Socket) {
     },
   });
 }
+
+for (const { name, start, path, requestBody } of [
+  {
+    name: 'Chat Completions', start: () => FakeOpenAiServer.start(), path: '/v1/chat/completions',
+    requestBody: { model: 'integration-echo', stream: true, messages: [{ role: 'user', content: 'held' }] },
+  },
+  {
+    name: 'Responses', start: () => FakeOpenAiResponsesServer.start(), path: '/v1/responses',
+    requestBody: { model: 'integration-responses-echo', stream: true, store: true, previous_response_id: null,
+      input: [{ role: 'user', content: 'held' }] },
+  },
+]) describe(`${name} held request contract`, () => {
+  function send(baseUrl: string, signal?: AbortSignal): Promise<Response> {
+    const response = fetch(`${baseUrl}${path}`, {
+      method: 'POST', headers: fakeOpenAiRequestHeaders(), body: JSON.stringify(requestBody), signal,
+    });
+    void response.catch(() => undefined);
+    return response;
+  }
+
+  test('observes an abort before a response and rejects a stale release', async () => {
+    const fake = start();
+    const controller = new AbortController();
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const response = send(fake.baseUrl, controller.signal);
+      const request = await held.received;
+      const aborted = held.expectAbort();
+      controller.abort();
+      expect(await aborted).toBe(request);
+      expect(request.abortedAt).not.toBeNull();
+      expect(await rejectionOf(response)).toMatchObject({ name: 'AbortError' });
+      expect(held.releaseText('stale')).toBe(false);
+      fake.assertNoProtocolViolations();
+    } finally {
+      controller.abort();
+      fake.stop();
+    }
+  }, 15_000);
+
+  test('requires a held request to be released and only settles its response once', async () => {
+    const fake = start();
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const response = send(fake.baseUrl);
+      expect((await held.received).lastUserText).toBe('held');
+      expect(() => fake.assertNoProtocolViolations()).toThrow('remained unresolved');
+      expect(held.releaseText('x')).toBe(true);
+      const reply = await response;
+      expect(reply.status).toBe(200);
+      expect(await reply.text()).toContain('"x"');
+      expect(held.releaseText('stale')).toBe(false);
+      fake.assertNoProtocolViolations();
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test('does not invalidate a release when an abort arrives later', async () => {
+    const fake = start();
+    const incoming = new Deferred<Request>();
+    const readJson = Request.prototype.json;
+    const reading = spyOn(Request.prototype, 'json').mockImplementation(function (this: Request) {
+      incoming.resolve(this);
+      return readJson.call(this);
+    });
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const response = send(fake.baseUrl);
+      const request = await held.received;
+      held.releaseText('synthetic release');
+      expect((await response).status).toBe(200);
+
+      // Drives the admitted request's listener after release, even if the client already drained the response.
+      (await incoming.promise).signal.dispatchEvent(new Event('abort'));
+      expect(request.abortedAt).not.toBeNull();
+      fake.assertNoProtocolViolations();
+      expect(await held.expectAbort()).toBe(request);
+      expect(held.releaseText('stale')).toBe(false);
+    } finally {
+      reading.mockRestore();
+      fake.stop();
+    }
+  });
+
+  test('rejects an outstanding receive wait on teardown', async () => {
+    const fake = start();
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const waiting = rejectionOf(held.received);
+      fake.stop();
+      expect(await waiting).toMatchObject({ message: expect.stringContaining('server stopped') });
+    } finally {
+      fake.stop();
+    }
+  });
+});
+
+test('a stable-state timeout reports the last completed read', async () => {
+  let reads = 0;
+  const unavailable = new Deferred<{ status: string }>();
+  const waiting = waitForStableState('the operation to settle',
+    () => ++reads === 1 ? Promise.resolve({ status: 'running' }) : unavailable.promise,
+    value => value.status === 'settled', { timeoutMs: 100, intervalMs: 1 });
+  expect(await throwingRejectionOf(waiting)).toThrow('Last value: {"status":"running"}');
+});
