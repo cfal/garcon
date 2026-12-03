@@ -9,6 +9,23 @@ const workflow = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/in
 const lane = workflow.jobs['chromium-e2e-shard'];
 const gate = workflow.jobs['chromium-e2e'];
 
+test('protocol integration typechecks on exactly one required matrix leg without a new dependency', () => {
+  const protocol = workflow.jobs['server-integration-lane'];
+  const matrix = protocol.strategy.matrix;
+  expect(matrix.execution_backend.filter(backend => backend === 'in-process')).toHaveLength(1);
+  expect(matrix.suite.filter(suite => suite.name === 'server-1-of-4')).toHaveLength(1);
+  expect(protocol.steps.filter(step => step.run === 'bun run typecheck')).toEqual([
+    {
+      name: 'Type-check integration tests',
+      if: "${{ matrix.execution_backend == 'in-process' && matrix.suite.name == 'server-1-of-4' }}",
+      'working-directory': 'integration-tests',
+      run: 'bun run typecheck',
+    },
+  ]);
+  expect(protocol.needs).toBeUndefined();
+  expect(workflow.jobs['server-integration'].needs).toBe('server-integration-lane');
+});
+
 test('Chromium matrix covers the entire inventory once with serial file isolation', () => {
   expect(lane.strategy['fail-fast']).toBe(false);
   const step = lane.steps.find(step => step.name === 'Run Chromium E2E');

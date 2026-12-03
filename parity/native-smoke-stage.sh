@@ -71,9 +71,21 @@ for smoke_suite in "${smoke_suites[@]}"; do
     "$smoke_state" "$smoke_asserts" "$smoke_traces" "$smoke_stale" "$smoke_partial"
 done
 
-echo "native smoke: details (first 40 lines, 240 characters each):"
-grep -E '^(DIFFERS|ASSERTION|FAILED BOTH|ERROR|TRACE DIFFERS|MOVED TRACE REGRESSION|STALE TRACE REGRESSION|TRACE STALE GOLDEN|PARTIAL|NO PAIRED LAUNCH|IN-PROCESS) |^Missing golden traces|^error' \
-  "$smoke_log" | sed 's/^/    /' | cut -c1-240 | head -40
+# 4096 characters preserve scalar values and long paths without dumping large frames.
+echo "native smoke: details (first 40 lines; 4096 characters for the first trace difference per title, otherwise 240):"
+awk '
+  /^(DIFFERS|ASSERTION|FAILED BOTH|ERROR|TRACE DIFFERS|MOVED TRACE REGRESSION|STALE TRACE REGRESSION|TRACE STALE GOLDEN|PARTIAL|NO PAIRED LAUNCH|IN-PROCESS) |^Missing golden traces|^error/ {
+    full = 0
+    if (/^(TRACE DIFFERS|MOVED TRACE REGRESSION|STALE TRACE REGRESSION) / && match($0, / \((left|right)\)( \$|: remove the listed divergence at )/)) {
+      title = substr($0, 1, RSTART - 1)
+      sub(/^(TRACE DIFFERS|MOVED TRACE REGRESSION|STALE TRACE REGRESSION) /, "", title)
+      full = !seen[title]++
+    }
+    line = "    " $0
+    print substr(line, 1, full ? 4096 : 240)
+    if (++lines == 40) exit
+  }
+' "$smoke_log"
 grep -E '^\| local \|' "$smoke_log" | head -1 | sed 's/^/    runner row: /'
 if [ "$smoke_code" -ne 0 ] || [ "$smoke_bad" -ne 0 ]; then
   echo "native smoke: FAILED in ${smoke_seconds}s (runner exit $smoke_code)"
