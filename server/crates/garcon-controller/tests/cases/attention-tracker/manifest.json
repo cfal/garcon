@@ -1,0 +1,11 @@
+{
+  "module": "server/crates/garcon-controller/tests/oracles/attention-tracker.ts",
+  "tests": [],
+  "inputs": "server/crates/garcon-controller/tests/inputs/attention-tracker.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 22,
+  "sha256": "ef25ca06eb9e38db323860ea9e585b688a3b0f886d05a963ce9c5e79fd185689"
+}
