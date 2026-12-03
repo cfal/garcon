@@ -19,7 +19,7 @@ use crate::{
 };
 
 const SAMPLE_INTERVAL_MS: f64 = 100.0;
-const REPORT_THRESHOLD_MS: f64 = 250.0;
+pub const STALL_REPORT_THRESHOLD_MS: f64 = 250.0;
 // Finished activities kept so a stall can name work that ended while the loop was held.
 const RECENT_ACTIVITY_LIMIT: usize = 64;
 const REPORTED_ACTIVITY_LIMIT: usize = 8;
@@ -172,7 +172,7 @@ impl ActivityTracker {
         options: EventLoopStallOptions,
     ) -> impl Fn() + 'static {
         let interval_ms = options.interval_ms.unwrap_or(SAMPLE_INTERVAL_MS);
-        let threshold_ms = options.threshold_ms.unwrap_or(REPORT_THRESHOLD_MS);
+        let threshold_ms = options.threshold_ms.unwrap_or(STALL_REPORT_THRESHOLD_MS);
         let interval = timer_delay(interval_ms);
         let tracker = Rc::clone(self);
         let expected = Rc::new(Cell::new((self.now_ms)() + interval_ms));
