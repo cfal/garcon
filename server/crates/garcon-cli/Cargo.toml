@@ -42,3 +42,7 @@ tempfile.workspace = true
 [[test]]
 name = "http_policy"
 harness = false
+
+[[example]]
+name = "ipc-restart-probe"
+path = "tests/support/ipc_restart_probe.rs"
