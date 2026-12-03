@@ -34,15 +34,21 @@ export async function prepareDelegatedHistory(fixture: IntegrationFixture): Prom
   return chatId;
 }
 
-export async function requestSnapshotChild(fixture: IntegrationFixture, parent: string) {
+export async function requestSnapshotChild(
+  fixture: IntegrationFixture, parent: string, options: { holdAcknowledgment?: true } = {},
+) {
   const prompt = 'Start the synthetic investigation.';
   const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
   const cursor = fixture.client.markEvents();
   const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
-  await held.received;
+  const source = await held.received;
+  // Install the hold after the request matches, before its result can start the acknowledgment.
+  const acknowledgment = options.holdAcknowledgment
+    ? fixture.fakeProviders.openAi.holdNext({ model: source.body.model })
+    : undefined;
   held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
   if (!accepted.turnId) throw new Error('The snapshot request was accepted without a turn id');
-  return { cursor, turnId: accepted.turnId };
+  return { cursor, turnId: accepted.turnId, acknowledgment };
 }
 
 export async function waitForStartOutcome(
@@ -65,8 +71,8 @@ export async function waitForStartOutcome(
 // its frames out of the teardown or restart that follows.
 export async function waitForParentTurnsFinished(
   fixture: IntegrationFixture, parent: string, requestTurnId: string, cursor: number, count: number,
-): Promise<void> {
-  await fixture.client.waitForEventCount(
+): Promise<AgentRunFinishedMessage[]> {
+  return await fixture.client.waitForEventCount(
     (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished'
       && event.chatId === parent && event.turnId !== requestTurnId,
     count, `parent turns after the request (${count})`, { afterIndex: cursor },
