@@ -28,7 +28,7 @@ impl HeldRequest {
 
 impl Model {
     pub async fn start() -> Self {
-        let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let url = format!(
             "http://127.0.0.1:{}/v1",
             listener.local_addr().unwrap().port()
