@@ -37,7 +37,9 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
         const incompatible = spawnCli(['--config-dir', fixture.executionDirs.config, '--runtime', 'executor',
           'ticket', 'create', '--title', 'Wrong local transport', '--project', project, '--json'],
         { stdout: 'pipe', stderr: 'pipe' }, 'controller');
-        const [code, stdout, stderr] = await Promise.all([incompatible.exited, incompatible.stdout.text(), incompatible.stderr.text()]);
+        const [code, stdout, stderr] = await Promise.all([
+          incompatible.exited, new Response(incompatible.stdout).text(), new Response(incompatible.stderr).text(),
+        ]);
         expect(code).toBe(3);
         expect(stdout).toBe('');
         expect(stderr).toMatch(cliImplementation('controller') === 'original' ? /no executor runtime file/ : /CLI endpoint is absent/);

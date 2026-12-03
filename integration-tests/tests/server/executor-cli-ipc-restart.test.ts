@@ -23,7 +23,7 @@ async function holdOperation(fixture: IntegrationFixture, role: Role, operation:
   if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
   const config = (role === 'controller' ? fixture.dirs : fixture.executionDirs).config;
   const probe = Bun.spawn([probeBinary, config, role, operation, project], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
-  const stderr = probe.stderr.text();
+  const stderr = new Response(probe.stderr).text();
   const pinned = Promise.withResolvers<Pinned>();
   let outcome: Outcome | undefined;
   const read = pumpLines(probe.stdout, 'stdout', () => {}, line => {
