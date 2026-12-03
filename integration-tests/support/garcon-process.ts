@@ -112,7 +112,7 @@ async function verifyWindowsIpcTeardown(
   child: GarconChild, role: 'controller' | 'executor', configDir: string, expectExit: () => void,
 ): Promise<void> {
   const probe = process.env.GARCON_TEST_RUST_CLI_PROBE;
-  if (!probe) throw new Error('Windows IPC forced teardown requires the ipc-restart-probe binary');
+  if (!probe) throw new Error('Windows IPC forced teardown requires GARCON_TEST_RUST_CLI_PROBE');
   if (child.exitCode !== null || child.signalCode !== null) {
     throw new Error(`${role} PID ${child.pid} exited before Windows IPC forced teardown`);
   }

@@ -23,27 +23,30 @@ smoke_suites=(
 
 smoke_fail() { echo "native smoke: $1"; exit 2; }
 [ -f parity/cli.ts ] || smoke_fail "run from the repository root (parity/cli.ts not found in $PWD)"
-for smoke_bin in garcon-server garcon-executor; do
+for smoke_bin in garcon-server garcon-executor garcon-cli; do
   [ -x "$smoke_release/$smoke_bin" ] || smoke_fail "missing binary $smoke_release/$smoke_bin"
 done
+export GARCON_TEST_RUST_CLI_PROBE=$smoke_release/examples/ipc-restart-probe
+[ -x "$GARCON_TEST_RUST_CLI_PROBE" ] || smoke_fail "missing GARCON_TEST_RUST_CLI_PROBE at $GARCON_TEST_RUST_CLI_PROBE"
 # Shell goldens hold dash's diagnostic under the /usr/bin/sh spelling; another sh would fail every Shell trace.
 smoke_sh=$(command -v sh || true)
 smoke_sh_real=$(readlink -f "$smoke_sh" 2>/dev/null || true)
 [ "$smoke_sh" = /usr/bin/sh ] && [ "$(basename "$smoke_sh_real")" = dash ] \
   || smoke_fail "setup: sh must be /usr/bin/sh resolving to dash for the Shell goldens (found ${smoke_sh:-none} -> ${smoke_sh_real:-none})"
 
-# The measured environment: Rust controller and executor from the profile directory, original CLI,
+# The measured environment: Rust controller, executor and CLI from the same profile directory,
 # no combined binary, no raw trace retention. The runner sets backend, controller and worker per side.
 export CARGO_TARGET_DIR=${smoke_release%/*}
 export GARCON_TEST_RUST_CONTROLLER_BINARY=$smoke_release/garcon-server
 export GARCON_TEST_RUST_EXECUTOR_BINARY=$smoke_release/garcon-executor
-unset GARCON_TEST_RUST_COMBINED_BINARY GARCON_TEST_RUST_CLI_BINARY GARCON_PARITY_RAW_TRACES
+export GARCON_TEST_RUST_CLI_BINARY=$smoke_release/garcon-cli
+unset GARCON_TEST_RUST_COMBINED_BINARY GARCON_PARITY_RAW_TRACES
 unset GARCON_TEST_CONTROLLER GARCON_TEST_WORKER GARCON_TEST_EXECUTION_BACKEND
 
 smoke_log=$(mktemp "${TMPDIR:-/tmp}/native-smoke.XXXXXX.log")
 smoke_start=$(date +%s)
 echo "native smoke: bun $(bun --version), binaries $smoke_release, ${#smoke_suites[@]} suites, log $smoke_log"
-bun parity/cli.ts suites --lanes local --left original,original,original --right rust,rust,original \
+bun parity/cli.ts suites --lanes local --left original,original,original --right rust,rust,rust \
   --require-traces "${smoke_suites[@]}" > "$smoke_log" 2>&1
 smoke_code=$?
 smoke_seconds=$(( $(date +%s) - smoke_start ))
