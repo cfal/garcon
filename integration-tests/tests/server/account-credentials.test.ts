@@ -46,6 +46,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       const turn = await fixture.client.startDirectChat({ chatId, content: 'Synthetic credential continuity',
         projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
       await held.received;
+      await fixture.client.waitForStartupPreferences();
 
       const socket = new WebSocket(baseUrl.replace('http:', 'ws:') + '/ws', webSocketProtocolsForAuth(originalToken));
       await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = reject; });

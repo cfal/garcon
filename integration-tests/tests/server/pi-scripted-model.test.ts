@@ -369,7 +369,9 @@ describe('Pi against a scripted model', () => {
         projectPath: fixture.dirs.project,
         command: marker('DEFAULT_MODEL_PROMPT'),
         model: 'default',
-      })))).toBeDefined();
+      }), 'refusedPiDefaultModel'))).toMatchObject({
+        status: 500, body: { errorCode: 'INTERNAL_ERROR', error: 'Internal server error' },
+      });
       testEnvironment.model.reset();
     }, withScriptedPi());
   }, 120_000);

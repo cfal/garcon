@@ -501,7 +501,7 @@ test('[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when an
         await tap.failNextAppServerStart();
         expect(await rejectionOf(fixture.client.startChat(liveCodexStartRequest({
           chatId: candidate, projectPath: fixture.dirs.project, command: 'Synthetic start with invalid native configuration',
-        })))).toMatchObject({ status: 500, body: { errorCode: 'INTERNAL_ERROR' } });
+        }), 'refusedCodexStart'))).toMatchObject({ status: 500, body: { errorCode: 'INTERNAL_ERROR' } });
         expect(await fixture.client.waitForTurnTerminal(candidate, undefined, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining('failed to load configuration') });

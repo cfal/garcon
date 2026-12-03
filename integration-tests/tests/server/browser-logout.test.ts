@@ -29,6 +29,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
           const turn = await fixture.client.startDirectChat({ chatId, content: 'Synthetic logout continuity',
             projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
           await held.received;
+          await fixture.client.waitForStartupPreferences();
           const retired = new Promise<CloseEvent>(resolve => { socket.onclose = resolve; });
           for (let attempt = 0; attempt < 2; attempt++) {
             const response = await fetch(`${base}/api/v1/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${original}` } });

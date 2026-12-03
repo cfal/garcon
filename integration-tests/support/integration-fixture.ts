@@ -27,6 +27,7 @@ import {
   type ConfiguredTestProvider,
   type DirectTestAgents,
 } from './garcon-client.js';
+import { startupPreferencesFailureMessages } from './startup-preferences-observer.js';
 import {
   classifyStrays,
   configDirMarker,
@@ -691,10 +692,11 @@ export class IntegrationFixture {
       await rm(this.dirs.root, { recursive: true, force: true });
     }
     if (errors.length > 0) {
+      const details = ['Integration fixture cleanup failed.', ...errors.flatMap(startupPreferencesFailureMessages), this.describe()].join('\n');
       if (this.#redactSensitiveDiagnostics) {
-        throw new Error(`Integration fixture cleanup failed.\n${this.describe()}`);
+        throw new Error(details);
       }
-      throw new AggregateError(errors, `Integration fixture cleanup failed.\n${this.describe()}`);
+      throw new AggregateError(errors, details);
     }
   }
 
@@ -822,13 +824,22 @@ export class IntegrationFixture {
   }
 
   async #closeClients(): Promise<void> {
+    const clients = [...this.#clients.values()];
+    const preparations = clients.flatMap(client => {
+      const pending = client.prepareSocketClose();
+      return pending ? [pending] : [];
+    });
+    // Keep every socket open until the starts on all clients have been observed.
+    if (preparations.length) await Promise.allSettled(preparations);
     const results = await Promise.allSettled(
-      [...this.#clients.values()].map((client) => client.close()),
+      clients.map(client => client.close()),
     );
     const errors = results
       .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
       .map((result) => result.reason);
-    if (errors.length > 0) throw new AggregateError(errors, 'Failed to close integration clients.');
+    if (errors.length > 0) {
+      throw new AggregateError(errors, ['Failed to close integration clients.', ...errors.flatMap(startupPreferencesFailureMessages)].join('\n'));
+    }
   }
 }
 

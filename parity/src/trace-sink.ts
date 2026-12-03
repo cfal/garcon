@@ -14,7 +14,7 @@ import {
 import { traceGroup } from './trace-unstable.js';
 import { isObject, type Json } from './wildcard.js';
 
-export { installTraceTestContext } from './trace-context.js';
+export { currentTraceTest, installTraceTestContext } from './trace-context.js';
 
 export interface TraceRecord {
   test: string;
@@ -202,6 +202,11 @@ export class ClientTrace {
     if (this.#socketTest) this.#socketId(this.#socketTest);
   }
 
+  currentSocketId(): number | undefined {
+    const test = currentTraceTest();
+    return test && !test.finished ? this.#socketId(test) : undefined;
+  }
+
   #socketId(test: TraceTest): number {
     const id = test.sockets.get(this.#socket) ?? test.sockets.size + 1;
     test.sockets.set(this.#socket, id);
@@ -216,12 +221,12 @@ export class ClientTrace {
     }
   }
 
-  receive(message: Record<string, unknown>): void {
+  receive(message: Record<string, unknown>): boolean {
     const id = message.clientRequestId;
     const replyTest = typeof id === 'string' ? this.#requestTests.get(id) : undefined;
     const test = replyTest?.test ?? currentTraceTest() ?? this.#socketTest;
-    if (!test || test.finished) return;
-    if (!replyTest && typeof id === 'string' && typeof message.type === 'string' && replyTypes.has(message.type)) return;
+    if (!test || test.finished) return false;
+    if (!replyTest && typeof id === 'string' && typeof message.type === 'string' && replyTypes.has(message.type)) return false;
     const order = test.next++;
     const now = new Date();
     const raw = this.redact(message as Json);
@@ -262,5 +267,6 @@ export class ClientTrace {
             ...(afterControllerRestart ? { afterControllerRestart: true } : {}),
             ...(type === 'terminal-attached' && test.fixtureAliases.size ? { fixtureAliases: extra.fixtureAliases } : {}) });
     };
+    return true;
   }
 }
