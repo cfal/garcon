@@ -67,21 +67,55 @@ async function readTicketFromPty(origin, terminal, inventory, executorId, projec
   const client = await GarconTestClient.connect(origin.href, { executorId });
   const attachmentId = crypto.randomUUID();
   try {
-    const cursor = client.markEvents();
+    let cursor = client.markEvents();
     client.sendTerminal({ type: 'terminal-attach', terminalId: terminal.terminalId, attachmentId,
       attachmentEpoch: inventory.attachmentEpoch, clientId: 'cli-ipc-smoke', afterSequence: 0, intent: 'restore' });
     await client.waitForEvent(event => event.type === 'terminal-attached' && event.attachmentId === attachmentId,
       'IPC smoke terminal attachment', { afterIndex: cursor });
+    const input = data => client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId, data });
+    const cursorQuery = '\x1b[6n';
+    let output = '';
+    let scanned = 0;
+    let cursorReplies = 0;
+    function readOutput() {
+      for (const event of client.eventsSince(cursor)) {
+        cursor++;
+        if (event.attachmentId !== attachmentId) continue;
+        if (event.type === 'terminal-attached') output += event.replay.map(chunk => chunk.data).join('');
+        if (event.type === 'terminal-output') output += event.data;
+        if (event.type === 'terminal-replay-batch') {
+          output += event.chunks.map(chunk => Buffer.from(chunk.dataBase64, 'base64').toString('utf8')).join('');
+        }
+      }
+      for (let offset = output.indexOf(cursorQuery, scanned); offset >= 0; offset = output.indexOf(cursorQuery, scanned)) {
+        input('\x1b[1;1R');
+        cursorReplies++;
+        scanned = offset + cursorQuery.length;
+      }
+      scanned = Math.max(scanned, output.length - cursorQuery.length + 1);
+    }
+    const deadline = performance.now() + 30_000;
+    async function waitForOutput(ready, description) {
+      for (;;) {
+        readOutput();
+        if (ready()) return;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw new Error(`Timed out waiting for ${description}.\n${client.describeEvents()}`);
+        await client.waitForEvent(event => event.attachmentId === attachmentId
+          && (event.type === 'terminal-output' || event.type === 'terminal-replay-batch'),
+        description, { afterIndex: cursor, timeoutMs: remaining });
+      }
+    }
+    // A real terminal answers the startup cursor query before typing at the prompt.
+    if (windows) await waitForOutput(() => cursorReplies > 0 || /\bPS [^\r\n]*> /.test(output), 'PowerShell PTY startup');
+    else readOutput();
+
     const quote = value => windows ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
     const command = `${windows ? '& ' : ''}${quote(cli)} ticket list --project ${quote(project)} --json`;
-    const beforeCommand = client.markEvents();
-    client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId, data: `${command}\r` });
-    let output = '';
-    await client.waitForEvent(event => {
-      if (event.type !== 'terminal-output' || event.attachmentId !== attachmentId) return false;
-      output += event.data;
-      return output.includes(title);
-    }, 'CLI ticket from inherited worker role in PTY', { afterIndex: beforeCommand, timeoutMs: 30_000 });
+    const beforeCommand = output.length;
+    input(`${command}\r`);
+    await waitForOutput(() => output.includes(title, beforeCommand), 'CLI ticket from inherited worker role in PTY');
+    console.log(`PTY startup cursor-position replies: ${cursorReplies}`);
   } finally {
     await client.close();
   }
