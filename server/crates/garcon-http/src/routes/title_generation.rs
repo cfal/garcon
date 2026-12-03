@@ -52,7 +52,7 @@ fn title_routes(
             let body = read_json_body(request).await?;
             let generate_and_save = async move {
                 if body.is_null() {
-                    return Err("null is not an object (evaluating 'body[field]')".into());
+                    return Err(DomainError::new_validation("Request body must not be null").into());
                 }
                 let chat = required(&body, "chatId")?;
                 let message = required(&body, "message")?;

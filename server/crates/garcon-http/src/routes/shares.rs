@@ -9,7 +9,7 @@ pub use page::{SharedPageOptions, create_shared_page_routes};
 use std::{borrow::Cow, rc::Rc};
 
 use garcon_base::{
-    domain_error::as_domain_error,
+    domain_error::{DomainError, as_domain_error},
     errors::{ErrorInput, js_string},
     event_loop::spawn_started,
 };
@@ -186,7 +186,7 @@ async fn post_share(
     signal: &CancellationToken,
 ) -> RouteResult {
     if body.is_null() {
-        return Err("Cannot read properties of null (reading chatId)".into());
+        return Err(DomainError::new_validation("Request body must not be null").into());
     }
     let raw = &body["chatId"];
     let chat = if raw.is_null() || raw == false || as_number(raw) == Some(0.0) {

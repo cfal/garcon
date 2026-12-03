@@ -13,8 +13,8 @@ use tokio::{fs, sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Controller, ControllerResources, ExecutionRuntimeApi, ExecutorConfigStore,
-    UnavailableLocalExecutor, bind_listener, open_workspace, tests::config,
+    Controller, ControllerResources, ExecutorConfigStore, bind_listener, open_workspace,
+    tests::config,
 };
 
 #[tokio::test]
@@ -99,7 +99,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
             let (resume, release) = oneshot::channel();
             let start = tokio::task::spawn_local(Controller::start_with_resources(
                 config,
-                async |_| Ok(Rc::new(UnavailableLocalExecutor) as Rc<dyn ExecutionRuntimeApi>),
+                async |_| Ok(None),
                 ControllerResources::default(),
                 Rc::new(garcon_base::log::create_logger("server")),
                 async move |config| {

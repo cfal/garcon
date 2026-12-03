@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { relative, resolve } from 'node:path';
+import { parseKnownDifferences } from '../known-differences.js';
+import type { Json } from '../wildcard.js';
 
 const parity = resolve(import.meta.dir, '../..');
 const crates = resolve(parity, '../crates');
@@ -30,4 +32,14 @@ test('the lift inventory has exactly one row for each recorded exception', async
     return match ? [`${match[1]} ${match[2]}`] : [];
   });
   expect(actual.sort()).toEqual(expected.sort());
+});
+
+test('only the two HEAD listener limit cases retain a length approval', async () => {
+  const scenarios = parseKnownDifferences(await Bun.file(resolve(parity, 'known-differences.json')).json() as Json);
+  const refusals = scenarios.filter((entry) => entry.scope === 'scenario' && entry.name === 'runtime'
+    && entry.case.includes('-over-listener-limit') && entry.path === '$.headers["content-length"]');
+  expect(refusals.map(({ case: name, result, buildLabels }) => [name, result, buildLabels])).toEqual([
+    ['request-target-over-listener-limit~head', '0', ['native']],
+    ['header-over-listener-limit~head', '0', ['native']],
+  ]);
 });

@@ -212,15 +212,14 @@ export function classifyStrays(
   });
 }
 
-/**
- * The strays that fail a test when failing is enabled: those on a Rust side
- * that cannot belong to a crashed generation.
- */
+/** Fails Rust-side strays that cannot belong to a crashed generation unless explicitly disabled. */
 export function failingStrays(
   strays: readonly ClassifiedStray[],
-  failOnStrays: boolean,
+  environment: NodeJS.ProcessEnv = process.env,
 ): ClassifiedStray[] {
-  return failOnStrays ? strays.filter(({ rust, beforeCrash }) => rust && !beforeCrash) : [];
+  return environment.GARCON_TEST_FAIL_ON_STRAYS === '0'
+    ? []
+    : strays.filter(({ rust, beforeCrash }) => rust && !beforeCrash);
 }
 
 // Keeps one record per line whatever the executable name contains.

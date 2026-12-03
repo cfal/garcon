@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { parseTicketMutationPayload } from '@garcon/common/ticket-commands';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
-import { sameJson, writeCases, type CaptureRecord, type GuardSpec, type JsonArgument, type RecordedCase } from '../unit/cases.js';
+import { ticketFingerprint, type TicketCaller } from '../../../legacy/server/controller/tickets/contracts.js';
+import { mergeCaptured, mergeResults, readCases, writeCases, type CaptureRecord, type GuardSpec, type JsonArgument, type RecordedCase } from '../unit/cases.js';
+import { recordedErrorOutcome } from '../unit/comparison.js';
 import { encodeString } from '../unit/encode.js';
 import { askGuards, captureTests, evaluateInputs, recordUnit, type Input } from '../unit/record.js';
 import { replayCases, replayUnit } from '../unit/replay.js';
 import { MAX_VARIANTS_PER_FUNCTION } from '../unit/traps.js';
+import { isObject } from '../wildcard.js';
 import { isLabel, isTag } from './fixtures/unit/typed.js';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
@@ -57,7 +61,7 @@ test('records exact surrogate units in input-file arguments without wildcarding 
     args: [{ $: 'utf16', value: [0xd800], text: '\ufffd' }],
     result: { $: 'utf16', value: [0xd800], text: '\ufffd' },
   });
-  expect(() => sameJson({ value: encodeString('\ud800') }, { value: encodeString('\ud801') }))
+  expect(() => mergeResults('echo', { value: encodeString('\ud800') }, { value: encodeString('\ud801') }))
     .toThrow('UTF-16 code units differ across runs at $.result.value');
 });
 
@@ -82,7 +86,7 @@ test('records thrown instances and Error properties with the opt-in, including t
   const thrown = recording.cases.filter((entry) => entry.fn === 'throwWithInstance');
   const instance = { $: 'instance', name: 'Reply' };
   expect(thrown.filter((entry) => entry.origin === 'test').map((entry) => entry.result)).toMatchObject([
-    { $: 'error', name: 'TypeError', message: 'invalid reply', properties: { reply: instance } },
+    { $: 'rejection', name: 'TypeError', message: 'invalid reply', properties: { reply: instance } },
     { $: 'throw', value: instance },
   ]);
   expect(thrown.some((entry) => entry.origin.startsWith('trap:'))).toBe(true);
@@ -139,7 +143,7 @@ describe('captureTests', () => {
         { $: 'date', value: '2026-11-27T10:11:12.000Z' }, { $: 'map', value: [['a', 1]] }, { $: 'set', value: [1, 2] },
         { $: 'bytes', value: 'AQID' }, { $: 'bytes', value: 'aGk=', buffer: true }, { $: 'bigint', value: '10' },
       ])}`,
-      'reject ["E_X"] => {"$":"error","name":"Error","message":"rejected E_X","properties":{"code":"E_X","status":418}}',
+      'reject ["E_X"] => {"$":"rejection","name":"Error","message":"rejected E_X","properties":{"code":"E_X","status":418}}',
       'refuse ["plain"] => {"$":"throw","value":"plain"}',
       'later ["z"] => "later z"',
       'wrap! result $.result: a Thing instance at server/parity/src/__tests__/fixtures/unit/functions.calls.ts:16:10',
@@ -165,10 +169,10 @@ describe('captureTests', () => {
       'Ticket.parse [""] => null',
       'new Ticket! result $.result: a Ticket instance at server/parity/src/__tests__/fixtures/unit/classes.calls.ts:9:14',
       'new Ticket! result $.result: a Ticket instance at server/parity/src/__tests__/fixtures/unit/classes.calls.ts:10:14',
-      'new Ticket ["throws"] => {"$":"error","name":"RangeError","message":"bad text","properties":{}}',
-      'Ticket.fail ["E_X"] => {"$":"error","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
+      'new Ticket ["throws"] => {"$":"rejection","name":"RangeError","message":"bad text","properties":{}}',
+      'Ticket.fail ["E_X"] => {"$":"rejection","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
       // `Ticket.fail` constructs the other export through the module's binding.
-      'new DomainError ["failed E_X","E_X"] => {"$":"error","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
+      'new DomainError ["failed E_X","E_X"] => {"$":"returned-error","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
       'Ticket.parse ["u"] => {"text":"u","kind":"ticket"}',
     ]);
   });
@@ -466,6 +470,78 @@ describe('a guard', () => {
 });
 
 describe('replayUnit', () => {
+  test('both nested samples replay when only one contains a wildcarded key', async () => {
+    const module = fixture('functions.ts');
+    const first = { nested: { z: 1, extra: 2, a: 3 } };
+    const second = { nested: { z: 1, a: 3 } };
+    const { cases } = mergeCaptured(
+      [{ seq: 0, fn: 'echo', args: [], result: first }],
+      [{ seq: 0, fn: 'echo', args: [], result: second }],
+    );
+    expect(cases[0]?.result).toEqual({ nested: { z: 1, extra: '[..]', a: 3 } });
+    const samples = [first, second, { nested: { a: 3, z: 1 } }, { nested: { z: 1, a: 4 } }];
+    const replay = await replayCases(resolve(repoRoot, module), samples.map((value, index) => ({
+      ...cases[0]!, id: `sample#${index}`, args: [value],
+    })), module);
+    expect(replay.cases.slice(0, 2).map(({ difference }) => difference)).toEqual([null, null]);
+    expect(replay.cases[2]?.difference).toMatchObject({ path: '$.nested', kind: 'order' });
+    expect(replay.cases[3]?.difference).toMatchObject({ path: '$.nested.a', kind: 'value' });
+  });
+
+  test('writes explicit Error outcomes and rejects swapping the return and rejection', async () => {
+    const directory = await temporary();
+    const module = fixture('classes.ts');
+    const recording = await recordUnit({ repoRoot, module, tests: [fixture('classes.calls.ts')] });
+    const cases = recording.cases.filter(({ fn, origin }) => origin === 'test' && (fn === 'new DomainError' || fn === 'Ticket.fail'));
+    await writeCases(directory, cases, recording.manifest);
+    const loaded = await readCases(directory);
+    expect(loaded.cases.map(({ fn, result }) => [fn, recordedErrorOutcome(result)])).toEqual([
+      ['Ticket.fail', 'rejected'], ['new DomainError', 'returned'],
+    ]);
+    expect((await replayUnit(repoRoot, directory)).cases.map(({ difference }) => difference)).toEqual([null, null]);
+    const swapped = loaded.cases.map((entry) => {
+      if (!isObject(entry.result)) throw new Error('Expected an encoded Error');
+      return { ...entry, result: { ...entry.result, $: entry.result.$ === 'rejection' ? 'returned-error' : 'rejection' } };
+    });
+    expect((await replayCases(recording.modulePath, swapped, module)).cases.map(({ difference }) => difference?.path)).toEqual(['$.$', '$.$']);
+    expect(() => mergeResults('sample', loaded.cases[0]!.result, loaded.cases[1]!.result)).toThrow('Error outcome kind differs');
+    const rejected = loaded.cases[0]!.result;
+    if (!isObject(rejected)) throw new Error('Expected a recorded rejection');
+    const merged = mergeResults('Ticket.fail', rejected, { ...rejected, message: 'failed E_Y' });
+    expect(recordedErrorOutcome(merged)).toBe('rejected');
+    expect(Object.keys(merged as object)).toEqual(Object.keys(rejected));
+  });
+
+  test('reads a legacy Error with unrecorded outcome kind but does not write a new one', async () => {
+    const corpus = resolve(import.meta.dir, '../../../crates/garcon-base/tests/cases/server-common/unavailable-service');
+    const { manifest, cases } = await readCases(corpus);
+    const entry = cases.find(({ id }) => id === 'unavailableService#0')!;
+    expect(recordedErrorOutcome(entry.result)).toBe('unrecorded');
+    expect((await replayUnit(repoRoot, corpus)).cases.find(({ name }) => name === entry.id)?.difference).toBeNull();
+    await expect(writeCases(await temporary(), [entry], manifest)).rejects.toThrow('outcome kind not recorded');
+  });
+
+  test('rejects reordering the parsed ticket input used by the durable fingerprint', async () => {
+    const corpus = resolve(import.meta.dir, '../../../crates/garcon-contract/tests/cases/common/ticket-commands');
+    const { manifest, cases } = await readCases(corpus);
+    const entry = cases.find(({ id }) => id === 'parseTicketMutationPayload#1')!;
+    const parsed = parseTicketMutationPayload(entry.args[0]);
+    if (parsed.action !== 'create' || !isObject(entry.result) || !isObject(entry.result.input)) throw new Error('Expected a recorded create payload');
+    const input = Object.fromEntries(Object.entries(entry.result.input).reverse());
+    const { title, description, priority, labels, assignee, parentId, project } = parsed.input;
+    const reversed = { project, parentId, assignee, labels, priority, description, title };
+    expect(JSON.stringify(reversed)).toBe(JSON.stringify(input));
+    const chatId = '1000000000000001';
+    const caller = { authority: { kind: 'chat', chatId }, actor: { kind: 'chat', chatId, provenance: 'observed' },
+      owner: { kind: 'chat', chatId } } satisfies TicketCaller;
+    expect(ticketFingerprint({ ...parsed, input: reversed }, caller)).not.toBe(ticketFingerprint(parsed, caller));
+    const clean = { ...entry, id: 'original' };
+    const mutant = { ...entry, id: 'reordered', result: { ...entry.result, input } };
+    const result = await replayCases(resolve(repoRoot, manifest.module), [clean, mutant], manifest.module);
+    expect(result.cases[0]?.difference).toBeNull();
+    expect(result.cases[1]?.difference).toMatchObject({ path: '$.input', kind: 'order' });
+  });
+
   test('the original ignores Rust known differences beside its cases', async () => {
     const directory = await temporary();
     await writeCases(directory, [

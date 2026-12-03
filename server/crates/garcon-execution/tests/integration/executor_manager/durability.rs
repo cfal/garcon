@@ -260,7 +260,7 @@ impl Live {
             .unwrap();
         let factory = Rc::new(Factory::default());
         let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Rc::new(Runtime::new("local", ExecutorAvailability::Ready)),
+            local: Some(Rc::new(Runtime::new("local", ExecutorAvailability::Ready))),
             config,
             remote_factory: factory.clone(),
             resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),

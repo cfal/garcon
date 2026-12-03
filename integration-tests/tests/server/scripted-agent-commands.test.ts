@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StartChatCommandRequest } from '../../../common/chat-command-contracts.js';
 import type { AgentStartOutcomeNoticeDetail } from '../../../common/garcon-agent-result.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage } from '../../../common/ws-events.js';
 import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
 import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
 import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../common/garcon-command-rejection.js';
@@ -439,6 +439,23 @@ describe('scripted provider agent commands', () => {
                 .toBe('agent-run-finished');
               await fixture.client.waitForProcessing(source, false, { afterIndex });
               await fixture.client.ping();
+            }
+            if (agent === 'pi' && !createsChild) {
+              const terminalRow = await fixture.client.waitForEvent(
+                (event): event is ChatMessagesMessage & { turnId: string } => event.type === 'chat-messages' && event.chatId === source
+                  && event.turnId !== undefined && event.turnId !== active.turnId,
+                'Pi private-result follow-up terminal row', {
+                  afterIndex: fixture.client.events().lastIndexOf(acknowledgment) + 1,
+                },
+              );
+              expect(await fixture.client.waitForEvent(
+                (event): event is AgentRunFinishedMessage | AgentRunFailedMessage =>
+                  (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
+                  && event.chatId === source && event.turnId === terminalRow.turnId,
+                'Pi private-result follow-up agent-run-finished', {
+                  afterIndex: fixture.client.events().lastIndexOf(terminalRow) + 1,
+                },
+              )).toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
             }
             environment.settled();
           }, holdCommandTurn || claudeCommandEnd ? {

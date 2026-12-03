@@ -57,6 +57,7 @@ use garcon_execution::{
     types::ChatExecutionCommands,
 };
 use garcon_interface::{
+    execution_runtime::ExecutionRuntimeApi,
     native_history::AgentImportedTranscriptRow,
     producer::{AgentProducedRow, AgentProducerEvent},
 };
@@ -71,7 +72,9 @@ use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use super::{Controller, config};
+use crate::{chat_surface::StartupObserver, config::ServerConfig};
+
+use super::{Controller, ControllerResources, bind_listener, config};
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
 
 const CHAT: &str = "1111111111111111";
@@ -79,6 +82,28 @@ const AT: &str = "2030-01-01T00:00:00.000Z";
 const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
+
+async fn start_with_repair_gate(
+    config: ServerConfig,
+    local: Rc<dyn ExecutionRuntimeApi>,
+    repair: Option<oneshot::Receiver<()>>,
+) -> Controller {
+    Controller::start_with_resources(
+        config,
+        async move |_| Ok(Some(local)),
+        ControllerResources {
+            startup_observer: StartupObserver {
+                repair,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Rc::new(create_logger("server")),
+        bind_listener,
+    )
+    .await
+    .unwrap()
+}
 
 struct Fixture {
     controller: Controller,
@@ -114,6 +139,7 @@ impl Fixture {
         target: Option<(&Rc<Provider>, &str)>,
     ) -> Self {
         let mut config = config(root.path());
+        config.bind_address = "127.0.0.1".into();
         config.auth_disabled = true;
         if !(provider.fork_delay.get().is_zero() && provider.project_delay.get().is_zero()) {
             config.http_idle_timeout_seconds = garcon_js::Number(1.0);

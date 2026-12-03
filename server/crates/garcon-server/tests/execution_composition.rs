@@ -70,6 +70,16 @@ mod provider_admission_receipts;
 #[path = "execution_composition/snippet_path_boundary.rs"]
 mod snippet_path_boundary;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn hangup_and_quit_shut_down_the_server_and_reap_its_local_provider() {
+    garcon_cases::shutdown_process::assert_signal_shutdown(
+        env!("CARGO_BIN_EXE_garcon-server"),
+        "server",
+    )
+    .await;
+}
+
 fn unexpected<T>() -> ExecutionOperationResult<T> {
     Err("unexpected fixture operation".into())
 }
@@ -164,7 +174,7 @@ async fn options(
     ExecutionStartup {
         executor_config,
         provider_access,
-        local,
+        local: Some(local),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { unexpected() })),
     }
 }

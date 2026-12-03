@@ -13,16 +13,25 @@ use std::{
 use futures::{FutureExt, future::pending};
 use garcon_agents_common::lifecycle::process_control::exit_signal_name;
 #[cfg(unix)]
-use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
+use garcon_agents_common::lifecycle::{
+    process_control::TerminationSignal, process_group::ProcessGroupChild as ServerChild,
+};
 use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_base::errors::SharedDiagnosticError as SharedError;
+#[cfg(unix)]
+use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
+use garcon_js::is_whitespace;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
+#[cfg(not(unix))]
+use tokio::process::Child as ServerChild;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::{Child, Command},
+    process::Command,
     sync::oneshot,
     task::spawn_local,
     time::{Sleep, sleep},
@@ -33,7 +42,7 @@ use super::instance_lifecycle::{OpenCodeInstance, OpenCodeServer, OpenCodeServer
 use super::jsonc::{self, ParseOptions};
 use super::sdk_client::OpenCodeSdkClient;
 use super::session_identity_plugin::resolve_session_identity_plugin_url;
-use crate::js::{AbortSignal, ContainedPanic, SharedError, error, is_js_whitespace, shared_error};
+use crate::errors::{ContainedPanic, error, shared_error};
 
 const PROCESS_STOP_GRACE: Duration = Duration::from_millis(500);
 
@@ -240,7 +249,8 @@ async fn create_open_code_instance_at(
     }
     let lifetime = processes.token();
     let environment = build_open_code_server_env(None, None, None)?;
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .args(["serve", "--hostname=127.0.0.1", "--port=0"])
         .env_clear()
         .envs(
@@ -251,14 +261,21 @@ async fn create_open_code_instance_at(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| {
-            let get = |key| environment.get(key).and_then(|value| value.as_deref());
-            let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
-            spawn_failure_in(executable, path, error)
-        })?;
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    let child = ServerChild::spawn(&mut command);
+    #[cfg(not(unix))]
+    let child = command.spawn();
+    let mut child = child.map_err(|error| {
+        let get = |key| environment.get(key).and_then(|value| value.as_deref());
+        let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
+        spawn_failure_in(executable, path, error)
+    })?;
+    #[cfg(unix)]
+    let (mut stdout, mut stderr) = (child.take_stdout(), child.take_stderr());
+    #[cfg(not(unix))]
     let mut stdout = child.stdout.take();
+    #[cfg(not(unix))]
     let mut stderr = child.stderr.take();
     let url = match wait_for_startup(&mut child, &mut stdout, &mut stderr, &signal).await {
         Ok(url) => url,
@@ -285,7 +302,6 @@ async fn create_open_code_instance_at(
         let exit_observed = exit_observed.clone();
         async move {
             let _lifetime = lifetime;
-            // The child's kill-on-drop ends it if the observer unwinds.
             let outcome = contain_future(
                 "opencode.server.observe",
                 observe_process(child, stdout, stderr, closing),
@@ -329,7 +345,7 @@ async fn create_open_code_instance_at(
 }
 
 async fn wait_for_startup<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
-    child: &mut Child,
+    child: &mut ServerChild,
     stdout: &mut Option<Out>,
     stderr: &mut Option<Err>,
     signal: &AbortSignal,
@@ -353,13 +369,37 @@ async fn wait_for_startup<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
             size = read_open_pipe(stderr, &mut stderr_bytes) => {
                 output.push_str(&String::from_utf8_lossy(&stderr_bytes[..size?]));
             }
-            exit = child.wait() => {
+            exit = reap_process(child) => {
                 let exit = exit?;
+                #[cfg(unix)]
+                {
+                    // waitid can observe exit before Tokio has delivered pipe readiness.
+                    garcon_base::event_loop::yield_to_event_loop().await;
+                    append_available_startup_output(stdout, &mut stdout_bytes, &mut output);
+                    append_available_startup_output(stderr, &mut stderr_bytes, &mut output);
+                }
                 let code = exit.code().map(|code| code.to_string()).or_else(|| exit_signal_name(exit).map(str::to_owned)).unwrap_or_else(|| "null".to_owned());
                 let output = garcon_js::trim(&output);
                 let detail = if output.is_empty() { String::new() } else { format!("\nServer output: {output}") };
                 return Err(error("Error", format!("OpenCode server exited before startup with code {code}{detail}")));
             }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn append_available_startup_output<T: AsyncRead + Unpin>(
+    pipe: &mut Option<T>,
+    buffer: &mut [u8],
+    output: &mut String,
+) {
+    // A detached helper can hold the pipe open even after the sweep.
+    for _ in 0..16 {
+        match read_open_pipe(pipe, buffer).now_or_never() {
+            Some(Ok(size)) if size > 0 => {
+                output.push_str(&String::from_utf8_lossy(&buffer[..size]))
+            }
+            _ => break,
         }
     }
 }
@@ -375,7 +415,7 @@ fn startup_url(output: &str) -> ExecutorResult<Option<String>> {
             if tail.len() == candidate.len() {
                 continue;
             }
-            let url = candidate.split(is_js_whitespace).next().unwrap_or_default();
+            let url = candidate.split(is_whitespace).next().unwrap_or_default();
             if url
                 .strip_prefix("http://")
                 .or_else(|| url.strip_prefix("https://"))
@@ -407,7 +447,7 @@ async fn read_open_pipe<T: AsyncRead + Unpin>(
 }
 
 async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
-    mut child: Child,
+    mut child: ServerChild,
     mut stdout: Option<Out>,
     mut stderr: Option<Err>,
     mut close: oneshot::Receiver<()>,
@@ -418,7 +458,7 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
     let outcome = loop {
         tokio::select! {
             biased;
-            result = child.wait() => break result,
+            result = reap_process(&mut child) => break result,
             _ = &mut close => {
                 let stopping = request_process_stop(&mut child);
                 drop(stdout);
@@ -444,34 +484,60 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
     }
 }
 
-fn request_process_stop(child: &mut Child) -> io::Result<Option<ExitStatus>> {
-    if let Some(exit) = child.try_wait()? {
+#[cfg(unix)]
+fn report_sweep_failure(error: io::Error) {
+    create_logger("opencode").warn(&format!(
+        "Could not signal the exited OpenCode server's process group: {error}"
+    ));
+}
+
+async fn reap_process(child: &mut ServerChild) -> io::Result<ExitStatus> {
+    #[cfg(unix)]
+    return child.reap(report_sweep_failure).await;
+    #[cfg(not(unix))]
+    child.wait().await
+}
+
+fn request_process_stop(child: &mut ServerChild) -> io::Result<Option<ExitStatus>> {
+    #[cfg(unix)]
+    let exit = child.try_reap(report_sweep_failure)?;
+    #[cfg(not(unix))]
+    let exit = child.try_wait()?;
+    if let Some(exit) = exit {
         return Ok(Some(exit));
     }
     #[cfg(unix)]
-    if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
-        let _ = signal_process(pid, TerminationSignal::Sigterm);
-    }
+    let _ = child.signal_leader(TerminationSignal::Sigterm);
     #[cfg(not(unix))]
     child.start_kill()?;
     Ok(None)
 }
 
-async fn wait_after_process_stop(child: &mut Child, escalation: Sleep) -> io::Result<ExitStatus> {
+async fn wait_after_process_stop(
+    child: &mut ServerChild,
+    escalation: Sleep,
+) -> io::Result<ExitStatus> {
     tokio::select! {
         biased;
-        exit = child.wait() => exit,
+        exit = reap_process(child) => exit,
         () = escalation => {
+            #[cfg(unix)]
+            child.signal_group(TerminationSignal::Sigkill)?;
+            #[cfg(not(unix))]
             child.start_kill()?;
-            child.wait().await
+            reap_process(child).await
         }
     }
 }
 
 #[cfg(all(test, unix))]
+mod process_tests;
+
+#[cfg(all(test, unix))]
 mod tests {
     use std::path::PathBuf;
 
+    use garcon_agents_common::lifecycle::process_control::signal_process;
     use garcon_cases::fixtures::write_executable;
     use tokio::{task::LocalSet, time::timeout};
 
@@ -647,7 +713,7 @@ exec /bin/sleep 60\n";
                 let OpenCodeServerTermination::Error(failure) = outcome else {
                     panic!("expected the contained observer panic, got {outcome:?}");
                 };
-                assert!(crate::js::error_of::<ContainedPanic>(&failure).is_some());
+                assert!(crate::errors::error_of::<ContainedPanic>(&failure).is_some());
                 assert!(
                     failure
                         .to_string()
@@ -882,15 +948,15 @@ printf '%s\n' "$child"
 wait "$child"
 "#,
         );
-        let mut wrapper = Command::new(&path)
+        let mut command = Command::new(&path);
+        command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let wrapper_pid = i32::try_from(wrapper.id().unwrap()).unwrap();
-        let mut stdout = BufReader::new(wrapper.stdout.take().unwrap());
-        let stderr = wrapper.stderr.take().unwrap();
+            .kill_on_drop(true);
+        let mut wrapper = ServerChild::spawn(&mut command).unwrap();
+        let wrapper_pid = i32::try_from(wrapper.pid()).unwrap();
+        let mut stdout = BufReader::new(wrapper.take_stdout().unwrap());
+        let stderr = wrapper.take_stderr().unwrap();
         let mut ready = String::new();
         timeout(Duration::from_secs(5), stdout.read_line(&mut ready))
             .await

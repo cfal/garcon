@@ -16,7 +16,6 @@ use super::{
     turns::created_session_id,
     *,
 };
-use crate::js::prop;
 
 pub(super) struct OpenCodeSingleQueryRequest {
     pub prompt: String,
@@ -153,7 +152,7 @@ impl OpenCodeRuntime {
                         .await?;
                     assert_current()?;
                     throw_open_code_result_error(&result, "OpenCode one-shot prompt failed")?;
-                    Ok(extract_text_parts(prop(prop(&*result, "data"), "parts")))
+                    Ok(extract_text_parts(&result["data"]["parts"]))
                 }
                 .await;
                 self.delete_session_best_effort(id, scope, Some((client, Some(generation))))

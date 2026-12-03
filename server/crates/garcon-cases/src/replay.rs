@@ -1,6 +1,6 @@
 //! Replaying a recording against a port through a dispatcher.
 
-use std::{collections::BTreeMap, ops::RangeInclusive, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, ops::RangeInclusive, path::Path};
 
 use serde_json::{Map, Value, json};
 
@@ -128,40 +128,55 @@ fn in_case(difference: Difference) -> Difference {
     }
 }
 
+// Legacy root Errors did not record the outcome kind. For explicit outcomes
+// the dispatch arm, not the marker inside a returned value, supplies the kind.
+fn result_for<'a>(expected: &Value, actual: &'a Value, error_marker: &str) -> Cow<'a, Value> {
+    if matches!(
+        markers::kind(expected),
+        Some("returned-error" | "rejection")
+    ) && matches!(
+        markers::kind(actual),
+        Some("error" | "returned-error" | "rejection")
+    ) {
+        let mut tagged = actual.clone();
+        tagged["$"] = json!(error_marker);
+        Cow::Owned(tagged)
+    } else {
+        Cow::Borrowed(actual)
+    }
+}
+
 fn check_result(
     case: &RecordedCase,
     actual: &Value,
+    error_marker: &str,
     known_differences: &mut usize,
     exceptions: &mut OrderExceptions<'_>,
 ) -> Option<Difference> {
-    let original = compare::first_difference(&case.result, actual);
-    let expected = if let Some(known) = &case.known {
-        if original.is_none() {
-            return Some(Difference {
-                path: "$.result".to_owned(),
-                kind: "stale-known-difference",
-                expected: format!("a difference still present ({})", known.reason),
-                actual: "matches the original recording".to_owned(),
-            });
-        }
-        if let Some(difference) = compare::first_difference_exact(&known.result, actual) {
-            return Some(in_case(difference));
-        }
-        &known.result
-    } else {
-        if let Some(difference) = original {
-            return Some(in_case(difference));
-        }
-        &case.result
+    let original_actual = result_for(&case.result, actual, error_marker);
+    let original = compare::first_difference(&case.result, &original_actual).or_else(|| {
+        compare::first_key_order_difference(&case.result, &original_actual, |path| {
+            exceptions.visit(&case.function, path)
+        })
+    });
+    let Some(known) = &case.known else {
+        return original.map(in_case);
     };
-    if let Some(difference) = compare::first_key_order_difference(expected, actual, |path| {
-        exceptions.visit(&case.function, path)
-    }) {
+    if original.is_none() {
+        return Some(Difference {
+            path: "$.result".to_owned(),
+            kind: "stale-known-difference",
+            expected: format!("a difference still present ({})", known.reason),
+            actual: "matches the original recording".to_owned(),
+        });
+    }
+    let actual = result_for(&known.result, actual, error_marker);
+    if let Some(difference) = compare::first_difference_exact(&known.result, &actual)
+        .or_else(|| compare::first_key_order_difference(&known.result, &actual, |_| false))
+    {
         return Some(in_case(difference));
     }
-    if case.known.is_some() {
-        *known_differences += 1;
-    }
+    *known_differences += 1;
     None
 }
 
@@ -185,11 +200,21 @@ where
     let mut known_differences = 0;
     for case in &recording.cases {
         let difference = match dispatch(&case.function, &case.args) {
-            Ok(value) => check_result(case, &value, &mut known_differences, exceptions),
+            Ok(value) => check_result(
+                case,
+                &value,
+                "returned-error",
+                &mut known_differences,
+                exceptions,
+            ),
             Err(error) => match &error.outcome {
-                Outcome::Error { .. } | Outcome::Thrown(_) => {
-                    check_result(case, &error.recorded(), &mut known_differences, exceptions)
-                }
+                Outcome::Error { .. } | Outcome::Thrown(_) => check_result(
+                    case,
+                    &error.recorded(),
+                    "rejection",
+                    &mut known_differences,
+                    exceptions,
+                ),
                 Outcome::Unhandled => Some(Difference {
                     path: "$".to_owned(),
                     kind: "unhandled",
@@ -860,6 +885,179 @@ mod tests {
             (0, 0)
         );
         assert_eq!(report.failures[0].difference.kind, "key-order");
+    }
+
+    #[test]
+    fn an_approved_order_only_difference_is_stale_only_if_ordinary_replay_matches() {
+        let (directory, _) = recording(&[("f", json!([]), json!({"z": 1, "a": 2}))]);
+        let recording = approval(
+            directory.path(),
+            &json!({
+                "fn": "f", "args": [], "result": {"a": 2, "z": 1}, "reason": "synthetic fixture"
+            }),
+        );
+        let mut dispatch = |_: &str, _: &[Value]| Ok(json!({"a": 2, "z": 1}));
+        let approved = check(&recording, &mut dispatch);
+        assert_eq!(
+            (approved.stats.passed, approved.stats.known_differences),
+            (1, 1)
+        );
+        let stale = super::check(
+            &recording,
+            &mut dispatch,
+            0,
+            &mut OrderExceptions::new(&[ResultOrderException {
+                function: "f",
+                path: "$.result",
+                reason: "Caller-owned test value.",
+            }]),
+        );
+        assert_eq!(stale.failures[0].difference.kind, "stale-known-difference");
+    }
+
+    #[test]
+    fn an_approval_does_not_inherit_the_ordinary_order_exception() {
+        let (directory, _) = recording(&[("f", json!([]), json!({"z": 1, "a": 2}))]);
+        let recording = approval(
+            directory.path(),
+            &json!({
+                "fn": "f", "args": [], "result": {"z": 3, "a": 2}, "reason": "synthetic fixture"
+            }),
+        );
+        let report = super::check(
+            &recording,
+            &mut |_, _| Ok(json!({"a": 2, "z": 3})),
+            0,
+            &mut OrderExceptions::new(&[ResultOrderException {
+                function: "f",
+                path: "$.result",
+                reason: "Caller-owned test value.",
+            }]),
+        );
+        assert_eq!(report.failures[0].difference.kind, "key-order");
+    }
+
+    #[test]
+    fn explicit_error_outcomes_check_the_dispatch_arm_but_legacy_did_not_record_it() {
+        let error = CaseError::new("DomainError", "bad").with_property("code", "E");
+        for (marker, accepts_return, accepts_throw) in [
+            ("error", true, true),
+            ("returned-error", true, false),
+            ("rejection", false, true),
+        ] {
+            let mut expected = error.recorded();
+            expected["$"] = json!(marker);
+            let (_dir, recording) = recording(&[("f", json!([]), expected)]);
+            assert_eq!(
+                check(&recording, &mut |_, _| Ok(error.recorded()))
+                    .failures
+                    .is_empty(),
+                accepts_return,
+                "{marker}"
+            );
+            assert_eq!(
+                check(&recording, &mut |_, _| Err(error.clone()))
+                    .failures
+                    .is_empty(),
+                accepts_throw,
+                "{marker}"
+            );
+            let other = CaseError::new("DomainError", "other").with_property("code", "E");
+            let difference = check(&recording, &mut |_, _| {
+                if accepts_return {
+                    Ok(other.recorded())
+                } else {
+                    Err(other.clone())
+                }
+            });
+            assert_eq!(
+                difference.failures[0].difference.path, "$.result.message",
+                "{marker}"
+            );
+        }
+
+        let mut tagged = error.recorded();
+        tagged["$"] = json!("rejection");
+        let (_dir, recording) = recording(&[("f", json!([]), tagged.clone())]);
+        let returned = check(&recording, &mut |_, _| Ok(tagged.clone()));
+        assert_eq!(returned.failures[0].difference.path, "$.result.$");
+    }
+
+    #[test]
+    fn an_approval_of_an_explicit_error_outcome_checks_the_dispatch_arm() {
+        let error = CaseError::new("DomainError", "bad");
+        let mut rejection = error.recorded();
+        rejection["$"] = json!("rejection");
+        let mut returned = error.recorded();
+        returned["$"] = json!("returned-error");
+        let (directory, _) = recording(&[("f", json!([]), rejection)]);
+        let recording = approval(
+            directory.path(),
+            &json!({
+                "fn": "f", "args": [], "result": returned, "reason": "synthetic fixture"
+            }),
+        );
+        assert_eq!(
+            check(&recording, &mut |_, _| Ok(error.recorded()))
+                .stats
+                .known_differences,
+            1
+        );
+        assert_eq!(
+            check(&recording, &mut |_, _| Err(error.clone())).failures[0]
+                .difference
+                .kind,
+            "stale-known-difference"
+        );
+    }
+
+    #[test]
+    fn a_legacy_error_approval_requires_migration_on_either_explicit_arm() {
+        let old = CaseError::new("Error", "old");
+        let new = CaseError::new("Error", "new");
+        let mut sidecar = json!({ "fn": "f", "args": [], "result": new.recorded(), "reason": "synthetic fixture" });
+
+        let (directory, _) = recording(&[("f", json!([]), old.recorded())]);
+        let legacy = approval(directory.path(), &sidecar);
+        assert_eq!(
+            check(&legacy, &mut |_, _| Ok(new.recorded()))
+                .stats
+                .known_differences,
+            1
+        );
+        assert_eq!(
+            check(&legacy, &mut |_, _| Err(new.clone()))
+                .stats
+                .known_differences,
+            1
+        );
+
+        for (marker, rejects) in [("returned-error", false), ("rejection", true)] {
+            let mut result = old.recorded();
+            result["$"] = json!(marker);
+            let (directory, _) = recording(&[("f", json!([]), result)]);
+            sidecar["result"]["$"] = json!("error");
+            std::fs::write(
+                directory.path().join("known-differences.jsonl"),
+                sidecar.to_string(),
+            )
+            .expect("the legacy known difference file");
+            assert!(
+                matches!(manifest::read(directory.path()), Err(error) if error.contains("f#0: approved Error outcome kind not recorded"))
+            );
+
+            sidecar["result"]["$"] = json!(marker);
+            let migrated = approval(directory.path(), &sidecar);
+            let returning = check(&migrated, &mut |_, _| Ok(new.recorded()));
+            let rejecting = check(&migrated, &mut |_, _| Err(new.clone()));
+            let (right, wrong) = if rejects {
+                (rejecting, returning)
+            } else {
+                (returning, rejecting)
+            };
+            assert_eq!(right.stats.known_differences, 1, "{marker}");
+            assert_eq!(wrong.failures[0].difference.path, "$.result.$", "{marker}");
+        }
     }
 
     #[test]

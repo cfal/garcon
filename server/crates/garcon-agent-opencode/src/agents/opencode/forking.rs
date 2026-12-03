@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use garcon_agents_common::native_session::path_native_session::PathNativeSessionCodec;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::transcript_seed::retarget_native_seed_receipt_if_preserved;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
@@ -25,7 +26,7 @@ use super::{
     },
     opencode::OpenCodeRuntime,
 };
-use crate::js::{AbortSignal, error_of, prop};
+use crate::errors::error_of;
 
 #[derive(Clone)]
 pub struct OpenCodeNativeForking {
@@ -212,17 +213,17 @@ async fn exclusive_boundary(messages: &[Value], entry_id: &str) -> ExecutorResul
     let mut steps = EventLoopSteps::new("opencode-fork-boundary");
     for (index, message) in messages.iter().enumerate() {
         steps.next().await;
-        let owns_entry = prop(prop(message, "info"), "id").as_str() == Some(entry_id)
-            || prop(message, "parts").as_array().is_some_and(|parts| {
+        let owns_entry = message["info"]["id"].as_str() == Some(entry_id)
+            || message["parts"].as_array().is_some_and(|parts| {
                 parts
                     .iter()
-                    .any(|part| prop(part, "id").as_str() == Some(entry_id))
+                    .any(|part| part["id"].as_str() == Some(entry_id))
             });
         if owns_entry {
             let Some(boundary) = messages.get(index + 1) else {
                 return Ok(None);
             };
-            let id = prop(prop(boundary, "info"), "id")
+            let id = boundary["info"]["id"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .ok_or_else(not_settled)?;

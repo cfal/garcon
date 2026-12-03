@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
 
 use garcon_contract::{
     chat_boards::{ChatBoardCatalog, ChatBoardInvalidationReason, CreateChatBoardResponse},
@@ -6,7 +6,7 @@ use garcon_contract::{
 };
 use garcon_controller::{
     config::{ConfigEnvironment, parse_server_config},
-    server::{Controller, UnavailableLocalExecutor},
+    server::Controller,
 };
 use tokio::{
     fs,
@@ -23,7 +23,7 @@ async fn broadcasts_board_revision_after_persisting_the_catalog() {
             let workspace = root.path().join("workspace");
             let args = [
                 "--port=0".to_string(),
-                "--bind-address=0.0.0.0".to_string(),
+                "--bind-address=127.0.0.1".to_string(),
                 format!("--config-dir={}", root.path().join("config").display()),
                 format!("--workspace-dir={}", workspace.display()),
             ];
@@ -37,7 +37,7 @@ async fn broadcasts_board_revision_after_persisting_the_catalog() {
             )
             .unwrap();
             config.auth_disabled = true;
-            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+            let controller = Controller::start_without_local(config)
                 .await
                 .unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));

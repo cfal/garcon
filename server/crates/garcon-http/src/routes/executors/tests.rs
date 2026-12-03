@@ -1,4 +1,7 @@
-use crate::{http_route::invoke_raw_route, http_route_types::RouteBody, listener::RequestBody};
+use crate::{
+    http_request::request_url, http_route::invoke_raw_route, http_route_types::RouteBody,
+    listener::RequestBody,
+};
 use garcon_base::{executor_connection_url::executor_connection_url, log::create_logger};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
@@ -127,7 +130,7 @@ impl Fixture {
             .await
             .unwrap();
         let manager = ExecutorManager::start(ExecutorManagerOptions {
-            local: Rc::new(OfflineLocal),
+            local: Some(Rc::new(OfflineLocal)),
             config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
@@ -252,6 +255,61 @@ async fn direct_onboarding_suggests_the_request_host_without_saving_it() {
                     advertised_url: None
                 }
             ));
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn executor_onboarding_and_connection_export_use_one_request_origin() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let manage = create_executor_management_routes(&f.manager, None, String::new());
+            let reveal = create_executor_connection_routes(&f.manager.config, None, String::new());
+            for (target, advertised) in [
+                ("", "ws://header.local:8081"),
+                ("https://target.local:8443", "wss://target.local:8443"),
+            ] {
+                let send = async |route: &Route, method: Method, path: String, body: String| {
+                    let request = Request::builder()
+                        .method(method)
+                        .uri(format!("{target}{path}"))
+                        .header(HOST, "header.local:8081")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(RequestBody::buffered(body.into(), Default::default()))
+                        .unwrap();
+                    let url = request_url(&request).unwrap();
+                    let response = invoke_raw_route(route, request, url, context(false))
+                        .await
+                        .unwrap();
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let RouteBody::Buffered(Some(body)) = response.body() else {
+                        panic!("expected JSON");
+                    };
+                    garcon_js::json::from_slice::<Value>(body).unwrap()
+                };
+                let created = send(
+                    &manage[ROUTE][&Method::POST],
+                    Method::POST,
+                    ROUTE.into(),
+                    input(advertised).to_string(),
+                )
+                .await;
+                let id = created["id"].as_str().unwrap();
+                assert!(
+                    connection(&created)
+                        .starts_with(&format!("{advertised}/executor/{id}#secret="))
+                );
+                let exported = send(
+                    &reveal["/api/v1/executors/:executorId/connection"][&Method::GET],
+                    Method::GET,
+                    format!("{ROUTE}/{id}/connection"),
+                    String::new(),
+                )
+                .await;
+                assert_eq!(connection(&exported), connection(&created));
+            }
             f.dispose().await;
         })
         .await;

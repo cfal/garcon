@@ -57,9 +57,9 @@ impl ExecutionRuntimeApi for Local {
     }
     async fn get_project_service(
         &self,
-        options: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        UnavailableLocalExecutor.get_project_service(options).await
+        Err("No fixture service".into())
     }
     async fn discover_api_provider_models(
         &self,
@@ -83,27 +83,27 @@ impl ExecutionRuntimeApi for Local {
     }
     async fn get_files_service(
         &self,
-        options: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        UnavailableLocalExecutor.get_files_service(options).await
+        Err("No fixture service".into())
     }
     async fn get_git_service(
         &self,
-        options: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
-        UnavailableLocalExecutor.get_git_service(options).await
+        Err("No fixture service".into())
     }
     async fn get_gh_service(
         &self,
-        options: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        UnavailableLocalExecutor.get_gh_service(options).await
+        Err("No fixture service".into())
     }
     async fn get_terminal_service(
         &self,
-        options: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
-        UnavailableLocalExecutor.get_terminal_service(options).await
+        Err("No fixture service".into())
     }
     fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
         Box::new(|| {})

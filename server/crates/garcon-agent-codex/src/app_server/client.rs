@@ -12,12 +12,14 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_agents_common::lifecycle::process_control::{
-    TerminationSignal, spawn_in_own_session, terminate_gracefully,
-};
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, terminate_gracefully};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
 use garcon_agents_common::spawn_failure::spawn_failure_in;
+#[cfg(unix)]
+use garcon_base::log::Logger;
 use garcon_base::{
     errors::{NamedError, SharedDiagnosticError, error_metadata},
     event_loop::microtask_hop,
@@ -55,6 +57,9 @@ use super::{
         parse_thread_turns_list_response,
     },
 };
+
+#[cfg(all(test, unix))]
+mod process_tests;
 
 pub const CODEX_STEER_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(15);
 // The client has no provider logger; contained panics log here.
@@ -201,7 +206,7 @@ impl CodexAppServerProcess {
     fn signal(&self, signal: TerminationSignal) -> io::Result<()> {
         #[cfg(unix)]
         {
-            if self.exited.borrow().is_some() {
+            if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
                 return Ok(());
             }
             let pid = i32::try_from(self.pid).map_err(io::Error::other)?;
@@ -329,185 +334,6 @@ mod tests {
             "a settled exit observation must still cross the await boundary"
         );
         assert_eq!(waiting.await, Some(()));
-    }
-
-    /// An app-server that exits with code 7 and leaves a member of its process
-    /// group running. A group signal sent after the exit kills the member, and
-    /// the member keeps the group ID in use, so nothing else can take the pid.
-    /// The member holds stdout until `release` and stays until `done`; it also
-    /// leaves once the directory is removed, so a failed test leaks nothing.
-    #[cfg(target_os = "linux")]
-    struct GroupMemberFake {
-        directory: tempfile::TempDir,
-    }
-
-    #[cfg(target_os = "linux")]
-    impl GroupMemberFake {
-        const SCRIPT: &str = r#"#!/bin/sh
-dir=$1
-(
-  while [ -d "$dir" ] && [ ! -e "$dir/release" ]; do sleep 0.01; done
-  exec >&- 2>&-
-  while [ -d "$dir" ] && [ ! -e "$dir/done" ]; do sleep 0.01; done
-) &
-echo "$!" > "$dir/member.partial" && mv "$dir/member.partial" "$dir/member"
-exit 7
-"#;
-
-        fn spawn(client: &CodexAppServerClient) -> (Self, Rc<CodexAppServerProcess>) {
-            let directory = tempfile::tempdir().unwrap();
-            let command = directory.path().join("fake-app-server");
-            garcon_cases::fixtures::write_executable(&command, Self::SCRIPT, 0o755).unwrap();
-            let args = [directory.path().to_str().unwrap().to_owned()];
-            client.spawn(command.to_str().unwrap(), &args).unwrap();
-            let process = client.0.state.borrow().process.clone().unwrap();
-            (Self { directory }, process)
-        }
-
-        fn client() -> CodexAppServerClient {
-            let mut options = CodexAppServerClientOptions::new(Rc::new(|_| {
-                async { Err(message("unused")) }.boxed_local()
-            }));
-            options.env.insert("PATH".into(), "/usr/bin:/bin".into());
-            CodexAppServerClient::new(options)
-        }
-
-        async fn member(&self) -> i32 {
-            let path = self.directory.path().join("member");
-            eventually("the group member's pid", || path.exists()).await;
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap()
-        }
-
-        fn release(&self) {
-            std::fs::write(self.directory.path().join("release"), "").unwrap();
-        }
-
-        async fn finish(&self, member: i32, group: u32) {
-            std::fs::write(self.directory.path().join("done"), "").unwrap();
-            eventually("the group member to leave", || {
-                !member_in_group(member, group)
-            })
-            .await;
-        }
-    }
-
-    /// Whether `pid` is a live process, not a zombie, in process group `group`.
-    #[cfg(target_os = "linux")]
-    fn member_in_group(pid: i32, group: u32) -> bool {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-            return false;
-        };
-        let fields: Vec<&str> = stat
-            .rsplit_once(')')
-            .map_or_else(Vec::new, |(_, rest)| rest.split_whitespace().collect());
-        fields.first().is_some_and(|state| *state != "Z")
-            && fields.get(2) == Some(&group.to_string().as_str())
-    }
-
-    #[cfg(target_os = "linux")]
-    async fn eventually(what: &str, mut ready: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !ready() {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    }
-
-    /// Lets the stdout reader reach EOF past its planted fault, so its abandon
-    /// guard calls `signal(Sigkill)` on the exited process, and waits until the
-    /// guard has run and dropped its handle.
-    #[cfg(target_os = "linux")]
-    async fn abandon_the_reader_after_the_exit(
-        fake: &GroupMemberFake,
-        process: &Rc<CodexAppServerProcess>,
-    ) {
-        let holders = Rc::strong_count(process);
-        let _fault = test_fault::arm_once(STDOUT_READER_SITE);
-        fake.release();
-        eventually("the stdout reader's abandon guard", || {
-            Rc::strong_count(process) < holders
-        })
-        .await;
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_natural_exit_is_published_so_a_later_stop_or_reader_signal_sends_nothing() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let client = GroupMemberFake::client();
-                let exits = Rc::new(RefCell::new(Vec::new()));
-                let _subscription = client.on_event(Rc::new({
-                    let exits = exits.clone();
-                    move |event| {
-                        if let CodexAppServerEvent::Exit(code) = event {
-                            exits.borrow_mut().push(*code);
-                        }
-                        Ok(())
-                    }
-                }));
-                let (fake, process) = GroupMemberFake::spawn(&client);
-                let member = fake.member().await;
-                eventually("the exit", || !exits.borrow().is_empty()).await;
-                assert_eq!(*exits.borrow(), [7]);
-                // Stop and retire both go through begin_shutdown, which finds no
-                // process once watch_exit has cleared it.
-                client.shutdown().await.unwrap();
-                abandon_the_reader_after_the_exit(&fake, &process).await;
-                assert!(
-                    member_in_group(member, process.pid),
-                    "a signal sent after the exit reached the app-server's process group"
-                );
-                assert_eq!(*process.exited.borrow(), Some(7));
-                fake.finish(member, process.pid).await;
-            })
-            .await;
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    #[expect(
-        clippy::await_holding_refcell_ref,
-        reason = "the borrow held across the exit is the planted fault: watch_exit's first borrow_mut panics inside its containment"
-    )]
-    async fn a_panicking_exit_watch_still_publishes_the_exit_so_no_later_signal_is_sent() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let client = GroupMemberFake::client();
-                let (fake, process) = GroupMemberFake::spawn(&client);
-                let member = {
-                    // Taken before the first await, so the exit cannot be handled first.
-                    let held = client.0.state.borrow();
-                    let member = fake.member().await;
-                    let mut exited = process.exited.clone();
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(10),
-                        exited.wait_for(Option::is_some),
-                    )
-                    .await;
-                    drop(held);
-                    member
-                };
-                assert!(
-                    client.0.state.borrow().process.is_some(),
-                    "the planted panic must end watch_exit before it clears the process"
-                );
-                abandon_the_reader_after_the_exit(&fake, &process).await;
-                assert!(
-                    member_in_group(member, process.pid),
-                    "a signal sent after the exit reached the app-server's process group"
-                );
-                // Stop and retire find the exited process here and must see its exit.
-                client.shutdown().await.unwrap();
-                assert!(member_in_group(member, process.pid));
-                assert_eq!(*process.exited.borrow(), Some(7));
-                fake.finish(member, process.pid).await;
-            })
-            .await;
     }
 }
 
@@ -1011,30 +837,30 @@ impl CodexAppServerClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let env = &self.0.options.env;
-        let mut child = spawn_in_own_session(&mut command).map_err(|error| {
+        let spawn_error = |error| {
             let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
             spawn_failure_in(executable, path, error)
-        })?;
+        };
         #[cfg(unix)]
-        let pid = child
-            .id()
-            .ok_or_else(|| message("Codex app-server has no process ID"))?;
-        let stdin = child.stdin.take().ok_or_else(stdin_unavailable)?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| message("Codex app-server stdout is unavailable"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| message("Codex app-server stderr is unavailable"))?;
+        let mut owned = ProcessGroupChild::spawn(&mut command).map_err(spawn_error)?;
+        #[cfg(windows)]
+        let mut child = command.spawn().map_err(spawn_error)?;
+        #[cfg(unix)]
+        let (stdin, stdout, stderr) =
+            (owned.take_stdin(), owned.take_stdout(), owned.take_stderr());
+        #[cfg(windows)]
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let stdin = stdin.ok_or_else(stdin_unavailable)?;
+        let stdout = stdout.ok_or_else(|| message("Codex app-server stdout is unavailable"))?;
+        let stderr = stderr.ok_or_else(|| message("Codex app-server stderr is unavailable"))?;
         let (write_frames, frames) = mpsc::unbounded_channel();
         let (exit, exited) = watch::channel(None);
         #[cfg(windows)]
         let (signals, signal_commands) = mpsc::unbounded_channel();
         let proc = Rc::new(CodexAppServerProcess {
             #[cfg(unix)]
-            pid,
+            pid: owned.pid(),
             stdin: write_frames,
             exited,
             #[cfg(windows)]
@@ -1076,8 +902,14 @@ impl CodexAppServerClient {
         });
         let client = self.clone();
         tokio::task::spawn_local(async move {
-            #[cfg(not(windows))]
-            let status = child.wait().await;
+            #[cfg(unix)]
+            let status = owned
+                .reap(|error| {
+                    create_logger(LOG_SCOPE).warn(&format!(
+                        "Could not signal the exited app-server's process group: {error}"
+                    ));
+                })
+                .await;
             #[cfg(windows)]
             let status = wait_child(&mut child, signal_commands).await;
             let code = status.map_or(1, exit_code);

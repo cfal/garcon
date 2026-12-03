@@ -33,7 +33,7 @@ async fn the_controller_reports_an_event_loop_stall_with_the_active_route() {
                 .with_project_inspect(Rc::new(|| std::thread::sleep(Duration::from_millis(450))));
             let controller = Controller::start_with_resources(
                 config,
-                async move |_| Ok(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>),
+                async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
                 ControllerResources::default(),
                 Rc::new(StallLog(report)),
                 bind_listener,

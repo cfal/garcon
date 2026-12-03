@@ -14,6 +14,7 @@ export interface ProxyConnection {
   hold(direction?: ProxyDirection): void;
   restore(): void;
   disconnect(): void;
+  disconnectLeg(leg: 'dialer' | 'listener'): void;
   waitForBytes(direction: ProxyDirection, minimum: number): Promise<void>;
 }
 
@@ -24,19 +25,24 @@ export async function tcpLinkProxy(target: URL) {
   const paths = new Map<number, ProxyConnection>();
   let rate: number | null = null;
   let silent = false;
-  let refusing = false;
-  let holding = false;
+  let refusing: PromiseWithResolvers<void> | null = null;
+  let holding: PromiseWithResolvers<void> | null = null;
   const heldClients = new Set<Socket>();
   let corrupting = false;
   let connections = 0;
   const server = createServer(client => {
-    if (refusing) { client.destroy(); return; }
+    if (refusing) {
+      client.destroy();
+      refusing.resolve();
+      return;
+    }
     if (holding) {
       // Accepted but unanswered: the dialer's bytes wait here until release.
       client.pause();
       heldClients.add(client); sockets.add(client);
       const drop = () => { heldClients.delete(client); sockets.delete(client); };
       client.once('close', drop); client.once('error', drop);
+      holding.resolve();
       return;
     }
     attach(client);
@@ -112,8 +118,10 @@ export async function tcpLinkProxy(target: URL) {
       sockets.delete(client); sockets.delete(upstream);
       client.destroy(); upstream.destroy();
     };
-    client.on('close', close); upstream.on('close', close);
-    client.on('error', close); upstream.on('error', close);
+    let split = false;
+    const onClose = () => { if (!split || (client.destroyed && upstream.destroyed)) close(); };
+    client.on('close', onClose); upstream.on('close', onClose);
+    client.on('error', onClose); upstream.on('error', onClose);
     paths.set(id, {
       id,
       get connected() { return !client.destroyed && !upstream.destroyed; },
@@ -132,6 +140,12 @@ export async function tcpLinkProxy(target: URL) {
         for (const lane of lanes) lane.pump();
       },
       disconnect: close,
+      disconnectLeg(leg) {
+        // The surviving leg stays open without buffering undeliverable bytes until disconnect().
+        split = true;
+        client.pause(); upstream.pause();
+        (leg === 'dialer' ? client : upstream).destroy();
+      },
       waitForBytes(direction, minimum) {
         if (received[direction] >= minimum) return Promise.resolve();
         if (client.destroyed || upstream.destroyed) return Promise.reject(new Error('Captured proxy connection closed'));
@@ -144,7 +158,7 @@ export async function tcpLinkProxy(target: URL) {
       },
     });
   };
-  await new Promise<void>(resolve => server.listen(0, '0.0.0.0', resolve));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = new URL(target.href);
   url.hostname = '127.0.0.1';
   url.port = String((server.address() as AddressInfo).port);
@@ -164,14 +178,19 @@ export async function tcpLinkProxy(target: URL) {
     // encrypted record's authentication tag, so the target fails that record.
     corruptNextToTarget() { corrupting = true; },
     restore() { silent = false; rate = null; for (const path of paths.values()) path.restore(); },
-    // Keeps a lost link down: redials are closed until connections are accepted again.
-    refuseConnections() { refusing = true; },
-    acceptConnections() { refusing = false; },
-    // Accepts new connections without answering them, so an immediate redial
-    // waits instead of failing; release connects them to the target in order.
-    holdConnections() { holding = true; },
+    // Keeps a lost link down and resolves when the first redial is refused.
+    refuseConnections() {
+      refusing ??= Promise.withResolvers();
+      return refusing.promise;
+    },
+    acceptConnections() { refusing = null; },
+    // Holds redials unanswered and resolves when the first is held.
+    holdConnections() {
+      holding ??= Promise.withResolvers();
+      return holding.promise;
+    },
     releaseConnections() {
-      holding = false;
+      holding = null;
       const held = [...heldClients];
       heldClients.clear();
       for (const client of held) if (!client.destroyed) attach(client);

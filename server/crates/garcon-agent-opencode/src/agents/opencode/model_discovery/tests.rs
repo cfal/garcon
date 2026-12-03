@@ -1,20 +1,18 @@
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::{ManualClock, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::{
-    agents::opencode::{
-        endpoint_coordinator::OpenCodeEndpointCoordinatorOptions,
-        instance_lifecycle::OpenCodeInstance, sdk_client::OpenCodeEnvelopes,
-        sdk_result::OpenCodeSdkResult,
-    },
-    js::{AbortSignal, error},
+use crate::agents::opencode::{
+    endpoint_coordinator::OpenCodeEndpointCoordinatorOptions, instance_lifecycle::OpenCodeInstance,
+    sdk_client::OpenCodeEnvelopes, sdk_result::OpenCodeSdkResult,
 };
+use crate::errors::error;
 
 struct CatalogClient {
     configured: bool,

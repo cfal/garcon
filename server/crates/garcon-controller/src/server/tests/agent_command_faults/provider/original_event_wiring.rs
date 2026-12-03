@@ -33,7 +33,7 @@ use super::{
 };
 use crate::{
     attention_tracker::original_event_wiring::StartupAttentionProbe,
-    chat_surface::StartedChatSurface, telegram::original_event_wiring::RecordingTelegram,
+    telegram::original_event_wiring::RecordingTelegram,
 };
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerControlEvent, AgentRunFailureDetail, AgentRunOutcome,
@@ -189,7 +189,9 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
     }
 }
 
-async fn project_fault_fixture() -> (Fixture, Rc<ProjectFaults>) {
+async fn project_fault_fixture(
+    repair: Option<oneshot::Receiver<()>>,
+) -> (Fixture, Rc<ProjectFaults>) {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config.auth_disabled = true;
@@ -201,15 +203,15 @@ async fn project_fault_fixture() -> (Fixture, Rc<ProjectFaults>) {
         .join("ledger.sqlite");
     let provider = Rc::new(Provider::default());
     let project = Rc::new(ProjectFaults::default());
-    let controller = Controller::start(
+    let controller = start_with_repair_gate(
         config,
         Rc::new(ProjectFaultRuntime {
             inner: Local::new(base.clone(), &provider),
             project: project.clone(),
         }),
+        repair,
     )
-    .await
-    .unwrap();
+    .await;
     let surface = controller.chats();
     let mut entry = NewChatRegistryEntry::new(
         ChatId::parse_str(CHAT).unwrap(),
@@ -808,8 +810,7 @@ async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_st
         .run_until(async {
             for from_agent in [true, false] {
                 let (release, held) = oneshot::channel();
-                StartedChatSurface::hold_next_startup_repair(held);
-                let (fixture, project) = project_fault_fixture().await;
+                let (fixture, project) = project_fault_fixture(Some(held)).await;
                 timeout(WAIT, async {
                     let mut browser = browser(&fixture).await;
                     let repair = fixture.controller.chats().startup_tasks();
@@ -898,7 +899,7 @@ async fn notifies_after_a_direct_queued_or_offline_dispatch_fails_before_a_ledge
                 (true, false, true),
             ] {
                 let script = RecordingTelegram::install();
-                let (fixture, project) = project_fault_fixture().await;
+                let (fixture, project) = project_fault_fixture(None).await;
                 if resuming {
                     fixture
                         .store
@@ -977,7 +978,7 @@ async fn notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_of
     LocalSet::new()
         .run_until(async {
             let script = RecordingTelegram::install();
-            let (fixture, project) = project_fault_fixture().await;
+            let (fixture, project) = project_fault_fixture(None).await;
             timeout(WAIT, async {
                 configure_telegram(&fixture, &script).await;
                 let (entered, started) = oneshot::channel();
@@ -1016,7 +1017,7 @@ async fn notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_of
 async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
     LocalSet::new()
         .run_until(async {
-            let (fixture, project) = project_fault_fixture().await;
+            let (fixture, project) = project_fault_fixture(None).await;
             timeout(WAIT, async {
                 let mut browser = browser(&fixture).await;
                 let registry = fixture.controller.chats().registry();
@@ -1172,7 +1173,7 @@ async fn notifies_on_failure_without_dispatching_a_paused_queue_tail() {
             (FailurePoint::AfterDrain, true),
         ] {
             let script = RecordingTelegram::install();
-            let (fixture, project) = project_fault_fixture().await;
+            let (fixture, project) = project_fault_fixture(None).await;
             timeout(WAIT, async {
                 configure_telegram(&fixture, &script).await;
                 let execution = fixture.execution();

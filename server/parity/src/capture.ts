@@ -1,9 +1,11 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { request as httpRequest, validateHeaderName, validateHeaderValue, type IncomingMessage } from 'node:http';
 import { gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib';
 import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../../common/terminal.js';
 import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
 import type { StartedServer } from './environment.js';
+import { captureHeadResponse } from './head-response.js';
+import { byteBody, httpFraming, InvalidHttpFraming, validateBodyLength, validateHeadHeaders, validateRange } from './http-framing.js';
 import { expandJson, expandPlaceholders, type Placeholders } from './placeholders.js';
 import type { HttpStep, RequestAuth, ScenarioStep, WebSocketStep } from './scenario.js';
 import { isObject, type Json } from './wildcard.js';
@@ -107,18 +109,14 @@ function requestUrl(server: StartedServer, step: HttpStep | WebSocketStep, place
 
 const TEXTUAL = /^(text\/|application\/(json|javascript|manifest\+json|xml)|image\/svg)/;
 
-function digest(bytes: Uint8Array): CapturedBody {
-  return { kind: 'bytes', sha256: createHash('sha256').update(bytes).digest('hex'), length: bytes.length };
-}
-
 export function textOrBytes(bytes: Uint8Array, contentType: string): CapturedBody {
   if (bytes.length === 0) return { kind: 'empty' };
-  if (!TEXTUAL.test(contentType)) return digest(bytes);
+  if (!TEXTUAL.test(contentType)) return byteBody(bytes);
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    return digest(bytes);
+    return byteBody(bytes);
   }
   if (bytes.length > MAX_TEXT_BODY) return { kind: 'large-text', value: text };
   if (contentType.includes('json')) {
@@ -199,7 +197,21 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
   if (!hasHeader('accept-encoding')) headers.set('Accept-Encoding', 'gzip');
   const url = requestUrl(server, step, placeholders);
   let response: { status: number; headers: Headers; bytes: Uint8Array };
-  if (raw) {
+  if (step.method === 'HEAD') {
+    if (body !== undefined) throw new InvalidHttpFraming('HEAD capture does not send a request body');
+    const target = new URL(url);
+    if (!hasHeader('host')) headers.set('Host', target.host);
+    if (!hasHeader('connection')) headers.set('Connection', 'close');
+    else if (![...headers, ...(raw ?? [])].some(([name, value]) => name.toLowerCase() === 'connection'
+      && value.split(',').some(token => token.trim().toLowerCase() === 'close'))) {
+      throw new InvalidHttpFraming('HEAD capture requires Connection: close');
+    }
+    if (!raw) {
+      if (!headers.has('Accept')) headers.set('Accept', '*/*');
+      if (!headers.has('User-Agent')) headers.set('User-Agent', `Bun/${Bun.version}`);
+    }
+    response = await captureHeadResponse(target, [...headers, ...(raw ?? [])], signal);
+  } else if (raw) {
     const target = new URL(url);
     if (!hasHeader('host')) headers.set('Host', target.host);
     if (body !== undefined && !hasHeader('content-length') && !hasHeader('transfer-encoding')) {
@@ -219,16 +231,38 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
     });
     response = { status: fetched.status, headers: fetched.headers, bytes: new Uint8Array(await fetched.arrayBuffer()) };
   }
-  const bytes = decodeBody(response.bytes, response.headers.get('content-encoding'));
+  const contentType = response.headers.get('content-type');
+  const framing = httpFraming(step.method, response.status, contentType);
+  const head = step.method === 'HEAD';
+  const length = response.headers.get('content-length');
+  const transferEncoding = response.headers.get('transfer-encoding');
+  let capturedBody: CapturedBody;
+  if (head) {
+    validateHeadHeaders(response.headers);
+    capturedBody = { kind: 'empty' };
+  } else if (framing === 'range') {
+    validateRange(response.headers.get('content-range'), response.bytes.length, length, transferEncoding);
+    capturedBody = byteBody(response.bytes);
+  } else if (framing === '431') {
+    validateBodyLength(response.bytes.length, length, transferEncoding);
+    capturedBody = response.bytes.length ? byteBody(response.bytes) : { kind: 'empty' };
+  } else {
+    const bytes = decodeBody(response.bytes, response.headers.get('content-encoding'));
+    capturedBody = textOrBytes(bytes, contentType ?? '');
+  }
+  const capturedHeaders = contractHeaders(response.headers);
+  if (length !== null && (framing === 'range' || (framing === '431' && !head && capturedBody.kind === 'empty' && length === '0'))) {
+    capturedHeaders['content-length'] = length;
+  }
   return {
     request: {
       method: step.method, path: step.originPath ?? step.path ?? '/', auth,
       ...(step.rawHeaders ? { rawHeaders: step.rawHeaders } : {}),
     },
     status: response.status,
-    headers: contractHeaders(response.headers),
+    headers: capturedHeaders,
     rawHeaders: response.headers,
-    body: textOrBytes(bytes, response.headers.get('content-type') ?? ''),
+    body: capturedBody,
   };
 }
 

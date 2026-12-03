@@ -4,8 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 
-use garcon_base::errors::error_metadata;
-use garcon_base::keyed_lock::LockAborted;
+use garcon_base::errors::{is_abort_error, is_timeout_error};
 use garcon_base::path_boundary::resolve_real_within_base;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::git_execution::GIT_OPERATION_TIMEOUT_MS;
@@ -194,8 +193,8 @@ pub(super) fn check_git_operation_cancelled(
 }
 
 pub fn is_git_cancellation(error: &(dyn std::error::Error + 'static)) -> bool {
-    matches!(error_metadata(error).name, "AbortError" | "TimeoutError")
-        || error.is::<LockAborted>()
+    is_abort_error(error)
+        || is_timeout_error(error)
         || error
             .downcast_ref::<GitProcessError>()
             .is_some_and(|error| error.aborted == Some(true) || error.timed_out == Some(true))
@@ -209,6 +208,10 @@ pub fn is_git_cancellation(error: &(dyn std::error::Error + 'static)) -> bool {
 
 pub fn git_operation_signal() -> Option<CancellationToken> {
     current().map(|context| context.signal.clone())
+}
+
+pub(super) fn git_operation_deadline() -> Option<Instant> {
+    current().map(|context| context.deadline)
 }
 
 pub(crate) fn mark_git_mutation_dispatched() {

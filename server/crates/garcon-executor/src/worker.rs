@@ -9,17 +9,17 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::join_all;
-use garcon_base::errors::{SharedDiagnosticError, abort_error, error_metadata};
+use garcon_base::errors::abort_error;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
-use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::listener_set::ListenerSet;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::git_execution::GitExecutorScope;
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError};
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
     ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
     ExecutorAvailability, ExecutorInfo, ExecutorServices,
@@ -34,7 +34,7 @@ use garcon_ipc::{Endpoint, RuntimeKind};
 use garcon_js::{Number, json::Opaque};
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::message_session::SessionError;
-use garcon_link::rpc::{ExecutorRpc, ExecutorRpcContinuity, RpcCallOptions};
+use garcon_link::rpc::{ExecutorRpc, ExecutorRpcContinuity, RpcCallOptions, own_rpc_error};
 use garcon_link::rpc_admission::RpcAdmissionBudgets;
 use garcon_link::rpc_connection::{ExecutorRpcConnection, RpcConnectionOptions};
 use garcon_link::rpc_journal::RpcReplyJournal;
@@ -451,6 +451,7 @@ impl Executor {
         start_gateway: impl AsyncFnOnce(&Endpoint, &Rc<Worker>) -> ExecutorResult<CliGateway>,
         on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
     ) -> ExecutorResult<()> {
+        let signal = ShutdownSignal::register()?;
         let data_dir = executor_data_directory(&options.config_dir);
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -478,6 +479,7 @@ impl Executor {
             environment.into(),
             &lease.workspace_dir,
             stop,
+            signal,
             start_gateway,
             on_listening,
         )
@@ -724,20 +726,6 @@ async fn resolve_credential(
         .flatten())
 }
 
-fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
-    if let Some(call) = error.downcast_ref::<AgentCallError>() {
-        return Box::new(call.clone());
-    }
-    if let Some(lost) = error.downcast_ref::<ExecutorSessionLostError>() {
-        return Box::new(lost.clone());
-    }
-    if let Some(integration) = error.downcast_ref::<AgentIntegrationError>() {
-        return Box::new(integration.clone());
-    }
-    let metadata = error_metadata(error.as_ref());
-    Box::new(SharedDiagnosticError::new(error.clone(), metadata))
-}
-
 async fn start_gateway(endpoint: &Endpoint, worker: &Rc<Worker>) -> ExecutorResult<CliGateway> {
     let worker = Rc::downgrade(worker);
     CliGateway::start(
@@ -760,6 +748,7 @@ async fn serve_leased(
     child_environment: ChildEnvironment,
     data_dir: &Path,
     stop: CancellationToken,
+    signal: ShutdownSignal,
     start_gateway: impl AsyncFnOnce(&Endpoint, &Rc<Worker>) -> ExecutorResult<CliGateway>,
     on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
 ) -> ExecutorResult<()> {
@@ -847,7 +836,6 @@ async fn serve_leased(
     let session = worker.on_session();
     let result = async {
         let _session = session.map_err(startup_link_error)?;
-        let signal = ShutdownSignal::new()?;
         match options.connection {
             WorkerConnection::Listen {
                 port,
@@ -913,44 +901,6 @@ fn startup_link_error(error: SessionError) -> Box<dyn Error> {
     error.to_string().into()
 }
 
-struct ShutdownSignal {
-    #[cfg(unix)]
-    terminate: tokio::signal::unix::Signal,
-    #[cfg(unix)]
-    interrupt: tokio::signal::unix::Signal,
-    #[cfg(windows)]
-    interrupt: tokio::signal::windows::CtrlC,
-}
-
-impl ShutdownSignal {
-    fn new() -> io::Result<Self> {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{SignalKind, signal};
-            Ok(Self {
-                terminate: signal(SignalKind::terminate())?,
-                interrupt: signal(SignalKind::interrupt())?,
-            })
-        }
-        #[cfg(windows)]
-        {
-            Ok(Self {
-                interrupt: tokio::signal::windows::ctrl_c()?,
-            })
-        }
-    }
-
-    async fn wait(mut self) {
-        #[cfg(unix)]
-        tokio::select! {
-            _ = self.terminate.recv() => {}
-            _ = self.interrupt.recv() => {}
-        }
-        #[cfg(windows)]
-        let _ = self.interrupt.recv().await;
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Listening<'a> {
@@ -996,11 +946,11 @@ mod tests {
 
     use std::time::Duration;
 
-    use garcon_base::domain_error::DomainError;
+    use garcon_base::domain_error::{DomainError, as_domain_error};
     use garcon_base::errors::NamedError;
     use garcon_base::executor_connection_url::create_executor_secret;
     use garcon_contract::error_codes::ErrorCode;
-    use garcon_interface::errors::AgentIntegrationErrorCode;
+    use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
     use garcon_interface::{host::AgentHost, services::AgentLifecycle};
     use garcon_js::json::Opaque;
     use garcon_link::rpc::{RpcCallOptions, RpcTimeout};
@@ -1333,6 +1283,11 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_worker_describes_its_services_and_resolves_credentials() {
+        verify_worker_credentials(LinkRole::Controller).await;
+        verify_worker_credentials(LinkRole::Worker).await;
+    }
+
+    async fn verify_worker_credentials(dialer: LinkRole) {
         LocalSet::new()
             .run_until(async {
                 let secret = create_executor_secret().unwrap();
@@ -1343,7 +1298,6 @@ mod tests {
                 let listener = WebSocketLink::new(listener).unwrap();
                 let worker = Worker::new(Rc::clone(&listener), root.to_owned(), root.to_owned(), Vec::new().into());
                 let _unsubscribe = worker.on_session().unwrap();
-                let address = listener.listen(0, "127.0.0.1", None).await.unwrap();
 
                 let executor_id = "22222222-2222-4222-8222-222222222222";
                 let mut controller = WebSocketLinkOptions::new(LinkRole::Controller, secret);
@@ -1366,7 +1320,12 @@ mod tests {
                         }
                     }))
                     .unwrap();
-                controller.dial(&address).unwrap();
+                let (dialing, listening) = match dialer {
+                    LinkRole::Controller => (&controller, &listener),
+                    LinkRole::Worker => (&listener, &controller),
+                };
+                let address = listening.listen(0, "127.0.0.1", None).await.unwrap();
+                dialing.dial(&address).unwrap();
                 let connection = timeout(Duration::from_secs(5), recv.recv())
                     .await
                     .unwrap()
@@ -1394,6 +1353,9 @@ mod tests {
                                 1 => Err(Rc::new(AgentIntegrationError::new(
                                     AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
                                     "Fixture profile changed", false, None,
+                                )) as SessionError),
+                                3 => Err(Rc::new(DomainError::new(
+                                    ErrorCode::EXECUTOR_UNAVAILABLE, "Fixture credentials unavailable", 503, true,
                                 )) as SessionError),
                                 _ => Ok(Some(Opaque::from_value(json!("synthetic-malformed-credential")))),
                             }
@@ -1455,10 +1417,20 @@ mod tests {
                 let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
                 let malformed = resolve_credential(Some(current), ResolveIntegrationCredentialRequest {
                     executor_id: executor_id.into(), agent_id: id.into(),
-                    reference: serde_json::from_value(reference).unwrap(), signal: CancellationToken::new(),
+                    reference: serde_json::from_value(reference.clone()).unwrap(), signal: CancellationToken::new(),
                 }).await.err().unwrap();
                 assert_eq!(malformed.to_string(), "Invalid provider credential reply");
-                assert_eq!(credential_requests.get(), 3);
+                let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
+                let unavailable = resolve_credential(Some(current), ResolveIntegrationCredentialRequest {
+                    executor_id: executor_id.into(), agent_id: id.into(),
+                    reference: serde_json::from_value(reference).unwrap(), signal: CancellationToken::new(),
+                }).await.err().unwrap();
+                let unavailable = as_domain_error(unavailable.as_ref()).expect("credential RPC preserves DomainError");
+                assert_eq!(unavailable.code, ErrorCode::EXECUTOR_UNAVAILABLE);
+                assert_eq!(unavailable.message, "Fixture credentials unavailable");
+                assert_eq!(unavailable.status, 503);
+                assert!(unavailable.retryable);
+                assert_eq!(credential_requests.get(), 4);
                 let inspected = connection
                     .primary
                     .call(

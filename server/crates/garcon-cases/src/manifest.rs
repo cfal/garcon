@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::compare::first_difference_exact;
+use crate::markers;
 
 pub struct KnownDifference {
     pub result: Value,
@@ -42,7 +43,14 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn short(digest: &str) -> &str {
-    &digest[..digest.len().min(12)]
+    let mut units = 0;
+    for (index, ch) in digest.char_indices() {
+        units += ch.len_utf16();
+        if units > 12 {
+            return &digest[..index];
+        }
+    }
+    digest
 }
 
 #[expect(
@@ -117,6 +125,16 @@ fn attach_known(line: &str, cases: &mut [RecordedCase]) -> Result<(), String> {
     if matches.next().is_some() || case.known.is_some() {
         return Err(format!(
             "ambiguous or duplicate known difference for {}",
+            case.id
+        ));
+    }
+    if matches!(
+        markers::kind(&case.result),
+        Some("returned-error" | "rejection")
+    ) && markers::kind(result) == Some("error")
+    {
+        return Err(format!(
+            "{}: approved Error outcome kind not recorded; use returned-error or rejection",
             case.id
         ));
     }
@@ -202,4 +220,37 @@ pub fn read(directory: &Path) -> Result<Recording, String> {
         sha256: digest,
         cases: parsed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_checksum_mismatch_with_a_unicode_digest() {
+        let directory = tempfile::tempdir().unwrap();
+        let cases = directory.path().join("cases.jsonl");
+        fs::write(&cases, "").unwrap();
+        for (recorded, prefix) in [
+            ("aaaaaaaaaaa\u{96ea}", "aaaaaaaaaaa\u{96ea}"),
+            ("aaaaaaaaaa\u{1f642}b", "aaaaaaaaaa\u{1f642}"),
+            ("aaaaaaaaaaa\u{1f642}b", "aaaaaaaaaaa"),
+        ] {
+            fs::write(
+                directory.path().join("manifest.json"),
+                serde_json::json!({"sha256": recorded}).to_string(),
+            )
+            .unwrap();
+            let error = read(directory.path())
+                .err()
+                .expect("a malformed checksum must be rejected");
+            assert_eq!(
+                error,
+                format!(
+                    "{} is not the recorded file (sha256 e3b0c44298fc, manifest {prefix}). A case file is never edited by hand; record again.",
+                    cases.display()
+                )
+            );
+        }
+    }
 }

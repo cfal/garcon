@@ -23,7 +23,7 @@ use url::Url;
 use super::compose_routes::RouteMap;
 use super::compression::{finish_file_response, finish_response, finish_response_with_cache};
 use super::file_response::buffered_body;
-use super::http_request::request_url;
+use super::http_request::{InvalidRequestUrl, request_url};
 use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
     RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal,
@@ -312,6 +312,9 @@ impl HttpRouter {
     }
 
     fn unhandled(&self, error: &(dyn Error + 'static)) -> RouteResponse {
+        if let Some(InvalidRequestUrl::AbsoluteTarget) = error.downcast_ref() {
+            return route_error("Invalid absolute request target", 400.0, None, None);
+        }
         unhandled_route_error(&self.logger, error)
     }
 }

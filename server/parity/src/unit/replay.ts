@@ -1,9 +1,8 @@
 import { resolve } from 'node:path';
-import type { Golden } from '../golden.js';
-import { compareScenario, renderReport, type ScenarioResult } from '../report.js';
-import type { CaseRun } from '../runner.js';
-import { wildcardPaths, type Json } from '../wildcard.js';
+import { renderReport, type ScenarioResult } from '../report.js';
+import type { Json } from '../wildcard.js';
 import { readCases, type RecordedCase } from './cases.js';
+import { compareResult } from './comparison.js';
 import { EVALUATE_STALL_MS, evaluateInputs, type Evaluation } from './record.js';
 
 // An outcome that is not an encoded result, as the value the comparison sees.
@@ -18,12 +17,13 @@ function captureOf(evaluation: Evaluation): Json {
 // outcome with the recorded result.
 export async function replayCases(modulePath: string, cases: RecordedCase[], label: string, instances = false): Promise<ScenarioResult> {
   const evaluations = await evaluateInputs(modulePath, cases, EVALUATE_STALL_MS, instances);
-  const golden: Golden = {
+  return {
     scenario: label,
-    cases: cases.map((entry) => ({ name: entry.id, expected: entry.result, noise: wildcardPaths(entry.result) })),
+    missingGolden: false,
+    cases: cases.map((entry, index) => ({
+      scenario: label, name: entry.id, difference: compareResult(entry.result, captureOf(evaluations[index]!)),
+    })),
   };
-  const runs: CaseRun[] = cases.map((entry, index) => ({ name: entry.id, capture: captureOf(evaluations[index]!) }));
-  return compareScenario(golden, runs, label);
 }
 
 // Replays a recording on disk against the original. Fails before any call

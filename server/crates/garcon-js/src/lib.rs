@@ -19,7 +19,7 @@ pub use clock::{
 };
 pub use js::{
     Number, array_index, encode_uri_component, is_finite_number, is_integer, is_safe_integer,
-    math_round, number_to_string, parse_int, sort_object_keys, string_to_number, timer_delay, trim,
-    trim_end, trim_start,
+    is_whitespace, math_round, number_to_string, parse_int, sort_object_keys, string_to_number,
+    timer_delay, trim, trim_end, trim_start,
 };
 pub use optional_nullable::OptionalNullable;

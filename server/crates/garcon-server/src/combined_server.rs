@@ -15,7 +15,7 @@ pub(crate) fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-server", move || {
         let mut local = None;
         run_starting_local(ServerBinary::Combined, startup, async |context| {
-            start_local(&mut local, context).await
+            start_local(&mut local, context).await.map(Some)
         })
     })
 }
@@ -84,7 +84,7 @@ mod tests {
         parse_server_config(
             &[
                 "--port=0".into(),
-                "--bind-address=0.0.0.0".into(),
+                "--bind-address=127.0.0.1".into(),
                 format!("--config-dir={}", root.join("config").display()),
                 format!("--workspace-dir={}", root.join("workspace").display()),
                 format!("--project-base-dir={}", root.display()),
@@ -138,7 +138,7 @@ mod tests {
                     })
                     .await
                     .unwrap();
-                let local = controller.local();
+                let local = owner.as_ref().unwrap().api();
                 assert_eq!(local.id(), LOCAL_EXECUTOR_ID);
                 assert_eq!(local.availability(), ExecutorAvailability::Ready);
                 let info = local.get_info(None).await.unwrap();
@@ -177,7 +177,7 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let mut config = config(root.path());
-                let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
                 config.port = listener.local_addr().unwrap().port();
                 let mut owner = None;
                 let result = Controller::start_with_local(config, async |context| {

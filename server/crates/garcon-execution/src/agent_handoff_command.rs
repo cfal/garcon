@@ -1,16 +1,13 @@
 //! Admission and retry policy for a run that changes the chat's owner.
 
-use std::{future::Future, rc::Rc};
+use std::rc::Rc;
 
 use garcon_chats::{
     agent_ownership_journal_format::ResolvedAgentHandoffTarget,
     registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
-    chat_command_contracts::{AgentHandoffRequest, AgentTurnCommandResponse},
-    chat_id::ChatId,
-    chat_list::ChatListEntry,
-    error_codes::ErrorCode,
+    chat_command_contracts::AgentHandoffRequest, chat_id::ChatId, error_codes::ErrorCode,
 };
 
 use crate::{
@@ -125,19 +122,4 @@ pub async fn prepare_agent_handoff_command(
         options,
         preparation,
     })
-}
-
-pub async fn with_handoff_chat_projection<F>(
-    mut result: AgentTurnCommandResponse,
-    include_chat: bool,
-    project: impl FnOnce(ChatId) -> F,
-) -> ExecutionOperationResult<AgentTurnCommandResponse>
-where
-    F: Future<Output = ExecutionOperationResult<ChatListEntry>>,
-{
-    if include_chat {
-        result.chat =
-            garcon_js::OptionalNullable::some(project(result.accepted.chat_id.clone()).await?);
-    }
-    Ok(result)
 }

@@ -3,11 +3,14 @@
 use std::borrow::Cow;
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
-use garcon_js::{json::Opaque, string_to_number, trim};
+use garcon_js::{
+    json::{Opaque, to_js_string},
+    string_to_number, trim, trim_start,
+};
 use indexmap::IndexSet;
 use serde_json::{Map, Value};
 
-use crate::js::{is_js_whitespace, prop, string_of, strip_name_separators};
+use super::tool_use_converter::strip_name_separators;
 
 fn as_number(value: &Value) -> Option<f64> {
     value
@@ -21,7 +24,7 @@ fn output_lines(output: &Value) -> Vec<Cow<'_, str>> {
     if let Some(lines) = output.as_array() {
         return lines
             .iter()
-            .map(|line| match string_of(Some(line)) {
+            .map(|line| match to_js_string(line) {
                 Cow::Borrowed(line) => Cow::Borrowed(trim(line)),
                 Cow::Owned(line) => Cow::Owned(trim(&line).to_owned()),
             })
@@ -71,16 +74,16 @@ fn grep_header_count(first_line: &str) -> Option<f64> {
 }
 
 fn after_whitespace(text: &str) -> Option<&str> {
-    let remainder = text.trim_start_matches(is_js_whitespace);
+    let remainder = trim_start(text);
     (remainder.len() < text.len()).then_some(remainder)
 }
 
 fn normalize_glob_result(state: &Value, output: &Value) -> Map<String, Value> {
     let (filenames, count): (Vec<Value>, Option<f64>) =
-        if let Some(filenames) = prop(state, "filenames").as_array() {
-            let count = prop(state, "numFiles");
+        if let Some(filenames) = state["filenames"].as_array() {
+            let count = &state["numFiles"];
             let count = if count.is_null() {
-                prop(state, "count")
+                &state["count"]
             } else {
                 count
             };
@@ -93,7 +96,7 @@ fn normalize_glob_result(state: &Value, output: &Value) -> Map<String, Value> {
                 as_number(count),
             )
         } else {
-            let count = prop(prop(state, "metadata"), "count");
+            let count = &state["metadata"]["count"];
             (
                 output_lines(output)
                     .into_iter()
@@ -115,7 +118,7 @@ fn normalize_grep_result(state: &Value, output: &Value) -> Map<String, Value> {
         .into_iter()
         .map(Value::from)
         .collect();
-    let matches = as_number(prop(prop(state, "metadata"), "matches"))
+    let matches = as_number(&state["metadata"]["matches"])
         .or_else(|| lines.first().and_then(|line| grep_header_count(line)))
         .unwrap_or(0.0);
     let mut result = search_result(filenames, None);
@@ -141,16 +144,16 @@ pub fn normalize_open_code_tool_result_content(tool_name: &Value, state: &Value)
                     if line.is_null() {
                         Cow::Borrowed("")
                     } else {
-                        string_of(Some(line))
+                        to_js_string(line)
                     }
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
         )),
-        _ => Cow::Borrowed(prop(state, "output")),
+        _ => Cow::Borrowed(&state["output"]),
     };
     let key = strip_name_separators(tool_name.as_str().unwrap_or_default());
-    if prop(state, "status").as_str() != Some("error") {
+    if state["status"].as_str() != Some("error") {
         match key.as_str() {
             "glob" | "globtooluse" => {
                 return Value::Object(normalize_glob_result(state, &output)).into();

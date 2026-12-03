@@ -74,6 +74,13 @@ export interface IntegrationDirectories {
   home: string;
 }
 
+export interface GarconRestartTimings {
+  closeMs: number;
+  seedMs: number;
+  listenMs: number;
+  reconnectMs: number;
+}
+
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
   executorReadiness?: ExecutorReadiness;
@@ -472,15 +479,31 @@ export class IntegrationFixture {
     preserveExecutorWorker?: boolean;
     /** Observes startup events instead of waiting for the search startup barrier on this restart. */
     observeStartupEvents?: boolean;
+    onTimings?: (timings: GarconRestartTimings) => void;
   } = {}): Promise<void> {
+    const closeStarted = performance.now();
     await this.#closeClients();
     await this.garcon.stop();
     this.#noteControllerCrash();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
+    const seedStarted = performance.now();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon(undefined, options.beforeConnect, options.observeStartupEvents);
+    const seededAt = performance.now();
+    await this.#startReplacementGarcon(
+      undefined, options.beforeConnect, options.observeStartupEvents, options.onTimings !== undefined,
+    );
+    if (options.onTimings) {
+      const timing = this.garcon.listenerTiming;
+      if (!timing) throw new Error('Missing replacement listener timing.');
+      options.onTimings({
+        closeMs: seedStarted - closeStarted,
+        seedMs: seededAt - seedStarted,
+        listenMs: timing.probedAt - timing.spawnedAt,
+        reconnectMs: performance.now() - timing.probedAt,
+      });
+    }
   }
 
   async crashAndRestartGarcon(options: {
@@ -667,9 +690,7 @@ export class IntegrationFixture {
     }
   }
 
-  // Kills processes that still carry this fixture's configuration root and
-  // reports them. The original leaves provider children behind on a graceful
-  // stop; with GARCON_TEST_FAIL_ON_STRAYS=1 a Rust-side stray fails the test.
+  // Reports original-side and crash-exempt strays without failing teardown.
   async #reapStrays(): Promise<void> {
     const controllerMarker = configDirMarker(this.dirs.config);
     const workerMarker = configDirMarker(this.executionDirs.config);
@@ -687,7 +708,7 @@ export class IntegrationFixture {
     const lines = strays.map(strayLine);
     console.warn(`Integration fixture ${this.dirs.root} left processes behind:\n${lines.join('\n')}`);
     await recordStrays(lines, suiteStraySinks());
-    const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
+    const failing = failingStrays(strays);
     if (failing.length > 0) {
       throw new Error(`A Rust side left processes behind after a graceful stop:\n${failing.map(strayLine).join('\n')}`);
     }
@@ -703,6 +724,7 @@ export class IntegrationFixture {
     port?: number,
     beforeConnect?: GarconTestClientOptions['beforeConnect'],
     observeStartupEvents = false,
+    probeListener = false,
   ): Promise<void> {
     const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
@@ -714,6 +736,7 @@ export class IntegrationFixture {
       environment: this.#serverEnvironment,
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
+      probeListener,
     }, this.#executorReadiness);
     this.garcon = started;
     this.client = await GarconTestClient.connect(started.baseUrl, {

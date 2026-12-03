@@ -85,7 +85,7 @@ async fn manager(project: &str, fixture: Option<&Fixture>) -> (Rc<ExecutorManage
     .await
     .unwrap();
     let manager = ExecutorManager::start(ExecutorManagerOptions {
-        local: local.api(),
+        local: Some(local.api()),
         config: ExecutorConfigStore::open(project).await.unwrap(),
         remote_factory: Rc::new(Factory(fixture.map(|fixture| fixture.client.clone()))),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { panic!("unexpected credentials") })),

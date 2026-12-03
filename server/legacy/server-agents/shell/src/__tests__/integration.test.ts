@@ -79,6 +79,19 @@ describe('Shell integration', () => {
     expect(integration.singleQuery).toBeNull();
     expect(integration.literalExecution.selectionLabel).toBe('Mode');
     expect(await integration.readiness.status(new AbortController().signal)).toMatchObject({ ready: true });
+
+    if (process.platform !== 'linux' && process.platform !== 'darwin') return;
+    for (const family of ['sh', 'bash']) await symlink(process.execPath, join(root, family));
+    for (const [preferred, shell, defaultModel] of [
+      [undefined, undefined, 'bash'], [undefined, '', 'sh'], ['', '/bin/bash', 'sh'],
+    ] as const) {
+      const values: Record<string, string | undefined> = { PATH: root, GARCON_TERMINAL_SHELL: preferred, SHELL: shell };
+      const environment = spyOn(host.environment, 'get').mockImplementation(key => values[key]);
+      try {
+        const catalog = await integration.catalog.snapshot({ strict: true, signal: new AbortController().signal });
+        expect(catalog.defaultModel).toBe(defaultModel);
+      } finally { environment.mockRestore(); }
+    }
   });
 
   it('retains exact input, inert streams and status through native import without duplicate live input', async () => {

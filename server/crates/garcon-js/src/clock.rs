@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::fmt;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The wall clock the original reads with `Date.now()` and `new Date()`.
@@ -53,6 +54,12 @@ impl Clock for ManualClock {
 }
 
 impl<T: Clock + ?Sized> Clock for &'_ T {
+    fn now_ms(&self) -> i64 {
+        (**self).now_ms()
+    }
+}
+
+impl<T: Clock + ?Sized> Clock for Rc<T> {
     fn now_ms(&self) -> i64 {
         (**self).now_ms()
     }

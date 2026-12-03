@@ -263,7 +263,7 @@ pub fn trim_end(text: &str) -> &str {
 
 /// Whether `character` is ECMAScript whitespace or a line terminator, the set
 /// `trim` removes. U+0085 is not in it.
-fn is_whitespace(character: char) -> bool {
+pub fn is_whitespace(character: char) -> bool {
     matches!(
         character,
         '\u{0009}'

@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    future::Future,
     io,
 };
 
@@ -30,6 +31,16 @@ thread_local! {
         const { RefCell::new(None) };
     static RETRY_REPLIES: RefCell<Option<mpsc::UnboundedSender<IndexerCommand>>> =
         const { RefCell::new(None) };
+    static RETRY_TIMERS: RefCell<Option<mpsc::UnboundedSender<Instant>>> =
+        const { RefCell::new(None) };
+}
+
+pub(super) fn retry_scheduled(deadline: Instant) {
+    RETRY_TIMERS.with_borrow(|slot| {
+        if let Some(timers) = slot {
+            let _ = timers.send(deadline);
+        }
+    });
 }
 
 fn hold_startup_replies(epoch: u64) -> io::Result<IndexerWorker> {
@@ -94,6 +105,7 @@ fn hold_count_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
                     held.send(command).ok().unwrap();
                     continue;
                 }
+                IndexerRequest::ChatStates => Ok(IndexerEvent::ChatStates { states: vec![] }),
                 IndexerRequest::Close => {
                     close_search_database(db.take().unwrap()).unwrap();
                     Ok(IndexerEvent::Closed)
@@ -106,6 +118,222 @@ fn hold_count_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
             }
         }
     })
+}
+
+fn held_count_service(
+    path: &std::path::Path,
+) -> (
+    Rc<TranscriptSearchService>,
+    mpsc::UnboundedReceiver<IndexerCommand>,
+) {
+    let mut service = service(path, Rc::new(Logs::default()));
+    let (sender, held) = mpsc::unbounded_channel();
+    RETRY_REPLIES.with(|slot| slot.replace(Some(sender)));
+    Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
+        hold_count_snapshots,
+        IndexerRequest::Open,
+        || IndexerRequest::Close,
+        |event| matches!(event, IndexerEvent::Opened { .. }),
+        |event| matches!(event, IndexerEvent::Closed),
+    );
+    (service, held)
+}
+
+async fn with_paused_retry_time(test: impl Future<Output = ()>) {
+    let (started, ready) = oneshot::channel();
+    let (expired, watchdog) = oneshot::channel();
+    let (release, frozen) = std::sync::mpsc::channel::<()>();
+    // The indexer is on a real thread; keep Tokio from advancing while it replies.
+    let guard = tokio::task::spawn_blocking(move || {
+        let _ = started.send(());
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            frozen.recv_timeout(Duration::from_secs(20))
+        {
+            let _ = expired.send(());
+        }
+    });
+    ready.await.unwrap();
+    tokio::time::pause();
+    tokio::select! {
+        () = test => {},
+        _ = watchdog => panic!("expected count retry or recovery publication did not arrive"),
+    }
+    drop(release);
+    guard.await.unwrap();
+    tokio::time::resume();
+}
+
+fn reply_counts(command: IndexerCommand, counts: Option<SearchStatusCounts>) {
+    assert!(matches!(command.request, IndexerRequest::StatusSnapshot));
+    let result = counts
+        .map(|counts| IndexerEvent::Status { counts })
+        .ok_or_else(|| WorkerFailure::new("INDEXER_INTERNAL", true).into());
+    command
+        .reply
+        .send
+        .try_send((command.identity, result))
+        .unwrap();
+}
+
+async fn advance_to(at: Instant) {
+    tokio::time::advance(at.saturating_duration_since(Instant::now())).await;
+}
+
+async fn fence_indexer(service: &Rc<TranscriptSearchService>) {
+    assert!(matches!(
+        service
+            .request_indexer(IndexerRequest::ChatStates)
+            .await
+            .unwrap(),
+        IndexerEvent::ChatStates { .. }
+    ));
+}
+
+#[tokio::test]
+async fn repeated_count_readback_failure_recovers_without_an_external_trigger() {
+    LocalSet::new()
+        .run_until(with_paused_retry_time(async {
+            let dir = directory();
+            let (service, mut held) = held_count_service(dir.path());
+            let (timers, mut armed) = mpsc::unbounded_channel();
+            RETRY_TIMERS.with(|slot| slot.replace(Some(timers)));
+            let (published, mut statuses) = mpsc::unbounded_channel();
+            let _listener = service.on_status_changed(Rc::new(move |status| {
+                published.send(status.clone()).unwrap();
+            }));
+            let resync = service.begin_resync(1).unwrap();
+            resync.chat_settled().unwrap();
+            resync.complete().unwrap();
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let initial = held.recv().await.unwrap();
+            let epoch = initial.identity.epoch;
+            reply_counts(
+                initial,
+                Some(SearchStatusCounts {
+                    indexed: 1,
+                    ..empty_counts()
+                }),
+            );
+            let before = loop {
+                let status = statuses.recv().await.unwrap();
+                if status.phase == TranscriptSearchPhase::Ready {
+                    break status;
+                }
+            };
+            assert_eq!(before.chats.indexed, 1);
+
+            service.note_durable();
+            for delay in [1, 5] {
+                reply_counts(held.recv().await.unwrap(), None);
+                let deadline = armed.recv().await.unwrap();
+                assert_eq!(
+                    deadline.duration_since(Instant::now()),
+                    Duration::from_secs(delay)
+                );
+                assert_eq!(service.status(), before);
+                advance_to(deadline - Duration::from_millis(10)).await;
+                fence_indexer(&service).await;
+                assert!(matches!(
+                    held.try_recv(),
+                    Err(mpsc::error::TryRecvError::Empty)
+                ));
+                assert!(matches!(
+                    statuses.try_recv(),
+                    Err(mpsc::error::TryRecvError::Empty)
+                ));
+                advance_to(deadline + Duration::from_millis(1)).await;
+            }
+            let third = held.recv().await.unwrap();
+            assert_eq!(third.identity.epoch, epoch);
+            reply_counts(
+                third,
+                Some(SearchStatusCounts {
+                    pending: 1,
+                    backlog_rows: 8,
+                    ..empty_counts()
+                }),
+            );
+            let after = statuses.recv().await.unwrap();
+            assert_eq!(
+                (after.chats.indexed, after.chats.pending, after.backlog_rows),
+                (0, 1, 8)
+            );
+            assert_eq!(service.status(), after);
+            tokio::time::advance(Duration::from_secs(31)).await;
+            fence_indexer(&service).await;
+            assert!(matches!(
+                statuses.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+            assert!(matches!(
+                held.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+
+            service.note_durable();
+            reply_counts(held.recv().await.unwrap(), None);
+            let deadline = armed.recv().await.unwrap();
+            assert_eq!(
+                deadline.duration_since(Instant::now()),
+                Duration::from_secs(1)
+            );
+            service.note_status();
+            service.note_durable();
+            assert_eq!(service.status(), after);
+            advance_to(deadline - Duration::from_millis(10)).await;
+            fence_indexer(&service).await;
+            assert!(matches!(
+                held.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+            service.close().await;
+        }))
+        .await;
+}
+
+async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
+    LocalSet::new()
+        .run_until(with_paused_retry_time(async {
+            let dir = directory();
+            let (service, mut held) = held_count_service(dir.path());
+            let (timers, mut armed) = mpsc::unbounded_channel();
+            RETRY_TIMERS.with(|slot| slot.replace(Some(timers)));
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            let delays: &[u64] = if disable { &[1, 5, 30, 30] } else { &[1] };
+            for (index, &delay) in delays.iter().enumerate() {
+                reply_counts(held.recv().await.unwrap(), None);
+                let deadline = armed.recv().await.unwrap();
+                assert_eq!(
+                    deadline.duration_since(Instant::now()),
+                    Duration::from_secs(delay)
+                );
+                if index + 1 < delays.len() {
+                    advance_to(deadline + Duration::from_millis(1)).await;
+                }
+            }
+            if disable {
+                service.disable_and_delete(&signal).await.unwrap();
+            } else {
+                service.close().await;
+            }
+            tokio::time::advance(Duration::from_secs(31)).await;
+            assert!(held.recv().await.is_none());
+            if disable {
+                service.close().await;
+            }
+        }))
+        .await;
+}
+
+#[tokio::test]
+async fn disabling_cancels_a_pending_count_retry() {
+    cancelled_lifecycle_drops_held_count_retry(true).await;
+}
+
+#[tokio::test]
+async fn closing_cancels_a_pending_count_retry() {
+    cancelled_lifecycle_drops_held_count_retry(false).await;
 }
 
 #[tokio::test]
@@ -194,16 +422,7 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let mut service = service(dir.path(), Rc::new(Logs::default()));
-            let (sender, mut held) = mpsc::unbounded_channel();
-            RETRY_REPLIES.with(|slot| slot.replace(Some(sender)));
-            Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
-                hold_count_snapshots,
-                IndexerRequest::Open,
-                || IndexerRequest::Close,
-                |event| matches!(event, IndexerEvent::Opened { .. }),
-                |event| matches!(event, IndexerEvent::Closed),
-            );
+            let (service, mut held) = held_count_service(dir.path());
             let records = Rc::new(RefCell::new(Vec::new()));
             let listener = records.clone();
             let _listen = service.on_status_changed(Rc::new(move |status| {
@@ -267,7 +486,7 @@ impl AgentLogger for RefreshFailureProbe {
 }
 
 #[tokio::test]
-async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
+async fn a_panicked_status_refresh_releases_active_and_retries_with_the_latest_note() {
     use garcon_base::panic_containment::test_fault;
 
     LocalSet::new()
@@ -290,7 +509,7 @@ async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
                 let service = weak_service.upgrade().unwrap();
                 let state = {
                     let status = service.status.borrow();
-                    (status.active, status.counts_dirty, status.retry_armed)
+                    (status.active, status.counts_dirty, status.retry.is_some())
                 };
                 let next_note = service.set_catalog_chat_total(3);
                 let _ = failed.send((state, next_note));

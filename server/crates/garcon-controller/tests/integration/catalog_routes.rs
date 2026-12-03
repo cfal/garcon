@@ -9,7 +9,7 @@ use garcon_contract::{
 };
 use garcon_controller::{
     config::{ConfigEnvironment, ServerConfig, parse_server_config},
-    server::{Controller, UnavailableLocalExecutor},
+    server::Controller,
 };
 use garcon_ledger::{
     contracts::transcript_view_id,
@@ -43,7 +43,9 @@ const CATALOG_INVALIDATIONS: &[EventKey] = &[
 ];
 
 async fn controller(root: &Path) -> Controller {
-    start_controller(root, Rc::new(UnavailableLocalExecutor)).await
+    let mut config = catalog_config(root);
+    config.auth_disabled = true;
+    Controller::start_without_local(config).await.unwrap()
 }
 
 #[tokio::test]
@@ -62,7 +64,7 @@ async fn serves_assets_from_garcon_web_build_dir_when_it_is_set() {
             let mut config = parse_server_config(
                 &[
                     "--port=0".into(),
-                    "--bind-address=0.0.0.0".into(),
+                    "--bind-address=127.0.0.1".into(),
                     format!("--config-dir={}", root.path().join("config").display()),
                     format!(
                         "--workspace-dir={}",
@@ -80,9 +82,7 @@ async fn serves_assets_from_garcon_web_build_dir_when_it_is_set() {
             )
             .unwrap();
             config.auth_disabled = true;
-            let server = Controller::start(config, Rc::new(UnavailableLocalExecutor))
-                .await
-                .unwrap();
+            let server = Controller::start_without_local(config).await.unwrap();
             let response = timeout(
                 Duration::from_secs(4),
                 request(
@@ -111,7 +111,7 @@ async fn start_controller(
 fn catalog_config(root: &Path) -> ServerConfig {
     let arguments = [
         "--port=0".into(),
-        "--bind-address=0.0.0.0".into(),
+        "--bind-address=127.0.0.1".into(),
         format!("--config-dir={}", root.join("config").display()),
         format!("--workspace-dir={}", root.join("workspace").display()),
     ];

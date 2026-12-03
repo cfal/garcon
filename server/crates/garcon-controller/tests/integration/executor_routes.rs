@@ -3,7 +3,7 @@ use std::{cell::Cell, collections::BTreeMap, net::SocketAddr, rc::Rc, time::Dura
 use garcon_base::log::create_logger;
 use garcon_controller::{
     config::{ConfigEnvironment, parse_server_config},
-    server::{Controller, UnavailableLocalExecutor},
+    server::Controller,
 };
 use garcon_execution::{
     executor_manager::{ExecutorManager, ExecutorManagerOptions},
@@ -39,7 +39,7 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
                 .unwrap()
                 .id;
             let manager = ExecutorManager::start(ExecutorManagerOptions {
-                local: Rc::new(UnavailableLocalExecutor),
+                local: None,
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
@@ -155,7 +155,7 @@ async fn executor_mutations_and_broadcast_share_the_managers_wire_snapshot() {
             let root = tempfile::tempdir().unwrap();
             let args = [
                 "--port=0".to_owned(),
-                "--bind-address=0.0.0.0".to_owned(),
+                "--bind-address=127.0.0.1".to_owned(),
                 format!("--config-dir={}", root.path().join("config").display()),
                 format!("--workspace-dir={}", root.path().join("workspace").display()),
                 "--public-url=https://executor.example.invalid".to_owned(),
@@ -169,7 +169,7 @@ async fn executor_mutations_and_broadcast_share_the_managers_wire_snapshot() {
                 },
             ).unwrap();
             config.auth_disabled = true;
-            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
+            let controller = Controller::start_without_local(config).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             tokio::time::timeout(Duration::from_secs(4), async {
                 let mut ws = TcpStream::connect(address).await.unwrap();

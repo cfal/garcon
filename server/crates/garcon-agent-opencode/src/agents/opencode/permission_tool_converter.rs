@@ -5,7 +5,7 @@ use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_js::json::{Opaque, is_truthy};
 use serde_json::{Map, Value};
 
-use crate::js::{own, prop, strip_name_separators};
+use super::tool_use_converter::strip_name_separators;
 
 // Converts OpenCode permission.asked event payloads into canonical
 // ToolUseMessage subclasses. Unlike tool-use events, permission events
@@ -56,23 +56,27 @@ pub fn convert_opencode_permission_tool(
     permission: &Value,
 ) -> ToolUseChatMessage {
     let provider_permission = as_record(permission);
-    let tool = prop(provider_permission, "tool");
+    let tool = provider_permission.get("tool").unwrap_or(&Value::Null);
     // An array is an object to `typeof`, and `asObject` then gives an empty one.
     let provider_tool = (tool.is_object() || tool.is_array()).then(|| as_record(tool));
-    let raw_name = match prop(provider_permission, "permission").as_str() {
+    let raw_name = match provider_permission
+        .get("permission")
+        .and_then(Value::as_str)
+    {
         Some(permission) => permission,
         None => provider_tool
-            .and_then(|tool| prop(tool, "name").as_str())
+            .and_then(|tool| tool.get("name").and_then(Value::as_str))
             .unwrap_or("Unknown"),
     };
     let canonical_name = canonical_name_for_permission(raw_name);
     let array_or_empty = |key: &str| {
-        prop(provider_permission, key)
-            .as_array()
+        provider_permission
+            .get(key)
+            .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default()
     };
-    let or_null = |key: &str| match own(provider_permission, key) {
+    let or_null = |key: &str| match provider_permission.get(key) {
         Some(value) if !value.is_null() => value.clone(),
         _ => Value::Null,
     };
@@ -104,8 +108,13 @@ pub fn convert_opencode_permission_tool(
         },
         _ => {
             if canonical_name == "Unknown"
-                && !is_truthy(prop(provider_permission, "permission"))
-                && provider_tool.is_none_or(|tool| !is_truthy(prop(tool, "name")))
+                && !is_truthy(
+                    provider_permission
+                        .get("permission")
+                        .unwrap_or(&Value::Null),
+                )
+                && provider_tool
+                    .is_none_or(|tool| !is_truthy(tool.get("name").unwrap_or(&Value::Null)))
             {
                 return ToolUseChatMessage::Unknown {
                     timestamp: ts.to_owned(),

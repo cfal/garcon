@@ -88,7 +88,7 @@ fn route(provider: &Rc<Provider>) -> Route {
             query: provider.clone(),
         }),
         false,
-        ManualClock::new(0),
+        Rc::new(ManualClock::new(0)),
     )
     .unwrap();
     routes[PATH][&Method::POST].clone()

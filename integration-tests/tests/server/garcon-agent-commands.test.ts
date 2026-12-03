@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatRegistrySnapshot } from '../../../server/legacy/server/controller/chats/registry-contracts.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage } from '../../../common/ws-events.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
 import type { ApiProviderCatalogEntry } from '../../../common/api-providers.js';
 import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
@@ -29,6 +29,32 @@ async function waitForAssistantTerminal(fixture: IntegrationFixture, chatId: str
   );
   const afterIndex = fixture.client.events().lastIndexOf(reply) + 1;
   expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
+}
+
+async function waitForNamedProviderTerminal(
+  fixture: IntegrationFixture, chatId: string, content: string, cursor: number,
+  role: 'parent private-result follow-up' | 'accepted child', excludeTurnId?: string,
+) {
+  const client = fixture.client;
+  const answer = await client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === content),
+    `${role} assistant row`, { afterIndex: cursor },
+  );
+  const terminalRow = await client.waitForEvent(
+    (event): event is ChatMessagesMessage & { turnId: string } =>
+      event.type === 'chat-messages' && event.chatId === chatId && event.turnId !== undefined
+      && event.turnId !== excludeTurnId,
+    `${role} committed terminal row`, { afterIndex: client.events().lastIndexOf(answer) + 1 },
+  );
+  const terminal = await client.waitForEvent(
+    (event): event is AgentRunFinishedMessage | AgentRunFailedMessage =>
+      (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
+      && event.chatId === chatId && event.turnId === terminalRow.turnId,
+    `${role} agent-run-finished`, { afterIndex: client.events().lastIndexOf(terminalRow) + 1 },
+  );
+  expect(terminal).toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+  return terminal;
 }
 
 describe('assistant start and schedule commands', () => {
@@ -115,7 +141,7 @@ describe('assistant start and schedule commands', () => {
       const childPrompt = 'Synthetic named-provider child task.';
       const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
       const cursor = fixture.client.markEvents();
-      await fixture.client.startDirectChat({ chatId: source, content: prompt, projectPath: fixture.dirs.project, agent });
+      const start = await fixture.client.startDirectChat({ chatId: source, content: prompt, projectPath: fixture.dirs.project, agent });
       await held.received;
       held.releaseText(`<garcon-start-agent ref="named-provider" async="true" agent="${agent.agentId}" provider="${providerName}" model="${agent.provider.model}">${childPrompt}</garcon-start-agent>`);
       const outcome = await waitForOutcome(fixture, source, 'agent-start-outcome', cursor);
@@ -139,6 +165,20 @@ describe('assistant start and schedule commands', () => {
       expect((await fixture.client.listChats()).sessions).toHaveLength(ambiguous ? 1 : 2);
       if (ambiguous) expect(fixture.fakeProviders.openAi.requests().some((request) => request.lastUserText === childPrompt)).toBe(false);
       expect(userContents((await fixture.client.getMessages(source)).messages)).toEqual([prompt]);
+      if (!ambiguous && outcome.status === 'accepted') {
+        expect(start.turnId).toBeString();
+        const terminals = await Promise.all([
+          waitForNamedProviderTerminal(fixture, source, `echo:${garconCommandResultContent(outcome)}`, cursor,
+            'parent private-result follow-up', start.turnId),
+          waitForNamedProviderTerminal(fixture, outcome.chatId, `echo:${childPrompt}`, cursor, 'accepted child'),
+        ]);
+        for (const { chatId, turnId } of terminals) {
+          const completions = fixture.client.events().slice(cursor).filter(event =>
+            (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
+            && event.chatId === chatId && event.turnId === turnId);
+          expect(completions).toHaveLength(1);
+        }
+      }
     });
   }, 60_000);
 
