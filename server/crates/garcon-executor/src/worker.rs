@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::ffi::OsString;
-use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
