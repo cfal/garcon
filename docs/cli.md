@@ -2,7 +2,7 @@
 
 `garcon-cli` controls ordinary Garcon chats through an already-running server. Chats started or resumed from the CLI stay visible in the SPA with their tools, permission requests, transcript, queue, and Stop controls.
 
-The examples use the native binaries by name: `garcon-server`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; a source build places them in `target/release/` (`cargo build --release -p garcon-server -p garcon-executor -p garcon-cli`). None of them needs Bun at runtime. `garcon-server executor` runs the same worker as `garcon-executor`.
+The examples use the native binaries by name: `garcon-server`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; `bun run rust:build` from a source checkout places them in `server/target/release/`. None of them needs Bun at runtime. `garcon-server executor` runs the same worker as `garcon-executor`.
 
 ## Server Configuration
 
