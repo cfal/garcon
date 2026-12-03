@@ -13,7 +13,7 @@ use garcon_ledger::{
     connection_setup::{LedgerSynchronous, close_connection, open_connection},
     directories::ensure_ledger_root_directory,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, StatementStatus};
 use serde_json::{Value, json};
 
 fn original(root: &str, chat: &str, operation: &str) -> Value {
@@ -65,6 +65,22 @@ fn snapshot(entry: &ConnectionEntry) -> Value {
 
 fn native(root: &str, chat: &str) -> ConnectionEntry {
     open_connection(root, chat, LedgerSynchronous::Full, &HashSet::new()).unwrap()
+}
+
+#[test]
+fn ledger_reads_keep_their_compiled_plan_when_the_view_is_bound_again() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let entry = native(&root_path, "plans");
+    // The newest-first view scan that every page, session and resend read shares.
+    let sql = "SELECT ordinal FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC";
+    for view in ["first-view", "second-view", "first-view"] {
+        let mut statement = entry.db.prepare_cached(sql).unwrap();
+        assert!(statement.query([view]).unwrap().next().unwrap().is_none());
+    }
+    let statement = entry.db.prepare_cached(sql).unwrap();
+    assert_eq!(statement.get_status(StatementStatus::Run), 3);
+    assert_eq!(statement.get_status(StatementStatus::RePrepare), 0);
 }
 
 #[cfg(target_os = "linux")]
