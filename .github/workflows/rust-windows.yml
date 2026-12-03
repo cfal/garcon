@@ -28,7 +28,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: . -> target
+          workspaces: server -> target
 
       - name: Install Bun oracle dependencies
         run: bun install --frozen-lockfile
@@ -37,15 +37,19 @@ jobs:
         run: git --version
 
       - name: Test the controller
+        working-directory: server
         run: cargo test --locked -p garcon-controller --lib
 
       - name: Test the executor
+        working-directory: server
         run: cargo test --locked -p garcon-executor --lib
 
       - name: Test PTY thread start failures
+        working-directory: server
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
       - name: Test native Windows project path boundaries
+        working-directory: server
         shell: bash
         run: |
           set -o pipefail
@@ -53,6 +57,7 @@ jobs:
           grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/project-paths.log"
 
       - name: Test Win32 error code mapping
+        working-directory: server
         shell: bash
         run: |
           cargo test --locked -p garcon-base --test integration \
@@ -60,14 +65,16 @@ jobs:
           grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
 
       - name: Test deep Code Mode programs on small stacks
+        working-directory: server
         run: |
           cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
 
       - name: Build the controller and executor
+        working-directory: server
         run: cargo build --locked -p garcon-controller -p garcon-executor
 
       - name: Start both binaries and open and close a worker PTY
         run: |
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
-          bun scripts/smoke-rust-processes.js target/debug
+          bun scripts/smoke-rust-processes.js server/target/debug
