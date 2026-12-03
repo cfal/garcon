@@ -208,7 +208,7 @@ async fn an_abandoned_observer_sweeps_its_group() {
             let OpenCodeServerTermination::Error(error) = termination(&instance).await else {
                 panic!("expected the contained observer panic");
             };
-            assert!(crate::js::error_of::<ContainedPanic>(&error).is_some());
+            assert!(crate::errors::error_of::<ContainedPanic>(&error).is_some());
             assert_swept(member).await;
         }))
         .await
