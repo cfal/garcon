@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { withTimeout } from '../../../../integration-tests/support/deferred.ts';
+import { fixtureAuthToken, prepareFixtureAuth } from '../../../../integration-tests/support/fixture-auth.ts';
+import { pumpLines } from '../../../../integration-tests/support/garcon-process.ts';
 
 assert.equal(Bun.version, '1.4.3');
 const [binary, root] = Bun.argv.slice(2) as [string, string];
@@ -12,34 +15,40 @@ await mkdir(build);
 await Bun.write(join(build, 'index.html'), '<!doctype html><title>Garcon</title><p>Controller-only fixture</p><script src="__GARCON_RUNTIME_BASE_PATH__/_app/fixture.js"></script>');
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GARCON_')));
 env.GARCON_WEB_BUILD_DIR = build;
+const credentials = await prepareFixtureAuth(config);
 
 const child = Bun.spawn([binary, '--config-dir', config, '--workspace-dir', workspace,
-  '--port', '0', '--bind-address', '0.0.0.0', '--base-path', '/fixture'], {
+  '--port', '0', '--bind-address', '127.0.0.1', '--base-path', '/fixture'], {
   env, stdout: 'pipe', stderr: 'pipe',
 });
-const logs = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+const ready = Promise.withResolvers<string>();
+const lines: string[] = [];
+const logs = Promise.all([
+  pumpLines(child.stdout, 'stdout', () => {}, line => {
+    lines.push(line);
+    const url = /Started at (http:\/\/\S+)/.exec(line)?.[1];
+    if (url) ready.resolve(url);
+  }),
+  pumpLines(child.stderr, 'stderr', () => {}, line => { lines.push(line); }),
+]);
 const runtimePath = join(config, 'runtime.json');
 let passed = false;
 try {
-  const deadline = performance.now() + 10_000;
-  while (!(await Bun.file(runtimePath).exists())) {
-    assert.equal(child.exitCode, null, 'controller exited before publishing readiness');
-    assert.ok(performance.now() < deadline, 'controller did not publish readiness');
-    await Bun.sleep(10);
-  }
-  const runtime = JSON.parse(await readFile(runtimePath, 'utf8'));
-  assert.equal(runtime.pid, child.pid);
-  assert.equal(runtime.workspaceDir, await realpath(workspace));
-  assert.equal(new URL(runtime.baseUrl).pathname, '/fixture');
+  const baseUrl = await withTimeout(Promise.race([ready.promise, child.exited.then(code => {
+    throw new Error(`controller exited (${code}) before publishing web readiness`);
+  })]), 30_000, () => 'controller did not publish web readiness');
+  assert.equal(new URL(baseUrl).pathname, '/fixture');
+  assert.ok((await stat(join(workspace, '.garcon-workspace.lock'))).isDirectory());
+  assert.equal(await Bun.file(runtimePath).exists(), false);
   assert.equal(await Bun.file(join(config, 'executor', 'runtime.json')).exists(), false);
+  const token = await fixtureAuthToken(baseUrl, credentials);
 
-  const get = (path: string, authenticate = true) => fetch(`${runtime.baseUrl}${path}`, {
-    headers: authenticate ? { Authorization: `Bearer ${runtime.localCapability}` } : {},
+  const get = (path: string, authenticate = true) => fetch(`${baseUrl}${path}`, {
+    headers: authenticate ? { Authorization: `Bearer ${token}` } : {},
     signal: AbortSignal.timeout(4000),
   });
   const cli = await get('/api/v1/cli/context');
-  assert.equal(cli.status, 200);
-  assert.equal((await cli.json()).serverInstanceId, runtime.instanceId);
+  assert.equal(cli.status, 404);
 
   const inventory = await get('/api/v1/executors');
   assert.equal(inventory.status, 200);
@@ -74,9 +83,9 @@ try {
     assert.equal(models.status, 503);
     assert.equal((await models.json()).errorCode, 'EXECUTOR_UNAVAILABLE');
 
-    const start = await fetch(`${runtime.baseUrl}/api/v1/chats/start`, {
+    const start = await fetch(`${baseUrl}/api/v1/chats/start`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${runtime.localCapability}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(4000),
       body: JSON.stringify({
         origin: 'interactive',
@@ -116,19 +125,20 @@ try {
   }
   passed = true;
 } finally {
-  child.kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM');
+  if (child.exitCode === null && child.signalCode === null) child.kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM');
   const terminator = setTimeout(() => child.kill('SIGKILL'), 4000);
   const exit = await child.exited;
   clearTimeout(terminator);
   const expectedExit = failShutdown ? 1 : 0;
-  if (!passed || exit !== expectedExit) console.error((await logs).join('\n'));
+  await logs;
+  if (!passed || exit !== expectedExit) console.error(lines.join('\n'));
   if (passed && process.platform !== 'win32') {
     assert.equal(exit, expectedExit);
     assert.equal(await Bun.file(runtimePath).exists(), false);
     if (failShutdown) {
       assert.ok((await stat(join(workspace, 'chats.json'))).isDirectory());
       await assert.rejects(stat(join(workspace, '.garcon-workspace.lock')), { code: 'ENOENT' });
-      assert.match((await logs).join('\n'), /shutdown cleanup error:.*Atomic write of chats\.json failed before rename/);
+      assert.match(lines.join('\n'), /shutdown cleanup error:.*Atomic write of chats\.json failed before rename/);
     }
   }
 }

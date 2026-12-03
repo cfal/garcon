@@ -4,6 +4,7 @@ use std::{fs, io::ErrorKind, path::Path, process::Output, rc::Rc, time::Duration
 
 use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
 use garcon_controller::workspace_lease::acquire_controller_lease;
+use garcon_ipc::{Endpoint, RuntimeKind};
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
     store::{InitializeViewInput, TranscriptLedgerStore},
@@ -28,7 +29,7 @@ async fn failed_start(root: &Path, port: u16) -> Output {
             .arg(root.join("workspace"))
             .arg("--project-base-dir")
             .arg(root)
-            .args(["--bind-address", "0.0.0.0", "--port", &port.to_string()])
+            .args(["--bind-address", "127.0.0.1", "--port", &port.to_string()])
             .kill_on_drop(true)
             .output(),
     )
@@ -124,40 +125,37 @@ async fn startup_preserves_ledgers_if_the_chat_registry_is_missing_or_malformed(
 }
 
 #[tokio::test]
-async fn controller_runtime_cleanup_fails_closed_on_occupied_port_or_unclearable_runtime() {
+async fn controller_ipc_startup_failure_releases_leases_and_ignores_old_descriptor() {
     LocalSet::new()
         .run_until(async {
-            for unclearable in [false, true] {
+            for contend_ipc in [false, true] {
                 let root = tempfile::tempdir().unwrap();
                 let config = root.path().join("config");
                 let workspace = root.path().join("workspace");
                 let runtime = config.join("runtime.json");
-                let occupied = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
-                let port = occupied.local_addr().unwrap().port();
                 fs::create_dir(&config).unwrap();
-                if unclearable {
-                    fs::create_dir(&runtime).unwrap();
-                    fs::write(runtime.join("blocker"), "Synthetic blocker").unwrap();
-                } else {
-                    fs::write(
-                        &runtime,
-                        json!({
-                            "schemaVersion": 1,
-                            "instanceId": "synthetic-predecessor",
-                            "workspaceDir": workspace,
-                            "pid": std::process::id(),
-                            "baseUrl": format!("http://127.0.0.1:{port}"),
-                            "startedAt": "2099-01-01T00:00:00.000Z",
-                            "localCapability": format!("garcon_local_{}", "A".repeat(43)),
-                        })
-                        .to_string(),
-                    )
+                let endpoint = Endpoint::resolve(&config, RuntimeKind::Controller)
+                    .await
                     .unwrap();
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o600)).unwrap();
-                    }
+                let incumbent = if contend_ipc {
+                    Some(endpoint.listen().await.unwrap())
+                } else {
+                    None
+                };
+                let occupied = if contend_ipc {
+                    None
+                } else {
+                    Some(TcpListener::bind(("127.0.0.1", 0)).await.unwrap())
+                };
+                let port = occupied
+                    .as_ref()
+                    .map_or(0, |socket| socket.local_addr().unwrap().port());
+                let predecessor = b"Synthetic predecessor metadata";
+                if contend_ipc {
+                    fs::create_dir(&runtime).unwrap();
+                    fs::write(runtime.join("blocker"), predecessor).unwrap();
+                } else {
+                    fs::write(&runtime, predecessor).unwrap();
                 }
                 let output = failed_start(root.path(), port).await;
                 assert!(String::from_utf8_lossy(&output.stderr).contains("Failed to start"));
@@ -165,15 +163,22 @@ async fn controller_runtime_cleanup_fails_closed_on_occupied_port_or_unclearable
                     !String::from_utf8_lossy(&output.stdout)
                         .contains("Published controller runtime")
                 );
-                if unclearable {
-                    assert_eq!(
-                        fs::read_to_string(runtime.join("blocker")).unwrap(),
-                        "Synthetic blocker"
-                    );
-                    assert_missing(&workspace.join("workspace-version.json"));
+                if let Some(mut incumbent) = incumbent {
+                    assert_eq!(fs::read(runtime.join("blocker")).unwrap(), predecessor);
+                    let (client, server) = timeout(Duration::from_secs(15), async {
+                        tokio::join!(
+                            endpoint.connect(Some(incumbent.generation())),
+                            incumbent.accept()
+                        )
+                    })
+                    .await
+                    .unwrap();
+                    drop((client.unwrap(), server.unwrap()));
+                    incumbent.close().await.unwrap();
                 } else {
-                    assert_missing(&runtime);
+                    assert_eq!(fs::read(&runtime).unwrap(), predecessor);
                 }
+                assert!(!endpoint.is_present().await.unwrap());
                 assert_missing(&config.join(WORKSPACE_LOCK_NAME));
                 assert_missing(&workspace.join(WORKSPACE_LOCK_NAME));
                 let lease = acquire_controller_lease(&config, &workspace, Rc::new(|_| {}))

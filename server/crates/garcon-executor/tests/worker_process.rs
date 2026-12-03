@@ -332,7 +332,7 @@ async fn public_worker_loads_tls_files_and_serves_https_without_printing_secrets
 }
 
 #[tokio::test]
-async fn failure_to_clear_the_stale_descriptor_aborts_before_listener_credential_initialization() {
+async fn worker_listener_starts_without_touching_the_stale_descriptor() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let data = root.join("executor");
@@ -343,26 +343,31 @@ async fn failure_to_clear_the_stale_descriptor_aborts_before_listener_credential
     tokio::fs::write(&blocker, "synthetic blocker")
         .await
         .unwrap();
-    let result = timeout(
-        DEADLINE,
-        command(root)
-            .args([
-                "--listen",
-                "0",
-                "--no-tls",
-                "--config-dir",
-                root.to_str().unwrap(),
-            ])
-            .output(),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(!result.status.success());
-    assert!(!data.join("executor-secret.json").exists());
-    assert!(
-        result.stdout.is_empty(),
-        "worker published readiness after the startup error"
+    let mut child = command(root)
+        .args([
+            "--listen",
+            "0",
+            "--bind-address",
+            "127.0.0.1",
+            "--no-tls",
+            "--config-dir",
+            root.to_str().unwrap(),
+        ])
+        .spawn()
+        .unwrap();
+    let (frame, text, stdout) = first_frame(&mut child).await;
+    assert_eq!(frame["type"], "executor-listening");
+    let url = Url::parse(frame["url"].as_str().unwrap()).unwrap();
+    drop(
+        TcpStream::connect(("127.0.0.1", url.port().unwrap()))
+            .await
+            .unwrap(),
+    );
+    let key = secret(root).await;
+    assert!(!stop_child(child, stdout, text).await.contains(&key));
+    assert_eq!(
+        tokio::fs::read_to_string(blocker).await.unwrap(),
+        "synthetic blocker"
     );
     tokio::task::LocalSet::new()
         .run_until(async {
