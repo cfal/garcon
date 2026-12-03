@@ -2,12 +2,12 @@
 
 ## Original call sites
 
-`legacy/server/controller/server.ts:832-842,858` configures Bun.serve;
-`legacy/server/controller/config.ts:144-150` supplies 50 MiB request body,
+`server/legacy/server/controller/server.ts:832-842,858` configures Bun.serve;
+`server/legacy/server/controller/config.ts:144-150` supplies 50 MiB request body,
 1024 nominal connections, and 120 s HTTP idle by default
 (`GARCON_MAX_REQUEST_BODY_SIZE`, `GARCON_MAX_CONNECTIONS`,
 `GARCON_HTTP_IDLE_TIMEOUT_SECONDS`). URL construction errors use
-`legacy/server/controller/lib/http-route.ts:137-141`.
+`server/legacy/server/controller/lib/http-route.ts:137-141`.
 
 ## Observed on Bun 1.4.3
 
@@ -28,7 +28,7 @@ error callback. Body cap was 64 bytes, HTTP idle 2 s, and maxConnections 1.
 
 The front door uses hyper 1.13.0 HTTP/1 (`server`, `http1`) and
 hyper-util 0.1.21 (`tokio`), verified to build earlier on Rust 1.99.1.
-`crates/garcon-server/src/main.rs:152-155` uses the default builder.
+`server/crates/garcon-server/src/main.rs:152-155` uses the default builder.
 `max_headers` and `max_buf_size` bound parser resources, but the read
 buffer is not a wire-exact raw-head budget; do not assume the response
 status, headers or exact boundary match. A header-read deadline is not

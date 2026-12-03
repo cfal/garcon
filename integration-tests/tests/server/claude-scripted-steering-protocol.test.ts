@@ -9,9 +9,9 @@ import {
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
 import { CLAUDE_BINARY } from '../../support/live-claude.js';
-import { ClaudeTurnState } from '../../../legacy/server-agents/claude/src/agents/claude/cli-protocol.js';
-import { convertClaudeEntries } from '../../../legacy/server-agents/claude/src/agents/claude/history-loader.js';
-import { parseInitSlashCommands } from '../../../legacy/server-agents/claude/src/agents/claude/slash-command-discovery.js';
+import { ClaudeTurnState } from '../../../server/legacy/server-agents/claude/src/agents/claude/cli-protocol.js';
+import { convertClaudeEntries } from '../../../server/legacy/server-agents/claude/src/agents/claude/history-loader.js';
+import { parseInitSlashCommands } from '../../../server/legacy/server-agents/claude/src/agents/claude/slash-command-discovery.js';
 
 const STEERING_PREFIX = 'The user sent steering guidance for the active task:\n\n';
 const createdHarnesses: DirectClaudeHarness[] = [];

@@ -1,25 +1,25 @@
-import { controllerSafetyDependencies } from "../../../legacy/server/controller/__tests__/safety-dependencies.js";
+import { controllerSafetyDependencies } from "../../../server/legacy/server/controller/__tests__/safety-dependencies.js";
 import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { AssistantMessage } from '../../../common/chat-types.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
-import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
-import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';
-import { AgentScheduleController } from '../../../legacy/server/controller/chats/agent-schedule-controller.js';
-import { ChatExecutionCoordinator } from '../../../legacy/server/controller/chat-execution/chat-execution-coordinator.js';
-import { InMemoryChatExecutionControlRepository } from '../../../legacy/server/controller/chat-execution/chat-execution-control-repository.js';
-import { CommandSupport } from '../../../legacy/server/controller/commands/command-support.js';
-import { CommandLedger } from '../../../legacy/server/controller/commands/command-ledger.js';
-import { QueueCommands } from '../../../legacy/server/controller/commands/queue-commands.js';
-import { KeyedPromiseLock } from '../../../legacy/server/common/keyed-lock.js';
-import { inspectProjectDirectory } from '../../../legacy/server/controller/__tests__/project-inspector.js';
-import { ScheduledPromptScheduler, cronExpressionForUtcInstant } from '../../../legacy/server/controller/scheduled-prompts/scheduler.js';
-import { ScheduledPromptStore } from '../../../legacy/server/controller/scheduled-prompts/store.js';
-import { ScheduledPromptRunLog } from '../../../legacy/server/controller/scheduled-prompts/run-log.js';
-import { ScheduledPromptDispatcher } from '../../../legacy/server/controller/scheduled-prompts/dispatcher.js';
+import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+import { TranscriptLedgerService } from '../../../server/legacy/server/controller/ledger/service.js';
+import { ChatRegistry } from '../../../server/legacy/server/controller/chats/store.js';
+import { AgentScheduleController } from '../../../server/legacy/server/controller/chats/agent-schedule-controller.js';
+import { ChatExecutionCoordinator } from '../../../server/legacy/server/controller/chat-execution/chat-execution-coordinator.js';
+import { InMemoryChatExecutionControlRepository } from '../../../server/legacy/server/controller/chat-execution/chat-execution-control-repository.js';
+import { CommandSupport } from '../../../server/legacy/server/controller/commands/command-support.js';
+import { CommandLedger } from '../../../server/legacy/server/controller/commands/command-ledger.js';
+import { QueueCommands } from '../../../server/legacy/server/controller/commands/queue-commands.js';
+import { KeyedPromiseLock } from '../../../server/legacy/server/common/keyed-lock.js';
+import { inspectProjectDirectory } from '../../../server/legacy/server/controller/__tests__/project-inspector.js';
+import { ScheduledPromptScheduler, cronExpressionForUtcInstant } from '../../../server/legacy/server/controller/scheduled-prompts/scheduler.js';
+import { ScheduledPromptStore } from '../../../server/legacy/server/controller/scheduled-prompts/store.js';
+import { ScheduledPromptRunLog } from '../../../server/legacy/server/controller/scheduled-prompts/run-log.js';
+import { ScheduledPromptDispatcher } from '../../../server/legacy/server/controller/scheduled-prompts/dispatcher.js';
 
 const CHAT = '1111111111111111';
 const NOW = '2030-01-01T12:00:20.000Z';
@@ -55,7 +55,7 @@ async function withPipeline(run) {
   const view = ledger.initializeChat(CHAT);
   const publisher = ledger.openProducer(CHAT, 'test');
   const dispatched = [];
-  /** @type {import('../../../legacy/server/controller/chat-execution/accepted-input-transcript.js').AcceptedInputTranscriptPort} */
+  /** @type {import('../../../server/legacy/server/controller/chat-execution/accepted-input-transcript.js').AcceptedInputTranscriptPort} */
   const admission = {
     hasMatchingInput: () => false,
     admitInput: async (...args) => admission.admitQueuedInput(...args),
@@ -66,7 +66,7 @@ async function withPipeline(run) {
     },
     discardPreparedInput: (chatId, messageId) => ledger.discardPreparedInput(chatId, messageId),
   };
-  /** @type {import('../../../legacy/server/controller/chat-execution/types.js').AgentTurnRunnerPort} */
+  /** @type {import('../../../server/legacy/server/controller/chat-execution/types.js').AgentTurnRunnerPort} */
   const runner = {
     async runAgentTurn(chatId, content, options) {
       expect(ledger.currentRows(chatId).filter((row) => row.kind === 'user-input')).toHaveLength(1);

@@ -220,5 +220,5 @@ queues. Restarting a controller intentionally does not recover execution state.
 Garcon negotiates `permessage-deflate` on `/ws` and requests compression for every
 server-to-browser data message, including Chat events and terminal output. Bun treats
 extension negotiation and per-message compression as separate operations, so WebSocket
-sender paths use the shared helpers in `legacy/server/controller/ws/transport.ts` instead of calling
+sender paths use the shared helpers in `server/legacy/server/controller/ws/transport.ts` instead of calling
 `send` or `publish` directly. WebSocket control frames are not compressed.
