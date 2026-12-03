@@ -6,12 +6,13 @@ use std::pin::Pin;
 use std::task::Poll;
 
 use futures::future::pending;
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError as SharedError};
 use garcon_base::event_loop::microtask_hop;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::{number_to_string, timer_delay};
 use tokio::task::JoinError;
 
-use crate::js::{AbortSignal, SharedError, error};
+use crate::errors::error;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
@@ -126,7 +127,7 @@ mod tests {
     use tokio::task::LocalSet;
 
     use super::*;
-    use crate::js::shared_error;
+    use crate::errors::shared_error;
 
     #[test]
     fn a_timeout_names_its_label_and_its_delay_as_javascript_writes_them() {
@@ -195,7 +196,7 @@ mod tests {
                     garcon_base::errors::error_metadata(error.as_ref()).name,
                     "OpenCodeTimeoutError"
                 );
-                assert!(crate::js::error_of::<OpenCodeTimeoutError>(error.as_ref()).is_some());
+                assert!(crate::errors::error_of::<OpenCodeTimeoutError>(error.as_ref()).is_some());
                 tokio::task::yield_now().await;
                 assert_eq!(
                     observed.take(),

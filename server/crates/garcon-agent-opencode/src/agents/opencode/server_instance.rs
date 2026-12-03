@@ -15,9 +15,12 @@ use garcon_agents_common::lifecycle::process_control::exit_signal_name;
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
 use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_base::panic_containment::{contain_future, test_fault};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
+use garcon_js::is_whitespace;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 use tokio::{
@@ -33,7 +36,7 @@ use super::instance_lifecycle::{OpenCodeInstance, OpenCodeServer, OpenCodeServer
 use super::jsonc::{self, ParseOptions};
 use super::sdk_client::OpenCodeSdkClient;
 use super::session_identity_plugin::resolve_session_identity_plugin_url;
-use crate::js::{AbortSignal, ContainedPanic, SharedError, error, is_js_whitespace, shared_error};
+use crate::errors::{ContainedPanic, error, shared_error};
 
 const PROCESS_STOP_GRACE: Duration = Duration::from_millis(500);
 
@@ -375,7 +378,7 @@ fn startup_url(output: &str) -> ExecutorResult<Option<String>> {
             if tail.len() == candidate.len() {
                 continue;
             }
-            let url = candidate.split(is_js_whitespace).next().unwrap_or_default();
+            let url = candidate.split(is_whitespace).next().unwrap_or_default();
             if url
                 .strip_prefix("http://")
                 .or_else(|| url.strip_prefix("https://"))
@@ -647,7 +650,7 @@ exec /bin/sleep 60\n";
                 let OpenCodeServerTermination::Error(failure) = outcome else {
                     panic!("expected the contained observer panic, got {outcome:?}");
                 };
-                assert!(crate::js::error_of::<ContainedPanic>(&failure).is_some());
+                assert!(crate::errors::error_of::<ContainedPanic>(&failure).is_some());
                 assert!(
                     failure
                         .to_string()

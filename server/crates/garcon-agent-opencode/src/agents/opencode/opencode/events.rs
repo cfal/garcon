@@ -35,7 +35,6 @@ use super::{
     },
     *,
 };
-use crate::js::prop;
 
 impl OpenCodeRuntime {
     fn publish_rows(
@@ -446,18 +445,18 @@ impl OpenCodeRuntime {
                 ("eventId", json!(event.id)),
                 ("eventType", json!(event.kind)),
                 ("sessionId", json!(id)),
-                ("partId", json!(prop(part, "id").as_str())),
+                ("partId", json!(part["id"].as_str())),
                 (
                     "messageId",
                     json!(
-                        prop(part, "messageID")
+                        part["messageID"]
                             .as_str()
                             .or_else(|| event.property("messageID").as_str())
                     ),
                 ),
-                ("parentId", json!(prop(info, "parentID").as_str())),
-                ("infoId", json!(prop(info, "id").as_str())),
-                ("toolMessageId", json!(prop(tool, "messageID").as_str())),
+                ("parentId", json!(info["parentID"].as_str())),
+                ("infoId", json!(info["id"].as_str())),
+                ("toolMessageId", json!(tool["messageID"].as_str())),
             ]);
             let message = "Ignoring an OpenCode event without an operation identity";
             if should_warn_for_unrouted_open_code_event(&event.kind, self.session(id).is_some()) {

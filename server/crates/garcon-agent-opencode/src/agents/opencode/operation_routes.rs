@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
 
+use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_contract::chat_modes::PermissionMode;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::host::AgentLogger;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -12,7 +14,8 @@ use serde_json::{Map, Value};
 use super::prompt::GARCON_OPERATION_PART_METADATA_KEY;
 use super::sse_events::SseEvent;
 use super::turn_events::OpenCodeTurnContext;
-use crate::js::{AbortSignal, SharedError, error, log_fields, prop, shared_error, strictly_equal};
+use crate::errors::{error, shared_error};
+use crate::logging::log_fields;
 
 #[cfg(test)]
 mod tests;
@@ -167,17 +170,16 @@ impl OpenCodeOperationRoutes {
     }
 
     pub fn resolve_named(&self, session_id: &str, event: &SseEvent) -> Option<Route> {
-        let properties = &event.properties;
-        let part = prop(properties, "part");
-        let info = prop(properties, "info");
-        let tool = prop(properties, "tool");
+        let part = event.property("part");
+        let info = event.property("info");
+        let tool = event.property("tool");
         let ids = [
-            prop(part, "id"),
-            prop(part, "messageID"),
-            prop(info, "parentID"),
-            prop(info, "id"),
-            prop(properties, "messageID"),
-            prop(tool, "messageID"),
+            &part["id"],
+            &part["messageID"],
+            &info["parentID"],
+            &info["id"],
+            event.property("messageID"),
+            &tool["messageID"],
         ];
         for id in ids {
             let Some(id) = id.as_str().filter(|id| !id.is_empty()) else {
@@ -201,8 +203,8 @@ impl OpenCodeOperationRoutes {
             return None;
         }
         let part = event.property("part");
-        let part_id = prop(part, "id").as_str().unwrap_or_default();
-        let message_id = prop(part, "messageID").as_str().unwrap_or_default();
+        let part_id = part["id"].as_str().unwrap_or_default();
+        let message_id = part["messageID"].as_str().unwrap_or_default();
         if part_id.is_empty() || message_id.is_empty() {
             return None;
         }
@@ -232,8 +234,8 @@ impl OpenCodeOperationRoutes {
             return OpenCodeCompactionPartAdoption::RouteRetired;
         };
         let part = event.property("part");
-        let part_id = prop(part, "id").as_str().unwrap_or_default();
-        let message_id = prop(part, "messageID").as_str().unwrap_or_default();
+        let part_id = part["id"].as_str().unwrap_or_default();
+        let message_id = part["messageID"].as_str().unwrap_or_default();
         if part_id.is_empty() || message_id.is_empty() {
             return OpenCodeCompactionPartAdoption::InvalidIdentifiers;
         }
@@ -278,8 +280,8 @@ impl OpenCodeOperationRoutes {
     pub fn observe(&self, route: &Route, event: &SseEvent) {
         let part = event.property("part");
         let prompt_part_id = route.turn.borrow().provider_prompt_part_id.clone();
-        if prop(part, "id").as_str() == Some(prompt_part_id.as_str()) {
-            let provider_message_id = prop(part, "messageID").as_str().unwrap_or_default();
+        if part["id"].as_str() == Some(prompt_part_id.as_str()) {
+            let provider_message_id = part["messageID"].as_str().unwrap_or_default();
             if provider_message_id.is_empty() {
                 return;
             }
@@ -287,12 +289,12 @@ impl OpenCodeOperationRoutes {
         }
 
         let info = event.property("info");
-        if prop(info, "role").as_str() == Some("assistant")
-            && let Some(info_id) = prop(info, "id").as_str().filter(|id| !id.is_empty())
+        if info["role"].as_str() == Some("assistant")
+            && let Some(info_id) = info["id"].as_str().filter(|id| !id.is_empty())
         {
             self.bind_message(route, info_id);
         }
-        if let Some(message_id) = prop(part, "messageID").as_str().filter(|id| !id.is_empty()) {
+        if let Some(message_id) = part["messageID"].as_str().filter(|id| !id.is_empty()) {
             self.bind_message(route, message_id);
         }
     }
@@ -520,14 +522,14 @@ fn task_child_session_id(event: &SseEvent) -> Option<String> {
         return None;
     }
     let part = event.property("part");
-    if prop(part, "type").as_str() != Some("tool") || prop(part, "tool").as_str() != Some("task") {
+    if part["type"].as_str() != Some("tool") || part["tool"].as_str() != Some("task") {
         return None;
     }
-    let metadata = prop(prop(part, "state"), "metadata");
+    let metadata = &part["state"]["metadata"];
     if !metadata.is_object() {
         return None;
     }
-    prop(metadata, "sessionId")
+    metadata["sessionId"]
         .as_str()
         .filter(|session_id| !session_id.is_empty())
         .map(str::to_owned)
@@ -542,20 +544,19 @@ fn task_child_creation(event: &SseEvent) -> Option<TaskChildCreation> {
     if event.kind != "session.created" {
         return None;
     }
-    let properties = &event.properties;
-    let session_id = prop(properties, "sessionID");
-    let info = prop(properties, "info");
+    let session_id = event.property("sessionID");
+    let info = event.property("info");
     if !info.is_object() {
         return None;
     }
-    let child_session_id = prop(info, "id");
-    let parent_session_id = prop(info, "parentID");
+    let child_session_id = &info["id"];
+    let parent_session_id = &info["parentID"];
     let session_id = session_id.as_str().filter(|id| !id.is_empty())?;
     let parent_session_id = parent_session_id
         .as_str()
         .filter(|parent| !parent.is_empty())?;
     // The child's ID is read as the event's own session ID, which is a string.
-    let same = strictly_equal(child_session_id, &Value::String(session_id.to_owned()));
+    let same = child_session_id.as_str() == Some(session_id);
     (same && parent_session_id != session_id).then(|| TaskChildCreation {
         child_session_id: session_id.to_owned(),
         parent_session_id: parent_session_id.to_owned(),
@@ -563,11 +564,8 @@ fn task_child_creation(event: &SseEvent) -> Option<TaskChildCreation> {
 }
 
 fn part_operation_identity(part: &Map<String, Value>) -> Option<String> {
-    let metadata = prop(part, "metadata");
-    if !metadata.is_object() {
-        return None;
-    }
-    prop(metadata, GARCON_OPERATION_PART_METADATA_KEY)
+    let metadata = part.get("metadata")?;
+    metadata[GARCON_OPERATION_PART_METADATA_KEY]
         .as_str()
         .filter(|operation_part_id| !operation_part_id.is_empty())
         .map(str::to_owned)

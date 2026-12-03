@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Number, Value};
 
-use crate::js::{Number as JsNumber, array_index, sort_object_keys};
+use crate::js::{Number as JsNumber, array_index, number_to_string, sort_object_keys};
 
 /// Counts open containers, including the root. The limit leaves room for
 /// recursive `Value` destruction on the smallest production thread stacks.
@@ -827,6 +827,47 @@ pub fn as_number(value: &Value) -> Option<f64> {
     value.as_number()?.as_f64()
 }
 
+/// Strict equality for JSON values. Arrays and objects compare by identity.
+/// This also serves SameValueZero comparisons because JSON cannot hold NaN.
+pub fn strictly_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
+        (Value::String(left), Value::String(right)) => left == right,
+        (Value::Bool(left), Value::Bool(right)) => left == right,
+        (Value::Null, Value::Null) => true,
+        (Value::Array(left), Value::Array(right)) => std::ptr::eq(left, right),
+        (Value::Object(left), Value::Object(right)) => std::ptr::eq(left, right),
+        _ => false,
+    }
+}
+
+/// The string form of a JSON value, as in a JavaScript template literal.
+pub fn to_js_string(value: &Value) -> Cow<'_, str> {
+    match value {
+        Value::Null => Cow::Borrowed("null"),
+        Value::Bool(value) => Cow::Borrowed(if *value { "true" } else { "false" }),
+        Value::String(value) => Cow::Borrowed(value),
+        Value::Number(_) => {
+            // INFALLIBLE: every JSON number held by Value has a double representation.
+            Cow::Owned(number_to_string(as_number(value).expect("JSON number")))
+        }
+        Value::Object(_) => Cow::Borrowed("[object Object]"),
+        Value::Array(values) => Cow::Owned(
+            values
+                .iter()
+                .map(|value| {
+                    if value.is_null() {
+                        Cow::Borrowed("")
+                    } else {
+                        to_js_string(value)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+    }
+}
+
 /// Whether a JavaScript condition treats `value` as true. Zero and `NaN` are
 /// the numbers it treats as false. No JSON value holds `NaN`: a double that is
 /// not finite never becomes a `Value::Number`.
@@ -846,6 +887,18 @@ pub fn is_truthy(value: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn compares_values_strictly() {
+        assert!(strictly_equal(&Value::from(404u64), &json!(404.0)));
+        assert!(!strictly_equal(&json!({"a": 1}), &json!({"a": 1})));
+        assert!(strictly_equal(&json!(0), &json!(0.0)));
+        assert!(strictly_equal(&Value::Null, &Value::Null));
+        assert!(!strictly_equal(&Value::Null, &json!(0)));
+        let array = json!([1]);
+        assert!(strictly_equal(&array, &array));
+        assert!(!strictly_equal(&array, &json!([1])));
+    }
 
     fn deep_document(depth: usize, opening: &str, closing: &str) -> String {
         format!("{}null{}", opening.repeat(depth), closing.repeat(depth))

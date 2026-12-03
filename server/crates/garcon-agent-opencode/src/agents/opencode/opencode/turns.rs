@@ -16,7 +16,6 @@ use super::{
     sessions::session_params,
     *,
 };
-use crate::js::prop;
 
 impl OpenCodeRuntime {
     fn activate_turn(&self, id: &str, session: Option<&OpenCodeSession>, input: ActivateTurnInput) {
@@ -504,7 +503,7 @@ impl OpenCodeRuntime {
 
 pub(super) fn created_session_id(result: &OpenCodeSdkResult) -> ExecutorResult<String> {
     throw_open_code_result_error(result, "Failed to create OpenCode session")?;
-    prop(prop(&**result, "data"), "id")
+    result["data"]["id"]
         .as_str()
         .map(garcon_js::trim)
         .filter(|id| !id.is_empty())

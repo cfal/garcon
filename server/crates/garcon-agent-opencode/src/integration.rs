@@ -35,6 +35,7 @@ use garcon_contract::{
     },
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES, ThinkingMode},
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentExecutionAdmission,
@@ -72,7 +73,6 @@ use crate::{
         runtime_options::OpenCodeRuntimeOptions,
     },
     config::OpenCodeConfig,
-    js::AbortSignal,
 };
 
 pub struct OpenCodeAgentIntegration;

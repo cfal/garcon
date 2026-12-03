@@ -6,12 +6,14 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared, join_all},
 };
+use garcon_base::errors::SharedDiagnosticError as SharedError;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
 use tokio::{sync::oneshot, task::spawn_local};
 
 use super::{request_control::with_abortable_timeout, sdk_client::OpenCodeClient};
-use crate::js::{AbortSignal, SharedError, error};
+use crate::errors::error;
 
 #[derive(Debug, Clone)]
 pub enum OpenCodeServerTermination {
@@ -139,7 +141,8 @@ mod tests {
     use tokio::task::LocalSet;
 
     use super::*;
-    use crate::{agents::opencode::sdk_client::OpenCodeSdkClient, js::shared_error};
+    use crate::agents::opencode::sdk_client::OpenCodeSdkClient;
+    use crate::errors::shared_error;
 
     fn new_instance(closes: Rc<Cell<usize>>) -> Rc<OpenCodeInstance> {
         Rc::new(OpenCodeInstance {

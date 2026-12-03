@@ -13,10 +13,12 @@ use futures::{
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
 };
+use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_base::{
     event_loop::spawn_started,
     panic_containment::{contain_sync, defer, test_fault},
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     host::AgentLogger,
     producer::{AgentFinalResponse, AgentRunFailureDetail},
@@ -54,13 +56,9 @@ use super::{
     steering::{OpenCodeSteeringController, OpenCodeSteeringOptions},
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::{
-    config::OpenCodeConfig,
-    js::{
-        AbortSignal, ContainedPanic, SharedError, error, error_of, log_contained, log_fields,
-        shared_error,
-    },
-};
+use crate::config::OpenCodeConfig;
+use crate::errors::{ContainedPanic, error, error_of, shared_error};
+use crate::logging::{log_contained, log_fields};
 
 mod events;
 mod sessions;

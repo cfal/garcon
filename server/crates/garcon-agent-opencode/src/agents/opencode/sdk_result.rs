@@ -2,11 +2,8 @@
 
 use std::{fmt, ops::Deref};
 
-use garcon_contract::chat_message_coercion::as_record;
-use garcon_js::json::is_truthy;
+use garcon_js::json::{as_number, is_truthy};
 use serde_json::{Map, Value};
-
-use crate::js::{prop, strictly_equal, to_lowercase_includes};
 
 /// The project directory a provider request is scoped to; absent for a chat
 /// without one.
@@ -125,11 +122,9 @@ impl OpenCodeSdkResultError {
 }
 
 pub fn open_code_result_error_message(result: &Value, fallback: &str) -> String {
-    let record = as_record(result);
-    let error = as_record(prop(record, "error"));
-    let data = as_record(prop(error, "data"));
-    let data_message = trimmed(prop(data, "message"));
-    let error_message = trimmed(prop(error, "message"));
+    let error = &result["error"];
+    let data_message = trimmed(&error["data"]["message"]);
+    let error_message = trimmed(&error["message"]);
     if !data_message.is_empty() {
         data_message
     } else if !error_message.is_empty() {
@@ -147,20 +142,19 @@ fn trimmed(value: &Value) -> String {
 }
 
 pub fn has_open_code_result_error(result: &Value) -> bool {
-    is_truthy(prop(as_record(result), "error"))
+    is_truthy(&result["error"])
 }
 
 pub fn is_open_code_not_found_result(result: &Value) -> bool {
-    let record = as_record(result);
-    let error = as_record(prop(record, "error"));
-    if prop(error, "name").as_str() == Some("NotFoundError") {
+    if result["error"]["name"].as_str() == Some("NotFoundError") {
         return true;
     }
-    let response = as_record(prop(record, "response"));
-    if !strictly_equal(prop(response, "status"), &Value::from(404u16)) {
+    if as_number(&result["response"]["status"]) != Some(404.0) {
         return false;
     }
-    to_lowercase_includes(&open_code_result_error_message(result, ""), "not found")
+    open_code_result_error_message(result, "")
+        .to_lowercase()
+        .contains("not found")
 }
 
 /// Raises the `error` of a result that carries one.
@@ -171,10 +165,7 @@ pub fn throw_open_code_result_error(
     if !has_open_code_result_error(result) {
         return Ok(());
     }
-    let status = as_record(prop(as_record(result), "response"))
-        .get("status")
-        .filter(|status| status.is_number())
-        .and_then(garcon_js::json::as_number);
+    let status = as_number(&result["response"]["status"]);
     Err(OpenCodeSdkResultError::new(
         open_code_result_error_message(result, fallback),
         status,

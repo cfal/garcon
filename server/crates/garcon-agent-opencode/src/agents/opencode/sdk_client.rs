@@ -7,14 +7,16 @@ use std::error::Error;
 use async_trait::async_trait;
 use futures::{TryStreamExt, stream::LocalBoxStream};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
+use garcon_js::json::to_js_string;
 use garcon_js::{encode_uri_component, json::is_truthy};
 use garcon_outbound::provider_http::{self, Method, Response, StatusCode, header};
 use serde_json::{Map, Value, json};
 
 use super::sdk_result::OpenCodeSdkResult;
 use super::sse_events::read_sdk_events;
-use crate::js::{AbortSignal, error, error_of, string_of};
+use crate::errors::{error, error_of};
 
 pub type OpenCodeEnvelopes = LocalBoxStream<'static, ExecutorResult<Value>>;
 
@@ -195,7 +197,7 @@ impl OpenCodeSdkClient {
             if path.contains(placeholder)
                 && let Some(value) = parameters.get(name).filter(|value| !value.is_null())
             {
-                path = path.replace(placeholder, &encode_uri_component(&string_of(Some(value))));
+                path = path.replace(placeholder, &encode_uri_component(&to_js_string(value)));
             }
         }
         let mut url = format!("{}{path}", self.base_url);
@@ -205,7 +207,7 @@ impl OpenCodeSdkClient {
                 url.push(separator);
                 url.push_str(name);
                 url.push('=');
-                url.push_str(&encode_uri_component(&string_of(Some(value))));
+                url.push_str(&encode_uri_component(&to_js_string(value)));
                 separator = '&';
             }
         }

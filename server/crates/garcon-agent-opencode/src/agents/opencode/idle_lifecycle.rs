@@ -22,7 +22,7 @@ use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::js::{log_contained, log_fields};
+use crate::logging::{log_contained, log_fields};
 
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
@@ -238,9 +238,8 @@ mod tests {
     use tokio::task::LocalSet;
 
     use super::*;
-    use crate::{
-        agents::opencode::endpoint_coordinator::OpenCodeEndpointCoordinatorOptions, js::error,
-    };
+    use crate::agents::opencode::endpoint_coordinator::OpenCodeEndpointCoordinatorOptions;
+    use crate::errors::error;
 
     struct Logger;
 
