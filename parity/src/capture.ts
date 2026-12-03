@@ -236,22 +236,24 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
   const head = step.method === 'HEAD';
   const length = response.headers.get('content-length');
   const transferEncoding = response.headers.get('transfer-encoding');
-  if (head) validateHeadHeaders(response.headers);
   let capturedBody: CapturedBody;
-  if (framing === 'range') {
+  if (head) {
+    validateHeadHeaders(response.headers);
+    capturedBody = { kind: 'empty' };
+  } else if (framing === 'range') {
     validateRange(response.headers.get('content-range'), response.bytes.length, length, transferEncoding);
     capturedBody = byteBody(response.bytes);
   } else if (framing === '431') {
     validateBodyLength(response.bytes.length, length, transferEncoding);
     capturedBody = response.bytes.length ? byteBody(response.bytes) : { kind: 'empty' };
-  } else if (head) {
-    capturedBody = { kind: 'empty' };
   } else {
     const bytes = decodeBody(response.bytes, response.headers.get('content-encoding'));
     capturedBody = textOrBytes(bytes, contentType ?? '');
   }
   const capturedHeaders = contractHeaders(response.headers);
-  if (framing && length !== null) capturedHeaders['content-length'] = length;
+  if (length !== null && (framing === 'range' || (framing === '431' && !head && capturedBody.kind === 'empty' && length === '0'))) {
+    capturedHeaders['content-length'] = length;
+  }
   return {
     request: {
       method: step.method, path: step.originPath ?? step.path ?? '/', auth,

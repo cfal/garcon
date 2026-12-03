@@ -187,6 +187,8 @@ each dial lane records only its own.
 | [Shell review refusal audit on Local](known-differences.json#L51) <!-- 95e970f4cd8b66bd --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../docs/rust/RULES.md#errors). |
 | [Shell review refusal audit on controller-dials](known-differences.json#L52) <!-- 5b47769ceb2db491 --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../docs/rust/RULES.md#errors). |
 | [Shell review refusal audit on worker-dials](known-differences.json#L53) <!-- 9a269d122a983caa --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../docs/rust/RULES.md#errors). |
+| [`request-target-over-listener-limit~head`](known-differences.json#L54) <!-- d123f2fd7e222811 --> | 431 carries `Content-Length: 0`; Bun omits it. | A raw HTTP client sending an oversized request target; both replies are empty and close the connection. | Hyper listener framing. | User accepted, [ADR-029]. |
+| [`header-over-listener-limit~head`](known-differences.json#L55) <!-- 60ce6c52192e6a9b --> | 431 carries `Content-Length: 0`; Bun omits it. | A raw HTTP client sending an oversized header; both replies are empty and close the connection. | Hyper listener framing. | User accepted, [ADR-029]. |
 
 ## Recorded unit exceptions
 

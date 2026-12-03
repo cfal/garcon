@@ -91,9 +91,9 @@ export function projectHttpFraming(value: Json): Json {
   if (framed.method === 'HEAD') validateHeadHeaders({ get: header });
   const type = header('content-type');
   if (type !== null && wildcardPaths(type).length > 0) throw new Error(`Expected exact ${framed.status} Content-Type`);
-  if (framed.kind !== 'head') {
+  if (framed.method !== 'HEAD') {
     let length = 0;
-    if (framed.method !== 'HEAD' && (framed.kind === 'range' || body.kind !== 'empty')) {
+    if (framed.kind === 'range' || body.kind !== 'empty') {
       if (body.kind !== 'bytes' || typeof body.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.sha256)
         || typeof body.length !== 'number' || !Number.isSafeInteger(body.length) || body.length <= 0) {
         throw new Error(`Expected exact ${framed.status} response bytes`);

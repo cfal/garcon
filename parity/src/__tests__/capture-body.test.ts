@@ -238,6 +238,13 @@ test('HEAD rejects conflicting Transfer-Encoding and Content-Length, but allows 
   }))).toThrow('both Transfer-Encoding and Content-Length');
 });
 
+test('HEAD does not compare an encoder-dependent compressed length', async () => {
+  const start = 'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Encoding: gzip\r\n';
+  const original = await captureWireReply('HEAD', `${start}Content-Length: 42\r\n\r\n`);
+  const other = await captureWireReply('HEAD', `${start}Content-Length: 45\r\n\r\n`);
+  expect(framingDifference(original, other)).toBeNull();
+});
+
 test('HEAD dials an IPv6 literal without brackets', async () => {
   const reply = 'HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n';
   // The mapped address reaches the same IPv4 loopback listener.
@@ -285,10 +292,8 @@ test('empty 431 equates absent length with literal zero, and unlisted responses 
 
 test('HEAD does not relax Content-Type on a 431 or 206', async () => {
   const head431 = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n';
-  expect(framingDifference(http('HEAD', 431, {}), await captureWireReply('HEAD', `${head431}Content-Length: 0\r\n\r\n`))).toBeNull();
   expect(framingDifference(http('HEAD', 431, {}), await captureWireReply('HEAD', `${head431}Content-Type: text/plain\r\n\r\n`))?.path)
     .toBe('$.headers["content-type"]');
-  await expect(captureWireReply('HEAD', `${head431}Content-Length: 99\r\n\r\n`)).rejects.toThrow('Content-Length does not match');
 
   const headers = { 'content-type': 'text/plain', 'content-range': 'bytes 0-9/20', 'content-length': '10' };
   const head206 = 'HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes 0-9/20\r\n';
@@ -297,6 +302,17 @@ test('HEAD does not relax Content-Type on a 431 or 206', async () => {
     .toBe('$.headers["content-type"]');
   expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: text/plain\r\nContent-Length: 9\r\n\r\n`))?.path)
     .toBe('$.headers["content-length"]');
+});
+
+test('HEAD 431 compares representation length without mistaking it for payload length', async () => {
+  const start = 'HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n';
+  const seven = await captureWireReply('HEAD', `${start}Content-Length: 7\r\n\r\n`);
+  const zero = await captureWireReply('HEAD', `${start}Content-Length: 0\r\n\r\n`);
+  const unknown = await captureWireReply('HEAD', `${start}\r\n`);
+  const length = '$.headers["content-length"]';
+  expect(framingDifference(http('HEAD', 431, { 'content-length': '7' }), seven)).toBeNull();
+  expect(framingDifference(seven, zero)).toMatchObject({ path: length, kind: 'value' });
+  expect(framingDifference(unknown, zero)).toMatchObject({ path: length, kind: 'extra' });
 });
 
 test('431 capture rejects duplicate length and conflicting transfer framing', async () => {
@@ -311,12 +327,14 @@ test('431 capture rejects duplicate length and conflicting transfer framing', as
     .toThrow('Content-Length does not match');
 });
 
-test.each(['GET', 'HEAD'])('431 replay validates %s length before discarding it', (method) => {
+test.each(['GET', 'HEAD'])('431 replay validates %s length against its framing rules', (method) => {
   const original = http(method, 431, {});
   for (const value of ['-1', '0, 0', '0, 1']) {
     expect(() => framingDifference(original, http(method, 431, { 'content-length': value }))).toThrow('invalid Content-Length');
   }
-  expect(() => framingDifference(original, http(method, 431, { 'content-length': '99' }))).toThrow('Content-Length does not match');
+  const withLength = http(method, 431, { 'content-length': '99' });
+  if (method === 'GET') expect(() => framingDifference(original, withLength)).toThrow('Content-Length does not match');
+  else expect(framingDifference(original, withLength)).toMatchObject({ path: '$.headers["content-length"]', kind: 'extra' });
   expect(() => framingDifference(original, http(method, 431, { 'content-length': '0', 'transfer-encoding': 'chunked' })))
     .toThrow('both Transfer-Encoding and Content-Length');
 });
