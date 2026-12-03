@@ -1,5 +1,6 @@
-use std::{os::unix::process::ExitStatusExt, path::Path, time::Duration};
+use std::{os::unix::process::ExitStatusExt, path::Path, process::Stdio, time::Duration};
 
+use futures::FutureExt;
 use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::host::AgentEnvironmentReader;

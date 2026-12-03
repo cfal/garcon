@@ -18,8 +18,8 @@ use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{json as js_json, trim};
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
+    io::AsyncReadExt,
+    process::{Child, ChildStderr, ChildStdout, Command},
     sync::watch,
     task::spawn_local,
 };
@@ -35,16 +35,25 @@ use crate::{
     shared::single_query_input::capture_single_query_input_failure, spawn_failure::spawn_failure,
 };
 
+#[derive(Clone, Copy)]
+pub enum CommandStdin {
+    Piped,
+    Null,
+}
+
 pub fn spawn_command(
     binary: &str,
     child_path: Option<&OsStr>,
-    stdin: fn() -> Stdio,
+    stdin: CommandStdin,
     configure: impl Fn(&mut Command),
 ) -> ExecutorResult<Child> {
     spawn_with_child_path(binary, child_path, |command| {
         configure(command);
         command
-            .stdin(stdin())
+            .stdin(match stdin {
+                CommandStdin::Piped => Stdio::piped(),
+                CommandStdin::Null => Stdio::null(),
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -106,47 +115,6 @@ pub fn check_exit(code: i32, stdout: &str, stderr: &str, command: &str) -> Execu
     .into())
 }
 
-pub struct StreamingCommand {
-    kill_on_unwind: Option<ChildKillGuard>,
-    child: Child,
-}
-
-impl StreamingCommand {
-    pub fn new(child: Child) -> Self {
-        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
-        Self {
-            child,
-            kill_on_unwind,
-        }
-    }
-
-    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
-        self.child.stdin.take()
-    }
-
-    pub fn supervise(
-        mut self,
-        missing_stdout: &'static str,
-    ) -> ExecutorResult<(Rc<CommandChild>, CommandReaders)> {
-        let stdout = self.child.stdout.take().ok_or(missing_stdout)?;
-        let stderr = self.child.stderr.take();
-        let child = Rc::new(CommandChild::supervise(
-            self.child,
-            self.kill_on_unwind
-                .as_ref()
-                .map(ChildKillGuard::disarm_handle),
-        ));
-        Ok((
-            child,
-            CommandReaders {
-                stdout,
-                stderr,
-                kill_on_unwind: self.kill_on_unwind,
-            },
-        ))
-    }
-}
-
 pub struct CommandDiagnostics {
     pub provider: &'static str,
     pub stdout_site: &'static str,
@@ -154,6 +122,7 @@ pub struct CommandDiagnostics {
     pub termination_site: &'static str,
 }
 
+#[must_use]
 pub struct CommandReaders {
     stdout: ChildStdout,
     stderr: Option<ChildStderr>,
@@ -161,12 +130,29 @@ pub struct CommandReaders {
 }
 
 impl CommandReaders {
+    pub fn supervise(
+        mut child: Child,
+        kill_on_unwind: Option<ChildKillGuard>,
+        missing_stdout: &'static str,
+    ) -> ExecutorResult<(Rc<CommandChild>, Self)> {
+        let readers = Self {
+            stdout: child.stdout.take().ok_or(missing_stdout)?,
+            stderr: child.stderr.take(),
+            kill_on_unwind,
+        };
+        let disarm = readers
+            .kill_on_unwind
+            .as_ref()
+            .map(ChildKillGuard::disarm_handle);
+        Ok((Rc::new(CommandChild::supervise(child, disarm)), readers))
+    }
+
     pub fn start<F: Future<Output = ()> + 'static>(
         self,
         diagnostics: &'static CommandDiagnostics,
         logger: Rc<dyn AgentLogger>,
         reader: impl FnOnce(ChildStdout) -> F + 'static,
-        session_id: impl Fn() -> Value + Clone + 'static,
+        session_id: impl FnOnce() -> String + Clone + 'static,
         abandoned: impl FnOnce(Option<&PanicReport>) + 'static,
     ) {
         let Self {
@@ -203,7 +189,7 @@ impl CommandReaders {
                             report.log_agent(
                                 logger.as_ref(),
                                 &format!("{} stdout reader failed.", diagnostics.provider),
-                                &[("sessionId", session_id())],
+                                &[("sessionId", Value::String(session_id()))],
                             );
                         }
                     }
@@ -228,75 +214,20 @@ impl CommandReaders {
     }
 }
 
-pub struct JsonLineReader {
-    stdout: BufReader<ChildStdout>,
-    bytes: Vec<u8>,
-    strip_bom: bool,
-}
-
-impl JsonLineReader {
-    pub fn new(stdout: ChildStdout) -> Self {
-        Self {
-            stdout: BufReader::new(stdout),
-            bytes: Vec::new(),
-            strip_bom: false,
-        }
-    }
-
-    pub fn strip_initial_bom(mut self) -> Self {
-        self.strip_bom = true;
-        self
-    }
-
-    pub async fn next(&mut self) -> io::Result<Option<serde_json::Result<Value>>> {
-        loop {
-            self.bytes.clear();
-            self.stdout.read_until(b'\n', &mut self.bytes).await?;
-            if !self.bytes.ends_with(b"\n") {
-                return Ok(None);
-            }
-            let text = String::from_utf8_lossy(&self.bytes);
-            let text = if std::mem::take(&mut self.strip_bom) {
-                text.strip_prefix('\u{feff}').unwrap_or(&text)
-            } else {
-                &text
-            };
-            if !trim(text).is_empty() {
-                return Ok(Some(js_json::parse(text)));
-            }
-        }
-    }
-}
-
-/// Terminates on cancellation, but leaves the sender in charge of settling the write.
-pub async fn send_prompt<T>(
-    signal: Option<&CancellationToken>,
-    send: impl Future<Output = T>,
-    terminate: impl FnOnce(),
-) -> T {
-    tokio::pin!(send);
-    match signal {
-        None => send.await,
-        Some(signal) => tokio::select! {
-            biased;
-            () = signal.cancelled() => {
-                terminate();
-                send.await
-            }
-            result = &mut send => result,
-        },
-    }
-}
-
 pub type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
 
-pub fn start_termination(
+pub fn start_termination<F: Future<Output = bool> + 'static>(
     slot: &RefCell<Option<Termination>>,
-    settled: impl Future<Output = bool> + 'static,
     diagnostics: &'static CommandDiagnostics,
     logger: Rc<dyn AgentLogger>,
-    session_id: String,
+    begin: impl FnOnce() -> Option<(String, F)>,
 ) -> Termination {
+    if let Some(termination) = slot.borrow().clone() {
+        return termination;
+    }
+    let Some((session_id, settled)) = begin() else {
+        return async { Ok(true) }.boxed_local().shared();
+    };
     // Contains the termination before sharing it so its failure settles every waiter.
     let termination = contain_future(diagnostics.termination_site, {
         let (logger, session_id) = (logger.clone(), session_id.clone());
@@ -309,7 +240,7 @@ pub fn start_termination(
                         "{} process exit unconfirmed after SIGKILL.",
                         diagnostics.provider
                     ),
-                    Some(&session_fields(&json!(session_id))),
+                    Some(&session_fields(&session_id)),
                 );
             }
             exited
@@ -320,7 +251,7 @@ pub fn start_termination(
             report.log_agent(
                 logger.as_ref(),
                 &format!("{} process termination failed", diagnostics.provider),
-                &[("sessionId", json!(session_id))],
+                &[("sessionId", Value::String(session_id))],
             );
             report.summary()
         })
@@ -332,8 +263,8 @@ pub fn start_termination(
     termination
 }
 
-fn session_fields(session_id: &Value) -> indexmap::IndexMap<String, js_json::Opaque> {
-    [("sessionId".to_owned(), session_id.clone().into())].into()
+fn session_fields(session_id: &str) -> indexmap::IndexMap<String, js_json::Opaque> {
+    [("sessionId".to_owned(), json!(session_id).into())].into()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -465,4 +396,136 @@ pub fn exit_code(status: ExitStatus) -> i32 {
         }
     }
     status.code().unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::RecordingLogger;
+    use std::{future::ready, time::Duration};
+    use tokio::{sync::oneshot, task::LocalSet, time::timeout};
+
+    const LIMIT: Duration = Duration::from_secs(5);
+    const DIAGNOSTICS: CommandDiagnostics = CommandDiagnostics {
+        provider: "Synthetic CLI",
+        stdout_site: "command_runner.reader",
+        abandoned_reader_site: "command_runner.abandoned",
+        termination_site: "command_runner.termination",
+    };
+
+    #[cfg(unix)]
+    fn parked_child() -> (Child, tokio::process::ChildStdin, CommandReaders) {
+        let mut child = Command::new("sh")
+            .args(["-c", "read line"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let readers = CommandReaders {
+            stdout: child.stdout.take().unwrap(),
+            stderr: None,
+            kill_on_unwind: child.id().map(ChildKillGuard::new_process),
+        };
+        (child, stdin, readers)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unpolled_reader_drop_kills_the_child() {
+        // Keeping the child outside the LocalSet isolates the reader's kill guard.
+        let (mut child, _stdin, readers) = parked_child();
+        let (polled, started) = oneshot::channel();
+        let local = LocalSet::new();
+        local
+            .run_until(async {
+                readers.start(
+                    &DIAGNOSTICS,
+                    Rc::new(RecordingLogger::default()),
+                    |_| async { polled.send(()).unwrap() },
+                    String::new,
+                    |_| {},
+                );
+            })
+            .await;
+        drop(local);
+
+        assert!(
+            timeout(LIMIT, started).await.unwrap().is_err(),
+            "reader was already polled"
+        );
+        let status = timeout(LIMIT, child.wait())
+            .await
+            .expect("reader left the child running")
+            .unwrap();
+        assert_eq!(exit_code(status), 128 + libc::SIGKILL);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn suspended_reader_drop_settles_the_turn() {
+        let (_child, _stdin, readers) = parked_child();
+        let (polled, started) = oneshot::channel();
+        let (settle, settled) = oneshot::channel();
+        let local = LocalSet::new();
+        local
+            .run_until(async {
+                readers.start(
+                    &DIAGNOSTICS,
+                    Rc::new(RecordingLogger::default()),
+                    |_| async {
+                        polled.send(()).unwrap();
+                        std::future::pending::<()>().await;
+                    },
+                    String::new,
+                    |report| {
+                        settle.send(report.is_none()).unwrap();
+                    },
+                );
+                timeout(LIMIT, started).await.unwrap().unwrap();
+            })
+            .await;
+        drop(local);
+
+        assert!(
+            timeout(LIMIT, settled)
+                .await
+                .unwrap()
+                .expect("dropped reader must settle without a panic report")
+        );
+    }
+
+    #[tokio::test]
+    async fn termination_contains_a_panic_before_sharing() {
+        LocalSet::new()
+            .run_until(async {
+                let slot = RefCell::new(None);
+                let logger = Rc::new(RecordingLogger::default());
+                let (release, parked) = oneshot::channel();
+                let first = start_termination(&slot, &DIAGNOSTICS, logger.clone(), || {
+                    Some(("synthetic".to_owned(), async {
+                        parked.await.unwrap();
+                        panic!("synthetic exit panic");
+                    }))
+                });
+                let second = start_termination(&slot, &DIAGNOSTICS, logger.clone(), || {
+                    Some(("unexpected restart".to_owned(), ready(true)))
+                });
+                release.send(()).unwrap();
+
+                let (first, second) = timeout(LIMIT, async { tokio::join!(first, second) })
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    first,
+                    Err("command_runner.termination panicked: synthetic exit panic".to_owned())
+                );
+                assert_eq!(second, first);
+                assert!(logger.has(|message, fields| message
+                    == "Synthetic CLI process termination failed"
+                    && fields["sessionId"] == "synthetic"));
+            })
+            .await;
+    }
 }

@@ -10,7 +10,6 @@ type TestPathLookup =
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
-    process::Stdio,
     rc::Rc,
     time::Duration,
 };
@@ -19,7 +18,6 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
-use futures::FutureExt;
 #[cfg(all(test, unix))]
 use futures::future::LocalBoxFuture;
 use garcon_agents_common::{
@@ -28,10 +26,11 @@ use garcon_agents_common::{
         publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
+        child_kill_guard::ChildKillGuard,
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
         command_runner::{
-            CommandChild, CommandDiagnostics, JsonLineReader, StreamingCommand, Termination,
-            collect_output, send_prompt, spawn_command, start_termination,
+            CommandChild, CommandDiagnostics, CommandReaders, CommandStdin, Termination,
+            collect_output, spawn_command, start_termination,
         },
         process_exit_fence::{
             DEFAULT_TIMINGS, ProcessExitFence, TerminationTimings, UnconfirmedProcessExit,
@@ -74,6 +73,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
     fs,
+    io::{AsyncBufReadExt, BufReader},
     process::ChildStdout,
     sync::{mpsc, oneshot},
     time::timeout,
@@ -291,7 +291,7 @@ async fn run_factory_exec(
     let binary = config.binary()?;
     let env = build_factory_environment(config, airgap)?;
     let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-    let child = spawn_command(&binary, path, Stdio::piped, |command| {
+    let child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
         command.args(args).env_clear().envs(&env);
     })?;
     collect_output(child, Some(prompt), "Factory", "Factory exec").await
@@ -701,16 +701,20 @@ impl FactoryCliRuntime {
             should_airgap_factory_invocation(&execution.model, resume),
         )?;
         let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-        let mut command =
-            StreamingCommand::new(spawn_command(&binary, path, Stdio::piped, |command| {
-                command
-                    .args(args)
-                    .current_dir(&execution.project_path)
-                    .env_clear()
-                    .envs(&env);
-            })?);
-        let mut stdin = command.take_stdin();
-        let (child, readers) = command.supervise("Factory process stdout is unavailable")?;
+        let mut child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
+            command
+                .args(args)
+                .current_dir(&execution.project_path)
+                .env_clear()
+                .envs(&env);
+        })?;
+        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
+        let mut stdin = child.stdin.take();
+        let (child, readers) = CommandReaders::supervise(
+            child,
+            kill_on_unwind,
+            "Factory process stdout is unavailable",
+        )?;
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         if !resume {
@@ -739,12 +743,22 @@ impl FactoryCliRuntime {
             .as_ref()
             .map(|admission| admission.signal());
         assert_factory_execution_open(execution)?;
-        let failed = send_prompt(
-            signal,
-            capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory"),
-            || drop(self.terminate(session, turn)),
-        )
-        .await;
+        let failed = {
+            let sending =
+                capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory");
+            tokio::pin!(sending);
+            match signal {
+                None => sending.await,
+                Some(signal) => tokio::select! {
+                    biased;
+                    () = signal.cancelled() => {
+                        drop(self.terminate(session, turn));
+                        sending.await
+                    }
+                    result = &mut sending => result,
+                },
+            }
+        };
         drop(stdin);
         if let Some(error) = failed {
             return Err(child
@@ -764,29 +778,40 @@ impl FactoryCliRuntime {
         // Pipe draining is independent of event routing, including native path discovery.
         let (send, mut receive) = mpsc::channel(256);
         let read = async {
-            let mut stdout = JsonLineReader::new(stdout);
+            let mut stdout = BufReader::new(stdout);
+            let mut bytes = Vec::new();
             loop {
-                match stdout.next().await {
-                    Ok(Some(Ok(event))) => {
+                bytes.clear();
+                if let Err(error) = stdout.read_until(b'\n', &mut bytes).await {
+                    self.0.logger.warn(
+                        "Factory stdout read failed.",
+                        Some(&fields([
+                            ("sessionId", json!(&*session.id.borrow())),
+                            ("error", json!(error.to_string())),
+                        ])),
+                    );
+                    break;
+                }
+                if !bytes.ends_with(b"\n") {
+                    break;
+                }
+                let event = {
+                    let text = String::from_utf8_lossy(&bytes);
+                    if trim(&text).is_empty() {
+                        continue;
+                    }
+                    js_json::parse(&text)
+                };
+                match event {
+                    Ok(event) => {
                         if send.send(event).await.is_err() {
                             break;
                         }
                     }
-                    Ok(Some(Err(_))) => self.0.logger.warn(
+                    Err(_) => self.0.logger.warn(
                         "Factory emitted invalid JSON.",
                         Some(&fields([("sessionId", json!(&*session.id.borrow()))])),
                     ),
-                    Ok(None) => break,
-                    Err(error) => {
-                        self.0.logger.warn(
-                            "Factory stdout read failed.",
-                            Some(&fields([
-                                ("sessionId", json!(&*session.id.borrow())),
-                                ("error", json!(error.to_string())),
-                            ])),
-                        );
-                        break;
-                    }
                 }
             }
             drop(send);
@@ -1087,7 +1112,7 @@ impl FactoryCliRuntime {
                 &*self.0.logger,
                 "Factory publisher rejected an event.",
                 &[
-                    ("sessionId", session_log_id(session)),
+                    ("sessionId", Value::String(session_log_id(session))),
                     ("eventType", json!(event_type)),
                 ],
             );
@@ -1114,30 +1139,28 @@ impl FactoryCliRuntime {
     }
 
     fn terminate(&self, session: &Session, turn: &Turn) -> Termination {
-        if let Some(termination) = &*turn.termination.borrow() {
-            return termination.clone();
-        }
-        turn.aborted.set(true);
-        let process = turn.process.borrow().clone();
-        let Some(process) = process else {
-            retire_source(session, turn);
-            self.complete_turn(session, turn);
-            return async { Ok(true) }.boxed_local().shared();
-        };
-        let id = session.id.borrow().clone();
-        let settled = self.0.exits.terminate(&session.exit_key(), process, {
-            let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
-            move || {
-                retire_source(&session, &turn);
-                runtime.complete_turn(&session, &turn);
-            }
-        });
         start_termination(
             &turn.termination,
-            settled,
             &COMMAND_DIAGNOSTICS,
             self.0.logger.clone(),
-            id,
+            || {
+                turn.aborted.set(true);
+                let process = turn.process.borrow().clone();
+                let Some(process) = process else {
+                    retire_source(session, turn);
+                    self.complete_turn(session, turn);
+                    return None;
+                };
+                let id = session.id.borrow().clone();
+                let settled = self.0.exits.terminate(&session.exit_key(), process, {
+                    let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
+                    move || {
+                        retire_source(&session, &turn);
+                        runtime.complete_turn(&session, &turn);
+                    }
+                });
+                Some((id, settled))
+            },
         )
     }
 
@@ -1267,11 +1290,11 @@ fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaqu
 }
 
 /// The session ID a Factory log names, before Droid reports one.
-fn session_log_id(session: &Session) -> Value {
+fn session_log_id(session: &Session) -> String {
     let id = session.id.borrow();
-    json!(if id.is_empty() {
-        "pending"
+    if id.is_empty() {
+        "pending".to_owned()
     } else {
-        id.as_str()
-    })
+        id.clone()
+    }
 }

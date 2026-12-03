@@ -2,8 +2,10 @@ use std::{
     future::{Future, pending},
     os::unix::process::ExitStatusExt,
     path::Path,
+    process::Stdio,
 };
 
+use futures::FutureExt;
 use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_agents_common::lifecycle::command_runner::exit_code;
 use garcon_interface::host::AgentEnvironmentReader;

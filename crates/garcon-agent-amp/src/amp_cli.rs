@@ -7,11 +7,9 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     io,
-    process::Stdio,
     rc::{Rc, Weak},
 };
 
-use futures::FutureExt;
 use garcon_agents_common::{
     chats::artificial_native_path::create_artificial_native_path,
     execution::admission::check_signal,
@@ -23,9 +21,8 @@ use garcon_agents_common::{
         child_kill_guard::ChildKillGuard,
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
         command_runner::{
-            CommandChild, CommandDiagnostics, JsonLineReader, StreamingCommand, Termination,
-            check_exit, collect_output, decode_output, exit_code, send_prompt, spawn_command,
-            start_termination,
+            CommandChild, CommandDiagnostics, CommandReaders, CommandStdin, Termination,
+            check_exit, collect_output, decode_output, exit_code, spawn_command, start_termination,
         },
         process_exit_fence::{ProcessExitFence, TerminationTimings, UnconfirmedProcessExit},
     },
@@ -60,7 +57,7 @@ use garcon_js::{
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout},
     sync::{Mutex, oneshot},
 };
@@ -128,7 +125,11 @@ fn spawn_amp_command(
     config: &AmpConfig,
 ) -> ExecutorResult<Child> {
     let binary = config.binary()?;
-    let stdin: fn() -> Stdio = if has_input { Stdio::piped } else { Stdio::null };
+    let stdin = if has_input {
+        CommandStdin::Piped
+    } else {
+        CommandStdin::Null
+    };
     spawn_command(&binary, None, stdin, |command| {
         command.args(args);
         if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
@@ -577,15 +578,16 @@ impl AmpCliRuntime {
                 ("arguments", json!(args)),
             ])),
         );
-        let mut command =
-            StreamingCommand::new(spawn_command(&binary, None, Stdio::piped, |command| {
-                command.args(args.iter().copied());
-                if !request.execution.project_path.is_empty() {
-                    command.current_dir(&request.execution.project_path);
-                }
-            })?);
-        *turn.stdin.lock().await = command.take_stdin();
-        let (child, readers) = command.supervise("Amp process stdout is unavailable")?;
+        let mut child = spawn_command(&binary, None, CommandStdin::Piped, |command| {
+            command.args(args.as_slice());
+            if !request.execution.project_path.is_empty() {
+                command.current_dir(&request.execution.project_path);
+            }
+        })?;
+        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
+        *turn.stdin.lock().await = child.stdin.take();
+        let (child, readers) =
+            CommandReaders::supervise(child, kill_on_unwind, "Amp process stdout is unavailable")?;
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         readers.start(
@@ -597,8 +599,8 @@ impl AmpCliRuntime {
                 move |stdout| async move { runtime.read_stdout(session, turn, child, stdout).await }
             },
             {
-                let session = session.clone();
-                move || json!(session.id)
+                let id = session.id.clone();
+                move || id
             },
             {
                 let (runtime, session, turn, child) =
@@ -623,10 +625,21 @@ impl AmpCliRuntime {
             &request.execution.attachments,
             false,
         );
-        let result = send_prompt(signal, write_input(turn, &frame), || {
-            drop(self.terminate(session, turn));
-        })
-        .await;
+        let result = {
+            let sending = write_input(turn, &frame);
+            tokio::pin!(sending);
+            match signal {
+                None => sending.await,
+                Some(signal) => tokio::select! {
+                    biased;
+                    () = signal.cancelled() => {
+                        drop(self.terminate(session, turn));
+                        sending.await
+                    }
+                    result = &mut sending => result,
+                },
+            }
+        };
         if let Err(error) = result {
             return Err(child
                 .prompt_failure("Amp", error, &turn.aborted, signal)
@@ -642,27 +655,41 @@ impl AmpCliRuntime {
         child: Rc<CommandChild>,
         stdout: ChildStdout,
     ) {
-        let mut stdout = JsonLineReader::new(stdout).strip_initial_bom();
+        let mut stdout = BufReader::new(stdout);
+        let mut bytes = Vec::new();
+        let mut first = true;
         loop {
-            match stdout.next().await {
-                Ok(Some(Ok(value))) => self.route_message(&session, &turn, &value),
-                Ok(Some(Err(_))) => self.0.logger.warn(
+            bytes.clear();
+            if let Err(error) = stdout.read_until(b'\n', &mut bytes).await {
+                if !turn.aborted.get() {
+                    self.0.logger.error(
+                        "Amp stdout read failed.",
+                        Some(&fields([
+                            ("sessionId", json!(session.id)),
+                            ("error", json!(error.to_string())),
+                        ])),
+                    );
+                }
+                break;
+            }
+            if !bytes.ends_with(b"\n") {
+                break;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let text = if std::mem::take(&mut first) {
+                text.strip_prefix('\u{feff}').unwrap_or(&text)
+            } else {
+                &text
+            };
+            if trim(text).is_empty() {
+                continue;
+            }
+            match js_json::parse(text) {
+                Ok(value) => self.route_message(&session, &turn, &value),
+                Err(_) => self.0.logger.warn(
                     "Amp emitted invalid JSON.",
                     Some(&fields([("sessionId", json!(session.id))])),
                 ),
-                Ok(None) => break,
-                Err(error) => {
-                    if !turn.aborted.get() {
-                        self.0.logger.error(
-                            "Amp stdout read failed.",
-                            Some(&fields([
-                                ("sessionId", json!(session.id)),
-                                ("error", json!(error.to_string())),
-                            ])),
-                        );
-                    }
-                    break;
-                }
             }
         }
         let exit = child.wait().await;
@@ -1039,29 +1066,27 @@ impl AmpCliRuntime {
     }
 
     fn terminate(&self, session: &Session, turn: &Turn) -> Termination {
-        if let Some(termination) = &*turn.termination.borrow() {
-            return termination.clone();
-        }
-        turn.aborted.set(true);
-        let process = turn.process.borrow().clone();
-        let Some(process) = process else {
-            self.retire_source(session, turn);
-            self.complete_turn(session, turn);
-            return async { Ok(true) }.boxed_local().shared();
-        };
-        let settled = self.0.exits.terminate(&session.id, process, {
-            let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
-            move || {
-                runtime.retire_source(&session, &turn);
-                runtime.complete_turn(&session, &turn);
-            }
-        });
         start_termination(
             &turn.termination,
-            settled,
             &COMMAND_DIAGNOSTICS,
             self.0.logger.clone(),
-            session.id.clone(),
+            || {
+                turn.aborted.set(true);
+                let process = turn.process.borrow().clone();
+                let Some(process) = process else {
+                    self.retire_source(session, turn);
+                    self.complete_turn(session, turn);
+                    return None;
+                };
+                let settled = self.0.exits.terminate(&session.id, process, {
+                    let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
+                    move || {
+                        runtime.retire_source(&session, &turn);
+                        runtime.complete_turn(&session, &turn);
+                    }
+                });
+                Some((session.id.clone(), settled))
+            },
         )
     }
 
