@@ -56,7 +56,7 @@ async function holdReferenceOperation(fixture: IntegrationFixture, role: Role, o
       try {
         if (operation === 'read') await client.getTicketBootstrap();
         else await client.mutateTicket({ requestId, expectedStoreId: storeId, payload: {
-          action: 'create', input: { title: 'Stale invocation must not create this ticket', project: { project } },
+          action: 'create', input: { title: 'Stale invocation must not create this ticket', project },
         } });
         return { kind: 'success' };
       } catch (error) {
