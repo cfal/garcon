@@ -25,6 +25,7 @@ members = [
   "crates/garcon-executor",
   "crates/garcon-http",
   "crates/garcon-interface",
+  "crates/garcon-ipc",
   "crates/garcon-js",
   "crates/garcon-ledger",
   "crates/garcon-link",
@@ -51,6 +52,7 @@ garcon-execution = { path = "crates/garcon-execution" }
 garcon-executor = { path = "crates/garcon-executor" }
 garcon-http = { path = "crates/garcon-http" }
 garcon-interface = { path = "crates/garcon-interface" }
+garcon-ipc = { path = "crates/garcon-ipc" }
 garcon-js = { path = "crates/garcon-js" }
 garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }

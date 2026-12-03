@@ -1518,6 +1518,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-ipc"
+version = "0.0.0"
+dependencies = [
+ "garcon-contract",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "garcon-js"
 version = "0.0.0"
 dependencies = [

@@ -36,6 +36,31 @@ jobs:
       - name: Check native Git for the executor RPC fixture
         run: git --version
 
+      - name: Test local CLI IPC with two Windows accounts
+        working-directory: server
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = "garcon_ipc_$PID"
+          $password = [guid]::NewGuid().ToString() + 'gA7!'
+          Write-Output "::add-mask::$password"
+          $user = New-LocalUser -Name $account -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+          try {
+            $users = 'S-1-5-32-545'
+            if (-not (Get-LocalGroupMember -SID $users | Where-Object SID -eq $user.SID)) {
+              Add-LocalGroupMember -SID $users -Member $account
+            }
+            Write-Output "Windows version: $((Get-CimInstance Win32_OperatingSystem).Version)"
+            $env:GARCON_IPC_TEST_ACCOUNT = $account
+            $env:GARCON_IPC_TEST_PASSWORD = $password
+            $env:GARCON_IPC_REQUIRE_SECOND_ACCOUNT = '1'
+            cargo test --locked -p garcon-ipc --lib -- --show-output
+            $result = $LASTEXITCODE
+          } finally {
+            Remove-Item Env:GARCON_IPC_TEST_ACCOUNT, Env:GARCON_IPC_TEST_PASSWORD, Env:GARCON_IPC_REQUIRE_SECOND_ACCOUNT
+            Remove-LocalUser -Name $account
+          }
+          exit $result
+
       - name: Test the controller
         working-directory: server
         run: |
