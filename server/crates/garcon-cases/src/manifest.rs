@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::compare::first_difference_exact;
+use crate::markers;
 
 pub struct KnownDifference {
     pub result: Value,
@@ -116,6 +117,16 @@ fn attach_known(line: &str, cases: &mut [RecordedCase]) -> Result<(), String> {
     if matches.next().is_some() || case.known.is_some() {
         return Err(format!(
             "ambiguous or duplicate known difference for {}",
+            case.id
+        ));
+    }
+    if matches!(
+        markers::kind(&case.result),
+        Some("returned-error" | "rejection")
+    ) && markers::kind(result) == Some("error")
+    {
+        return Err(format!(
+            "{}: approved Error outcome kind not recorded; use returned-error or rejection",
             case.id
         ));
     }

@@ -1,5 +1,6 @@
 import { captureStep, type Capture } from './capture.js';
 import { startServer, type ServerBuild } from './environment.js';
+import { InvalidHttpFraming } from './http-framing.js';
 import { diskNormalizer, normalizeCapture, volatileValues, type Normalization } from './normalize.js';
 import {
   dayPlaceholders, resolvePlaceholders, responseIdentifiers, stepTexts, type Placeholders,
@@ -91,6 +92,7 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
         }
         capture = normalizeCapture(raw, server, { carried: [...carried], days });
       } catch (error) {
+        if (error instanceof InvalidHttpFraming) throw new Error(`${step.name}: ${error.message}`, { cause: error });
         capture = { error: error instanceof Error ? error.message : String(error) };
       }
       runs.push({ name: step.name, capture });

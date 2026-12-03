@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { projectHttpFraming, requireStableHttpFraming } from './http-framing.js';
 import type { Scenario } from './scenario.js';
 import { mergeRecordings, wildcardPaths, type Json } from './wildcard.js';
 import type { CaseRun } from './runner.js';
@@ -32,7 +33,10 @@ export function mergeRuns(scenario: Scenario, first: CaseRun[], second: CaseRun[
   return {
     scenario: scenario.name,
     cases: first.map((run, index) => {
-      const expected = mergeRecordings(run.capture, second[index].capture);
+      const left = projectHttpFraming(run.capture);
+      const right = projectHttpFraming(second[index].capture);
+      requireStableHttpFraming(left, right, `${scenario.name}/${run.name}`);
+      const expected = mergeRecordings(left, right);
       return { name: run.name, expected, noise: wildcardPaths(expected) };
     }),
   };

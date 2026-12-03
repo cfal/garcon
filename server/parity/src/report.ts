@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Golden } from './golden.js';
+import { replayHttpFraming } from './http-framing.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { CaseRun } from './runner.js';
 import { DISK_SNAPSHOT } from './scenario.js';
@@ -32,7 +33,7 @@ export function compareScenario(golden: Golden | null, runs: CaseRun[], scenario
     const caseApprovals = approvals.filter((entry) => entry.case === expected.name);
     const difference: Difference | null = unresolvedPlaceholder !== undefined
       ? { path: '$.request', kind: 'missing', expected: 'all response placeholders resolved', actual: unresolvedPlaceholder }
-      : compareWithKnown(expected.expected, run.capture, caseApprovals);
+      : compareWithKnown(...replayHttpFraming(expected.expected, run.capture), caseApprovals);
     return result(expected.name, difference);
   });
   // A step added without recording again would otherwise never be checked.

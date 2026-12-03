@@ -1,23 +1,60 @@
-const layouts: readonly (readonly [original: string, ...later: string[]])[] = [
-  ['rust', 'crates', 'server/crates'],
+const crateLayouts = ['rust', 'crates', 'server/crates'] as const;
+const parityLayouts = ['rust/parity', 'parity', 'server/parity'] as const;
+const layouts = [
+  crateLayouts,
   ['server', 'legacy/server', 'server/legacy/server'],
   ['server-agents', 'legacy/server-agents', 'server/legacy/server-agents'],
   ['cli', 'legacy/cli', 'server/legacy/cli'],
-  ['rust/parity', 'parity', 'server/parity'],
-];
+  parityLayouts,
+] as const satisfies readonly (readonly [original: string, ...later: string[]])[];
 
 export const layoutRootPaths: readonly string[] = layouts.flat()
   .sort((left, right) => right.length - left.length);
 
+const workspaces = [{ directory: '.', generation: 1 }, { directory: 'server', generation: 2 }] as const;
+export const workspaceToolchain = 'rust-toolchain.toml';
+export const workspaceTarget = 'target';
+const workspaceFiles = ['Cargo.toml', 'Cargo.lock', workspaceToolchain, 'clippy.toml', workspaceTarget];
+const nestedWorkspace = workspaces[1].directory;
+export const workspaceDirectories = workspaces.map(workspace => workspace.directory).filter(path => path !== '.');
 const serverWorkspaceEntries = new Set([
-  'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'crates', 'legacy', 'parity', 'target',
+  ...workspaceFiles,
+  ...layoutRootPaths.filter(path => path.startsWith(nestedWorkspace + '/')).map(path => path.split('/')[1]!),
 ]);
+const topDirectory = (path: string) => path.split('/')[0]!;
+const layoutDirectories = new Set(layoutRootPaths.map(topDirectory));
+export const layoutReferencePrefixes = [...layoutDirectories, workspaceTarget];
+const workspacePath = (directory: string, path: string) => directory === '.' ? path : directory + '/' + path;
+const contains = (directory: string, path: string) => path === directory || path.startsWith(directory + '/');
+
+/** Checkout paths are selected by the tracked manifest, not by history ordering. */
+export function checkoutLayout(files: readonly string[]) {
+  const matched = workspaces.filter(workspace => files.includes(workspacePath(workspace.directory, 'Cargo.toml')));
+  if (matched.length !== 1) throw new Error('Expected exactly one Cargo workspace layout');
+  const { directory, generation } = matched[0]!;
+  const active = new Set<string>(layouts.map(layout => layout[generation]));
+  const activeDirectories = new Set([...active].map(topDirectory));
+  const artifacts = workspaces.flatMap(workspace => workspaceFiles.map(path => ({
+    path: workspacePath(workspace.directory, path),
+    active: workspace.directory === directory,
+  })));
+  function retired(path: string): boolean {
+    if (path === directory) return false;
+    const artifact = artifacts.find(artifact => contains(artifact.path, path));
+    if (artifact) return !artifact.active;
+    const root = layoutRoot(path);
+    if (root !== undefined) return !active.has(root);
+    const top = topDirectory(path);
+    return layoutDirectories.has(top) && !activeDirectories.has(top);
+  }
+  return { retired, crateRoot: crateLayouts[generation], parityRoot: parityLayouts[generation] };
+}
 
 /** The root of a file or glob in the layout it names. */
 export function layoutRoot(path: string): string | undefined {
   const relative = path.startsWith('./') ? path.slice(2) : path;
   const root = layoutRootPaths.find(root => relative === root || relative.startsWith(`${root}/`));
-  if (root === 'server' && serverWorkspaceEntries.has(relative.split('/')[1]!)) return undefined;
+  if (root === nestedWorkspace && serverWorkspaceEntries.has(relative.split('/')[1]!)) return undefined;
   return root;
 }
 
@@ -26,7 +63,7 @@ export function canonicalPath(path: string): string {
   const prefix = path.startsWith('./') ? './' : '';
   const root = layoutRoot(path);
   if (!root) return path;
-  const [original] = layouts.find(layout => layout.includes(root))!;
+  const [original] = layouts.find(layout => (layout as readonly string[]).includes(root))!;
   return `${prefix}${original}${path.slice(prefix.length + root.length)}`;
 }
 

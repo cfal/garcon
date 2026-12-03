@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { childPath, isObject, mergeRecordings, wildcardPaths, type Json } from '../wildcard.js';
+import { compareResult, firstOrderDifference, recordedErrorOutcome } from './comparison.js';
 
 export const CASES_FILE = 'cases.jsonl';
 export const MANIFEST_FILE = 'manifest.json';
@@ -84,11 +85,29 @@ export interface Merge {
   noise: string[];
 }
 
-// The value of the first run, or the two merged where they differ.
-export function sameJson(first: Json | undefined, second: Json | undefined): Json {
-  if (JSON.stringify(first) === JSON.stringify(second) && first !== undefined) return first;
-  assertStableUnits(first, second, '$.result');
-  return mergeRecordings(first, second);
+// Merges the samples only if their result can replay both observations.
+export function mergeResults(fn: string, first: Json | undefined, second: Json | undefined): Json {
+  const path = '$.result';
+  const identical = first !== undefined && JSON.stringify(first) === JSON.stringify(second);
+  if (!identical) {
+    if (first !== undefined && second !== undefined) {
+      const before = recordedErrorOutcome(first);
+      const after = recordedErrorOutcome(second);
+      if (before !== after && (before === 'returned' || before === 'rejected' || after === 'returned' || after === 'rejected')) {
+        throw new Error(`${fn}: Error outcome kind differs across recording runs at ${path}`);
+      }
+      const order = firstOrderDifference(first, second, path);
+      if (order) throw new Error(`${fn}: Object key order differs across recording runs at ${order.path}`);
+    }
+    assertStableUnits(first, second, path);
+  }
+  const result = identical ? first : mergeRecordings(first, second, 'recorded');
+  for (const [run, sample] of [['first', first], ['second', second]] as const) {
+    if (sample === undefined) continue;
+    const difference = compareResult(result, sample, path);
+    if (difference) throw new Error(`${fn}: Merged result does not match the ${run} recording run at ${difference.path} (${difference.kind})`);
+  }
+  return result;
 }
 
 function assertStableUnits(first: Json | undefined, second: Json | undefined, path: string): void {
@@ -181,7 +200,7 @@ export function mergeCaptured(first: CaptureRecord[], second: CaptureRecord[]): 
     const length = Math.max(here?.results.length ?? 0, there?.results.length ?? 0);
     for (let index = 0; index < length; index += 1) {
       // Equal results are kept as recorded, in the original's key order.
-      const result = sameJson(here?.results[index], there?.results[index]);
+      const result = mergeResults(fn, here?.results[index], there?.results[index]);
       const text = JSON.stringify(result);
       if (seen.has(text)) continue;
       seen.add(text);
@@ -200,6 +219,8 @@ export function mergeCaptured(first: CaptureRecord[], second: CaptureRecord[]): 
 }
 
 export async function writeCases(outDirectory: string, cases: RecordedCase[], manifest: Omit<Manifest, 'cases' | 'sha256'>): Promise<Manifest> {
+  const legacy = cases.find(({ result }) => recordedErrorOutcome(result) === 'unrecorded');
+  if (legacy) throw new Error(`Cannot write ${legacy.id}: Error outcome kind not recorded`);
   const text = cases.map((entry) => `${JSON.stringify({ id: entry.id, fn: entry.fn, args: entry.args, result: entry.result, origin: entry.origin })}\n`).join('');
   const sha256 = createHash('sha256').update(text).digest('hex');
   const written: Manifest = { ...manifest, cases: cases.length, sha256 };

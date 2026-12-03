@@ -27,6 +27,7 @@ const server = Bun.serve({
   async fetch(request, server) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/probe-invalid-head') return new Response(null, { headers: { 'Content-Type': 'invalid' } });
     if (path === '/probe-ws' && server.upgrade(request)) return;
     if (path === '/api/v1/auth/login') {
       // As the original, it signs nobody in while authentication is disabled.
