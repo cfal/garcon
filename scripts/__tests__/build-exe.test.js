@@ -82,6 +82,23 @@ describe('Rust packaging', () => {
     });
   });
 
+  test('all four shipped binaries select mimalloc only on musl', async () => {
+    const musl = 'cfg(target_env = "musl")';
+    for (const name of rustBundleBinaries) {
+      const crate = path.join(repoRoot, 'crates', name);
+      const manifest = Bun.TOML.parse(await Bun.file(path.join(crate, 'Cargo.toml')).text());
+      const tables = [['unconditional', manifest], ...Object.entries(manifest.target ?? {})];
+      const allocatorDependencies = tables.flatMap(([target, table]) =>
+        ['dependencies', 'build-dependencies', 'dev-dependencies'].flatMap(kind =>
+          table[kind]?.mimalloc ? [[target, kind, table[kind].mimalloc]] : []));
+      expect(allocatorDependencies).toEqual([[musl, 'dependencies', { workspace: true }]]);
+
+      const source = await Bun.file(path.join(crate, 'src/main.rs')).text();
+      expect(source.match(/#\[\s*global_allocator\s*\]/g)).toHaveLength(1);
+      expect(source).toContain(`#[${musl}]\n#[global_allocator]\nstatic ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;`);
+    }
+  });
+
   test('CI smoke-tests and replays the binaries built with the shipped profile', async () => {
     const workflow = Bun.YAML.parse(await Bun.file(path.join(repoRoot, '.github/workflows/rust-parity.yml')).text());
     const packaging = workflow.jobs['rust-dist'];

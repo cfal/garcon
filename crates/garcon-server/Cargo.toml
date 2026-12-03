@@ -15,6 +15,9 @@ garcon-controller.workspace = true
 garcon-executor.workspace = true
 garcon-interface.workspace = true
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 async-trait.workspace = true
 bytes = "1"
