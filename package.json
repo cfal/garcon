@@ -45,7 +45,7 @@
     "release:check": "bun scripts/release-version.js",
     "cli:original": "bun legacy/cli/main.ts",
     "server:original": "bun legacy/server/main.ts",
-    "start": "echo 'Garcon runs as a native binary: cargo run --release -p garcon-server -- [options], or a packaged garcon-server (see README.md).' 1>&2 && exit 1",
+    "start": "echo 'garcon runs as a native binary: cargo run --release -p garcon-server -- [options], or run a packaged garcon-server (see README.md).' 1>&2 && exit 1",
     "start:original": "bun scripts/start.js",
     "bench:chat-ingestion": "bun run --cwd web profile:chat-ingestion",
     "bench:eager-assets": "bun run --cwd web profile:eager-assets",

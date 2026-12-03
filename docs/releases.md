@@ -51,6 +51,9 @@ flowchart LR
 
 ## Inventory And Verification
 
+The Cargo workspace and packaging commands use the repository root.
+Packaging stages artifacts under `dist/`.
+
 The draft contains exactly 11 assets:
 
 - `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,

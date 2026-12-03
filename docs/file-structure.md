@@ -10,6 +10,7 @@ execution-node configuration are neither upgraded nor supported.
 ```text
 Cargo.toml, Cargo.lock     Rust workspace manifest and lock file
 rust-toolchain.toml        Rust toolchain pin shared by both Cargo workspaces
+target/                    Default Cargo build output (not tracked)
 crates/                    Native server, controller, executor and CLI, and their libraries
 parity/                    Record and replay harness: the native build against the reference
 legacy/

@@ -114,7 +114,7 @@ musl artifacts from those same sources. Use fresh config roots for each run.
 Do not change the product or update goldens to make a check pass.
 
 1. Build and package the musl worker as above. Build the host controller and
-   comparison worker with the shipped profile:
+   comparison worker with the shipped profile from the repository root:
    `cargo build --locked --profile dist -p garcon-controller -p garcon-server -p garcon-executor`.
    Record the source, toolchain versions, `stat -c %s` size, and SHA-256 of
    both executors.
@@ -128,7 +128,7 @@ Do not change the product or update goldens to make a check pass.
    (a terminal shell on PATH runs with a shebang; without it the terminal is
    created and exits at once with code 1, and Git through a shebang-less wrapper
    on PATH fails with an exec format error). Run the ordinary smoke with `"$host"` alone as control.
-3. For each of `$host/garcon-executor` and `$static`, run:
+3. For each of `$host/garcon-executor` and `$static`, run from the checkout root:
 
    ```bash
    GARCON_TEST_RUST_EXECUTOR_BINARY="$worker" \

@@ -210,6 +210,15 @@ test('applies the lane and stack independently of inherited fixture selectors', 
   expect(() => parseStack('rust,original,original,extra')).toThrow('Invalid stack');
 });
 
+test('resolves relative Cargo output from the workspace root', () => {
+  const command = process.platform === 'win32' ? 'garcon-server.exe' : 'garcon-server';
+  const stack = parseStack('rust,original,original');
+  for (const target of ['', 'scratch/target']) {
+    const environment = suiteEnvironment(process.cwd(), 'local', stack, { CARGO_TARGET_DIR: target });
+    expect(environment.GARCON_TEST_RUST_CONTROLLER_BINARY).toBe(join(process.cwd(), target, 'release', command));
+  }
+});
+
 test('launches suites with pinned workspace binaries ahead of the inherited PATH', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-path-'));
   const file = 'tests/e2e/path.test.ts';

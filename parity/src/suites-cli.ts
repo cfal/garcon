@@ -47,7 +47,7 @@ function parseLanes(value: string): Lane[] {
 
 export function suiteEnvironment(repoRoot: string, lane: Lane, [controller, worker, cli]: Stack, inherited = process.env) {
   const env = { ...inherited };
-  const target = inherited.CARGO_TARGET_DIR ? resolve(repoRoot, inherited.CARGO_TARGET_DIR) : join(repoRoot, 'target');
+  const target = resolve(repoRoot, inherited.CARGO_TARGET_DIR ?? 'target');
   const binary = (override: string | undefined, name: string) => override
     ? resolve(repoRoot, override)
     : join(target, 'release', process.platform === 'win32' ? `${name}.exe` : name);

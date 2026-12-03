@@ -87,6 +87,7 @@ describe('Rust packaging', () => {
     const packaging = workflow.jobs['rust-dist'];
     const run = (name) => packaging.steps.find((step) => step.name === name);
     const binaries = `target/${shippedRustProfile}`;
+    expect(run('Build the shipped binaries')['working-directory']).toBeUndefined();
     expect(run('Build the shipped binaries').run).toEndWith(
       `--profile ${shippedRustProfile} --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli`);
     expect(run('Run native smoke suites').env.GARCON_SMOKE_RELEASE_DIR).toBe(`\${{ github.workspace }}/${binaries}`);
@@ -99,6 +100,9 @@ describe('Rust packaging', () => {
     expect(JSON.stringify(packaging)).not.toContain('target/release');
     const tests = workflow.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
     expect(tests.length).toBeGreaterThan(0);
-    for (const step of tests) expect(step.run).toMatch(/ --release(?: |$)/);
+    for (const step of tests) {
+      expect(step['working-directory']).toBeUndefined();
+      expect(step.run).toMatch(/ --release(?: |$)/);
+    }
   });
 });

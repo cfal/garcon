@@ -39,14 +39,10 @@ async fn main() -> ExitCode {
         probe_mutations(url).await;
         return ExitCode::SUCCESS;
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let output = Command::new("bun")
-        .current_dir(root)
-        .arg("crates/garcon-cli/tests/oracles/http-policy.ts")
+        .current_dir(crate_dir.join("../.."))
+        .arg(crate_dir.join("tests/oracles/http-policy.ts"))
         .arg(env!("CARGO_BIN_EXE_garcon-cli"))
         .arg(std::env::current_exe().unwrap())
         .output()

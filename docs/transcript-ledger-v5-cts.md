@@ -288,7 +288,7 @@ release-only replay and hygiene evidence below.
 | 7     | `bun run test:integration:e2e`        | Lightpanda browser behavior                                                  |
 | 8     | `bun run test:integration:chromium`   | Strict browser geometry and reconnect cases                                  |
 | 9     | `bun run build`                       | Production build                                                             |
-| 10    | `timeout 30s target/release/garcon-server --port 0` | Isolated random-port startup of the release build (`cargo build --release -p garcon-server` first) |
+| 10    | `timeout 30s target/release/garcon-server --port 0` | Isolated random-port startup of the release build (`bun run rust:build` first) |
 
 Credential-backed `bun run test:live:claude`, `bun run test:live:codex`, and
 `bun run test:live:opencode` remain separate CI-only compatibility gates.

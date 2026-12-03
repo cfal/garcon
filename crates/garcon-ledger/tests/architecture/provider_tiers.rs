@@ -177,9 +177,10 @@ fn assert_pinned_binaries(read: &impl Fn(&str) -> String) {
 
 #[test]
 fn tlv5_l12_04_provider_evidence_matches_the_required_non_live_tiers() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let tests = root.join("crates/garcon-ledger/tests");
-    let native_providers: BTreeSet<_> = fs::read_dir(root.join("crates"))
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir.join("../..");
+    let tests = crate_dir.join("tests");
+    let native_providers: BTreeSet<_> = fs::read_dir(crate_dir.parent().unwrap())
         .unwrap()
         .map(Result::unwrap)
         .filter_map(|entry| {
@@ -209,7 +210,7 @@ fn tlv5_l12_04_provider_evidence_matches_the_required_non_live_tiers() {
     };
     assert_registered_fixtures(&read);
     assert_pinned_binaries(&read);
-    let map = read("crates/garcon-ledger/tests/cts-coverage.md");
+    let map = fs::read_to_string(tests.join("cts-coverage.md")).unwrap();
     let mut scripted_providers = BTreeSet::new();
     let mut best_effort_units = BTreeSet::new();
     let mut suite_sources = BTreeMap::new();

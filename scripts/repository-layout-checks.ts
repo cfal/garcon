@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { layoutReferencePrefixes, workspaceDirectories, workspaceTarget, workspaceToolchain, type checkoutLayout } from './layout-paths.ts';
 
@@ -20,6 +20,47 @@ const rootOperand = new RegExp(
 const workspaceCwd = new RegExp(String.raw`\b(?:cd\s+["'\x60]?|working-directory:\s*["'\x60]?|[Ff]rom\s+["'\x60])(${workspaceDirectories.map(escapeRegex).join('|')})\/?(?=$|[\s"'\x60,.;])`);
 const bareToolchain = new RegExp(String.raw`\x60${escapeRegex(workspaceToolchain)}\x60`);
 const links = /!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+["'][^)]*)?\)|^\s*\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/g;
+
+export function markdownLinkProblems(root: string, file: string, source: string): string[] {
+  const problems: string[] = [];
+  let fence: string | undefined;
+  for (const [index, line] of source.split('\n').entries()) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker) {
+      if (!fence) fence = marker;
+      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      continue;
+    }
+    if (fence) continue;
+    for (const match of line.matchAll(links)) {
+      const operand = match.slice(1).find(Boolean)!.split(/[?#]/, 1)[0]!;
+      if (!operand || /^(?:[a-z][\w+.-]*:|[/\\])/i.test(operand)) continue;
+      const at = `${file}:${index + 1}: ${operand}`;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(operand);
+      } catch {
+        problems.push(`${at} has an invalid path escape`);
+        continue;
+      }
+      const target = repoPath(posix.dirname(file), decoded);
+      if (outsideCheckout(target) || isAbsolute(decoded)) {
+        problems.push(`${at} leaves the checkout`);
+        continue;
+      }
+      const absolute = join(root, target);
+      if (!existsSync(absolute)) {
+        problems.push(`${at} does not exist`);
+        continue;
+      }
+      const physical = relative(realpathSync(root), realpathSync(absolute));
+      if (isAbsolute(physical) || outsideCheckout(physical.split(sep).join('/'))) {
+        problems.push(`${at} leaves the checkout`);
+      }
+    }
+  }
+  return problems;
+}
 
 // Historical references are not instructions to run against the checkout.
 const historical = new Map<string, ReadonlySet<string>>([

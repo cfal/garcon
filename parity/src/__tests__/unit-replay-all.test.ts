@@ -65,6 +65,21 @@ test('the baseline corpus is the same recording after the layout move', async ()
   });
 });
 
+test('a deleted nested corpus still fails after the layout move', async () => {
+  const { root } = await fixture();
+  await writeCases(join(root, second), [answer], manifest);
+  await mkdir(join(root, 'server'));
+  await rename(join(root, 'crates'), join(root, 'server/crates'));
+  const base = commit(root);
+  await rename(join(root, 'server/crates'), join(root, 'crates'));
+  await rm(join(root, first), { recursive: true });
+  commit(root);
+  expect(await replayAllUnits(root, base)).toEqual({
+    summary: 'Original unit replay: 1/2 corpora, 1/1 cases matched',
+    failures: [`server/${first}: missing from HEAD: cases.jsonl, manifest.json`],
+  });
+});
+
 test('the gate exits nonzero for a planted mismatch in common code', async () => {
   const { root, base } = await fixture();
   await mkdir(join(root, '.github/workflows'), { recursive: true });

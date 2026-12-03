@@ -72,29 +72,37 @@ fn crates_root() -> &'static Path {
         .expect("the crate lives in the crates directory")
 }
 
-fn repo_root() -> &'static Path {
+fn workspace_root() -> &'static Path {
     crates_root()
         .parent()
-        .expect("the crates directory lives in the repository")
+        .expect("the crates directory lives in the workspace")
 }
 
 fn rust_sources(path: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for entry in path.read_dir().unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if path.file_name().unwrap() != "tests" {
-                files.extend(rust_sources(&path));
+    fn collect(path: &Path, files: &mut Vec<PathBuf>) {
+        for entry in path.read_dir().unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path.file_name().unwrap() != "tests" {
+                    collect(&path, files);
+                }
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && path.file_stem().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name != "tests" && !name.ends_with("_tests")
+                })
+            {
+                files.push(path);
             }
-        } else if path.extension().is_some_and(|extension| extension == "rs")
-            && path.file_stem().is_some_and(|name| {
-                let name = name.to_string_lossy();
-                name != "tests" && !name.ends_with("_tests")
-            })
-        {
-            files.push(path);
         }
     }
+    let mut files = Vec::new();
+    collect(path, &mut files);
+    assert!(
+        !files.is_empty(),
+        "no Rust sources under {}",
+        path.display()
+    );
     files
 }
 
@@ -148,7 +156,7 @@ fn metadata() -> Value {
             "--locked",
             "--manifest-path",
         ])
-        .arg(repo_root().join("Cargo.toml"))
+        .arg(workspace_root().join("Cargo.toml"))
         .output()
         .expect("cargo metadata runs");
     assert!(

@@ -680,7 +680,7 @@ GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-te
 bun run build
 bun run build-exe:compile
 bun run build-exe:smoke
-cargo build --release -p garcon-server
+bun run rust:build
 timeout 30s target/release/garcon-server --port 0 --bind-address 0.0.0.0
 ```
 
