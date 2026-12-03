@@ -4,6 +4,9 @@ use crate::Endpoint;
 
 use super::*;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod accounts;
+
 #[tokio::test]
 async fn socket_addresses_canonicalize_config_roots_and_separate_roles() {
     let parent = tempfile::tempdir().unwrap();

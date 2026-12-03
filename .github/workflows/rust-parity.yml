@@ -84,6 +84,9 @@ jobs:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
         run: cargo test --locked --release
 
+      - name: Test local CLI IPC with two Linux accounts
+        run: bash scripts/test-unix-ipc-accounts.sh --release
+
       - name: Run the long transcript render comparisons
         shell: bash
         run: |
