@@ -7,6 +7,7 @@ import { webSocketProtocolsForAuth } from '../../../../../common/ws-auth.ts';
 import { BoundedLog } from '../../../../../integration-tests/support/bounded-log.ts';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../../../integration-tests/support/fixture-auth.ts';
 import { pumpLines } from '../../../../../integration-tests/support/garcon-process.ts';
+import { startRecordingProxy } from '../../../../../integration-tests/support/recording-proxy.ts';
 
 const [controller, cli, mode] = Bun.argv.slice(2);
 assert(controller && cli, 'expected controller and CLI executable paths');
@@ -17,29 +18,40 @@ const endpoint = join(config, '.ipc', 'cli.sock');
 const basePath = '/mounted';
 const workspace = 'context-smoke';
 const publicUrl = mode === '--configured-origin' ? `https://public.test${basePath}` : undefined;
+const credentials = mode === '--context-only' ? undefined : await prepareFixtureAuth(config, 'synthetic-owner');
+const descriptorDecoy = credentials ? startRecordingProxy() : undefined;
 const formerBearer = `garcon_local_${Buffer.alloc(32, 1).toString('base64url')}`;
 const descriptorPath = join(config, 'runtime.json');
 const predecessor = JSON.stringify({
   schemaVersion: 1, instanceId: 'synthetic-predecessor', workspaceDir: root,
   startedAt: '2026-01-01T00:00:00.000Z', pid: process.pid,
-  baseUrl: 'http://127.0.0.1:1', localCapability: formerBearer,
+  baseUrl: descriptorDecoy?.url, localCapability: formerBearer,
 });
-const credentials = mode === '--context-only' ? undefined : await prepareFixtureAuth(config, 'synthetic-owner');
-if (credentials) await writeFile(descriptorPath, predecessor, { mode: 0o600 });
 const env = { ...process.env };
 delete env.GARCON_PUBLIC_URL;
 delete env.GARCON_DISABLE_AUTH;
 const logs = new BoundedLog<string>(60);
 const ready = Promise.withResolvers<string>();
-const child = Bun.spawn([
-  controller, '--config-dir', config, '--workspace', workspace,
-  '--project-base-dir', root, '--bind-address', '127.0.0.1', '--port', '0', '--base-path', basePath,
-  ...(publicUrl ? ['--public-url', publicUrl] : []),
-], { env, stdout: 'pipe', stderr: 'pipe' });
+const child = await startController(controller);
 const streams = [
   pumpLines(child.stdout, 'stdout', () => {}, observe),
   pumpLines(child.stderr, 'stderr', () => {}, observe),
 ];
+
+async function startController(executable: string) {
+  try {
+    if (descriptorDecoy) await writeFile(descriptorPath, predecessor, { mode: 0o600 });
+    return Bun.spawn([
+      executable, '--config-dir', config, '--workspace', workspace,
+      '--project-base-dir', root, '--bind-address', '127.0.0.1', '--port', '0', '--base-path', basePath,
+      ...(publicUrl ? ['--public-url', publicUrl] : []),
+    ], { env, stdout: 'pipe', stderr: 'pipe' });
+  } catch (error) {
+    descriptorDecoy?.stop();
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 function observe(line: string) {
   logs.push(line);
@@ -284,10 +296,19 @@ try {
     if (completed) {
       assert.equal(code, 0);
       await assert.rejects(access(endpoint), { code: 'ENOENT' });
-      if (credentials) assert.equal(await readFile(descriptorPath, 'utf8'), predecessor);
+      if (descriptorDecoy) {
+        assert.equal(await readFile(descriptorPath, 'utf8'), predecessor);
+        assert.equal(descriptorDecoy.connections(), 0, 'the legacy descriptor endpoint was contacted');
+        const probe = await fetch(descriptorDecoy.url, { proxy: false, signal: AbortSignal.timeout(5000) });
+        assert.equal(probe.status, 502);
+        await probe.body?.cancel();
+        assert.equal(descriptorDecoy.connections(), 1, 'the live decoy must count a real TCP connection');
+        console.log('Predecessor descriptor: zero TCP connections; one deliberate positive-control connection');
+      }
       console.log('Controller IPC: clean process shutdown removed its socket');
     }
   } finally {
+    descriptorDecoy?.stop();
     clearTimeout(stopDeadline);
     await rm(root, { recursive: true, force: true });
   }
