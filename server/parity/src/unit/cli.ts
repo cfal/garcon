@@ -3,6 +3,7 @@ import { bunCheck, pinnedBunVersion } from '../bun-version.js';
 import { replaySummary } from '../report.js';
 import { recordedBunVersion, writeCases, type GuardSpec, type JsonArgument } from './cases.js';
 import { recordUnit } from './record.js';
+import { replayAllUnits } from './replay-all.js';
 import { replayCases, replayUnit, renderUnitReport } from './replay.js';
 
 // Records on another Bun than the one the repository pins (ADR-026).
@@ -13,6 +14,7 @@ export const UNIT_USAGE = `Usage:
                               [--guard <function>:<argument index>=<guard>]...
                               [--json <function>:<argument index>]... [--instances] [--any-bun] --out <dir>
   bun server/parity/cli.ts unit replay <dir>
+  bun server/parity/cli.ts unit replay-all <base>
 
 record   Runs the module's tests twice with every call to its function exports
          recorded, adds trap variants and explicit inputs, and replays the
@@ -25,7 +27,9 @@ record   Runs the module's tests twice with every call to its function exports
          records returned class names and their enumerable own fields. It runs only on
          the Bun the repository pins, unless --any-bun is given.
 replay   Calls the original with every recorded case and compares. It warns
-         when the recording or this replay is on another Bun than the pinned one.`;
+         when the recording or this replay is on another Bun than the pinned one.
+replay-all   Replays the unit corpora tracked by HEAD or <base> and fails if a
+             corpus is missing, empty, or does not match.`;
 
 interface RecordArguments {
   module: string;
@@ -101,8 +105,8 @@ export async function unitCli(args: string[], repoRoot: string): Promise<number>
     // `--any-bun` records on another Bun than the pinned one (ADR-026).
     const anyBun = rest.includes(ANY_BUN);
     const operands = rest.filter((argument) => argument !== ANY_BUN);
-    if (command === 'record' || command === 'replay') {
-      const bun = bunCheck(command, Bun.version, await pinnedBunVersion(repoRoot), anyBun);
+    if (command === 'record' || command === 'replay' || command === 'replay-all') {
+      const bun = bunCheck(command === 'record' ? 'record' : 'replay', Bun.version, await pinnedBunVersion(repoRoot), anyBun);
       if (bun.refuse) {
         console.error(bun.warning);
         return 2;
@@ -130,6 +134,12 @@ export async function unitCli(args: string[], repoRoot: string): Promise<number>
       const result = await replayUnit(repoRoot, operands[0]!);
       console.log(replaySummary([result], renderUnitReport(result)));
       return passed(result) ? 0 : 1;
+    }
+    if (command === 'replay-all' && operands.length === 1) {
+      const { summary, failures } = await replayAllUnits(repoRoot, operands[0]!);
+      console.log(summary);
+      for (const failure of failures) console.error(`FAIL ${failure}`);
+      return failures.length ? 1 : 0;
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

@@ -23,6 +23,14 @@ of native Rust directly.
 Its `--previous` input must come from the new two-stack format; the older
 three-stack report remains a historical measurement.
 
+## Original Unit Replay
+
+From the repository root, run `bun server/parity/cli.ts unit replay-all origin/main`.
+The census takes recordings from both `HEAD` and the supplied base, so a
+deleted directory, missing recording file, or empty corpus fails the check.
+Rust Parity runs it on every pull request: the original and its oracles also
+load code and fixtures outside the Rust workspace and parity directories.
+
 ## Trace Recording Provenance
 
 The recorder writes the launch proof and its digests. They are not

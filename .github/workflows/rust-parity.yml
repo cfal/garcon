@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -48,6 +50,16 @@ jobs:
 
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
+
+      - name: Replay original unit recordings
+        timeout-minutes: 10
+        env:
+          UNIT_REPLAY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: |
+          if ! git cat-file -e "$UNIT_REPLAY_BASE^{commit}"; then
+            git fetch --no-tags --depth=1 origin "$UNIT_REPLAY_BASE"
+          fi
+          bun server/parity/cli.ts unit replay-all "$UNIT_REPLAY_BASE"
 
       - name: Check the lift difference inventory
         run: bun test --max-concurrency=1 server/parity/src/__tests__/known-differences-inventory.test.ts
