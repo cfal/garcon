@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { remoteFixture, requestFor } from '../../../server/legacy/server/remote/__tests__/integration-fixture.js';
+import { remoteFixture, requestFor } from '../../../legacy/server/remote/__tests__/integration-fixture.js';
 
 for (const dialer of ['controller', 'worker'] as const) {
   test(`cancelled history opens release late readers on their original session (${dialer} dials)`, async () => {

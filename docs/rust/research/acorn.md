@@ -2,7 +2,7 @@
 
 ## Where the original uses it
 
-`server/legacy/server-agents/codex/src/agents/codex/code-mode-command-parser.ts:38-66` parses
+`legacy/server-agents/codex/src/agents/codex/code-mode-command-parser.ts:38-66` parses
 with `acorn@8.19.0`, latest ECMAScript module mode. The recognizers at
 lines 68-145 read direct awaited calls, literal `Promise.all` batches, and
 statically resolvable mapped batches. The sibling
@@ -51,7 +51,7 @@ Observed with the original projection on Bun 1.4.3.
 
 ## Sources
 
-- Installed `server/legacy/server-agents/codex/node_modules/acorn/dist/acorn.mjs` (8.19.0)
+- Installed `legacy/server-agents/codex/node_modules/acorn/dist/acorn.mjs` (8.19.0)
   and the original recognizers above.
 - [oxc parser](https://docs.rs/oxc_parser/0.160.0/oxc_parser/),
   [SourceType](https://docs.rs/oxc_span/0.160.0/oxc_span/struct.SourceType.html).

@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { checkoutLayout } from '../layout-paths.ts';
-import { liveLayoutSites, repositoryInputExists, rustPathSites, tsPathSites } from '../repository-layout-checks.ts';
+import { liveLayoutSites, markdownLinkProblems, repositoryInputExists, rustPathSites, tsPathSites } from '../repository-layout-checks.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const nested = checkoutLayout(['server/Cargo.toml']);
@@ -66,6 +66,36 @@ test('crate oracle, fixture and manifest directory operands resolve from their r
   expect(rustSites).toBeGreaterThan(0);
   expect(violations.join('\n')).toBe('');
 }, 30_000);
+
+test('relative Markdown links resolve inside the checkout', () => {
+  const violations = trackedFiles().filter(file => file.endsWith('.md')).flatMap(file =>
+    markdownLinkProblems(root, file, readFileSync(join(root, file), 'utf8')));
+  expect(violations.join('\n')).toBe('');
+});
+
+test('rejects planted missing links and lexical or symlink escapes', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'garcon-markdown-links-'));
+  const checkout = join(scratch, 'repo');
+  try {
+    mkdirSync(join(checkout, 'docs'), { recursive: true });
+    writeFileSync(join(checkout, 'README.md'), '');
+    writeFileSync(join(scratch, 'outside.md'), '');
+    symlinkSync(join(scratch, 'outside.md'), join(checkout, 'docs', 'symlink.md'), 'file');
+    const source = [
+      '[in](../README.md#heading)',
+      '[absent](missing.md)',
+      '[outside](../../outside.md)',
+      '[via symlink](symlink.md)',
+    ].join('\n');
+    expect(markdownLinkProblems(checkout, 'docs/test.md', source)).toEqual([
+      'docs/test.md:2: missing.md does not exist',
+      'docs/test.md:3: ../../outside.md leaves the checkout',
+      'docs/test.md:4: symlink.md leaves the checkout',
+    ]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
 
 test('rejects planted old directory tokens, cwd commands and Markdown links', () => {
   expect(nested.retired('crates/garcon-test/src/new.rs')).toBe(true);

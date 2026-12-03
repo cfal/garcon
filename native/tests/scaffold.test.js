@@ -6,6 +6,17 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const config = JSON.parse(read('../src-tauri/tauri.conf.json'));
 const workflow = Bun.YAML.parse(read('../../.github/workflows/native-app.yml'));
 
+test('Linux desktop CI lints the native host after building launcher assets', () => {
+  const { steps } = workflow.jobs.desktop;
+  const launcher = steps.findIndex(step => step.name === 'Build launcher and icons');
+  expect(launcher).toBeGreaterThanOrEqual(0);
+  expect(steps[launcher + 1]).toMatchObject({
+    if: "runner.os == 'Linux'",
+    'working-directory': '.',
+    run: 'cargo clippy --locked --manifest-path native/src-tauri/Cargo.toml --all-targets -- -D warnings',
+  });
+});
+
 test('Apple HTTP allowance is limited to WebView content', async () => {
   const window = new Window();
   try {

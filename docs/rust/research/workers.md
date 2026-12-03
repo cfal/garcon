@@ -2,9 +2,9 @@
 
 ## Where the original uses it
 
-- `server/legacy/server/controller/lib/task-worker.ts:36-193` runs transcript transforms
+- `legacy/server/controller/lib/task-worker.ts:36-193` runs transcript transforms
   on a lazily created Worker and sends bounded item batches.
-- `server/legacy/server-agents/common/src/search/worker-supervisor.ts:184-187,323-330`
+- `legacy/server-agents/common/src/search/worker-supervisor.ts:184-187,323-330`
   owns long-lived search workers with explicit supervision and termination.
   Search's reader and writer are independent from transform-worker lifetime.
 
@@ -36,7 +36,7 @@ was built or replayed here.
 ## Traps
 
 Original TaskWorker recovery cases are in
-`server/legacy/server/controller/lib/__tests__/task-worker.test.js:12-45`.
+`legacy/server/controller/lib/__tests__/task-worker.test.js:12-45`.
 
 | Input | Original result |
 | --- | --- |

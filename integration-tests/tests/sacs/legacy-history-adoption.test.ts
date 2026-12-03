@@ -7,8 +7,8 @@ import {
   transcriptViewId,
   type LedgerRow,
   type LedgerSessionRow,
-} from '../../../server/legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+} from '../../../legacy/server/controller/ledger/contracts.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import {
   GarconApiError,

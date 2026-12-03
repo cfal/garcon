@@ -15,6 +15,6 @@
       "$app/*": ["../web/src/lib/mocks/app/*"]
     }
   },
-  "include": ["./**/*.ts", "../common/**/*.ts", "../server/legacy/server/controller/types/**/*.d.ts"],
+  "include": ["./**/*.ts", "../common/**/*.ts", "../legacy/server/controller/types/**/*.d.ts"],
   "exclude": ["node_modules"]
 }

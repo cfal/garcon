@@ -26,7 +26,7 @@ astral group identifiers, and deep groups. All 16 were accepted by the user on
 
 `common/chat-filter-query.ts:287` removes tags with an escaped literal and
 `\b` under `gi`. The transcript search literal at
-`server/legacy/server-agents/common/src/search/query.ts:224` instead uses `iu` and
+`legacy/server-agents/common/src/search/query.ts:224` instead uses `iu` and
 lookarounds built from Unicode letter, number, and mark classes; the
 `\b` probes below do not establish parity for those lookarounds.
 

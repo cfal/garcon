@@ -1,0 +1,49 @@
+{
+  "module": "legacy/cli/automation-output.ts",
+  "tests": [
+    "legacy/cli/__tests__/automation-output.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "startAsyncJsonEnvelope",
+      "argument": 1,
+      "guard": "crates/garcon-cli/tests/oracles/automation-output-guards.ts#hasLifecycleResult",
+      "dropped": 61,
+      "kept": 52
+    },
+    {
+      "fn": "startJsonEnvelope",
+      "argument": 1,
+      "guard": "crates/garcon-cli/tests/oracles/automation-output-guards.ts#hasLifecycleResult",
+      "dropped": 41,
+      "kept": 49
+    },
+    {
+      "fn": "resumeAsyncJsonEnvelope",
+      "argument": 1,
+      "guard": "crates/garcon-cli/tests/oracles/automation-output-guards.ts#hasLifecycleResult",
+      "dropped": 40,
+      "kept": 40
+    },
+    {
+      "fn": "resumeJsonEnvelope",
+      "argument": 1,
+      "guard": "crates/garcon-cli/tests/oracles/automation-output-guards.ts#hasLifecycleResult",
+      "dropped": 41,
+      "kept": 49
+    },
+    {
+      "fn": "stopJsonEnvelope",
+      "argument": 1,
+      "guard": "crates/garcon-cli/tests/oracles/automation-output-guards.ts#hasLifecycleResult",
+      "dropped": 45,
+      "kept": 42
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 310,
+  "sha256": "7f9df2f2dffaa6a3757e56704b7feae38c2590e4f93c8fd9ff2dc5c73d61dd89"
+}

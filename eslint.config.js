@@ -3,7 +3,7 @@ import ts from 'typescript-eslint';
 export default [{
   ignores: ['**/node_modules/**', '**/__tests__/**'],
 }, {
-  files: ['server/legacy/server/remote/**/*.ts', 'server/legacy/server-agents/*/src/**/*.ts'],
+  files: ['legacy/server/remote/**/*.ts', 'legacy/server-agents/*/src/**/*.ts'],
   languageOptions: {
     parser: ts.parser,
     parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },

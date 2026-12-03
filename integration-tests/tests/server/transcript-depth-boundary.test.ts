@@ -5,7 +5,7 @@ import { ToolResultMessage } from '../../../common/chat-types.js';
 import type { TranscriptMessage } from '../../../common/chat-view.js';
 import type { JsonValue } from '../../../common/json.js';
 import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse } from '../../../common/transcript-anchor-page.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { runCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';

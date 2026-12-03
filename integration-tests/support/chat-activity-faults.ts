@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AgentRegistry } from '../../server/legacy/server/controller/agents/registry.js';
-import { LedgerActivityWorker } from '../../server/legacy/server/controller/ledger/activity-worker.js';
+import { AgentRegistry } from '../../legacy/server/controller/agents/registry.js';
+import { LedgerActivityWorker } from '../../legacy/server/controller/ledger/activity-worker.js';
 
 const root = process.env.GARCON_TEST_ACTIVITY_FAULT_ROOT;
 if (!root) throw new Error('Activity fault directory is required');

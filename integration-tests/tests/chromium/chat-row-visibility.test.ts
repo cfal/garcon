@@ -11,7 +11,7 @@ import type {
   CliPresentation,
   CliRowFormat,
 } from '../../../common/cli-presentation.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import {
   authenticateChromiumContext,
   withChromiumFixture,

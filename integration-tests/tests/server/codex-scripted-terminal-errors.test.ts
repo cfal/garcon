@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { CodexAppServerClient } from '../../../server/legacy/server-agents/codex/src/agents/codex/app-server/client.js';
+import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { isolatedEnvironment } from '../../support/garcon-process.js';

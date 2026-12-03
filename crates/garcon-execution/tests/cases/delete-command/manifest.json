@@ -1,0 +1,11 @@
+{
+  "module": "crates/garcon-execution/tests/support/delete-command-oracle.ts",
+  "tests": [],
+  "inputs": "crates/garcon-execution/tests/inputs/delete-command.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 5,
+  "sha256": "2e86fb414ccdcb4e3252aaef49e379e0ac5403c110f6a88618150783c9c1631a"
+}

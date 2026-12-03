@@ -2,13 +2,13 @@
 
 ## Where the original uses it
 
-- `server/legacy/server/common/workspace-lease.ts:30-65` creates and canonicalizes the directory,
+- `legacy/server/common/workspace-lease.ts:30-65` creates and canonicalizes the directory,
   acquires its lock and wraps acquisition errors as `WORKSPACE_IN_USE`.
-- `server/legacy/server/controller/lib/workspace-lease.ts:6-35` locks the config root first,
+- `legacy/server/controller/lib/workspace-lease.ts:6-35` locks the config root first,
   rejects the worker's reserved directory and its descendants, coalesces equal
   canonical config/workspace paths, and releases in reverse order, including
   releasing the config lock when workspace acquisition fails.
-- `server/legacy/server/remote/worker.ts:39` takes a lease on the worker data directory. Controller
+- `legacy/server/remote/worker.ts:39` takes a lease on the worker data directory. Controller
   and worker must share the same lock protocol.
 
 ## Behavior the port must keep
@@ -17,7 +17,7 @@
   creation. It is an empty directory, not a PID file or an advisory kernel lock.
   Canonicalization happens before calling proper-lockfile with `realpath: false`.
   Directory creation and realpath errors at that outer step are not wrapped as
-  `WorkspaceInUseError` (`server/legacy/server/common/workspace-lease.ts:34-38,63-65`).
+  `WorkspaceInUseError` (`legacy/server/common/workspace-lease.ts:34-38,63-65`).
 - On an existing lock, compare directory mtime (as integer JS milliseconds)
   using **strictly** `mtime < Date.now() - stale`. Remove stale locks with
   nonrecursive `rmdir` and attempt atomic mkdir again. A vanished entry on
@@ -29,7 +29,7 @@
   proper-lockfile floors stale at 2 s and clamps heartbeat to between 1 s and
   half stale. The retry package multiplies each nominal delay by a random
   factor in [1, 2), rounds and clamps, then sorts the schedule
-  (`server/legacy/server/common/workspace-lease.ts:41-49`; `retry/lib/retry.js`).
+  (`legacy/server/common/workspace-lease.ts:41-49`; `retry/lib/retry.js`).
 - First acquisition per FS adapter probes mtime granularity by setting both
   timestamps to the next whole second (ceiling) plus 5 ms and reading the
   result. Later acquisitions read the new directory timestamp without
@@ -72,10 +72,10 @@ Inputs below use the original `acquireWorkspaceLease` on Bun 1.4.3.
 
 ## Sources
 
-- `server/legacy/server/node_modules/proper-lockfile/lib/lockfile.js` and
+- `legacy/server/node_modules/proper-lockfile/lib/lockfile.js` and
   `lib/mtime-precision.js` (proper-lockfile 4.1.2);
   `node_modules/.bun/retry@0.12.0/node_modules/retry/lib/retry.js`.
-- `server/legacy/server/common/__tests__/workspace-lease.test.js` exercises the actual
+- `legacy/server/common/__tests__/workspace-lease.test.js` exercises the actual
   controller and worker lease wrapper.
 - Rust standard library:
   [create_dir](https://doc.rust-lang.org/std/fs/fn.create_dir.html),

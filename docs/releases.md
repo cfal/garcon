@@ -51,8 +51,8 @@ flowchart LR
 
 ## Inventory And Verification
 
-Source builds use the Cargo workspace in `server/`. The packaging commands
-still run from the repository root and stage artifacts under `dist/`.
+The Cargo workspace and packaging commands use the repository root.
+Packaging stages artifacts under `dist/`.
 
 The draft contains exactly 11 assets:
 

@@ -305,7 +305,7 @@ function toolFilePath(message: ChatMessage): string {
 
 // Edits carry their paths one of two ways. Claude sets `filePath`; the Codex
 // app-server sets `changes[]` and leaves `filePath` undefined
-// (server/legacy/server-agents/codex/src/agents/codex/app-server/converter.ts).
+// (legacy/server-agents/codex/src/agents/codex/app-server/converter.ts).
 function editedPaths(message: ChatMessage): string[] {
   const direct = toolFilePath(message);
   if (direct) return [direct];

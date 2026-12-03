@@ -4,9 +4,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { restartWithSeededChat } from '../../support/persisted-chat.js';
-import { CodexAppServerClient } from '../../../server/legacy/server-agents/codex/src/agents/codex/app-server/client.js';
-import { buildThreadResumeParams } from '../../../server/legacy/server-agents/codex/src/agents/codex/app-server/request-builders.js';
-import { projectCodexCodeModeCommands } from '../../../server/legacy/server-agents/codex/src/agents/codex/code-mode-command-projection.js';
+import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
+import { buildThreadResumeParams } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/request-builders.js';
+import { projectCodexCodeModeCommands } from '../../../legacy/server-agents/codex/src/agents/codex/code-mode-command-projection.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 describe('Codex fork at message', () => {
