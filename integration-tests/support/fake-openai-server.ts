@@ -1,5 +1,6 @@
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
+import { HeldOpenAiRequest } from './held-openai-request.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
 import { isRecord } from '../../common/json.js';
 
@@ -64,96 +65,25 @@ export interface HeldCompletion {
   releaseTruncatedStream(): boolean;
 }
 
-class HeldCompletionController implements HeldCompletion {
-  readonly #received = new Deferred<RecordedCompletionRequest>();
-  readonly #response = new Deferred<Response>();
-  readonly #aborted = new Deferred<RecordedCompletionRequest>();
-  #accepted = false;
-  #released = false;
-  #abortExpected = false;
-
+class HeldCompletionController extends HeldOpenAiRequest<RecordedCompletionRequest> implements HeldCompletion {
   constructor() {
-    void this.#received.promise.catch(() => undefined);
-  }
-
-  get received(): Promise<RecordedCompletionRequest> {
-    return withTimeout(
-      this.#received.promise,
-      10_000,
-      () => 'Timed out waiting for a held fake-provider request',
-    );
-  }
-
-  accept(request: RecordedCompletionRequest): Promise<Response> {
-    this.#accepted = true;
-    this.#received.resolve(request);
-    return this.#response.promise;
-  }
-
-  expectAbort(): Promise<RecordedCompletionRequest> {
-    this.#abortExpected = true;
-    return withTimeout(
-      this.#aborted.promise,
-      10_000,
-      () => 'Timed out waiting for the held fake-provider request to abort',
-    );
-  }
-
-  allowAbort(): void {
-    this.#abortExpected = true;
+    super('fake-provider request', 'Fake provider request aborted');
   }
 
   releaseEcho(): void {
-    void this.#received.promise.then(
-      (request) => {
-        this.#released = this.#response.resolve(
-          sseTextResponse(`echo:${request.lastUserText}`, request),
-        ) || this.#released;
-      },
-      () => undefined,
-    );
+    this.releaseWhenReceived(request => sseTextResponse(`echo:${request.lastUserText}`, request));
   }
 
   releaseText(content: string): boolean {
-    const released = this.#response.resolve(sseTextResponse(content));
-    this.#released = released || this.#released;
-    return released;
+    return this.release(sseTextResponse(content));
   }
 
   releaseStreamError(message: string): boolean {
-    const released = this.#response.resolve(sseErrorResponse(message));
-    this.#released = released || this.#released;
-    return released;
+    return this.release(sseErrorResponse(message));
   }
 
   releaseTruncatedStream(): boolean {
-    const released = this.#response.resolve(truncatedStreamResponse());
-    this.#released = released || this.#released;
-    return released;
-  }
-
-  observeAbort(request: RecordedCompletionRequest): void {
-    this.#aborted.resolve(request);
-    this.#response.resolve(Response.json(
-      { error: { message: 'Fake provider request aborted' } },
-      { status: 499 },
-    ));
-  }
-
-  validationIssue(): string | null {
-    if (!this.#accepted) return null;
-    if (this.#released) return null;
-    if (this.#aborted.settled && this.#abortExpected) return null;
-    if (this.#aborted.settled) return 'Held fake-provider request aborted without an explicit expectation';
-    return 'Held fake-provider request remained unresolved';
-  }
-
-  cancel(reason: unknown): void {
-    this.#received.reject(reason);
-    this.#response.resolve(Response.json(
-      { error: { message: reason instanceof Error ? reason.message : String(reason) } },
-      { status: 503 },
-    ));
+    return this.release(truncatedStreamResponse());
   }
 }
 

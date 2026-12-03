@@ -74,6 +74,7 @@ import {
   type OpenCodeProcessState,
 } from '../../support/opencode-process-supervisor.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 import {
   classifyStrays,
   configDirMarker,
@@ -1524,56 +1525,6 @@ describe('integration support contracts', () => {
     }
   });
 
-  test('requires consumed holds to be released or explicitly aborted', async () => {
-    const fake = FakeOpenAiServer.start({ defaultDelayMs: 0 });
-    try {
-      const held = fake.holdNext({ lastUserText: 'unresolved' });
-      const response = fetch(`${fake.baseUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: fakeOpenAiRequestHeaders(),
-        body: JSON.stringify({
-          model: 'integration-echo',
-          messages: [{ role: 'user', content: 'unresolved' }],
-          stream: true,
-        }),
-      });
-      await held.received;
-      expect(() => fake.assertNoProtocolViolations()).toThrow('remained unresolved');
-      held.releaseText('resolved');
-      await response;
-      fake.assertNoProtocolViolations();
-    } finally {
-      fake.stop();
-    }
-  });
-
-  test('tracks expected aborts and rejects a late held release attempt', async () => {
-    const fake = FakeOpenAiServer.start({ defaultDelayMs: 0 });
-    try {
-      const held = fake.holdNext({ lastUserText: 'abort-me' });
-      const controller = new AbortController();
-      const response = fetch(`${fake.baseUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: fakeOpenAiRequestHeaders(),
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: 'integration-echo',
-          messages: [{ role: 'user', content: 'abort-me' }],
-          stream: true,
-        }),
-      }).catch((error) => error);
-      await held.received;
-      const aborted = held.expectAbort();
-      controller.abort();
-      expect((await aborted).lastUserText).toBe('abort-me');
-      expect(held.releaseText('stale')).toBe(false);
-      await response;
-      fake.assertNoProtocolViolations();
-    } finally {
-      fake.stop();
-    }
-  });
-
   test('keeps malformed WebSocket traffic sticky through reconnect and close', async () => {
     const server = Bun.serve({
       hostname: '127.0.0.1',
@@ -2274,3 +2225,109 @@ function collectProxyBytes(socket: Socket) {
     },
   });
 }
+
+for (const { name, start, path, requestBody } of [
+  {
+    name: 'Chat Completions', start: () => FakeOpenAiServer.start(), path: '/v1/chat/completions',
+    requestBody: { model: 'integration-echo', stream: true, messages: [{ role: 'user', content: 'held' }] },
+  },
+  {
+    name: 'Responses', start: () => FakeOpenAiResponsesServer.start(), path: '/v1/responses',
+    requestBody: { model: 'integration-responses-echo', stream: true, store: true, previous_response_id: null,
+      input: [{ role: 'user', content: 'held' }] },
+  },
+]) describe(`${name} held request contract`, () => {
+  function send(baseUrl: string, signal?: AbortSignal): Promise<Response> {
+    const response = fetch(`${baseUrl}${path}`, {
+      method: 'POST', headers: fakeOpenAiRequestHeaders(), body: JSON.stringify(requestBody), signal,
+    });
+    void response.catch(() => undefined);
+    return response;
+  }
+
+  test('observes an abort before a response and rejects a stale release', async () => {
+    const fake = start();
+    const controller = new AbortController();
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const response = send(fake.baseUrl, controller.signal);
+      const request = await held.received;
+      const aborted = held.expectAbort();
+      controller.abort();
+      expect(await aborted).toBe(request);
+      expect(request.abortedAt).not.toBeNull();
+      expect(await rejectionOf(response)).toMatchObject({ name: 'AbortError' });
+      expect(held.releaseText('stale')).toBe(false);
+      fake.assertNoProtocolViolations();
+    } finally {
+      controller.abort();
+      fake.stop();
+    }
+  }, 15_000);
+
+  test('requires a held request to be released and only settles its response once', async () => {
+    const fake = start();
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const response = send(fake.baseUrl);
+      expect((await held.received).lastUserText).toBe('held');
+      expect(() => fake.assertNoProtocolViolations()).toThrow('remained unresolved');
+      expect(held.releaseText('x')).toBe(true);
+      const reply = await response;
+      expect(reply.status).toBe(200);
+      expect(await reply.text()).toContain('"x"');
+      expect(held.releaseText('stale')).toBe(false);
+      fake.assertNoProtocolViolations();
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test('does not invalidate a release when an abort arrives later', async () => {
+    const fake = start();
+    const incoming = new Deferred<Request>();
+    const readJson = Request.prototype.json;
+    const reading = spyOn(Request.prototype, 'json').mockImplementation(function (this: Request) {
+      incoming.resolve(this);
+      return readJson.call(this);
+    });
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const response = send(fake.baseUrl);
+      const request = await held.received;
+      held.releaseText('synthetic release');
+      expect((await response).status).toBe(200);
+
+      // Drives the admitted request's listener after release, even if the client already drained the response.
+      (await incoming.promise).signal.dispatchEvent(new Event('abort'));
+      expect(request.abortedAt).not.toBeNull();
+      fake.assertNoProtocolViolations();
+      expect(await held.expectAbort()).toBe(request);
+      expect(held.releaseText('stale')).toBe(false);
+    } finally {
+      reading.mockRestore();
+      fake.stop();
+    }
+  });
+
+  test('rejects an outstanding receive wait on teardown', async () => {
+    const fake = start();
+    try {
+      const held = fake.holdNext({ lastUserText: 'held' });
+      const waiting = rejectionOf(held.received);
+      fake.stop();
+      expect(await waiting).toMatchObject({ message: expect.stringContaining('server stopped') });
+    } finally {
+      fake.stop();
+    }
+  });
+});
+
+test('a stable-state timeout reports the last completed read', async () => {
+  let reads = 0;
+  const unavailable = new Deferred<{ status: string }>();
+  const waiting = waitForStableState('the operation to settle',
+    () => ++reads === 1 ? Promise.resolve({ status: 'running' }) : unavailable.promise,
+    value => value.status === 'settled', { timeoutMs: 100, intervalMs: 1 });
+  expect(await throwingRejectionOf(waiting)).toThrow('Last value: {"status":"running"}');
+});
