@@ -1,0 +1,128 @@
+name: Verify CLI IPC on native macOS
+
+on:
+  push:
+    branches: [verify/cli-ipc-macos]
+
+permissions:
+  contents: read
+
+jobs:
+  macos-ipc:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Record runner and start time
+        run: |
+          date +%s > "$RUNNER_TEMP/ipc-start"
+          sw_vers
+          uname -a
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          xcode-select --print-path
+          id
+          id _www
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustc --version --verbose
+          git rev-parse HEAD
+
+      - name: Build garcon-ipc
+        id: ipc
+        continue-on-error: true
+        run: cargo build --locked -p garcon-ipc
+
+      - name: Test the endpoint and the 103-byte socket boundary
+        id: endpoint
+        if: steps.ipc.outcome == 'success'
+        continue-on-error: true
+        run: |
+          log="$RUNNER_TEMP/ipc-endpoint.log"
+          TMPDIR=/tmp cargo test --locked -p garcon-ipc --lib -- --show-output | tee "$log"
+          grep -q 'test unix::tests::both_roles_count_encoded_bytes_including_the_leaf ... ok' "$log"
+          grep -q '^test result: ok\. 13 passed; 0 failed; 1 ignored;' "$log"
+          echo 'Both roles bound a 103-byte path and refused a 104-byte path.'
+
+      - name: Test peer credentials and stale namespace with two macOS accounts
+        id: accounts
+        if: steps.ipc.outcome == 'success'
+        continue-on-error: true
+        run: bash scripts/test-unix-ipc-accounts.sh
+
+      - name: Build garcon-cli
+        id: cli
+        continue-on-error: true
+        run: cargo build --locked -p garcon-cli
+
+      - name: Build garcon-controller
+        id: controller
+        continue-on-error: true
+        run: cargo build --locked -p garcon-controller
+
+      - name: Build garcon-executor
+        id: executor
+        continue-on-error: true
+        run: cargo build --locked -p garcon-executor
+
+      - name: Install oracle dependencies
+        id: deps
+        if: steps.cli.outcome == 'success' && steps.controller.outcome == 'success'
+        continue-on-error: true
+        run: bun install --frozen-lockfile
+
+      - name: Exercise the native CLI with controller and worker
+        id: client_oracle
+        if: steps.deps.outcome == 'success' && steps.executor.outcome == 'success'
+        continue-on-error: true
+        run: TMPDIR=/tmp bun crates/garcon-cli/tests/oracles/ipc-client.ts target/debug/garcon-cli
+
+      - name: Exercise controller IPC and public browser isolation
+        id: controller_smoke
+        if: steps.deps.outcome == 'success'
+        continue-on-error: true
+        run: TMPDIR=/tmp bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/debug/garcon-controller target/debug/garcon-cli
+
+      - name: Report all build and witness outcomes
+        if: always()
+        run: |
+          failed=0
+          for item in \
+            "garcon-ipc:${{ steps.ipc.outcome }}" \
+            "endpoint:${{ steps.endpoint.outcome }}" \
+            "two accounts:${{ steps.accounts.outcome }}" \
+            "garcon-cli:${{ steps.cli.outcome }}" \
+            "garcon-controller:${{ steps.controller.outcome }}" \
+            "garcon-executor:${{ steps.executor.outcome }}" \
+            "oracle dependencies:${{ steps.deps.outcome }}" \
+            "client oracle:${{ steps.client_oracle.outcome }}" \
+            "controller smoke:${{ steps.controller_smoke.outcome }}"; do
+            printf '%s\n' "$item" | tee -a "$GITHUB_STEP_SUMMARY"
+            [[ "$item" == *:success ]] || failed=1
+          done
+          elapsed=$(( $(date +%s) - $(<"$RUNNER_TEMP/ipc-start") ))
+          printf 'Elapsed: %s seconds (~%s runner-minutes)\n' "$elapsed" "$(( (elapsed + 59) / 60 ))" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
