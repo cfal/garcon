@@ -372,8 +372,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 
 ## Build
 
-- Use the Rust toolchain pinned in `rust-toolchain.toml`.
-- `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
+- Use the Rust toolchain pinned in `server/rust-toolchain.toml`.
+- From `server/`, run `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
   -D warnings`, then `cargo test -p <crate>`.
 - The reference runtime of the original is the Bun that CI and the release
   build pin, 1.4.3 (ADR-026). Record, replay, and run oracles with that Bun,
@@ -384,8 +384,9 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   crate-specific dependencies in the owning crate's manifest.
 - For reference tests that use the checkout itself as a project, scope
   `GARCON_PROJECT_BASE_DIR` to the repository root in the test command.
-- Run `cargo test -p garcon-server --test workspace_structure` for manifest
-  changes, and run the tests of affected dependents for shared code changes.
+- From `server/`, run `cargo test -p garcon-server --test workspace_structure`
+  for manifest changes, and run the tests of affected dependents for shared
+  code changes.
 
 ## Corrections
 

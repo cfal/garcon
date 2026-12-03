@@ -56,7 +56,8 @@ hyper's `http1`, `server`, and `client` with hyper-util's `tokio` adapter;
 the benchmark enables `connect` and `handshake` on tokio-tungstenite
 with defaults off. Both compiled on Rust 1.99.1 with
 `cargo test -p garcon-bench -p garcon-server --locked`. See
-`Cargo.lock` and both crates' `Cargo.toml`.
+[`server/Cargo.lock`](../../../server/Cargo.lock) and both crates' manifests
+under `server/crates/`.
 
 The native browser transport uses `yawc 0.5.0` (MPL-2.0), with default
 features off and `zlib` enabled. Neither tungstenite 0.27.0 nor 0.30.0
