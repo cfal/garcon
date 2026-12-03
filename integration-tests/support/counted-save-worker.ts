@@ -1,11 +1,11 @@
 import { isRecord } from '../../common/json.js';
-import { outgoingFault } from '../../legacy/server/remote/__tests__/integration-fixture.js';
-import { servePairedRuntime } from '../../legacy/server/remote/__tests__/runtime-adapter.js';
-import { ProducerRelay } from '../../legacy/server/remote/server/producer-relay.js';
-import { RpcReplyJournal } from '../../legacy/server/remote/transport/rpc-journal.js';
-import type { ExecutorRpcRequest } from '../../legacy/server/remote/transport/rpc-protocol.js';
-import { WebSocketLink } from '../../legacy/server/remote/transport/websocket-link.js';
-import { ExecutionRuntime } from '../../legacy/server/runtime/execution-runtime.js';
+import { outgoingFault } from '../../server/legacy/server/remote/__tests__/integration-fixture.js';
+import { servePairedRuntime } from '../../server/legacy/server/remote/__tests__/runtime-adapter.js';
+import { ProducerRelay } from '../../server/legacy/server/remote/server/producer-relay.js';
+import { RpcReplyJournal } from '../../server/legacy/server/remote/transport/rpc-journal.js';
+import type { ExecutorRpcRequest } from '../../server/legacy/server/remote/transport/rpc-protocol.js';
+import { WebSocketLink } from '../../server/legacy/server/remote/transport/websocket-link.js';
+import { ExecutionRuntime } from '../../server/legacy/server/runtime/execution-runtime.js';
 import { withTimeout } from './deferred.js';
 import { observePending } from './executor-bulk-fixture.js';
 
