@@ -2,7 +2,7 @@
 
 ## Where the original uses it
 
-- `legacy/server-agents/common/src/acp/transport.ts:59-74` (`defaultSpawn`) starts the
+- `server/legacy/server-agents/common/src/acp/transport.ts:59-74` (`defaultSpawn`) starts the
   agent with `Bun.spawn([command, ...args], { cwd, env, stdin: 'pipe',
   stdout: 'pipe', stderr: 'pipe' })`, and `AcpProcess.kill(signal)` forwards
   `SIGTERM` or `SIGKILL`.
@@ -38,7 +38,7 @@
 ## Rust crate
 
 `tokio::process::Command` with the three pipes and `env_clear().envs(..)`,
-behind `AcpProcess` in `crates/garcon-agents-common/src/acp/transport.rs`. The
+behind `AcpProcess` in `server/crates/garcon-agents-common/src/acp/transport.rs`. The
 stdin sink (`transport/pipe.rs`) buffers as `FileSink` does: `write` hands
 what the pipe takes at once and reports the count, or a future for the rest;
 `flush` reports an error at once when the pipe is already broken.
