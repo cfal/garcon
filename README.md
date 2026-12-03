@@ -30,7 +30,7 @@ Garcon runs agents, terminals, files, Git, and pull request commands on the host
 
 Requirements: Git (2.29 or newer for Workbench Push), a modern browser, and at least one coding agent CLI (signed in) or API provider. Install the CLIs you use on each executor and put them on its service `PATH`. Source setup and prebuilt Garcon executables do not provision them; the Docker image does. Pull request features also need an authenticated GitHub CLI (`gh`).
 
-Garcon runs as native binaries and does not need Bun at runtime. Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `rust-toolchain.toml`), a C toolchain, and [Bun](https://bun.sh/) for the one build step that uses it: installing the web app's dependencies and building the web app that the server serves.
+Garcon runs as native binaries and does not need Bun at runtime. Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `server/rust-toolchain.toml`), a C toolchain, and [Bun](https://bun.sh/) for the one build step that uses it: installing the web app's dependencies and building the web app that the server serves.
 
 Choose one path:
 
