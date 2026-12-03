@@ -30,7 +30,6 @@ pub mod private_file;
 #[cfg(all(unix, feature = "test-support"))]
 pub mod process_test_gate;
 pub mod reference_retention;
-pub mod runtime_proof;
 pub mod runtime_thread;
 pub mod server_runtime;
 pub mod shutdown_signal;

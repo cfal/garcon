@@ -23,7 +23,6 @@ use header::{
 };
 
 static CLIENT: OnceCell<Client> = OnceCell::const_new();
-static CLI_CLIENT: OnceCell<Client> = OnceCell::const_new();
 static PUBLIC_CLIENT: OnceCell<Client> = OnceCell::const_new();
 
 #[derive(Clone)]
@@ -193,37 +192,6 @@ pub async fn post_json(
     .await
 }
 
-/// Sends a CLI controller request without following redirects, and without a
-/// proxy when the controller or gateway is on loopback.
-pub async fn send_cli_request(
-    method: Method,
-    url: &str,
-    headers: HeaderMap,
-    body: Option<Vec<u8>>,
-) -> ExecutorResult<Response> {
-    let client = CLI_CLIENT
-        .get_or_try_init(|| async {
-            tokio::task::spawn_blocking(|| {
-                let proxy = environment_proxy();
-                create_client(reqwest::redirect::Policy::none(), move |url| {
-                    proxy.for_cli_url(url)
-                })
-            })
-            .await?
-            .map_err(|error| -> Box<dyn Error> { error })
-        })
-        .await?;
-    let mut request = client.request(method, url).headers(headers);
-    if let Some(body) = body {
-        request = request.body(body);
-    }
-    let response = request.send().await.map_err(client_error)?;
-    if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-        return Err("The request was redirected.".into());
-    }
-    Ok(response)
-}
-
 /// Fetches public metadata without credentials and permits redirects across origins.
 pub async fn get_public_metadata(
     url: &str,
@@ -311,82 +279,5 @@ pub async fn until_done<T>(
         () = signal.cancelled() => Err(abort_error()),
         () = tokio::time::sleep(timeout) => Err(abort_error()),
         result = work => result,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-
-    use super::*;
-
-    /// Answers every connection with `reply` and counts the connections.
-    async fn serve(reply: &'static [u8]) -> (u16, Arc<AtomicUsize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let connections = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&connections);
-        tokio::spawn(async move {
-            while let Ok((mut socket, _)) = listener.accept().await {
-                counted.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(async move {
-                    let mut request = [0u8; 4096];
-                    let _ = socket.read(&mut request).await;
-                    let _ = socket.write_all(reply).await;
-                });
-            }
-        });
-        (port, connections)
-    }
-
-    #[tokio::test]
-    async fn the_cli_client_reaches_loopback_directly_and_proxies_other_hosts() {
-        let (proxy_port, proxied) = serve(
-            b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 5\r\nconnection: close\r\n\r\nproxy",
-        )
-        .await;
-        let (target_port, direct) =
-            serve(b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\ndirect").await;
-        let proxy_url = format!("http://127.0.0.1:{proxy_port}");
-        let proxy = ProviderProxy::from_lookup(|key| {
-            ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
-                .contains(&key)
-                .then(|| proxy_url.clone())
-        });
-        let client = create_client(reqwest::redirect::Policy::none(), move |url| {
-            proxy.for_cli_url(url)
-        })
-        .unwrap();
-
-        for host in ["127.0.0.1", "localhost"] {
-            let response = client
-                .get(format!("http://{host}:{target_port}/api/v1/runtime"))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK, "{host}");
-            assert_eq!(response.text().await.unwrap(), "direct");
-        }
-        assert_eq!(direct.load(Ordering::SeqCst), 2);
-        assert_eq!(proxied.load(Ordering::SeqCst), 0);
-
-        let response = client
-            .get(format!(
-                "http://garcon-cli.invalid:{target_port}/api/v1/runtime"
-            ))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(proxied.load(Ordering::SeqCst), 1);
-        assert_eq!(direct.load(Ordering::SeqCst), 2);
     }
 }

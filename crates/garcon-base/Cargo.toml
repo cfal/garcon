@@ -20,7 +20,6 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 getrandom = "0.4"
-hmac = "0.12"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
@@ -28,7 +27,6 @@ indexmap.workspace = true
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
@@ -40,5 +38,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Network
 
 [dev-dependencies]
 garcon-cases.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
