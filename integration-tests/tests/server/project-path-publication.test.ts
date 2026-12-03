@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, writeFile, copyFile, rm, access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';
-import { runProjectPathUpdateTransaction } from '../../../legacy/server/controller/agents/project-path-update-transaction.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
-import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
-import { TranscriptAdoptionService } from '../../../legacy/server/controller/ledger/adoption.js';
-import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.js';
+import { ChatRegistry } from '../../../server/legacy/server/controller/chats/store.js';
+import { runProjectPathUpdateTransaction } from '../../../server/legacy/server/controller/agents/project-path-update-transaction.js';
+import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+import { TranscriptLedgerService } from '../../../server/legacy/server/controller/ledger/service.js';
+import { TranscriptAdoptionService } from '../../../server/legacy/server/controller/ledger/adoption.js';
+import { transcriptViewId } from '../../../server/legacy/server/controller/ledger/contracts.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
 
 test.each(['success', 'before-commit', 'after-commit'] as const)(

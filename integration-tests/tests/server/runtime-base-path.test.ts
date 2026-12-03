@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import type { ReadTextResponse } from '../../../common/file-contracts.js';
 import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
 import type { ShareChatResponse, ShareStatusResponse } from '../../../common/share-types.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
+import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
 import {
   SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS,
   SHARED_CHAT_RATE_LIMIT_WINDOW_MS,
-} from '../../../legacy/server/controller/routes/shares.js';
+} from '../../../server/legacy/server/controller/routes/shares.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
 
 for (const basePath of ['', '/garcon', '/tools/garcon']) {
