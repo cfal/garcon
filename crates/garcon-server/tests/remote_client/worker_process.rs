@@ -64,7 +64,7 @@ impl Worker {
     async fn start(root: &Path) -> Self {
         let config = root.join("config");
         let mut child = worker_command(root)
-            .args(["--listen", "0", "--bind-address", "0.0.0.0", "--no-tls"])
+            .args(["--listen", "0", "--bind-address", "127.0.0.1", "--no-tls"])
             .arg("--config-dir")
             .arg(&config)
             .arg("--project-base-dir")
@@ -240,15 +240,11 @@ async fn readding_a_running_worker_under_a_new_executor_identity_requires_a_rest
                     }
                 }));
                 let config = root.path().join("config");
-                let discovery = discover_runtime(
-                    RuntimeDiscoveryOptions {
-                        config_dir: config.to_str().unwrap(),
-                        runtime: RuntimeSelection::Executor,
-                        server_url: None,
-                        signal: None,
-                    },
-                    |_| {},
-                )
+                let discovery = discover_runtime(RuntimeDiscoveryOptions {
+                    config_dir: config.to_str().unwrap(),
+                    runtime: RuntimeSelection::Executor,
+                    signal: None,
+                })
                 .await;
                 let error = discovery.err().unwrap();
                 assert!(error.to_string().contains("HTTP 503"), "{error}");

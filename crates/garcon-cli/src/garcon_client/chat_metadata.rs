@@ -15,7 +15,7 @@ use garcon_contract::{
     chat_tags_contracts::{SetChatTagsRequest, SetChatTagsResponse, parse_set_chat_tags_response},
 };
 use garcon_js::json;
-use garcon_outbound::provider_http::Method;
+use http::Method;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 

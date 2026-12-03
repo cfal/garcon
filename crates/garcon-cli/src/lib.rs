@@ -26,6 +26,7 @@ pub mod executor_commands;
 pub mod executor_path;
 pub mod executor_responses;
 pub mod garcon_client;
+mod ipc_http;
 pub mod output;
 pub mod parse_options;
 pub mod receipt_poller;

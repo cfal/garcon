@@ -4,29 +4,33 @@ Current worker startup and credential handling are documented in
 [Executor Connections](../cli.md#executor-connections): `GARCON_CONTROLLER_URL`
 replaces `--connect`; TLS listeners require a certificate/private-key pair or
 explicit `--no-tls`. The worker consumes the controller URL before creating
-provider/PTY children. These changes do not alter runtime discovery, the
-loopback gateway, or the separate workspace CLI grant below. Listener startup
+provider/PTY children. This link credential is separate from local CLI access
+and the workspace CLI grant below. Listener startup
 output is secret-free; `executor connection-url` explicitly reveals its existing
 credential without opening a second worker or gateway.
 
-Status: implemented and reviewed, 2026-09-24. Opus and Astra reviewed the design against `e9a9cfcf5` and the implementation through `3279b49e0`; `ce725e1d5` adds the final requested regression coverage. The [current transport contract](./transport.md) supersedes older replay and chunk-transfer proposals. Source links below identify the original investigation baseline; the corrections in this document govern implementation.
+The original gateway was implemented in 2026-09 (design baseline
+`e9a9cfcf5`, implementation through `3279b49e0`, regression coverage in
+`ce725e1d5`). The shipped Rust gateway uses private local IPC; the TypeScript
+reference retains its historical transport. The [transport contract](./transport.md)
+governs the encrypted executor link.
 
 This extends [Executor Interfaces](./interface.md) and [Executors In The App](./app-integration.md), which deliberately excluded a spawned-CLI bridge. It reuses the paired Noise lanes with [Files](./files.md), [Terminals](./terminal.md), and [Git](./git.md). Existing CLI behavior is documented in [Garcon CLI And Server](../cli.md).
 
 ## Decision
 
-Reuse the existing controller-to-worker Noise WebSocket for CLI requests in the reverse direction. Put a small authenticated loopback HTTP gateway in the worker process. It exposes the same CLI-facing HTTP paths, methods, query parameters, JSON bodies, and application responses as the controller, then translates those exchanges into bounded reverse RPC calls.
+Reuse the existing controller-to-worker Noise WebSocket for CLI requests in the reverse direction. The worker's private gateway accepts HTTP/1.1 over an owner-private Unix socket or local Windows named pipe. It exposes only allowlisted CLI-facing methods and paths, then translates requests into bounded reverse RPC calls. The controller's own private CLI listener serves its installed CLI route inventory; it is separate from the web listener and does not serve assets, browser login or WebSocket upgrades.
 
 The CLI continues to use HTTP. It does not open a WebSocket, implement Noise, understand transport ordinals, or participate in executor reconnects. It must learn the endpoint's execution context during discovery and use controller-instance fencing, but ordinary command code should not branch on whether the HTTP endpoint is a controller or a worker gateway.
 
-This is transparent application transport, not an unchanged-binary compatibility claim. Today's CLI assumes that its HTTP endpoint and controller are the same process, and several executor-sensitive calls omit executor identity. Those assumptions must change for both endpoint types.
+This is transparent application transport, not an unchanged-binary compatibility claim. A worker endpoint and its controller have different process lifetimes and identities. The CLI, controller and worker ship together.
 
 Authority policy: explicit controller-side, per-executor opt-in to workspace-level CLI access, default off. This is broader than controller-interpreted agent-command authority and includes authorizing execution on other hosts, including Local. Do not silently grant it merely because a worker connects.
 
 ## Scope
 
 - Make the current CLI operation set usable from provider subprocesses and terminals on an authorized worker, subject to explicit transport bounds.
-- Preserve CLI syntax, output formatting, application error contracts, existing command identities, and operation-specific retry rules.
+- Preserve application command syntax, output formatting, error contracts, existing command identities, and operation-specific retry rules. The connection selectors are specified in [Connection Rules](../cli.md#connection-rules).
 - Work in both connection directions without requiring the worker to reach the controller's HTTP listener.
 - Keep the controller as the only owner of chats, transcript ledgers, queues, permissions, application settings, and tickets.
 - Keep argument parsing, stdin, cwd resolution, receipt polling, and output-file writes where the CLI runs.
@@ -34,17 +38,22 @@ Authority policy: explicit controller-side, per-executor opt-in to workspace-lev
 
 No CLI-specific controller-worker channel, traffic scheduler, generic HTTP proxy, controller-side CLI subprocess, durable forwarding queue, new mutation ledger, result cache, or automatic agent recovery. Per-chat CLI capabilities are separate work. Existing executor-aware ticket project inference is reused. Controller-interpreted provider-output commands keep their existing path and authorization rules.
 
-## Existing Behavior
+<a id="existing-behavior"></a>
 
-| Boundary | Current behavior and implication |
+## Original Baseline
+
+The following links record the original investigation baseline, not the
+current local discovery or executor targeting rules.
+
+| Boundary | Behavior at the baseline |
 | --- | --- |
-| [CLI discovery](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/discovery.ts) | Reads a named workspace's private `server-runtime.json`, restricts the URL to loopback, and verifies an HMAC challenge before trusting the endpoint. The descriptor's instance is currently also the controller generation. |
+| [CLI discovery](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/discovery.ts) | Read a named workspace's private `server-runtime.json`, restricted the URL to loopback, and verified an HMAC challenge before trusting the endpoint. The descriptor's instance was also the controller generation. |
 | [CLI HTTP client](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/garcon-client.ts) | Centralizes authenticated JSON HTTP requests and response parsing. Selected idempotent submissions reuse their command IDs after verifying the same controller instance. There is no CLI WebSocket client. |
 | [CLI orchestration](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/consultation.ts) | New starts send the CLI's cwd but no executor ID. Catalog calls also omit executor identity, including calls during resume and handoff. A proxy alone would route some remote work to Local. |
 | [Receipt polling](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/cli/receipt-poller.ts) | Synchronous start/resume/wait uses separate bounded HTTP requests for receipts, with bounded transport recovery. It does not stream the entire agent turn through one request. |
-| [Worker composition](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/worker.ts) | Deliberately disables spawned-CLI discovery. At current HEAD, the executor, providers, and PTYs survive reconnect; only serving/RPC bindings are replaced. Reuse the existing process-level `currentRpc` binding. |
-| [Reverse RPC](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/manager.ts) | The controller currently accepts only `credentials.resolve`. Adding CLI access extends this explicit reverse-service boundary; it must not expose every controller route. |
-| [RPC implementation](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/rpc.ts) | Supports concurrent bidirectional calls, UUID correlation, and cancellation. Current HEAD retires every disconnected session without replay. A handler can call back into the worker without another connection. |
+| [Worker composition](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/worker.ts) | Disabled spawned-CLI discovery. The executor, providers, and PTYs survived reconnect; only serving/RPC bindings were replaced. |
+| [Reverse RPC](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/manager.ts) | The controller accepted only `credentials.resolve`. CLI access extends that explicit reverse-service boundary without exposing every controller route. |
+| [RPC implementation](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/execution-nodes/rpc.ts) | Supported concurrent bidirectional calls, UUID correlation, and cancellation. Disconnected sessions retired without replay. A handler could call back into the worker without another connection. |
 | [HTTP route contracts](https://github.com/cfal/garcon/blob/9f0020dc9d25f3f7d354df8d8e34baae8c477e26/server/lib/http-route-types.ts) | Raw route handlers are callable with a request and explicit principal context. Reuse these handlers or their owning services instead of performing an authenticated HTTP request back into the controller. |
 
 ## Ownership
@@ -68,11 +77,11 @@ Controller HTTP boundary                 Worker CLI gateway
            Selected executor when an operation needs one
 ```
 
-The worker gateway owns its local listener, descriptor, local capability, admission limits, and adaptation to one captured RPC session per request. It is not a second controller and does not load controller application stores.
+The worker gateway owns its private listener, endpoint generation, admission limits, and adaptation to one captured RPC session per request. It is not a second controller and does not load controller application stores.
 
 The controller dispatcher owns the allowlist, delegated authority, controller-generation check, request validation, application dispatch, and bounded inline replies. It receives the originating executor from the authenticated link, not an HTTP header or a caller-supplied principal.
 
-The gateway shares the executor's primary/bulk authority, not a separate executor connection. The loopback listener is local IPC, not an additional network connection between controller and worker. There is no new public worker API. Bind the gateway only to a numeric loopback address on a random port, never to `0.0.0.0`; the executor network listener remains a separate existing concern.
+The gateway shares the executor's primary/bulk authority, not a separate executor connection. Its local socket or pipe is not an additional network connection between controller and worker. There is no public worker CLI API. The executor's network listener still speaks the executor link, not CLI HTTP.
 
 ### Lane Admission
 
@@ -113,14 +122,13 @@ Both endpoints serve the same application request. For example:
 
 ```text
 POST /api/v1/chats/start
-Authorization: Bearer <capability for this local HTTP endpoint>
 X-Garcon-Server-Instance: <captured controller serverInstanceId>
 Content-Type: application/json
 
 { ...existing start fields, executorId: <selected executor> }
 ```
 
-Against the controller, the existing HTTP boundary invokes the start handler. Against the gateway, local authentication is consumed at the gateway and the request is carried by `controllerCli.request`; the controller dispatcher invokes that same start handler with a derived delegated-executor principal. The gateway returns the controller's application response to the CLI.
+At the controller's private listener, the verified stream establishes a Local principal and the start handler receives it. At the gateway, the verified local stream only admits requests to the gateway; `controllerCli.request` carries an allowlisted request to the controller, which derives the delegated-executor principal from the link. The gateway returns the controller's application response to the CLI.
 
 Forwarded requests use an internal synthetic URL, not a public controller Host.
 Executor onboarding and connection reveal therefore use an explicit saved
@@ -130,7 +138,7 @@ available only to direct HTTP callers and are never persisted. Executor creation
 without an advertised override fails before saving when the gateway cannot
 resolve a public base.
 
-The HTTP capability is endpoint-local. A gateway capability is never forwarded as controller authentication, and the controller's local capability is never copied to the worker. The executor secret remains private to the connector.
+Neither endpoint sends a bearer or trusts a header as proof of local authority. The generation preface is local to each verified stream, not a credential or RPC field. The executor secret remains private to the connector.
 
 Application status codes, JSON bodies, and applicable `Retry-After` information survive the relay. Do not wrap successful application responses in a gateway-specific JSON object or translate typed domain errors to generic success/failure strings. Gateway and relay failures use explicit shared error codes in the ordinary HTTP error shape.
 
@@ -142,36 +150,52 @@ the controller's search Workers and require no executor protocol change.
 
 Only a small header set is supported. Reconstruct JSON content headers, set `Cache-Control: no-store`, and propagate validated retry metadata where needed. Do not forward cookies, caller-supplied authorization, origin, host, proxy headers, redirects, compression negotiation, or arbitrary response headers. The CLI does not currently need conditional HTTP caching or an upgrade through this endpoint.
 
-All gateway application requests require the captured controller-instance header. The direct controller boundary also validates this header when supplied, so the updated CLI uses one request path for both endpoints. Existing browser authentication remains independent; the header is an additional fence, never authentication. Neither gateway nor dispatcher may replace an old expected instance with the current one.
+All private CLI application requests require the captured controller-instance header. Browser authentication remains independent; the header is a fence, not authentication. Neither gateway nor dispatcher may replace an old expected instance with the current one.
 
 ## Discovery And Endpoint Context
 
-Separate proving the local HTTP endpoint from selecting the controller generation behind it.
+Verify the local endpoint and pin its generation separately from the controller generation behind it.
 
-### Local Descriptor
+<a id="local-descriptor"></a>
+
+### Local Endpoint
 
 The controller, worker, and CLI share `--config-dir` / `GARCON_CONFIG_DIR`, defaulting to `~/.garcon`, with explicit flags overriding environment defaults. Workspace selectors configure only controller storage. The CLI learns the active workspace from authenticated context, including a null name for `--workspace-dir` controllers.
 
-Publish at two fixed paths: `<config-dir>/runtime.json` for the controller and `<config-dir>/executor/runtime.json` for the worker. One controller and one worker may coexist under the root. The controller holds its existing config-root and workspace leases; the worker holds the same lease type on `<config-dir>/executor` before opening its listener credentials or provider data. Controllers reject workspaces in their root's reserved executor subtree, including aliases. Garcon-owned data and endpoint capabilities are separate; native provider account homes retain their existing semantics.
+Unix paths are `<config-dir>/.ipc/cli.sock` and `<config-dir>/executor/.ipc/cli.sock`.
+Keep the endpoint directory at 0700 and socket at 0600; check owner, type and
+symlinks under the same trusted-parent assumption as the leases. Both sides
+verify the effective peer UID on each stream. Paths over 103 bytes fail with an
+explicit shorter-root diagnostic. On Windows the local named pipe is derived
+from the user's SID, canonical config root and role. The server enforces an
+owner-only DACL on every instance and rejects remote clients. The client
+verifies ownership on the opened pipe handle.
 
-The CLI accepts `--runtime auto|controller|executor` / `GARCON_RUNTIME`, defaulting to `auto`. Explicit flags win. `auto` reads only these two files, chooses the newer numeric `startedAt` when both exist, and warns on stderr; equal timestamps select the controller. Only missing files are absent. Invalid or insecure metadata blocks automatic selection. An explicit role reads only its own file. There is no workspace scan, process UUID selector, PID check, registry, or `--runtime-file` option. See [Connection Rules](../cli.md#connection-rules) for the complete user-facing contract.
+Bind under the role's storage lease after initialization. On Unix a held
+endpoint lock serializes pathname ownership; only the next legitimate holder
+may reclaim a verified stale socket. Stop admission on shutdown, settle
+admitted work through its usual owners, and remove only the node this process
+bound. A failed controller endpoint fails startup; a failed worker gateway
+leaves the worker running with its CLI role unavailable.
 
-Selection uses a securely read descriptor snapshot. Verify the chosen endpoint without rereading or switching roles, then obtain authenticated controller context. A newer stale, disconnected, busy, or denied runtime fails rather than falling back to the older role. `--server` remains an exact URL assertion, never a selection filter. The start timestamp indicates preference, not liveness. A new CLI invocation may select a different process or workspace; an existing invocation retains endpoint and controller identity through recovery.
+One controller and one executor can coexist at the same root. `auto` selects
+only when exactly one endpoint is present; a stale or busy endpoint is not
+absent. An explicit selector inspects only its own role. Failure never
+redirects an invocation to the sibling. See [Connection Rules](../cli.md#connection-rules).
+Children inherit the resolved root and explicit role, and generated hints and
+ticket retry prefixes retain both. Neither a selector nor an endpoint generation
+identifies a permanent workspace or replaces ticket-store or permission fences.
 
-Each descriptor contains the actual bound URL (including an OS-assigned port), endpoint identity, pid, `startedAt`, and a fresh endpoint-local bearer capability. A gateway descriptor never contains a controller workspace path, controller capability, or Noise secret. Publish both kinds through an exclusive 0600 temporary file and atomic rename. Existing data directories need not be 0700; do not chmod them. Retain private-file, regular-file, owner, leaf-symlink, loopback, and role/path checks. These checks assume trusted storage parents, as controller storage already does.
+<a id="two-discovery-requests"></a>
 
-After acquiring a role's lease, remove its predecessor's runtime file before initialization; failure to clear it is fatal. Gateway startup itself remains optional once stale metadata is absent. Shutdown closes the listener and removes only the matching instance before releasing storage ownership, even if other cleanup fails. Independent workers need separate roots.
+### Context And Generation
 
-Both roles export their resolved `GARCON_CONFIG_DIR` and their own `GARCON_RUNTIME` to children, clearing obsolete runtime pins and inherited controller workspace variables. Flags can override these defaults. Generated hints and ticket retry prefixes retain the resolved root and explicit role, not `auto`; do not put selectors or capabilities into automation envelopes. A root plus role selects the current holder, not a permanent workspace or process. Existing ticket-store and permission-instance fences remain necessary.
-
-### Two Discovery Requests
-
-Use these paths on both controller and gateway:
-
-1. `GET /api/v1/runtime?challenge=...` proves the local HTTP endpoint using its descriptor capability and endpoint instance. Reuse the existing challenge/HMAC protection; this response need not expose controller workspace information.
-2. Authenticated `GET /api/v1/cli/context` returns the current controller context. The gateway obtains it through an authorized `controllerCli.describe` reverse RPC on its current ready connection. The controller-local endpoint returns its own context directly.
-
-The second response is a small shared contract, illustratively:
+After OS peer verification, the listener writes a fixed-size, versioned
+preface containing its opaque local generation. On the first stream, the CLI
+pins that generation and gets the current role and context with one HTTP
+exchange on the private endpoint. The worker obtains the controller context
+through the existing authorized `controllerCli.describe` RPC. Its forwarded
+context fields remain:
 
 ```ts
 interface CliContext {
@@ -185,11 +209,18 @@ For direct controller HTTP, `defaultExecutorId` is `local`. For a worker gateway
 
 Controllers started with `--workspace-dir` have no workspace name. Report null in context and automation metadata, never their private path or an invented `default`. Preserve existing named-workspace output.
 
-The gateway may prove its own identity while disconnected, but context discovery must return unavailable then. It must not present stale cached controller context as live verification. Reject discovery while the dispatcher is initializing, the executor is not ready, CLI access is disabled, or the controller is quiescing.
+The gateway can prove its own identity while disconnected, but context
+discovery must return unavailable rather than present stale cached controller
+context. Reject discovery while the dispatcher is initializing, the executor is
+not ready, CLI access is disabled, or the controller is quiescing.
 
-After these steps, construct the same `GarconClient` from the HTTP URL, endpoint-local capability, captured controller `serverInstanceId`, default executor, and workspace name. There is no command-level `if (isExecutorGateway)` path.
-
-`verifyRuntime()` must verify the endpoint and compare the live controller context with the invocation's captured instance. A stable gateway HMAC proof alone does not prove that the controller survived. A new invocation can discover a restarted controller; an existing invocation never updates its captured controller identity in place.
+Pin the selected endpoint, both generations, the default executor and workspace
+for the invocation. Each new stream verifies the local generation on that
+stream before writing HTTP bytes; that check does not call `controllerCli.describe`.
+The controller-instance header still goes on every application request. A
+recovery check may query live context again when needed, but never replaces the
+captured identity. A new invocation or reconnection can establish a new handle;
+it does not carry pending writes or their fences over.
 
 ## CLI Changes
 
@@ -197,7 +228,7 @@ The CLI needs context awareness, not WebSocket awareness:
 
 | Concern | Required change |
 | --- | --- |
-| Discovery | Accept the explicit gateway descriptor and resolve the shared live CLI context. |
+| Discovery | Resolve the local role endpoint and fetch live CLI context on a verified stream. |
 | HTTP client | Add the expected-controller header to application calls; preserve existing response parsing and distinguish bridge delivery errors. |
 | Runtime verification | Compare controller generation, not only the stable local HTTP endpoint identity. |
 | New execution and catalogs | Pass explicit executor identity derived from the operation's context. |
@@ -226,7 +257,9 @@ only and remain excluded from the CLI allowlist.
 
 Changing or revoking CLI access does not replace the connector or terminate PTYs/agents. It invalidates an executor/session authorization lease and cancels bridge waits best effort. Revoke/re-enable cannot authorize late completion under the old lease. Already accepted work is not rolled back. Check current entry configuration, verified readiness, exact RPC backing, and quiescence on each call, not captured connector configuration. Capture these checks with the original lease and cancellation signal in a per-call RPC reply guard, including context discovery. Run that guard synchronously immediately before enqueue; validation at handler completion alone leaves a promise-continuation race.
 
-This is an OS-account trust boundary, not isolation between processes using that account. The private descriptor and local capability prevent unrelated users or unauthenticated local HTTP clients from gaining access; they do not identify which agent issued a shell command. No browser CORS access is enabled.
+This is an OS-account trust boundary, not isolation between processes using
+that account. The private endpoint and peer checks do not identify which agent
+issued a shell command. The web listener cannot acquire Local CLI authority.
 
 Per-chat restrictions would require authenticated run/session context and new delegation policy, especially for shared provider processes and surviving terminals. They are not implemented by trusting a `chatId` argument or inferring it from cwd. Keep that larger model out of this bridge.
 
@@ -335,28 +368,32 @@ Catalog-dependent ordinary runs need an optional expected ownership epoch. Inclu
 
 ## Process And Connection Lifetimes
 
-Construct the gateway beside `TerminalRuntime` in the worker's process scope. Start it before provider or PTY children that need to inherit its descriptor location. Replace only the gateway's active session binding inside `link.onSession`; disposing a serving executor must not stop the loopback listener or rotate its local capability.
+Construct the gateway beside `TerminalRuntime` in the worker's process scope. Prepare it before launching provider and PTY children. Replace only the active session binding inside `link.onSession`; replacing the link does not stop the private listener or rotate its local generation.
 
-Inherit the config root and explicit role, not a captured controller generation or controller bearer. A long-lived shell then discovers its role's current process each time it starts a new CLI. Clear inherited workspace variables before installing worker context. Verify inheritance through each provider's environment construction and the PTY spawn path; do not introduce provider imports into core.
+Inherit the config root and explicit role, not a captured endpoint or controller generation. A long-lived shell then discovers its role's current process each time it starts a new CLI. Clear inherited workspace variables before installing worker context. Verify inheritance through each provider's environment construction and the PTY spawn path; do not introduce provider imports into core.
 
-Bind the gateway to the authenticated stable executor relationship. A changed executor identity is not an ordinary controller restart: refuse to silently repoint retained shells at that different relationship. Explicit re-enrollment is separate from reconnect. Multiple worker processes on one host have separate private descriptors, local capabilities, and gateways.
+Bind the gateway to the authenticated stable executor relationship. A changed executor identity is not an ordinary controller restart: refuse to silently repoint retained shells at that different relationship. Explicit re-enrollment is separate from reconnect. Independent workers on a host use separate config roots and gateways.
 
 | Event | Behavior |
 | --- | --- |
 | Worker starts before its controller | Gateway exists, context/application calls report unavailable, and process startup remains non-blocking. |
-| Private gateway startup fails | Warn and continue serving the executor after clearing stale metadata. Inherited `GARCON_RUNTIME=executor` makes provider/PTY CLI calls fail closed rather than select the controller. |
+| Private gateway startup fails | Warn and continue serving the executor. Inherited `GARCON_RUNTIME=executor` keeps CLI calls on that role, which reports unavailable rather than selecting the controller. |
 | Any physical disconnect | Retire the RPC session and reject sent calls without confirmed replies as uncertain. Unsent calls fail definitively. No replay or resumption. |
 | Fresh connection | New requests can use its authorized backing; old calls never migrate. Keep process-owned providers, local gateway, and PTYs. |
 | Controller restarts | Existing invocations retain the old `serverInstanceId` and fail their fence. Fresh invocations discover the new instance. No execution state is recovered by this gateway. |
 | CLI process exits or aborts its HTTP request | Close the wait and request best-effort cancellation. Keep unsettled handler work accounted for; do not infer Stop or rollback. |
 | CLI permission revoked | Invalidate its authorization lease and close admissions without stopping other services. |
-| Worker process exits | Stop the local gateway and retire its descriptor/capability. Ordinary worker shutdown still owns PTY cleanup. |
+| Worker process exits | Stop the local gateway and retire its endpoint generation. Ordinary worker shutdown still owns PTY cleanup. |
 
 Distinguish endpoint process identity, controller `serverInstanceId`, configured executor UUID, logical RPC session, and application command identity. Neither worker `runtimeId` nor provider-serving `instanceId` can substitute for the controller command-ledger generation.
 
 ## Delivery And Restart Fencing
 
-The stable gateway credential removes a protection present in direct HTTP: controller restart currently rotates the direct endpoint's capability. Therefore every forwarded request, including reads and polling, must carry the invocation's expected controller `serverInstanceId`, checked at controller dispatch. A discovery probe before retry is not sufficient because restart can occur between probe and mutation.
+The worker and controller can restart independently. Every forwarded request,
+including reads and polling, must carry the invocation's expected controller
+`serverInstanceId`, checked at controller dispatch. A previous context check
+is not sufficient. A worker replacement instead changes the local generation;
+the old client refuses before writing HTTP to that stream.
 
 Use explicit bridge outcomes in the standard error envelope, with names such as `CLI_CONTROLLER_UNAVAILABLE`, `CLI_CONTROLLER_CHANGED`, `CLI_ACCESS_DENIED`, `CLI_SERVICE_BUSY`, `CLI_REQUEST_TOO_LARGE`, `CLI_RESULT_TOO_LARGE`, and `CLI_OUTCOME_UNKNOWN`. Final names belong in the shared error-code contract. The CLI must recognize definite admission/restart rejections instead of treating every 5xx bridge error as an ambiguous mutation.
 
@@ -407,7 +444,7 @@ large frame already being sent. Primary loss fences both lanes.
 1. Extend shared runtime discovery/context and expected-controller fencing for direct HTTP first. Make `GarconClient` context-aware while preserving existing CLI behavior and tests.
 2. Make CLI executor selection explicit for starts, catalogs, native lookup, and existing-chat operations. Keep transport selection out of command semantics.
 3. Define the typed CLI HTTP allowlist, controller dispatcher, delegated-executor principal, and explicit executor permission. Reuse existing handlers and error contracts; deny unregistered routes by default.
-4. Add the process-owned loopback gateway and reverse RPC adapters, including inline bounds, cancellation, session fencing, and lease-owned private descriptors.
+4. Keep the gateway process-owned, with inline bounds, cancellation and session fencing; bind the private endpoint under the role's lease.
 5. Wire provider/PTY discovery, executor-editor permission, public worker startup, and deterministic cross-boundary acceptance. Remove the deliberate CLI-unavailable setup only when the new fail-closed context is installed.
 
 The implementation must not copy all routes into the worker, introduce a general process service, or add per-command remote implementations. Frontend work covers the executor permission and honest ticket actor/owner presentation. Existing ticket project inference is reused.
@@ -417,40 +454,46 @@ The implementation must not copy all routes into the worker, introduce a general
 Documentation is not implementation verification. Required coverage includes:
 
 - Contract parity: the same CLI commands against direct controller HTTP and the gateway preserve paths, body DTOs, status, errors, relevant retry metadata, and output. A registry test accounts for every HTTP operation emitted by `GarconClient`.
-- Discovery: descriptor permissions/owner/symlink checks, wrong endpoint proof, conflicting selectors, unavailable gateway, correct controller workspace output, multiple workers on one host, and no fallback to an unrelated local server.
-- Authorization: opt-in disabled/enabled/revoked, stale executor/session, forged origin/principal, unregistered route, arbitrary settings patch, invalid JSON/content type, and local capability rejected as a network/controller credential. Declared chat attribution never becomes observed authority.
-- Generation fencing: controller restart between context discovery and dispatch, between retry verification and dispatch, and during polling. A surviving gateway must not authorize an old request against the new controller. New commands from a retained PTY can discover it afterward.
+- Discovery: owner and peer checks, malicious paths/pipe names, stale nodes, conflicting selectors, unavailable gateway, correct controller workspace output, multiple workers on one host, and no fallback. Exercise peer rejection on both ends on real Linux, macOS and native Windows, including two Windows account SIDs.
+- Authorization: opt-in disabled/enabled/revoked, stale executor/session, forged origin/principal, unregistered route, arbitrary settings patch, and invalid JSON/content type. The public web listener cannot grant CLI Local authority. Declared chat attribution never becomes observed authority.
+- Generation fencing: replace the controller and worker independently in both dial directions, between context and dispatch and during recovery. A replacement local endpoint receives no old HTTP bytes; a surviving gateway does not authorize an old request against a new controller. New commands from a retained PTY can discover it afterward.
 - Targeting: Local plus workers with identical cwd/native-session fixtures; worker-local start, same-executor child creation, existing-chat operations on another executor, executor-correct resume/handoff catalogs, and controller-local CLI use with remote existing chats.
 - Duplex behavior: a gateway request requiring a callback into the same worker, with credential resolution and producer traffic active; no connection-wide deadlock or starvation caused by CLI serialization.
 - Delivery: disconnect before dispatch and after acceptance, fresh sessions, exact-ID recovery, cancellation, and uncertain fork/mutation outcomes. A later definite rejection cannot erase earlier uncertainty. Test ticket explicit retries with the same versus different executor authority; no gateway replay.
 - Bounds: escaped JSON, oversized export/list, queue pressure, slow HTTP readers, separate long/short admission, and finite/no-deadline cancellation. Repeated cancellation/session replacement cannot admit unbounded unsettled work.
 - Public worker integration in both connection directions, with CLI processes actually spawned from a remote PTY and provider tool execution. Retain the shell across controller restart and long disconnects without retaining an old CLI request's authority.
-- Provider sandbox reachability: verify that the inherited descriptor and loopback endpoint are usable under supported provider policies. Do not disable sandboxes or broadly enable networking to make a gateway test pass; any required narrow provider integration needs explicit review.
+- Provider sandbox reachability: probe the private endpoint with inherited root and role under supported provider policies. Document verified losses without widening those policies.
 - Paired-lane load: hold bulk exports, Files, Git, and history while primary controls, PTYs, and turns progress. Verify grants and publication across lane replacement, with explicit mutation uncertainty.
 
 Use synthetic fixtures, isolated roots, scripted providers, and held-promise/transport interleavings. No paid/live-provider calls. Run repository checks/tests, relevant real-process/browser gates, and a timed fresh server startup. Design documents must not be committed.
 
 ## Decision Boundaries
 
-The same-path HTTP gateway uses paired executor Noise lanes, explicit workspace-level executor permission, and a context-aware but transport-agnostic CLI. A Unix-domain socket could replace only the local HTTP transport later; it is not required for controller reachability or privacy on the network hop.
+The same-path HTTP gateway uses paired executor Noise lanes, explicit workspace-level executor permission, and a context-aware CLI. The socket or pipe replaces only the local hop. It adds no route, capability, lane or framing change to the encrypted link.
 
-Workspace-wide permission is accepted as explicit opt-in. Inline caps and no CLI replay follow the current transport contract. Exact admission tuning can change with tests. Full unbounded exports and mutually untrusted per-chat workloads require separate scope discussion. Network-restricted provider sandboxes may deny loopback just as they do for controller-local CLI; do not weaken their policies. Verify the support matrix before claiming sandboxed-provider parity.
+Workspace-wide permission is explicit opt-in. Inline caps and no CLI replay follow the current transport contract. Exact admission tuning can change with tests. Full unbounded exports and mutually untrusted per-chat workloads require separate scope discussion. Verify the support matrix before claiming sandboxed-provider parity.
 
 ## Provider Reachability
 
-Environment inheritance is necessary but does not grant sandbox access. The CLI gateway does not alter provider permissions or sandbox settings.
+Environment inheritance is necessary but does not grant sandbox access. The
+caller must be the endpoint's OS account and be able to reach it under the
+provider's current policy. A working loopback connection is not evidence of
+socket reachability.
 
 | Caller policy | Gateway support |
 | --- | --- |
-| Worker PTY under the worker OS account | Supported through the inherited private descriptor and loopback capability. |
-| Claude Bash with a user-approved command and no network sandbox restriction | Supported; acceptance uses the real pinned CLI and a scripted model, without live credentials. |
-| Codex `workspace-write`, `networkAccess: false` on Linux | Unsupported for direct loopback HTTP. The sandbox network namespace and seccomp policy block host-loopback connections. |
-| Codex with an independently selected network-capable policy | Potentially reachable; this bridge never selects or broadens that policy. No parity claim without a policy-specific test. |
-| Other provider sandboxes or externally managed network proxies | Environment inheritance only; reachability depends on that policy and is not guaranteed by this feature. |
+| Worker PTY under the worker OS account | Uses the private endpoint selected by inherited root and role. |
+| Claude Bash with a user-approved command | Test with the pinned CLI and scripted model; approval alone does not override OS or sandbox checks. |
+| Codex `workspace-write`, `networkAccess: false` on Linux | Verify with a sandboxed child using the actual endpoint path; do not infer socket support from the historical loopback result. |
+| Codex with an independently selected network-capable policy | Verify reachability separately. The gateway does not select or broaden that policy. |
+| Other provider sandboxes or managed network proxies | Environment inheritance alone; no reachability guarantee. |
 
 Upstream evidence is pinned to Codex `rust-v0.156.0`, commit `fe74a774532af67b5a4a3dec03ce9469e17f89af`: the [workspace sandbox contract](https://github.com/openai/codex/blob/fe74a774532af67b5a4a3dec03ce9469e17f89af/codex-rs/protocol/src/protocol.rs#L1095-L1111) has a broad network boolean, not a host/port exception; [Linux isolation](https://github.com/openai/codex/blob/fe74a774532af67b5a4a3dec03ce9469e17f89af/codex-rs/linux-sandbox/README.md#L81-L89) and [seccomp restrictions](https://github.com/openai/codex/blob/fe74a774532af67b5a4a3dec03ce9469e17f89af/codex-rs/linux-sandbox/src/landlock.rs#L201-L231) prevent direct loopback access. The [managed proxy](https://github.com/openai/codex/blob/fe74a774532af67b5a4a3dec03ce9469e17f89af/codex-rs/network-proxy/README.md#L20-L65) is a separate configured route, not a narrow exception to that boolean. Supporting it or Unix-domain IPC requires separate policy and filesystem-access verification.
 
 ## Verification Record
+
+These are historical results for the original TCP gateway. They do not
+establish IPC peer verification, Windows account isolation or restart fencing.
 
 - `bun run check` passed, including zero Svelte errors or warnings. Server and integration type checks passed again after the final test-only follow-up.
 - The full root `bun run test` passed, including all server/provider tests, 594 CLI tests, and 6,713 web tests across 588 files. The final test-only follow-up also passed its focused 23-test worker/gateway/dispatcher run.

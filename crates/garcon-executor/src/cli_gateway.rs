@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::convert::Infallible;
 use std::error::Error;
 use std::io;
-use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
@@ -17,21 +16,13 @@ use garcon_base::http_body::fetch_header_value;
 use garcon_base::http_error::{JsonErrorResponseError, json_error};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
-use garcon_base::runtime_proof::runtime_proof_response;
-use garcon_base::server_runtime::{
-    ServerRuntimeState, create_server_runtime_state, publish_runtime_descriptor,
-    remove_server_runtime,
-};
-use garcon_contract::cli_runtime_paths::cli_gateway_runtime_file;
+use garcon_contract::cli_endpoint::CliEndpointContext;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_contract::server_runtime::{
-    CLI_SERVER_INSTANCE_HEADER, CliGatewayDescriptor, CliGatewayKind, CliRuntimeDescriptor,
-    RuntimeEndpoint, parse_cli_context,
-};
+use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, parse_cli_context};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::resources::ExecutorResult;
+use garcon_ipc::{Endpoint, Generation, Listener, RuntimeKind};
 use garcon_js::{
-    SystemClock,
     json::{self, Opaque},
     trim,
 };
@@ -54,9 +45,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Serialize;
 use serde_json::value::RawValue;
-use subtle::ConstantTimeEq;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
@@ -86,10 +75,8 @@ type CurrentConnection = dyn Fn() -> Option<Rc<ExecutorRpcConnection>>;
 type GatewayResult<T> = Result<T, SessionError>;
 
 pub(crate) struct CliGateway {
-    runtime_file: String,
-    descriptor: CliGatewayDescriptor,
     stop: CancellationToken,
-    task: RefCell<Option<JoinHandle<()>>>,
+    task: RefCell<Option<JoinHandle<ExecutorResult<()>>>>,
 }
 
 impl CliGateway {
@@ -99,62 +86,36 @@ impl CliGateway {
     }
 
     pub(crate) async fn start(
-        data_dir: &str,
+        endpoint: &Endpoint,
         current_connection: Rc<CurrentConnection>,
     ) -> ExecutorResult<Self> {
-        let runtime = create_server_runtime_state(data_dir, &SystemClock)?;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let runtime_file = cli_gateway_runtime_file(data_dir);
-        let descriptor = CliGatewayDescriptor {
-            endpoint: RuntimeEndpoint {
-                schema_version: runtime.identity.schema_version,
-                instance_id: runtime.identity.instance_id.clone(),
-                started_at: runtime.identity.started_at.clone(),
-                pid: u64::from(std::process::id()),
-                base_url: format!("http://{}", listener.local_addr()?),
-                local_capability: runtime.local_capability.clone(),
-            },
-            kind: CliGatewayKind::ExecutorCli,
-        };
-        let mut dirs = tokio::fs::DirBuilder::new();
-        dirs.recursive(true);
-        #[cfg(unix)]
-        dirs.mode(0o700);
-        dirs.create(data_dir).await?;
-        if let Err(error) = publish_runtime_descriptor(
-            &runtime_file,
-            &CliRuntimeDescriptor::ExecutorCli(descriptor.clone()),
-        )
-        .await
-        {
-            drop(listener);
-            let _ = remove_server_runtime(&runtime_file, &descriptor.endpoint.instance_id).await;
-            return Err(error.into());
-        }
+        let listener = endpoint.listen().await?;
         let stop = CancellationToken::new();
         let state = Rc::new(Gateway {
-            runtime,
+            generation: listener.generation(),
             current_connection,
             stop: stop.clone(),
             admission: CliAdmission::default(),
             responses: Rc::default(),
         });
         let task = tokio::task::spawn_local(async move {
-            if let Err(report) = contain_future(
+            match contain_future(
                 "executor.cli_gateway.accept",
                 accept_connections(listener, state),
             )
             .await
             {
-                report.log(
-                    &create_logger("executor-cli-gateway"),
-                    "CLI gateway stopped",
-                );
+                Ok(result) => result.map_err(Box::<dyn Error>::from),
+                Err(report) => {
+                    report.log(
+                        &create_logger("executor-cli-gateway"),
+                        "CLI gateway stopped",
+                    );
+                    Ok(())
+                }
             }
         });
         Ok(Self {
-            runtime_file,
-            descriptor,
             stop,
             task: RefCell::new(Some(task)),
         })
@@ -166,14 +127,9 @@ impl CliGateway {
         }
         self.stop.cancel();
         let task = self.task.take();
-        let stopped = match task {
-            Some(task) => task.await.map_err(Box::<dyn Error>::from),
-            None => Ok(()),
-        };
-        let removed =
-            remove_server_runtime(&self.runtime_file, &self.descriptor.endpoint.instance_id).await;
-        stopped?;
-        removed?;
+        if let Some(task) = task {
+            task.await??;
+        }
         Ok(())
     }
 }
@@ -185,7 +141,7 @@ impl Drop for CliGateway {
 }
 
 struct Gateway {
-    runtime: ServerRuntimeState,
+    generation: Generation,
     current_connection: Rc<CurrentConnection>,
     stop: CancellationToken,
     admission: CliAdmission,
@@ -199,26 +155,14 @@ impl Gateway {
         socket: &Exchange,
         abort: &CancellationToken,
     ) -> GatewayResult<Response<Bytes>> {
-        let url = Url::parse("http://127.0.0.1")
-            .and_then(|base| base.join(&request.uri().to_string()))
-            .map_err(shared_error)?;
         let method = request.method();
-        if method == Method::GET && url.path() == "/api/v1/runtime" {
-            socket.reserve(&self.responses, RpcLane::Primary)?;
-            test_fault::maybe_panic("executor.cli_gateway.dispatch");
-            return runtime_proof_response(&self.runtime, &url).map_err(shared_error);
-        }
-        let authorization =
-            first_header(request.headers(), header::AUTHORIZATION).unwrap_or_default();
-        let token = authorization.strip_prefix("Bearer ").unwrap_or_default();
-        let capability = self.runtime.local_capability.as_bytes();
-        if token.len() != capability.len()
-            || !bool::from(token.as_bytes().ct_eq(capability))
-            || request.headers().contains_key(header::ORIGIN)
+        let pathname = request.uri().path();
+        if request.headers().contains_key(header::ORIGIN)
+            || request.headers().contains_key(header::UPGRADE)
         {
             return Err(reject(
                 ErrorCode::CLI_ACCESS_DENIED,
-                "A local CLI gateway capability is required",
+                "Browser-origin requests and upgrades are not accepted by the CLI gateway",
                 403,
                 false,
             ));
@@ -229,8 +173,9 @@ impl Gateway {
         let instance_header =
             HeaderName::from_bytes(CLI_SERVER_INSTANCE_HEADER.as_bytes()).map_err(shared_error)?;
         let expected = fetch_header_value(request.headers(), &instance_header);
-        if method == Method::GET && url.path() == "/api/v1/cli/context" {
+        if method == Method::GET && pathname == "/api/v1/cli/context" {
             socket.reserve(&self.responses, RpcLane::Primary)?;
+            test_fault::maybe_panic("executor.cli_gateway.dispatch");
             let _lease = self.admit(CliPool::Short, RpcLane::Primary)?;
             let context = connection
                 .primary
@@ -254,9 +199,16 @@ impl Gateway {
                     false,
                 ));
             }
-            return json_response(StatusCode::OK, &context);
+            return json_response(
+                StatusCode::OK,
+                &CliEndpointContext {
+                    role: RuntimeKind::Executor,
+                    endpoint_generation: self.generation.to_string(),
+                    controller: context,
+                },
+            );
         }
-        let route = cli_route(method.as_str(), url.path()).map_err(shared_error)?;
+        let route = cli_route(method.as_str(), pathname).map_err(shared_error)?;
         let lane = route.operation.policy().lane;
         socket.reserve(&self.responses, lane)?;
         let expected = expected.ok_or_else(|| {
@@ -267,6 +219,8 @@ impl Gateway {
                 false,
             )
         })?;
+        let mut url = Url::parse("http://executor.invalid").map_err(shared_error)?;
+        url.set_query(request.uri().query());
         let body = match timeout_at(socket.request_deadline, read_body(request, lane)).await {
             Ok(result) => result?,
             Err(_) => {
@@ -697,7 +651,10 @@ impl Body for DrainBody {
     }
 }
 
-async fn accept_connections(listener: TcpListener, gateway: Rc<Gateway>) {
+async fn accept_connections(
+    mut listener: Listener,
+    gateway: Rc<Gateway>,
+) -> Result<(), garcon_ipc::Error> {
     let mut sockets = JoinSet::new();
     loop {
         tokio::select! {
@@ -713,20 +670,19 @@ async fn accept_connections(listener: TcpListener, gateway: Rc<Gateway>) {
                 }
             },
             incoming = listener.accept() => match incoming {
-                Ok((stream, _)) if sockets.len() < SOCKET_LIMIT => {
-                    sockets.spawn_local(serve_socket(stream, Rc::clone(&gateway)));
+                Ok(stream) if sockets.len() < SOCKET_LIMIT => {
+                    sockets.spawn_local(serve_http(stream, Rc::clone(&gateway), HTTP_TIMEOUTS));
                 }
                 Ok(_) => {},
-                Err(_) => sleep(Duration::from_millis(100)).await,
+                Err(_) => tokio::select! {
+                    () = gateway.stop.cancelled() => break,
+                    () = sleep(Duration::from_millis(100)) => {}
+                },
             },
         }
     }
     sockets.shutdown().await;
-}
-
-async fn serve_socket(stream: TcpStream, gateway: Rc<Gateway>) {
-    let _ = stream.set_nodelay(true);
-    serve_http(stream, gateway, HTTP_TIMEOUTS).await;
+    listener.close().await
 }
 
 async fn serve_http(

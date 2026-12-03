@@ -38,7 +38,7 @@ use garcon_contract::{
     scheduled_prompts::{
         CreateScheduledPromptResponse, ScheduledPromptsMutationResponse, ScheduledPromptsSnapshot,
     },
-    server_runtime::{CLI_SERVER_INSTANCE_HEADER, parse_cli_context},
+    server_runtime::CLI_SERVER_INSTANCE_HEADER,
     settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
     ticket_commands::HttpTicketMutationRequest,
     ticket_query::ticket_search_params,
@@ -53,24 +53,24 @@ use garcon_contract::{
         TicketPage, TicketProjectDefault, TicketReadQuery, TicketSequencePage, TicketWriteResult,
     },
 };
+use garcon_ipc::{Endpoint, Error as IpcError, Generation};
 use garcon_js::{
     Clock, SystemClock, date_parse::date_parse, encode_uri_component, json, string_to_number,
 };
-use garcon_outbound::provider_http::{
-    Method, header, send_cli_request, sensitive_header, text_body,
-};
+use http::{Method, header};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     abortable_delay::abortable_delay,
     chat_export::{export_category_name, format_name},
-    discovery::{RuntimeConnection, probe_runtime},
+    discovery::{RuntimeConnection, runtime_name},
     errors::{CliError, CliErrorPhase, CliExitCode},
     executor_responses::{
         ExecutorListingEntry, ExecutorProvider, executor_providers, executor_response_error,
         executor_snapshots,
     },
+    ipc_http,
     schedule_responses::{schedule_creation, schedule_mutation, schedule_snapshot},
 };
 use command_responses::{parse_run_response, parse_start_response, submission_error};
@@ -103,20 +103,52 @@ pub enum GarconClientError {
     #[error(transparent)]
     Http(#[from] Box<GarconHttpError>),
     #[error(transparent)]
+    BeforeDispatch(CliError),
+    #[error(transparent)]
     Transport(#[from] GarconTransportError),
 }
 
 impl GarconClientError {
     pub fn diagnostic(&self) -> &CliError {
         match self {
-            Self::Cli(error) => error,
+            Self::Cli(error) | Self::BeforeDispatch(error) => error,
             Self::Http(error) => &error.diagnostic,
             Self::Transport(error) => &error.0,
+        }
+    }
+
+    pub(crate) fn is_retryable_before_dispatch(&self) -> bool {
+        let Self::BeforeDispatch(error) = self else {
+            return false;
+        };
+        matches!(
+            error
+                .cause
+                .as_deref()
+                .and_then(|cause| cause.downcast_ref::<IpcError>()),
+            Some(IpcError::Absent(_) | IpcError::Stale(_) | IpcError::Busy(_))
+        )
+    }
+
+    pub(crate) fn is_generation_mismatch(&self) -> bool {
+        match self {
+            Self::BeforeDispatch(error) => matches!(
+                error
+                    .cause
+                    .as_deref()
+                    .and_then(|cause| cause.downcast_ref::<IpcError>()),
+                Some(IpcError::GenerationMismatch)
+            ),
+            Self::Http(error) => error.error_code.as_deref() == Some("CLI_CONTROLLER_CHANGED"),
+            _ => false,
         }
     }
 }
 
 pub fn is_definitive_mutation_rejection(error: &GarconClientError) -> bool {
+    if matches!(error, GarconClientError::BeforeDispatch(_)) {
+        return true;
+    }
     let GarconClientError::Http(error) = error else {
         return false;
     };
@@ -211,6 +243,7 @@ fn is_ambiguous_submission_error(error: &GarconClientError) -> bool {
                 && (matches!(error.status, 408 | 425 | 429) || error.status >= 500)
         }
         GarconClientError::Cli(error) => error.phase == CliErrorPhase::Submission,
+        GarconClientError::BeforeDispatch(_) => false,
     }
 }
 
@@ -252,28 +285,34 @@ struct CorrelatedSubmission<'a> {
 }
 
 pub struct GarconClient {
-    base_url: String,
+    endpoint: Endpoint,
+    generation: Generation,
     instance_id: String,
-    endpoint_instance_id: String,
-    capability: String,
-    pub default_executor_id: String,
-    pub workspace_name: Option<String>,
+    default_executor_id: String,
+    workspace_name: Option<String>,
 }
 
 impl GarconClient {
     pub fn new(connection: RuntimeConnection) -> Self {
         Self {
-            base_url: connection.base_url,
+            endpoint: connection.endpoint,
+            generation: connection.generation,
             instance_id: connection.instance_id,
-            endpoint_instance_id: connection.endpoint_instance_id,
             default_executor_id: connection.default_executor_id,
             workspace_name: connection.workspace_name,
-            capability: connection.local_capability,
         }
     }
 
     pub fn server_instance_id(&self) -> &str {
         &self.instance_id
+    }
+
+    pub fn default_executor_id(&self) -> &str {
+        &self.default_executor_id
+    }
+
+    pub fn workspace_name(&self) -> Option<&str> {
+        self.workspace_name.as_deref()
     }
 
     pub async fn get_chat_snapshot(
@@ -622,16 +661,8 @@ impl GarconClient {
                     CliExitCode::Interrupted,
                 )
             })?;
-            let same_runtime = self.verify_runtime(signal).await.map_err(|cause| {
-                submission_recovery_error(format!(
-                    "{description} may still be running, but Garcon could not be verified before retry"
-                )).with_cause(cause)
-            })?;
-            if !same_runtime {
-                return Err(submission_recovery_error(format!(
-                    "{description} may have been accepted, but Garcon restarted after submission; the command was not retried"
-                )).into());
-            }
+            // The next attempt checks both fences at dispatch. A refusal on
+            // that attempt cannot resolve the previous attempt's outcome.
         }
         Err(submission_recovery_error("submission recovery exhausted unexpectedly").into())
     }
@@ -1341,48 +1372,6 @@ impl GarconClient {
         })?)
     }
 
-    pub async fn verify_runtime(
-        &self,
-        signal: Option<&CancellationToken>,
-    ) -> Result<bool, GarconClientError> {
-        let phase = CliErrorPhase::RuntimeVerification;
-        if !probe_runtime(
-            &self.base_url,
-            &self.endpoint_instance_id,
-            &self.capability,
-            signal,
-        )
-        .await?
-        {
-            return Ok(false);
-        }
-        let raw = match self
-            .request(
-                phase,
-                Method::GET,
-                "/api/v1/cli/context",
-                None,
-                signal,
-                Some(REQUEST_TIMEOUT),
-            )
-            .await
-        {
-            Ok(raw) => raw,
-            Err(GarconClientError::Http(error))
-                if error.error_code.as_deref() == Some("CLI_CONTROLLER_CHANGED") =>
-            {
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        };
-        let context = parse_cli_context(&raw).map_err(|error| {
-            CliError::new(phase, error.to_string(), CliExitCode::ConnectionFailure)
-                .with_cause(error)
-        })?;
-        Ok(context.server_instance_id == self.instance_id
-            && context.default_executor_id == self.default_executor_id)
-    }
-
     async fn request(
         &self,
         phase: CliErrorPhase,
@@ -1393,17 +1382,9 @@ impl GarconClient {
         timeout: Option<Duration>,
     ) -> Result<Value, GarconClientError> {
         let mut headers = header::HeaderMap::new();
-        headers.insert(
-            header::ACCEPT,
-            header::HeaderValue::from_static("application/json"),
-        );
         let no_response = || transport_error(phase, "no confirmed response from the Garcon server");
         let unreadable = || transport_error(phase, "the Garcon response body could not be read");
         let map_request_error = |error| GarconTransportError(no_response().0.with_cause(error));
-        headers.insert(
-            header::AUTHORIZATION,
-            sensitive_header(&format!("Bearer {}", self.capability)).map_err(map_request_error)?,
-        );
         headers.insert(
             header::HeaderName::from_bytes(CLI_SERVER_INSTANCE_HEADER.as_bytes())
                 .map_err(|error| GarconTransportError(no_response().0.with_cause(error)))?,
@@ -1441,16 +1422,30 @@ impl GarconClient {
         };
         tokio::pin!(expired);
         let interrupted = || CliError::new(phase, "terminal interrupted", CliExitCode::Interrupted);
-        let url = format!("{}{route}", self.base_url);
+        let connected = tokio::select! {
+            biased;
+            () = &mut aborted => return Err(GarconClientError::BeforeDispatch(interrupted())),
+            () = &mut expired => return Err(GarconClientError::BeforeDispatch(CliError::new(
+                phase, "timed out before opening the Garcon CLI endpoint", CliExitCode::ConnectionFailure,
+            ))),
+            connected = self.endpoint.connect(Some(self.generation)) => connected.map_err(|cause| {
+                GarconClientError::BeforeDispatch(CliError::new(
+                    phase,
+                    format!("{} runtime at {}: {cause}; request not sent",
+                        runtime_name(self.endpoint.role()), self.endpoint.locator()),
+                    CliExitCode::ConnectionFailure,
+                ).with_cause(cause))
+            })?,
+        };
         let response = tokio::select! {
             biased;
             () = &mut aborted => return Err(interrupted().into()),
             () = &mut expired => return Err(no_response().into()),
-            response = send_cli_request(method, &url, headers, body) => response.map_err(map_request_error)?,
+            response = ipc_http::send(connected.stream, method, route, headers, body) => response.map_err(map_request_error)?,
         };
-        let status = response.status().as_u16();
+        let status = response.head.status().as_u16();
         let retry_after_ms = {
-            let values = response.headers().get_all(header::RETRY_AFTER);
+            let values = response.head.headers().get_all(header::RETRY_AFTER);
             let mut values = values.iter().peekable();
             values
                 .peek()
@@ -1467,7 +1462,7 @@ impl GarconClient {
             biased;
             () = &mut aborted => return Err(unreadable().into()),
             () = &mut expired => return Err(unreadable().into()),
-            text = text_body(response) => text.map_err(|error| GarconTransportError(unreadable().0.with_cause(error)))?,
+            text = response.text() => text.map_err(|error| GarconTransportError(unreadable().0.with_cause(error)))?,
         };
         let value: Value = json::from_str_in_transcript_envelope(&text).unwrap_or(Value::Null);
         if !(200..300).contains(&status) {

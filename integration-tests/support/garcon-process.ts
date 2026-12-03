@@ -23,9 +23,11 @@ export interface GarconProcessOptions {
   authentication?: 'existing';
   port?: number;
   probeListener?: boolean;
+  onListenerReady?: (baseUrl: string) => void;
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
+export type FixtureStop = 'windows-ipc-forced';
 const SENSITIVE_ENVIRONMENT_NAME =
   /(?:api[_-]?key|auth[_-]?token|credential|password|secret|token)/i;
 
@@ -92,6 +94,66 @@ export async function pumpLines(
   }
 }
 
+export async function forceWindowsIpcTeardown(
+  child: GarconChild, role: 'controller' | 'executor', configDir: string, expectExit: () => void,
+): Promise<void> {
+  try {
+    await verifyWindowsIpcTeardown(child, role, configDir, expectExit);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      expectExit();
+      child.kill();
+      await withTimeout(child.exited, 10_000, () => `Windows ${role} remained after emergency fixture cleanup`);
+    }
+  }
+}
+
+async function verifyWindowsIpcTeardown(
+  child: GarconChild, role: 'controller' | 'executor', configDir: string, expectExit: () => void,
+): Promise<void> {
+  const probe = process.env.GARCON_TEST_RUST_CLI_PROBE;
+  if (!probe) throw new Error('Windows IPC forced teardown requires GARCON_TEST_RUST_CLI_PROBE');
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error(`${role} PID ${child.pid} exited before Windows IPC forced teardown`);
+  }
+  const watcher = Bun.spawn([probe, 'windows-forced-teardown', String(child.pid), configDir, role], {
+    stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
+  });
+  const ready = new Deferred<void>();
+  let verified = false;
+  const output = pumpLines(watcher.stdout, 'stdout', () => {}, line => {
+    const event = JSON.parse(line.slice('[stdout] '.length));
+    if (event.pid !== child.pid || (event.phase !== 'ready' && event.phase !== 'released')) {
+      throw new Error(`Unexpected Windows IPC teardown observation: ${line}`);
+    }
+    if (event.phase === 'ready') ready.resolve(undefined);
+    else verified = event.descendantsRemaining === 0 && typeof event.oldGeneration === 'string'
+      && typeof event.newGeneration === 'string' && event.oldGeneration !== event.newGeneration;
+    console.log(`Windows ${role} IPC forced teardown ${JSON.stringify(event)}`);
+  });
+  const settled = Promise.all([watcher.exited, new Response(watcher.stderr).text(), output]).then(([status, stderr]) => {
+    if (status !== 0 || !verified) throw new Error(`Windows ${role} IPC forced teardown could not verify exit and rebind (${status}): ${stderr}`);
+  });
+  try {
+    await withTimeout(Promise.race([ready.promise, settled.then(() => {
+      throw new Error(`Windows ${role} IPC teardown watcher finished before observing the live process`);
+    })]), 10_000, () => `Windows ${role} IPC teardown watcher did not observe the live process`);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`${role} PID ${child.pid} exited before Windows IPC termination was requested`);
+    }
+    expectExit();
+    watcher.stdin.write('terminate\n');
+    watcher.stdin.end();
+    // Bun's Windows kill is forced termination, not a console Ctrl-C. Only the
+    // watcher-confirmed termination of this owned process waives an exit-code verdict.
+    const exited = child.exited.then(status => console.log(`Windows ${role} IPC forced teardown PID ${child.pid} exited with status ${status}`));
+    await withTimeout(Promise.all([exited, settled]), 20_000, () => `Windows ${role} IPC forced teardown timed out`);
+  } finally {
+    if (watcher.exitCode === null && watcher.signalCode === null) watcher.kill();
+    await withTimeout(watcher.exited, 10_000, () => `Windows ${role} IPC teardown watcher did not exit`);
+  }
+}
+
 export function controllerLaunch(repoRoot: string) {
   const controller = process.env.GARCON_TEST_CONTROLLER ?? 'original';
   if (controller === 'original') return { controller, command: [process.execPath, 'legacy/server/main.ts'] };
@@ -124,6 +186,7 @@ export class GarconProcess {
     child: GarconChild,
     ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
+    private readonly configDir: string,
   ) {
     this.#child = child;
     let readinessText = '';
@@ -166,7 +229,7 @@ export class GarconProcess {
         '--port',
         String(options.port ?? 0),
         '--bind-address',
-        '0.0.0.0',
+        '127.0.0.1',
         '--config-dir',
         options.configDir,
         ...workspaceArguments,
@@ -183,6 +246,7 @@ export class GarconProcess {
       child,
       ready,
       options.redactEnvironmentValues ? options.environment ?? {} : {},
+      options.configDir,
     );
 
     try {
@@ -251,7 +315,13 @@ export class GarconProcess {
     return this.#exitCode === null;
   }
 
-  async stop(): Promise<void> {
+  async stop(mode?: FixtureStop): Promise<void> {
+    if (mode === 'windows-ipc-forced') {
+      this.assertNoUnexpectedExit();
+      await forceWindowsIpcTeardown(this.#child, 'controller', this.configDir, () => { this.#expectedExit = true; });
+      await withTimeout(this.#finishPumps(), 5_000, () => 'Windows controller log pipes remained open after forced teardown');
+      return;
+    }
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
     this.#child.kill('SIGTERM');

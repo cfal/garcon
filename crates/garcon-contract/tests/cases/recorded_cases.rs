@@ -7,8 +7,9 @@
 use std::borrow::Cow;
 
 use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, Stats, bigint, javascript_number, markers,
-    replay, replay_with_options, round_tripped, text, unknown,
+    CaseError, NativeRetirements, ReplayOptions, ResultOrderException, Stats, bigint,
+    javascript_number, markers, replay, replay_with_native_retirements, replay_with_options,
+    round_tripped, text, unknown,
 };
 use garcon_contract::agent_integration::{
     is_agent_setting_label_key, is_agent_setting_option_description_key,
@@ -77,27 +78,24 @@ fn base_path_cases_match() {
 
 #[test]
 fn cli_runtime_paths_cases_match() {
-    let stats = replay(
+    let stats = replay_with_native_retirements(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/cli-runtime-paths"
         ),
+        NativeRetirements {
+            sha256: "9f7914852c17d20c6d987ce39ade084be33e920d7256681d555dbdad81899570",
+            cases: &[("cliGatewayRuntimeFile", 0..=0), ("cliRuntimeFile", 0..=3)],
+        },
         |function, args| {
             let path = required_text(function, args.first())?;
-            let result = match function {
-                "executorDataDirectory" => cli_runtime_paths::executor_data_directory(path),
-                "cliGatewayRuntimeFile" => cli_runtime_paths::cli_gateway_runtime_file(path),
-                "cliRuntimeFile" => {
-                    let runtime: cli_runtime_paths::RuntimeKind =
-                        serde_json::from_value(unknown(function, args.get(1))?.into_owned())
-                            .map_err(|_| CaseError::unhandled(function))?;
-                    cli_runtime_paths::cli_runtime_file(path, runtime)
-                }
-                _ => return Err(CaseError::unhandled(function)),
-            };
-            Ok(json!(result))
+            if function != "executorDataDirectory" {
+                return Err(CaseError::unhandled(function));
+            }
+            Ok(json!(cli_runtime_paths::executor_data_directory(path)))
         },
     );
+    assert_eq!((stats.total, stats.native_retired), (2, 5));
     assert_all_match("contract/cli-runtime-paths.ts", stats);
 }
 
@@ -175,11 +173,22 @@ fn client_chat_id_cases_match() {
 
 #[test]
 fn server_runtime_contract_cases_match() {
-    let stats = replay(
+    let stats = replay_with_native_retirements(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/server-runtime"
         ),
+        NativeRetirements {
+            sha256: "106ce80ccb390ea0621b27d87d943719d0ccfbeefefdd137f516403345bc6d7d",
+            cases: &[
+                ("parseServerRuntimeDescriptor", 0..=68),
+                ("parseCliRuntimeDescriptor", 0..=2),
+                ("isLocalCapability", 0..=49),
+                ("parseServerRuntimeProbe", 0..=66),
+                ("isRuntimeProbeChallenge", 0..=49),
+                ("runtimeProofPayload", 0..=0),
+            ],
+        },
         |function, args| {
             use server_runtime::*;
             if function == "new ServerRuntimeContractError" {
@@ -189,29 +198,16 @@ fn server_runtime_contract_cases_match() {
                     error.to_string(),
                 ));
             }
-            if function == "runtimeProofPayload" {
-                return Ok(json!(runtime_proof_payload(
-                    required_text(function, args.first())?,
-                    required_text(function, args.get(1))?,
-                )));
+            if function != "parseCliContext" {
+                return Err(CaseError::unhandled(function));
             }
             let value = unknown(function, args.first())?;
-            let result = match function {
-                "parseCliContext" => parse_cli_context(&value).map(as_json_value),
-                "parseServerRuntimeProbe" => parse_server_runtime_probe(&value).map(as_json_value),
-                "parseServerRuntimeDescriptor" => {
-                    parse_server_runtime_descriptor(&value).map(as_json_value)
-                }
-                "parseCliRuntimeDescriptor" => {
-                    parse_cli_runtime_descriptor(&value).map(as_json_value)
-                }
-                "isLocalCapability" => Ok(json!(is_local_capability(&value))),
-                "isRuntimeProbeChallenge" => Ok(json!(is_runtime_probe_challenge(&value))),
-                _ => return Err(CaseError::unhandled(function)),
-            };
-            result.map_err(|error| CaseError::new("ServerRuntimeContractError", error.to_string()))
+            parse_cli_context(&value)
+                .map(as_json_value)
+                .map_err(|error| CaseError::new("ServerRuntimeContractError", error.to_string()))
         },
     );
+    assert_eq!((stats.total, stats.native_retired), (68, 240));
     assert_all_match("contract/server-runtime.ts", stats);
 }
 

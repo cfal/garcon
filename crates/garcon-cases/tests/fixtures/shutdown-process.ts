@@ -5,6 +5,7 @@ import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
+import { fixtureAuthToken, prepareFixtureAuth } from '../../../../integration-tests/support/fixture-auth.ts';
 import { RemoteExecutorClient } from '../../../../legacy/server/remote/client/executor-client.js';
 import { WebSocketLink } from '../../../../legacy/server/remote/transport/websocket-link.js';
 
@@ -20,9 +21,11 @@ for (const signal of ['SIGHUP', 'SIGQUIT'] as const) {
   const config = join(home, 'config');
   const workspace = join(home, 'workspace');
   const data = role === 'executor' ? join(config, 'executor') : config;
-  const runtime = join(data, 'runtime.json');
+  const endpoint = join(data, '.ipc', 'cli.sock');
+  const predecessor = join(data, 'runtime.json');
   const leases = [join(data, lock), ...(role === 'executor' ? [] : [join(workspace, lock)])];
   await mkdir(home);
+  const credentials = role === 'server' ? await prepareFixtureAuth(config) : undefined;
 
   const sockets = new Set<Socket>();
   const guard = createServer(socket => {
@@ -75,8 +78,8 @@ socket.on('close', () => process.exit());
     });
     await Promise.race([aborted, (async () => {
       const listening = await ready.promise;
-      const descriptor = JSON.parse(await readFile(runtime, 'utf8'));
-      assert.equal(descriptor.pid, child.pid);
+      assert.ok((await stat(endpoint)).isSocket());
+      await assert.rejects(stat(predecessor), { code: 'ENOENT' });
       for (const lease of leases) assert.ok((await stat(lease)).isDirectory());
 
       if (role === 'executor') {
@@ -95,10 +98,13 @@ socket.on('close', () => process.exit());
           const claude = await remote.getAgentIntegration('claude', { signal: deadline });
           assert.equal((await claude.auth!.launchLogin!()).deviceAuth?.url, signInUrl);
         } finally { unsubscribe(); }
-      } else if (role === 'server') {
-        const response = await fetch(`${descriptor.baseUrl}/api/v1/agents/auth/login`, {
+      } else if (credentials) {
+        const baseUrl = /^\[server\] Started at (http:\/\/\S+)/.exec(listening)?.[1];
+        assert.ok(baseUrl, listening);
+        const token = await fixtureAuthToken(baseUrl, credentials);
+        const response = await fetch(`${baseUrl}/api/v1/agents/auth/login`, {
           method: 'POST',
-          headers: { Authorization: `Bearer ${descriptor.localCapability}`, 'Content-Type': 'application/json' },
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ agentId: 'claude', executorId: 'local' }),
           signal: deadline,
         });
@@ -118,7 +124,7 @@ socket.on('close', () => process.exit());
       } else {
         assert.equal(stdout.filter(line => line === '[server] server: shutting down...').length, 1);
       }
-      for (const path of [runtime, ...leases]) await assert.rejects(stat(path), { code: 'ENOENT' });
+      for (const path of [endpoint, predecessor, ...leases]) await assert.rejects(stat(path), { code: 'ENOENT' });
       if (providerPid !== undefined) {
         assert.throws(() => process.kill(providerPid!, 0), { code: 'ESRCH' });
       }

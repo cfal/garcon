@@ -145,7 +145,7 @@ pub fn parse_executor_cli_command(
         }
     };
     for key in parsed.values.keys() {
-        if !["config-dir", "runtime", "server", "json"].contains(key) && !allowed.contains(key) {
+        if !["config-dir", "runtime", "json"].contains(key) && !allowed.contains(key) {
             return Err(argument_error(format!(
                 "--{key} cannot be used with executor {action}"
             )));

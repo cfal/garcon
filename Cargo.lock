@@ -1246,7 +1246,6 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "getrandom 0.4.3",
- "hmac 0.12.1",
  "http",
  "http-body",
  "http-body-util",
@@ -1320,13 +1319,16 @@ name = "garcon-cli"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "base64 0.23.1",
+ "bytes",
  "garcon-cases",
  "garcon-contract",
+ "garcon-ipc",
  "garcon-js",
- "garcon-outbound",
  "getrandom 0.4.3",
- "hmac 0.12.1",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "indexmap",
  "regex",
  "rustix",
@@ -1339,6 +1341,7 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1371,6 +1374,7 @@ dependencies = [
  "garcon-execution",
  "garcon-http",
  "garcon-interface",
+ "garcon-ipc",
  "garcon-js",
  "garcon-ledger",
  "garcon-link",
@@ -1445,6 +1449,7 @@ dependencies = [
  "garcon-cases",
  "garcon-contract",
  "garcon-interface",
+ "garcon-ipc",
  "garcon-js",
  "garcon-link",
  "garcon-runtime",
@@ -1454,7 +1459,6 @@ dependencies = [
  "indexmap",
  "serde",
  "serde_json",
- "subtle",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -1477,6 +1481,7 @@ dependencies = [
  "garcon-contract",
  "garcon-execution",
  "garcon-interface",
+ "garcon-ipc",
  "garcon-js",
  "garcon-ledger",
  "garcon-link",
@@ -1490,7 +1495,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
- "subtle",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1515,6 +1519,23 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "garcon-ipc"
+version = "0.0.0"
+dependencies = [
+ "garcon-contract",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rustix",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1688,6 +1709,7 @@ dependencies = [
  "garcon-executor",
  "garcon-http",
  "garcon-interface",
+ "garcon-ipc",
  "garcon-js",
  "garcon-ledger",
  "garcon-link",

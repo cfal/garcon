@@ -1,32 +1,14 @@
-use garcon_cases::{CaseError, replay, text};
-use garcon_cli::discovery::{InvalidServerUrl, parse_loopback_server_url};
-use garcon_contract::base_path::InvalidBasePath;
-use serde_json::json;
+use garcon_cases::{NativeRetirements, replay_with_native_retirements};
 
 #[test]
-fn loopback_urls_match_bun() {
-    replay(
+fn retired_loopback_urls_are_still_bound_to_the_original_corpus() {
+    let stats = replay_with_native_retirements(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/discovery"),
-        |function, args| {
-            if function != "parseLoopbackServerUrl" {
-                return Err(CaseError::unhandled(function));
-            }
-            let url = text(function, args.first())?.expect("recorded URL string");
-            parse_loopback_server_url(url).map(|url| json!(url)).map_err(|error| {
-                let mut result = CaseError::new("CliError", error.message);
-                if let Some(cause) = error.cause.as_deref() {
-                    let value = if let Some(url) = cause.downcast_ref::<InvalidServerUrl>() {
-                        json!({"$":"error", "name":"TypeError", "message":url.to_string(), "properties":{"code":"ERR_INVALID_URL", "input":url.input}})
-                    } else {
-                        assert!(cause.is::<InvalidBasePath>(), "unexpected cause {cause:?}");
-                        json!({"$":"error", "name":"Error", "message":cause.to_string(), "properties":{}})
-                    };
-                    result = result.with_property("cause", value);
-                }
-                result
-                    .with_property("phase", error.phase.to_string())
-                    .with_property("exitCode", error.exit_code as u8)
-            })
+        NativeRetirements {
+            sha256: "9fd88f42f04b18c0d486bb10efbc0d610a78efe75fb59988c604f63dc56c9ade",
+            cases: &[("parseLoopbackServerUrl", 0..=82)],
         },
+        |function, _| panic!("unexpected surviving discovery function {function}"),
     );
+    assert_eq!((stats.total, stats.native_retired), (0, 83));
 }

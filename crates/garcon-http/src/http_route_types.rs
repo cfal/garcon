@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::rc::Rc;
 
@@ -41,7 +41,7 @@ pub enum ServerPrincipal {
 
 pub struct HttpRouteContext {
     pub principal: Option<ServerPrincipal>,
-    pub peer: SocketAddr,
+    peer: Option<SocketAddr>,
     assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
     workspace_writes: Option<TaskTracker>,
 }
@@ -50,7 +50,7 @@ impl HttpRouteContext {
     pub fn new(principal: Option<ServerPrincipal>, peer: SocketAddr) -> Self {
         Self {
             principal,
-            peer,
+            peer: Some(peer),
             assert_executor_authority: None,
             workspace_writes: None,
         }
@@ -66,10 +66,23 @@ impl HttpRouteContext {
                 key: executor_id.clone(),
                 executor_id,
             }),
-            peer,
+            peer: Some(peer),
             assert_executor_authority: Some(Box::new(assert_current)),
             workspace_writes: None,
         }
+    }
+
+    pub(crate) fn private_cli(writes: Option<TaskTracker>) -> Self {
+        Self {
+            principal: Some(ServerPrincipal::Local),
+            peer: None,
+            assert_executor_authority: None,
+            workspace_writes: writes,
+        }
+    }
+
+    pub(crate) fn peer_ip(&self) -> Option<IpAddr> {
+        self.peer.map(|peer| peer.ip())
     }
 
     /// Rechecks delegated authority at admission or publication. Direct HTTP has no link lease.

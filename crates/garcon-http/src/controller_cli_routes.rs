@@ -1,11 +1,12 @@
 //! Invokes allowlisted application handlers without the listener or HTTP authentication.
 
-use std::{error::Error, future::ready, net::SocketAddr};
+use std::{error::Error, future::ready, net::SocketAddr, rc::Rc};
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
 use garcon_base::{
+    event_loop_stalls::ActivityTracker,
     http_body::fetch_header_value,
     log::{ScopedLogger, create_logger},
     panic_containment::contain_future,
@@ -13,7 +14,7 @@ use garcon_base::{
 use garcon_execution::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
-use garcon_link::cli_protocol::CliHttpRequest;
+use garcon_link::cli_protocol::{CliHttpRequest, cli_route};
 use http::{
     Method, Request,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
@@ -23,9 +24,9 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{invoke_raw_route, route_error, unhandled_route_error},
+    http_route::{into_http, invoke_raw_route, route_error, unhandled_route_error},
     http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse},
-    listener::RequestBody,
+    listener::{HttpRequest, HttpResponse, RequestBody},
 };
 
 pub struct HttpControllerCliRoutes {
@@ -46,6 +47,49 @@ impl HttpControllerCliRoutes {
     pub fn with_workspace_writes(mut self, writes: TaskTracker) -> Self {
         self.workspace_writes = Some(writes);
         self
+    }
+
+    pub(crate) fn local_route(&self, request: &HttpRequest) -> Option<(&'static str, &Route)> {
+        let pathname = request.uri().path();
+        let cli = cli_route(request.method().as_str(), pathname).ok()?;
+        let (_, template) = cli.operation.as_str().split_once(' ')?;
+        if template.contains(':') && cli.executor_id.is_none() {
+            return None;
+        }
+        let route = self.routes.get(template)?.get(request.method())?;
+        Some((cli.operation.as_str(), route))
+    }
+
+    pub(crate) async fn invoke_local(
+        &self,
+        (activity, route): (&str, &Route),
+        mut request: HttpRequest,
+        web_origin: &Url,
+        activities: &Rc<ActivityTracker>,
+    ) -> HttpResponse {
+        let mut url = web_origin.clone();
+        url.set_path(request.uri().path());
+        url.set_query(request.uri().query());
+        // The private Host is not an authority for publishing executor connection URLs.
+        request.headers_mut().remove(http::header::HOST);
+        let context = HttpRouteContext::private_cli(self.workspace_writes.clone());
+        let response = activities
+            .with_activity(activity, invoke_raw_route(route, request, url, context))
+            .await;
+        let mut response = match response {
+            Ok(response) => match response.into_parts() {
+                (parts, RouteBody::Buffered(body)) => http::Response::from_parts(parts, body),
+                _ => unhandled_route_error(
+                    &self.logger,
+                    &std::io::Error::other("Local CLI routes must return buffered JSON"),
+                ),
+            },
+            Err(error) => unhandled_route_error(&self.logger, error.as_ref()),
+        };
+        for (name, value) in &route.metadata.response_headers {
+            response.headers_mut().insert(name.clone(), value.clone());
+        }
+        into_http(response)
     }
 
     async fn dispatch(

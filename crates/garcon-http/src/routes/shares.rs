@@ -153,7 +153,7 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
         async move {
             if deps
                 .limiter
-                .check(request.headers(), Some(context.peer.ip()))
+                .check(request.headers(), context.peer_ip())
                 .is_err()
             {
                 return Ok(rate_limited());

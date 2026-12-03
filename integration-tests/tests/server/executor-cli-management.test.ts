@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import type { TicketBootstrap, TicketWriteResult } from '../../../contract/tickets.js';
 import { ApiProvidersInvalidatedMessage, SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import { GarconClient } from '../../../legacy/cli/garcon-client.js';
-import { withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { cliConfigDir, cliImplementation, withCliFixture, runCli } from '../../support/cli-fixture.js';
 import { ExecutionBackendFixture } from '../../support/execution-backend.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';
+import { holdOperation, inspectCliContextAt, invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -145,7 +147,10 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         projectDir: controller.project, homeDir: controller.home,
       });
       try {
-        const discover = () => discoverRuntime({ configDir: worker.config, runtime: 'executor' });
+        const role = 'executor';
+        const native = cliImplementation(role) === 'rust';
+        const discoverOriginal = () => discoverRuntime({ configDir: worker.config, runtime: role });
+        const context = () => native ? inspectCliContextAt(worker.config, role) : discoverOriginal();
         const setGrant = async (allowControllerCli: boolean) => {
           const response = await fetch(`${process.baseUrl}/api/v1/executors/${backend.executorId}`, {
             method: 'PATCH', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
@@ -153,24 +158,34 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
           });
           expect(response.status, await response.text()).toBe(200);
         };
-        expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
+        expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
         await setGrant(true);
-        const connection = await discover();
-        expect(connection.defaultExecutorId).toBe(backend.executorId);
-        const client = new GarconClient(connection);
-        const { storeId } = await client.getTicketBootstrap();
-        const mutate = (title: string) => client.mutateTicket({
+        const connection = native ? null : await discoverOriginal();
+        expect(connection ? connection.defaultExecutorId : (await inspectCliContextAt(worker.config, role)).target).toBe(backend.executorId);
+        const original = connection ? new GarconClient(connection) : null;
+        const { storeId } = original ? await original.getTicketBootstrap()
+          : await invokeCliProbe<TicketBootstrap>(worker.config, role, 'ticket-bootstrap', null);
+        const mutation = (title: string) => ({
           requestId: crypto.randomUUID(), expectedStoreId: storeId,
-          payload: { action: 'create', input: { project: 'fixture', title } },
+          payload: { action: 'create' as const, input: { project: 'fixture', title } },
         });
-        expect(await throwingRejectionOf(mutate('Synthetic invalid \ud800'))).toThrow('title must be well-formed Unicode text');
-        const created = await mutate('Synthetic replacement \ufffd');
+        const invalid = mutation('Synthetic invalid \ud800');
+        if (original) {
+          expect(await throwingRejectionOf(original.mutateTicket(invalid))).toThrow('title must be well-formed Unicode text');
+        } else {
+          const denied = await invokeCliProbe<{ status: number; body: unknown }>(worker.config, role, 'malformed-ticket',
+            { body: JSON.stringify(invalid) });
+          expect(denied).toMatchObject({ status: 400, body: { error: 'title must be well-formed Unicode text.' } });
+        }
+        const valid = mutation('Synthetic replacement \ufffd');
+        const created = original ? await original.mutateTicket(valid)
+          : await invokeCliProbe<TicketWriteResult>(worker.config, role, 'ticket-mutate', valid);
         expect(created.ticket).toMatchObject({
           title: 'Synthetic replacement \ufffd',
           createdBy: { kind: 'executor', executorId: backend.executorId },
         });
         await setGrant(false);
-        expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
+        expect(await throwingRejectionOf(context())).toThrow('HTTP 403');
       } finally { await process.stop(); }
     } finally {
       try { await backend.stop(); }
@@ -182,21 +197,32 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
     await withCliFixture(`executor-cli-fences-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;
       await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: true });
-      const old = new GarconClient(await discoverRuntime({ configDir: fixture.executionDirs.config, runtime: 'executor' }));
-      const held = fixture.fakeProviders.openAi.holdNext({ model: fixture.directAgents.openAi.provider.model });
+      const role = 'executor';
+      const old = cliImplementation(role) === 'original'
+        ? new GarconClient(await discoverRuntime({ configDir: cliConfigDir(fixture, role), runtime: role })) : null;
+      const pinned = old ? null : await holdOperation(fixture, role, 'create-executor', '');
       try {
-        const chatId = fixture.newChatId();
-        const turn = await fixture.client.startDirectChat({ chatId, content: 'Synthetic held management turn',
-          projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
-        await held.received;
-        const blocked = await runCli(fixture, ['executor', 'disable', origin], 'controller');
-        expect(blocked).toMatchObject({ exitCode: 3, stdout: '' });
-        expect(blocked.stderr).toContain('EXECUTOR_IN_USE');
-        held.releaseText('Synthetic completion');
-        await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
-      } finally { held.releaseText('Synthetic cleanup'); }
-      await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
-      expect(await throwingRejectionOf(old.createExecutor({ label: 'Stale', direction: 'executor-connects' }))).toThrow('restarted');
+        const held = fixture.fakeProviders.openAi.holdNext({ model: fixture.directAgents.openAi.provider.model });
+        try {
+          const chatId = fixture.newChatId();
+          const turn = await fixture.client.startDirectChat({ chatId, content: 'Synthetic held management turn',
+            projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
+          await held.received;
+          const blocked = await runCli(fixture, ['executor', 'disable', origin], 'controller');
+          expect(blocked).toMatchObject({ exitCode: 3, stdout: '' });
+          expect(blocked.stderr).toContain('EXECUTOR_IN_USE');
+          held.releaseText('Synthetic completion');
+          await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
+        } finally { held.releaseText('Synthetic cleanup'); }
+        await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
+        if (old) {
+          expect(await throwingRejectionOf(old.createExecutor({ label: 'Stale', direction: 'executor-connects' }))).toThrow('restarted');
+        } else {
+          const denied = await pinned!.release();
+          expect(denied).toMatchObject({ kind: 'http', status: 409, errorCode: 'CLI_CONTROLLER_CHANGED' });
+          expect(denied).toHaveProperty('message', expect.stringContaining('restarted'));
+        }
+      } finally { await pinned?.close(); }
       const current = await runCli(fixture, ['executor', 'show', origin, '--json']);
       expect(current, current.stderr).toMatchObject({ exitCode: 0 });
       expect(JSON.parse(current.stdout)).toMatchObject({ allowExecutorManagement: true, allowControllerCli: true });

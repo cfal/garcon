@@ -87,7 +87,7 @@ Send guidance with `/steer` or the Ctrl+Enter steering shortcut. In the tab that
 | ------------------- | -------------------------------- | --------------------------------------------------- |
 | Config and state    | `~/.garcon`                      | `--config-dir` or `GARCON_CONFIG_DIR`               |
 | Workspace data      | `<config>/workspace-default/`    | `--workspace <name>` or `--workspace-dir <path>`    |
-| Running instance    | `<config>/runtime.json`          | Written by the server while it runs                 |
+| Local CLI endpoint  | `<config>/.ipc/cli.sock` on Unix  | Config root and role select the [private endpoint](docs/cli.md#connection-rules); Windows uses a named pipe |
 | Projects root       | your home folder                 | `--project-base-dir` or `GARCON_PROJECT_BASE_DIR`   |
 | Address             | `127.0.0.1:8080`                 | `--port`, `--bind-address`                          |
 
@@ -221,18 +221,20 @@ Start-ScheduledTask -TaskName Garcon
 ```powershell
 Get-ScheduledTask -TaskName Garcon | Get-ScheduledTaskInfo                 # status
 Get-Content "$env:LOCALAPPDATA\garcon-host\garcon.log" -Tail 50 -Wait     # log
-Stop-ScheduledTask -TaskName Garcon                                        # stop the restart loop
 $hostConfig = Get-Content "$env:LOCALAPPDATA\garcon-host\host.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-$runtime = Get-Content -LiteralPath (Join-Path $hostConfig.config 'runtime.json') -Raw | ConvertFrom-Json
-$serverProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($runtime.pid)"
-if ($serverProcess.ExecutablePath -eq $hostConfig.server -and $serverProcess.CommandLine -and $serverProcess.CommandLine.Contains($hostConfig.config)) {
-  Stop-Process -Id $serverProcess.ProcessId                                  # stop only this Garcon server
-}
+$cli = Join-Path (Split-Path -Parent $hostConfig.server) 'garcon-cli.exe'
+& $cli --config-dir $hostConfig.config --runtime controller chats --limit 1 --json
+Stop-ScheduledTask -TaskName Garcon                                        # stop the restart loop
 Start-ScheduledTask -TaskName Garcon                                       # start
 Unregister-ScheduledTask -TaskName Garcon -Confirm:$false                  # remove
 ```
 
-Stopping only the server process makes the loop restart it within about 10 seconds. Stop the task first to stop Garcon.
+Run the CLI check in a second shell if you are tailing the log. Use the same
+Windows account as the task so the CLI can open the controller's private pipe.
+For the browser URL, use the `Started at` line in the log. Stopping only the
+server process makes the loop restart it within about 10 seconds. Stop the
+task first; if its server child is still running, use Task Manager to confirm
+the executable and its config-root argument before stopping that process.
 
 ## Windows Notes
 
@@ -244,7 +246,7 @@ Stopping only the server process makes the loop restart it within about 10 secon
 
 | Symptom                                           | Cause and fix                                                                                     |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `Workspace is already in use or could not be locked` | Another copy is running on the same config folder. Check `<config>/runtime.json` for its `pid` and `baseUrl`, or stop the service. |
+| `Workspace is already in use or could not be locked` | Another copy may be using the config folder or workspace. Check the service status and log before starting or stopping a process. |
 | Port 8080 is in use                               | Another Garcon or app owns it. Stop it or pass `--port`.                                          |
 | Chats or settings disappeared                     | Garcon started with a different config folder. Find every `.garcon` folder and pin the right one with `GARCON_CONFIG_DIR`. |
 | Projects open in the wrong folder                 | Pass `--project-base-dir`; the default is your home folder.                                       |
@@ -259,7 +261,7 @@ Follow these rules when asked to install or host Garcon:
 
 - Use the [Keep it running](#keep-it-running) recipe for the user's OS. Do not write a custom service manager or edit files in the Garcon repository.
 - Confirm these with the user before writing anything: the repository path, the projects folder (`--project-base-dir`), and the config folder (`GARCON_CONFIG_DIR`). Resolve the `garcon-server` binary and every path to an absolute path and check that each exists.
-- Before starting, check for a running copy: read `<config>/runtime.json` (`pid`, `baseUrl`, `workspaceDir`) and check whether port 8080 is in use. Never start a second copy on the same config folder. Never print `localCapability` from that file; it is a credential.
+- Before starting, check the service status and log, then probe the intended root with `garcon-cli --config-dir <directory> --runtime controller chats --limit 1 --json`. A failed probe is not proof the service is stopped. Check whether the configured web port is in use separately. Never start a second controller on the same config folder.
 - If more than one `.garcon` folder exists, show the user what each contains and ask which to keep. Do not merge or delete workspaces without explicit approval.
 - Run as the user's normal account, never as root or administrator.
 - For a requested custom domain, follow the [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md) and use `bun run setup:tunnel`. Finish local account setup first, retain authentication, and confirm the hostname before publishing DNS. The tunnel and Garcon have separate startup controls.
@@ -269,6 +271,10 @@ Follow these rules when asked to install or host Garcon:
 ### Using Garcon from an agent
 
 The [garcon-skills](https://github.com/cfal/garcon-skills) package and the [CLI](#automate-and-delegate) let agents start, monitor, message, and delegate to other Garcon chats, schedule prompts, and manage tickets.
+
+Use the config root and role inherited by the agent's shell, or pass both
+explicitly when the user selects another endpoint. Do not pass a web URL or
+switch to a different role to recover from a CLI connection failure.
 
 ### Developing Garcon
 

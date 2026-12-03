@@ -1,7 +1,6 @@
 use std::future::Future;
 
 use garcon_base::executor_connection_url::create_executor_secret;
-use garcon_base::server_runtime::create_server_runtime_proof;
 use garcon_base::subscription::Subscription;
 use garcon_contract::ask_user_question_response::{
     ASK_USER_QUESTION_TEXT_MAX_BYTES, normalize_ask_user_question_decision_response,
@@ -12,7 +11,8 @@ use garcon_contract::async_user_questions::{
 use garcon_contract::chat_command_contracts::{
     parse_agent_run_command_request, parse_steer_command_request,
 };
-use garcon_contract::server_runtime::{ServerRuntimeIdentity, parse_cli_runtime_descriptor};
+use garcon_contract::cli_endpoint::parse_cli_endpoint_context;
+use garcon_ipc::ClientStream;
 use garcon_link::cli_protocol::CLI_ENVELOPE_BYTES;
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::rpc::RpcHandler;
@@ -124,6 +124,8 @@ async fn pair(
 
 struct Fixture {
     gateway: CliGateway,
+    endpoint: Endpoint,
+    generation: Generation,
     worker: Rc<WebSocketLink>,
     controller: Rc<WebSocketLink>,
     current_connection: Rc<RefCell<Option<Rc<ExecutorRpcConnection>>>>,
@@ -135,9 +137,15 @@ impl Fixture {
     async fn new(handler: RpcHandler) -> Self {
         let (worker, controller, connection, controller_connection) = pair(handler).await;
         let root = tempfile::tempdir().unwrap();
+        tokio::fs::create_dir(root.path().join("executor"))
+            .await
+            .unwrap();
+        let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Executor)
+            .await
+            .unwrap();
         let current_connection = Rc::new(RefCell::new(Some(connection)));
         let gateway = CliGateway::start(
-            root.path().join("executor").to_str().unwrap(),
+            &endpoint,
             Rc::new({
                 let current = Rc::clone(&current_connection);
                 move || current.borrow().clone()
@@ -145,8 +153,11 @@ impl Fixture {
         )
         .await
         .unwrap();
+        let generation = endpoint.connect(None).await.unwrap().generation;
         Self {
             gateway,
+            endpoint,
+            generation,
             worker,
             controller,
             current_connection,
@@ -155,21 +166,12 @@ impl Fixture {
         }
     }
 
-    async fn connect(&self) -> TcpStream {
-        TcpStream::connect(self.endpoint().base_url.strip_prefix("http://").unwrap())
+    async fn connect(&self) -> ClientStream {
+        self.endpoint
+            .connect(Some(self.generation))
             .await
             .unwrap()
-    }
-
-    fn endpoint(&self) -> &RuntimeEndpoint {
-        &self.gateway.descriptor.endpoint
-    }
-
-    fn auth(&self) -> String {
-        format!(
-            "Authorization: Bearer {}\r\n",
-            self.endpoint().local_capability
-        )
+            .stream
     }
 
     async fn request(&self, route: &str, headers: &str, body: &[u8]) -> Reply {
@@ -240,17 +242,15 @@ async fn request(
 async fn dispatch_panic_returns_503_cli_outcome_unknown() {
     test(async {
         let f = Fixture::new(fixture_handler()).await;
-        let route = format!("GET /api/v1/runtime?challenge={}", "a".repeat(43));
         let _fault = test_fault::arm_times("executor.cli_gateway.dispatch", RESPONSE_LIMIT + 1);
         for _ in 0..=RESPONSE_LIMIT {
-            let reply = f.request(&route, "", b"").await;
+            let reply = f.request(CONTEXT, "", b"").await;
             reply.assert_error(503, "CLI_OUTCOME_UNKNOWN");
             assert_eq!(reply.body["retryable"], false);
             assert!(reply.headers.contains("cache-control: no-store"));
             assert!(reply.headers.contains("connection: close"));
         }
-        assert_eq!(f.request(&route, "", b"").await.status, 200);
-        assert_eq!(f.request(CONTEXT, &f.auth(), b"").await.status, 200);
+        assert_eq!(f.request(CONTEXT, "", b"").await.status, 200);
         f.close().await;
     })
     .await;
@@ -260,70 +260,66 @@ async fn dispatch_panic_returns_503_cli_outcome_unknown() {
 async fn a_panic_after_dispatch_closes_only_its_socket_and_releases_its_admission() {
     test(async {
         let f = Fixture::new(fixture_handler()).await;
-        let route = format!("GET /api/v1/runtime?challenge={}", "a".repeat(43));
         let _fault = test_fault::arm_times("executor.cli_gateway.respond", RESPONSE_LIMIT + 1);
         for _ in 0..=RESPONSE_LIMIT {
             let mut io = f.connect().await;
-            send(&mut io, &route, "", b"").await;
+            send(&mut io, CONTEXT, "", b"").await;
             let mut bytes = Vec::new();
             let _ = io.read_to_end(&mut bytes).await;
             assert!(bytes.is_empty(), "{}", String::from_utf8_lossy(&bytes));
         }
-        assert_eq!(f.request(&route, "", b"").await.status, 200);
-        assert_eq!(f.request(CONTEXT, &f.auth(), b"").await.status, 200);
+        assert_eq!(f.request(CONTEXT, "", b"").await.status, 200);
         f.close().await;
     })
     .await;
 }
 
 #[tokio::test]
-async fn private_descriptor_proves_endpoint_and_does_not_remove_its_replacement() {
+async fn private_gateway_context_matches_the_verified_generation_and_publishes_no_descriptor() {
     test(async {
         let f = Fixture::new(fixture_handler()).await;
-        let raw: Value = json::from_slice(&tokio::fs::read(&f.gateway.runtime_file).await.unwrap()).unwrap();
-        let descriptor = parse_cli_runtime_descriptor(&raw).unwrap();
-        assert_eq!(descriptor.endpoint().instance_id, f.endpoint().instance_id);
-        assert!(raw.get("workspaceDir").is_none());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let file = std::path::Path::new(&f.gateway.runtime_file);
-            for (path, mode) in [(file, 0o600), (file.parent().unwrap(), 0o700)] {
-                let actual = tokio::fs::metadata(path).await.unwrap().permissions().mode();
-                assert_eq!(actual & 0o777, mode);
-            }
-        }
-        assert!(f.endpoint().base_url.starts_with("http://127.0.0.1:"));
-        let challenge = "a".repeat(43);
-        let result = f.request(&format!("GET /api/v1/runtime?challenge={challenge}"), "", b"").await;
-        assert_eq!(result.status, 200);
-        assert!(result.headers.contains("cache-control: no-store"));
-        let proof_state = ServerRuntimeState {
-            identity: ServerRuntimeIdentity {
-                schema_version: f.endpoint().schema_version,
-                instance_id: f.endpoint().instance_id.clone(),
-                started_at: f.endpoint().started_at.clone(),
-                workspace_dir: String::new(),
-            },
-            local_capability: f.endpoint().local_capability.clone(),
-        };
-        assert_eq!(result.body["proof"], create_server_runtime_proof(&proof_state, &challenge).unwrap());
-        assert!(result.body.get("localCapability").is_none());
-        let context = f.request(CONTEXT, &f.auth(), b"").await;
-        assert_eq!(context.body, json!({ "serverInstanceId": "controller", "defaultExecutorId": EXECUTOR, "workspaceName": null }));
-        let replacement = CliGateway::start(f._directory.path().join("executor").to_str().unwrap(), Rc::new(|| None)).await.unwrap();
+        let descriptor = f._directory.path().join("executor").join("runtime.json");
+        assert!(!tokio::fs::try_exists(&descriptor).await.unwrap());
+        let response = f.request(CONTEXT, "", b"").await;
+        assert_eq!(response.status, 200);
+        assert!(response.headers.contains("cache-control: no-store"));
+        let context = parse_cli_endpoint_context(&response.body).unwrap();
+        assert_eq!(context.role, RuntimeKind::Executor);
+        assert_eq!(context.endpoint_generation, f.generation.to_string());
+        assert_eq!(context.controller.server_instance_id, "controller");
+        assert_eq!(context.controller.default_executor_id, EXECUTOR);
+        assert_eq!(context.controller.workspace_name, None);
+        assert!(response.body.get("workspaceDir").is_none());
+        assert!(response.body.get("localCapability").is_none());
+        f.request("GET /api/v1/runtime", "", b"")
+            .await
+            .assert_error(403, "CLI_ACCESS_DENIED");
         f.gateway.dispose().await.unwrap();
-        let current: Value = json::from_slice(&tokio::fs::read(&replacement.runtime_file).await.unwrap()).unwrap();
-        assert_eq!(current["instanceId"], replacement.descriptor.endpoint.instance_id);
-        assert_ne!(replacement.descriptor.endpoint.local_capability, f.endpoint().local_capability);
+        let current = Rc::clone(&f.current_connection);
+        let replacement = CliGateway::start(&f.endpoint, Rc::new(move || current.borrow().clone()))
+            .await
+            .unwrap();
+        assert!(matches!(
+            f.endpoint.connect(Some(f.generation)).await,
+            Err(garcon_ipc::Error::GenerationMismatch)
+        ));
+        let mut fresh = f.endpoint.connect(None).await.unwrap();
+        let fresh_context = request(&mut fresh.stream, CONTEXT, "", b"").await;
+        assert_ne!(fresh.generation, f.generation);
+        assert_eq!(
+            fresh_context.body["endpointGeneration"],
+            fresh.generation.to_string()
+        );
         replacement.dispose().await.unwrap();
-        assert!(!tokio::fs::try_exists(&replacement.runtime_file).await.unwrap());
+        assert!(!f.endpoint.is_present().await.unwrap());
+        assert!(!tokio::fs::try_exists(&descriptor).await.unwrap());
         f.close().await;
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
-async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() {
+async fn browser_origin_allowlist_controller_generation_and_json_fences_precede_dispatch() {
     test(async {
         let calls = Rc::new(Cell::new(0));
         let fallback = fixture_handler();
@@ -338,14 +334,7 @@ async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() 
             }
         }))
         .await;
-        let auth = f.auth();
-        let valid = format!("{auth}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
-        f.request(RUN, "Authorization: Bearer invalid\r\n", b"")
-            .await
-            .assert_error(403, "CLI_ACCESS_DENIED");
-        f.request(RUN, &format!("Authorization: Bearer invalid\r\n{valid}"), b"")
-            .await
-            .assert_error(403, "CLI_ACCESS_DENIED");
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         f.request(
             RUN,
             &format!("{valid}Origin: http://browser.invalid\r\n"),
@@ -359,12 +348,12 @@ async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() 
         f.request("GET /api/v1/chats/run", &valid, b"")
             .await
             .assert_error(403, "CLI_ACCESS_DENIED");
-        f.request(RUN, &auth, b"")
+        f.request(RUN, "", b"")
             .await
             .assert_error(400, "VALIDATION_FAILED");
         f.request(
             CONTEXT,
-            &format!("{auth}{CLI_SERVER_INSTANCE_HEADER}: old\r\n"),
+            &format!("{CLI_SERVER_INSTANCE_HEADER}: old\r\n"),
             b"",
         )
         .await
@@ -405,7 +394,7 @@ async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() 
             !result
                 .body
                 .to_string()
-                .contains(&f.endpoint().local_capability)
+                .contains("Bearer invalid")
         );
         assert_eq!(calls.get(), 1);
         f.close().await;
@@ -417,12 +406,11 @@ async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() 
 async fn controller_restart_behind_the_same_gateway_fences_old_calls_and_allows_discovery() {
     test(async {
         let f = Fixture::new(fixture_handler()).await;
-        let auth = f.auth();
-        let stale = format!("{auth}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
+        let stale = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let context = f.request(CONTEXT, &stale, b"").await;
         assert_eq!(context.status, 200);
         assert_eq!(context.body["serverInstanceId"], "controller");
-        let descriptor = tokio::fs::read(&f.gateway.runtime_file).await.unwrap();
+        assert_eq!(context.body["endpointGeneration"], f.generation.to_string());
         let replacement: RpcHandler = Rc::new(|call, _, _, _| {
             Box::pin(async move {
                 if call.method == "controllerCli.describe" {
@@ -451,14 +439,11 @@ async fn controller_restart_behind_the_same_gateway_fences_old_calls_and_allows_
         f.request("GET /api/v1/chats", &stale, b"")
             .await
             .assert_error(409, "CLI_CONTROLLER_CHANGED");
-        let context = f.request(CONTEXT, &auth, b"").await;
+        let context = f.request(CONTEXT, "", b"").await;
         assert_eq!(context.status, 200);
         assert_eq!(context.body["serverInstanceId"], "replacement");
-        assert_eq!(
-            tokio::fs::read(&f.gateway.runtime_file).await.unwrap(),
-            descriptor
-        );
-        let fresh = format!("{auth}{CLI_SERVER_INSTANCE_HEADER}: replacement\r\n");
+        assert_eq!(context.body["endpointGeneration"], f.generation.to_string());
+        let fresh = format!("{CLI_SERVER_INSTANCE_HEADER}: replacement\r\n");
         let result = f.request("GET /api/v1/chats", &fresh, b"").await;
         assert_eq!(result.status, 200);
         assert_eq!(result.body, json!([]));
@@ -507,9 +492,8 @@ async fn forwards_the_parent_setter_unchanged_and_preserves_permission_and_contr
         }))
         .await;
         let body = br#"{"chatId":"1783725900000200","parentChatId":"1783725900000201"}"#;
-        let auth = f.auth();
         let headers = format!(
-            "{auth}Content-Type: application/json\r\nContent-Length: {}\r\n",
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
             body.len()
         );
         let send = async |instance| {
@@ -569,8 +553,7 @@ async fn forwards_lone_surrogates_as_json_escapes_for_durable_validation() {
             ),
         ] {
             let headers = format!(
-                "{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
-                fixture.auth(),
+                "{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
                 body.len()
             );
             let response = fixture.request(route, &headers, body.as_bytes()).await;
@@ -603,7 +586,7 @@ async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
                 })
             }
         })).await;
-        let valid = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let limit = cli_request_bytes(RpcLane::Bulk);
         let oversized = format!("{valid}Content-Length: {}\r\n", limit + 1);
         f.request(RUN, &oversized, b"").await.assert_error(413, "CLI_REQUEST_TOO_LARGE");
@@ -655,7 +638,7 @@ async fn preserves_activity_status_in_list_and_snapshot_responses() {
             }
         }))
         .await;
-        let headers = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let headers = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         for status in [
             Some("working"),
             Some("complete"),
@@ -706,7 +689,7 @@ async fn preserves_transcript_overload_responses_through_the_executor_gateway() 
             }
         }))
         .await;
-        let headers = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let headers = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let response = f
             .request(
                 "GET /api/v1/chats/export?chatId=1234567890123456&format=xml",
@@ -756,8 +739,7 @@ async fn forwards_correlated_question_replies_unchanged_through_both_input_route
             }
             let raw = serde_json::to_vec(&body).unwrap();
             let headers = format!(
-                "{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
-                f.auth(),
+                "{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
                 raw.len(),
             );
             let response = f.request(route, &headers, &raw).await;
@@ -773,8 +755,7 @@ async fn forwards_correlated_question_replies_unchanged_through_both_input_route
 // The fixture checks Unix permission bits, not Windows ACLs.
 #[cfg(unix)]
 #[tokio::test]
-async fn existing_shared_readable_directories_retain_their_modes_while_runtime_files_stay_private()
-{
+async fn existing_shared_readable_directories_retain_their_modes_while_the_socket_is_private() {
     use std::os::unix::fs::PermissionsExt;
 
     test(async {
@@ -782,16 +763,18 @@ async fn existing_shared_readable_directories_retain_their_modes_while_runtime_f
         let data_dir = root.path().join("executor");
         std::fs::create_dir(&data_dir).unwrap();
         std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o775)).unwrap();
-        let gateway = CliGateway::start(data_dir.to_str().unwrap(), Rc::new(|| None))
+        let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Executor)
             .await
             .unwrap();
-        assert_eq!(
-            std::path::Path::new(&gateway.runtime_file),
-            data_dir.join("runtime.json")
-        );
+        let gateway = CliGateway::start(&endpoint, Rc::new(|| None))
+            .await
+            .unwrap();
+        let private = data_dir.join(".ipc");
+        let socket = private.join("cli.sock");
         for (path, mode) in [
             (data_dir.as_path(), 0o775),
-            (std::path::Path::new(&gateway.runtime_file), 0o600),
+            (private.as_path(), 0o700),
+            (socket.as_path(), 0o600),
         ] {
             assert_eq!(
                 std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
@@ -799,6 +782,7 @@ async fn existing_shared_readable_directories_retain_their_modes_while_runtime_f
             );
         }
         gateway.dispose().await.unwrap();
+        assert!(!tokio::fs::try_exists(socket).await.unwrap());
         assert!(!std::fs::exists(data_dir.join("runtime.json")).unwrap());
     })
     .await;
@@ -841,8 +825,7 @@ async fn question_answers_respect_gateway_envelope_overhead_and_preserve_smaller
             "http": {"operation": ROUTE, "query": [], "body": body}});
         assert!(serde_json::to_vec(&envelope).unwrap().len() + CLI_ENVELOPE_BYTES > limit);
         let headers = |len| format!(
-            "{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n",
-            f.auth(),
+            "{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n",
         );
         f.request(ROUTE, &headers(raw.len()), &raw).await.assert_error(413, "CLI_REQUEST_TOO_LARGE");
         assert!(received.borrow().is_empty());
@@ -858,7 +841,7 @@ async fn question_answers_respect_gateway_envelope_overhead_and_preserve_smaller
 async fn bulk_uploads_reserve_slots_before_body_and_leave_primary_usable() {
     test(async {
         let f = Fixture::new(fixture_handler()).await;
-        let valid = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let mut uploads = Vec::new();
         let headers = format!("{valid}Content-Type: application/json\r\nContent-Length: 100\r\nExpect: 100-continue\r\n");
         for _ in 0..12 {
@@ -891,7 +874,7 @@ async fn upload_cannot_dispatch_to_a_replaced_controller() {
             fallback(call, signal, guard, observe)
         }))
         .await;
-        let valid = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let headers = format!(
             "{valid}Content-Type: application/json\r\nContent-Length: 2\r\nExpect: 100-continue\r\n"
         );
@@ -937,15 +920,9 @@ async fn slow_response_drains_keep_slots_after_the_rpc_replies() {
                 })
             }))
             .await;
-        let directory = tempfile::tempdir().unwrap();
-        let runtime =
-            create_server_runtime_state(directory.path().to_str().unwrap(), &SystemClock).unwrap();
-        let valid = format!(
-            "Authorization: Bearer {}\r\n{CLI_SERVER_INSTANCE_HEADER}: controller\r\n",
-            runtime.local_capability
-        );
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let gateway = Rc::new(Gateway {
-            runtime,
+            generation: Generation::new_v4(),
             current_connection: Rc::new(move || Some(Rc::clone(&connection))),
             stop: CancellationToken::new(),
             admission: CliAdmission::default(),
@@ -993,12 +970,13 @@ async fn slow_response_drains_keep_slots_after_the_rpc_replies() {
 async fn incomplete_headers_and_uploads_have_total_deadlines() {
     test(async {
         let (worker, controller, connection, _controller_connection) =
-            pair(Rc::new(|_, _, _, _| panic!("An unfinished request reached the controller"))).await;
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = create_server_runtime_state(dir.path().to_str().unwrap(), &SystemClock).unwrap();
-        let valid = format!("Authorization: Bearer {}\r\n{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Length: 2\r\n", runtime.local_capability);
+            pair(Rc::new(|_, _, _, _| {
+                panic!("An unfinished request reached the controller")
+            }))
+            .await;
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Length: 2\r\n");
         let gateway = Rc::new(Gateway {
-            runtime,
+            generation: Generation::new_v4(),
             current_connection: Rc::new(move || Some(Rc::clone(&connection))),
             stop: CancellationToken::new(),
             admission: CliAdmission::default(),
@@ -1009,19 +987,26 @@ async fn incomplete_headers_and_uploads_have_total_deadlines() {
             format!("{RUN} HTTP/1.1\r\nHost: localhost\r\n{valid}\r\n{{"),
         ] {
             let (mut client, server) = duplex(512);
-            let task = tokio::task::spawn_local(serve_http(server, Rc::clone(&gateway), HttpTimeouts {
-                head: Duration::from_millis(100),
-                request: Duration::from_millis(250),
-            }));
+            let task = tokio::task::spawn_local(serve_http(
+                server,
+                Rc::clone(&gateway),
+                HttpTimeouts {
+                    head: Duration::from_millis(100),
+                    request: Duration::from_millis(250),
+                },
+            ));
             client.write_all(partial.as_bytes()).await.unwrap();
-            let response = timeout(Duration::from_secs(2), receive(&mut client)).await.unwrap();
+            let response = timeout(Duration::from_secs(2), receive(&mut client))
+                .await
+                .unwrap();
             assert_eq!(response.status, 408);
             assert!(response.headers.contains("connection: close"));
             task.await.unwrap();
         }
         controller.dispose().await;
         worker.dispose().await;
-    }).await;
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1040,7 +1025,7 @@ async fn socket_abort_cancels_rpc_and_link_loss_never_replays_mutations() {
             })
         }))
         .await;
-        let valid = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let valid = format!("{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
         let mut abandoned = f.connect().await;
         send(&mut abandoned, "POST /api/v1/chats/fork", &valid, b"").await;
         calls.recv().await.unwrap();

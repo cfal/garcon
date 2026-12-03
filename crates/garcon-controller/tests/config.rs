@@ -102,22 +102,17 @@ fn recorded_configuration_cases_match() {
 }
 
 #[test]
-fn accepts_only_an_http_origin_for_the_published_runtime_url() {
-    assert_eq!(configure(&[], &[]).unwrap().runtime_origin, None);
-    for (argument, expected) in [
-        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
-        ("http://127.0.0.1:80", "http://127.0.0.1"),
+fn rejects_the_removed_runtime_origin_flag() {
+    for arguments in [
+        &["--runtime-origin"][..],
+        &["--runtime-origin", "http://127.0.0.1:8080"],
+        &["--runtime-origin=http://127.0.0.1:8080"],
     ] {
-        let config = configure(&["--runtime-origin", argument], &[]).unwrap();
-        assert_eq!(config.runtime_origin.as_deref(), Some(expected));
-    }
-    for invalid in [
-        "http://127.0.0.1:8080/base",
-        "https://garcon.test",
-        "not a url",
-    ] {
-        let error = configure(&["--runtime-origin", invalid], &[]).unwrap_err();
-        assert!(error.to_string().contains("--runtime-origin"));
+        let error = configure(arguments, &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "--runtime-origin has been removed; the CLI connects to the private local endpoint.",
+        );
     }
 }
 
@@ -348,7 +343,7 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         help_text(ServerBinary::ControllerOnly),
         format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
     );
-    // Apart from the invocations, only the bind-address line differs: it no longer names a Bun server.
+    // Native has no discovery URL override, and the bind option no longer names Bun.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let original = Command::new("bun")
         .args(["legacy/server/main.ts", "--help"])
@@ -362,10 +357,14 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     let original_options = format!("Options:\n{options}");
     let original_bind = "  --bind-address <host-or-ip>    Bind hostname/address for Bun server.\n";
     let native_bind = "  --bind-address <host-or-ip>    Bind hostname/address.\n";
+    let removed_origin = "  --runtime-origin <origin>      Origin published for CLI discovery when a front door owns the listener.\n";
     assert_eq!(original_options.matches(original_bind).count(), 1);
+    assert_eq!(original_options.matches(removed_origin).count(), 1);
     assert_eq!(HELP_OPTIONS.matches(native_bind).count(), 1);
     assert_eq!(
-        original_options.replace(original_bind, native_bind),
+        original_options
+            .replace(original_bind, native_bind)
+            .replace(removed_origin, ""),
         HELP_OPTIONS
     );
 }
