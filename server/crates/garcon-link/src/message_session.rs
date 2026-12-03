@@ -148,6 +148,15 @@ impl MessageSession {
         self.state.borrow().pending.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn first_queued_frame_for_test(&self) -> Option<String> {
+        self.state
+            .borrow()
+            .pending
+            .front()
+            .map(|frame| frame.body.clone())
+    }
+
     pub fn queue_snapshot(&self) -> Option<MessageQueueSnapshot> {
         let closed = self.state.borrow().closed_queues;
         closed.or_else(|| self.options.budget.as_ref().map(|budget| budget.snapshot()))

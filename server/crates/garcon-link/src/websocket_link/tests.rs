@@ -3000,6 +3000,95 @@ async fn bulk_recovers_a_lost_reply_without_cancelling_pending_primary_work() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let pair = PairedRpc::new(role).await;
+                let saves = Rc::new(RefCell::new(Vec::new()));
+                let (seen_ack, mut peer_acks) = mpsc::unbounded_channel();
+                let _endpoints = pair
+                    .service
+                    .on_endpoint(Rc::new({
+                        let saves = saves.clone();
+                        move |peer| {
+                            if peer.transport.lane != RpcLane::Bulk {
+                                return Ok(());
+                            }
+                            let saves = saves.clone();
+                            peer.handle(Rc::new(move |call, _, _, _| {
+                                assert_eq!(call.method, "files.save");
+                                saves.borrow_mut().push(call.id.clone());
+                                Box::pin(async {
+                                    Ok(Some(Opaque::from_value(json!({
+                                        "success":true,"path":"/synthetic/file.txt",
+                                        "message":"Saved","revision":"saved-revision",
+                                    }))))
+                                })
+                            }));
+                            let seen_ack = seen_ack.clone();
+                            peer.retain_subscription(peer.transport.on_message(Rc::new(
+                                move |frame| {
+                                    let frame: Value = serde_json::from_str(frame).unwrap();
+                                    if frame["type"] == "reply-ack" {
+                                        let _ = seen_ack.send(frame);
+                                    }
+                                    Ok(())
+                                },
+                            )));
+                            Ok(())
+                        }
+                    }))
+                    .unwrap();
+                let path = pair.attach_bulk(role, false).await;
+                let (old, worker) = pair.active_bulk().await;
+                path.worker_gate.set(Fault::FullBuffer);
+                let answer = old.call(
+                    "",
+                    "files.save",
+                    Opaque::from_value(json!({
+                        "projectPath":"/synthetic","filePath":"file.txt","data":"eA==",
+                        "expectedRevision":"original-revision","conflictResolution":"reject",
+                    })),
+                    RpcCallOptions::default(),
+                );
+                eventually(|| worker.transport.channel.queued_frames() == 1).await;
+                let id = saves.borrow()[0].clone();
+                let unrelated = json!({"type":"reply-ack","ids":["unrelated"]});
+                old.transport.send(unrelated.to_string()).unwrap();
+                assert_eq!(within(peer_acks.recv()).await.unwrap(), unrelated);
+
+                path.controller_gate.set(Fault::FullBuffer);
+                path.worker_gate.set(Fault::None);
+                let saved = within(answer).await.unwrap().unwrap();
+                assert_eq!(saved.as_value()["revision"], "saved-revision");
+                eventually(|| old.transport.channel.queued_frames() == 1).await;
+                let queued = old.transport.channel.first_queued_frame_for_test().unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(&queued).unwrap(),
+                    json!({"type":"reply-ack","ids":[id]}),
+                );
+                assert!(peer_acks.try_recv().is_err());
+                assert!(pair.journal.has(&id));
+
+                old.transport.close(None);
+                let _replacement = pair.attach_bulk(role, false).await;
+                let (fresh, _) = pair.active_bulk().await;
+                assert_ne!(fresh.transport.id, old.transport.id);
+                assert_eq!(
+                    fresh.transport.peer_runtime_id,
+                    old.transport.peer_runtime_id
+                );
+                assert!(peer_acks.try_recv().is_err());
+                assert!(!pair.journal.has(&id));
+                assert_eq!(saves.borrow().as_slice(), &[id]);
+                pair.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn full_ordinary_queue_leaves_room_for_bulk_recovery_on_the_existing_primary() {
     LocalSet::new()
         .run_until(async {

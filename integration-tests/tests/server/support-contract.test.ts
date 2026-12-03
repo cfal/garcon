@@ -1,5 +1,5 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,6 +14,7 @@ import {
 } from '../../support/antigravity-ledger-probe.js';
 import { BoundedLog } from '../../support/bounded-log.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
+import { observePending, waitForFileText } from '../../support/executor-bulk-fixture.js';
 import { FakeAnthropicServer } from '../../support/fake-anthropic-server.js';
 import { FakeClaudeModel } from '../../support/fake-claude-model.js';
 import { FAKE_GEMINI_API_KEY, FakeGeminiModel, geminiText } from '../../support/fake-gemini-model.js';
@@ -845,6 +846,30 @@ describe('integration support contracts', () => {
     expect(processIdentityAlive(process.pid, `${startTimeTicks}-reused`)).toBe(false);
   });
 
+  test('observes saved bytes without mistaking a truncate for the write', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-file-write-observation-'));
+    const file = join(root, 'file.txt');
+    const cancel = new AbortController();
+    try {
+      await writeFile(file, 'original');
+      const truncated = Promise.withResolvers<void>();
+      const observed = observePending(waitForFileText(file, text => {
+        if (text === '') truncated.resolve();
+        return text === 'complete';
+      }, cancel.signal));
+      const writer = await open(file, 'w');
+      try {
+        await withTimeout(truncated.promise, 2_000, () => 'File observer did not read the truncated file');
+        expect(observed.settled).toBe(false);
+        await writer.writeFile('complete');
+      } finally { await writer.close(); }
+      expect(await withTimeout(observed.result, 2_000, () => 'File observer did not read the completed write')).toBe('complete');
+    } finally {
+      cancel.abort();
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   test('holds new link proxy connections unanswered until they are released', async () => {
     const accepted: Socket[] = [];
     const target = createServer(socket => {
@@ -853,12 +878,12 @@ describe('integration support contracts', () => {
     });
     await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
     const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
+    const held = proxy.holdConnections();
     const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
     try {
-      proxy.holdConnections();
       await new Promise<void>(resolve => client.once('connect', resolve));
       client.write('held bytes');
-      for (let retry = 0; retry < 500 && proxy.heldConnections === 0; retry++) await Bun.sleep(2);
+      await withTimeout(held, 5_000, () => 'Proxy did not hold the connection');
       expect(proxy.heldConnections).toBe(1);
       expect(proxy.connections).toBe(0);
       expect(accepted).toHaveLength(0);
@@ -868,6 +893,19 @@ describe('integration support contracts', () => {
       expect(proxy.heldConnections).toBe(0);
       expect(proxy.connections).toBe(1);
       expect(accepted).toHaveLength(1);
+
+      const nextHeld = proxy.holdConnections();
+      const next = connect(Number(new URL(proxy.url).port), '127.0.0.1');
+      const closed = new Promise<void>(resolve => next.once('close', () => resolve()));
+      try {
+        await withTimeout(nextHeld, 5_000, () => 'Proxy did not hold the next connection');
+        expect(proxy.heldConnections).toBe(1);
+        proxy.disconnect();
+        proxy.releaseConnections();
+        await withTimeout(closed, 5_000, () => 'Held client did not disconnect');
+        expect(proxy.heldConnections).toBe(0);
+        expect(proxy.connections).toBe(1);
+      } finally { next.destroy(); }
     } finally {
       client.destroy();
       await proxy.close();
