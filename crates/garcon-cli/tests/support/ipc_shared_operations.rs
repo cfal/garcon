@@ -14,6 +14,7 @@ use garcon_contract::{
     ticket_commands::parse_http_ticket_mutation_request,
 };
 use garcon_ipc::{Endpoint, Generation, RuntimeKind};
+use garcon_js::json::{from_slice, from_str};
 use http::{Method, Request, header};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
@@ -53,7 +54,7 @@ pub(super) async fn invoke(
     let value = if let (Some((method, path)), Some((endpoint, generation))) =
         (raw_operation, raw_endpoint)
     {
-        let input: RawBody = serde_json::from_str(input)?;
+        let input: RawBody = from_str(input)?;
         raw_request(
             &endpoint,
             generation,
@@ -80,11 +81,11 @@ fn response(value: impl Serialize) -> Result<Value> {
 async fn shipped_operation(client: &GarconClient, operation: &str, input: &str) -> Result<Value> {
     match operation {
         "handoff" => {
-            let request = parse_agent_run_command_request(&serde_json::from_str(input)?)?;
+            let request = parse_agent_run_command_request(&from_str(input)?)?;
             response(client.run_chat(&request, None).await?)
         }
         "export" => {
-            let chat_id: String = serde_json::from_str(input)?;
+            let chat_id: String = from_str(input)?;
             response(
                 client
                     .get_transcript_export(&chat_id, TranscriptExportFormat::Markdown, &[], None)
@@ -98,7 +99,7 @@ async fn shipped_operation(client: &GarconClient, operation: &str, input: &str) 
                 chat_id: String,
                 turn_id: String,
             }
-            let receipt: Receipt = serde_json::from_str(input)?;
+            let receipt: Receipt = from_str(input)?;
             response(
                 client
                     .get_turn_receipt(&receipt.chat_id, &receipt.turn_id, None)
@@ -106,16 +107,16 @@ async fn shipped_operation(client: &GarconClient, operation: &str, input: &str) 
             )
         }
         "stop" => {
-            let request = parse_agent_stop_command_request(&serde_json::from_str(input)?)?;
+            let request = parse_agent_stop_command_request(&from_str(input)?)?;
             response(client.stop_chat(&request, None).await?)
         }
         "fork" => {
-            let request = parse_fork_chat_command_request(&serde_json::from_str(input)?)?;
+            let request = parse_fork_chat_command_request(&from_str(input)?)?;
             response(client.fork_chat(&request, None).await?)
         }
         "ticket-bootstrap" => response(client.get_ticket_bootstrap(None).await?),
         "ticket-mutate" => {
-            let request = parse_http_ticket_mutation_request(&serde_json::from_str(input)?)?;
+            let request = parse_http_ticket_mutation_request(&from_str(input)?)?;
             response(client.mutate_ticket(&request, None).await?)
         }
         _ => Err(io::Error::other("unknown shared-test probe operation").into()),
@@ -164,6 +165,6 @@ async fn raw_request(
     let body = reply.into_body().collect().await?.to_bytes();
     Ok(json!({
         "status": status,
-        "body": if body.is_empty() { Value::Null } else { serde_json::from_slice(&body)? },
+        "body": if body.is_empty() { Value::Null } else { from_slice::<Value>(&body)? },
     }))
 }

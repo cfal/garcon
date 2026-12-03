@@ -111,7 +111,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
             'unlisted-password-change', { body: JSON.stringify(passwords) });
           if (runtime === 'controller') expect(denied).toEqual({ status: 404, body: null });
           else expect(denied).toEqual({ status: 403, body: {
-            errorCode: 'CLI_ACCESS_DENIED', error: 'This operation is not available through the CLI gateway', retryable: false,
+            success: false, errorCode: 'CLI_ACCESS_DENIED', error: 'This operation is not available through the CLI gateway', retryable: false,
           } });
         } else {
           const connection = await discoverRuntime({ configDir, runtime });
