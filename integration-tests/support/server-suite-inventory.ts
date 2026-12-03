@@ -49,6 +49,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'persisted-chat-support', 'reload-helper', 'live-claude-protocol-probe',
     'live-codex-protocol-probe', 'live-codex-credential-proxy',
     'garcon-agent-command-reload', 'garcon-schedule-pipeline',
+    'antigravity-rejected-start-probe',
   ].map(name => [name, 'Support-library or injected controller unit contract, not executor dispatch.'])),
   'files-cancellation': 'Owns an HTTP server and a three-way service adapter matrix.',
   'server-suite-inventory': 'Checks lane selection itself.',
