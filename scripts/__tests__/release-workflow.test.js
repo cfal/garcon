@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import ts from 'typescript';
 import { canaryArchives, canaryChecksums, canaryRoleFiles, verifyCanaryAssets } from '../canary-assets.js';
+import { extractCanaryRole, packageCanaryRole } from '../prepare-canary.js';
 import { releaseInputs } from '../release-assets.js';
 
 const workflow = name => Bun.YAML.parse(readFileSync(resolve(import.meta.dir, `../../.github/workflows/${name}.yml`), 'utf8'));
@@ -95,6 +97,7 @@ test('canary publication is serialized and limited to a successful canonical mai
   expect(musl.permissions).toEqual({ contents: 'read' });
   expect(verify.permissions).toEqual({ contents: 'read' });
   expect(publish.concurrency).toEqual({ group: 'garcon-canary-publish', 'cancel-in-progress': false });
+  expect(Object.keys(build.on.workflow_dispatch.inputs)).toEqual(['canary_dry_run']);
   expect(build.on.workflow_dispatch.inputs.canary_dry_run).toMatchObject({ type: 'boolean', default: false });
   expect(build.jobs['build-exe'].needs).toBe('version');
   expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
@@ -162,8 +165,64 @@ test('canary checks main before any mutation and moves the tag only after the as
   expect(exact).toBeGreaterThan(mutations[5].index);
   expect(exact).toBeLessThan(mutations[6].index);
   expect(script.indexOf('await verifyCanaryAssets(directory, archives)')).toBeLessThan(guard.index);
-  expect([...script.matchAll(/\brun\(\['([^']+)'/g)].map(match => match[1])).toEqual(['git', 'gh']);
   expect(script).toContain("prerelease: true,\n    make_latest: 'false'");
+});
+
+function expectPublisherProcesses(source) {
+  const tree = ts.createSourceFile('release-canary.js', source, ts.ScriptTarget.Latest, true);
+  expect(tree.statements.filter(ts.isImportDeclaration).map(node => node.getText(tree))).toEqual([
+    "import { join } from 'node:path';",
+    "import { canaryArchives, checksumName, verifyCanaryAssets } from './canary-assets.js';",
+  ]);
+  const commands = [];
+  const processPrimitives = [];
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression.getText(tree);
+      if (callee === 'run') {
+        expect(node.arguments).toHaveLength(1);
+        expect(ts.isArrayLiteralExpression(node.arguments[0])).toBe(true);
+        commands.push(node.arguments[0].elements.map(argument => argument.getText(tree)));
+      }
+      if (['require', 'import', 'process.getBuiltinModule'].includes(callee)) {
+        throw new Error(`Unexpected module loader: ${callee}`);
+      }
+    }
+    const property = ts.isPropertyAccessExpression(node) ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text
+        : '';
+    if (/^(?:spawn|spawnSync|fork|exec|execSync|execFile|execFileSync)$/.test(property)) {
+      processPrimitives.push(node.getText(tree));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  expect(processPrimitives).toEqual(['Bun.spawnSync']);
+  const wrapper = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'run');
+  expect(wrapper.getText(tree)).toContain("Bun.spawnSync(args, { stdout: 'pipe', stderr: 'inherit' })");
+  expect(commands).toEqual([
+    ["'git'", "'rev-parse'", "'HEAD'"],
+    ["'gh'", "'release'", "'upload'", 'tag', "'--clobber'", "'--repo'", 'repository', '...names.map(name => join(directory, name))'],
+  ]);
+}
+
+test('publisher has exactly the Git and GitHub CLI process calls and no artifact interpreter', () => {
+  expectPublisherProcesses(readFileSync(resolve(import.meta.dir, '../release-canary.js'), 'utf8'));
+});
+
+test.each([
+  ['artifact execution', 'run([join(directory, archives[0])]);'],
+  ['tar extraction', 'run(["tar", "-xzf", join(directory, archives[0])]);'],
+  ['direct spawnSync', 'Bun.spawnSync(["tar", "-xzf", join(directory, archives[0])]);'],
+  ['direct spawn', 'Bun.spawn([join(directory, archives[0])]);'],
+  ['smoke import', 'import { smokeCanaryRole } from "./smoke-canary.js";'],
+  ['child process import', 'import { execFileSync } from "node:child_process";'],
+])('publisher no-exec check rejects planted %s', (_case, plant) => {
+  const source = readFileSync(resolve(import.meta.dir, '../release-canary.js'), 'utf8');
+  const anchor = 'await verifyCanaryAssets(directory, archives);';
+  const planted = plant.startsWith('import ') ? `${plant}\n${source}` : source.replace(anchor, `${anchor}\n  ${plant}`);
+  expect(planted).not.toBe(source);
+  expect(() => expectPublisherProcesses(planted)).toThrow();
 });
 
 test('canary names pin an eight-digit hash and each role has only its own files', () => {
@@ -198,6 +257,58 @@ test('the publishing verifier rejects missing, extra, or changed assets without 
     await writeFile(join(directory, archives[0]), 'changed');
     await expect(verifyCanaryAssets(directory, archives)).rejects.toThrow('does not match the three archives');
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('canary staging and extraction enforce all role files and their metadata', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'canary-role-assets-'));
+  try {
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+    const bundle = join(dir, 'bundle');
+    const musl = join(dir, 'musl');
+    const inputs = ['web/build/index.html', 'web/build/app.js', 'web/build/other.css'];
+    await mkdir(join(bundle, 'web/build'), { recursive: true });
+    await mkdir(musl);
+    for (const file of inputs) await writeFile(join(bundle, file), file);
+    for (const role of ['server', 'controller', 'executor', 'cli']) await writeFile(join(musl, `garcon-${role}`), role);
+
+    for (const role of ['server', 'controller', 'executor']) {
+      const archive = join(dir, `${role}.tar.gz`);
+      await packageCanaryRole({ role, commit, bundle, musl, inputs, archive, scratch: dir });
+      const list = Bun.spawnSync(['tar', '-tzf', archive], { stdout: 'pipe' });
+      expect(list.exitCode).toBe(0);
+      expect(list.stdout.toString().trim().split('\n')).toEqual(canaryRoleFiles(role, inputs));
+    }
+
+    for (const [name, plant, error] of [
+      ['missing-license', stage => rm(join(stage, 'LICENSE')), 'inventory differs'],
+      ['missing-web-file', stage => rm(join(stage, 'web/build/other.css')), 'inventory differs'],
+      ['extra-role-binary', stage => writeFile(join(stage, 'bin/garcon-executor'), 'executor'), 'inventory differs'],
+      ['empty-web-file', stage => writeFile(join(stage, 'web/build/other.css'), ''), 'Invalid extracted controller entry'],
+      ['wrong-license', stage => writeFile(join(stage, 'LICENSE'), 'wrong license'), 'Invalid controller LICENSE'],
+      ['wrong-manifest', async stage => {
+        const path = join(stage, 'canary-manifest.json');
+        const manifest = JSON.parse(await readFile(path, 'utf8'));
+        await writeFile(path, JSON.stringify({ ...manifest, role: 'executor' }));
+      }, 'Invalid controller canary manifest'],
+    ]) {
+      const stage = join(dir, name);
+      const archive = join(dir, `${name}.tar.gz`);
+      await cp(join(dir, 'controller-extracted'), stage, { recursive: true });
+      await plant(stage);
+      const tar = Bun.spawnSync(['tar', '-czf', archive, '-C', stage, '.']);
+      expect(tar.exitCode).toBe(0);
+      await expect(extractCanaryRole(archive, join(dir, `${name}-extracted`), 'controller', inputs, commit)).rejects.toThrow(error);
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('canary preparation refuses the wrong checkout before opening build inputs', () => {
+  const result = Bun.spawnSync([process.execPath, resolve(import.meta.dir, '../prepare-canary.ts'),
+    'absent-input-bundle', 'absent-input-musl', 'unused-output'], {
+    env: { ...process.env, GITHUB_SHA: '0123456789abcdef0123456789abcdef01234567' }, stderr: 'pipe',
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain('Checkout does not match the canary build');
 });
 
 test('both workflow version boundaries propagate validator failure before publishing outputs', async () => {
