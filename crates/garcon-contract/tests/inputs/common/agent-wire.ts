@@ -1,10 +1,10 @@
 import type {
   AgentAttachment, AgentAuthStatus, AgentCredentialReference, AgentEndpointSelection,
-} from '../../../../../common/agent-execution.ts';
+} from '../../../../../contract/agent-execution.ts';
 import {
   LOGIN_INSTANCE_QUERY, type AgentAuthLoginCompleteResult, type AgentAuthLoginHttpStatus,
   type AgentAuthLoginLaunchResult, type AgentAuthLoginStatus, type AgentDeviceAuthInfo,
-} from '../../../../../common/agent-auth.ts';
+} from '../../../../../contract/agent-auth.ts';
 
 const image: AgentAttachment = { kind: 'image', data: 'eA==', name: null, mimeType: 'image/png' };
 const credential: AgentCredentialReference = {

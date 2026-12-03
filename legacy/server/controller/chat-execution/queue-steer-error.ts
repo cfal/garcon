@@ -1,5 +1,5 @@
 import { DomainError } from '../../common/domain-error.js';
-import type { CommandErrorCode, SteerDeliveryOutcome } from '../../../../common/chat-command-contracts.js';
+import type { CommandErrorCode, SteerDeliveryOutcome } from '../../../../contract/chat-command-contracts.js';
 import { cloneStoredChatExecutionControl, type StoredChatExecutionControlState } from './control-state.js';
 
 export class QueueEntrySteerError extends DomainError {

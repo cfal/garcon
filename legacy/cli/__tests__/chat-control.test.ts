@@ -5,7 +5,7 @@ import type {
   AgentTurnCommandResponse,
   SteerCommandRequest,
   SteerCommandResponse,
-} from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-command-contracts';
 import { resumeChatAsync, stopChat, type ChatControlClient, type ChatControlDependencies } from '../chat-control.js';
 import { CliError } from '../errors.js';
 import { GarconHttpError, GarconTransportError } from '../garcon-client.js';

@@ -1,5 +1,5 @@
-import { isRecord } from '@garcon/common/json';
-import type { ThinkingMode } from '@garcon/common/chat-modes';
+import { isRecord } from '@garcon/contract/json';
+import type { ThinkingMode } from '@garcon/contract/chat-modes';
 
 // OpenCode model variants carry provider-specific reasoning controls behind
 // effort-like names; the server silently ignores names the model does not

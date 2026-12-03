@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 
 test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('the primary payload limit does not constrain the executor channel (%s)', async (executionBackend) => {
   await withIntegrationFixture('primary-payload-limit', async (fixture) => {

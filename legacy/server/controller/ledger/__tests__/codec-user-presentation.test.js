@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { UserMessage } from '../../../../../common/chat-types.ts';
+import { UserMessage } from '../../../../../contract/chat-types.ts';
 import {
   parseLedgerPreambleSelectionChangedNoticeDetail,
   submissionFingerprint,

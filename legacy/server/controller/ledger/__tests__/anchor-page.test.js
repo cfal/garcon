@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { AssistantMessage, BashToolUseMessage, ErrorMessage, UserMessage } from '../../../../../common/chat-types.ts';
-import { parseTranscriptAnchorResponse } from '../../../../../common/transcript-anchor-page.ts';
+import { AssistantMessage, BashToolUseMessage, ErrorMessage, UserMessage } from '../../../../../contract/chat-types.ts';
+import { parseTranscriptAnchorResponse } from '../../../../../contract/transcript-anchor-page.ts';
 import { readAnchorBatch, readAnchorPage } from '../anchor-page.ts';
 import { createSchema } from '../connection-setup.ts';
 import { transcriptViewId } from '../contracts.ts';

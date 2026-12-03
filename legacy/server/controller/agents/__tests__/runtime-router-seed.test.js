@@ -4,8 +4,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.js';
-import { renderCarriedContext } from '../../../../../common/transcript-seed.js';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.js';
+import { renderCarriedContext } from '../../../../../contract/transcript-seed.js';
 import { createCarriedContext } from '../../chats/carryover/context.js';
 import { PreparedCarryoverStore } from '../../chats/carryover/prepared-store.js';
 import { AgentRuntimeRouter } from '../runtime-router.ts';

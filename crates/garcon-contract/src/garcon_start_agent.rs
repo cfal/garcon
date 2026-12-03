@@ -1,4 +1,4 @@
-//! Ports `common/garcon-start-agent.ts`.
+//! Ports `contract/garcon-start-agent.ts`.
 
 use garcon_js::trim;
 use serde::Serialize;

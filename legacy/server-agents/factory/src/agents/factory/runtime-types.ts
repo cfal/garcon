@@ -1,4 +1,4 @@
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 
 export interface FactoryCommandImage {

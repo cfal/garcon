@@ -1,4 +1,4 @@
-//! Ports `common/ticket-chat.ts`.
+//! Ports `contract/ticket-chat.ts`.
 
 use std::sync::LazyLock;
 

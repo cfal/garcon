@@ -1,5 +1,5 @@
 {
-  "module": "common/git-error.ts",
+  "module": "contract/git-error.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/git-error.jsonl",
   "guards": [],

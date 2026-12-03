@@ -9,7 +9,7 @@ import {
   parseQueueMutationRequest,
   parseQueueResumeRequest,
   recordsStartupPreferences,
-} from '../../../../../common/chat-command-contracts.ts';
+} from '../../../../../contract/chat-command-contracts.ts';
 
 const chatId = '1783725900000000';
 const command = { chatId, clientRequestId: ' fixture-request ' };

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AssistantMessage, BashToolUseMessage } from '../../../common/chat-types.js';
+import { AssistantMessage, BashToolUseMessage } from '../../../contract/chat-types.js';
 import { ApiProviderEndpointResolver } from '../../../legacy/server/controller/api-providers/endpoint-resolver.js';
 import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';
 import { ChatTransientFeedStore } from '../../../legacy/server/controller/chats/chat-transient-feed.js';

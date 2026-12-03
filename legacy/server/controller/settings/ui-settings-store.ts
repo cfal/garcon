@@ -3,7 +3,7 @@ import {
   generationSelectionExecutorError,
   parseExecutorProjectPreferences,
   parseExecutorProjectPreferencesPatch,
-} from '../../../../common/settings.js';
+} from '../../../../contract/settings.js';
 import {
   bumpRemoteSettingsVersion,
   normalizeRemoteSettingsVersion,

@@ -4,14 +4,14 @@ import { existsSync } from 'node:fs';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
-} from '../../../common/chat-preamble-selection-contracts.js';
-import type { AgentHandoffCommandRequest } from '../../../common/chat-command-contracts.js';
-import { renderPreamblePrefix } from '../../../common/preamble-prefix.js';
+} from '../../../contract/chat-preamble-selection-contracts.js';
+import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
+import { renderPreamblePrefix } from '../../../contract/preamble-prefix.js';
 import type {
   PreambleDefinitionInput,
   PreamblesMutationResponse,
   PreamblesSnapshot,
-} from '../../../common/preambles.js';
+} from '../../../contract/preambles.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { claudeText } from '../../support/fake-claude-model.js';

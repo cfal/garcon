@@ -1,6 +1,6 @@
-import type { StartChatCommandRequest, StartChatCommandResponse } from '../../common/chat-command-contracts.js';
-import { effectiveExecutorId } from '../../common/executors.js';
-import type { RemoteSettingsSnapshot } from '../../common/settings.js';
+import type { StartChatCommandRequest, StartChatCommandResponse } from '../../contract/chat-command-contracts.js';
+import { effectiveExecutorId } from '../../contract/executors.js';
+import type { RemoteSettingsSnapshot } from '../../contract/settings.js';
 import { Deferred, withTimeout } from './deferred.js';
 
 type Selection = {

@@ -1,6 +1,6 @@
 import type { UiSettings } from './settings/types.js';
 import { normalizeUiSettings } from './settings/settings-shared.js';
-import { DEFAULT_APP_TITLE } from '../../../common/settings.js';
+import { DEFAULT_APP_TITLE } from '../../../contract/settings.js';
 
 export interface PublicAppTitle {
   title: string;

@@ -1,9 +1,9 @@
 {
-  "module": "common/transcript-notice-details.ts",
+  "module": "contract/transcript-notice-details.ts",
   "tests": [
-    "common/__tests__/transcript-notice-contract.test.js",
-    "common/__tests__/garcon-agent-result.test.js",
-    "common/__tests__/garcon-command-results.test.js"
+    "contract/__tests__/transcript-notice-contract.test.js",
+    "contract/__tests__/garcon-agent-result.test.js",
+    "contract/__tests__/garcon-command-results.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/transcript-notice-details.jsonl",
   "guards": [],

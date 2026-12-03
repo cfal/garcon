@@ -1,4 +1,4 @@
-import { normalizeChatBoardColumn } from '../../../../common/chat-boards.ts';
+import { normalizeChatBoardColumn } from '../../../../contract/chat-boards.ts';
 
 export function boardColumnRule(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || !('match' in value) || !('tags' in value)

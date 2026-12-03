@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { isNoAuthHandler } from '../../lib/http-route.js';
 import createPromptRefinementRoutes from '../prompt-refinement.js';
-import { PROMPT_REFINEMENT_DRAFT_MAX_LENGTH } from '../../../../../common/prompt-refinement.js';
+import { PROMPT_REFINEMENT_DRAFT_MAX_LENGTH } from '../../../../../contract/prompt-refinement.js';
 
 function dependencies() {
   return {

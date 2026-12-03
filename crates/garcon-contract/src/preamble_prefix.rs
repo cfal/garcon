@@ -1,4 +1,4 @@
-//! Ports `common/preamble-prefix.ts`.
+//! Ports `contract/preamble-prefix.ts`.
 
 use std::fmt;
 

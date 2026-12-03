@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
 import { convertCodexAppServerLiveItem } from './converter.js';
 import type { CodexThreadItem } from './protocol.js';

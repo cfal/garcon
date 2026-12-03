@@ -1,5 +1,5 @@
 import type { ExecutionTerminalService, TerminalAuthority, TerminalPeer } from '@garcon/server-agent-interface';
-import { TerminalError } from '../../../../common/terminal-error.js';
+import { TerminalError } from '../../../../contract/terminal-error.js';
 import { expandTerminalMessageForDelivery } from '../../common/terminal-framing.js';
 import type { ExecutorRpc } from '../transport/rpc.js';
 import { validateTerminalRpc, type TerminalRpcRequest } from '../transport/terminal-protocol.js';

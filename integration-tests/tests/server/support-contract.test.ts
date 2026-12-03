@@ -30,7 +30,7 @@ import {
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-server.js';
 import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../support/garcon-client.js';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../common/settings.js';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { reusableListenPort } from '../../support/execution-backend.js';
 import { redactSensitiveEnvironmentText } from '../../support/garcon-process.js';

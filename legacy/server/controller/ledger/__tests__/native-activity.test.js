@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import {
   NATIVE_TRANSCRIPT_DRIFT_NOTICE,
   NativeTranscriptActivityService,

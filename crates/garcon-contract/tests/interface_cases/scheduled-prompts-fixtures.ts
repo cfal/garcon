@@ -1,4 +1,4 @@
-import { normalizeScheduledPromptTarget } from '../../../../common/scheduled-prompts.ts';
+import { normalizeScheduledPromptTarget } from '../../../../contract/scheduled-prompts.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

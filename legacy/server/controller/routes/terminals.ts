@@ -2,12 +2,12 @@ import {
   parseTerminalCreateRequest,
   parseTerminalRenameRequest,
   parseTerminalTerminateRequest,
-} from '../../../../common/terminal.js';
+} from '../../../../contract/terminal.js';
 import { jsonError } from '../../common/http-error.js';
 import type { HttpRouteContext, RouteMap } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';
 import { type TerminalController, terminalOperationError } from '../terminals/controller.js';
-import { parseExecutorId } from '../../../../common/executors.js';
+import { parseExecutorId } from '../../../../contract/executors.js';
 
 function terminalError(error: unknown): Response {
   const failure = terminalOperationError(error);

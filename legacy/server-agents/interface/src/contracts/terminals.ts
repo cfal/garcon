@@ -2,7 +2,7 @@ import type {
   TerminalCreateRequest, TerminalCreateResponse, TerminalListResponse,
   TerminalRenameResponse, TerminalTerminateResponse, TerminalStreamClientMessage,
   TerminalStreamServerMessage,
-} from '@garcon/common/terminal';
+} from '@garcon/contract/terminal';
 import type { ExecutorCallOptions } from './resources.js';
 
 export interface TerminalAuthority {

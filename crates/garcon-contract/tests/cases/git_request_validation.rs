@@ -1,4 +1,4 @@
-//! The recorded cases of `common/git-request-validation.ts`.
+//! The recorded cases of `contract/git-request-validation.ts`.
 
 use garcon_cases::{CaseError, markers, unknown};
 use garcon_contract::git_error::GitServiceError;
@@ -60,7 +60,7 @@ fn git_request_validation_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/git-request-validation"
         ),
-        "common/git-request-validation.ts",
+        "contract/git-request-validation.ts",
         dispatch_git_request_validation,
     );
 }

@@ -1,6 +1,6 @@
 import { TicketDomainError, validateTicketInput } from "../../../legacy/server/common/ticket-error.ts";
-import { ticketString } from "../../../common/ticket-validation.ts";
-import type { Ticket, TicketComment, TicketErrorCode } from "../../../common/tickets.ts";
+import { ticketString } from "../../../contract/ticket-validation.ts";
+import type { Ticket, TicketComment, TicketErrorCode } from "../../../contract/tickets.ts";
 
 function project(error: TicketDomainError) {
   return {

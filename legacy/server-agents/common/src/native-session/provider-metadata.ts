@@ -1,5 +1,5 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
-import type { JsonObject } from '@garcon/common/json';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import type { JsonObject } from '@garcon/contract/json';
 import { getNativeMessageRevisionSource } from '@garcon/server-agent-interface';
 
 export function providerMetadata(message: ChatMessage): JsonObject | null {

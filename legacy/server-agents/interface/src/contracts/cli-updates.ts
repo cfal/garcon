@@ -1,4 +1,4 @@
-import type { AgentCliUpdateStatus } from '@garcon/common/agent-cli-update';
+import type { AgentCliUpdateStatus } from '@garcon/contract/agent-cli-update';
 
 export interface AgentCliUpdateStatusRequest {
   // Bypasses cached latest-version lookups, as an explicit check for updates does.

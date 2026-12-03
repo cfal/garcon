@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Route, WebSocketRoute } from "playwright";
-import type { TranscriptSearchStatusV1 } from "../../../common/chat-search.js";
+import type { TranscriptSearchStatusV1 } from "../../../contract/chat-search.js";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
 import { Deferred, withTimeout } from "../../support/deferred.js";
 

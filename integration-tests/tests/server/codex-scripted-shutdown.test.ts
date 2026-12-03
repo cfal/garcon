@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   countUserContent,

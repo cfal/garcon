@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentTurnCommandResponse } from '../../../common/chat-command-contracts.js';
+import type { AgentTurnCommandResponse } from '../../../contract/chat-command-contracts.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture, type IntegrationDirectories } from '../../support/integration-fixture.js';

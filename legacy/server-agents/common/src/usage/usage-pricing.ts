@@ -1,4 +1,4 @@
-import type { UsageCategoryCost } from '@garcon/common/usage';
+import type { UsageCategoryCost } from '@garcon/contract/usage';
 import { MODEL_PRICES, type ModelPrice } from './model-prices.js';
 import type { UsageRecord, UsageSpeed } from './usage-record.js';
 

@@ -1,7 +1,7 @@
 {
-  "module": "common/queue-state.ts",
+  "module": "contract/queue-state.ts",
   "tests": [
-    "common/__tests__/queue-state.test.js"
+    "contract/__tests__/queue-state.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/queue-state.jsonl",
   "guards": [],

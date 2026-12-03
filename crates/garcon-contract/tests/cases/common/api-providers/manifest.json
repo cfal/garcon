@@ -1,5 +1,5 @@
 {
-  "module": "common/api-providers.ts",
+  "module": "contract/api-providers.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/api-providers.jsonl",
   "guards": [],

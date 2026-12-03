@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect, type BrowserContext } from 'playwright/test';
 import type { NativeLifecycle } from '../../../web/src/lib/native/lifecycle.js';
 import type { NativeServerChooser } from '../../../web/src/lib/native/server-chooser.js';
-import type { AuthStatusResponse } from '../../../common/auth.js';
+import type { AuthStatusResponse } from '../../../contract/auth.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 

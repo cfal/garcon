@@ -1,9 +1,9 @@
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { SettingsStore } from '../settings/store.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import { isAgentId } from '../../../../common/agents.js';
-import { isThinkingMode } from '../../../../common/chat-modes.js';
-import { validateGitRequest } from '../../../../common/git-request-validation.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import { isAgentId } from '../../../../contract/agents.js';
+import { isThinkingMode } from '../../../../contract/chat-modes.js';
+import { validateGitRequest } from '../../../../contract/git-request-validation.js';
 import { generateCommitMessageForFiles } from '../git/commit-generation.js';
 import { resolveEffectiveGenerationUiConfig } from '../settings/generation-effective.js';
 import { resolveGenerationContextForSelection } from '../settings/generation-config-source.js';

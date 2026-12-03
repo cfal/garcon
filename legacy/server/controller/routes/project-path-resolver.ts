@@ -2,12 +2,12 @@
 // param, enforcing the project-base boundary. Shared by routes that operate
 // against a project directory (files, slash-command discovery).
 
-import type { ProjectInspector, ProjectUnavailableReason } from '../../../../common/project-resolution.js';
+import type { ProjectInspector, ProjectUnavailableReason } from '../../../../contract/project-resolution.js';
 import { jsonError } from '../../common/http-error.js';
 import { PROJECT_BOUNDARY_ERROR_CODE, PROJECT_BOUNDARY_ERROR_MESSAGE } from '../../common/path-boundary.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { executorIdFromUrl } from './executor-target.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 
 export type ProjectPathResolution =
   | { projectPath: string; executorId: string; error?: undefined }

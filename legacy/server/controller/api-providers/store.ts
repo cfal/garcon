@@ -9,7 +9,7 @@ import { ApiProviderReferenceWrites } from './reference-writes.js';
 import {
   apiProviderTemplate,
   type ApiProviderTemplate,
-} from '../../../../common/api-provider-templates.js';
+} from '../../../../contract/api-provider-templates.js';
 import {
   isApiProviderTemplateId,
   labelForProtocol,
@@ -17,8 +17,8 @@ import {
   type ApiProviderTemplateId,
   type ModelDiscoveryKind,
   type OpenAiEndpointCapabilities,
-} from '../../../../common/api-providers.js';
-import type { AgentModelOption } from '../../../../common/agents.js';
+} from '../../../../contract/api-providers.js';
+import type { AgentModelOption } from '../../../../contract/agents.js';
 import { getConfigDir } from '../config.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import { DomainError } from '../../common/domain-error.js';

@@ -1,16 +1,16 @@
-import type { ChatExecutionControlState } from '../../../../common/chat-execution-control.ts';
+import type { ChatExecutionControlState } from '../../../../contract/chat-execution-control.ts';
 import type {
   QueueEntry,
   QueueEntryAttachment,
   QueuePause,
   RecentlyDispatchedQueueEntry,
-} from '../../../../common/queue-state.ts';
-import type { AgentCommandImage } from '../../../../common/ws-requests.ts';
-import { MAX_CHAT_ATTACHMENT_TOTAL_BYTES } from '../../../../common/attachments.ts';
-import { MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES } from '../../../../common/queue-state.ts';
-import type { ServerControlReceiptDetail } from '../../../../common/transcript-notice-details.ts';
+} from '../../../../contract/queue-state.ts';
+import type { AgentCommandImage } from '../../../../contract/ws-requests.ts';
+import { MAX_CHAT_ATTACHMENT_TOTAL_BYTES } from '../../../../contract/attachments.ts';
+import { MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES } from '../../../../contract/queue-state.ts';
+import type { ServerControlReceiptDetail } from '../../../../contract/transcript-notice-details.ts';
 
-export { MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES } from '../../../../common/queue-state.ts';
+export { MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES } from '../../../../contract/queue-state.ts';
 
 export interface StoredQueueSubmissionIdentity {
   clientMessageId: string;

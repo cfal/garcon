@@ -34,7 +34,7 @@ The limits below describe the supported protocol.
 | --- | --- |
 | [ExecutionRuntimeApi](../../legacy/server-agents/interface/src/contracts/execution-runtime.ts) | Local and remote executors expose the typed `getFilesService()` and advertise file support. |
 | [File routes](../../legacy/server/controller/routes/files.ts) | Resolve executor-qualified targets and route browsing, identity, revisions, reads, text saves, and directory creation through the selected service. |
-| [File contracts](../../common/file-contracts.ts) | Define executor-qualified canonical root/relative-path identity, opaque revisions, conflict policy, tree responses, and a 4 MiB content limit. |
+| [File contracts](../../contract/file-contracts.ts) | Define executor-qualified canonical root/relative-path identity, opaque revisions, conflict policy, tree responses, and a 4 MiB content limit. |
 | [Revision operations](../../legacy/server/runtime/files/file-revision.ts) | Read bytes with before/after revision checks on an opened handle. Revisions derive from filesystem metadata, not a content hash. |
 | Directory creation | Creates one named child of an existing directory inside the executor's project base. Never creates intermediate directories or replaces an existing entry. |
 | Text saves | Serialize Garcon writes using a file lock, re-resolve the target, compare the expected revision, and return a revision from the opened write handle. The current implementation truncates/writes in place; it is not an atomic rename. |

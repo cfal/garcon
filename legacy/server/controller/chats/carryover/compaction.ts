@@ -1,15 +1,15 @@
-import type { ApiProtocol } from '../../../../../common/api-providers.js';
-import type { ThinkingMode } from '../../../../../common/chat-modes.js';
-import { CHAT_ROW_CONTENT_MAX_BYTES } from '../../../../../common/chat-row-contracts.js';
-import type { ChatMessage } from '../../../../../common/chat-types.js';
+import type { ApiProtocol } from '../../../../../contract/api-providers.js';
+import type { ThinkingMode } from '../../../../../contract/chat-modes.js';
+import { CHAT_ROW_CONTENT_MAX_BYTES } from '../../../../../contract/chat-row-contracts.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
 import {
   DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS,
   parseAgentSwitchContextWindowTokens,
-} from '../../../../../common/handoff-sizing.js';
+} from '../../../../../contract/handoff-sizing.js';
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
-} from '../../../../../common/transcript-seed.js';
-import { isRecord } from '../../../../../common/json.js';
+} from '../../../../../contract/transcript-seed.js';
+import { isRecord } from '../../../../../contract/json.js';
 import { resolveGenerationContextForSelection, type GenerationDiscoveryAgents } from '../../settings/generation-config-source.js';
 import { resolveEffectiveGenerationConfig } from '../../settings/generation-effective.js';
 import {

@@ -3,7 +3,7 @@ import { expect as browserExpect } from 'playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import type { ShareChatResponse } from '../../../common/share-types.js';
+import type { ShareChatResponse } from '../../../contract/share-types.js';
 
 async function assertMountedAssets(baseUrl: string, basePath: string): Promise<void> {
   const origin = new URL(baseUrl).origin;

@@ -1,4 +1,4 @@
-import { AssistantMessage } from '../../../../common/chat-types.js';
+import { AssistantMessage } from '../../../../contract/chat-types.js';
 import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.js';
 import { ChatListProjector } from '../../../../legacy/server/controller/chats/chat-list-projector.js';
 import { ChatTransientFeedStore } from '../../../../legacy/server/controller/chats/chat-transient-feed.js';

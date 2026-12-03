@@ -6,8 +6,8 @@ import {
   constants as zlibConstants,
   createBrotliDecompress,
 } from 'node:zlib';
-import type { ChatMessage } from '../../../../../common/chat-types.js';
-import { parseChatMessages } from '../../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
+import { parseChatMessages } from '../../../../../contract/chat-types.js';
 import { parseStoredJson } from '../../../common/stored-json.js';
 import type { CarryOverPageDescriptor } from './segment-types.js';
 

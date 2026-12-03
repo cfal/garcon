@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 import { scanServerSuiteFiles, selectServerSuites } from '../../integration-tests/support/server-suite-inventory.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import legacyLaunchCohorts from '../legacy-launch-cohorts.json';

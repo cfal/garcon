@@ -1,6 +1,6 @@
 import { AgentCommandRejections } from '../../../../legacy/server/controller/chats/agent-command-rejections.ts';
 import { AgentCommandReplies } from '../../../../legacy/server/controller/chats/agent-command-replies.ts';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '../../../../common/settings.ts';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '../../../../contract/settings.ts';
 import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
 
 const { source, issues, detail } = await Bun.stdin.json();

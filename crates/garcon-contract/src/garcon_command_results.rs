@@ -1,4 +1,4 @@
-//! Ports `common/garcon-command-results.ts`.
+//! Ports `contract/garcon-command-results.ts`.
 
 use garcon_js::{is_safe_integer, json::as_number, trim};
 use serde::{Deserialize, Serialize};

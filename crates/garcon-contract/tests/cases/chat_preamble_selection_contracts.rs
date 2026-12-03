@@ -15,7 +15,7 @@ fn chat_preamble_selection_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-preamble-selection-contracts"
         ),
-        "common/chat-preamble-selection-contracts.ts",
+        "contract/chat-preamble-selection-contracts.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {

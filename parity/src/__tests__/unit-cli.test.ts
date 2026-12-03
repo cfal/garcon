@@ -7,7 +7,7 @@ import { parseRecord, unitCli } from '../unit/cli.js';
 
 const repoRoot = resolve(import.meta.dir, '../../..');
 const fixture = (name: string) => `parity/src/__tests__/fixtures/unit/${name}`;
-const record = (...rest: string[]) => ['common/a.ts', '--out', 'cases/a', ...rest];
+const record = (...rest: string[]) => ['contract/a.ts', '--out', 'cases/a', ...rest];
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -21,9 +21,9 @@ async function temporary(): Promise<string> {
 
 describe('parseRecord', () => {
   test('reads the module, its tests, an inputs file, and the output directory', () => {
-    expect(parseRecord(record('--tests', 'common/__tests__/a.test.js', '--inputs', 'a.jsonl', '--out', 'elsewhere'))).toEqual({
-      module: 'common/a.ts',
-      tests: ['common/__tests__/a.test.js'],
+    expect(parseRecord(record('--tests', 'contract/__tests__/a.test.js', '--inputs', 'a.jsonl', '--out', 'elsewhere'))).toEqual({
+      module: 'contract/a.ts',
+      tests: ['contract/__tests__/a.test.js'],
       inputs: 'a.jsonl',
       guards: [],
       jsonArguments: [],
@@ -35,14 +35,14 @@ describe('parseRecord', () => {
     expect(parseRecord(record(
       '--tests', 't.js',
       '--guard', 'parseA:0=isA',
-      '--guard', 'Ticket.parse:1=common/tags.ts#isTag',
+      '--guard', 'Ticket.parse:1=contract/tags.ts#isTag',
       '--guard', 'new Ticket:0=isTag',
     ))).toEqual({
-      module: 'common/a.ts',
+      module: 'contract/a.ts',
       tests: ['t.js'],
       guards: [
         { fn: 'parseA', argument: 0, guard: 'isA' },
-        { fn: 'Ticket.parse', argument: 1, guard: 'common/tags.ts#isTag' },
+        { fn: 'Ticket.parse', argument: 1, guard: 'contract/tags.ts#isTag' },
         { fn: 'new Ticket', argument: 0, guard: 'isTag' },
       ],
       jsonArguments: [],
@@ -75,9 +75,9 @@ describe('parseRecord', () => {
   test('refuses an option without its value, an unknown option, and a missing output directory', () => {
     expect(() => parseRecord(record('--tests', 't.js', '--guard'))).toThrow('--guard needs a value.');
     expect(() => parseRecord(record('--tests', 't.js', '--out'))).toThrow('--out needs a value.');
-    expect(() => parseRecord(['common/a.ts', '--tests', 't.js'])).toThrow('record needs --out <dir>.');
+    expect(() => parseRecord(['contract/a.ts', '--tests', 't.js'])).toThrow('record needs --out <dir>.');
     expect(() => parseRecord(record('--tests', 't.js', '--guards', 'f:0=g'))).toThrow('Unknown option: --guards');
-    expect(() => parseRecord(['common/a.ts', 'other.js', '--tests', 't.js', '--out', 'o'])).toThrow('Unexpected argument: other.js');
+    expect(() => parseRecord(['contract/a.ts', 'other.js', '--tests', 't.js', '--out', 'o'])).toThrow('Unexpected argument: other.js');
     expect(() => parseRecord(['--tests', 't.js'])).toThrow('record takes the module path first.');
     expect(() => parseRecord(record())).toThrow('record needs --tests or --inputs.');
   });

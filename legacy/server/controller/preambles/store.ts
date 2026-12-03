@@ -9,7 +9,7 @@ import {
   type Preamble,
   type PreambleDefinition,
   type PreamblesSnapshot,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import { AtomicJsonWriteError, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { parseStoredJson } from '../../common/stored-json.js';

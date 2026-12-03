@@ -1,4 +1,4 @@
-//! Ports `common/ws-protocol.ts`.
+//! Ports `contract/ws-protocol.ts`.
 
 use serde::Serialize;
 use serde_json::Value;

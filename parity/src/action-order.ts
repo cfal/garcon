@@ -1,4 +1,4 @@
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 import type { TraceRecord } from './trace-sink.js';
 import { isObject } from './wildcard.js';
 

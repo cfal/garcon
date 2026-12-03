@@ -1,4 +1,4 @@
-import type { ExecutorsChangedMessage } from '../../common/ws-events.js';
+import type { ExecutorsChangedMessage } from '../../contract/ws-events.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 /**

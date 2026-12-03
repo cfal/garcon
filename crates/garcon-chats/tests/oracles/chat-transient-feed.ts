@@ -1,4 +1,4 @@
-import { BashToolUseMessage } from '../../../../common/chat-types.ts';
+import { BashToolUseMessage } from '../../../../contract/chat-types.ts';
 import { ChatTransientFeedStore } from '../../../../legacy/server/controller/chats/chat-transient-feed.ts';
 
 const chatId = '1000000000000001';

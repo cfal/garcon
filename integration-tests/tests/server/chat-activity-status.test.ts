@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { ChatActivityUpdatedMessage, ChatReadUpdatedV1Message } from '../../../common/ws-events.js';
-import type { ChatActivityStatus } from '../../../common/chat-activity.js';
+import { ChatActivityUpdatedMessage, ChatReadUpdatedV1Message } from '../../../contract/ws-events.js';
+import type { ChatActivityStatus } from '../../../contract/chat-activity.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 test('chat list activity follows working, completion, and failure', async () => {

@@ -1,8 +1,8 @@
 import {
   normalizeThinkingMode,
   type ThinkingMode,
-} from '@garcon/common/chat-modes';
-import { AssistantMessage } from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-modes';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import {
   assertDirectExecutionOpen,
   markDirectExecutionStarted,
@@ -10,7 +10,7 @@ import {
   type DirectStartedSession,
   type DirectStartRequest,
 } from './runtime-types.js';
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import { IdleSessionPurger } from '@garcon/server-agent-common/shared/idle-session-purger';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 import { runtimeRows } from '@garcon/server-agent-common/execution/runtime-events';

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';

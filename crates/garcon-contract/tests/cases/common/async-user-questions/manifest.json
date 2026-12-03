@@ -1,7 +1,7 @@
 {
-  "module": "common/async-user-questions.ts",
+  "module": "contract/async-user-questions.ts",
   "tests": [
-    "common/__tests__/async-user-questions.test.js"
+    "contract/__tests__/async-user-questions.test.js"
   ],
   "inputs": null,
   "guards": [

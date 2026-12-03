@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ClaudeMonitorToolUseMessage, ClaudeToolSearchToolUseMessage } from '@garcon/common/chat-types';
+import { ClaudeMonitorToolUseMessage, ClaudeToolSearchToolUseMessage } from '@garcon/contract/chat-types';
 import { convertClaudeToolUse } from '../tool-use-converter.js';
 import { convertClaudePermissionRequest } from '../permission-tool-converter.js';
 import { convertClaudeEntries } from '../history-loader.js';

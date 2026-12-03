@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'bun:test';
 import {
   type AgentHost,
 } from '@garcon/server-agent-interface';
-import { receiptForCarriedContext } from '@garcon/common/transcript-seed';
+import { receiptForCarriedContext } from '@garcon/contract/transcript-seed';
 import type {
   AgentRuntimeEvent,
   AgentRuntimeOperation,

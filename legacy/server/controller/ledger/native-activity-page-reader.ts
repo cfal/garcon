@@ -1,6 +1,6 @@
-import type { TranscriptPage, TranscriptReadPurpose } from '../../../../common/chat-view.js';
+import type { TranscriptPage, TranscriptReadPurpose } from '../../../../contract/chat-view.js';
 import type { TranscriptAnchorPageReader, TranscriptAnchorRead, TranscriptPageReader } from '../chats/chat-message-reader.js';
-import type { TranscriptAnchorRequest } from '../../../../common/transcript-anchor-page.js';
+import type { TranscriptAnchorRequest } from '../../../../contract/transcript-anchor-page.js';
 import type { NativeTranscriptActivityService } from './native-activity.js';
 
 export class NativeActivityPageReader implements TranscriptPageReader {

@@ -1,4 +1,4 @@
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type { AgentOwnershipJournal } from '../chats/agent-ownership-journal.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { ChatExecutionCoordinator } from '../chat-execution/chat-execution-coordinator.js';

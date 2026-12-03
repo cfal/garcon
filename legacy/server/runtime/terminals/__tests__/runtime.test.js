@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { TerminalRuntime } from '../runtime.ts';
-import { parseTerminalReference } from '../../../../../common/terminal-identity.ts';
-import { parseTerminalCreateRequest, parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../../../../common/terminal.ts';
+import { parseTerminalReference } from '../../../../../contract/terminal-identity.ts';
+import { parseTerminalCreateRequest, parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../../../../contract/terminal.ts';
 import { homedir } from 'node:os';
 import { ExecutionRuntime } from '../../execution-runtime.ts';
 import { runtimeAdapter, RUNTIME_BACKENDS } from '../../../remote/__tests__/runtime-adapter.ts';

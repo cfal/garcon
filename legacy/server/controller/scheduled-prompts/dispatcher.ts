@@ -4,11 +4,11 @@ import {
   scheduledPromptFitsRenderedLimit,
   type ScheduledPrompt,
   type ScheduledPromptRunOutcome,
-} from '../../../../common/scheduled-prompts.js';
+} from '../../../../contract/scheduled-prompts.js';
 import type { ChatIdAllocator } from '../chats/chat-id-allocator.js';
 import type { ChatCommandService } from '../commands/chat-command-service.js';
 import type { ScheduledChatStartInput } from '../commands/command-support.js';
-import { runtimeTemplateValues } from '../../../../common/template-tokens.js';
+import { runtimeTemplateValues } from '../../../../contract/template-tokens.js';
 
 export interface ScheduledPromptDispatchOutcome {
   outcome: Exclude<ScheduledPromptRunOutcome, 'missed' | 'failed'>;

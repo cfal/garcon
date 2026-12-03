@@ -1,7 +1,7 @@
 {
-  "module": "common/ws-revision-invalidations.ts",
+  "module": "contract/ws-revision-invalidations.ts",
   "tests": [
-    "common/__tests__/ticket-responses.test.js"
+    "contract/__tests__/ticket-responses.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/ws-revision-invalidations.jsonl",
   "guards": [

@@ -3,7 +3,7 @@ import { foldHandoffArtifactEntries, renderHandoffArtifactEntry } from '../../..
 import { renderFittedHandoffArtifact } from '../../../../legacy/server/controller/chats/handoff-artifact/xml.ts';
 
 test('records the fixed handoff fold and frame', () => {
-  const message = (ordinal: number, category: import('../../../../common/transcript-entry-categories.ts').TranscriptEntryCategory, fields: Record<string, unknown>) =>
+  const message = (ordinal: number, category: import('../../../../contract/transcript-entry-categories.ts').TranscriptEntryCategory, fields: Record<string, unknown>) =>
     ({ kind: 'message', ordinal, category, message: { timestamp: 'now', ...fields } } as const);
   const entries = [
     message(1, 'conversation', { type: 'user-message', content: '  printf fixture\n', metadata: { contentMode: 'literal' }, presentation: { origin: 'cli', style: 'notice', title: 'Fixture' } }),

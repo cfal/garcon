@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-snapshot.ts",
+  "module": "contract/chat-snapshot.ts",
   "tests": [
-    "common/__tests__/chat-snapshot.test.js"
+    "contract/__tests__/chat-snapshot.test.js"
   ],
   "inputs": null,
   "guards": [],

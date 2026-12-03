@@ -1,4 +1,4 @@
-//! Ports common/agent-execution.ts.
+//! Ports contract/agent-execution.ts.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

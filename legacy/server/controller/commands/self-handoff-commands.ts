@@ -10,8 +10,8 @@
 // Deliberately not built on the fork path: forking requires `supportsFork` and
 // copies the provider session, and `/handoff` wants neither.
 import crypto from 'crypto';
-import type { ForkRunCommandResponse } from '../../../../common/chat-command-contracts.js';
-import type { SelfHandoffRunCommandRequest } from '../../../../common/self-handoff-contracts.js';
+import type { ForkRunCommandResponse } from '../../../../contract/chat-command-contracts.js';
+import type { SelfHandoffRunCommandRequest } from '../../../../contract/self-handoff-contracts.js';
 import type { ChatRegistryEntry } from '../chats/registry-contracts.js';
 import { createLogger } from '../../common/log.js';
 import { createPreambleBoundaryBinding } from '../preambles/boundary.js';

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { AgentStartSelectionService } from '../agent-start-selection-service.js';
-import { StartSelectionError } from '../../../../../common/start-selection.js';
+import { StartSelectionError } from '../../../../../contract/start-selection.js';
 
 function fixture() {
   const envelope = (source) => ({ ownerId: 'test', schemaVersion: 1, values: { nested: { source } } });

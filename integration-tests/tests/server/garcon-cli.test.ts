@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import {
   assistantContents,
   messagesOfType,

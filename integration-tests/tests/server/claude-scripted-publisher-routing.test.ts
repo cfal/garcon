@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { ChatMessage } from '../../../common/chat-types.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { claudeText, claudeToolUse, type FakeClaudeModel } from '../../support/fake-claude-model.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';

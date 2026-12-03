@@ -1,4 +1,4 @@
-import { AuthValidationError, type AuthUserResponse, type AuthStatusResponse, type LogoutResponse } from '../../../../common/auth.js';
+import { AuthValidationError, type AuthUserResponse, type AuthStatusResponse, type LogoutResponse } from '../../../../contract/auth.js';
 import { isCurrentBrowserPrincipal, verifyLogoutToken } from '../auth/token.js';
 import { getTokenFromRequest } from '../../common/http-body.js';
 import { getAuthStore, needsSetup } from '../auth/store.js';

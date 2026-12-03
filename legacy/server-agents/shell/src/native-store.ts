@@ -2,12 +2,12 @@ import { Database } from 'bun:sqlite';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CommandResultMessage, parseChatMessage, type ChatMessage } from '@garcon/common/chat-types';
+import { CommandResultMessage, parseChatMessage, type ChatMessage } from '@garcon/contract/chat-types';
 import { AgentIntegrationError, type AgentHost, type AgentNativeSessionRef } from '@garcon/server-agent-interface';
 import { syncDirectory } from '@garcon/server-agent-common/lib/json-file-store';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
-import { isRecord } from '@garcon/common/json';
-import type { InputFormat } from '@garcon/common/input-format';
+import { isRecord } from '@garcon/contract/json';
+import type { InputFormat } from '@garcon/contract/input-format';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 

@@ -3,7 +3,7 @@ import {
   ThinkingMessage,
   ToolResultMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
 import { normalizeToolResultContent } from '@garcon/server-agent-common/shared/normalize-util';
 import type { AgentLogger } from '@garcon/server-agent-interface';

@@ -1,4 +1,4 @@
-//! Ports `common/git-refs.ts`.
+//! Ports `contract/git-refs.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

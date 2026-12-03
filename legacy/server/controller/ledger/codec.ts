@@ -3,19 +3,19 @@ import {
   type ChatMessage,
   type ToolUseChatMessage,
   UserMessage,
-} from '../../../../common/chat-types.js';
-import type { PermissionDecisionPayload } from '../../../../common/chat-command-contracts.js';
-import { isRecord, stableJsonStringify, type JsonObject } from '../../../../common/json.js';
+} from '../../../../contract/chat-types.js';
+import type { PermissionDecisionPayload } from '../../../../contract/chat-command-contracts.js';
+import { isRecord, stableJsonStringify, type JsonObject } from '../../../../contract/json.js';
 import {
   coerceDurableCliBodyDisclosure,
   coerceDurableCliPresentation,
   isCliRowFormat,
-} from '../../../../common/cli-presentation.js';
-import { parseNativeSeedReceipt } from '../../../../common/transcript-seed.js';
-import { isExecutorId } from '../../../../common/executors.js';
+} from '../../../../contract/cli-presentation.js';
+import { parseNativeSeedReceipt } from '../../../../contract/transcript-seed.js';
+import { isExecutorId } from '../../../../contract/executors.js';
 import { parseStoredJson } from '../../common/stored-json.js';
-import { normalizePendingPreambleBoundary } from '../../../../common/preambles.js';
-import { parsePreamblePrefixReceipt } from '../../../../common/preamble-prefix.js';
+import { normalizePendingPreambleBoundary } from '../../../../contract/preambles.js';
+import { parsePreamblePrefixReceipt } from '../../../../contract/preamble-prefix.js';
 import type {
   AgentEstablishedSession,
   AgentPermissionLifecycle,

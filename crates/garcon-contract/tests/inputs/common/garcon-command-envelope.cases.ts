@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { GarconEnvelopeScanner, garconEnvelopeSpanAt } from '../../../../../common/garcon-command-envelope.ts';
+import { GarconEnvelopeScanner, garconEnvelopeSpanAt } from '../../../../../contract/garcon-command-envelope.ts';
 
 test('records envelope boundaries under shielding, fences, and truncation', () => {
   const first = '<garcon-start-agent>First.</garcon-start-agent>';

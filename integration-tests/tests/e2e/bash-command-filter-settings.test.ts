@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

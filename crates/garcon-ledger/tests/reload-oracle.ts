@@ -1,7 +1,7 @@
 import type { AgentHistoryImport, AgentIntegration } from '@garcon/server-agent-interface';
-import { AssistantMessage, UserMessage } from '../../../common/chat-types.ts';
-import { createPreamblePrefix } from '../../../common/preamble-prefix.ts';
-import { createNativeSeedReceipt } from '../../../common/transcript-seed.ts';
+import { AssistantMessage, UserMessage } from '../../../contract/chat-types.ts';
+import { createPreamblePrefix } from '../../../contract/preamble-prefix.ts';
+import { createNativeSeedReceipt } from '../../../contract/transcript-seed.ts';
 import { KeyedPromiseLock } from '../../../legacy/server/common/keyed-lock.ts';
 import { emptyStoredChatExecutionControl } from '../../../legacy/server/controller/chat-execution/control-state.ts';
 import { ChatRegistry } from '../../../legacy/server/controller/chats/store.ts';
@@ -9,7 +9,7 @@ import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/co
 import { TranscriptReloadService } from '../../../legacy/server/controller/ledger/reload.ts';
 import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
-import type { ChatReloadProgress } from '../../../common/ws-events.ts';
+import type { ChatReloadProgress } from '../../../contract/ws-events.ts';
 
 if (Bun.version !== '1.4.3') throw new Error('Expected Bun 1.4.3, received ' + Bun.version);
 const [mode, root] = Bun.argv.slice(2) as [string, string];

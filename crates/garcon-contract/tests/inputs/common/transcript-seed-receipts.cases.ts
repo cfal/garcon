@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   createNativeSeedReceipt, parseNativeSeedReceipt, receiptForCarriedContext, retargetNativeSeedReceipt,
-} from '../../../../../common/transcript-seed.ts';
+} from '../../../../../contract/transcript-seed.ts';
 
 test('builds and parses exact receipt fields', () => {
   const receipt = createNativeSeedReceipt({ agentSessionId: 'fixture-session', placement: 'user-prefix', prefix: 'a\u{1f642}' });

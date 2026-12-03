@@ -1,4 +1,4 @@
-//! Ports `common/tickets.ts`.
+//! Ports `contract/tickets.ts`.
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize, Serializer};

@@ -1,6 +1,6 @@
 import type { AgentUsageHistory } from '@garcon/server-agent-interface';
 import { waitAbortably } from '../../common/abortable-wait.js';
-import { parseAgentUsageReport, type UsageAgentSummary, type UsageReadRequest, type UsageSummary } from '../../../../common/usage.js';
+import { parseAgentUsageReport, type UsageAgentSummary, type UsageReadRequest, type UsageSummary } from '../../../../contract/usage.js';
 
 // Keeps a provider's failure text within what the browser contract accepts.
 const MAX_FAILURE_MESSAGE_LENGTH = 500;

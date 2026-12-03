@@ -1,19 +1,19 @@
 import {
   CHAT_HANDOFF_ARTIFACT_EXCLUSION_CATEGORIES,
   type ChatHandoffArtifactExclusionCategory,
-} from '../../../../../common/chat-handoff-artifact-contracts.js';
+} from '../../../../../contract/chat-handoff-artifact-contracts.js';
 import {
   isToolUseMessage,
   type ChatMessage,
   type ToolUseChatMessage,
-} from '../../../../../common/chat-types.js';
-import { isHandoffSummaryNoticeDetail } from '../../../../../common/transcript-notice-details.js';
+} from '../../../../../contract/chat-types.js';
+import { isHandoffSummaryNoticeDetail } from '../../../../../contract/transcript-notice-details.js';
 import {
   projectionPriorityLevel,
   selectPrioritizedProjection,
   type PrioritizedProjectionEntry,
-} from '../../../../../common/transcript-projection.js';
-import { isPublicationGapMessage, projectToolUseSummary } from '../../../../../common/transcript-seed.js';
+} from '../../../../../contract/transcript-projection.js';
+import { isPublicationGapMessage, projectToolUseSummary } from '../../../../../contract/transcript-seed.js';
 import type { TranscriptExportEntry } from '../../ledger/export-fold.js';
 import {
   redactDataUrl,

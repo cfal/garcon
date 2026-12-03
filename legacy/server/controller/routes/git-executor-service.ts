@@ -1,10 +1,10 @@
 import type { ExecutionGitService, ExecutorCallOptions } from '@garcon/server-agent-interface';
 import { AgentCallError } from '@garcon/server-agent-interface';
-import type { GitMethod } from '../../../../common/git.js';
-import type { ExecutionGitRequests, ExecutionGitResults } from '../../../../common/git-execution.js';
-import { GIT_OPERATION_TIMEOUT_MS, isGitMutation } from '../../../../common/git-execution.js';
-import { GitServiceError } from '../../../../common/git-error.js';
-import { validateGitRequest } from '../../../../common/git-request-validation.js';
+import type { GitMethod } from '../../../../contract/git.js';
+import type { ExecutionGitRequests, ExecutionGitResults } from '../../../../contract/git-execution.js';
+import { GIT_OPERATION_TIMEOUT_MS, isGitMutation } from '../../../../contract/git-execution.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
+import { validateGitRequest } from '../../../../contract/git-request-validation.js';
 import type { GitCommandTrace, GitReviewRouteMetrics } from '../../runtime/git/types.js';
 import { GitDomainError } from '../../runtime/git/git-domain-error.js';
 import { gitHttpError } from '../git/http-error.js';

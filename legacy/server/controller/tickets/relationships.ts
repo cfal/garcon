@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
-import { TICKET_LIMITS, type Ticket } from '../../../../common/tickets.js';
-import { ticketNumber } from '../../../../common/ticket-validation.js';
+import { TICKET_LIMITS, type Ticket } from '../../../../contract/tickets.js';
+import { ticketNumber } from '../../../../contract/ticket-validation.js';
 import { TicketDomainError } from '../../common/ticket-error.js';
 import { requireTicket } from './records.js';
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { AntigravityEnterPlanModeToolUseMessage, AntigravityExitPlanModeToolUseMessage, ScheduleToolUseMessage, UserMessage } from '../../../../../../common/chat-types.js';
-import { createCarryoverTranscript } from '../../../../../../common/transcript-seed.js';
+import { AntigravityEnterPlanModeToolUseMessage, AntigravityExitPlanModeToolUseMessage, ScheduleToolUseMessage, UserMessage } from '../../../../../../contract/chat-types.js';
+import { createCarryoverTranscript } from '../../../../../../contract/transcript-seed.js';
 import { renderTranscriptExportMarkdown } from '../../transcript-export/markdown.js';
 import { renderTranscriptExportXml } from '../../transcript-export/xml.js';
 import { redactDataUrl, xmlText } from '../../transcript-export/values.js';

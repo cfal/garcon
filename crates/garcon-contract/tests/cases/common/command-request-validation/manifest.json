@@ -1,7 +1,7 @@
 {
-  "module": "common/command-request-validation.ts",
+  "module": "contract/command-request-validation.ts",
   "tests": [
-    "common/__tests__/chat-command-contracts.test.js"
+    "contract/__tests__/chat-command-contracts.test.js"
   ],
   "inputs": null,
   "guards": [],

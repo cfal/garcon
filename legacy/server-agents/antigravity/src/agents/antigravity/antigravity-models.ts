@@ -1,4 +1,4 @@
-import type { AgentModelOption } from '@garcon/common/agents';
+import type { AgentModelOption } from '@garcon/contract/agents';
 import { AgentIntegrationError, type AgentLogger } from '@garcon/server-agent-interface';
 import { createModelCatalog } from '@garcon/server-agent-common/catalog/model-catalog';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';

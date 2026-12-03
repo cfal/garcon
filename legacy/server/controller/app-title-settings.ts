@@ -1,7 +1,7 @@
 import {
   APP_TITLE_MAX_LENGTH,
   type AppIdentityUiSettings,
-} from '../../../common/settings.js';
+} from '../../../contract/settings.js';
 
 export class AppTitleValidationError extends Error {
   readonly status = 400;

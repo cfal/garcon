@@ -1,6 +1,6 @@
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import { THINKING_MODES } from '$lib/chat/composer/chat-ui-constants.js';
-import { isCodexSolModel } from '@garcon/common/models';
+import { isCodexSolModel } from '@garcon/contract/models';
 
 export type ComposerModeIconId =
 	| 'permission-default'

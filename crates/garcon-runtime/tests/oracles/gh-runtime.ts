@@ -1,6 +1,6 @@
 import { GitRuntime } from '../../../../legacy/server/runtime/git/runtime.js';
-import type { GhRequests } from '../../../../common/gh.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import type { GhRequests } from '../../../../contract/gh.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 
 if (Bun.version !== '1.4.3') throw new Error('The GitHub CLI oracle requires Bun 1.4.3');
 type Call = { [Method in GhMethod]: [Method, GhRequests[Method]] }[GhMethod];

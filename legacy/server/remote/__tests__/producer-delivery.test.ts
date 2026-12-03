@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import type { AgentProducerNotification, ExecutorAvailability } from '@garcon/server-agent-interface';
 import type { AgentRuntimeEvent } from '@garcon/server-agent-common/execution/runtime-events';
 import type { RemoteExecutorClient } from '../client/executor-client.js';

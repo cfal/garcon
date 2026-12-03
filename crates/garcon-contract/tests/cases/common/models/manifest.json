@@ -1,7 +1,7 @@
 {
-  "module": "common/models.ts",
+  "module": "contract/models.ts",
   "tests": [
-    "common/__tests__/models.test.js"
+    "contract/__tests__/models.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/models.jsonl",
   "guards": [],

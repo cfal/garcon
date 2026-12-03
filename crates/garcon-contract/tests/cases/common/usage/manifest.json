@@ -1,5 +1,5 @@
 {
-  "module": "common/usage.ts",
+  "module": "contract/usage.ts",
   "tests": [
     "crates/garcon-contract/tests/inputs/common/usage-json-boundary.cases.ts"
   ],

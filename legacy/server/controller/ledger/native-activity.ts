@@ -5,8 +5,8 @@ import type {
   AgentNativeSessionRef,
 } from '@garcon/server-agent-interface';
 import { isDeepStrictEqual } from 'node:util';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import type { ChatOperationalNoticeMessage } from '../../../../common/ws-events.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import type { ChatOperationalNoticeMessage } from '../../../../contract/ws-events.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { createLogger } from '../../common/log.js';
 import type { NativeActivityProviderWatermark } from './contracts.js';

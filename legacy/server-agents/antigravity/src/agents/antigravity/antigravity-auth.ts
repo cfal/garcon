@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import type { AgentAuthStatus } from '@garcon/common/agent-execution';
+import type { AgentAuthStatus } from '@garcon/contract/agent-execution';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { AcpClient } from '@garcon/server-agent-common/acp/client';
 import { garconInitializeParams } from '@garcon/server-agent-common/acp/protocol';

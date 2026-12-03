@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { decodeLedgerRow, type StoredLedgerRow } from '../codec.js';
 import { ledgerRowToMessage } from '../presentation.js';
-import { parseChatMessage } from '../../../../../common/chat-types.js';
+import { parseChatMessage } from '../../../../../contract/chat-types.js';
 
 const at = '2026-11-02T00:00:00.000Z';
 const oldQuestion = {

@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PreambleDefinition, PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
-import { GENERATION_UI_SETTING_KEYS, type GenerationSelectionUiSettings, type RemoteSettingsSnapshot, type RemoteUiSettings } from '../../../common/settings.js';
+import type { PreambleDefinition, PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
+import { GENERATION_UI_SETTING_KEYS, type GenerationSelectionUiSettings, type RemoteSettingsSnapshot, type RemoteUiSettings } from '../../../contract/settings.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

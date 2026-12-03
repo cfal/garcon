@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { CompactionTrigger } from '@garcon/common/chat-types';
+import type { CompactionTrigger } from '@garcon/contract/chat-types';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 import { ClaudeTurnState } from './cli-protocol.js';
 import { ClaudeTurnSteeringState } from './steering.js';

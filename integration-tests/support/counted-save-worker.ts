@@ -1,4 +1,4 @@
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 import { outgoingFault } from '../../legacy/server/remote/__tests__/integration-fixture.js';
 import { servePairedRuntime } from '../../legacy/server/remote/__tests__/runtime-adapter.js';
 import { ProducerRelay } from '../../legacy/server/remote/server/producer-relay.js';

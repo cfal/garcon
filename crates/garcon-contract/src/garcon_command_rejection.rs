@@ -1,4 +1,4 @@
-//! Ports `common/garcon-command-rejection.ts`.
+//! Ports `contract/garcon-command-rejection.ts`.
 
 use garcon_js::{
     is_safe_integer,

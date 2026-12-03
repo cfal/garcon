@@ -1,5 +1,5 @@
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { TurnEventMetadata } from '../agents/event-bus.js';

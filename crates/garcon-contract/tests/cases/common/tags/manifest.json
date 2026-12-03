@@ -1,7 +1,7 @@
 {
-  "module": "common/tags.ts",
+  "module": "contract/tags.ts",
   "tests": [
-    "common/__tests__/chat-tag-mutations.test.js"
+    "contract/__tests__/chat-tag-mutations.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/tags.jsonl",
   "guards": [],

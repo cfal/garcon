@@ -1,4 +1,4 @@
-//! Ports `common/transcript-seed.ts`.
+//! Ports `contract/transcript-seed.ts`.
 //!
 
 mod projection;

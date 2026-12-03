@@ -4,7 +4,7 @@ import {
   type RemovePreambleRequest,
   type ReorderPreamblesRequest,
   type UpdatePreambleRequest,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';

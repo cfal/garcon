@@ -6,8 +6,8 @@ import { resolveProjectPathFromUrl } from './project-path-resolver.js';
 import type { RouteMap } from '../lib/http-route-types.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
-import type { SlashCommandsResponse } from '../../../../common/slash-commands.js';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { SlashCommandsResponse } from '../../../../contract/slash-commands.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 
 interface CommandsRouteDeps {

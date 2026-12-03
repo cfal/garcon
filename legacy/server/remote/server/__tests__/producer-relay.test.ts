@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
-import type { AssistantMessage } from '@garcon/common/chat-types';
+import type { AssistantMessage } from '@garcon/contract/chat-types';
 import {
   AgentCallError,
   AgentIntegrationError,

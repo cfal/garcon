@@ -10,7 +10,7 @@ fn scheduled_prompt_render_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/scheduled-prompt-render"
         ),
-        "common/scheduled-prompt-render.ts",
+        "contract/scheduled-prompt-render.ts",
         |function, args| {
             let input = unknown(function, args.first())?;
             match function {

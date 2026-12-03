@@ -10,11 +10,11 @@
     "rewriteRelativeImportExtensions": true,
     "types": ["@types/bun", "../web/node_modules/svelte"],
     "paths": {
-      "$shared/*": ["../common/*"],
+      "$shared/*": ["../contract/*"],
       "$lib/*": ["../web/src/lib/*"],
       "$app/*": ["../web/src/lib/mocks/app/*"]
     }
   },
-  "include": ["./**/*.ts", "../common/**/*.ts", "../legacy/server/controller/types/**/*.d.ts"],
+  "include": ["./**/*.ts", "../contract/**/*.ts", "../legacy/server/controller/types/**/*.d.ts"],
   "exclude": ["node_modules"]
 }

@@ -1,7 +1,7 @@
 import { parseHttpTicketMutationRequest, parseMarkupTicketMutationPayload,
-  type MarkupTicketMutationPayload } from '@garcon/common/ticket-commands';
-import { ticketBytes } from '@garcon/common/ticket-validation';
-import { TICKET_LIMITS } from '@garcon/common/tickets';
+  type MarkupTicketMutationPayload } from '@garcon/contract/ticket-commands';
+import { ticketBytes } from '@garcon/contract/ticket-validation';
+import { TICKET_LIMITS } from '@garcon/contract/tickets';
 import { isTicketRead, type TicketCliCommand } from './ticket-args.js';
 import { argumentError, CliError } from './errors.js';
 import { isDefinitiveMutationRejection, type GarconClient } from './garcon-client.js';

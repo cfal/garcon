@@ -1,4 +1,4 @@
-import { parseAgentTurnReceipt } from '../../../../common/agent-turn-receipt.ts';
+import { parseAgentTurnReceipt } from '../../../../contract/agent-turn-receipt.ts';
 
 export function hasTurnReceipt(value: unknown): boolean {
   try {

@@ -1,5 +1,5 @@
 {
-  "module": "common/cli-runtime-paths.ts",
+  "module": "contract/cli-runtime-paths.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/cli-runtime-paths.jsonl",
   "guards": [],

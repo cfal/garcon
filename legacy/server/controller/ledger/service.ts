@@ -9,14 +9,14 @@ import type {
   AgentProducerSink,
   AgentRunFailureDetail,
 } from '@garcon/server-agent-interface';
-import type { AgentAttachment } from '../../../../common/agent-execution.js';
-import type { ChatMessage, UserMessage } from '../../../../common/chat-types.js';
-import { TranscriptNoticeMessage } from '../../../../common/chat-types.js';
-import { isPublicationGapNoticeDetail } from '../../../../common/transcript-notice-details.js';
-import type { CliBodyDisclosure, CliPresentation, CliRowFormat } from '../../../../common/cli-presentation.js';
-import type { ChatTransientControlAction } from '../../../../common/chat-transient-feed.js';
-import type { ResendCandidate } from '../../../../common/chat-view.js';
-import type { JsonObject } from '../../../../common/json.js';
+import type { AgentAttachment } from '../../../../contract/agent-execution.js';
+import type { ChatMessage, UserMessage } from '../../../../contract/chat-types.js';
+import { TranscriptNoticeMessage } from '../../../../contract/chat-types.js';
+import { isPublicationGapNoticeDetail } from '../../../../contract/transcript-notice-details.js';
+import type { CliBodyDisclosure, CliPresentation, CliRowFormat } from '../../../../contract/cli-presentation.js';
+import type { ChatTransientControlAction } from '../../../../contract/chat-transient-feed.js';
+import type { ResendCandidate } from '../../../../contract/chat-view.js';
+import type { JsonObject } from '../../../../contract/json.js';
 import type {
   ActivePermission,
   AppendChatRowResult,
@@ -41,7 +41,7 @@ import type {
   TranscriptWatermark,
 } from './contracts.js';
 export type { PermissionResolutionClaim, RetiredPermissionControl, TranscriptCommitEvent, TranscriptSessionCommitEvent } from './contracts.js';
-import type { PendingPreambleBoundary, Preamble } from '../../../../common/preambles.js';
+import type { PendingPreambleBoundary, Preamble } from '../../../../contract/preambles.js';
 import { isConversationalLedgerRow, transcriptViewId } from './contracts.js';
 import {
   canonicalizeGarconProducerRows,
@@ -57,7 +57,7 @@ import { inputDetail } from './input-submission.js';
 export type { PermissionActionabilityChange } from './permission-control-events.js';
 import { ProducerLease } from './producer-lease.js';
 import { projectFinalResponse } from './final-response.js';
-import { parseCommandWorkingDirectory, type CommandWorkingDirectory } from '../../../../common/command-output.js';
+import { parseCommandWorkingDirectory, type CommandWorkingDirectory } from '../../../../contract/command-output.js';
 import { TranscriptLedgerStore, type StoredRowsWork } from './store.js';
 import { messageForConversationRow, previewMessages } from './projection.js';
 import { normalizeNotice, type NormalizedTranscriptNotice, type TranscriptNoticeInput } from './notice.js';

@@ -3,8 +3,8 @@ import { makeRequest } from "./workspace-route-fixture.js";
 import { createWorkspaceFixture, remoteSettingsSource } from "./workspace-route-fixture.js";
 import createWorkspaceRoutes from "../workspace.js";
 import { CorruptStateFileError } from "../../../common/json-file-store.ts";
-import { generationModelTestConfigurationKey } from "../../../../../common/generation-test-contracts.js";
-import { GENERATION_UI_SETTING_KEYS } from "../../../../../common/settings.js";
+import { generationModelTestConfigurationKey } from "../../../../../contract/generation-test-contracts.js";
+import { GENERATION_UI_SETTING_KEYS } from "../../../../../contract/settings.js";
 import { DomainError } from "../../../common/domain-error.js";
 
 let ctx;

@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import { parseFirstJsonlValue } from '@garcon/server-agent-common/lib/jsonl';
 import { readJsonlLineEntries } from '@garcon/server-agent-common/shared/history-loader-utils';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';

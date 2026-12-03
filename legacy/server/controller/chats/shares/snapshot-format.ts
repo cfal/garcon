@@ -1,5 +1,5 @@
-import type { SharedChatOrigin, SharedChatSnapshot } from '../../../../../common/share-types.ts';
-import { isRecord } from '../../../../../common/json.js';
+import type { SharedChatOrigin, SharedChatSnapshot } from '../../../../../contract/share-types.ts';
+import { isRecord } from '../../../../../contract/json.js';
 
 // Revision of the artifacts the share renderer writes. Raising it re-renders each older
 // share on its next read, so a renderer change reaches shares published before it.

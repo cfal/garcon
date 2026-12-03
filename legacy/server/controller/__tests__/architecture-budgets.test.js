@@ -36,7 +36,7 @@ const EXECUTION_FOOTPRINT_BUDGET = 9349;
 
 const GRANDFATHER = {
   'legacy/server/runtime/git/diff-engine.ts': 1575,
-  'common/chat-types.ts': 1325,
+  'contract/chat-types.ts': 1325,
   'legacy/server-agents/codex/src/agents/codex/app-server/runtime.ts': 1750,
   // Includes manual compaction orchestration, death-resilient instance
   // lifecycle, and generation-scoped availability coordination.
@@ -90,7 +90,7 @@ function isExecutionFootprintFile(file) {
     || file.startsWith('legacy/server/controller/commands/');
 }
 
-const roots = ['legacy/server', 'common', ...serverAgentSrcRoots()];
+const roots = ['legacy/server', 'contract', ...serverAgentSrcRoots()];
 const files = roots.flatMap(productionFiles);
 
 describe('server architecture budgets', () => {

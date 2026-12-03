@@ -1,7 +1,7 @@
 import { decodeLedgerRow } from '../../../legacy/server/controller/ledger/codec.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { collectPreambleHistoryEvidence, PreambleHistoryCollector, retainedPreambleHistoryMetadata } from '../../../legacy/server/controller/ledger/preamble-history.ts';
-import type { JsonObject } from '../../../common/json.ts';
+import type { JsonObject } from '../../../contract/json.ts';
 
 export function preambleHistoryFixture(
   specs: readonly (readonly [string, unknown, JsonObject?])[],

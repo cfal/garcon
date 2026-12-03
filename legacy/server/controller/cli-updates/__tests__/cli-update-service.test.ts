@@ -5,7 +5,7 @@ import {
   type AgentCliUpdates,
   type AgentCliUpdateStatusRequest,
 } from '@garcon/server-agent-interface';
-import { IDLE_AGENT_CLI_UPDATE_RUN, type AgentCliUpdateStatus } from '../../../../../common/agent-cli-update.js';
+import { IDLE_AGENT_CLI_UPDATE_RUN, type AgentCliUpdateStatus } from '../../../../../contract/agent-cli-update.js';
 import { jsonErrorFromUnknown } from '../../../common/http-error.js';
 import { AgentCliUpdateService, type CliUpdateExecutors } from '../cli-update-service.js';
 

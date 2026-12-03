@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_PROMPT_REFINEMENT_PROMPT,
   PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
-} from '../../../common/generation-prompts.js';
+} from '../../../contract/generation-prompts.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

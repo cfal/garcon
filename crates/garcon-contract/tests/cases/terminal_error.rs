@@ -1,4 +1,4 @@
-//! The recorded cases of `common/terminal-error.ts`.
+//! The recorded cases of `contract/terminal-error.ts`.
 
 use garcon_cases::{CaseError, markers, text};
 use garcon_contract::terminal::TerminalErrorCode;
@@ -42,7 +42,7 @@ fn terminal_error_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/terminal-error"
         ),
-        "common/terminal-error.ts",
+        "contract/terminal-error.ts",
         dispatch_terminal_error,
     );
 }

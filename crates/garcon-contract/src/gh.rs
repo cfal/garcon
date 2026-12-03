@@ -1,4 +1,4 @@
-//! Ports `common/gh.ts`.
+//! Ports `contract/gh.ts`.
 use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

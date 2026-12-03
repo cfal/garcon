@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AddRowCliCommand } from '../args.js';
-import type { AddChatRowRequest } from '@garcon/common/chat-row-contracts';
+import type { AddChatRowRequest } from '@garcon/contract/chat-row-contracts';
 import { runAddRow } from '../chat-row.js';
 import type { CliOutput } from '../output.js';
 

@@ -2,7 +2,7 @@ import {
   SCHEDULED_PROMPT_RUN_LOG_LIMIT,
   type ScheduledPromptRunLogEntry,
   type ScheduledPromptRunOutcome,
-} from '../../../../common/scheduled-prompts.js';
+} from '../../../../contract/scheduled-prompts.js';
 
 // The prompt a run belongs to, captured when the run is recorded.
 export interface ScheduledPromptRunSource {

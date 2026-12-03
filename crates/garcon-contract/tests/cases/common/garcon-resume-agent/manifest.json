@@ -1,7 +1,7 @@
 {
-  "module": "common/garcon-resume-agent.ts",
+  "module": "contract/garcon-resume-agent.ts",
   "tests": [
-    "common/__tests__/garcon-resume-agent.test.js"
+    "contract/__tests__/garcon-resume-agent.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-resume-agent.jsonl",
   "guards": [],

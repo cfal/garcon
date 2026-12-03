@@ -1,4 +1,4 @@
-//! Ports `common/garcon-stop-agent.ts`.
+//! Ports `contract/garcon-stop-agent.ts`.
 
 use serde::Serialize;
 

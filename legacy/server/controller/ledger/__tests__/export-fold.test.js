@@ -11,7 +11,7 @@ import {
   ToolResultMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import {
   exportCategoryForMessage,
   filterTranscriptExportEntries,

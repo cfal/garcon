@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ApiProviderCatalogEntry } from '../../../common/api-providers.js';
+import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';

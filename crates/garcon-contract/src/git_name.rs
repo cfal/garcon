@@ -1,4 +1,4 @@
-//! Ports `common/git-name.ts`.
+//! Ports `contract/git-name.ts`.
 
 use garcon_js::utf16;
 use serde::{Deserialize, Serialize};

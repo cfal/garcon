@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { stat } from 'node:fs/promises';
-import type { TranscriptMessage } from '../../../../common/chat-view.js';
+import type { TranscriptMessage } from '../../../../contract/chat-view.js';
 import {
   assistantContents,
   countUserContent,

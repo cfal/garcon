@@ -7,11 +7,11 @@ import {
   ToolResultMessage,
   UserMessage,
   type ChatMessage,
-} from "../../../common/chat-types.js";
+} from "../../../contract/chat-types.js";
 import type {
   PersistedWorkspaceLayoutNode,
   PersistedWorkspaceLayoutV2,
-} from "../../../common/workspace-layout.js";
+} from "../../../contract/workspace-layout.js";
 import { TranscriptLedgerStore } from "../../../legacy/server/controller/ledger/store.js";
 import {
   withChromiumFixture,

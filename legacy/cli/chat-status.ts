@@ -1,5 +1,5 @@
-import type { ChatSnapshotResponse } from '@garcon/common/chat-snapshot';
-import type { AskUserQuestionAnswerPayload } from '@garcon/common/ask-user-question-response';
+import type { ChatSnapshotResponse } from '@garcon/contract/chat-snapshot';
+import type { AskUserQuestionAnswerPayload } from '@garcon/contract/ask-user-question-response';
 import type { CliConnectionOptions, StatusCliCommand } from './args.js';
 import { connectionCommandPrefix } from './connection-options.js';
 import { CliError } from './errors.js';
@@ -7,7 +7,7 @@ import { GarconHttpError } from './garcon-client.js';
 import type { CliOutput } from './output.js';
 import { shellQuote } from './shell-quote.js';
 import { terminalBody, terminalLine } from './terminal-output.js';
-import { effectiveExecutorId } from '@garcon/common/executors';
+import { effectiveExecutorId } from '@garcon/contract/executors';
 import {
   formatPermissionRequestedTool,
   formatTranscriptMessage,

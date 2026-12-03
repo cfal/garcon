@@ -1,5 +1,5 @@
-import { AssistantMessage } from '../../common/chat-types.js';
-import { applyTranscriptAppend, type TranscriptMessage } from '../../common/chat-view.js';
+import { AssistantMessage } from '../../contract/chat-types.js';
+import { applyTranscriptAppend, type TranscriptMessage } from '../../contract/chat-view.js';
 
 const MESSAGE_COUNT = Number(process.env.GARCON_PROFILE_MESSAGE_COUNT ?? 20_000);
 const RETENTION_LIMIT = Number(process.env.GARCON_PROFILE_RETENTION_LIMIT ?? 200);

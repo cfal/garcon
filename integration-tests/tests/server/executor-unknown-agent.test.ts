@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { SlashCommandsResponse } from '../../../common/slash-commands.js';
+import type { SlashCommandsResponse } from '../../../contract/slash-commands.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

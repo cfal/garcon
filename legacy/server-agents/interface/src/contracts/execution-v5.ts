@@ -1,13 +1,13 @@
-import type { AsyncQuestionReply } from '@garcon/common/async-user-questions';
-import type { AgentAttachment } from '@garcon/common/agent-execution';
-import type { UserMessagePresentation } from '@garcon/common/chat-types';
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
-import type { CarriedContext } from '@garcon/common/transcript-seed';
+import type { AsyncQuestionReply } from '@garcon/contract/async-user-questions';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
+import type { UserMessagePresentation } from '@garcon/contract/chat-types';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
+import type { CarriedContext } from '@garcon/contract/transcript-seed';
 import type { AgentRunningSession } from './execution.js';
 import type { AgentProducerBinding, AgentResourceRef, ExecutorCallOptions } from './resources.js';
 import type { AgentNativeSessionRef } from './transcript.js';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
-import type { AgentEndpointSelection } from '@garcon/common/agent-execution';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
+import type { AgentEndpointSelection } from '@garcon/contract/agent-execution';
 
 export type AgentExecutionHandle = AgentResourceRef<'execution'>;
 

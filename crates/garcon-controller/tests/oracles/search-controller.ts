@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AssistantMessage } from '../../../../common/chat-types.ts';
-import { parseChatSearchResponse } from '../../../../common/chat-search.ts';
+import { AssistantMessage } from '../../../../contract/chat-types.ts';
+import { parseChatSearchResponse } from '../../../../contract/chat-search.ts';
 import { TranscriptSearchService } from '../../../../legacy/server-agents/common/src/search/transcript-search-service.ts';
 import { TranscriptSearchController } from '../../../../legacy/server/controller/chats/search/controller.ts';
 import { TranscriptSearchUnavailableError } from '../../../../legacy/server/controller/chats/search/errors.ts';

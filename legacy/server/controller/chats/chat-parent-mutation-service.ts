@@ -1,4 +1,4 @@
-import type { SetChatParentRequest, SetChatParentResponse } from '../../../../common/chat-parent-contracts.js';
+import type { SetChatParentRequest, SetChatParentResponse } from '../../../../contract/chat-parent-contracts.js';
 import { DomainError } from '../../common/domain-error.js';
 import type { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import { ChatRegistryDurabilityUnknownError, type IChatRegistry } from './store.js';

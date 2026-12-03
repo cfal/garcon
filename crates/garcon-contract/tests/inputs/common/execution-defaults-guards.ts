@@ -1,6 +1,6 @@
-import { parseAgentSettingsById } from '../../../../../common/agent-integration.ts';
-import { isPermissionMode, isThinkingMode } from '../../../../../common/chat-modes.ts';
-import { isRecord } from '../../../../../common/json.ts';
+import { parseAgentSettingsById } from '../../../../../contract/agent-integration.ts';
+import { isPermissionMode, isThinkingMode } from '../../../../../contract/chat-modes.ts';
+import { isRecord } from '../../../../../contract/json.ts';
 
 export function permissionModes(value: unknown): boolean {
   return Array.isArray(value) && value.every(isPermissionMode);

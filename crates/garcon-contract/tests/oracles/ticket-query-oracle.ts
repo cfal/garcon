@@ -1,4 +1,4 @@
-import { ticketQueryParams, ticketSearchParams } from '../../../../common/ticket-query.ts';
+import { ticketQueryParams, ticketSearchParams } from '../../../../contract/ticket-query.ts';
 
 const samples = {
   project: 'a + b / Caf\u00e9',

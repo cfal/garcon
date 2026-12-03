@@ -1,12 +1,12 @@
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
   ForkRunCommandRequest,
   StartChatCommandRequest,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
 
 export const LIVE_CLAUDE_THINKING_MODE = 'low';
 const SCRIPTED_CLAUDE_MODEL = 'haiku';

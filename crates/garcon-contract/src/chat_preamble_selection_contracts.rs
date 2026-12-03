@@ -1,4 +1,4 @@
-//! Ports `common/chat-preamble-selection-contracts.ts`.
+//! Ports `contract/chat-preamble-selection-contracts.ts`.
 
 use std::{collections::HashSet, sync::LazyLock};
 

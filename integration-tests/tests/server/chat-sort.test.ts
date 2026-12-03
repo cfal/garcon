@@ -1,10 +1,10 @@
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
-import { chatIdFromTimestamp } from '../../../common/chat-id.js';
-import type { PersistedChatOrderGroup } from '../../../common/chat-order-contracts.js';
-import type { ChatListEntry } from '../../../common/chat-list.js';
-import type { ChatListRefreshRequestedMessage } from '../../../common/ws-events.js';
+import { chatIdFromTimestamp } from '../../../contract/chat-id.js';
+import type { PersistedChatOrderGroup } from '../../../contract/chat-order-contracts.js';
+import type { ChatListEntry } from '../../../contract/chat-list.js';
+import type { ChatListRefreshRequestedMessage } from '../../../contract/ws-events.js';
 import {
   type IntegrationFixture,
   withIntegrationFixture,

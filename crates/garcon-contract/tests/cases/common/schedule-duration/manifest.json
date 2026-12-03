@@ -1,7 +1,7 @@
 {
-  "module": "common/schedule-duration.ts",
+  "module": "contract/schedule-duration.ts",
   "tests": [
-    "common/__tests__/schedule-duration.test.js"
+    "contract/__tests__/schedule-duration.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/schedule-duration.jsonl",
   "guards": [],

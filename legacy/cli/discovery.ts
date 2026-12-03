@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import crypto from 'node:crypto';
 import net from 'node:net';
-import { cliRuntimeFile, type RuntimeKind, type RuntimeSelection } from '@garcon/common/cli-runtime-paths';
+import { cliRuntimeFile, type RuntimeKind, type RuntimeSelection } from '@garcon/contract/cli-runtime-paths';
 import {
   ServerRuntimeContractError,
   parseCliRuntimeDescriptor,
@@ -10,10 +10,10 @@ import {
   parseServerRuntimeProbe,
   runtimeProofPayload,
   type CliRuntimeDescriptor,
-} from '@garcon/common/server-runtime';
+} from '@garcon/contract/server-runtime';
 import { CliError } from './errors.js';
 import { cliRequestInit } from './loopback-requests.js';
-import { parseBasePath } from '@garcon/common/base-path';
+import { parseBasePath } from '@garcon/contract/base-path';
 
 const RUNTIME_PROBE_TIMEOUT_MS = 5_000;
 

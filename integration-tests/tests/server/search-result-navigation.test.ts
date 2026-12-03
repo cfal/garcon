@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ChatSearchNavigateResponse } from '../../../common/chat-search.js';
+import type { ChatSearchNavigateResponse } from '../../../contract/chat-search.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { createSearchNavigationTarget } from '../../support/search-navigation-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

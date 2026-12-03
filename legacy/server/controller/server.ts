@@ -3,7 +3,7 @@
 
 import path from 'path';
 import { rm } from 'node:fs/promises';
-import { cliRuntimeFile } from '@garcon/common/cli-runtime-paths';
+import { cliRuntimeFile } from '@garcon/contract/cli-runtime-paths';
 import { getConfigDir, getRuntimeOrigin, initializeServerConfig } from './config.js';
 import { wrapRoutes, unhandledRouteErrorResponse } from './lib/http-route.js';
 import { ControllerCliDispatcher } from './executors/cli-dispatcher.js';
@@ -11,7 +11,7 @@ import { createWebSocketUpgradeHandler } from './ws/upgrade.js';
 import { getAuthStore, init as initAuthStore } from './auth/store.js';
 import { isCurrentBrowserPrincipal } from './auth/token.js';
 import { AUTH_REVOKED_CLOSE_CODE, AUTH_REVOKED_CLOSE_REASON,
-  AUTH_UNAVAILABLE_CLOSE_CODE, AUTH_UNAVAILABLE_CLOSE_REASON } from '../../../common/ws-auth.js';
+  AUTH_UNAVAILABLE_CLOSE_CODE, AUTH_UNAVAILABLE_CLOSE_REASON } from '../../../contract/ws-auth.js';
 import { createForkedChat } from './chats/fork-chat.js';
 import { wireSearchSourceAvailability, wireServerEvents, type ServerEventWiring } from './server-event-wiring.js';
 import { startExecutionControlPlane } from './execution-control-plane.js';
@@ -57,7 +57,7 @@ import { createServerSocketHandlers, type WsConnectionData } from './ws/server-s
 import { PrimarySocketDelivery } from './ws/primary-delivery.js';
 import { AgentDirectory } from './agents/directory.js';
 import { executorConfigGuards } from './executors/config-guards.js';
-import { effectiveExecutorId } from '../../../common/executors.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import {
   migrateAgentIntegrationCoreRecords,
   refreshAgentExecutionModeCoreRecords,

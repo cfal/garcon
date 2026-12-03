@@ -1,4 +1,4 @@
-//! Ports `common/chat-details.ts`.
+//! Ports `contract/chat-details.ts`.
 
 use serde::{Deserialize, Serialize};
 

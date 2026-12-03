@@ -3,7 +3,7 @@
 import { withJsonBody } from '../lib/json-route.js';
 import type { HttpRouteContext, RouteMap } from '../lib/http-route-types.js';
 import type { ApiProviderService } from '../api-providers/service.js';
-import { isApiProviderId, type ApiProviderInput, type ApiProviderModelDiscoveryRequest } from '../../../../common/api-providers.js';
+import { isApiProviderId, type ApiProviderInput, type ApiProviderModelDiscoveryRequest } from '../../../../contract/api-providers.js';
 import type { ModelCatalogResponseCache } from '../agents/model-catalog-cache.js';
 import { jsonErrorFromCorruptStateFile } from './route-helpers.js';
 import { executorIdFromUrl } from './executor-target.js';

@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseChatId } from '../../../common/chat-id.js';
+import { parseChatId } from '../../../contract/chat-id.js';
 import { AgentStartController } from '../../../legacy/server/controller/chats/agent-start-controller.js';
 import { AgentStartProgress } from '../../../legacy/server/controller/chats/agent-start-progress.js';
 import type { ChatRegistryEntry } from '../../../legacy/server/controller/chats/registry-contracts.js';

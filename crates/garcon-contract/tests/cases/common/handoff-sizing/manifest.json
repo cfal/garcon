@@ -1,7 +1,7 @@
 {
-  "module": "common/handoff-sizing.ts",
+  "module": "contract/handoff-sizing.ts",
   "tests": [
-    "common/__tests__/handoff-sizing.test.js"
+    "contract/__tests__/handoff-sizing.test.js"
   ],
   "inputs": null,
   "guards": [],

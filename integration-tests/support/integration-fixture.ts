@@ -16,7 +16,7 @@ import {
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID,
   type AgentId,
-} from '../../common/agents.js';
+} from '../../contract/agents.js';
 import { FakeAnthropicServer } from './fake-anthropic-server.js';
 import { FakeOpenAiServer } from './fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from './fake-openai-responses-server.js';

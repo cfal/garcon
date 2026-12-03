@@ -4,7 +4,7 @@ import {
   isTranscriptAnchor,
   type TranscriptAnchorDirection,
   type TranscriptAnchorPageStatus,
-} from '../../../../common/transcript-anchor-page.js';
+} from '../../../../contract/transcript-anchor-page.js';
 import { decodeStoredLedgerRow, type StoredLedgerRow } from './codec.js';
 import type { LedgerRow, TranscriptViewId } from './contracts.js';
 

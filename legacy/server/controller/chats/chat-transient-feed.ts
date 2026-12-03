@@ -1,12 +1,12 @@
 import {
   PermissionRequestMessage,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 import type {
   ChatTransientControlAction,
   ChatTransientFeedMutation,
   ChatTransientFeedSnapshot,
   TransientFeedRow,
-} from '../../../../common/chat-transient-feed.js';
+} from '../../../../contract/chat-transient-feed.js';
 import type { PermissionActionabilityChange, RetiredPermissionControl, TranscriptCommitEvent } from '../ledger/service.js';
 
 interface TransientFeedRecord {

@@ -12,7 +12,7 @@ import {
   ToolResultMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { exportCategoryForMessage } from '../../../ledger/export-fold.ts';
 import {
   HANDOFF_ARTIFACT_BODY_MAX_CHARS,

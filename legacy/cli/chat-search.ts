@@ -9,9 +9,9 @@ import {
   type ChatSearchResult,
   type ChatSearchSnippet,
   type ChatSearchSort,
-} from '@garcon/common/chat-search';
-import { isEmptyFilter } from '@garcon/common/chat-filter-query';
-import type { ChatListResponse } from '@garcon/common/chat-list';
+} from '@garcon/contract/chat-search';
+import { isEmptyFilter } from '@garcon/contract/chat-filter-query';
+import type { ChatListResponse } from '@garcon/contract/chat-list';
 import type { CliConnectionOptions, SearchCliCommand } from './args.js';
 import {
   filterAndSortChats,

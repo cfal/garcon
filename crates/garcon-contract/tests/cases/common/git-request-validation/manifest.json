@@ -1,7 +1,7 @@
 {
-  "module": "common/git-request-validation.ts",
+  "module": "contract/git-request-validation.ts",
   "tests": [
-    "common/__tests__/gh-identity.test.js"
+    "contract/__tests__/gh-identity.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/git-request-validation.jsonl",
   "guards": [

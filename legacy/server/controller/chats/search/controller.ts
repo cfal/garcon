@@ -15,8 +15,8 @@ import {
   type ChatSearchSort,
   type TranscriptSearchAllowedChat,
   type TranscriptSearchStatusV1,
-} from '@garcon/common/chat-search';
-import type { ChatMessage } from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-search';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { projectSearchMessage } from '@garcon/server-agent-common/search/message-projector';
 import type { HistoricalSearchMessageRow } from '@garcon/server-agent-common/search/rows';

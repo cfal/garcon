@@ -5,13 +5,13 @@ import {
   ThinkingMessage,
   ToolResultMessage,
   UserMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import type {
   ChatHistoryResponse,
   ChatMessagesRequest,
   CompleteChatHistoryResponse,
   TranscriptMessage,
-} from '@garcon/common/chat-view';
+} from '@garcon/contract/chat-view';
 import type { ReadCliCommand } from '../args.js';
 import {
   formatChatReadResult,

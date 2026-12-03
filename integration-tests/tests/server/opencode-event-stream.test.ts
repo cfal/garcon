@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

@@ -6,7 +6,7 @@ import type {
   AgentRunFailedMessage,
   ChatMessagesMessage,
   ChatSessionStoppedMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { GarconApiError, type GarconTestClient } from '../../support/garcon-client.js';
 import {
   assistantContents,

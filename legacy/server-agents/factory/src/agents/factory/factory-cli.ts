@@ -6,7 +6,7 @@ import {
   ThinkingMessage,
   ToolResultMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeToolResultContent }  from '@garcon/server-agent-common/shared/normalize-util';
 import {
   runtimeRows,
@@ -33,8 +33,8 @@ import type { AgentLogger } from '@garcon/server-agent-interface';
 import { withSingleQueryControl } from '@garcon/server-agent-common/shared/single-query-control';
 import { findFactorySessionFileBySessionId } from './history-loader.js';
 import { convertFactoryAssistantText, visibleFactoryAssistantText } from './factory-text.js';
-import { normalizeThinkingMode } from '@garcon/common/chat-modes';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+import { normalizeThinkingMode } from '@garcon/contract/chat-modes';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 
 const DEFAULT_CONFIG: FactoryConfig = {
   binary: () => 'droid',

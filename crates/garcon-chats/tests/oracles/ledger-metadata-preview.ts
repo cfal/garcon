@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { AssistantMessage, BashToolUseMessage, ThinkingMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage, BashToolUseMessage, ThinkingMessage } from '../../../../contract/chat-types.ts';
 import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
 import { AgentRegistry } from '../../../../legacy/server/controller/agents/registry.ts';
 import { ApiProviderEndpointResolver } from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';

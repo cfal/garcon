@@ -1,13 +1,13 @@
-import { parseChatId } from '../../../../common/chat-id.js';
+import { parseChatId } from '../../../../contract/chat-id.js';
 import {
   chatIdDisclosureContent,
   chatIdDisclosureNoticeContent,
   CHAT_ID_DISCOVERY_NOTICE_TITLE,
   chatIdDiscoveryFailureContent,
-} from '../../../../common/chat-id-discovery.js';
+} from '../../../../contract/chat-id-discovery.js';
 import type {
   ChatIdDiscoveryFailureReason,
-} from '../../../../common/transcript-notice-details.js';
+} from '../../../../contract/transcript-notice-details.js';
 import type { TranscriptLedgerService } from '../ledger/service.js';
 import type { TranscriptViewId } from '../ledger/contracts.js';
 

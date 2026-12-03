@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../common/terminal.js';
+import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../contract/terminal.js';
 import { newTurnAccepted, turnAction, type ActionIdentity, type TurnAction } from './action-order.js';
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';

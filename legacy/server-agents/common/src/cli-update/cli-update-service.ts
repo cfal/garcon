@@ -5,7 +5,7 @@ import {
   IDLE_AGENT_CLI_UPDATE_RUN,
   type AgentCliUpdateRun,
   type AgentCliUpdateStatus,
-} from '@garcon/common/agent-cli-update';
+} from '@garcon/contract/agent-cli-update';
 import {
   AgentIntegrationError,
   type AgentCliUpdates,

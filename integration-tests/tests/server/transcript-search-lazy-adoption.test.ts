@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';

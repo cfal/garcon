@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { constants, promises as fs, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import type {
   AgentHost,
   AgentNativeSessionRef,

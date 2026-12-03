@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type { Locator } from 'playwright';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../common/snippets.js';
+import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 

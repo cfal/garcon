@@ -1,4 +1,4 @@
-import { parseTranscriptSearchStatusResponse } from '../../../../common/chat-search.ts';
+import { parseTranscriptSearchStatusResponse } from '../../../../contract/chat-search.ts';
 
 export function hasSearchStatus(value: unknown): boolean {
   try {

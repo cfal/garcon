@@ -1,6 +1,6 @@
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { AgentCliInstallMethod } from '@garcon/common/agent-cli-update';
+import type { AgentCliInstallMethod } from '@garcon/contract/agent-cli-update';
 import { findExecutable, probeCliVersion } from './cli-probe.js';
 import { compareCliVersions } from './cli-version.js';
 

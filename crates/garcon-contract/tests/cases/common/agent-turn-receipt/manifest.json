@@ -1,7 +1,7 @@
 {
-  "module": "common/agent-turn-receipt.ts",
+  "module": "contract/agent-turn-receipt.ts",
   "tests": [
-    "common/__tests__/agent-turn-receipt.test.js"
+    "contract/__tests__/agent-turn-receipt.test.js"
   ],
   "inputs": null,
   "guards": [],

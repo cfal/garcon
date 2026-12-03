@@ -77,12 +77,12 @@ Required for every WS/API contract change:
 - Do not add or preserve client parsing or rendering paths that depend on `unknown-tool-use` for known tool families.
 - Do not key frontend display behavior off `UnknownToolUseMessage.rawName`.
 - Keep agent-specific translation logic inside the owning `legacy/server-agents/<id>/` package.
-- Keep `common/chat-types.ts` as the single shared contract for all rendered tool-use messages, including provider-specific explicit variants.
+- Keep `contract/chat-types.ts` as the single shared contract for all rendered tool-use messages, including provider-specific explicit variants.
 - Keep tool display action labels in `web/src/lib/chat/tools/tool-display-registry.ts` as canonical English provider vocabulary unless a dedicated localization project changes the registry and its tests.
 
 Required for every known tool-use addition or change:
 
-- Update `common/chat-types.ts` with the explicit message class, parser support, and union membership.
+- Update `contract/chat-types.ts` with the explicit message class, parser support, and union membership.
 - Update the relevant agent converter to emit the explicit tool-use class instead of `UnknownToolUseMessage`.
 - Update frontend display contracts and registry entries to resolve by message `type`, not agent raw name.
 - Add or update converter tests, shared round-trip tests, and frontend rendering tests.
@@ -100,7 +100,7 @@ The shipped server is the Rust workspace under `crates/`, whose crates follow th
 - `legacy/server/controller/agents/` owns chat-facing orchestration; `legacy/server/runtime/agents/` hosts integrations. Provider implementations remain in `legacy/server-agents/<id>/`, not either core `agents/` directory.
 - `legacy/server/remote/client/` implements `ExecutionRuntimeApi` over RPC; `legacy/server/remote/server/` dispatches onto an injected runtime. `legacy/server/remote/transport/` owns the shared encrypted channel and wire protocol.
 - `legacy/server/common/` contains backend primitives. Runtime and remoting must not import controller modules; common must not import any of those owners. Only `legacy/server/remote/worker.ts` composes concrete runtime services into remoting.
-- Keep browser/server DTOs in top-level `common/` and provider-specific code behind `@garcon/server-agent-interface` in `legacy/server-agents/`.
+- Keep browser/server DTOs in top-level `contract/` and provider-specific code behind `@garcon/server-agent-interface` in `legacy/server-agents/`.
 - Use executor terminology for execution targets and `executorId` for their identities. Graph nodes, DOM nodes, and linked carryover nodes are unrelated concepts.
 
 ### Remote Executor Contract

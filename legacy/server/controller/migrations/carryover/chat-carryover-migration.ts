@@ -2,13 +2,13 @@ import crypto from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import type { ChatMessage } from '../../../../../common/chat-types.js';
-import { AgentSwitchMessage, UserMessage } from '../../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
+import { AgentSwitchMessage, UserMessage } from '../../../../../contract/chat-types.js';
 import {
   createNativeSeedReceipt,
   renderTranscriptSeed,
-} from '../../../../../common/transcript-seed.js';
-import { isRecord } from '../../../../../common/json.js';
+} from '../../../../../contract/transcript-seed.js';
+import { isRecord } from '../../../../../contract/json.js';
 import { syncDirectory, writeJsonFileAtomic } from '../../../common/json-file-store.js';
 import { parseStoredJson } from '../../../common/stored-json.js';
 import type { AgentOwnershipJournalFileV5 } from '../../chats/agent-ownership-journal-format.js';

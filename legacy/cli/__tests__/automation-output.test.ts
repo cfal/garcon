@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { emptyChatExecutionControlState } from '@garcon/common/chat-execution-control';
+import { emptyChatExecutionControlState } from '@garcon/contract/chat-execution-control';
 import type {
   AgentStopResponse,
   AgentTurnCommandResponse,
   StartChatCommandResponse,
-} from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-command-contracts';
 import {
   resumeAsyncJsonEnvelope,
   resumeJsonEnvelope,
@@ -12,7 +12,7 @@ import {
   startJsonEnvelope,
   stopJsonEnvelope,
 } from '../automation-output.js';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import { chat } from './chat-research-fixtures.js';
 
 const CHAT_ID = '1785337200123456';

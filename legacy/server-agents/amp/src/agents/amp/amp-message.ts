@@ -1,4 +1,4 @@
-import { AssistantMessage, ThinkingMessage, ToolResultMessage, type ChatMessage } from '@garcon/common/chat-types';
+import { AssistantMessage, ThinkingMessage, ToolResultMessage, type ChatMessage } from '@garcon/contract/chat-types';
 import { normalizeToolResultContent } from '@garcon/server-agent-common/shared/normalize-util';
 import { convertAmpToolUse, isAmpHousekeepingToolUse } from './tool-use-converter.js';
 

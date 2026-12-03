@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { configureDurableSqlite, openPrivateSqliteDatabase, securePrivateSqliteSidecars } from '../lib/private-sqlite.js';
-import { ticketInteger, ticketUuid } from '../../../../common/ticket-validation.js';
+import { ticketInteger, ticketUuid } from '../../../../contract/ticket-validation.js';
 import { DomainError } from '../../common/domain-error.js';
 import { TICKET_SCHEMA_V1 } from './schema.js';
 import { ticketStorageUnavailable } from './errors.js';

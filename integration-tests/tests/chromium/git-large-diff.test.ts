@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, type PullRequestReviewsSnapshot } from '../../../common/pull-request-reviews.js';
+import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, type PullRequestReviewsSnapshot } from '../../../contract/pull-request-reviews.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';

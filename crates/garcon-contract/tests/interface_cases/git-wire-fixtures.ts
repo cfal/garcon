@@ -1,9 +1,9 @@
-import type { GhRequests, GhResults, PullRequestSummary } from '../../../../common/gh.ts';
-import { GIT_OPERATION_TIMEOUT_MS, ghOperationTimeoutMs } from '../../../../common/git-execution.ts';
-import { GIT_REVIEW_DOCUMENT_LIMITS, GIT_WORKING_TREE_FINGERPRINT_VERSION, type GitResults } from '../../../../common/git.ts';
+import type { GhRequests, GhResults, PullRequestSummary } from '../../../../contract/gh.ts';
+import { GIT_OPERATION_TIMEOUT_MS, ghOperationTimeoutMs } from '../../../../contract/git-execution.ts';
+import { GIT_REVIEW_DOCUMENT_LIMITS, GIT_WORKING_TREE_FINGERPRINT_VERSION, type GitResults } from '../../../../contract/git.ts';
 import {
   isGhMethod, isGitMethod, validateGhRequest, validateGitRequest,
-} from '../../../../common/git-request-validation.ts';
+} from '../../../../contract/git-request-validation.ts';
 import type { GitRpcRequest } from '../../../../legacy/server/remote/transport/git-protocol.ts';
 
 const scope = { executorId: 'local', instanceId: 'fixture-instance' };

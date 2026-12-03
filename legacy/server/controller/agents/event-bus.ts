@@ -1,5 +1,5 @@
 import type { AgentExecutionCommandType } from './session-types.js';
-import type { CommandWorkingDirectory } from '../../../../common/command-output.js';
+import type { CommandWorkingDirectory } from '../../../../contract/command-output.js';
 import type { AgentRunFailureDetail } from '@garcon/server-agent-interface';
 import { createLogger } from '../../common/log.js';
 import { matchesTurnIdentity, type TurnReceiptOwner } from '../lib/turn-identity.js';

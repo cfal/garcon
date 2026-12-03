@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
-} from '../../../common/chat-preamble-selection-contracts.js';
+} from '../../../contract/chat-preamble-selection-contracts.js';
 import type {
   Preamble,
   PreambleDefinitionInput,
   PreamblesMutationResponse,
   PreamblesSnapshot,
-} from '../../../common/preambles.js';
-import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
+} from '../../../contract/preambles.js';
+import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { BUNDLED_PREAMBLES } from '../../../legacy/server/controller/preambles/bundled.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';

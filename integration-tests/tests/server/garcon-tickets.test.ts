@@ -1,15 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { garconTicketResultContent, parseGarconTicketResult, ticketCommandOutcome, type GarconTicketResult } from '../../../common/garcon-ticket-result.js';
-import { ticketCommandNoticeText } from '../../../common/ticket-command-notice.js';
-import { TICKET_LIMITS } from '../../../common/tickets.js';
-import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
-import { parseTicketWriteResult } from '../../../common/ticket-records.js';
+import { garconTicketResultContent, parseGarconTicketResult, ticketCommandOutcome, type GarconTicketResult } from '../../../contract/garcon-ticket-result.js';
+import { ticketCommandNoticeText } from '../../../contract/ticket-command-notice.js';
+import { TICKET_LIMITS } from '../../../contract/tickets.js';
+import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
+import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { parseTicketBootstrap, parseTicketCommentsPage, parseTicketDetail, parseTicketHistoryPage,
-  parseTicketPage, parseTicketProjectDefault } from '../../../common/ticket-responses.js';
+  parseTicketPage, parseTicketProjectDefault } from '../../../contract/ticket-responses.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
-import { parseGarconCommandRejection, garconCommandRejectionContent } from '../../../common/garcon-command-rejection.js';
+import { parseGarconCommandRejection, garconCommandRejectionContent } from '../../../contract/garcon-command-rejection.js';
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

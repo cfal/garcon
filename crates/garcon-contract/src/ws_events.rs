@@ -1,4 +1,4 @@
-//! Ports `common/ws-events.ts`.
+//! Ports `contract/ws-events.ts`.
 
 #[cfg(test)]
 mod tests;

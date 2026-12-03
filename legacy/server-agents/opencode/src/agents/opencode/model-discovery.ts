@@ -1,4 +1,4 @@
-import type { ThinkingMode } from '@garcon/common/chat-modes';
+import type { ThinkingMode } from '@garcon/contract/chat-modes';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { withAbortableTimeout } from './request-control.js';

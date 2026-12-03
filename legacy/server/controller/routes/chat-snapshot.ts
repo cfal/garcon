@@ -4,8 +4,8 @@ import {
   CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT,
   type ChatSnapshotResponse,
   type ChatSnapshotTranscript,
-} from '../../../../common/chat-snapshot.js';
-import { parseChatId, type ChatId } from '../../../../common/chat-id.js';
+} from '../../../../contract/chat-snapshot.js';
+import { parseChatId, type ChatId } from '../../../../contract/chat-id.js';
 import { toClientChatExecutionControlState } from '../chat-execution/control-state.js';
 import type { ChatExecutionQueries } from '../chat-execution/types.js';
 import type { ChatListProjector } from '../chats/chat-list-projector.js';

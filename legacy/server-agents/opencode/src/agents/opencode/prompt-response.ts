@@ -1,4 +1,4 @@
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import { isOpenCodeCompactionAssistant, type SSEEvent } from './sse-events.js';
 import type { OpenCodeTurnContext } from './turn-events.js';
 

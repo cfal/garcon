@@ -1,4 +1,4 @@
-//! Ports `common/git-error.ts`.
+//! Ports `contract/git-error.ts`.
 
 use std::fmt;
 

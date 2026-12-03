@@ -1,8 +1,8 @@
 import { AgentCallError, type ExecutionTerminalService, type TerminalAuthority, type TerminalPeer, type ExecutorCallOptions } from '@garcon/server-agent-interface';
-import { TerminalError } from '../../../../common/terminal-error.js';
-import { parseTerminalReference } from '../../../../common/terminal-identity.js';
+import { TerminalError } from '../../../../contract/terminal-error.js';
+import { parseTerminalReference } from '../../../../contract/terminal-identity.js';
 import { parseTerminalListResponse, parseTerminalCreateResponse, parseTerminalRenameResponse, parseTerminalTerminateResponse,
-  terminalIdForMessage, type TerminalCreateRequest, type TerminalStreamClientMessage } from '../../../../common/terminal.js';
+  terminalIdForMessage, type TerminalCreateRequest, type TerminalStreamClientMessage } from '../../../../contract/terminal.js';
 import type { RemoteSessions } from './executor-client.js';
 import type { ExecutorRpc } from '../transport/rpc.js';
 import type { TerminalNotification } from '../transport/terminal-protocol.js';

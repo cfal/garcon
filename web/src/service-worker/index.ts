@@ -2,7 +2,7 @@ declare const self: ServiceWorkerGlobalScope;
 
 import { openNotificationChat } from '../service-worker-notifications.js';
 import { dev, version } from '$app/env';
-import { stripBasePath } from '../../../common/base-path.js';
+import { stripBasePath } from '../../../contract/base-path.js';
 import {
 	withNavigationTimeout,
 	isManifestPath,

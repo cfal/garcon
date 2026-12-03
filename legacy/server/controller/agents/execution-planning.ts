@@ -1,4 +1,4 @@
-import type { AgentEndpointSelection } from '@garcon/common/agent-execution';
+import type { AgentEndpointSelection } from '@garcon/contract/agent-execution';
 import type {
   ApiProviderEndpointResolver,
   ResolvedModelSelection,

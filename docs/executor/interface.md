@@ -260,7 +260,7 @@ Controller orchestration is intentionally retained:
 - Commit raw steering input and deliver separately expanded provider content. Do not move filesystem work into the delivery revalidation hook.
 - Use the same inspector for new chats, path changes, schedules, snippets, preamble scope mutation/preview, and workspace project defaults. Preserve binding checks across awaited remote inspection.
 
-Mention expansion revalidates the project root and preserves the existing limits of eight files, 128 KiB per file, and 384 KiB aggregate file content, with best-effort handling of missing/binary/escaped/oversized files. The [shared separator and sanitizer](../../common/file-mention-context.ts) preserve authored input in the ledger and strip expansion from imported native history. Existing steering timeout policy may deliver raw input, but never falls back to controller-local reads.
+Mention expansion revalidates the project root and preserves the existing limits of eight files, 128 KiB per file, and 384 KiB aggregate file content, with best-effort handling of missing/binary/escaped/oversized files. The [shared separator and sanitizer](../../contract/file-mention-context.ts) preserve authored input in the ledger and strip expansion from imported native history. Existing steering timeout policy may deliver raw input, but never falls back to controller-local reads.
 
 ### Portable Paths And Unsupported Surfaces
 

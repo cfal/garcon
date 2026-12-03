@@ -2,7 +2,7 @@ import {
   boundAgentChildResult,
   type AgentChildOutcomeNoticeDetail,
   type AgentChildTerminalOutcome,
-} from '../../../../common/garcon-agent-result.js';
+} from '../../../../contract/garcon-agent-result.js';
 import type { CommandLedger, CommandLedgerRecord } from '../commands/command-ledger.js';
 import { projectAgentTurnReceipt } from '../commands/agent-turn-receipt-projector.js';
 import type { AgentCommandSource } from '../ledger/garcon-command-publication.js';

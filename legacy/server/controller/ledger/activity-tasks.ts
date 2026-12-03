@@ -1,4 +1,4 @@
-import type { ChatRunOutcome } from '../../../../common/chat-activity.js';
+import type { ChatRunOutcome } from '../../../../contract/chat-activity.js';
 
 export interface LedgerActivityTask {
   readonly kind: 'read-run-outcome';

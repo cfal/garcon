@@ -1,17 +1,17 @@
-import type { AgentCatalogEntry, AgentModelOption } from '@garcon/common/agents';
+import type { AgentCatalogEntry, AgentModelOption } from '@garcon/contract/agents';
 import type {
   ApiProviderCatalogEntry,
   ApiProviderEndpointCatalogEntry,
   ApiProtocol,
-} from '@garcon/common/api-providers';
+} from '@garcon/contract/api-providers';
 import {
   executionDefaultsForAgent,
   normalizeSupportedPermissionMode,
   normalizeSupportedThinkingMode,
-} from '@garcon/common/execution-defaults';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
-import type { PreamblesSnapshot } from '@garcon/common/preambles';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+} from '@garcon/contract/execution-defaults';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
+import type { PreamblesSnapshot } from '@garcon/contract/preambles';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import type { ListCliCommand } from './args.js';
 import {
   formatCatalogQueryResult,

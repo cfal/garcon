@@ -4,7 +4,7 @@ import {
   type AgentRunFailureDetail,
 } from '@garcon/server-agent-interface';
 import { DomainError } from '../../common/domain-error.js';
-import { isErrorCode, type ErrorCode } from '../../../../common/error-codes.js';
+import { isErrorCode, type ErrorCode } from '../../../../contract/error-codes.js';
 
 // A failure before provider dispatch cannot have run anything.
 export function executionSetupFailure(error: unknown): unknown {

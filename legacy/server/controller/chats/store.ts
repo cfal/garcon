@@ -11,20 +11,20 @@ import {
   normalizeThinkingMode,
   type PermissionMode,
   type ThinkingMode,
-} from '../../../../common/chat-modes.js';
+} from '../../../../contract/chat-modes.js';
 import {
   parseAgentSettingsById,
   type AgentSettingsEnvelope,
-} from '../../../../common/agent-integration.js';
-import type { JsonObject, JsonValue } from '../../../../common/json.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import { parseChatId, type ChatId } from '../../../../common/chat-id.js';
-import type { ChatLineage } from '../../../../common/chat-parentage.js';
+} from '../../../../contract/agent-integration.js';
+import type { JsonObject, JsonValue } from '../../../../contract/json.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import { parseChatId, type ChatId } from '../../../../contract/chat-id.js';
+import type { ChatLineage } from '../../../../contract/chat-parentage.js';
 import type { AgentName } from "../agents/session-types.js";
 import type { RetainExecutorReferences } from '../executors/reference-writes.js';
 import { ApiProviderDurableReferences, type RetainProviderReferences } from '../api-providers/reference-writes.js';
 import type { AgentNativeSessionRef } from '@garcon/server-agent-interface';
-import { effectiveExecutorId, isExecutorId, LOCAL_EXECUTOR_ID } from '../../../../common/executors.js';
+import { effectiveExecutorId, isExecutorId, LOCAL_EXECUTOR_ID } from '../../../../contract/executors.js';
 import {
   assertPreambleBoundaryBinding,
   assertSeedReceiptBinding,
@@ -46,12 +46,12 @@ import { errorMessage } from '../../common/errors.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import { DomainError } from '../../common/domain-error.js';
 import { createLogger } from '../../common/log.js';
-import type { ChatProjectPathUpdatedPayload } from '../../../../common/ws-events.js';
-import { normalizeTags } from '../../../../common/tags.js';
+import type { ChatProjectPathUpdatedPayload } from '../../../../contract/ws-events.js';
+import { normalizeTags } from '../../../../contract/tags.js';
 import {
   parseNativeSeedReceipt,
   type NativeSeedReceipt,
-} from '../../../../common/transcript-seed.js';
+} from '../../../../contract/transcript-seed.js';
 import { isCarryOverSegmentId } from './carryover/segment-types.js';
 import {
   CHAT_REGISTRY_VERSION,
@@ -65,7 +65,7 @@ import {
   normalizePendingPreambleBoundary,
   type ChatPreambleSelection,
   type PendingPreambleBoundary,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 
 const logger = createLogger('chats:store');
 

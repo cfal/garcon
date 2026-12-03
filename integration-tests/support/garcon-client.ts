@@ -1,13 +1,13 @@
-import { webSocketProtocolsForAuth } from '../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../contract/ws-auth.js';
 import {
   type AgentCatalog,
   type AgentId,
-} from '../../common/agents.js';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
-import { isRecord } from '../../common/json.js';
-import type { TerminalStreamClientMessage } from '../../common/terminal.js';
-import { parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../common/ws-protocol.js';
-import type { ApiProtocol, ApiProviderCatalogEntry } from '../../common/api-providers.js';
+} from '../../contract/agents.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
+import { isRecord } from '../../contract/json.js';
+import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
+import { parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
+import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
 import type {
   AgentInterruptAndSendCommandRequest,
   AgentInterruptAndSendResponse,
@@ -38,24 +38,24 @@ import type {
   ProjectPathPatchResponse,
   StartChatCommandRequest,
   StartChatCommandResponse,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
 import type {
   ChatListResponse,
   MarkChatsReadEntry,
   MarkChatsReadRequest,
   MarkChatsReadResponse,
-} from '../../common/chat-list.js';
+} from '../../contract/chat-list.js';
 import type {
   ChatSearchRequest,
   ChatSearchResponse,
   TranscriptSearchPhase,
   TranscriptSearchStatusResponse,
-} from '../../common/chat-search.js';
+} from '../../contract/chat-search.js';
 import {
   parseChatSnapshotResponse,
   type ChatSnapshotResponse,
-} from '../../common/chat-snapshot.js';
-import type { TransientFeedRow } from '../../common/chat-transient-feed.js';
+} from '../../contract/chat-snapshot.js';
+import type { TransientFeedRow } from '../../contract/chat-transient-feed.js';
 import {
   parseReorderChatResponse,
   parseSortChatOrderResponse,
@@ -63,38 +63,38 @@ import {
   type ReorderChatResponse,
   type SortChatOrderRequest,
   type SortChatOrderResponse,
-} from '../../common/chat-order-contracts.js';
+} from '../../contract/chat-order-contracts.js';
 import type {
   GenerateChatTitleRequest,
   GenerateChatTitleResponse,
-} from '../../common/chat-title-contracts.js';
+} from '../../contract/chat-title-contracts.js';
 import type {
   RefinePromptRequest,
   RefinePromptResponse,
-} from '../../common/prompt-refinement.js';
+} from '../../contract/prompt-refinement.js';
 import {
   normalizeScheduledPromptsSnapshot,
   normalizeCreateScheduledPromptResponse,
   type CreateScheduledPromptRequest,
   type CreateScheduledPromptResponse,
   type ScheduledPromptsSnapshot,
-} from '../../common/scheduled-prompts.js';
+} from '../../contract/scheduled-prompts.js';
 import {
   parseChatExecutionControlState,
 	type ChatExecutionControlState,
-} from '../../common/chat-execution-control.js';
+} from '../../contract/chat-execution-control.js';
 import {
   parseResendCandidates,
   parseTranscriptMessages,
   type ResendCandidate,
   type TranscriptMessage,
   type TranscriptReadPurpose,
-} from '../../common/chat-view.js';
+} from '../../contract/chat-view.js';
 import {
   normalizeRemoteSettingsSnapshot,
   type RemoteSettingsSnapshot,
   type UpdateRemoteSettingsInput,
-} from '../../common/settings.js';
+} from '../../contract/settings.js';
 import {
   ChatTransientFeedMutationMessage,
   type AgentRunFailedMessage,
@@ -106,14 +106,14 @@ import {
   type ClientRequestErrorMessage,
   type ReconnectStateMessage,
   type WsPongMessage,
-} from '../../common/ws-events.js';
+} from '../../contract/ws-events.js';
 import {
   ChatReloadRequest,
   ChatSubscribeRequest,
   ReconnectStateQueryRequest,
   WsPingRequest,
   type ClientWsMessage,
-} from '../../common/ws-requests.js';
+} from '../../contract/ws-requests.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { assertStartupPreferencesException, type StartupPreferencesException } from './startup-preferences-inventory.js';
 import {

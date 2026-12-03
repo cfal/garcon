@@ -20,8 +20,8 @@ import {
   WriteToolUseMessage,
   type ToolUseChatMessage,
   type PlanStep,
-} from '@garcon/common/chat-types';
-import { isRecord } from '@garcon/common/json';
+} from '@garcon/contract/chat-types';
+import { isRecord } from '@garcon/contract/json';
 import { asObject, asString } from '@garcon/server-agent-common/acp/event-converter';
 
 export const ANTIGRAVITY_TOOL_NAMESPACE = 'antigravity';

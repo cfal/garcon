@@ -4,7 +4,7 @@ import {
   parseAgentCliUpdatesResponse,
   parseAgentCliUpdateStatus,
   type AgentCliUpdateStatus,
-} from '../../../../../common/agent-cli-update.js';
+} from '../../../../../contract/agent-cli-update.js';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { DomainError } from '../../../common/domain-error.js';
 import { createAgentCliUpdateRoutes } from '../agent-cli-updates.js';

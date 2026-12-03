@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { SNIPPET_EXPANDED_MAX_LENGTH } from '../../../../../common/snippets.ts';
+import { SNIPPET_EXPANDED_MAX_LENGTH } from '../../../../../contract/snippets.ts';
 import { SnippetDomainError } from '../errors.ts';
 import { expandScheduledSnippetTemplate, expandSnippetTemplate } from '../template.ts';
-import { renderScheduledPrompt } from '../../../../../common/scheduled-prompts.ts';
-import { TEMPLATE_VALIDATION_VALUES, RUNTIME_TEMPLATE_VARIABLES } from '../../../../../common/template-tokens.ts';
+import { renderScheduledPrompt } from '../../../../../contract/scheduled-prompts.ts';
+import { TEMPLATE_VALIDATION_VALUES, RUNTIME_TEMPLATE_VARIABLES } from '../../../../../contract/template-tokens.ts';
 
 describe('snippet template expansion', () => {
   it('expands all exact markers and preserves multiline arguments', () => {

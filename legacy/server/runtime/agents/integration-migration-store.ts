@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { AgentMigrationStore } from '@garcon/server-agent-interface';
-import type { JsonValue } from '@garcon/common/json';
+import type { JsonValue } from '@garcon/contract/json';
 import { writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';
 

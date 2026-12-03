@@ -1,4 +1,4 @@
-//! Ports common/ws-auth.ts.
+//! Ports contract/ws-auth.ts.
 
 use garcon_js::trim;
 

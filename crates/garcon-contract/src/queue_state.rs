@@ -1,4 +1,4 @@
-//! Ports common/queue-state.ts.
+//! Ports contract/queue-state.ts.
 
 use std::sync::LazyLock;
 

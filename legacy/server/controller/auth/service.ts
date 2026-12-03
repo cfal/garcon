@@ -1,7 +1,7 @@
 import {
   parseChangePasswordRequest, parseChangeUsernameRequest, parseLoginRequest, parseRegisterRequest,
   type AuthSessionResponse,
-} from '../../../../common/auth.js';
+} from '../../../../contract/auth.js';
 import { DomainError } from '../../common/domain-error.js';
 import { AuthAccountAlreadyConfiguredError, AuthSnapshotChangedError, getAuthStore,
   type AuthAccount, type AuthAccountStore, type AuthSnapshot } from './store.js';

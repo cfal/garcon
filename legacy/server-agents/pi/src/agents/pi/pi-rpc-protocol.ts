@@ -1,6 +1,6 @@
-import type { AgentAttachment } from '@garcon/common/agent-execution';
-import { CompactionMessage } from '@garcon/common/chat-types';
-import { isRecord } from '@garcon/common/json';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
+import { CompactionMessage } from '@garcon/contract/chat-types';
+import { isRecord } from '@garcon/contract/json';
 import { parseAttachmentDataUrl } from '@garcon/server-agent-common/shared/attachments';
 import {
   AgentIntegrationError,

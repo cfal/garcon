@@ -3,7 +3,7 @@ import type {
   ForkChatCommandRequest,
   ForkChatResponse,
   ForkRunCommandResponse,
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 import type { ChatRegistryEntry } from '../chats/registry-contracts.js';
 import { ForkCreationCleanupError, rollbackForkTarget, type ForkedChatResult } from '../chats/fork-chat.js';
 import { commandLedgerKey, PRE_SCHEDULE_FAILURE_ERROR_CODE } from './command-ledger.js';
@@ -15,7 +15,7 @@ import {
   type SubmitForkRunInput,
 } from './command-support.js';
 import { runOptionsForCommand } from '../agents/agent-run-command-input.js';
-import type { ThinkingMode } from '../../../../common/chat-modes.js';
+import type { ThinkingMode } from '../../../../contract/chat-modes.js';
 import type { NativeForkCleanup } from '../agents/session-types.js';
 
 interface ForkContext {

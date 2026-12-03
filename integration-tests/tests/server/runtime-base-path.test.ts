@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReadTextResponse } from '../../../common/file-contracts.js';
-import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { ShareChatResponse, ShareStatusResponse } from '../../../common/share-types.js';
+import type { ReadTextResponse } from '../../../contract/file-contracts.js';
+import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { ShareChatResponse, ShareStatusResponse } from '../../../contract/share-types.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import {
   SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS,

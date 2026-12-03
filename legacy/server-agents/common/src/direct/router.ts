@@ -1,4 +1,4 @@
-import type { ApiProtocol } from '@garcon/common/api-providers';
+import type { ApiProtocol } from '@garcon/contract/api-providers';
 import crypto from 'node:crypto';
 import {
   AnthropicCompatibleChatRuntime,

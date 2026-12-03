@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { AgentCatalogEntry } from '../../../../common/agents.ts';
+import type { AgentCatalogEntry } from '../../../../contract/agents.ts';
 import type { GenerationDiscoveryAgents } from '../../../../legacy/server/controller/settings/generation-config-source.ts';
 import { resolveTitleModelQuery, type TitleModelUse } from '../../../../legacy/server/controller/settings/title-model.ts';
 

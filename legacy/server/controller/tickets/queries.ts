@@ -1,11 +1,11 @@
 import type { Database } from 'bun:sqlite';
-import { parseTicketActivity } from '../../../../common/ticket-records.js';
-import { normalizeStoredTicketActivity } from '../../../../common/ticket-stored.js';
-import { formatTicketId, TICKET_ID_PREFIX, ticketBytes, ticketNumber } from '../../../../common/ticket-validation.js';
+import { parseTicketActivity } from '../../../../contract/ticket-records.js';
+import { normalizeStoredTicketActivity } from '../../../../contract/ticket-stored.js';
+import { formatTicketId, TICKET_ID_PREFIX, ticketBytes, ticketNumber } from '../../../../contract/ticket-validation.js';
 import { TICKET_LIMITS, ticketOwnerKey, type TicketActivity, type TicketCollectionVersion,
   type TicketCommentsQuery, type TicketCommentView, type TicketCounts, type TicketDetail, type TicketFacets,
   type TicketHistoryQuery, type TicketLink, type TicketListQuery, type TicketPage, type TicketReadQuery,
-  type TicketSequencePage, type TicketSummary } from '../../../../common/tickets.js';
+  type TicketSequencePage, type TicketSummary } from '../../../../contract/tickets.js';
 import { ticketAuthorityKey, type TicketAuthority } from './contracts.js';
 import { TicketDomainError } from '../../common/ticket-error.js';
 import { parseStoredJson } from '../../common/stored-json.js';

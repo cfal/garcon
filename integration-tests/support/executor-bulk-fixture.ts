@@ -1,8 +1,8 @@
 import { expect } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ExecutorSnapshot } from '../../common/executors.js';
-import type { ExecutorsChangedMessage } from '../../common/ws-events.js';
+import type { ExecutorSnapshot } from '../../contract/executors.js';
+import type { ExecutorsChangedMessage } from '../../contract/ws-events.js';
 import { tcpLinkProxy, type ProxyConnection } from '../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { withIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
 

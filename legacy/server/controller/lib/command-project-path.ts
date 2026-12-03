@@ -1,5 +1,5 @@
 import { CommandValidationError } from './command-validation-error.js';
-import type { ProjectInspector, ProjectUnavailableReason } from '../../../../common/project-resolution.js';
+import type { ProjectInspector, ProjectUnavailableReason } from '../../../../contract/project-resolution.js';
 
 export class StartProjectUnavailableError extends CommandValidationError {
   constructor(readonly reason: ProjectUnavailableReason, error: CommandValidationError) {

@@ -1,7 +1,7 @@
 import type {
   CanonicalFileIdentity, DirectoryEntry, FileRevisionResponse, FileTreeResponse,
   SaveTextRequest, SaveTextResponse, FileRevision,
-} from '@garcon/common/file-contracts';
+} from '@garcon/contract/file-contracts';
 import type { ExecutorCallOptions } from './resources.js';
 
 export interface ExecutionFileTarget {

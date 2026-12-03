@@ -3,7 +3,7 @@ import {
   MAX_INLINE_TEXT_ATTACHMENT_BYTES,
   isImageAttachmentMimeType,
   isTextAttachmentMimeType,
-} from '@garcon/common/attachments';
+} from '@garcon/contract/attachments';
 
 export interface AttachmentInput {
   readonly data: string;

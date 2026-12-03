@@ -1,13 +1,13 @@
-import { AskUserQuestionToolUseMessage, type AskUserQuestionPrompt } from '@garcon/common/chat-types';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import { AskUserQuestionToolUseMessage, type AskUserQuestionPrompt } from '@garcon/contract/chat-types';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import {
   ASK_USER_QUESTION_MAX_ANSWERS,
   ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
   askUserQuestionDecisionValidationError,
   isAskUserQuestionId,
   normalizeAskUserQuestionDecisionResponse,
-} from '@garcon/common/ask-user-question-response';
-import { isRecord } from '@garcon/common/json';
+} from '@garcon/contract/ask-user-question-response';
+import { isRecord } from '@garcon/contract/json';
 
 export const CODEX_USER_INPUT_METHOD = 'item/tool/requestUserInput';
 

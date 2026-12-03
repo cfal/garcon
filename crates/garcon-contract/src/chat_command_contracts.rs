@@ -1,4 +1,4 @@
-//! Ports `common/chat-command-contracts.ts`.
+//! Ports `contract/chat-command-contracts.ts`.
 
 mod responses;
 pub use responses::*;

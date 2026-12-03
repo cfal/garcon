@@ -1,8 +1,8 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import { compareChatOrderNewestFirst } from '../../../../../common/chat-order-sort.js';
-import { compileChatSearchQuery } from '../../../../../common/chat-search.js';
-import { parseChatSearch } from '../../../../../common/chat-filter-query.js';
+import { compareChatOrderNewestFirst } from '../../../../../contract/chat-order-sort.js';
+import { compileChatSearchQuery } from '../../../../../contract/chat-search.js';
+import { parseChatSearch } from '../../../../../contract/chat-filter-query.js';
 import createChatRoutes from '../chats.js';
 import { TranscriptSearchUnavailableError } from '../../chats/search/errors.js';
 import { TranscriptSearchSettingsError } from '../../chats/search/settings-coordinator.js';

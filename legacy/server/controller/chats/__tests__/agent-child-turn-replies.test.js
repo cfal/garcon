@@ -4,7 +4,7 @@ import { AgentResumeController } from '../agent-resume-controller.ts';
 import { CommandLedger } from '../../commands/command-ledger.ts';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.ts';
 import { DomainError } from '../../../common/domain-error.ts';
-import { parseGarconCommandResult } from '../../../../../common/garcon-command-results.ts';
+import { parseGarconCommandResult } from '../../../../../contract/garcon-command-results.ts';
 
 const PARENT = '9000000000000000';
 const CHILD = '1000000000000000';

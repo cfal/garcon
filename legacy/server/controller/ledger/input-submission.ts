@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite';
-import type { AgentAttachment } from '../../../../common/agent-execution.js';
-import type { UserMessage } from '../../../../common/chat-types.js';
+import type { AgentAttachment } from '../../../../contract/agent-execution.js';
+import type { UserMessage } from '../../../../contract/chat-types.js';
 import {
   decodeStoredLedgerRow,
   submissionFingerprint,

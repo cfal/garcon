@@ -1,13 +1,13 @@
 import { AgentCallError, type ExecutionGhService } from '@garcon/server-agent-interface';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import { GitServiceError } from '../../../../common/git-error.js';
-import { GH_COMMENT_BODY_MAX_LENGTH, type GhActorIdentity, type GhRepositoryIdentity, type PullRequestMarkedComment } from '../../../../common/gh.js';
-import { ghRepositoryIdentity, sameGhRepository } from '../../../../common/gh-identity.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
+import { GH_COMMENT_BODY_MAX_LENGTH, type GhActorIdentity, type GhRepositoryIdentity, type PullRequestMarkedComment } from '../../../../contract/gh.js';
+import { ghRepositoryIdentity, sameGhRepository } from '../../../../contract/gh-identity.js';
 import {
   pullRequestReviewCommentBody,
   pullRequestReviewMarkerPrefix,
   type PullRequestReviewPost,
-} from '../../../../common/pull-request-reviews.js';
+} from '../../../../contract/pull-request-reviews.js';
 import { errorMessage } from '../../common/errors.js';
 import { createLogger } from '../../common/log.js';
 import { reviewConflict } from './errors.js';

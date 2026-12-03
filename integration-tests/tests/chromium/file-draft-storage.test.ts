@@ -16,7 +16,7 @@ async function withRepositoryPage(run: (page: Page, source: string) => Promise<v
           builder.onResolve({ filter: /^\$(lib|shared)\// }, ({ path }) => {
             let resolved = path
               .replace(/^\$lib\//, `${root}web/src/lib/`)
-              .replace(/^\$shared\//, `${root}common/`);
+              .replace(/^\$shared\//, `${root}contract/`);
             if (!existsSync(resolved) && resolved.endsWith('.js'))
               resolved = resolved.slice(0, -3) + '.ts';
             if (!existsSync(resolved) && existsSync(resolved + '.ts')) resolved += '.ts';

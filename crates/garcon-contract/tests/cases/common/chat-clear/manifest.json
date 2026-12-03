@@ -1,5 +1,5 @@
 {
-  "module": "common/chat-clear.ts",
+  "module": "contract/chat-clear.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/chat-clear.jsonl",
   "guards": [],

@@ -1,11 +1,11 @@
-import { parseHttpTicketMutationRequest } from '../../../../common/ticket-commands.js';
-import { ticketQueryParams } from '../../../../common/ticket-query.js';
-import { ticketRecord, ticketString } from '../../../../common/ticket-validation.js';
+import { parseHttpTicketMutationRequest } from '../../../../contract/ticket-commands.js';
+import { ticketQueryParams } from '../../../../contract/ticket-query.js';
+import { ticketRecord, ticketString } from '../../../../contract/ticket-validation.js';
 import { deriveTicketCaller } from '../tickets/contracts.js';
 import { TicketDomainError, validateTicketInput } from '../../common/ticket-error.js';
 import { ticketErrorResponse, ticketJson, readTicketBody, requireTicketPrincipal } from '../tickets/http.js';
 import type { TicketProjectResolver } from '../tickets/project-default.js';
-import { parseExecutorId } from '../../../../common/executors.js';
+import { parseExecutorId } from '../../../../contract/executors.js';
 import type { TicketRuntime } from '../tickets/setup.js';
 import type { RouteHandler, RouteMap } from '../lib/http-route-types.js';
 import { markRouteNoStore } from '../lib/http-route.js';

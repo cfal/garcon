@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CommandAcceptedResponse, CompactCommandRequest } from '../../../common/chat-command-contracts.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
-import type { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
+import type { CommandAcceptedResponse, CompactCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { ChatActivityUpdatedMessage } from '../../../contract/ws-events.js';
 import {
   type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger, readCodexLedgerViewId,
 } from '../../support/codex-ledger-probe.js';

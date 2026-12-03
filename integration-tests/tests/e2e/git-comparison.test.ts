@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'puppeteer-core';
-import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../../common/workspace-layout.js';
+import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../../contract/workspace-layout.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

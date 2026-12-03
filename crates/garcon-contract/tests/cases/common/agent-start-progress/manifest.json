@@ -1,7 +1,7 @@
 {
-  "module": "common/agent-start-progress.ts",
+  "module": "contract/agent-start-progress.ts",
   "tests": [
-    "common/__tests__/transcript-notice-contract.test.js"
+    "contract/__tests__/transcript-notice-contract.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/agent-start-progress.jsonl",
   "guards": [],

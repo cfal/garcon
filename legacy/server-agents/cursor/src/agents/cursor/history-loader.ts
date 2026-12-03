@@ -9,7 +9,7 @@ import {
   ToolResultMessage,
   UserMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { stripResolvedFileMentionContext } from '@garcon/server-agent-common/shared/file-mention-context';
 import { deterministicTranscriptTimestamp } from '@garcon/server-agent-common/shared/transcript-timestamp';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';

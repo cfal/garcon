@@ -6,9 +6,9 @@ import {
   parseTicketDetail,
   parseTicketHistoryPage,
   parseTicketPage,
-} from "../../../common/ticket-responses.js";
-import { parseTicketWriteResult } from "../../../common/ticket-records.js";
-import type { TicketMutationPayload } from "../../../common/ticket-commands.js";
+} from "../../../contract/ticket-responses.js";
+import { parseTicketWriteResult } from "../../../contract/ticket-records.js";
+import type { TicketMutationPayload } from "../../../contract/ticket-commands.js";
 import { withE2eFixture } from "../../support/e2e-fixture.js";
 import { SpaDriver } from "../../support/spa-driver.js";
 

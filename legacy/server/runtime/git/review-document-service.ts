@@ -1,7 +1,7 @@
 import { AsyncResource } from 'node:async_hooks';
 import { GitDomainError } from './git-domain-error.js';
-import { GIT_MAX_RESULT_BYTES } from '../../../../common/git-execution.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import { GIT_MAX_RESULT_BYTES } from '../../../../contract/git-execution.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import {
   isGitReviewCollectionLimitBody,
   limitGitReviewResponseBodies,

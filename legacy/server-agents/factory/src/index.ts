@@ -1,5 +1,5 @@
-import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
-import { FACTORY_MODELS } from '@garcon/common/models';
+import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
+import { FACTORY_MODELS } from '@garcon/contract/models';
 import {
   AgentIntegrationError,
   type AgentChatReference,

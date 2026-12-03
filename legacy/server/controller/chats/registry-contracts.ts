@@ -1,11 +1,11 @@
-import type { PermissionMode, ThinkingMode } from '../../../../common/chat-modes.js';
-import type { AgentSettingsEnvelope } from '../../../../common/agent-integration.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import type { ChatLineage } from '../../../../common/chat-parentage.js';
+import type { PermissionMode, ThinkingMode } from '../../../../contract/chat-modes.js';
+import type { AgentSettingsEnvelope } from '../../../../contract/agent-integration.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import type { ChatLineage } from '../../../../contract/chat-parentage.js';
 import type { AgentNativeSessionRef } from '@garcon/server-agent-interface';
 import type { AgentName } from '../agents/session-types.js';
-import type { NativeSeedReceipt } from '../../../../common/transcript-seed.js';
-import type { ChatPreambleSelection, PendingPreambleBoundary } from '../../../../common/preambles.js';
+import type { NativeSeedReceipt } from '../../../../contract/transcript-seed.js';
+import type { ChatPreambleSelection, PendingPreambleBoundary } from '../../../../contract/preambles.js';
 
 
 export const CHAT_REGISTRY_VERSION = 6;

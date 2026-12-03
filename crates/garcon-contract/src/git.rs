@@ -1,4 +1,4 @@
-//! Ports `common/git.ts`.
+//! Ports `contract/git.ts`.
 
 use garcon_js::{Number, OptionalNullable};
 use indexmap::IndexMap;

@@ -1,6 +1,6 @@
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
-import type { AgentEndpointSelection } from '@garcon/common/agent-execution';
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
+import type { AgentEndpointSelection } from '@garcon/contract/agent-execution';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
 import type { AgentChatReference, AgentNativeSessionRef } from './transcript.js';
 import type { AgentProjectPathPreparation, ExecutorCallOptions } from './resources.js';
 

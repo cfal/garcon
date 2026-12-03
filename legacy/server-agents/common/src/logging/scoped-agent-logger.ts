@@ -1,4 +1,4 @@
-import type { JsonObject } from '@garcon/common/json';
+import type { JsonObject } from '@garcon/contract/json';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 
 export function createScopedAgentLogger(

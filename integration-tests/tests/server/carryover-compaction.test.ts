@@ -2,16 +2,16 @@ import { describe, expect, test } from 'bun:test';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentSettingsEnvelope } from '../../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../../contract/agent-integration.js';
 import type {
   AgentHandoffCommandRequest,
   AgentHandoffCommandResponse,
-} from '../../../common/chat-command-contracts.js';
-import { AssistantMessage, UserMessage } from '../../../common/chat-types.js';
+} from '../../../contract/chat-command-contracts.js';
+import { AssistantMessage, UserMessage } from '../../../contract/chat-types.js';
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
-} from '../../../common/transcript-seed.js';
+} from '../../../contract/transcript-seed.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import type { ConfiguredDirectTestAgent } from '../../support/garcon-client.js';
 import {

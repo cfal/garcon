@@ -2,7 +2,7 @@ import { expect, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { ScheduledPrompt, ScheduledPromptDefinitionInput } from '../../../common/scheduled-prompts.js';
+import type { ScheduledPrompt, ScheduledPromptDefinitionInput } from '../../../contract/scheduled-prompts.js';
 import { ScheduledPromptDispatcher } from '../../../legacy/server/controller/scheduled-prompts/dispatcher.js';
 import { ScheduledPromptRunLog } from '../../../legacy/server/controller/scheduled-prompts/run-log.js';
 import { ScheduledPromptScheduler, cronExpressionForUtcInstant, type CronRuntime } from '../../../legacy/server/controller/scheduled-prompts/scheduler.js';

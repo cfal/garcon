@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { AssistantMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../contract/chat-types.ts';
 import { readAnchorBatch } from '../../../legacy/server/controller/ledger/anchor-page.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   messagesOfType,

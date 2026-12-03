@@ -1,13 +1,13 @@
-import { applyTranscriptAppend as append, parseChatHistoryResponse as history, parseTranscriptMessages as messages, parseTranscriptMessage as message } from "../../../../common/chat-view.ts";
-import { parseChatSnapshotResponse as snapshot } from "../../../../common/chat-snapshot.ts";
-import { parseTranscriptAnchorResponse as anchor, transcriptAnchorContinuation, transcriptAnchorWindow } from "../../../../common/transcript-anchor-page.ts";
-import { CommandOutputMessage, parseChatMessage } from "../../../../common/chat-types.ts";
-import { projectCommandOutput as project } from "../../../../common/command-output-projection.ts";
-import { transcriptEntryCategoryForMessage as category } from "../../../../common/transcript-entry-categories.ts";
+import { applyTranscriptAppend as append, parseChatHistoryResponse as history, parseTranscriptMessages as messages, parseTranscriptMessage as message } from "../../../../contract/chat-view.ts";
+import { parseChatSnapshotResponse as snapshot } from "../../../../contract/chat-snapshot.ts";
+import { parseTranscriptAnchorResponse as anchor, transcriptAnchorContinuation, transcriptAnchorWindow } from "../../../../contract/transcript-anchor-page.ts";
+import { CommandOutputMessage, parseChatMessage } from "../../../../contract/chat-types.ts";
+import { projectCommandOutput as project } from "../../../../contract/command-output-projection.ts";
+import { transcriptEntryCategoryForMessage as category } from "../../../../contract/transcript-entry-categories.ts";
 
-export { parseChatHistoryState, parseResendCandidates } from "../../../../common/chat-view.ts";
-export { parseTranscriptAnchorRequest } from "../../../../common/transcript-anchor-page.ts";
-export { isTranscriptEntryOptionalCategory, canonicalTranscriptEntryOptionalCategories } from "../../../../common/transcript-entry-categories.ts";
+export { parseChatHistoryState, parseResendCandidates } from "../../../../contract/chat-view.ts";
+export { parseTranscriptAnchorRequest } from "../../../../contract/transcript-anchor-page.ts";
+export { isTranscriptEntryOptionalCategory, canonicalTranscriptEntryOptionalCategories } from "../../../../contract/transcript-entry-categories.ts";
 
 export function parseTranscriptMessage(value: unknown) {
   return JSON.stringify(message(value));

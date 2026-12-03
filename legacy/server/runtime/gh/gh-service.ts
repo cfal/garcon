@@ -1,8 +1,8 @@
 import { parseMultiFileDiffPatches } from './pull-request-diff.js';
 import { createLogger } from '../../common/log.js';
-import { GH_COMMENT_ID_MAX_LENGTH, type GhRequests, type GhRepositoryIdentity, type GhStatusResponse } from '../../../../common/gh.js';
-import { ghRepositoryIdentity, sameGhRepository } from '../../../../common/gh-identity.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import { GH_COMMENT_ID_MAX_LENGTH, type GhRequests, type GhRepositoryIdentity, type GhStatusResponse } from '../../../../contract/gh.js';
+import { ghRepositoryIdentity, sameGhRepository } from '../../../../contract/gh-identity.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import { classifyGhError } from './gh-error-classifier.js';
 import { assertAccessibleDirectory, parseGhJson, runGh, runGhJson, runGhMutation } from './run.js';
 import { deriveGhStatus, type GhAuthStatusJson } from './gh-status.js';

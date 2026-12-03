@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { executorDataDirectory } from '../../../../common/cli-runtime-paths.js';
+import { executorDataDirectory } from '../../../../contract/cli-runtime-paths.js';
 import { acquireWorkspaceLease, type WorkspaceLease, type WorkspaceLeaseOptions } from '../../common/workspace-lease.js';
 
 export async function acquireControllerLease(

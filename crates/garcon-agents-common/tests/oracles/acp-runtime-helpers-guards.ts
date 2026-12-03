@@ -1,4 +1,4 @@
-import { PERMISSION_MODE_VALUES } from '../../../../common/chat-modes.ts';
+import { PERMISSION_MODE_VALUES } from '../../../../contract/chat-modes.ts';
 
 export function permissionMode(value: unknown) {
   return (PERMISSION_MODE_VALUES as readonly unknown[]).includes(value);

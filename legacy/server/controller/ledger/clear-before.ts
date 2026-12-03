@@ -1,5 +1,5 @@
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
-import { isPreambleApplicationNoticeDetail } from '../../../../common/transcript-notice-details.js';
+import { isPreambleApplicationNoticeDetail } from '../../../../contract/transcript-notice-details.js';
 import { DomainError } from '../../common/domain-error.js';
 import { projectLedgerAgentCommandOutcome, projectLedgerTicketCommandOutcome, transcriptViewId,
   type LedgerRowDraft, type TranscriptView, type TranscriptWatermark } from './contracts.js';

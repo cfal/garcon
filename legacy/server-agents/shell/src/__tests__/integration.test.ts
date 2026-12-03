@@ -10,7 +10,7 @@ import {
 import { validateAgentIntegration } from '@garcon/server-agent-interface/testing';
 import ShellIntegration from '../index.js';
 import { NativeLog, ShellNativeStore } from '../native-store.js';
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import { COMMAND_OUTPUT_BYTES } from '../output.js';
 import * as jsonFileStore from '@garcon/server-agent-common/lib/json-file-store';
 import * as shellProcess from '../process.js';

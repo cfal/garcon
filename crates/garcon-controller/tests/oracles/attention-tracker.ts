@@ -1,4 +1,4 @@
-import { AssistantMessage, BashToolUseMessage, UserMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage, BashToolUseMessage, UserMessage } from '../../../../contract/chat-types.ts';
 import { transcriptViewId, type TranscriptCommitEvent } from '../../../../legacy/server/controller/ledger/contracts.ts';
 import { AttentionTracker } from '../../../../legacy/server/controller/notifications/attention-tracker.ts';
 

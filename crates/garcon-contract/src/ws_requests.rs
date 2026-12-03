@@ -1,4 +1,4 @@
-//! Ports common/ws-requests.ts.
+//! Ports contract/ws-requests.ts.
 
 use std::collections::HashSet;
 

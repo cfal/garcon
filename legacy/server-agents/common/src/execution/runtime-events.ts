@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import type {
   AgentExecutionContextV5,
   AgentProducerEvent,
@@ -10,7 +10,7 @@ import type {
   AgentExecutionAdmission,
   AgentSteerRequest,
 } from '@garcon/server-agent-interface';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import { providerMetadata } from '../native-session/provider-metadata.js';
 
 export type AgentRuntimeExecutionContext = Omit<AgentExecutionContextV5, 'producerBinding'> & {

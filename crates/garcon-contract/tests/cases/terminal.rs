@@ -1,4 +1,4 @@
-//! The recorded cases of `common/terminal.ts`.
+//! The recorded cases of `contract/terminal.ts`.
 
 use garcon_cases::{CaseError, unknown};
 use garcon_contract::terminal::{
@@ -46,7 +46,7 @@ fn dispatch_terminal(function: &str, args: &[Value]) -> Result<Value, CaseError>
 fn terminal_cases_match() {
     helpers::recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/terminal"),
-        "common/terminal.ts",
+        "contract/terminal.ts",
         dispatch_terminal,
     );
 }

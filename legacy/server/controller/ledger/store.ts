@@ -19,7 +19,7 @@ import {
 import {
   parseChatRowContent,
   parseChatRowTitle,
-} from '../../../../common/chat-row-contracts.js';
+} from '../../../../contract/chat-row-contracts.js';
 import { createLogger } from '../../common/log.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import {
@@ -89,7 +89,7 @@ import {
   runQuery,
   runTransaction,
 } from './sqlite-operations.js';
-import type { PendingPreambleBoundary } from '../../../../common/preambles.js';
+import type { PendingPreambleBoundary } from '../../../../contract/preambles.js';
 import {
   hasPreambleBoundaryProof as queryPreambleBoundaryProof,
   preparePreambleInput,

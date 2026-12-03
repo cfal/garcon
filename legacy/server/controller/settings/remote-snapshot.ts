@@ -1,13 +1,13 @@
 import {
   DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS,
   parseAgentSwitchContextWindowTokens,
-} from '../../../../common/handoff-sizing.js';
+} from '../../../../contract/handoff-sizing.js';
 import {
   DEFAULT_REMOTE_FEATURE_SETTINGS,
   parseExecutorProjectPreferences,
   type RemoteSettingsSnapshot,
   type RemoteUiEffectiveSettings,
-} from '../../../../common/settings.js';
+} from '../../../../contract/settings.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { TelegramPublicStatus, TelegramSettingsStore } from '../notifications/telegram-settings-store.js';
 import { resolveGenerationContextsForSelections } from './generation-config-source.ts';

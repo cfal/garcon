@@ -4,15 +4,15 @@
 import { promises as fs } from 'fs';
 import { writeJsonFileAtomic } from '../../common/json-file-store.ts';
 import { parseStoredJson } from '../../common/stored-json.js';
-import type { ChatMessage } from '../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../contract/chat-types.js';
 import type { CarryOverSegmentRef } from './registry-contracts.js';
 import type { IChatRegistry } from './store.js';
 import type { ChatRegistryEntry } from './registry-contracts.js';
 import { createLogger } from '../../common/log.js';
 import { errorMessage, hasNodeErrorCode } from '../../common/errors.js';
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
-import type { ChatRunOutcome } from '../../../../common/chat-activity.js';
+import type { ChatRunOutcome } from '../../../../contract/chat-activity.js';
 import { ChatActivityOutcomes, type ActivityOutcomeAttempt } from './chat-activity-outcomes.js';
 
 const logger = createLogger('chats:metadata-store');

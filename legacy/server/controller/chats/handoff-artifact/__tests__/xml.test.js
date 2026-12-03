@@ -7,7 +7,7 @@ import {
   CompactionMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { estimateHandoffTokens } from '../../token-fitting/budget.ts';
 import { foldHandoffArtifactEntries } from '../projection.ts';
 import { renderFittedHandoffArtifact } from '../xml.ts';

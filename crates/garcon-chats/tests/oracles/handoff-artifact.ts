@@ -1,4 +1,4 @@
-import { AssistantMessage, BashToolUseMessage, ToolResultMessage, TranscriptNoticeMessage, UserMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage, BashToolUseMessage, ToolResultMessage, TranscriptNoticeMessage, UserMessage } from '../../../../contract/chat-types.ts';
 import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
 import { TokenFittingWorker } from '../../../../legacy/server/controller/chats/token-fitting/client.ts';

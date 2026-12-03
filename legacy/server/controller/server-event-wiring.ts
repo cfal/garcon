@@ -1,11 +1,11 @@
-import type { ChatMessage, ChatProcessingPhase, ChatStopIntent, ChatStopOutcome } from '../../../common/chat-types.js';
+import type { ChatMessage, ChatProcessingPhase, ChatStopIntent, ChatStopOutcome } from '../../../contract/chat-types.js';
 import { projectChatActivityStatus } from './chats/chat-activity-status.js';
 import type { ExecutorManager } from './executors/manager.js';
-import { effectiveExecutorId } from '../../../common/executors.js';
-import type { TranscriptSearchStatusV1 } from '../../../common/chat-search.js';
-import { isChatListInvalidationReason } from '../../../common/ws-events.ts';
-import { PullRequestReviewsInvalidatedMessage, TicketsInvalidatedMessage } from '../../../common/ws-revision-invalidations.ts';
-import { isErrorCode } from '../../../common/error-codes.ts';
+import { effectiveExecutorId } from '../../../contract/executors.js';
+import type { TranscriptSearchStatusV1 } from '../../../contract/chat-search.js';
+import { isChatListInvalidationReason } from '../../../contract/ws-events.ts';
+import { PullRequestReviewsInvalidatedMessage, TicketsInvalidatedMessage } from '../../../contract/ws-revision-invalidations.ts';
+import { isErrorCode } from '../../../contract/error-codes.ts';
 import { toClientChatExecutionControlState } from './chat-execution/control-state.ts';
 import { wireExecutorAvailability } from './executors/availability-wiring.js';
 import { createTranscriptEventFanout } from './ledger/event-fanout.js';
@@ -58,7 +58,7 @@ import {
   PreamblesInvalidatedMessage,
   ChatPreamblesInvalidatedMessage,
   ChatBoardsInvalidatedMessage,
-} from '../../../common/ws-events.ts';
+} from '../../../contract/ws-events.ts';
 
 const logger = createLogger('server-events');
 

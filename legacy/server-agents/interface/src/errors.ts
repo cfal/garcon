@@ -1,4 +1,4 @@
-import type { JsonObject } from '@garcon/common/json';
+import type { JsonObject } from '@garcon/contract/json';
 
 export const AGENT_INTEGRATION_ERROR_CODES = [
   'AUTH_REQUIRED', 'AUTH_LOGIN_SESSION_MISMATCH', 'AUTH_LOGIN_CODE_INVALID', 'BINARY_NOT_FOUND', 'RATE_LIMITED',

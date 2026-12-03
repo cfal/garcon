@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
-import type { GitMutationResult } from '../../../../common/git.js';
+import type { GitMutationResult } from '../../../../contract/git.js';
 import { mapWithConcurrencyResult } from '../../common/concurrency.js';
 import { parseNumstatZ, parseUnmergedPaths } from './diff-file-list.js';
 import { GitDomainError } from './git-domain-error.js';

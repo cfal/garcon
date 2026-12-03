@@ -1,4 +1,4 @@
-//! Ports `common/runtime-shell.ts`.
+//! Ports `contract/runtime-shell.ts`.
 
 use crate::base_path::{InvalidBasePath, parse_base_path};
 

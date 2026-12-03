@@ -25,7 +25,7 @@ import {
   GENERATION_UI_SETTING_KEYS,
   DEFAULT_REMOTE_FEATURE_SETTINGS,
   normalizeRemoteFeatureSettings,
-} from '../../../../common/settings.js';
+} from '../../../../contract/settings.js';
 import {
   normalizeRemoteSettingsVersion,
   normalizeUiSettings,
@@ -44,9 +44,9 @@ import {
 import type { IChatRegistry } from '../chats/store.js';
 import type { RetainExecutorReferences } from '../executors/reference-writes.js';
 import type { DerivedChatNameInput } from '../chats/chat-title.js';
-import { isRecord } from '../../../../common/json.js';
-import type { ReorderChatRequest } from '../../../../common/chat-order-contracts.js';
-import type { ChatOrderIdComparator } from '../../../../common/chat-order-sort.js';
+import { isRecord } from '../../../../contract/json.js';
+import type { ReorderChatRequest } from '../../../../contract/chat-order-contracts.js';
+import type { ChatOrderIdComparator } from '../../../../contract/chat-order-sort.js';
 
 import type {
   ChatFolder,

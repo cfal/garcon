@@ -1,5 +1,5 @@
 import { AgentCallError, type ExecutionFilesService, type ExecutorCallOptions } from '@garcon/server-agent-interface';
-import { MAX_FILE_SAVE_BYTES, isFileRevision, parseDirectoryEntry, parseSaveTextRequest, parseSaveTextResponse } from '../../../../common/file-contracts.js';
+import { MAX_FILE_SAVE_BYTES, isFileRevision, parseDirectoryEntry, parseSaveTextRequest, parseSaveTextResponse } from '../../../../contract/file-contracts.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import type { RemoteSessions } from './executor-client.js';
 import { decodeFileData, invalidFileData } from '../transport/file-protocol.js';

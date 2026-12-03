@@ -5,7 +5,7 @@ import {
 	hasFileAttachmentSupport,
 	isImageAttachmentMimeType,
 	type FileAttachmentMimeTypes,
-} from '@garcon/common/attachments';
+} from '@garcon/contract/attachments';
 import { untrack } from 'svelte';
 
 export interface ChatAttachmentSupport {

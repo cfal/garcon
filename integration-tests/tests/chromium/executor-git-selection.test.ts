@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect, type Locator, type Page } from 'playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { effectiveExecutorId } from '../../../common/executors.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';

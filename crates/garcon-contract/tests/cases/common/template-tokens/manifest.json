@@ -1,5 +1,5 @@
 {
-  "module": "common/template-tokens.ts",
+  "module": "contract/template-tokens.ts",
   "tests": [
     "crates/garcon-contract/tests/interface_cases/template-token-recording.cases.ts"
   ],

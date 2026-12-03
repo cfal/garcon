@@ -1,4 +1,4 @@
-import { AMP_MODELS } from '@garcon/common/models';
+import { AMP_MODELS } from '@garcon/contract/models';
 import {
   AgentIntegrationError,
   type AgentChatReference,

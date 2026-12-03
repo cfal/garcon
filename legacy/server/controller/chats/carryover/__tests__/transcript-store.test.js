@@ -9,8 +9,8 @@ import {
   ToolResultMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '@garcon/common/chat-types';
-import { createCarryoverTranscript } from '@garcon/common/transcript-seed';
+} from '@garcon/contract/chat-types';
+import { createCarryoverTranscript } from '@garcon/contract/transcript-seed';
 import {
   CarryOverHistoryUnavailableError,
   CarryOverTranscriptStore,

@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { SetChatParentResponse } from '../../../common/chat-parent-contracts.js';
-import type { ForkRunCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { ChatListRefreshRequestedMessage } from '../../../common/ws-events.js';
+import type { SetChatParentResponse } from '../../../contract/chat-parent-contracts.js';
+import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { ChatListRefreshRequestedMessage } from '../../../contract/ws-events.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 
 test('parent edits persist, broadcast, and converge through real CLI processes without changing transcripts or order', async () => {

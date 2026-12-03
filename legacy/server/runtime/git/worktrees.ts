@@ -1,5 +1,5 @@
-import type { GitMutationResult } from '../../../../common/git.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import type { GitMutationResult } from '../../../../contract/git.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import path from "path";
 import { promises as fs } from "fs";
 import type {

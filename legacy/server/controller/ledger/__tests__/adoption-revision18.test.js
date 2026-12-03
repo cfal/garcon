@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import { TranscriptAdoptionService } from '../adoption.ts';
 import { TranscriptLedgerService } from '../service.ts';
 import { TranscriptLedgerStore } from '../store.ts';

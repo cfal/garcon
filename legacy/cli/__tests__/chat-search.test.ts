@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatSearchResponse } from '@garcon/common/chat-search';
-import { BashToolUseMessage, ThinkingMessage } from '@garcon/common/chat-types';
-import type { ChatMessagesRequest, TranscriptMessage } from '@garcon/common/chat-view';
+import type { ChatSearchResponse } from '@garcon/contract/chat-search';
+import { BashToolUseMessage, ThinkingMessage } from '@garcon/contract/chat-types';
+import type { ChatMessagesRequest, TranscriptMessage } from '@garcon/contract/chat-view';
 import { parseCliArgs, type ReadCliCommand, type SearchCliCommand } from '../args.js';
 import {
   buildSearchReadCommandArguments,

@@ -1,5 +1,5 @@
-import { isPermissionMode } from '../../../../common/chat-modes.ts';
-import { normalizeRemoteSettingsSnapshot } from '../../../../common/settings.ts';
+import { isPermissionMode } from '../../../../contract/chat-modes.ts';
+import { normalizeRemoteSettingsSnapshot } from '../../../../contract/settings.ts';
 
 export function hasExecutionDefaults(value: { executionDefaults: unknown }): boolean {
   return normalizeRemoteSettingsSnapshot({

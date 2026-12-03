@@ -1,6 +1,6 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
-import type { ToolUseChatMessage } from '@garcon/common/chat-types';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import type { ToolUseChatMessage } from '@garcon/contract/chat-types';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import type { AcpSessionUpdateNotification } from './protocol.js';
 
 export interface AcpSessionUpdateContext {

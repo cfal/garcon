@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
-import { parseGarconCommandRejection } from '../../../common/garcon-command-rejection.js';
-import { parseGarconTicketResult } from '../../../common/garcon-ticket-result.js';
-import { parseTicketDetail, parseTicketPage } from '../../../common/ticket-responses.js';
-import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
+import { parseGarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
+import { parseGarconTicketResult } from '../../../contract/garcon-ticket-result.js';
+import { parseTicketDetail, parseTicketPage } from '../../../contract/ticket-responses.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';

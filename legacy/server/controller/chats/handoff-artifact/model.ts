@@ -1,6 +1,6 @@
 import type {
   ChatHandoffArtifactExcludedEntryCount,
-} from '../../../../../common/chat-handoff-artifact-contracts.js';
+} from '../../../../../contract/chat-handoff-artifact-contracts.js';
 
 export interface HandoffArtifactChatMetadata {
   readonly id: string;

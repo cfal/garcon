@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { WebSocket as BrowserWebSocket, WebSocketRoute } from 'playwright';
 import { expect as browserExpect } from 'playwright/test';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../common/snippets.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 function pathnameOf(url: string): string {

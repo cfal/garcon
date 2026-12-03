@@ -1,4 +1,4 @@
-import type { ChatReloadProgress } from '../../../../common/ws-events.js';
+import type { ChatReloadProgress } from '../../../../contract/ws-events.js';
 import type { AgentDirectory } from '../agents/directory.js';
 import type { AgentChatEntry } from '../agents/session-types.js';
 import type { IChatRegistry } from '../chats/store.js';

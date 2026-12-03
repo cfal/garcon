@@ -1,6 +1,6 @@
-import type { GarconCommandIssue } from '../../../../common/garcon-commands.js';
-import { garconCommandRejectionContent, garconCommandRejectionGuidance } from '../../../../common/garcon-command-rejection.js';
-import type { AgentCommandsFeatureSettings } from '../../../../common/settings.js';
+import type { GarconCommandIssue } from '../../../../contract/garcon-commands.js';
+import { garconCommandRejectionContent, garconCommandRejectionGuidance } from '../../../../contract/garcon-command-rejection.js';
+import type { AgentCommandsFeatureSettings } from '../../../../contract/settings.js';
 import type { GarconCommandRejectionSource } from '../ledger/garcon-command-publication.js';
 import { AgentCommandReplies, type AgentCommandReplyContext } from './agent-command-replies.js';
 

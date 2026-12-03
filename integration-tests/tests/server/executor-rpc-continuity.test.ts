@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
-import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import type { ReadTextResponse, SaveTextResponse } from '../../../contract/file-contracts.js';
+import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

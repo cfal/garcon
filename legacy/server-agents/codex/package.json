@@ -10,7 +10,7 @@
     "typecheck": "bunx tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@garcon/common": "workspace:*",
+    "@garcon/contract": "workspace:*",
     "@garcon/server-agent-common": "workspace:*",
     "@garcon/server-agent-interface": "workspace:*",
     "acorn": "^8.19.0",

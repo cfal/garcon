@@ -1,7 +1,7 @@
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { RunAgentTurnOptions } from '../agents/session-types.js';
 import { CommandValidationError } from '../lib/command-validation-error.js';
-import { isImageAttachmentMimeType } from '../../../../common/attachments.js';
+import { isImageAttachmentMimeType } from '../../../../contract/attachments.js';
 
 export type AttachmentAgentCapabilities = Pick<
   AgentRegistryServiceContract,

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { TerminalMetadata, TerminalOutputChunk, TerminalStreamServerMessage } from '../../../common/terminal.js';
+import type { TerminalMetadata, TerminalOutputChunk, TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import type { TraceRecord } from '../trace-sink.js';
 import type { FixtureTraceAlias } from '../trace-literals.js';
 import { decodeTraceTests, serializeTraceTests } from '../trace-storage.js';

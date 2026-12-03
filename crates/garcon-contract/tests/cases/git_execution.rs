@@ -12,7 +12,7 @@ use crate::helpers::recorded_cases;
 fn gh_classification_cases_match() {
     recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/gh"),
-        "common/gh.ts",
+        "contract/gh.ts",
         |function, args| {
             let name = text(function, args.first())?;
             if function == "isGhMutation"
@@ -34,7 +34,7 @@ fn git_execution_classification_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/git-execution"
         ),
-        "common/git-execution.ts",
+        "contract/git-execution.ts",
         |function, args| {
             let name = text(function, args.first())?;
             match function {

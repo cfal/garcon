@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import { createFactoryTranscriptSource } from '../factory-transcript-source.js';
 
 function createDeps(overrides = {}) {

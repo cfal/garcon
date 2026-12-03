@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseChatMessage } from '../../../common/chat-types.js';
+import { parseChatMessage } from '../../../contract/chat-types.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { codexLedgerPath, codexRowValue, readCodexLedger } from '../../support/codex-ledger-probe.js';
 import {

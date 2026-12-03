@@ -1,7 +1,7 @@
 {
-  "module": "common/executors.ts",
+  "module": "contract/executors.ts",
   "tests": [
-    "common/__tests__/executors.test.js"
+    "contract/__tests__/executors.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/executors.jsonl",
   "guards": [],

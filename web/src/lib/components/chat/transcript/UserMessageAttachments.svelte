@@ -1,6 +1,6 @@
 <script lang="ts">
 	import FileText from '@lucide/svelte/icons/file-text';
-	import { isImageAttachmentMimeType } from '@garcon/common/attachments';
+	import { isImageAttachmentMimeType } from '@garcon/contract/attachments';
 	import type { ChatImage } from '$shared/chat-types';
 
 	let { attachments }: { attachments: ChatImage[] } = $props();

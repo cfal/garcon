@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { rm } from 'node:fs/promises';
-import type { RemoteSettingsSnapshot } from '../../common/settings.js';
-import type { SettingsChangedMessage } from '../../common/ws-events.js';
+import type { RemoteSettingsSnapshot } from '../../contract/settings.js';
+import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { GarconTestClient } from './garcon-client.js';
 import { createIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';

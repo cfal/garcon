@@ -1,4 +1,4 @@
-//! Ports common/start-selection.ts.
+//! Ports contract/start-selection.ts.
 
 use garcon_js::{OptionalNullable, json::Opaque};
 use serde::{Deserialize, Serialize};

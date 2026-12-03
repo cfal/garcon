@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import { createJsonlNativeForking } from '@garcon/server-agent-common/forking/jsonl-forking';
 import { createPathNativeSessionCodec } from '@garcon/server-agent-common/native-session/path-native-session';
 import {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { AgentIntegrationError, type AgentUsageReadRequest } from '@garcon/server-agent-interface';
-import type { AgentUsageReport } from '@garcon/common/usage';
+import type { AgentUsageReport } from '@garcon/contract/usage';
 import { rpcContinuity } from '../transport/rpc-protocol.js';
 import { rpcLane } from '../transport/rpc-routing.js';
 import { remoteFixture } from './integration-fixture.js';

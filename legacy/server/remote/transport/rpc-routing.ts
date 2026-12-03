@@ -4,7 +4,7 @@ import { isGitRpcMethod, type GitRpcMethods } from './git-protocol.js';
 import type { ExecutorRpcMethods } from './rpc-protocol.js';
 import type { RpcLane } from './rpc-lane.js';
 import { PRIMARY_SMALL_RPC_BYTES } from './limits.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import { DomainError } from '../../common/domain-error.js';
 
 type FixedMethod = Exclude<keyof ExecutorRpcMethods, keyof GitRpcMethods | 'controllerCli.request' | 'calls.reconcile'>;

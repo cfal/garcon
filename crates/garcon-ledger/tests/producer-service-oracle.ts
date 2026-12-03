@@ -1,4 +1,4 @@
-import { AssistantMessage, BashToolUseMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage, BashToolUseMessage } from '../../../contract/chat-types.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { PermissionNotActionableError } from '../../../legacy/server/controller/ledger/errors.ts';
 import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';

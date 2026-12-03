@@ -12,12 +12,12 @@ import {
   ChatReloadedMessage,
   ChatReloadProgressMessage,
   WsPongMessage,
-} from '../../../../common/ws-events.ts';
+} from '../../../../contract/ws-events.ts';
 import type {
   ChatProcessingSnapshotResult,
   ChatReloadProgress,
   ClientRequestErrorCode,
-} from '../../../../common/ws-events.ts';
+} from '../../../../contract/ws-events.ts';
 import {
   parseClientWsMessage,
   ChatSubscribeRequest,
@@ -25,16 +25,16 @@ import {
   ChatReloadCancelRequest,
   ReconnectStateQueryRequest,
   WsPingRequest,
-} from '../../../../common/ws-requests.ts';
-import type { ClientWsMessage } from '../../../../common/ws-requests.ts';
+} from '../../../../contract/ws-requests.ts';
+import type { ClientWsMessage } from '../../../../contract/ws-requests.ts';
 import type { IChatRegistry } from '../chats/store.js';
 import { isDomainError } from '../../common/domain-error.js';
 import type { ChatProcessingActivity } from '../chats/chat-processing-activity.js';
 import type {
   ResendCandidate,
   TranscriptReplayResult,
-} from '../../../../common/chat-view.js';
-import type { ChatTransientFeedSnapshot } from '../../../../common/chat-transient-feed.js';
+} from '../../../../contract/chat-view.js';
+import type { ChatTransientFeedSnapshot } from '../../../../contract/chat-transient-feed.js';
 import { createLogger } from '../../common/log.js';
 import type { ChatExecutionQueries } from '../chat-execution/chat-execution-coordinator.js';
 import type { ChatTransientFeedStore } from '../chats/chat-transient-feed.js';
@@ -59,13 +59,13 @@ type ChatViewsDep = {
     afterOrdinal: number,
     throughOrdinal?: number,
   ): Promise<TranscriptReplayResult>;
-  resendCandidates(chatId: string): readonly import('../../../../common/chat-view.js').ResendCandidate[];
+  resendCandidates(chatId: string): readonly import('../../../../contract/chat-view.js').ResendCandidate[];
 };
 // Serves the manual reload as a fresh view over the authoritative ledger.
 type TranscriptReload = (chatId: string, options: {
   readonly signal: AbortSignal;
   readonly onProgress: (progress: ChatReloadProgress) => void;
-}) => Promise<import('../../../../common/chat-view.js').TranscriptPage>;
+}) => Promise<import('../../../../contract/chat-view.js').TranscriptPage>;
 
 type WsRequestHandler = (
   data: ClientWsMessage,

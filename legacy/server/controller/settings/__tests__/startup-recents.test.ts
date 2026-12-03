@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { RecentAgentSetting } from '../../../../../common/settings.js';
-import { effectiveExecutorId } from '../../../../../common/executors.js';
+import type { RecentAgentSetting } from '../../../../../contract/settings.js';
+import { effectiveExecutorId } from '../../../../../contract/executors.js';
 import { dedupeRecentAgentSettings, sanitizeRecentAgentSettings } from '../startup-recents.js';
 
 const REMOTE = '22222222-2222-4222-8222-222222222222';

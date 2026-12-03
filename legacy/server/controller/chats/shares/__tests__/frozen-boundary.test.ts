@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { BackgroundTaskToolUseMessage, ScheduleToolUseMessage, ToolResultMessage } from '@garcon/common/chat-types';
+import { BackgroundTaskToolUseMessage, ScheduleToolUseMessage, ToolResultMessage } from '@garcon/contract/chat-types';
 import { storedProviderRows, storedRow } from '../../../ledger/__tests__/stored-rows.js';
 import { transcriptViewId } from '../../../ledger/contracts.js';
 import { runTranscriptRenderingTask } from '../../transcript-rendering/tasks.js';

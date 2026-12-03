@@ -1,4 +1,4 @@
-//! Ports `common/ticket-source-navigation.ts`.
+//! Ports `contract/ticket-source-navigation.ts`.
 
 use serde::Serialize;
 use serde_json::Value;

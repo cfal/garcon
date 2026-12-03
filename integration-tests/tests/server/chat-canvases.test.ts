@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatCanvas, CanvasListResponse, CanvasContent } from '../../../common/chat-canvas.js';
+import type { ChatCanvas, CanvasListResponse, CanvasContent } from '../../../contract/chat-canvas.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { writeFile, readFile, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';

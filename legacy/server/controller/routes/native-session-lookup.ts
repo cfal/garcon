@@ -3,7 +3,7 @@ import {
   parseNativeSessionLookupRequest,
   type NativeSessionLookupRequest,
   type NativeSessionLookupResponse,
-} from '../../../../common/native-session-lookup.js';
+} from '../../../../contract/native-session-lookup.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { jsonError } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';

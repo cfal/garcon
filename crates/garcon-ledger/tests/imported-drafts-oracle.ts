@@ -1,5 +1,5 @@
 import type { AgentImportedTranscriptRow } from '@garcon/server-agent-interface';
-import { parseChatMessage, type ChatMessage } from '../../../common/chat-types.ts';
+import { parseChatMessage, type ChatMessage } from '../../../contract/chat-types.ts';
 import { encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
 import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { frozenDrafts, importedDrafts } from '../../../legacy/server/controller/ledger/imported-drafts.ts';

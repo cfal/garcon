@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse,
   isTranscriptAnchor, transcriptAnchorCursor,
   type TranscriptAnchorPage, type TranscriptAnchorRequest,
-} from '../../../common/transcript-anchor-page.js';
+} from '../../../contract/transcript-anchor-page.js';
 import { seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 

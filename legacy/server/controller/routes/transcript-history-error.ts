@@ -1,4 +1,4 @@
-import type { UnavailableChatHistoryResponse } from '../../../../common/chat-view.js';
+import type { UnavailableChatHistoryResponse } from '../../../../contract/chat-view.js';
 import { DomainError } from '../../common/domain-error.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import { createLogger } from '../../common/log.js';

@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AgentCallError } from '@garcon/server-agent-interface';
-import { FILE_CONTEXT_SEPARATOR, stripResolvedFileMentionContext } from '@garcon/common/file-mention-context';
+import { FILE_CONTEXT_SEPARATOR, stripResolvedFileMentionContext } from '@garcon/contract/file-mention-context';
 import { ProjectService } from '../project-service.js';
 import { toNativePath, toExecutorPath } from '../../../common/executor-path.js';
-import { isWithinExecutorPath } from '../../../../../common/executor-path.js';
+import { isWithinExecutorPath } from '../../../../../contract/executor-path.js';
 import { remoteFixture } from '../../../remote/__tests__/integration-fixture.js';
 
 const roots: string[] = [];

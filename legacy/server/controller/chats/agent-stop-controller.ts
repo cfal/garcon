@@ -1,4 +1,4 @@
-import type { GarconStopAgentCommand } from '../../../../common/garcon-stop-agent.js';
+import type { GarconStopAgentCommand } from '../../../../contract/garcon-stop-agent.js';
 import type { ChatCommandService } from '../commands/chat-command-service.js';
 import type { AgentCommandSource } from '../ledger/garcon-command-publication.js';
 import { AgentCommandReplies, type AgentCommandContext } from './agent-command-replies.js';

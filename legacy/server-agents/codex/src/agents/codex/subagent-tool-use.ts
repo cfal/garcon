@@ -4,7 +4,7 @@ import {
   type CodexSubagentAction,
   type CodexSubagentDetails,
   type CodexSubagentInputItem,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 
 const CODEX_SUBAGENT_ACTION_SET = new Set<string>(CODEX_SUBAGENT_ACTIONS);
 const MULTI_AGENT_V1_PREFIX = 'multi_agent_v1.';

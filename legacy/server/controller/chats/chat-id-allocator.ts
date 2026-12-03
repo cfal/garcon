@@ -1,4 +1,4 @@
-import { chatIdFromEpochMicroseconds, type ChatId } from '../../../../common/chat-id.js';
+import { chatIdFromEpochMicroseconds, type ChatId } from '../../../../contract/chat-id.js';
 import type { IChatRegistry } from './store.js';
 
 const MAX_ALLOCATION_ATTEMPTS = 10_000;

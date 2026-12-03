@@ -1,6 +1,6 @@
-import type { GitMethod } from '@garcon/common/git';
-import type { ExecutionGitRequests, ExecutionGitResults, ExecutionGhResults } from '@garcon/common/git-execution';
-import type { GhRequests } from '@garcon/common/gh';
+import type { GitMethod } from '@garcon/contract/git';
+import type { ExecutionGitRequests, ExecutionGitResults, ExecutionGhResults } from '@garcon/contract/git-execution';
+import type { GhRequests } from '@garcon/contract/gh';
 import type { ExecutorCallOptions } from './resources.js';
 
 export type ExecutionGitService = {

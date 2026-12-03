@@ -1,4 +1,4 @@
-//! Ports common/garcon-agent-request.ts.
+//! Ports contract/garcon-agent-request.ts.
 
 use std::sync::LazyLock;
 

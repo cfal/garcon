@@ -12,7 +12,7 @@ use crate::{
 fn snippets_cases_match() {
     recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/snippets"),
-        "common/snippets.ts",
+        "contract/snippets.ts",
         |function, args| {
             let string_arg = |index| {
                 text(function, args.get(index))?.ok_or_else(|| CaseError::unhandled(function))

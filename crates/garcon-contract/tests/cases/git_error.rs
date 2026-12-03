@@ -1,4 +1,4 @@
-//! The recorded cases of `common/git-error.ts`.
+//! The recorded cases of `contract/git-error.ts`.
 
 use garcon_cases::{CaseError, text, unknown};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode, is_git_service_error_code};
@@ -31,7 +31,7 @@ fn dispatch_git_error(function: &str, args: &[Value]) -> Result<Value, CaseError
 fn git_error_cases_match() {
     helpers::recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/git-error"),
-        "common/git-error.ts",
+        "contract/git-error.ts",
         dispatch_git_error,
     );
 }

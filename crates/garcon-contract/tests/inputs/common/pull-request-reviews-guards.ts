@@ -1,4 +1,4 @@
-import type { PullRequestReviewRunState } from '../../../../../common/pull-request-reviews.ts';
+import type { PullRequestReviewRunState } from '../../../../../contract/pull-request-reviews.ts';
 
 const states: readonly PullRequestReviewRunState[] = [
   'queued', 'reviewing', 'needs-input', 'completed', 'outdated', 'failed', 'stopped', 'interrupted',

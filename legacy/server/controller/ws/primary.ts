@@ -1,5 +1,5 @@
-import { isTerminalStreamClientMessageType } from '../../../../common/ws-protocol.js';
-import { isRecord } from '../../../../common/json.js';
+import { isTerminalStreamClientMessageType } from '../../../../contract/ws-protocol.js';
+import { isRecord } from '../../../../contract/json.js';
 import type { ChatHandler } from './chat.js';
 import type { TerminalStreamHandler } from './terminal-stream.js';
 import type { PrimaryWebSocket } from './primary-delivery.js';

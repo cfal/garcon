@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ToolResultMessage, type ToolUseChatMessage } from '@garcon/common/chat-types';
-import { isRecord } from '@garcon/common/json';
-import { toolResultTextPart } from '@garcon/common/tool-result-content';
+import { ToolResultMessage, type ToolUseChatMessage } from '@garcon/contract/chat-types';
+import { isRecord } from '@garcon/contract/json';
+import { toolResultTextPart } from '@garcon/contract/tool-result-content';
 import { asObject, asString } from '@garcon/server-agent-common/acp/event-converter';
 import { planOrScheduleResult } from './plan-schedule-result.js';
 import { prefersReportContent, rawOutputText } from './report-text.js';

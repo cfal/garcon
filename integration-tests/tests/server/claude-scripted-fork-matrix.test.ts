@@ -7,8 +7,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
-import { isRecord } from '../../../common/json.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { isRecord } from '../../../contract/json.js';
 import {
   assistantContents,
   countUserContent,

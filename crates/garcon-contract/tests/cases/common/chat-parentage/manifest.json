@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-parentage.ts",
+  "module": "contract/chat-parentage.ts",
   "tests": [
-    "common/__tests__/chat-parentage.test.js"
+    "contract/__tests__/chat-parentage.test.js"
   ],
   "inputs": null,
   "guards": [

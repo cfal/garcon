@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import type { CodexProviderConfig } from '../runtime-types.js';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 import { resolveCodexCli } from './cli.js';
 import { appendCodexConfigArgs } from './config-overrides.js';
 import { buildCodexEnv, codexSandboxSettings } from './request-builders.js';

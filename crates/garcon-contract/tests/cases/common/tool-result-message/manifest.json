@@ -1,5 +1,5 @@
 {
-  "module": "common/tool-result-message.ts",
+  "module": "contract/tool-result-message.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/tool-result-message.jsonl",
   "guards": [],

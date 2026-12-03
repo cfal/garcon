@@ -1,9 +1,9 @@
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import { isAgentId, type AgentModelOption } from '../../../../common/agents.js';
-import { normalizeThinkingMode, type ThinkingMode } from '../../../../common/chat-modes.js';
-import { isRecord } from '../../../../common/json.js';
-import { parseExecutorId } from '../../../../common/executors.js';
-import { generationSelectionExecutorError } from '../../../../common/settings.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import { isAgentId, type AgentModelOption } from '../../../../contract/agents.js';
+import { normalizeThinkingMode, type ThinkingMode } from '../../../../contract/chat-modes.js';
+import { isRecord } from '../../../../contract/json.js';
+import { parseExecutorId } from '../../../../contract/executors.js';
+import { generationSelectionExecutorError } from '../../../../contract/settings.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 
 type GenerationModelMap = Record<string, AgentModelOption[]>;

@@ -1,4 +1,4 @@
-//! Ports `common/usage.ts`.
+//! Ports `contract/usage.ts`.
 
 use std::sync::LazyLock;
 

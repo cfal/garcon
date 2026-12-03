@@ -22,7 +22,7 @@ const { resetServerConfigForTests } = await import('../../config.js');
 const { PrimarySocketDelivery } = await import('../primary-delivery.js');
 const { WebSocketAdmissionController } = await import('../../../common/websocket-capacity.js');
 const { createServerSocketHandlers } = await import('../server-sockets.js');
-const { AUTH_UNAVAILABLE_CLOSE_CODE, AUTH_UNAVAILABLE_CLOSE_REASON } = await import('../../../../../common/ws-auth.js');
+const { AUTH_UNAVAILABLE_CLOSE_CODE, AUTH_UNAVAILABLE_CLOSE_REASON } = await import('../../../../../contract/ws-auth.js');
 
 const previousConfig = process.env.GARCON_CONFIG_DIR;
 let directory;
