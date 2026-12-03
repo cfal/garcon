@@ -1,6 +1,6 @@
 //! Replaying a recording against a port through a dispatcher.
 
-use std::path::Path;
+use std::{collections::BTreeMap, ops::RangeInclusive, path::Path};
 
 use serde_json::{Map, Value, json};
 
@@ -99,11 +99,13 @@ impl CaseError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
+    /// Cases exercised by the native dispatcher, excluding native retirements.
     pub total: usize,
     pub passed: usize,
     // Cases whose recorded result has a wildcard, which match less than exactly.
     pub with_wildcards: usize,
     pub known_differences: usize,
+    pub native_retired: usize,
 }
 
 struct Failure<'a> {
@@ -214,20 +216,31 @@ where
             passed: total - failures.len(),
             with_wildcards,
             known_differences,
+            native_retired: 0,
         },
         failures,
     }
 }
 
 fn summary(report: &Report<'_>) -> String {
-    format!(
+    let mut summary = format!(
         "{}: {}/{} unit cases match ({} with wildcards, {} known differences)",
         report.module,
         report.stats.passed - report.stats.known_differences,
         report.stats.total,
         report.stats.with_wildcards,
         report.stats.known_differences,
-    )
+    );
+    let retired = report.stats.native_retired;
+    if retired != 0 {
+        use std::fmt::Write;
+        let _ = write!(
+            summary,
+            "; {retired} native-retired of {} recorded",
+            report.stats.total + retired,
+        );
+    }
+    summary
 }
 
 /// Failures that differ the same way share one field and kind, so one port
@@ -336,19 +349,101 @@ pub struct ReplayOptions<'a> {
     pub result_order_exceptions: &'a [ResultOrderException<'a>],
 }
 
+/// Native bindings for removed contracts. The original still replays the entire corpus.
+pub struct NativeRetirements<'a> {
+    pub sha256: &'a str,
+    /// Exact recorded IDs, grouped as `(function, first..=last)`.
+    pub cases: &'a [(&'a str, RangeInclusive<usize>)],
+}
+
+impl NativeRetirements<'_> {
+    fn apply(self, recording: &mut manifest::Recording) -> usize {
+        let module = &recording.module;
+        assert_eq!(
+            recording.sha256, self.sha256,
+            "{module}: stale retirement digest"
+        );
+        assert!(!self.cases.is_empty(), "{module}: empty native retirement");
+        let mut ids = BTreeMap::new();
+        for (function, numbers) in self.cases {
+            assert!(
+                !numbers.is_empty(),
+                "{module}: empty retirement range for {function}"
+            );
+            for number in numbers.clone() {
+                let id = format!("{function}#{number}");
+                assert!(
+                    ids.insert(id, (*function, false)).is_none(),
+                    "{module}: duplicate retirement {function}#{number}"
+                );
+            }
+        }
+        recording.cases.retain(|case| {
+            let Some((function, seen)) = ids.get_mut(&case.id) else {
+                return true;
+            };
+            assert!(
+                !*seen && case.function == *function,
+                "{module}: duplicate or misbound recorded case {}",
+                case.id
+            );
+            assert!(
+                case.known.is_none(),
+                "{module}: retired case {} still has a known difference",
+                case.id
+            );
+            *seen = true;
+            false
+        });
+        for (id, (_, seen)) in &ids {
+            assert!(*seen, "{module}: retirement names missing case {id}");
+        }
+        ids.len()
+    }
+}
+
+/// Validates the full corpus and retires only the named native IDs before dispatch.
+pub fn replay_with_native_retirements<F>(
+    cases_dir: impl AsRef<Path>,
+    retirements: NativeRetirements<'_>,
+    dispatch: F,
+) -> Stats
+where
+    F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
+{
+    run_replay(
+        cases_dir.as_ref(),
+        ReplayOptions::default(),
+        Some(retirements),
+        dispatch,
+    )
+}
+
 /// Replays with explicitly scoped result order exceptions. Each exception
 /// must match at least one structurally comparable result subtree.
 pub fn replay_with_options<F>(
     cases_dir: impl AsRef<Path>,
     options: ReplayOptions<'_>,
+    dispatch: F,
+) -> Stats
+where
+    F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
+{
+    run_replay(cases_dir.as_ref(), options, None, dispatch)
+}
+
+fn run_replay<F>(
+    cases_dir: &Path,
+    options: ReplayOptions<'_>,
+    retirements: Option<NativeRetirements<'_>>,
     mut dispatch: F,
 ) -> Stats
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
 {
     let mut exceptions = OrderExceptions::new(options.result_order_exceptions);
-    let recording =
-        manifest::read(cases_dir.as_ref()).unwrap_or_else(|message| panic!("{message}"));
+    let mut recording = manifest::read(cases_dir).unwrap_or_else(|message| panic!("{message}"));
+    let retired = retirements.map_or(0, |retirements| retirements.apply(&mut recording));
     let mut count = 0;
     for (case, paths) in wildcard_cases(&recording) {
         println!("  WILDCARD {case} at {}", paths.join(", "));
@@ -360,7 +455,8 @@ where
         "{}: expected {expected_wildcards} wildcard cases, found {count}",
         recording.module,
     );
-    let report = check(&recording, &mut dispatch, count, &mut exceptions);
+    let mut report = check(&recording, &mut dispatch, count, &mut exceptions);
+    report.stats.native_retired = retired;
     let unused = exceptions.report();
     assert!(
         unused.is_empty(),
@@ -544,6 +640,74 @@ mod tests {
     }
 
     #[test]
+    fn retirement_replays_the_remaining_ids_of_the_same_function() {
+        let (dir, recording) = recording(&[
+            ("parse", json!([0]), json!([0])),
+            ("parse", json!([1]), json!([1])),
+            ("parse", json!([2]), json!([2])),
+        ]);
+        let mut calls = Vec::new();
+        let stats = replay_with_native_retirements(
+            dir.path(),
+            NativeRetirements {
+                sha256: &recording.sha256,
+                cases: &[("parse", 1..=1)],
+            },
+            |function, args| {
+                calls.extend_from_slice(args);
+                echo(function, args)
+            },
+        );
+        assert_eq!(calls, [json!(0), json!(2)]);
+        assert_eq!((stats.passed, stats.total, stats.native_retired), (2, 2, 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "stale retirement digest")]
+    fn retirement_rejects_a_different_valid_recording() {
+        let (dir, _) = recording(&[("parse", json!([0]), json!([0]))]);
+        replay_with_native_retirements(
+            dir.path(),
+            NativeRetirements {
+                sha256: "obsolete",
+                cases: &[("parse", 0..=0)],
+            },
+            echo,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "retirement names missing case parse#1")]
+    fn retirement_rejects_an_unknown_id() {
+        let (dir, recording) = recording(&[("parse", json!([0]), json!([0]))]);
+        replay_with_native_retirements(
+            dir.path(),
+            NativeRetirements {
+                sha256: &recording.sha256,
+                cases: &[("parse", 1..=1)],
+            },
+            echo,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "FAIL context#1 at $ (unhandled)")]
+    fn retirement_does_not_allow_an_unhandled_survivor() {
+        let (dir, recording) = recording(&[
+            ("probe", json!([]), json!([])),
+            ("context", json!([]), json!([])),
+        ]);
+        replay_with_native_retirements(
+            dir.path(),
+            NativeRetirements {
+                sha256: &recording.sha256,
+                cases: &[("probe", 0..=0)],
+            },
+            |function, _| Err(CaseError::unhandled(function)),
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "expected 0 wildcard cases, found 2")]
     fn replay_rejects_unacknowledged_wildcard_cases() {
         let (directory, _) = recording(&[
@@ -600,6 +764,7 @@ mod tests {
                 passed: 3,
                 with_wildcards: 0,
                 known_differences: 0,
+                native_retired: 0,
             }
         );
     }
@@ -890,6 +1055,7 @@ mod tests {
                 passed: 2,
                 with_wildcards: 2,
                 known_differences: 0,
+                native_retired: 0,
             }
         );
     }
