@@ -6,7 +6,6 @@ use garcon_base::http_error::json_error_from_unknown;
 use garcon_stores::auth::service::AuthService;
 use http::Request;
 use http::header::HOST;
-use subtle::ConstantTimeEq;
 use url::Url;
 
 use crate::http_route::route_error;
@@ -17,15 +16,11 @@ use crate::listener::HttpRequest;
 
 pub struct HttpAuthentication {
     service: Rc<AuthService>,
-    local_capability: String,
 }
 
 impl HttpAuthentication {
-    pub fn new(service: Rc<AuthService>, local_capability: String) -> Self {
-        Self {
-            service,
-            local_capability,
-        }
+    pub fn new(service: Rc<AuthService>) -> Self {
+        Self { service }
     }
 }
 
@@ -36,13 +31,6 @@ impl AuthenticateHttpRequest for HttpAuthentication {
     ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
         Box::pin(async move {
             let token = get_token_from_request(request);
-            if !self.local_capability.is_empty()
-                && token.as_ref().is_some_and(|token| {
-                    bool::from(token.as_bytes().ct_eq(self.local_capability.as_bytes()))
-                })
-            {
-                return Ok(ServerPrincipal::Local);
-            }
             let claims = match self
                 .service
                 .tokens
@@ -130,15 +118,12 @@ mod tests {
         let store = AuthAccountStore::open(root.to_str().unwrap(), clock.clone())
             .await
             .unwrap();
-        HttpAuthentication::new(
-            Rc::new(AuthService::new(
-                store,
-                AuthTokens::new("30d".into(), clock.clone()),
-                Rc::new(BunPasswords),
-                clock,
-            )),
-            CAPABILITY.into(),
-        )
+        HttpAuthentication::new(Rc::new(AuthService::new(
+            store,
+            AuthTokens::new("30d".into(), clock.clone()),
+            Rc::new(BunPasswords),
+            clock,
+        )))
     }
 
     fn bearer(token: &[u8]) -> HttpRequest {
@@ -185,14 +170,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accepts_the_process_scoped_local_capability_before_jwt_verification() {
+    async fn rejects_an_obsolete_cli_capability_on_the_public_listener() {
         let root = tempfile::tempdir().unwrap();
         let auth = authentication(root.path()).await;
         let request = bearer(format!("Bearer {CAPABILITY}").as_bytes());
-        assert!(matches!(
-            auth.authenticate(&request).await,
-            Ok(ServerPrincipal::Local)
-        ));
+        let response = auth.authenticate(&request).await.err().unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(
+            response_json(&response)["errorCode"],
+            "AUTH_SESSION_INVALID"
+        );
     }
 
     #[tokio::test]

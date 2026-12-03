@@ -23,6 +23,7 @@ garcon-chats = { path = "../garcon-chats" }
 garcon-contract.workspace = true
 garcon-execution.workspace = true
 garcon-interface.workspace = true
+garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
 garcon-link.workspace = true
@@ -36,7 +37,6 @@ regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"
-subtle = "2"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tokio-util = { workspace = true, features = ["io", "rt"] }

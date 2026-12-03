@@ -295,10 +295,7 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
             server_instance_id: None,
             shutting_down: Rc::new(Cell::new(false)),
         },
-        Rc::new(HttpAuthentication::new(
-            auth,
-            "fixture-local-capability".into(),
-        )),
+        Rc::new(HttpAuthentication::new(auth)),
     );
 
     for (path, method) in requests {

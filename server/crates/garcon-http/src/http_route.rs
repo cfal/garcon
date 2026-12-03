@@ -357,14 +357,16 @@ pub fn cli_instance_mismatch<B>(
 ) -> Option<RouteResponse> {
     let header = HeaderName::try_from(CLI_SERVER_INSTANCE_HEADER).ok()?;
     let supplied = fetch_header_value(request.headers(), &header)?;
-    (Some(supplied.as_ref()) != expected).then(|| {
-        route_error(
-            "Garcon restarted; start a new CLI invocation",
-            409.0,
-            Some("CLI_CONTROLLER_CHANGED"),
-            Some(false),
-        )
-    })
+    (Some(supplied.as_ref()) != expected).then(cli_controller_changed)
+}
+
+pub(crate) fn cli_controller_changed() -> RouteResponse {
+    route_error(
+        "Garcon restarted; start a new CLI invocation",
+        409.0,
+        Some("CLI_CONTROLLER_CHANGED"),
+        Some(false),
+    )
 }
 
 pub fn shutting_down() -> RouteResponse {

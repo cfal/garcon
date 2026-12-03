@@ -10,7 +10,6 @@ use garcon_js::path::native;
 use garcon_js::{Number, is_integer, parse_int, trim};
 use garcon_stores::executors::public_url::parse_public_url;
 use serde::Serialize;
-use url::Url;
 
 pub const HELP_OPTIONS: &str = include_str!("help.txt");
 
@@ -65,7 +64,6 @@ pub struct ServerConfig {
     pub auth_disabled: bool,
     pub trust_proxy_enabled: bool,
     pub http_compression_enabled: bool,
-    pub runtime_origin: Option<String>,
     pub web_build_dir: String,
     pub rollback_carry_over_migration: bool,
 }
@@ -108,6 +106,15 @@ pub fn parse_server_config(
     args: &[String],
     environment: &ConfigEnvironment<'_>,
 ) -> Result<ServerConfig, ConfigError> {
+    if args
+        .iter()
+        .any(|argument| argument == "--runtime-origin" || argument.starts_with("--runtime-origin="))
+    {
+        return Err(ConfigError::Invalid(
+            "--runtime-origin has been removed; the CLI connects to the private local endpoint."
+                .into(),
+        ));
+    }
     let explicit_config = cli_value(args, CliValueFlag::ConfigDir)?;
     let home = if cfg!(windows) {
         environment.process_home
@@ -202,7 +209,6 @@ pub fn parse_server_config(
         trust_proxy_enabled: has_flag(args, "--trust-proxy")
             || environment.boolean("GARCON_TRUST_PROXY", false)?,
         http_compression_enabled: environment.boolean("GARCON_HTTP_COMPRESSION", true)?,
-        runtime_origin: parse_runtime_origin(cli_value(args, CliValueFlag::RuntimeOrigin)?)?,
         web_build_dir: environment.value("GARCON_WEB_BUILD_DIR").map_or_else(
             || resolve_path(environment.server_root, "web/build"),
             |path| resolve_path(&cwd, path),
@@ -221,7 +227,6 @@ enum CliValueFlag {
     ProjectBaseDir,
     PublicUrl,
     BasePath,
-    RuntimeOrigin,
 }
 
 impl CliValueFlag {
@@ -235,7 +240,6 @@ impl CliValueFlag {
             Self::ProjectBaseDir => ("--project-base-dir", "<directory>"),
             Self::PublicUrl => ("--public-url", "<url>"),
             Self::BasePath => ("--base-path", "<path>"),
-            Self::RuntimeOrigin => ("--runtime-origin", "<origin>"),
         }
     }
 }
@@ -372,25 +376,6 @@ fn parse_workspace(
 
 fn resolve_path(cwd: &str, path: &str) -> String {
     native::resolve(cwd, &[path])
-}
-
-fn parse_runtime_origin(value: Option<&str>) -> Result<Option<String>, ConfigError> {
-    let Some(value) = value else { return Ok(None) };
-    let url = Url::parse(value)
-        .map_err(|_| ConfigError::Invalid(format!("Invalid --runtime-origin value: {value}")))?;
-    if url.scheme() != "http" || url.path() != "/" || has_url_suffix(&url) {
-        return Err(ConfigError::Invalid(format!(
-            "Invalid --runtime-origin value: {value}. Must be an http origin such as http://127.0.0.1:8080."
-        )));
-    }
-    Ok(Some(url.origin().ascii_serialization()))
-}
-
-fn has_url_suffix(url: &Url) -> bool {
-    !url.username().is_empty()
-        || url.password().is_some_and(|value| !value.is_empty())
-        || url.query().is_some_and(|value| !value.is_empty())
-        || url.fragment().is_some_and(|value| !value.is_empty())
 }
 
 fn parse_auth_disabled(

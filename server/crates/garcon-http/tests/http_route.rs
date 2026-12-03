@@ -9,8 +9,7 @@ use bytes::Bytes;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error;
-use garcon_base::server_runtime::ServerRuntimeState;
-use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, ServerRuntimeIdentity};
+use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use garcon_http::compose_routes;
 use garcon_http::compression::Encoding;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter, cli_instance_mismatch};
@@ -1038,18 +1037,7 @@ async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::R
         clock,
     ));
     let auth = routes::auth::AuthRoutes::new(service, false, false).unwrap();
-    let runtime = Rc::new(ServerRuntimeState {
-        identity: ServerRuntimeIdentity {
-            schema_version: 1,
-            instance_id: "fixture-instance".into(),
-            workspace_dir: "/fixture/workspace".into(),
-            started_at: "2026-01-01T00:00:00.000Z".into(),
-        },
-        local_capability: "garcon_local_fixture".into(),
-    });
     routes::create_edge_routes(
-        runtime,
-        Some("fixture".into()),
         routes::r#static::StaticRoutes {
             web_build_dir,
             base_path: "/tools".into(),
@@ -1366,7 +1354,7 @@ async fn native_routes_cover_the_original_inventory() {
 }
 
 #[tokio::test]
-async fn native_routes_serve_the_shell_and_runtime_with_their_original_access_rules() {
+async fn native_routes_serve_the_browser_shell_but_not_cli_discovery() {
     LocalSet::new().run_until(async {
         let build = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();
@@ -1384,24 +1372,20 @@ async fn native_routes_serve_the_shell_and_runtime_with_their_original_access_ru
         assert!(shell.starts_with("HTTP/1.1 200 "), "{shell}");
         assert!(shell.contains(r#"href="/tools/site.webmanifest""#), "{shell}");
         assert!(shell.contains("<title>Garcon</title>"), "{shell}");
-        let runtime = exchange(addr, "GET", "/tools/api/v1/runtime?challenge=invalid", HOST).await;
-        assert!(runtime.starts_with("HTTP/1.1 400 "), "{runtime}");
-        assert!(runtime.contains("cache-control: no-store"), "{runtime}");
-        assert!(runtime.ends_with(r#"{"error":"challenge must be 32-byte base64url data"}"#), "{runtime}");
         let challenge = "A".repeat(43);
-        let proof = exchange(addr, "GET", &format!("/tools/api/v1/runtime?challenge={challenge}"), HOST).await;
-        assert!(proof.starts_with("HTTP/1.1 200 "), "{proof}");
-        let (_, body) = proof.split_once("\r\n\r\n").unwrap();
-        let json = garcon_js::json::parse(body).unwrap();
-        assert_eq!(json["schemaVersion"], 1.0);
-        assert_eq!(json["instanceId"], "fixture-instance");
-        assert_eq!(json["proof"].as_str().unwrap().len(), 43);
-        let context = exchange(addr, "GET", "/tools/api/v1/cli/context", HOST).await;
-        assert!(context.starts_with("HTTP/1.1 401 "), "{context}");
-        let context = exchange(addr, "GET", "/tools/api/v1/cli/context", AUTHORIZED).await;
-        assert!(context.starts_with("HTTP/1.1 200 "), "{context}");
-        assert!(context.contains("cache-control: no-store"), "{context}");
-        assert!(context.ends_with(r#"{"serverInstanceId":"fixture-instance","defaultExecutorId":"local","workspaceName":"fixture"}"#), "{context}");
+        for path in [
+            "/tools/api/v1/runtime?challenge=invalid".into(),
+            format!("/tools/api/v1/runtime?challenge={challenge}"),
+            "/tools/api/v1/cli/context".into(),
+        ] {
+            for headers in [HOST, AUTHORIZED] {
+                let get = exchange(addr, "GET", &path, headers).await;
+                assert!(get.starts_with("HTTP/1.1 404 "), "{get}");
+                let head = exchange(addr, "HEAD", &path, headers).await;
+                assert!(head.starts_with("HTTP/1.1 404 "), "{head}");
+                assert!(head.ends_with("\r\n\r\n"), "{head}");
+            }
+        }
         shutdown.cancel();
     }).await;
 }

@@ -42,7 +42,7 @@ pub fn create_prompt_refinement_routes<C: Clock + 'static>(
         let services = services.clone();
         let limiter = limiter.clone();
         async move {
-            if let Err(error) = limiter.check(request.headers(), Some(context.peer.ip())) {
+            if let Err(error) = limiter.check(request.headers(), context.peer_ip()) {
                 return Ok(json_error(
                     error.to_string(),
                     429.0,
