@@ -111,7 +111,7 @@ test.skipIf(process.platform !== 'linux')('does not retry an unrelated Openbox f
 });
 
 test.skipIf(process.platform !== 'linux')('reports a signalled Openbox as an exit, not a timeout', async () => {
-  const result = await runSmoke('signalled', { startupMs: 350 });
+  const result = await runSmoke('signalled');
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('Openbox exited before becoming ready (SIGABRT)');
   expect(result.stderr).not.toContain('Openbox did not become ready');
