@@ -140,7 +140,15 @@ async fn check_publication(phase: &'static str, committed: bool) {
     let sentinel = controller.json("POST", ROWS, Some(row(SENTINEL))).await;
     let sentinel_ordinal = sentinel["ordinal"].as_u64().unwrap();
     let rows = read();
-    for id in ["publication-run", FIRST, SECOND, SENTINEL] {
+    let contender = ledger
+        .find_submission_row(CHAT, &view, SECOND)
+        .unwrap()
+        .expect("missing SQLite contender");
+    assert_eq!(
+        second["ordinal"], contender.ordinal,
+        "contender receipt differs from its SQLite row"
+    );
+    for id in ["publication-run", FIRST, SENTINEL] {
         assert!(
             ledger
                 .find_submission_row(CHAT, &view, id)
@@ -149,7 +157,10 @@ async fn check_publication(phase: &'static str, committed: bool) {
             "missing SQLite row {id}"
         );
     }
-    assert_eq!(rows.last().unwrap().ordinal, sentinel_ordinal);
+    assert!(
+        rows.iter().map(|row| row.ordinal).eq(1..=sentinel_ordinal),
+        "sparse SQLite ledger through sentinel {sentinel_ordinal}"
+    );
     let terminals = rows
         .iter()
         .filter_map(|row| match row.data {
@@ -172,6 +183,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
         let mut frontier = baseline;
         let mut finished = 0;
         let mut stopped = 0;
+        let mut idle = false;
         for event in events {
             if event["chatId"] != CHAT {
                 continue;
@@ -182,18 +194,27 @@ async fn check_publication(phase: &'static str, committed: bool) {
                         event["transcriptViewId"], *view_id,
                         "{label}: wrong published view"
                     );
+                    let first = event["firstOrdinal"].as_u64().unwrap();
                     assert_eq!(
-                        event["firstOrdinal"],
+                        first,
                         frontier + 1,
                         "{label}: noncontiguous publication after {frontier}"
                     );
                     let last = event["lastOrdinal"].as_u64().unwrap();
+                    assert!(
+                        last >= first,
+                        "{label}: reversed ordinal range {first}..{last}"
+                    );
                     let batch = rows
                         .get(frontier as usize..last as usize)
-                        .filter(|batch| !batch.is_empty())
                         .unwrap_or_else(|| {
                             panic!("{label}: invalid ordinal range after {frontier} through {last}")
                         });
+                    assert_eq!(
+                        batch.len() as u64,
+                        last - first + 1,
+                        "{label}: ordinal span length"
+                    );
                     assert_eq!(
                         event["messages"],
                         json!(ledger_rows_to_transcript_messages(CHAT, batch)),
@@ -238,11 +259,14 @@ async fn check_publication(phase: &'static str, committed: bool) {
                     );
                     stopped += 1;
                 }
-                Some("chat-processing-updated") if event["phase"].is_null() => {
+                Some("chat-processing-updated")
+                    if event.get("phase").is_some_and(Value::is_null) =>
+                {
                     assert!(
                         frontier >= terminal,
                         "{label}: idle preceded durable row {terminal}"
                     );
+                    idle = true;
                 }
                 Some("agent-run-failed" | "chat-transcript-replaced") => {
                     panic!("{label}: unexpected {event}")
@@ -256,6 +280,7 @@ async fn check_publication(phase: &'static str, committed: bool) {
         );
         assert_eq!(finished, 1, "{label}: terminal multiplicity");
         assert_eq!(stopped, 1, "{label}: Stop notice multiplicity");
+        assert!(idle, "{label}: missing terminal idle projection");
     }
     controller.kill().await;
 }
