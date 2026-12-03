@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       canary_dry_run:
-        description: Verify Linux canary assets and print the publication plan without changes
+        description: Build and verify Linux musl canary archives and print the publication plan without changes
         type: boolean
         default: false
 
@@ -233,9 +233,91 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "$GITHUB_REF_NAME" --generate-notes --notes-file docs/release-notes.md
 
+  canary-musl:
+    name: Build canary musl binaries
+    if: >-
+      github.repository == 'cfal/garcon' && (github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain and the x86-64 musl target
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the four static binaries
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: >-
+          cargo +1.99.1 build --locked --profile dist --target x86_64-unknown-linux-musl
+          --bin garcon-server --bin garcon-controller --bin garcon-executor --bin garcon-cli
+      - name: Upload canary binaries
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: canary-musl-binaries
+          path: |
+            target/x86_64-unknown-linux-musl/dist/garcon-server
+            target/x86_64-unknown-linux-musl/dist/garcon-controller
+            target/x86_64-unknown-linux-musl/dist/garcon-executor
+            target/x86_64-unknown-linux-musl/dist/garcon-cli
+          if-no-files-found: error
+
+  canary-verify:
+    name: Verify canary archives
+    needs: [version, build-exe, canary-musl]
+    if: >-
+      github.repository == 'cfal/garcon' && (github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - name: Install smoke harness dependencies
+        run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garcon-v${{ needs.version.outputs.version }}-linux-x64
+          path: canary-input/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: canary-musl-binaries
+          path: canary-input/musl
+      - name: Package and smoke-test canary archives
+        run: bun scripts/prepare-canary.ts canary-input/bundle canary-input/musl canary-assets
+      - name: Print the publication plan
+        if: github.event_name == 'workflow_dispatch' && inputs.canary_dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release-canary.js dry-run canary-assets
+      - name: Upload verified canary archives
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: canary-verified-assets
+          path: canary-assets/
+          compression-level: 0
+          if-no-files-found: error
+
   canary:
     name: Publish canary
-    needs: [version, build-exe]
+    needs: canary-verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -253,41 +335,9 @@ jobs:
           bun-version: 1.4.3
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: garcon-v${{ needs.version.outputs.version }}-linux-x64
-          path: canary-input/bundle
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: garcon-executor-v${{ needs.version.outputs.version }}-linux-x86_64-musl
-          path: canary-input/executor
-      - name: Replace canary release assets
+          name: canary-verified-assets
+          path: canary-assets
+      - name: Verify checksums and publish canary assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release-canary.js publish canary-input/bundle canary-input/executor
-
-  canary-dry-run:
-    name: Plan canary publication
-    needs: [version, build-exe]
-    if: github.event_name == 'workflow_dispatch' && inputs.canary_dry_run && github.repository == 'cfal/garcon'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.3
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: garcon-v${{ needs.version.outputs.version }}-linux-x64
-          path: canary-input/bundle
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: garcon-executor-v${{ needs.version.outputs.version }}-linux-x86_64-musl
-          path: canary-input/executor
-      - name: Verify assets and print the plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release-canary.js dry-run canary-input/bundle canary-input/executor
+        run: bun scripts/release-canary.js publish canary-assets

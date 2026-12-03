@@ -126,20 +126,47 @@ are likewise immutable only by workflow policy; use digest-pinned deployments.
 ## Rolling Canary
 
 The [canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
-publishes the Linux x64 bundle and static musl executor from the current main
-build. It is unsigned and unstable, and it is never GitHub's latest release.
-The tag and download addresses are reused. A publish marks the release as
-incomplete, replaces the binaries, uploads `SHA256SUMS` last, and verifies the
-asset inventory before moving the tag and updating the notes. During a publish
-or after a partial failure, assets may be missing, mixed, or newer than the tag
-and notes. A failed final edit can also leave the tag newer than the notes. The
-warning remains until the next successful publish, which replaces all assets.
-Treat the commit in the notes as authoritative only when no warning is present
-and the **Published at** time is newer than all asset upload times. Verify
-`SHA256SUMS` against your downloads before using them. For a stable install,
-use a versioned release instead.
+publishes three role archives from main. It is unsigned and unstable, and is
+never GitHub's latest release. All canary binaries are statically linked for
+Linux x86-64 with musl; their performance can differ from glibc builds. Each
+archive includes `LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`.
+
+- `garcon-server-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-server`, with an
+  in-process Local executor, and `web/build/`.
+- `garcon-controller-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-controller`
+  and `web/build/`. It has no Local executor; connect at least one remote
+  executor to run agents.
+- `garcon-executor-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-executor` and
+  its checksum sidecar. Use it on a remote executor host. The included CLI can
+  access the controller through the worker's local gateway when enabled.
+
+In a same-commit loopback benchmark with four concurrent clients, the musl
+server served the 1,000-chat list at 119 requests/s (45.44 ms p99) versus 312
+(19.63 ms) on glibc. The newest 100 transcript rows ran at 788 requests/s
+(6.64 ms p99) versus 2,049 (2.52 ms). In a separate modeled single-user run
+(four tabs, eight reads per second total, four paced streaming turns), the
+runtime thread used 5.2% of one core on musl versus 2.5% on glibc. List p99
+was 56.34 vs 25.24 ms and page p99 was 8.39 vs 3.01 ms, from 80 reads per
+route. These loopback results measure server responses, not browser renders.
+
+The tag stays `canary`, but the archive addresses change with the commit. The
+[stable checksum URL](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
+lists the current three names and their hashes. Check the release for an update
+warning, download the archive for your role, and verify its hash against
+`SHA256SUMS` before extracting it. For a stable install, use a versioned release.
+
+Publication marks the release incomplete, uploads the new archives before
+replacing `SHA256SUMS`, and checks their inventory before deleting old files.
+It then moves the tag and updates the notes. An interrupted update can leave
+old and new archives together, or leave the tag or notes behind the new
+downloads. A retry for the same commit can replace files in place. The warning
+remains until the next successful publish. Treat the notes as authoritative
+only when no warning is present and their **Published at** time is newer than
+all asset upload times. An upstream build failure or stale main head prevents
+publication from starting; a failed publication is not a rollback.
 
 To rehearse publication, manually run Build Executable with `canary_dry_run`
-enabled. It verifies the two artifacts and prints the plan without changing
-the tag or release. An upstream build failure or a stale main head prevents
-publication from starting; a failure after publication starts is not a rollback.
+enabled. A read-only job packs and extracts each archive on its own, runs the
+role's smoke checks, and prints the plan without changing the tag or release.
+On main the publisher rechecks the verified artifact's inventory and hashes
+without extracting or executing it.
