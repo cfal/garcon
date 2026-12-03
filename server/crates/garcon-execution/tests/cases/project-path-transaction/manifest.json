@@ -1,0 +1,11 @@
+{
+  "module": "server/crates/garcon-execution/tests/support/project-path-transaction-oracle.ts",
+  "tests": [],
+  "inputs": "server/crates/garcon-execution/tests/inputs/project-path-transaction.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 21,
+  "sha256": "d66379580905fb6350d77b9ec791550963bc8a2db500ea9c65588dc897a83bb2"
+}
