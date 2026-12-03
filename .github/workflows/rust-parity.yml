@@ -140,8 +140,6 @@ jobs:
           rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
 
       - name: Package the static Linux executor
-        env:
-          CARGO_BUILD_JOBS: 1
         run: bun scripts/build-exe.js --static-executor
 
       - name: Verify and smoke-test the static executor with the host controller
