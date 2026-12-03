@@ -84,7 +84,7 @@ describe('mergeCaptured', () => {
 describe('recordings on disk', () => {
   const cases = [
     { id: 'parse#0', fn: 'parse', args: [''] as Json[], result: '' as Json, origin: 'test' },
-    { id: 'parse#1', fn: 'parse', args: ['/x'] as Json[], result: { $: 'error', name: 'Error', message: 'bad', properties: {} } as Json, origin: 'trap:empty@$.args[0]' },
+    { id: 'parse#1', fn: 'parse', args: ['/x'] as Json[], result: { $: 'rejection', name: 'Error', message: 'bad', properties: {} } as Json, origin: 'trap:empty@$.args[0]' },
   ];
   const manifest = { module: 'common/parse.ts', tests: ['common/__tests__/parse.test.js'], inputs: null, guards: [], jsonArguments: [], bunVersion: '1.4.3', notCaptured: [] };
 

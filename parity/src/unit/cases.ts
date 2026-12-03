@@ -38,6 +38,17 @@ export interface RecordedCase extends Case {
   id: string;
 }
 
+// The legacy root Error marker did not say which way the call completed.
+export function recordedErrorOutcome(result: Json | undefined): 'unrecorded' | 'returned' | 'rejected' | null {
+  if (!isObject(result)) return null;
+  switch (result.$) {
+    case 'error': return 'unrecorded';
+    case 'returned-error': return 'returned';
+    case 'rejection': return 'rejected';
+    default: return null;
+  }
+}
+
 // A guard keeps a trap variant of argument `argument` of calls to `fn` only
 // when the original's `guard` accepts the value. The manifest also counts how
 // many variants it dropped and kept, so a reviewer sees what is not recorded.
@@ -87,8 +98,13 @@ export interface Merge {
 // The value of the first run, or the two merged where they differ.
 export function sameJson(first: Json | undefined, second: Json | undefined): Json {
   if (JSON.stringify(first) === JSON.stringify(second) && first !== undefined) return first;
+  const before = recordedErrorOutcome(first);
+  const after = recordedErrorOutcome(second);
+  if (before !== after && (before === 'returned' || before === 'rejected' || after === 'returned' || after === 'rejected')) {
+    throw new Error('Error outcome kind differs across recording runs');
+  }
   assertStableUnits(first, second, '$.result');
-  return mergeRecordings(first, second);
+  return mergeRecordings(first, second, 'recorded');
 }
 
 function assertStableUnits(first: Json | undefined, second: Json | undefined, path: string): void {
@@ -200,6 +216,8 @@ export function mergeCaptured(first: CaptureRecord[], second: CaptureRecord[]): 
 }
 
 export async function writeCases(outDirectory: string, cases: RecordedCase[], manifest: Omit<Manifest, 'cases' | 'sha256'>): Promise<Manifest> {
+  const legacy = cases.find(({ result }) => recordedErrorOutcome(result) === 'unrecorded');
+  if (legacy) throw new Error(`Cannot write ${legacy.id}: Error outcome kind not recorded`);
   const text = cases.map((entry) => `${JSON.stringify({ id: entry.id, fn: entry.fn, args: entry.args, result: entry.result, origin: entry.origin })}\n`).join('');
   const sha256 = createHash('sha256').update(text).digest('hex');
   const written: Manifest = { ...manifest, cases: cases.length, sha256 };
