@@ -32,6 +32,7 @@ async function withSettingsProbe(
     try {
       await run(fixture, {
         async hold(chatId, cursor) {
+          await fixture.client.waitForStartupPreferences();
           await fixture.client.waitForEvent(
             (event) => event.type === 'settings-changed',
             'initial chat settings published',

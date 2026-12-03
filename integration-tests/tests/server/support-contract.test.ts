@@ -29,7 +29,9 @@ import {
 } from '../../support/fake-codex-model.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-server.js';
-import { GarconTestClient } from '../../support/garcon-client.js';
+import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../support/garcon-client.js';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { reusableListenPort } from '../../support/execution-backend.js';
 import { redactSensitiveEnvironmentText } from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
@@ -1962,6 +1964,201 @@ describe('integration support contracts', () => {
       model.stop();
     }
   });
+});
+
+describe('startup preferences observation', () => {
+  const snapshot = (version: number): RemoteSettingsSnapshot => ({
+    version, recentAgentSettings: [], features: DEFAULT_REMOTE_FEATURE_SETTINGS, ui: {}, uiEffective: {},
+    paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
+    pinnedChatIds: [], projectBasePath: '',
+    executionDefaults: { global: { permissionMode: 'default', thinkingMode: 'none', agentSettingsById: {} }, byAgent: {} },
+    telegram: {
+      botTokenAvailable: false, botUsername: null, botFirstName: null, recipientUsername: null,
+      recipientDisplayName: null, recipientLinked: false, pendingLink: false, linkUrl: null,
+    },
+  });
+  const publication = (count = 1) => ({
+    count,
+    detail: 'synthetic startup settings',
+    matches: (ordered: readonly RemoteSettingsSnapshot[], before: RemoteSettingsSnapshot) =>
+      ordered.every((value, index) => value.version === before.version + index + 1),
+  });
+
+  test('drains the traced client at restart, disconnect, and teardown while its receipt is held', async () => {
+    const trace = await mkdtemp(join(tmpdir(), 'garcon-startup-cutoffs-'));
+    try {
+      const suite = fileURLToPath(new URL('../../support/startup-preferences-cutoffs.suite.ts', import.meta.url));
+      const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', suite], {
+        env: { ...process.env, GARCON_TEST_TRACE_DIR: trace },
+        stdout: 'pipe', stderr: 'pipe',
+      });
+      const [status, stdout, stderr] = await Promise.all([
+        child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
+      ]);
+      expect(status, stdout + stderr).toBe(0);
+      expect(stderr).toContain('4 pass');
+    } finally {
+      await rm(trace, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test('records a frame received while the acceptance reply is still in flight', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
+    const acceptance = new Deferred<string>();
+    const sent = new Deferred<void>();
+    const running = observer.observe('start', 1, () => {
+      sent.resolve();
+      return acceptance.promise;
+    }, () => publication(), () => false);
+    await sent.promise;
+    observer.receive(snapshot(2));
+    const closing = observer.prepareClose();
+    expect(closing).toBeDefined();
+    acceptance.resolve('accepted');
+    expect(await running).toBe('accepted');
+    await closing;
+  });
+
+  test('returns acceptance before publication and waits for each revision of a batch', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
+    expect(await observer.observe('batch', 2, async () => 'accepted', () => publication(2), () => false)).toBe('accepted');
+    const closing = observer.prepareClose();
+    observer.receive(snapshot(3));
+    observer.receive(snapshot(3));
+    expect(observer.prepareClose()).toBe(closing);
+    observer.receive(snapshot(2));
+    await closing;
+  });
+
+  test('does not expect a revision after refusal or duplicate acceptance', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
+    const refused = new Error('refused');
+    await expect(observer.observe('refusal', 1, async () => { throw refused; },
+      () => publication(), error => error === refused)).rejects.toThrow('refused');
+    expect(await observer.observe('duplicate', 1, async () => 'duplicate', () => null, () => false)).toBe('duplicate');
+    expect(observer.prepareClose()).toBeUndefined();
+  });
+
+  test('reports a missing committed revision when its own socket closes', async () => {
+    let persisted = snapshot(1);
+    const revisions = new StartupPreferencesRevisions();
+    const old = new StartupPreferencesObserver(1, async () => persisted, JSON.stringify, revisions);
+    const replacement = new StartupPreferencesObserver(2, async () => persisted, JSON.stringify, revisions);
+    await old.observe('start', 1, async () => 'accepted', () => publication(), () => false);
+    persisted = snapshot(2);
+    replacement.receive(persisted);
+    old.closed();
+    await expect(old.prepareClose()).rejects.toThrow(/generation 1.*persistedVersion":2.*publication not observed/);
+  });
+
+  test('diagnoses an advisory write that never advanced the revision', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
+    await observer.observe('start', 1, async () => 'accepted', () => publication(), () => false);
+    observer.closed();
+    await expect(observer.prepareClose()).rejects.toThrow('advisory write did not advance revision');
+  });
+
+  test('disjoint revision reservations can complete in reverse publication order', async () => {
+    let version = 1;
+    const revisions = new StartupPreferencesRevisions();
+    const first = new StartupPreferencesObserver(1, async () => snapshot(version), JSON.stringify, revisions);
+    const second = new StartupPreferencesObserver(2, async () => snapshot(version), JSON.stringify, revisions);
+    const acceptAndWrite = async () => ++version;
+    expect(await first.observe('first', 1, acceptAndWrite, () => publication(), () => false)).toBe(2);
+    expect(await second.observe('second', 1, acceptAndWrite, () => publication(), () => false)).toBe(3);
+    const firstDrained = new Deferred<void>();
+    const firstClosing = first.prepareClose()?.then(() => { firstDrained.resolve(); });
+    const secondClosing = second.prepareClose();
+    expect(firstClosing).toBeDefined();
+    expect(secondClosing).toBeDefined();
+    first.receive(snapshot(3));
+    second.receive(snapshot(3));
+    await secondClosing;
+    expect(firstDrained.settled).toBe(false);
+    second.receive(snapshot(2));
+    first.receive(snapshot(2));
+    await firstClosing;
+  });
+
+  test('distinguishes admission refusals from transport and ambiguous HTTP outcomes', async () => {
+    const apiError = (status: number) => new GarconApiError(status, { errorCode: 'INTERNAL_ERROR' }, 'POST', '/api/v1/chats/start');
+    expect(isDefiniteStartRefusal(apiError(422))).toBe(true);
+    expect(isDefiniteStartRefusal(apiError(408))).toBe(false);
+    expect(isDefiniteStartRefusal(apiError(500))).toBe(false);
+    expect(isDefiniteStartRefusal(apiError(503))).toBe(false);
+    expect(isDefiniteStartRefusal(new Error('reply lost'))).toBe(false);
+
+    let version = 1;
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(version), JSON.stringify, new StartupPreferencesRevisions());
+    await expect(observer.observe('ambiguous start', 1, async () => {
+      version++;
+      throw apiError(500);
+    }, () => publication(), isDefiniteStartRefusal)).rejects.toThrow('500');
+    observer.closed();
+    await expect(observer.prepareClose()).rejects.toThrow(/persistedVersion":2.*unknown admission/);
+  });
+
+  for (const twoClients of [false, true]) {
+    test.skipIf(!process.env.GARCON_TEST_TRACE_DIR)(`rejects shared revision credit on ${twoClients ? 'two sockets' : 'one socket'}`, async () => {
+      const sockets: ControlledWebSocket[] = [];
+      const clients: GarconTestClient[] = [];
+      let sent = 0;
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(request) {
+          const path = new URL(request.url).pathname;
+          if (path === '/api/v1/app/settings') return Response.json(snapshot(sent > 1 ? 2 : 1));
+          expect(path).toBe('/api/v1/chats/start');
+          const start = await request.json();
+          if (++sent > 1) {
+            for (const ws of sockets) ws.receive(JSON.stringify({
+              type: 'settings-changed',
+              settings: { ...snapshot(2), recentAgentSettings: [{
+                agentId: 'direct-openai-compatible', model: 'echo', apiProviderId: 'provider',
+                modelEndpointId: 'endpoint', modelProtocol: 'openai-compatible',
+              }] },
+            }));
+          }
+          return Response.json({
+            success: true, commandType: 'chat-start', clientRequestId: start.clientRequestId,
+            chatId: start.chatId, turnId: `synthetic-turn-${sent}`, status: 'accepted',
+            acceptedAt: '2026-01-01T00:00:00Z', chat: null,
+          }, { status: 202 });
+        },
+      });
+      try {
+        const connect = async () => {
+          const client = await GarconTestClient.connect(server.url.href, { createWebSocket: () => {
+            const socket = new ControlledWebSocket();
+            sockets.push(socket);
+            return socket;
+          } });
+          clients.push(client);
+          return client;
+        };
+        const first = await connect();
+        const second = twoClients ? await connect() : first;
+        const start = (client: GarconTestClient, chatId: string) => client.startDirectChat({
+          chatId, content: 'Synthetic startup', projectPath: '/synthetic',
+          agent: {
+            agentId: 'direct-openai-compatible',
+            agentSettings: { ownerId: 'direct-openai-compatible', schemaVersion: 1, values: {} },
+            provider: { providerId: 'provider', endpointId: 'endpoint', model: 'echo', protocol: 'openai-compatible' },
+          },
+        });
+        expect((await start(first, '1234567890123456')).status).toBe('accepted');
+        await expect(start(second, '1234567890123457')).rejects.toThrow(/overlap outstanding revisions 2\.\.2/);
+        expect(sent).toBe(1);
+        sockets[0]?.finishClose();
+        await expect(first.close()).rejects.toThrow('advisory write did not advance revision');
+      } finally {
+        for (const socket of sockets) socket.finishClose();
+        await Promise.allSettled(clients.map(client => client.close()));
+        server.stop(true);
+      }
+    });
+  }
 });
 
 describe('fixture strays', () => {

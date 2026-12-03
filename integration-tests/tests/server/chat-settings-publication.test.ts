@@ -21,6 +21,7 @@ test('publishes committed model and execution settings to another connected clie
     });
     await client.waitForTurnTerminal(chatId, started.turnId);
     await client.waitForProcessing(chatId, false);
+    await client.waitForStartupPreferences('beforeSettingsObserver');
     const observer = await fixture.connectObserver('settings-observer');
     for (const [route, patch] of [
       ['model', { model: 'integration-second' }],
