@@ -5,7 +5,7 @@ use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error_from_unknown;
 use garcon_stores::auth::service::AuthService;
 use http::Request;
-use http::header::HOST;
+use http::header::{HOST, HeaderValue};
 use subtle::ConstantTimeEq;
 use url::Url;
 
@@ -81,19 +81,26 @@ impl AuthenticateHttpRequest for HttpAuthentication {
 #[error("Invalid URL")]
 pub struct InvalidRequestUrl;
 
-/// Constructs the handler URL only after route selection and authentication.
+pub(crate) fn valid_host(value: &HeaderValue) -> bool {
+    host_text(value).is_some_and(|host| Url::parse(&format!("http://{host}/")).is_ok())
+}
+
+fn host_text(value: &HeaderValue) -> Option<&str> {
+    value.to_str().ok().filter(|value| {
+        !value.is_empty()
+            && !value
+                .bytes()
+                .any(|byte| byte <= b' ' || matches!(byte, b'@' | b'/' | b'\\' | b'?' | b'#'))
+    })
+}
+
+/// Constructs the handler URL using the request's Host and path.
 /// Bun uses Host even when the HTTP request target is an absolute URL.
 pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
     let host = request
         .headers()
         .get(HOST)
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| {
-            !value.is_empty()
-                && !value
-                    .bytes()
-                    .any(|byte| byte <= b' ' || matches!(byte, b'@' | b'/' | b'\\' | b'?' | b'#'))
-        })
+        .and_then(host_text)
         .ok_or(InvalidRequestUrl)?;
     let target = request
         .uri()
