@@ -44,12 +44,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await?;
     let client = GarconClient::new(discovered.connection);
-    let bootstrap = client.get_ticket_bootstrap(None).await?;
+    let bootstrap = if operation == "context" {
+        None
+    } else {
+        Some(client.get_ticket_bootstrap(None).await?)
+    };
     let request_id = uuid::Uuid::new_v4().to_string();
     report(json!({
         "event": "pinned", "endpointGeneration": generation.to_string(), "controllerInstance": client.server_instance_id(),
-        "target": client.default_executor_id(), "storeId": bootstrap.version.store_id, "requestId": request_id,
+        "target": client.default_executor_id(), "workspaceName": client.workspace_name(),
+        "storeId": bootstrap.as_ref().map(|value| &value.version.store_id), "requestId": request_id,
     }))?;
+    let Some(bootstrap) = bootstrap else {
+        return Ok(());
+    };
     let mut release = String::new();
     if io::stdin().read_line(&mut release)? == 0 {
         return Ok(());

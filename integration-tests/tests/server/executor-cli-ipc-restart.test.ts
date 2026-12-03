@@ -1,68 +1,17 @@
 import { expect, test } from 'bun:test';
 import { parseTicketWriteResult } from '../../../common/ticket-records.js';
 import { runCli, type IntegrationFixture } from '../../support/cli-fixture.js';
-import { withTimeout } from '../../support/deferred.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
-import { pumpLines } from '../../support/garcon-process.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { holdOperation, probeBinary } from '../../support/ipc-cli-probe.js';
 
 // The held GarconClient proves where an old operation is refused across an actual process
 // replacement. Fresh CLI commands and ticket readback prove the replacement works and the
 // stale mutations did not commit. Neither count is a stream-byte witness: the garcon-ipc
 // pinned-generation replacement test separately proves that the new stream sends zero HTTP bytes.
-const probeBinary = process.env.GARCON_TEST_RUST_CLI_PROBE;
 const project = 'Synthetic independent replacement';
 type Role = 'controller' | 'executor';
 type Operation = 'read' | 'create';
-type Pinned = { event: 'pinned'; endpointGeneration: string; controllerInstance: string; target: string; storeId: string; requestId: string };
-type Outcome = { kind: 'success' } | { kind: 'beforeDispatch'; generationMismatch: boolean; message: string }
-  | { kind: 'http'; status: number; errorCode: string | null } | { kind: 'other'; message: string };
-type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
-
-async function holdOperation(fixture: IntegrationFixture, role: Role, operation: Operation) {
-  if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
-  const config = (role === 'controller' ? fixture.dirs : fixture.executionDirs).config;
-  const probe = Bun.spawn([probeBinary, config, role, operation, project], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
-  const stderr = new Response(probe.stderr).text();
-  const pinned = Promise.withResolvers<Pinned>();
-  let outcome: Outcome | undefined;
-  const read = pumpLines(probe.stdout, 'stdout', () => {}, line => {
-    const event: ProbeEvent = JSON.parse(line.slice('[stdout] '.length));
-    if (event.event === 'pinned') pinned.resolve(event);
-    else outcome = event.outcome;
-  });
-  const completed = Promise.all([probe.exited, stderr, read]).then(([code, diagnostic]) => {
-    if (code !== 0) throw new Error(`IPC restart probe exited (${code}): ${diagnostic}`);
-    return outcome;
-  });
-  void completed.catch(() => undefined);
-  let released = false;
-  const close = async () => {
-    if (!released) probe.stdin.end();
-    try {
-      await withTimeout(completed, 20_000, () => 'IPC restart probe did not finish');
-    } finally {
-      if (probe.exitCode === null && probe.signalCode === null) probe.kill();
-      await probe.exited;
-    }
-  };
-  try {
-    const snapshot = await withTimeout(Promise.race([pinned.promise, completed.then(() => {
-      throw new Error('IPC restart probe exited before pinning a context');
-    })]), 30_000, () => 'IPC restart probe did not pin a context');
-    return { snapshot, close, release: async () => {
-      probe.stdin.write('continue\n');
-      probe.stdin.end();
-      released = true;
-      const result = await withTimeout(completed, 30_000, () => 'IPC restart probe did not report an operation result');
-      if (!result) throw new Error('IPC restart probe returned without an operation result');
-      return result;
-    } };
-  } catch (error) {
-    await close().catch(() => undefined);
-    throw error;
-  }
-}
 
 for (const executionBackend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   for (const replacement of ['controller', 'executor'] as const) {
@@ -74,7 +23,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
           await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
           const probes: Awaited<ReturnType<typeof holdOperation>>[] = [];
           const hold = async (role: Role, operation: Operation) => {
-            const probe = await holdOperation(fixture, role, operation);
+            const probe = await holdOperation(fixture, role, operation, project);
             probes.push(probe);
             return probe;
           };
