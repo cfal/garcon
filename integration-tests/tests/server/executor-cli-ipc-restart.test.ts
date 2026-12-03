@@ -131,7 +131,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
           } finally {
             await Promise.all(probes.map(probe => probe.close()));
           }
-        }, { executionBackend, projectRoots: 'separate' });
+        }, { executionBackend, projectRoots: 'separate', windowsFinalTeardown: 'windows-ipc-forced' });
       }, 120_000,
     );
   }

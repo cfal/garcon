@@ -53,6 +53,6 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       expect(await read()).toEqual(afterGrant);
 
       console.log(`CLI pairing: ${executionBackend}, controller=${cliImplementation('controller')}, executor=${cliImplementation('executor')}; one durable delegated ticket`);
-    }, { executionBackend, projectRoots: 'separate' });
+    }, { executionBackend, projectRoots: 'separate', windowsFinalTeardown: 'windows-ipc-forced' });
   }, 90_000);
 }

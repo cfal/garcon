@@ -17,6 +17,10 @@ use garcon_contract::{
 use garcon_ipc::{Endpoint, Error, RuntimeKind};
 use serde_json::{Value, json};
 
+#[cfg(windows)]
+#[path = "ipc_restart_probe_windows.rs"]
+mod windows_teardown;
+
 fn report(event: Value) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
     serde_json::to_writer(&mut stdout, &event)?;
@@ -27,6 +31,12 @@ fn report(event: Value) -> io::Result<()> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let [mode, pid, config, role] = args.as_slice()
+        && mode == "windows-forced-teardown"
+    {
+        return windows_teardown::run(pid.parse()?, Path::new(config), role).await;
+    }
     let [config, role, operation, project] = args.as_slice() else {
         return Err(io::Error::other("expected config, role, operation and project").into());
     };

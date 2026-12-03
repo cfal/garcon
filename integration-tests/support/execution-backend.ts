@@ -1,7 +1,7 @@
 import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { GarconProcess, isolatedEnvironment, pumpLines, type GarconProcessOptions } from './garcon-process.js';
+import { GarconProcess, forceWindowsIpcTeardown, isolatedEnvironment, pumpLines, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
 import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
@@ -155,7 +155,13 @@ export class ExecutorProcess {
   }
   connected(): Promise<void> { return withTimeout(this.#connected.promise, 20_000, () => `Worker did not connect\n${this.logs.join('\n')}`); }
 
-  async stop(): Promise<void> {
+  async stop(mode?: FixtureStop): Promise<void> {
+    if (mode === 'windows-ipc-forced') {
+      this.assertNoUnexpectedExit();
+      await forceWindowsIpcTeardown(this.child, 'executor', this.launch.configDir, () => { this.#stopping = true; });
+      await withTimeout(Promise.allSettled(this.#pumps), 5_000, () => 'Windows executor log pipes remained open after forced teardown');
+      return;
+    }
     if (!this.#stopping && this.child.exitCode === null) {
       this.#stopping = true;
       this.child.kill('SIGTERM');
@@ -323,11 +329,11 @@ export class ExecutionBackendFixture {
     throw new Error(`Controller did not initialize execution worker (${readiness})\n${this.logs.join('\n')}`);
   }
 
-  async stop(): Promise<void> {
+  async stop(mode?: FixtureStop): Promise<void> {
     const worker = this.#worker;
     this.#worker = null;
     if (worker) {
-      try { await worker.stop(); }
+      try { await worker.stop(mode); }
       finally { this.#completedLogs.push(...worker.logs); }
     }
   }
