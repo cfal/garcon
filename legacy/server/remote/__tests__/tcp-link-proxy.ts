@@ -144,7 +144,7 @@ export async function tcpLinkProxy(target: URL) {
       },
     });
   };
-  await new Promise<void>(resolve => server.listen(0, '0.0.0.0', resolve));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = new URL(target.href);
   url.hostname = '127.0.0.1';
   url.port = String((server.address() as AddressInfo).port);

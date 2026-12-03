@@ -1,0 +1,147 @@
+import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
+import type { FileRevision, ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
+import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import type { ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { createExecutorSecret, executorConnectionUrl, parseConnectionUrl } from '../../../legacy/server/remote/transport/connection-url.js';
+import { getFileRevision } from '../../../legacy/server/runtime/files/file-revision.js';
+import { countedSaveWorker } from '../../support/counted-save-worker.js';
+import { backendsForTrace, reusableListenPort } from '../../support/execution-backend.js';
+import { BULK_BACKENDS, observePending, waitForBulk, waitForFileText, withBulkFixture } from '../../support/executor-bulk-fixture.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
+
+for (const backend of backendsForTrace(BULK_BACKENDS)) {
+  test(`a committed save with a lost reply is recoverable only from the same worker (${backend})`, async () => {
+    await withBulkFixture('save-worker-restart', backend, async (fixture, proxy, primary, initialBulk) => {
+      const { client } = fixture;
+      const projectPath = fixture.executionDirs.project;
+      const file = join(projectPath, 'file.txt');
+      const route = `/api/v1/files/text?${new URLSearchParams({ executorId: client.executorId, projectPath, path: 'file.txt' })}`;
+      const replyDirection = backend === 'remote-controller-dials' ? 'fromTarget' : 'toTarget';
+      const workerInstance = async () => {
+        const { executors } = await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
+        const id = executors.find(executor => executor.id === client.executorId)?.instanceId;
+        if (!id) throw new Error('Expected a connected worker instance');
+        return id;
+      };
+      const save = (content: string, expectedRevision: FileRevision) =>
+        client.put<SaveTextResponse>(route, { content, expectedRevision, conflictResolution: 'reject' });
+      const saveWithReplyHeld = async (bulk: ProxyConnection, content: string, expectedRevision: FileRevision) => {
+        bulk.hold(replyDirection);
+        const call = observePending(save(content, expectedRevision));
+        const stop = new AbortController();
+        try {
+          await Promise.race([
+            waitForFileText(file, text => text === content, AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)])),
+            call.result.then(() => { throw new Error('Save replied while the bulk reply was held'); }),
+          ]);
+        } finally { stop.abort(); }
+        const revision = await getFileRevision(file);
+        expect(revision).not.toBe(expectedRevision);
+        expect(call.settled).toBe(false);
+        return { call, revision };
+      };
+
+      const controllerPid = fixture.garcon.pid;
+      expect(controllerPid).not.toBeNull();
+      const firstInstance = await workerInstance();
+      await writeFile(file, 'original');
+      const before = await client.get<ReadTextResponse>(route);
+      const same = await saveWithReplyHeld(initialBulk, 'saved before bulk disconnect', before.revision);
+      initialBulk.disconnect();
+      expect((await same.call.result).revision).toBe(same.revision);
+      await waitForBulk(fixture);
+      expect(await workerInstance()).toBe(firstInstance);
+      expect(primary.connected).toBe(true);
+
+      const nextBulkId = proxy.activeConnectionIds.find(id => id !== primary.id && id !== initialBulk.id);
+      if (nextBulkId === undefined) throw new Error('Expected a new bulk connection');
+      const content = 'saved before worker crash';
+      const lost = await saveWithReplyHeld(proxy.capture(nextBulkId), content, same.revision);
+      await fixture.crashAndRestartExecutorWorker();
+      await waitForBulk(fixture);
+      expect(fixture.garcon.pid).toBe(controllerPid);
+      expect(await workerInstance()).not.toBe(firstInstance);
+      expect(await rejectionOf(lost.call.result)).toMatchObject({
+        status: 503, body: { errorCode: 'FILE_SAVE_OUTCOME_UNKNOWN' },
+      });
+      const reopened = await client.get<ReadTextResponse>(route);
+      expect(reopened).toMatchObject({ content, revision: lost.revision });
+      const fresh = await save('explicit edit on the replacement', reopened.revision);
+      expect(fresh.revision).not.toBe(reopened.revision);
+      expect(await client.get<ReadTextResponse>(route)).toMatchObject({
+        content: 'explicit edit on the replacement', revision: fresh.revision,
+      });
+    });
+  }, 120_000);
+
+  test(`only the original worker is asked about the parked save during reconciliation (${backend})`, async () => {
+    await withIntegrationFixture('counted-save-restart', async fixture => {
+      const { client, dirs } = fixture;
+      const outbound = backend === 'remote-controller-dials';
+      const cursor = client.markEvents();
+      const register = (direction: 'controller-connects' | 'executor-connects', connectionUrl?: string) =>
+        client.post<ExecutorConnection & { id: string }>('/api/v1/executors', { label: 'Save peer', direction, noTls: true, connectionUrl });
+      const inbound = outbound ? null : await register('executor-connects');
+      const connection = inbound && parseConnectionUrl(inbound.connectionUrl);
+      const secret = connection?.secret ?? createExecutorSecret();
+      const first = countedSaveWorker(secret, dirs.project);
+      const second = countedSaveWorker(secret, dirs.project);
+      try {
+        const port = outbound ? await reusableListenPort() : 0;
+        const connect = (peer: typeof first) => {
+          if (!connection) return peer.link.listen(port, '127.0.0.1');
+          const url = new URL(connection.socketUrl);
+          url.protocol = 'ws:';
+          url.host = new URL(fixture.garcon.baseUrl).host;
+          peer.link.dial(url.href);
+        };
+        const listener = connect(first);
+        const { id: executorId } = inbound ?? await register('controller-connects', executorConnectionUrl(listener!, secret));
+        const ready = (instanceId: string, afterIndex: number) => client.waitForEvent(
+          (e): e is ExecutorsChangedMessage => e.type === 'executors-changed'
+            && e.executors.some(peer => peer.id === executorId && peer.instanceId === instanceId
+              && peer.availability === 'ready' && peer.bulk?.availability === 'ready'),
+          'save peer bulk ready', { afterIndex, timeoutMs: 30_000 });
+        await ready(first.instanceId, cursor);
+        await writeFile(join(dirs.project, 'file.txt'), 'original');
+        const route = `/api/v1/files/text?${new URLSearchParams({ executorId, projectPath: dirs.project, path: 'file.txt' })}`;
+        const save = (content: string, expectedRevision: FileRevision) =>
+          observePending(client.put<SaveTextResponse>(route, { content, expectedRevision, conflictResolution: 'reject' }));
+        const before = await client.get<ReadTextResponse>(route);
+        const firstReply = first.dropNextSaveReply();
+        const same = save('same worker', before.revision);
+        const sameId = await firstReply;
+        expect(same.settled).toBe(false);
+        first.link.bulk!.close();
+        const saved = await same.result;
+        expect(first.saves).toEqual([sameId]);
+        expect(first.reconciliations.flat()).toContain(sameId);
+
+        const secondReply = first.dropNextSaveReply();
+        const pending = save('old worker', saved.revision);
+        const parkedId = await secondReply;
+        expect(pending.settled).toBe(false);
+        const replacing = client.markEvents();
+        await first.link.dispose();
+        connect(second);
+        await ready(second.instanceId, replacing);
+        expect(await rejectionOf(pending.result)).toMatchObject({ status: 503, body: { errorCode: 'FILE_SAVE_OUTCOME_UNKNOWN' } });
+        const reopened = await client.get<ReadTextResponse>(route);
+        const fresh = await save('new worker', reopened.revision).result;
+        expect(fresh.revision).not.toBe(reopened.revision);
+        expect(first.saves).toEqual([sameId, parkedId]);
+        expect(second.reconciliations.length).toBeGreaterThan(0);
+        expect(second.reconciliations.flat()).not.toContain(parkedId);
+        expect(second.saves).toHaveLength(1);
+        expect(first.saves).not.toContain(second.saves[0]!);
+      } finally {
+        await first.dispose();
+        await second.dispose();
+      }
+    }, { executionBackend: 'in-process' });
+  }, 120_000);
+}
