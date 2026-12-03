@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled task actions preserve order and prepare editable chats (${executionBackend})`, async () => {
     await withChromiumFixture(`scheduled-actions-${executionBackend}`, async ({ page, integration }, phase) => {
@@ -142,40 +143,66 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(prompt).toHaveValue(edited);
       await browserExpect(newChat.getByRole('button', { name: 'Start session', exact: true })).toBeEnabled();
       const otherPage = await page.context().newPage();
-      await otherPage.goto(integration.garcon.baseUrl);
-      await otherPage.getByRole('button', { name: 'New Chat', exact: true }).first().click();
-      const otherPrompt = otherPage.getByPlaceholder('How can I help you today?');
-      await browserExpect(otherPrompt).toHaveValue(edited);
-      const otherEdited = `Other tab ${edited}`;
-      await otherPrompt.fill(otherEdited);
-      await page.waitForFunction(text => {
-        const slot = localStorage.getItem('chat_draft_new-chat');
-        return slot !== null && JSON.parse(slot).text === text;
-      }, otherEdited);
-      const otherStarts: string[] = [];
-      otherPage.on('request', request => {
-        if (new URL(request.url()).pathname === '/api/v1/chats/start') otherStarts.push(request.url());
+      const previewPath = '**/api/v1/preambles/selection-preview';
+      const releasePreview = Promise.withResolvers<void>();
+      await otherPage.route(previewPath, async route => {
+        await releasePreview.promise;
+        try {
+          await route.continue();
+        } catch (error) {
+          if (!otherPage.isClosed()) throw error;
+        }
       });
-      const starting = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/chats/start');
-      await newChat.getByRole('button', { name: 'Start session', exact: true }).click();
-      const request = (await starting).postDataJSON();
-      expect(request.chatId).toBe(rendered.chatId);
-      expect(JSON.stringify(request)).toContain(edited);
-      await browserExpect.poll(async () => (await client.listChats()).sessions.some(chat => chat.id === rendered.chatId)).toBe(true);
-      phase('refusing an occupied ID without overwriting the chat or silently changing rendered text');
-      await browserExpect(otherPage.getByRole('region', { name: 'Chat list' })).toContainText(`Retained Review ${rendered.chatId}`);
+      const previewRequested = otherPage.waitForRequest(previewPath);
+      // An earlier assertion can fail before the request is awaited.
+      void previewRequested.catch(() => {});
+      const otherPrompt = otherPage.getByPlaceholder('How can I help you today?');
       const otherDialog = otherPage.getByRole('dialog').filter({ has: otherPrompt });
-      await otherDialog.getByRole('button', { name: 'Start session', exact: true }).click();
-      await browserExpect(otherDialog.getByRole('status')).toContainText('chat ID is already in use');
-      await otherPrompt.press('Control+Enter');
-      await browserExpect(otherPrompt).toHaveValue(otherEdited);
-      expect(otherStarts).toEqual([]);
+      const fetchingPreambles = otherDialog.getByRole('status').filter({ hasText: 'Fetching preambles…' });
+      const otherEdited = `Other tab ${edited}`;
+      try {
+        await otherPage.goto(integration.garcon.baseUrl);
+        await otherPage.getByRole('button', { name: 'New Chat', exact: true }).first().click();
+        await browserExpect(otherPrompt).toHaveValue(edited);
+        await otherPrompt.fill(otherEdited);
+        await page.waitForFunction(text => {
+          const slot = localStorage.getItem('chat_draft_new-chat');
+          return slot !== null && JSON.parse(slot).text === text;
+        }, otherEdited);
+        const otherStarts: string[] = [];
+        otherPage.on('request', request => {
+          if (new URL(request.url()).pathname === '/api/v1/chats/start') otherStarts.push(request.url());
+        });
+        const starting = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/chats/start');
+        await newChat.getByRole('button', { name: 'Start session', exact: true }).click();
+        const request = (await starting).postDataJSON();
+        expect(request.chatId).toBe(rendered.chatId);
+        expect(JSON.stringify(request)).toContain(edited);
+        await browserExpect.poll(async () => (await client.listChats()).sessions.some(chat => chat.id === rendered.chatId)).toBe(true);
+        phase('refusing an occupied ID without overwriting the chat or silently changing rendered text');
+        const chatIds = (await client.listChats()).sessions.map(chat => chat.id).sort();
+        await browserExpect(otherPage.getByRole('region', { name: 'Chat list' })).toContainText(`Retained Review ${rendered.chatId}`);
+        await previewRequested;
+        await browserExpect(fetchingPreambles).toBeVisible();
+        await otherDialog.getByRole('button', { name: 'Start session', exact: true }).click();
+        await browserExpect(otherDialog.getByRole('status').filter({ hasText: 'chat ID is already in use' })).toBeVisible();
+        await otherPrompt.press('Control+Enter');
+        await browserExpect(otherPrompt).toHaveValue(otherEdited);
+        await browserExpect(fetchingPreambles).toBeVisible();
+        expect(otherStarts).toEqual([]);
+        expect((await client.listChats()).sessions.map(chat => chat.id).sort()).toEqual(chatIds);
+      } finally {
+        releasePreview.resolve();
+      }
+      await browserExpect(otherDialog.getByText('No preambles will be applied', { exact: true })).toBeVisible();
+      await browserExpect(fetchingPreambles).toHaveCount(0);
       await otherPage.close();
 
       await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
       await browserExpect(prompt).toHaveValue(otherEdited);
       await newChat.getByRole('button', { name: 'Start session', exact: true }).click();
-      await browserExpect(newChat.getByRole('status')).toContainText('chat ID is already in use');
+      await browserExpect(newChat.getByRole('status').filter({ hasText: 'chat ID is already in use' })).toBeVisible();
+      await browserExpect(prompt).toHaveValue(otherEdited);
       expect(starts).toHaveLength(1);
     }, undefined, { executionBackend, projectRoots: 'separate' });
   }, 120_000);
