@@ -79,7 +79,7 @@ pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
     pub executor_config: Rc<ExecutorConfigStore>,
     pub provider_access: Rc<ApiProviderAccess>,
-    pub local: Rc<dyn ExecutionRuntimeApi>,
+    pub local: Option<Rc<dyn ExecutionRuntimeApi>>,
     pub resolve_credential: ResolveExecutorCredential,
 }
 

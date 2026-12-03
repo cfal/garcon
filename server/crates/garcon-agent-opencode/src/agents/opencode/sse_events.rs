@@ -4,12 +4,13 @@ use std::{collections::VecDeque, error::Error};
 
 use futures::{Stream, StreamExt, stream::LocalBoxStream};
 use garcon_contract::chat_message_coercion::as_record;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json::is_truthy, number_to_string, to_iso_string};
 use serde_json::{Map, Value};
 
 use super::sdk_client::{OpenCodeClient, OpenCodeEnvelopes};
-use crate::js::{AbortSignal, error, prop};
+use crate::errors::error;
 
 /// One event of the server-wide `/global/event` stream.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,7 +23,10 @@ pub struct SseEvent {
 impl SseEvent {
     /// The property `key` of the event: `null` where the original read `undefined`.
     pub(crate) fn property(&self, key: &str) -> &Value {
-        prop(&self.properties, key)
+        self.properties
+            .as_ref()
+            .and_then(|properties| properties.get(key))
+            .unwrap_or(&Value::Null)
     }
 }
 
@@ -53,15 +57,20 @@ impl OpenCodeAssistantTerminal {
 // The server-wide /global/event stream wraps each per-instance event in an envelope.
 // The normalizer drops durable sync copies before they reach turn processing.
 pub fn unwrap_global_event(envelope: &Value) -> Option<SseEvent> {
-    let payload = prop(as_record(envelope), "payload").as_object()?;
-    let kind = prop(payload, "type").as_str()?;
+    let payload = as_record(envelope)
+        .get("payload")
+        .and_then(Value::as_object)?;
+    let kind = payload.get("type").and_then(Value::as_str)?;
     if kind == "sync" {
         return None;
     }
     Some(SseEvent {
-        id: prop(payload, "id").as_str().map(str::to_owned),
+        id: payload.get("id").and_then(Value::as_str).map(str::to_owned),
         kind: kind.to_owned(),
-        properties: prop(payload, "properties").as_object().cloned(),
+        properties: payload
+            .get("properties")
+            .and_then(Value::as_object)
+            .cloned(),
     })
 }
 
@@ -209,20 +218,21 @@ pub fn open_code_assistant_terminal(event: &SseEvent) -> Option<OpenCodeAssistan
         return None;
     }
     let info = event.property("info").as_object()?;
-    let message_id = prop(info, "id")
-        .as_str()
+    let message_id = info
+        .get("id")
+        .and_then(Value::as_str)
         .filter(|id| !id.is_empty())?
         .to_owned();
-    if prop(info, "role").as_str() != Some("assistant") {
+    if info.get("role").and_then(Value::as_str) != Some("assistant") {
         return None;
     }
-    let time = prop(info, "time").as_object()?;
-    if !prop(time, "completed").is_number() {
+    let time = info.get("time").and_then(Value::as_object)?;
+    if !time.get("completed").is_some_and(Value::is_number) {
         return None;
     }
 
-    if let Some(failure) = prop(info, "error").as_object() {
-        if prop(failure, "name").as_str() == Some("MessageAbortedError") {
+    if let Some(failure) = info.get("error").and_then(Value::as_object) {
+        if failure.get("name").and_then(Value::as_str) == Some("MessageAbortedError") {
             return Some(OpenCodeAssistantTerminal::Aborted { message_id });
         }
         return Some(OpenCodeAssistantTerminal::Failed {
@@ -231,15 +241,14 @@ pub fn open_code_assistant_terminal(event: &SseEvent) -> Option<OpenCodeAssistan
         });
     }
 
-    let finish = prop(info, "finish");
-    if finish.as_str() == Some("error") {
+    let finish = info.get("finish").and_then(Value::as_str);
+    if finish == Some("error") {
         return Some(OpenCodeAssistantTerminal::Failed {
             message_id,
             error: Some("OpenCode session failed".to_owned()),
         });
     }
     if finish
-        .as_str()
         .is_none_or(|finish| finish.is_empty() || finish == "tool-calls" || finish == "unknown")
     {
         return None;
@@ -252,10 +261,10 @@ pub fn is_open_code_compaction_assistant(info: &Value) -> bool {
 }
 
 pub(crate) fn is_compaction_assistant(info: &Map<String, Value>) -> bool {
-    prop(info, "role").as_str() == Some("assistant")
-        && (prop(info, "summary") == &Value::Bool(true)
-            || prop(info, "mode").as_str() == Some("compaction")
-            || prop(info, "agent").as_str() == Some("compaction"))
+    info.get("role").and_then(Value::as_str) == Some("assistant")
+        && (info.get("summary").and_then(Value::as_bool) == Some(true)
+            || info.get("mode").and_then(Value::as_str) == Some("compaction")
+            || info.get("agent").and_then(Value::as_str) == Some("compaction"))
 }
 
 // OpenCode marks every provider-created automatic compaction control part with auto=true.
@@ -275,10 +284,7 @@ fn compaction_part(event: &SseEvent, manual: bool) -> bool {
         return false;
     }
     let part = event.property("part");
-    part.as_object().is_some_and(|part| {
-        prop(part, "type").as_str() == Some("compaction")
-            && (prop(part, "auto") == &Value::Bool(true)) != manual
-    })
+    part["type"].as_str() == Some("compaction") && (part["auto"].as_bool() == Some(true)) != manual
 }
 
 // The metadata key distinguishes compaction continuation from other synthetic text parts.
@@ -288,30 +294,25 @@ pub fn is_open_code_compaction_continuation_part(event: &SseEvent) -> bool {
         return false;
     }
     let part = event.property("part");
-    let Some(part) = part.as_object() else {
-        return false;
-    };
-    if prop(part, "type").as_str() != Some("text") || prop(part, "synthetic") != &Value::Bool(true)
-    {
-        return false;
-    }
-    prop(prop(part, "metadata"), "compaction_continue") == &Value::Bool(true)
+    part["type"].as_str() == Some("text")
+        && part["synthetic"].as_bool() == Some(true)
+        && part["metadata"]["compaction_continue"].as_bool() == Some(true)
 }
 
 /// The session an event belongs to, as the payload names it. A non-string value
 /// comes back as it is, because the original returns it unchanged; `None` is
 /// the original's `undefined`.
 pub fn extract_session_id(event: &SseEvent) -> Option<Value> {
-    let properties = &event.properties;
     let last = event.kind.starts_with("session.").then(|| {
-        prop(properties, "info")
+        event
+            .property("info")
             .as_object()
             .and_then(|info| info.get("id"))
     });
     [
-        prop(properties, "sessionID"),
-        prop(prop(properties, "part"), "sessionID"),
-        prop(prop(properties, "info"), "sessionID"),
+        event.property("sessionID"),
+        &event.property("part")["sessionID"],
+        &event.property("info")["sessionID"],
     ]
     .into_iter()
     .find(|value| is_truthy(value))
@@ -339,23 +340,24 @@ pub fn open_code_session_retry_status(
     let Some(status) = event.property("status").as_object() else {
         return Ok(None);
     };
-    if prop(status, "type").as_str() != Some("retry") {
+    if status.get("type").and_then(Value::as_str) != Some("retry") {
         return Ok(None);
     }
-    let Some(message) = prop(status, "message")
-        .as_str()
+    let Some(message) = status
+        .get("message")
+        .and_then(Value::as_str)
         .filter(|message| !garcon_js::trim(message).is_empty())
     else {
         return Ok(None);
     };
-    let attempt = number(prop(status, "attempt")).unwrap_or(0.0);
-    let next_attempt_at = match number(prop(status, "next")) {
+    let attempt = status.get("attempt").and_then(number).unwrap_or(0.0);
+    let next_attempt_at = match status.get("next").and_then(number) {
         Some(next) if next.abs() > 8_640_000_000_000_000.0 => {
-            return Err(crate::js::error("RangeError", "Invalid Date"));
+            return Err(crate::errors::error("RangeError", "Invalid Date"));
         }
         Some(next) => Some(
             to_iso_string(next as i64)
-                .map_err(|_| crate::js::error("RangeError", "Invalid Date"))?,
+                .map_err(|_| crate::errors::error("RangeError", "Invalid Date"))?,
         ),
         None => None,
     };
@@ -421,9 +423,7 @@ pub fn extract_text_parts(parts: &Value) -> String {
     };
     let texts = parts
         .iter()
-        .filter(|part| {
-            prop(part, "type").as_str() == Some("text") && prop(part, "text").is_string()
-        })
+        .filter(|part| part["type"].as_str() == Some("text") && part["text"].is_string())
         .map(|part| garcon_js::trim(part["text"].as_str().unwrap_or_default()))
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>();
@@ -431,16 +431,17 @@ pub fn extract_text_parts(parts: &Value) -> String {
 }
 
 fn open_code_error_message(error: &Map<String, Value>) -> String {
-    let data = prop(error, "data").as_object();
+    let data = error.get("data").and_then(Value::as_object);
     let data_message = data
-        .map(|data| prop(data, "message"))
+        .and_then(|data| data.get("message"))
         .and_then(|message| message.as_str().map(garcon_js::trim))
         .filter(|message| !message.is_empty());
     if let Some(message) = data_message {
         return message.to_owned();
     }
-    let name = prop(error, "name")
-        .as_str()
+    let name = error
+        .get("name")
+        .and_then(Value::as_str)
         .map(garcon_js::trim)
         .filter(|name| !name.is_empty());
     name.map_or_else(|| "OpenCode session failed".to_owned(), str::to_owned)

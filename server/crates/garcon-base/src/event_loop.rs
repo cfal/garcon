@@ -180,14 +180,6 @@ impl EventLoopSteps {
     }
 }
 
-pub async fn for_each_in_steps<T>(
-    operation: impl Into<String>,
-    items: impl IntoIterator<Item = T>,
-    visit: impl FnMut(T),
-) {
-    EventLoopSteps::new(operation).for_each(items, visit).await;
-}
-
 // An elapsed deadline does not fire until the timer driver has run.
 fn holding_probe() -> Pin<Box<Sleep>> {
     let mut timer = Box::pin(sleep(TIMER_TURN));

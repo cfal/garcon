@@ -536,7 +536,6 @@ async fn a_committed_terminal_fences_a_launch_rejection_before_settlement() {
 
 #[tokio::test]
 async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
-    use crate::chat_surface::StartedChatSurface;
     use garcon_ledger::{input_submission::input_detail, service::AppendInput};
 
     LocalSet::new()
@@ -587,13 +586,12 @@ async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
             let (release, hold) = oneshot::channel();
-            StartedChatSurface::hold_next_startup_repair(hold);
-            let restarted = Controller::start(
+            let restarted = start_with_repair_gate(
                 config,
                 Rc::new(Local::new(base, &provider).with_agent(&target, "codex")),
+                Some(hold),
             )
-            .await
-            .unwrap();
+            .await;
             let details = async || {
                 let route = format!("details?chatId={CHAT}");
                 let (status, _, body) = request(&restarted, "GET", &route, Value::Null).await;

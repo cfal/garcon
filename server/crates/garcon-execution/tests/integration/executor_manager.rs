@@ -61,6 +61,14 @@ use tokio::{
 const ID: &str = "11111111-1111-4111-8111-111111111111";
 const SECRET: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
+const OFFLINE_LOCAL_WIRE: &str = concat!(
+    r#"{"id":"local","label":"Local","kind":"local","enabled":true,"direction":null,"#,
+    r#""allowControllerCli":true,"allowExecutorManagement":true,"availability":"offline","#,
+    r#""projectBasePath":null,"instanceId":null,"bulk":null,"#,
+    r#""lastError":{"code":"UNAVAILABLE","message":"Local executor is unavailable"},"#,
+    r#""executorServices":{"files":false,"git":false,"gh":false,"terminals":false,"#,
+    r#""directoryCreation":false}}"#,
+);
 
 #[path = "executor_manager/availability.rs"]
 mod availability;
@@ -270,6 +278,13 @@ async fn fixture_with_logger(
     local: Rc<Runtime>,
     logger: Rc<dyn garcon_base::log::Logger>,
 ) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
+    fixture_with_optional_local(Some(local), logger).await
+}
+
+async fn fixture_with_optional_local(
+    local: Option<Rc<dyn ExecutionRuntimeApi>>,
+    logger: Rc<dyn garcon_base::log::Logger>,
+) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
     let root = tempfile::tempdir().unwrap();
     let snapshot = json!({"version":1,"executors":[{
         "id":ID,"label":"Synthetic worker","enabled":true,
@@ -339,7 +354,7 @@ async fn failed_remote_install_disposes_the_already_installed_runtime_and_local(
             let local = Rc::new(Runtime::new("local", ExecutorAvailability::Ready));
             let factory = Rc::new(FailingFactory::default());
             let error = ExecutorManager::start(ExecutorManagerOptions {
-                local: local.clone(),
+                local: Some(local.clone()),
                 config,
                 remote_factory: factory.clone(),
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
@@ -358,14 +373,6 @@ async fn failed_remote_install_disposes_the_already_installed_runtime_and_local(
 
 #[tokio::test]
 async fn offline_local_starts_and_lists_without_runtime_information() {
-    const OFFLINE_LOCAL_WIRE: &str = concat!(
-        r#"{"id":"local","label":"Local","kind":"local","enabled":true,"direction":null,"#,
-        r#""allowControllerCli":true,"allowExecutorManagement":true,"availability":"offline","#,
-        r#""projectBasePath":null,"instanceId":null,"bulk":null,"#,
-        r#""lastError":{"code":"UNAVAILABLE","message":"Local executor is unavailable"},"#,
-        r#""executorServices":{"files":false,"git":false,"gh":false,"terminals":false,"#,
-        r#""directoryCreation":false}}"#,
-    );
     LocalSet::new()
         .run_until(async {
             let local = Rc::new(Runtime::new("local", ExecutorAvailability::Offline));
@@ -395,6 +402,30 @@ async fn offline_local_starts_and_lists_without_runtime_information() {
             let bytes = serde_json::to_string(&wire).unwrap();
             let parsed = parse_executors(&garcon_js::json::from_str(&bytes).unwrap());
             assert_eq!(parsed.unwrap(), manager.list());
+            manager.dispose().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn unavailable_local_does_not_report_runtime_information() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, manager, _remote) =
+                fixture_with_optional_local(None, Rc::new(create_logger("executor-manager-test")))
+                    .await;
+            assert_eq!(
+                serde_json::to_string(&manager.list_wire()[0]).unwrap(),
+                OFFLINE_LOCAL_WIRE
+            );
+            assert_eq!(manager.local_project_base_path(), None);
+            let error = manager.project_service("local").await.err().unwrap();
+            let error = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(error.code, ErrorCode::EXECUTOR_UNAVAILABLE);
+            assert_eq!(error.message, "Executor is unavailable");
+            assert_eq!(error.status, 503);
+            assert!(error.retryable);
+            manager.dispose().await.unwrap();
             manager.dispose().await.unwrap();
         })
         .await;

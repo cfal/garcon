@@ -3,8 +3,6 @@
 use garcon_js::json::is_truthy;
 use serde_json::{Map, Value};
 
-use crate::js::prop;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenCodeModel {
     pub provider_id: String,
@@ -51,21 +49,21 @@ pub fn build_prompt_body(
             )])),
         ),
     ]);
-    let file_parts = attachments.iter().filter_map(|attachment| {
-        let attachment = attachment.as_object()?;
-        (prop(attachment, "kind").as_str() == Some("image")).then(|| {
-            let name = prop(attachment, "name");
+    let file_parts = attachments
+        .iter()
+        .filter(|attachment| attachment["kind"].as_str() == Some("image"))
+        .map(|attachment| {
+            let name = &attachment["name"];
             let mut file_part = Map::from_iter([
                 ("type".to_owned(), Value::String("file".to_owned())),
-                ("mime".to_owned(), prop(attachment, "mimeType").clone()),
-                ("url".to_owned(), prop(attachment, "data").clone()),
+                ("mime".to_owned(), attachment["mimeType"].clone()),
+                ("url".to_owned(), attachment["data"].clone()),
             ]);
             if is_truthy(name) {
                 file_part.insert("filename".to_owned(), name.clone());
             }
             Value::Object(file_part)
-        })
-    });
+        });
     let mut body = Map::from_iter([(
         "parts".to_owned(),
         Value::Array(

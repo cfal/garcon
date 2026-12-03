@@ -5,8 +5,9 @@ use std::rc::Rc;
 use crate::support::FIXED_NOW;
 use garcon_agent_opencode::agents::opencode::sse_events::OpenCodeAssistantTerminal;
 use garcon_agent_opencode::agents::opencode::turn_events::{
-    ActivateTurnInput, SessionData, SessionStatus, activate_open_code_session_turn,
-    create_open_code_turn_context, open_code_turn_requires_provider_quiescence,
+    ActivateTurnInput, OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus,
+    activate_open_code_session_turn, create_open_code_turn_context,
+    open_code_turn_requires_provider_quiescence,
 };
 use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
 use garcon_contract::chat_modes::PermissionMode;
@@ -28,7 +29,7 @@ fn create_turn(
 fn clears_retired_turn_control_state_when_a_successor_activates() {
     let previous_turn = create_turn("run-previous");
     let successor_turn = create_turn("run-successor");
-    let session = garcon_agent_opencode::js::Shared::new(SessionData {
+    let session = OpenCodeSession::new(SessionData {
         status: SessionStatus::Completed,
         aborting: Some(true),
         chat_id: "chat-previous".to_owned(),
@@ -71,10 +72,7 @@ fn clears_retired_turn_control_state_when_a_successor_activates() {
     assert_eq!(data.thinking_variant.as_deref(), Some("low"));
     assert_eq!(data.permission_mode, PermissionMode::Plan);
     assert_eq!(data.directory.as_deref(), Some("/successor"));
-    assert!(garcon_agent_opencode::js::Shared::ptr_eq(
-        &data.turn,
-        &successor_turn
-    ));
+    assert!(OpenCodeTurnContext::ptr_eq(&data.turn, &successor_turn));
     // The original reads the wall clock; the port takes the clock it is given.
     assert!(data.last_activity_at > 0.0);
 }

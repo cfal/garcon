@@ -1,11 +1,14 @@
-use std::{os::unix::process::ExitStatusExt, path::Path, time::Duration};
+use std::{os::unix::process::ExitStatusExt, path::Path, process::Stdio, time::Duration};
 
+use futures::FutureExt;
 use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    sync::watch,
     task::LocalSet,
     time::timeout,
 };
@@ -55,7 +58,7 @@ async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
         let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
         assert_eq!(output.next_line().await.unwrap().as_deref(), Some("ready"));
         let (observe, exited) = watch::channel(None);
-        let process = Rc::new(AmpChild { pid: child.id(), exited });
+        let process = Rc::new(CommandChild::with_exit_observer(child.id(), exited));
         let session = runtime.session("T-00000000-0000-4000-8000-000000000001", "synthetic-chat");
         let operation = AgentRuntimeOperation {
             run_id: "prior".into(),
@@ -112,7 +115,9 @@ fn active_turn(runtime: &AmpCliRuntime, id: &str, publish: Rc<dyn Fn(AgentRuntim
     );
     let (_, exited) = watch::channel(None);
     turn.process
-        .replace(Some(Rc::new(AmpChild { pid: None, exited })));
+        .replace(Some(Rc::new(CommandChild::with_exit_observer(
+            None, exited,
+        ))));
     session.active.replace(Some(turn.clone()));
     runtime
         .0
@@ -339,7 +344,7 @@ async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturb
                 assert!(weak_echo.upgrade().is_none());
                 let termination = turn.termination.borrow().clone().unwrap();
                 assert_eq!(termination.await, Ok(true));
-                assert!(process.exited.borrow().is_some());
+                assert!(process.exit_observed());
                 runtime.0.exits.assert_clear(&id).unwrap();
 
                 assert!(matches!(runtime.steer(RuntimeSteerRequest {
@@ -363,14 +368,14 @@ async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturb
 
                 assert_eq!(runtime.0.sessions.borrow().len(), 1);
                 assert_eq!(peer_session.sources.borrow().len(), 1);
-                assert!(peer_process.exited.borrow().is_none());
+                assert!(!peer_process.exit_observed());
                 runtime.route_message(&peer_session, &peer, &row);
                 assert_eq!(peer_rows.get(), round);
             }
             runtime.release_session(&peer_session.chat_id, Some(PEER_ID));
             let termination = peer.termination.borrow().clone().unwrap();
             assert_eq!(termination.await, Ok(true));
-            assert!(peer_process.exited.borrow().is_some());
+            assert!(peer_process.exit_observed());
             peer_run.await.unwrap();
         }))
         .await

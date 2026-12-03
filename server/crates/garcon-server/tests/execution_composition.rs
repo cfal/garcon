@@ -164,7 +164,7 @@ async fn options(
     ExecutionStartup {
         executor_config,
         provider_access,
-        local,
+        local: Some(local),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { unexpected() })),
     }
 }

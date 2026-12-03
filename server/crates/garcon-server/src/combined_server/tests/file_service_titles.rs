@@ -62,7 +62,7 @@ async fn returns_a_quiet_client_closed_response_for_cancelled_local_file_request
             .unwrap();
             let manager = ExecutorManager::start(ExecutorManagerOptions {
                 config,
-                local: local.api(),
+                local: Some(local.api()),
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
                 resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
                 logger: Rc::new(create_logger("cancelled-file-requests")),

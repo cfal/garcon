@@ -2,6 +2,9 @@
 
 use std::rc::Rc;
 
+use garcon_base::executor_connection_url::{
+    ExecutorSocketUrlError, ExecutorSocketUrlOptions, parse_executor_socket_url,
+};
 use tokio::net::TcpStream;
 use tokio::task::{spawn_blocking, spawn_local};
 use tokio_tungstenite::{
@@ -41,17 +44,19 @@ pub fn connect_noise_web_socket(
     address: &str,
     options: NoiseClientOptions,
 ) -> Result<Rc<NoiseConnection>, TypeError> {
-    let mut url =
-        Url::parse(address).map_err(|_| TypeError::new("Invalid encrypted WebSocket URL"))?;
-    if !matches!(url.scheme(), "ws" | "wss")
-        || url.fragment().is_some_and(|fragment| !fragment.is_empty())
-        || !url.username().is_empty()
-        || url.password().is_some_and(|password| !password.is_empty())
-    {
-        return Err(TypeError::new(
-            "Expected ws: or wss: without URL credentials or a fragment",
-        ));
-    }
+    let mut url = parse_executor_socket_url(
+        address,
+        ExecutorSocketUrlOptions {
+            no_tls: true,
+            allow_placeholder: true,
+        },
+    )
+    .map_err(|error| {
+        TypeError::new(match error {
+            ExecutorSocketUrlError::InvalidAddress => "Invalid encrypted WebSocket URL",
+            _ => "Expected ws: or wss: without URL credentials or a fragment",
+        })
+    })?;
     url.set_fragment(None);
     let NoiseClientOptions {
         psk,

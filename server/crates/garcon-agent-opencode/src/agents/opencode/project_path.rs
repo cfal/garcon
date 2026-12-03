@@ -9,6 +9,7 @@ use garcon_base::{
     errors::{ErrorInput, error_message},
     executor_disconnect::as_agent_call_error,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     execution::AgentProjectPathUpdatePreparation,
@@ -18,7 +19,7 @@ use garcon_interface::{
 use garcon_js::OptionalNullable;
 
 use super::{request_control::OpenCodeTimeoutError, sdk_result::OpenCodeSdkResultError};
-use crate::js::{AbortSignal, error_of};
+use crate::errors::error_of;
 
 // OpenCode 1.18.34 flattens mismatch and missing-session errors into fixed messages.
 // https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/server/routes/instance/httpapi/handlers/control-plane.ts#L30-L36
@@ -156,7 +157,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::*;
-    use crate::js::SharedError;
+    use garcon_base::errors::SharedDiagnosticError as SharedError;
 
     #[derive(Default)]
     struct Moving(RefCell<Vec<(String, String)>>);

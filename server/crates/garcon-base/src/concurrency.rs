@@ -13,19 +13,6 @@ pub enum ConcurrencyError<E> {
     Work(E),
 }
 
-pub async fn map_with_concurrency<T, E, F>(
-    items: &[T],
-    limit: f64,
-    worker: impl Fn(&T) -> F,
-) -> Result<(), ConcurrencyError<E>>
-where
-    F: Future<Output = Result<(), E>>,
-{
-    map_with_concurrency_result(items, limit, |item, _| worker(item))
-        .await
-        .map(drop)
-}
-
 pub async fn map_with_concurrency_result<T, R, E, F>(
     items: &[T],
     limit: f64,
@@ -80,19 +67,12 @@ mod tests {
     use tokio::{sync::Notify, task::LocalSet, time};
 
     #[tokio::test]
-    async fn observes_a_rejection_alongside_a_simultaneous_success_in_both_variants() {
+    async fn observes_a_rejection_alongside_a_simultaneous_success() {
         let failure = Rc::new("Synthetic failure");
         let work = |&item: &i32| {
             let failure = failure.clone();
             async move { if item == 1 { Err(failure) } else { Ok(item) } }
         };
-        let rejected = map_with_concurrency(&[0, 1], 2.0, |item| {
-            let run = work(item);
-            async move { run.await.map(drop) }
-        })
-        .await
-        .unwrap_err();
-        assert!(matches!(rejected, ConcurrencyError::Work(error) if Rc::ptr_eq(&error, &failure)));
         let rejected = map_with_concurrency_result(&[0, 1], 2.0, |item, _| work(item))
             .await
             .unwrap_err();
@@ -113,7 +93,7 @@ mod tests {
                         Rc::clone(&sibling_started),
                     );
                     tokio::task::spawn_local(async move {
-                        map_with_concurrency(&[0, 1, 2, 3], 2.0, |&item| {
+                        map_with_concurrency_result(&[0, 1, 2, 3], 2.0, |&item, _| {
                             let (started, held, sibling_started) = (
                                 Rc::clone(&started),
                                 Rc::clone(&held),
@@ -172,7 +152,7 @@ mod tests {
         assert!(empty.is_empty());
         for invalid in [0.0, -1.0, 1.5, f64::NAN, f64::INFINITY] {
             assert!(matches!(
-                map_with_concurrency(&[], invalid, |_: &i32| async {
+                map_with_concurrency_result(&[], invalid, |_: &i32, _| async {
                     Ok::<_, std::io::Error>(())
                 })
                 .await,

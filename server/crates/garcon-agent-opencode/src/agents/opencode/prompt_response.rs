@@ -6,7 +6,7 @@ use garcon_interface::producer::AgentFinalResponse;
 use serde_json::{Map, Value};
 
 use super::sse_events::{SseEvent, is_compaction_assistant};
-use crate::js::{error, prop};
+use crate::errors::error;
 
 /// The final answer of a turn, when its prompt response carried text.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,33 +29,39 @@ pub fn parse_open_code_prompt_response(
     result: &Value,
     session_id: &str,
 ) -> Result<OpenCodePromptResponse, Box<dyn Error>> {
-    let response = prop(result, "data").as_object();
-    let info = response.and_then(|response| prop(response, "info").as_object());
+    let response = result["data"].as_object();
+    let info = response.and_then(|response| response.get("info").and_then(Value::as_object));
     let missing = || {
         error(
             "Error",
             "OpenCode prompt response is missing its assistant message",
         )
     };
-    let Some(info) = info.filter(|info| prop(info, "role").as_str() == Some("assistant")) else {
+    let Some(info) =
+        info.filter(|info| info.get("role").and_then(Value::as_str) == Some("assistant"))
+    else {
         return Err(missing());
     };
-    let Some(message_id) = prop(info, "id").as_str().filter(|id| !id.is_empty()) else {
+    let Some(message_id) = info
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
         return Err(missing());
     };
 
     let is_compaction = is_compaction_assistant(info);
     let parts = response
-        .and_then(|response| prop(response, "parts").as_array())
+        .and_then(|response| response.get("parts").and_then(Value::as_array))
         .cloned()
         .unwrap_or_default();
     let text_parts: Vec<&str> = parts
         .iter()
         .filter_map(|part| {
             let part = part.as_object()?;
-            (prop(part, "type").as_str() == Some("text")
-                && prop(part, "messageID").as_str() == Some(message_id))
-            .then(|| prop(part, "text").as_str())
+            (part.get("type").and_then(Value::as_str) == Some("text")
+                && part.get("messageID").and_then(Value::as_str) == Some(message_id))
+            .then(|| part.get("text").and_then(Value::as_str))
             .flatten()
         })
         .collect();
@@ -67,8 +73,9 @@ pub fn parse_open_code_prompt_response(
     });
     Ok(OpenCodePromptResponse {
         message_id: message_id.to_owned(),
-        response_parent_id: prop(info, "parentID")
-            .as_str()
+        response_parent_id: info
+            .get("parentID")
+            .and_then(Value::as_str)
             .filter(|parent| !parent.is_empty())
             .map(str::to_owned),
         message_event: SseEvent {

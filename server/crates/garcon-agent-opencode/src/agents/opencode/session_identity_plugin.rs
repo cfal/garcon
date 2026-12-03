@@ -52,7 +52,7 @@ pub fn resolve_session_identity_plugin_url() -> Result<String, Box<dyn Error>> {
 }
 
 fn missing_plugin(plugin_path: &Path) -> Box<dyn Error> {
-    crate::js::error(
+    crate::errors::error(
         "Error",
         format!(
             "Garcon's bundled OpenCode session identity plugin is missing: {}",
@@ -99,7 +99,7 @@ fn create_private_directory() -> Result<PathBuf, Box<dyn Error>> {
             Err(error) => return Err(error.into()),
         }
     }
-    Err(crate::js::error(
+    Err(crate::errors::error(
         "Error",
         "Could not create a private directory for the OpenCode session identity plugin",
     ))

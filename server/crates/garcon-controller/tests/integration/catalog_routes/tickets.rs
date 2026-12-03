@@ -49,12 +49,9 @@ async fn requires_authentication_before_validating_project_default_and_sets_no_s
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let server = Controller::start(
-                catalog_config(root.path()),
-                Rc::new(UnavailableLocalExecutor),
-            )
-            .await
-            .unwrap();
+            let server = Controller::start_without_local(catalog_config(root.path()))
+                .await
+                .unwrap();
             for header in ["", "Authorization: Bearer synthetic-invalid-token\r\n"] {
                 let (status, headers, body) = timeout(
                     Duration::from_secs(5),

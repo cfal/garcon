@@ -15,10 +15,7 @@ use tokio::{
 };
 
 use super::{Controller, SHUTDOWN_TIMEOUT, config};
-use crate::{
-    server::unavailable_local_executor::UnavailableLocalExecutor,
-    telegram::testing::{TelegramScript, install},
-};
+use crate::telegram::testing::{TelegramScript, install};
 
 const TOKEN: &str = r#"{"botToken":"123:token"}"#;
 const LINK: &str = "/app/telegram/recipient/link";
@@ -40,9 +37,7 @@ async fn start(root: &Path, script: Rc<TelegramScript>) -> Running {
     );
     let mut server = config(root);
     server.auth_disabled = true;
-    let controller = Controller::start(server, Rc::new(UnavailableLocalExecutor))
-        .await
-        .unwrap();
+    let controller = Controller::start_without_local(server).await.unwrap();
     Running {
         address: SocketAddr::from(([127, 0, 0, 1], controller.address.port())),
         notifications: root.join("config").join("notifications.json"),
