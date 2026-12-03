@@ -231,15 +231,16 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
     });
     response = { status: fetched.status, headers: fetched.headers, bytes: new Uint8Array(await fetched.arrayBuffer()) };
   }
-  const framing = httpFraming(step.method, response.status);
+  const contentType = response.headers.get('content-type');
+  const framing = httpFraming(step.method, response.status, contentType);
   const head = step.method === 'HEAD';
   const length = response.headers.get('content-length');
   const transferEncoding = response.headers.get('transfer-encoding');
   if (head) validateHeadHeaders(response.headers);
   let capturedBody: CapturedBody;
   if (framing === 'range') {
-    validateRange(response.headers.get('content-range'), head ? null : response.bytes.length, length, transferEncoding);
-    capturedBody = head ? { kind: 'empty' } : byteBody(response.bytes);
+    validateRange(response.headers.get('content-range'), response.bytes.length, length, transferEncoding);
+    capturedBody = byteBody(response.bytes);
   } else if (framing === '431') {
     validateBodyLength(response.bytes.length, length, transferEncoding);
     capturedBody = response.bytes.length ? byteBody(response.bytes) : { kind: 'empty' };
@@ -247,7 +248,7 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
     capturedBody = { kind: 'empty' };
   } else {
     const bytes = decodeBody(response.bytes, response.headers.get('content-encoding'));
-    capturedBody = textOrBytes(bytes, response.headers.get('content-type') ?? '');
+    capturedBody = textOrBytes(bytes, contentType ?? '');
   }
   const capturedHeaders = contractHeaders(response.headers);
   if (framing && length !== null) capturedHeaders['content-length'] = length;

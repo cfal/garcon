@@ -24,8 +24,8 @@ function parseHead(bytes: Buffer) {
   return { status: Number(match[1]), headers };
 }
 
-// HTTP clients discard HEAD bodies before returning a response. A fresh
-// connection that closes after this request lets capture check the wire.
+// HTTP clients discard HEAD bodies before returning a response. A fresh,
+// closing connection witnesses the wire, but not keep-alive behavior.
 export async function captureHeadResponse(url: URL, headers: readonly (readonly [string, string])[], signal: AbortSignal) {
   if (url.protocol !== 'http:') throw new InvalidHttpFraming('HEAD capture requires the HTTP/1.1 listener');
   const request = [`HEAD ${url.pathname}${url.search} HTTP/1.1`, ...headers.map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n');
@@ -51,8 +51,12 @@ export async function captureHeadResponse(url: URL, headers: readonly (readonly 
         break;
       }
     }
-    if (!response) throw new Error('HEAD response closed before its final headers');
+    if (!response) throw new InvalidHttpFraming('HEAD response closed before its final headers');
     return { ...response, bytes: new Uint8Array() };
+  } catch (error) {
+    if (error instanceof InvalidHttpFraming) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new InvalidHttpFraming(`HEAD response was not fully observed: ${reason}`, { cause: error });
   } finally {
     socket.destroy();
   }

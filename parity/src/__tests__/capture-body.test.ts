@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer, type AddressInfo } from 'node:net';
+import { createServer, Socket, type AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { captureStep, textOrBytes, type Capture } from '../capture.js';
 import type { StartedServer } from '../environment.js';
 import { mergeRuns } from '../golden.js';
-import { byteBody, validateRange } from '../http-framing.js';
+import { byteBody, InvalidHttpFraming, validateRange } from '../http-framing.js';
 import { normalizeCapture } from '../normalize.js';
 import { resolvePlaceholders } from '../placeholders.js';
 import { compareScenario } from '../report.js';
@@ -163,9 +163,9 @@ test('malformed JSON traps keep the configured raw content-type fields without a
   expect(http?.headers).toBeUndefined();
 });
 
-async function captureWireReply(method: string, reply: string, address = '127.0.0.1'): Promise<Json> {
+async function captureWireReply(method: string, reply: string | ((socket: Socket) => void), address = '127.0.0.1'): Promise<Json> {
   const probe = createServer((socket) => {
-    socket.once('data', () => socket.end(reply));
+    socket.once('data', () => typeof reply === 'string' ? socket.end(reply) : reply(socket));
   });
   probe.listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -189,14 +189,44 @@ function http(method: string, status: number, headers: Record<string, string>, b
   return { request: { method, path: '/sample', auth: 'none' }, status, headers, body };
 }
 
-test('HEAD framing fields are optional, but bytes after the response head are rejected', async () => {
+test('HEAD keeps recorded representation headers exact and rejects bytes after the response head', async () => {
   const expected = http('HEAD', 200, { 'content-type': 'text/plain', 'content-length': '15' });
   const start = 'HTTP/1.1 200 OK\r\nConnection: close\r\n';
-  expect(framingDifference(expected, await captureWireReply('HEAD', `${start}\r\n`))).toBeNull();
-  expect(framingDifference(expected, await captureWireReply('HEAD', `${start}Content-Type: application/json\r\nContent-Length: 20\r\n\r\n`))).toBeNull();
+  const capture = (type: string, length: number) => captureWireReply('HEAD', `${start}Content-Type: ${type}\r\nContent-Length: ${length}\r\n\r\n`);
+  expect(framingDifference(expected, await capture('text/plain', 15))).toBeNull();
+  expect(framingDifference(expected, await capture('text/plain', 1))?.path).toBe('$.headers["content-length"]');
+  expect(framingDifference(expected, await capture('application/json', 15))?.path).toBe('$.headers["content-type"]');
+  expect(framingDifference(expected, await captureWireReply('HEAD', `${start}\r\n`))?.path).toBe('$.headers["content-length"]');
   await expect(captureWireReply('HEAD', `${start}Content-Length: 3\r\n\r\nbad`)).rejects.toThrow('HEAD response carried bytes');
   await expect(captureWireReply('HEAD', `${start}Content-Length: x\r\n\r\n`)).rejects.toThrow('invalid Content-Length');
   await expect(captureWireReply('HEAD', `${start}Content-Type: invalid\r\n\r\n`)).rejects.toThrow('invalid Content-Type');
+});
+
+test.each(['HTTP/1.1 200 OK\r\nContent-Ty', 'HTTP/1.1 103 Early Hints\r\n\r\n'])('HEAD treats premature EOF as invalid framing (%j)', async (reply) => {
+  await expect(captureWireReply('HEAD', reply)).rejects.toBeInstanceOf(InvalidHttpFraming);
+});
+
+test('HEAD rejects body bytes delivered in a later read', async () => {
+  const readHead = Promise.withResolvers<void>();
+  const original = Socket.prototype[Symbol.asyncIterator];
+  const read = spyOn(Socket.prototype, Symbol.asyncIterator).mockImplementation(async function* (this: Socket) {
+    let received = '';
+    const source = original.call(this);
+    for await (const chunk of { [Symbol.asyncIterator]: () => source }) {
+      received += chunk.toString();
+      yield chunk;
+      if (received.includes('\r\n\r\n')) readHead.resolve();
+    }
+    return undefined;
+  });
+  try {
+    await expect(captureWireReply('HEAD', (socket) => {
+      socket.write('HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n');
+      void readHead.promise.then(() => socket.end('late body'));
+    })).rejects.toThrow('HEAD response carried bytes');
+  } finally {
+    read.mockRestore();
+  }
 });
 
 test('HEAD rejects conflicting Transfer-Encoding and Content-Length, but allows transfer metadata alone', async () => {
@@ -230,8 +260,19 @@ test('206 compares the exact range bytes, Content-Range and Content-Type but not
   expect(() => validateRange('bytes 0-9/20', 10, '9')).toThrow('Content-Length does not match');
 });
 
-test('431 ignores only length, and unlisted status/method combinations stay strict', () => {
+test('multipart GET 206 keeps its ordinary framing without requiring a top-level Content-Range', async () => {
+  const type = 'multipart/byteranges; boundary=slice';
+  const body = '--slice\r\nContent-Range: bytes 0-0/3\r\n\r\nx\r\n--slice--\r\n';
+  const start = `HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Type: ${type}\r\n`;
+  const expected = http('GET', 206, { 'content-type': type, 'content-length': String(body.length) }, byteBody(Buffer.from(body)));
+  expect(framingDifference(expected, await captureWireReply('GET', `${start}Content-Length: ${body.length}\r\n\r\n${body}`))).toBeNull();
+  expect(framingDifference(expected, await captureWireReply('GET', `${start}\r\n${body}`))?.path).toBe('$.headers["content-length"]');
+});
+
+test('empty 431 equates absent length with literal zero, and unlisted responses stay strict', () => {
   expect(framingDifference(http('GET', 431, {}), http('GET', 431, { 'content-length': '0' }))).toBeNull();
+  expect(framingDifference(http('GET', 431, {}), http('GET', 431, { 'content-length': '00' }))?.path).toBe('$.headers["content-length"]');
+  expect(() => framingDifference(http('GET', 431, {}), http('GET', 431, { 'content-length': '1' }))).toThrow('Content-Length does not match');
   expect(framingDifference(http('GET', 431, {}), http('GET', 430, {}))?.path).toBe('$.status');
   expect(framingDifference(http('GET', 431, {}), http('GET', 431, {}, { kind: 'bytes', length: 1, sha256: sha256('x') }))?.path).toBe('$.body.kind');
   expect(framingDifference(http('GET', 431, {}), http('GET', 431, { 'content-type': 'text/html' }))?.path).toBe('$.headers["content-type"]');
@@ -249,12 +290,13 @@ test('HEAD does not relax Content-Type on a 431 or 206', async () => {
     .toBe('$.headers["content-type"]');
   await expect(captureWireReply('HEAD', `${head431}Content-Length: 99\r\n\r\n`)).rejects.toThrow('Content-Length does not match');
 
-  const headers = { 'content-type': 'text/plain', 'content-range': 'bytes 0-9/20' };
+  const headers = { 'content-type': 'text/plain', 'content-range': 'bytes 0-9/20', 'content-length': '10' };
   const head206 = 'HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Range: bytes 0-9/20\r\n';
   expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: text/plain\r\nContent-Length: 10\r\n\r\n`))).toBeNull();
-  expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: application/json\r\n\r\n`))?.path)
+  expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: application/json\r\nContent-Length: 10\r\n\r\n`))?.path)
     .toBe('$.headers["content-type"]');
-  await expect(captureWireReply('HEAD', `${head206}Content-Length: 9\r\n\r\n`)).rejects.toThrow('Content-Length does not match');
+  expect(framingDifference(http('HEAD', 206, headers), await captureWireReply('HEAD', `${head206}Content-Type: text/plain\r\nContent-Length: 9\r\n\r\n`))?.path)
+    .toBe('$.headers["content-length"]');
 });
 
 test('431 capture rejects duplicate length and conflicting transfer framing', async () => {
@@ -263,7 +305,8 @@ test('431 capture rejects duplicate length and conflicting transfer framing', as
   await expect(captureWireReply('GET', `${start}Content-Length: 99\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n`))
     .rejects.toThrow('both Transfer-Encoding and Content-Length');
   const body = byteBody(Buffer.from('x'));
-  expect(framingDifference(http('GET', 431, {}, body), await captureWireReply('GET', `${start}Content-Length: 1\r\n\r\nx`))).toBeNull();
+  expect(framingDifference(http('GET', 431, { 'content-length': '1' }, body), await captureWireReply('GET', `${start}Content-Length: 1\r\n\r\nx`))).toBeNull();
+  expect(framingDifference(http('GET', 431, {}, body), http('GET', 431, { 'content-length': '1' }, body))?.path).toBe('$.headers["content-length"]');
   expect(() => framingDifference(http('GET', 431, {}, body), http('GET', 431, { 'content-length': '0' }, body)))
     .toThrow('Content-Length does not match');
 });
@@ -282,8 +325,7 @@ test('recording drops only framing noise and refuses to wildcard a required HTTP
   const scenario = { name: 'wire', description: '', steps: [] };
   const record = (first: Json, second: Json) => mergeRuns(scenario,
     [{ name: 'framing', capture: first }], [{ name: 'framing', capture: second }]);
-  expect(record(http('HEAD', 200, { 'content-length': '10' }), http('HEAD', 200, {})).cases[0])
-    .toMatchObject({ expected: http('HEAD', 200, {}), noise: [] });
+  expect(() => record(http('HEAD', 200, { 'content-length': '10' }), http('HEAD', 200, {}))).toThrow('HTTP framing contract differs');
   const range = { 'content-range': 'bytes 0-0/2', 'content-type': 'text/plain' };
   expect(() => record(http('GET', 206, range, byteBody(Buffer.from('a'))), http('GET', 206, range, byteBody(Buffer.from('b')))))
     .toThrow('HTTP framing contract differs');

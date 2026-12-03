@@ -4,9 +4,11 @@ import { isObject, wildcardPaths, type Json } from './wildcard.js';
 
 export class InvalidHttpFraming extends Error {}
 
-export function httpFraming(method: string, status: number) {
+export function httpFraming(method: string, status: number, mediaType: string | null) {
   if (status === 431) return '431';
-  if (status === 206 && (method === 'GET' || method === 'HEAD')) return 'range';
+  if (status === 206 && method === 'GET' && mediaType?.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/byteranges') {
+    return 'range';
+  }
   if (method === 'HEAD') return 'head';
   return null;
 }
@@ -34,7 +36,7 @@ export function validateHeadHeaders(headers: Pick<Headers, 'get'>): void {
   }
 }
 
-export function validateRange(range: string | null, length: number | null,
+export function validateRange(range: string | null, length: number,
   advertised: string | null, transferEncoding: string | null = null): void {
   const fields = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(range ?? '');
   if (!fields) throw new InvalidHttpFraming('206 response is missing a valid Content-Range');
@@ -42,7 +44,7 @@ export function validateRange(range: string | null, length: number | null,
   const last = BigInt(fields[2]!);
   const total = fields[3]!;
   const sliceLength = last - first + 1n;
-  if (last < first || (total !== '*' && last >= BigInt(total)) || (length !== null && sliceLength !== BigInt(length))) {
+  if (last < first || (total !== '*' && last >= BigInt(total)) || sliceLength !== BigInt(length)) {
     throw new InvalidHttpFraming(`Content-Range does not describe a valid response slice: ${range}`);
   }
   validateBodyLength(sliceLength, advertised, transferEncoding);
@@ -51,7 +53,8 @@ export function validateRange(range: string | null, length: number | null,
 function framingCase(value: Json) {
   if (!isObject(value) || !isObject(value.request) || typeof value.request.method !== 'string'
     || typeof value.status !== 'number') return null;
-  const kind = httpFraming(value.request.method, value.status);
+  const type = isObject(value.headers) ? value.headers['content-type'] : undefined;
+  const kind = httpFraming(value.request.method, value.status, typeof type === 'string' ? type : null);
   if (!kind) return null;
   if (!isObject(value.headers) || !isObject(value.body)) throw new Error('Expected recorded HTTP headers and body');
   return { kind, method: value.request.method, status: value.status, headers: value.headers, body: value.body };
@@ -86,11 +89,9 @@ export function projectHttpFraming(value: Json): Json {
   const transferEncoding = header('transfer-encoding');
   const { body } = framed;
   if (framed.method === 'HEAD') validateHeadHeaders({ get: header });
-  if (framed.kind === 'head') {
-    delete headers['content-type'];
-  } else {
-    const type = header('content-type');
-    if (type !== null && wildcardPaths(type).length > 0) throw new Error(`Expected exact ${framed.status} Content-Type`);
+  const type = header('content-type');
+  if (type !== null && wildcardPaths(type).length > 0) throw new Error(`Expected exact ${framed.status} Content-Type`);
+  if (framed.kind !== 'head') {
     let length = 0;
     if (framed.method !== 'HEAD' && (framed.kind === 'range' || body.kind !== 'empty')) {
       if (body.kind !== 'bytes' || typeof body.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.sha256)
@@ -100,12 +101,13 @@ export function projectHttpFraming(value: Json): Json {
       length = body.length;
     }
     if (framed.kind === 'range') {
-      validateRange(header('content-range'), framed.method === 'HEAD' ? null : length, advertised, transferEncoding);
+      validateRange(header('content-range'), length, advertised, transferEncoding);
+      delete headers['content-length'];
     } else {
       validateBodyLength(length, advertised, transferEncoding);
+      if (body.kind === 'empty' && advertised === '0') delete headers['content-length'];
     }
   }
-  delete headers['content-length'];
   return { ...value, headers, body };
 }
 
@@ -113,7 +115,8 @@ export function replayHttpFraming(expected: Json, actual: Json): [Json, Json] {
   const recorded = framingCase(expected);
   const received = framingCase(actual);
   // A status wildcard or a different method/status cannot select a relaxation.
-  if (!recorded || !received || recorded.method !== received.method || recorded.status !== received.status) {
+  if (!recorded || !received || recorded.kind !== received.kind
+    || recorded.method !== received.method || recorded.status !== received.status) {
     return [expected, actual];
   }
   return [readHttpFraming(expected), projectHttpFraming(actual)];
@@ -121,9 +124,8 @@ export function replayHttpFraming(expected: Json, actual: Json): [Json, Json] {
 
 function requiredFields(value: NonNullable<ReturnType<typeof framingCase>>) {
   const { kind, method, status, body, headers } = value;
-  return { method, status, body,
-    ...(kind !== 'head' ? { type: headers['content-type'] } : {}),
-    ...(kind === 'range' ? { range: headers['content-range'] } : {}),
+  return { method, status, body, type: headers['content-type'],
+    ...(kind === 'range' ? { range: headers['content-range'] } : { length: headers['content-length'] }),
   };
 }
 
