@@ -237,16 +237,23 @@ async fn child(operation: &str) {
         "read-foreign" => {
             let listener = UnixListener::bind(&endpoint.address.path).unwrap();
             println!("ready: {}", geteuid().as_raw());
+            // The client closes a refused stream before the observer can query its credentials.
+            let (mut control, _) = listener.accept().await.unwrap();
+            let peer = control.peer_cred().unwrap().uid();
+            control.write_all(b"\0").await.unwrap();
             let (mut stream, _) = listener.accept().await.unwrap();
-            let peer = stream.peer_cred().unwrap().uid();
             let mut bytes = Vec::new();
             stream.read_to_end(&mut bytes).await.unwrap();
             println!("received: uid={peer} bytes={}", bytes.len());
         }
-        "peer" => assert!(matches!(
-            endpoint.connect(None).await,
-            Err(Error::PeerMismatch)
-        )),
+        "peer" => {
+            let mut control = ClientStream::connect(&endpoint.address.path).await.unwrap();
+            assert_eq!(control.read_u8().await.unwrap(), 0);
+            assert!(matches!(
+                endpoint.connect(None).await,
+                Err(Error::PeerMismatch)
+            ));
+        }
         "private" | "directory" | "socket-owner" | "socket-mode" => {
             let Err(Error::PermissionDenied(error)) = endpoint.connect(None).await else {
                 panic!("unexpected result for {operation}");

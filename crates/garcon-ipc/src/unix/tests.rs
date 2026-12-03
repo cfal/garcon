@@ -190,3 +190,36 @@ async fn account_mismatch_is_distinct_from_filesystem_denial() {
         Err(Error::PeerMismatch)
     ));
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn peer_close_before_credential_check() {
+    use tokio::io::AsyncReadExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(SOCKET);
+    let listener = UnixListener::bind(&path).unwrap();
+    for retain_server in [true, false] {
+        let client = ClientStream::connect(&path).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        let mut connected = if retain_server {
+            drop(client);
+            server
+        } else {
+            drop(server);
+            client
+        };
+        // EOF puts the opposite close before the credential check on both stream directions.
+        assert_eq!(connected.read(&mut [0]).await.unwrap(), 0);
+        let result = verify_peer(&connected, geteuid().as_raw());
+        #[cfg(target_os = "linux")]
+        result.unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            let Err(Error::PermissionDenied(error)) = result else {
+                panic!("a disconnected peer credential lookup must be denied: {result:?}");
+            };
+            assert_eq!(error.raw_os_error(), Some(Errno::NOTCONN.raw_os_error()));
+        }
+    }
+}
