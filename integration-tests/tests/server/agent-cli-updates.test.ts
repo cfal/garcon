@@ -14,10 +14,12 @@ import {
   withIntegrationFixture,
   type IntegrationDirectories,
 } from '../../support/integration-fixture.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 
 const PACKAGE = '@anthropic-ai/claude-code';
 const INSTALLED_VERSION = '2.1.285';
 const LATEST_VERSION = '2.1.300';
+const STATUS_POLL = { timeoutMs: 15_000, intervalMs: 50 };
 
 interface InstallerRun {
   pid: number;
@@ -88,7 +90,8 @@ test(`Claude Code updates through its npm installer on its executor (${execution
     expect(repeated?.run.startedAt).toBe(started!.run.startedAt);
     await writeFile(installRelease(fixture.executionDirs), '');
 
-    const settled = await waitFor('the update to settle', statuses, (response) => response.statuses.claude?.run.state !== 'running');
+    const settled = await waitForStableState('the update to settle', statuses,
+      response => response.statuses.claude?.run.state !== 'running', STATUS_POLL);
     expect(settled.statuses.claude).toMatchObject({
       currentVersion: LATEST_VERSION,
       advisory: 'current',
@@ -190,15 +193,4 @@ if (args[0] === 'view') {
 async function readInstallerRuns(directories: IntegrationDirectories): Promise<InstallerRun[]> {
   const contents = await readFile(installerLog(directories), 'utf8');
   return contents.split('\n').filter(Boolean).map((line) => JSON.parse(line) as InstallerRun);
-}
-
-async function waitFor<T>(description: string, read: () => Promise<T>, matches: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 15_000;
-  let last: T | undefined;
-  while (Date.now() < deadline) {
-    last = await read();
-    if (matches(last)) return last;
-    await Bun.sleep(50);
-  }
-  throw new Error(`Timed out waiting for ${description}. Last value: ${JSON.stringify(last)}`);
 }

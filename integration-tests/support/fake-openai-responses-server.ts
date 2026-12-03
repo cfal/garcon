@@ -1,6 +1,7 @@
 import { isRecord } from '../../common/json.js';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
+import { HeldOpenAiRequest } from './held-openai-request.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
 
 export interface FakeResponsesContentPart {
@@ -86,105 +87,27 @@ export interface HeldResponsesRequest {
   releaseTruncatedStream(): boolean;
 }
 
-class HeldResponsesController implements HeldResponsesRequest {
-  readonly #received = new Deferred<RecordedResponsesRequest>();
-  readonly #response = new Deferred<Response>();
-  readonly #aborted = new Deferred<RecordedResponsesRequest>();
-  #accepted = false;
-  #released = false;
-  #abortExpected = false;
-
+class HeldResponsesController extends HeldOpenAiRequest<RecordedResponsesRequest> implements HeldResponsesRequest {
   constructor(private readonly onCompleted: (request: RecordedResponsesRequest) => void) {
-    void this.#received.promise.catch(() => undefined);
-  }
-
-  get received(): Promise<RecordedResponsesRequest> {
-    return withTimeout(
-      this.#received.promise,
-      10_000,
-      () => 'Timed out waiting for a held fake Responses request',
-    );
-  }
-
-  accept(request: RecordedResponsesRequest): Promise<Response> {
-    this.#accepted = true;
-    this.#received.resolve(request);
-    return this.#response.promise;
-  }
-
-  expectAbort(): Promise<RecordedResponsesRequest> {
-    this.#abortExpected = true;
-    return withTimeout(
-      this.#aborted.promise,
-      10_000,
-      () => 'Timed out waiting for the held fake Responses request to abort',
-    );
+    super('fake Responses request', 'Fake Responses request aborted');
   }
 
   releaseEcho(): void {
-    this.#releaseWhenReceived(
-      (request) => responsesTextResponse(`echo:${request.lastUserText}`, request),
-    );
+    this.releaseWhenReceived(request => responsesTextResponse(`echo:${request.lastUserText}`, request), this.onCompleted);
   }
 
   releaseText(content: string): boolean {
-    const canRelease = !this.#received.settled || !this.#response.settled;
-    this.#releaseWhenReceived(
-      (request) => responsesTextResponse(content, request),
-    );
+    const canRelease = this.canReleaseWhenReceived;
+    this.releaseWhenReceived(request => responsesTextResponse(content, request), this.onCompleted);
     return canRelease;
   }
 
   releaseStreamError(message: string): boolean {
-    const released = this.#response.resolve(responsesStreamErrorResponse(message));
-    this.#released = released || this.#released;
-    return released;
+    return this.release(responsesStreamErrorResponse(message));
   }
 
   releaseTruncatedStream(): boolean {
-    const released = this.#response.resolve(responsesTruncatedStreamResponse());
-    this.#released = released || this.#released;
-    return released;
-  }
-
-  observeAbort(request: RecordedResponsesRequest): void {
-    this.#aborted.resolve(request);
-    this.#response.resolve(Response.json(
-      { error: { message: 'Fake Responses request aborted' } },
-      { status: 499 },
-    ));
-  }
-
-  validationIssue(): string | null {
-    if (!this.#accepted || this.#released) return null;
-    if (this.#aborted.settled && this.#abortExpected) return null;
-    if (this.#aborted.settled) {
-      return 'Held fake Responses request aborted without an explicit expectation';
-    }
-    return 'Held fake Responses request remained unresolved';
-  }
-
-  cancel(reason: unknown): void {
-    this.#received.reject(reason);
-    this.#response.resolve(Response.json(
-      { error: { message: reason instanceof Error ? reason.message : String(reason) } },
-      { status: 503 },
-    ));
-  }
-
-  #release(response: Response): boolean {
-    const released = this.#response.resolve(response);
-    this.#released = released || this.#released;
-    return released;
-  }
-
-  #releaseWhenReceived(createResponse: (request: RecordedResponsesRequest) => Response): void {
-    void this.#received.promise.then(
-      (request) => {
-        if (this.#release(createResponse(request))) this.onCompleted(request);
-      },
-      () => undefined,
-    );
+    return this.release(responsesTruncatedStreamResponse());
   }
 }
 
