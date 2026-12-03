@@ -8,7 +8,7 @@ use std::{cell::RefCell, collections::BTreeSet, fs, path::Path, rc::Rc};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
-use garcon_cli::{discovery::RuntimeConnection, garcon_client::GarconClient};
+use garcon_cli::garcon_client::GarconClient;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_command_contracts::{
@@ -27,6 +27,7 @@ use garcon_contract::{
     chat_transient_feed::ChatTransientControlAction,
     chat_view::ChatMessagesRequest,
     cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat},
+    cli_runtime_paths::RuntimeSelection,
     executors::{CreateExecutorRequest, ExecutorConnectionTarget, UpdateExecutorRequest},
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload},
     tickets::{TicketHistoryQuery, TicketListQuery, TicketReadQuery},
@@ -36,7 +37,7 @@ use garcon_execution::remote_client::cli_dispatcher::{
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_link::cli_protocol::{CLI_OPERATIONS, CliHttpRequest};
-use remote_faults::cli::{CONTROLLER, bind_dispatcher, gateway};
+use remote_faults::cli::{CONTROLLER, bind_discoverable_dispatcher, discover_client};
 use serde_json::json;
 use syn::{ImplItem, ItemImpl, Type, Visibility, visit::Visit};
 
@@ -82,19 +83,24 @@ impl ControllerCliRoutes for RecordingRoutes {
 remote_fault_test! {
 async fn every_rust_client_operation_is_forwarded_and_nothing_else_is_allowlisted() {
     let routes = Rc::new(RecordingRoutes::default());
+    let lanes = Rc::new(RefCell::new(Vec::new()));
     remote_faults::in_both_directions_with_reverse_requests(
-        bind_dispatcher(routes.clone()),
+        Rc::new({
+            let lanes = lanes.clone();
+            move |rpc| lanes.borrow_mut().push(rpc)
+        }),
         async |fixture| {
-            let gateway = gateway(fixture).await;
-            let client = GarconClient::new(RuntimeConnection {
-                base_url: gateway.base_url,
-                instance_id: CONTROLLER.into(),
-                endpoint_instance_id: gateway.instance_id,
-                default_executor_id: fixture.client.get_info(None).await.unwrap().executor_id,
-                workspace_name: None,
-                local_capability: gateway.local_capability,
-                workspace_dir: None,
-            });
+            let (bind, described) = bind_discoverable_dispatcher(routes.clone());
+            for rpc in lanes.take() {
+                bind(rpc);
+            }
+            fixture.start_cli_gateway().await;
+            let client = discover_client(&fixture.project, RuntimeSelection::Executor).await;
+            assert!(described.get());
+            assert_eq!(
+                client.default_executor_id(),
+                fixture.client.get_info(None).await.unwrap().executor_id
+            );
             let covered = exercise(&client, &routes).await;
             assert_eq!(
                 covered,
@@ -143,7 +149,7 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
         parent_chat_id: None,
         agent_id: "synthetic".into(),
         project_path: "/synthetic".into(),
-        executor_id: OptionalNullable::some(client.default_executor_id.clone()),
+        executor_id: OptionalNullable::some(client.default_executor_id().to_owned()),
         model: "synthetic".into(),
         routing: routing.clone(),
         permission_mode: PermissionMode::Default,
@@ -311,7 +317,7 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
     exercise!(lookup_native_session(
         &garcon_contract::native_session_lookup::NativeSessionLookupRequest {
             native_session_id: "synthetic".into(),
-            executor_id: Some(client.default_executor_id.clone()),
+            executor_id: Some(client.default_executor_id().to_owned()),
             agent: None,
         }
     ));
@@ -359,11 +365,11 @@ fn public_client_methods() -> BTreeSet<String> {
             for method in &item.items {
                 if let ImplItem::Fn(method) = method {
                     let name = method.sig.ident.to_string();
-                    // Runtime proof/context are gateway discovery, not forwarded operations.
+                    // Construction and context accessors do not dispatch operations.
                     if matches!(method.vis, Visibility::Public(_))
                         && !matches!(
                             name.as_str(),
-                            "new" | "server_instance_id" | "verify_runtime"
+                            "new" | "server_instance_id" | "default_executor_id" | "workspace_name"
                         )
                     {
                         assert!(self.0.insert(name));

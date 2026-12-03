@@ -11,7 +11,7 @@ mod unavailable_local_executor;
 
 use std::cell::Cell;
 use std::error::Error;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -22,7 +22,7 @@ use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_base::runtime_thread::build_server_runtime;
-use garcon_base::server_runtime::{ServerListener, log_server_ready};
+use garcon_base::server_runtime::{ServerListener, advertised_server_url, log_server_ready};
 use garcon_base::subscription::Subscription;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
@@ -840,7 +840,7 @@ async fn bind_controller(
     features.start()?;
     let (listener, address) = bind(config).await?;
     let cli_options = CliListenerOptions {
-        web_origin: cli_web_origin(address),
+        web_origin: cli_web_origin(address)?,
         body_limit: config.max_request_body_size.0 as usize,
         idle_seconds: config.http_idle_timeout_seconds.0 as u8,
         quiescing: shutting_down,
@@ -874,15 +874,15 @@ async fn bind_controller(
     })
 }
 
-fn cli_web_origin(address: SocketAddr) -> url::Url {
+fn cli_web_origin(address: SocketAddr) -> Result<url::Url, url::ParseError> {
     let ip = match address.ip() {
-        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
         IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
         ip => ip,
     };
-    let authority = SocketAddr::new(ip, address.port());
-    // INFALLIBLE: SocketAddr formats a numeric IP authority and port.
-    url::Url::parse(&format!("http://{authority}")).expect("bound web origin")
+    url::Url::parse(&advertised_server_url(
+        &ip.to_string(),
+        f64::from(address.port()),
+    ))
 }
 
 async fn bind_listener(config: &ServerConfig) -> ListenerBinding {

@@ -4,15 +4,16 @@ use crate::{remote_fault_test, support::remote_faults};
 
 use std::{
     cell::{Cell, RefCell},
-    net::SocketAddr,
     rc::Rc,
 };
 
-use garcon_base::{json_file_store::testing::fail_directory_sync, log::create_logger};
+use garcon_base::{
+    event_loop_stalls::ActivityTracker, json_file_store::testing::fail_directory_sync,
+    log::create_logger,
+};
 use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
 use garcon_cli::{
     connection_options::CliConnectionOptions,
-    discovery::RuntimeConnection,
     errors::CliErrorPhase,
     executor_args::{ExecutorCliCommand, ExecutorOperation},
     executor_commands::run_executor_command,
@@ -24,6 +25,7 @@ use garcon_contract::{
     cli_runtime_paths::RuntimeSelection,
     executors::{CreateExecutorRequest, ExecutorConnectionTarget},
     preambles::ChatPreambleSelection,
+    server_runtime::CliContext,
 };
 use garcon_controller::server::UnavailableLocalExecutor;
 use garcon_execution::{
@@ -32,20 +34,17 @@ use garcon_execution::{
     remote_client::RemoteExecutorClientFactory,
 };
 use garcon_http::{
+    cli_listener::{CliListener, CliListenerOptions},
     compose_routes::{RouteMap, compose_routes},
     controller_cli_routes::HttpControllerCliRoutes,
-    http_route::{HttpRouteOptions, HttpRouter},
-    http_route_types::{
-        AuthenticateHttpRequest, Route, RouteFuture, RouteResponse, ServerPrincipal,
-    },
-    listener::{HttpRequest, Listener},
+    http_route_types::Route,
     routes::{
         executors::create_executor_management_routes, session_name::create_session_name_routes,
     },
 };
 use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
 use remote_faults::{
-    cli::{CONTROLLER, bind_dispatcher, gateway},
+    cli::{CONTROLLER, bind_discoverable_dispatcher, discover_client},
     in_both_directions_with_reverse_requests,
 };
 use serde_json::Value;
@@ -53,25 +52,6 @@ use tokio::task::{LocalSet, spawn_local};
 use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1785337200123456";
-const CAPABILITY: &str = "synthetic-direct-capability";
-
-struct TestAuth;
-
-impl AuthenticateHttpRequest for TestAuth {
-    fn authenticate<'a>(
-        &'a self,
-        request: &'a HttpRequest,
-    ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
-        assert_eq!(
-            request.headers()["authorization"]
-                .to_str()
-                .unwrap()
-                .strip_prefix("Bearer "),
-            Some(CAPABILITY)
-        );
-        Box::pin(async { Ok(ServerPrincipal::Local) })
-    }
-}
 
 struct Stores {
     workspace: tempfile::TempDir,
@@ -134,18 +114,6 @@ impl Stores {
     }
 }
 
-fn client(address: SocketAddr) -> GarconClient {
-    GarconClient::new(RuntimeConnection {
-        base_url: format!("http://127.0.0.1:{}", address.port()),
-        instance_id: CONTROLLER.into(),
-        endpoint_instance_id: CONTROLLER.into(),
-        default_executor_id: "local".into(),
-        workspace_name: None,
-        workspace_dir: None,
-        local_capability: CAPABILITY.into(),
-    })
-}
-
 #[derive(Clone, Copy)]
 enum Mutation {
     Title,
@@ -165,30 +133,35 @@ async fn both_cli_transports(mutation: Mutation) {
     LocalSet::new()
         .run_until(async {
             let stores = Stores::new().await;
-            let route = Rc::new(HttpRouter::new(
-                stores.routes(),
-                HttpRouteOptions {
-                    base_path: String::new(),
-                    auth_disabled: false,
-                    compression_enabled: false,
-                    server_instance_id: Some(CONTROLLER.into()),
-                    shutting_down: Rc::default(),
+            let listener = CliListener::bind(
+                stores.workspace.path(),
+                CliContext {
+                    server_instance_id: CONTROLLER.into(),
+                    default_executor_id: "local".into(),
+                    workspace_name: None,
                 },
-                Rc::new(TestAuth),
-            ));
-            let listener = Listener::bind("0.0.0.0", 0, 32 * 1024, 10).await.unwrap();
-            let client = client(listener.local_addr().unwrap());
+                CliListenerOptions {
+                    web_origin: "http://127.0.0.1".parse().unwrap(),
+                    body_limit: 32 * 1024,
+                    idle_seconds: 10,
+                    quiescing: Rc::default(),
+                    routes: Rc::new(HttpControllerCliRoutes::new(&stores.routes())),
+                    activities: Rc::new(ActivityTracker::default()),
+                },
+            )
+            .await
+            .unwrap();
             let stop = CancellationToken::new();
-            let serving = spawn_local(listener.serve(
-                move |request, peer| {
-                    let route = route.clone();
-                    async move { route.handle(request, peer).await }
-                },
-                stop.clone(),
-            ));
+            let serving = spawn_local(listener.serve(stop.clone()));
+            let client = discover_client(
+                stores.workspace.path().to_str().unwrap(),
+                RuntimeSelection::Controller,
+            )
+            .await;
+            assert_eq!(client.default_executor_id(), "local");
             mutation.check(&client, &stores).await;
             stop.cancel();
-            serving.await.unwrap();
+            serving.await.unwrap().unwrap();
             stores.manager.dispose().await.unwrap();
         })
         .await;
@@ -200,20 +173,15 @@ async fn both_cli_transports(mutation: Mutation) {
     });
     in_both_directions_with_reverse_requests(bind, async |fixture| {
         let stores = Stores::new().await;
-        let dispatch = bind_dispatcher(Rc::new(HttpControllerCliRoutes::new(&stores.routes())));
+        let (dispatch, described) =
+            bind_discoverable_dispatcher(Rc::new(HttpControllerCliRoutes::new(&stores.routes())));
         for rpc in endpoints.take() {
             dispatch(rpc);
         }
-        let endpoint = gateway(fixture).await;
-        let client = GarconClient::new(RuntimeConnection {
-            base_url: endpoint.base_url,
-            instance_id: CONTROLLER.into(),
-            endpoint_instance_id: endpoint.instance_id,
-            default_executor_id: fixture.client.id().into(),
-            workspace_name: None,
-            workspace_dir: None,
-            local_capability: endpoint.local_capability,
-        });
+        fixture.start_cli_gateway().await;
+        let client = discover_client(&fixture.project, RuntimeSelection::Executor).await;
+        assert!(described.get());
+        assert_eq!(client.default_executor_id(), fixture.client.id());
         mutation.check(&client, &stores).await;
         stores.manager.dispose().await.unwrap();
     })
@@ -263,7 +231,6 @@ async fn assert_executor(client: &GarconClient, stores: &Stores) {
         connection: CliConnectionOptions {
             config_dir: stores.workspace.path().to_str().unwrap().into(),
             runtime: RuntimeSelection::Auto,
-            server_url: None,
         },
         operation: ExecutorOperation::Create {
             request: CreateExecutorRequest {
