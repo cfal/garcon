@@ -28,6 +28,7 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::file_response::{HttpResponseBody, buffered_body};
+use crate::http_request::valid_host;
 use crate::http_route::{into_http, route_error};
 
 // Bun counts the entire request head, including the request line and CRLFs.
@@ -434,7 +435,13 @@ where
     F: Fn(HttpRequest, SocketAddr) -> ResponseFuture,
     ResponseFuture: Future<Output = HttpResponse>,
 {
-    if request.version() == Version::HTTP_11 && !request.headers().contains_key(HOST) {
+    let hosts = request.headers().get_all(HOST);
+    let mut hosts = hosts.iter();
+    let invalid_host = match hosts.next() {
+        Some(host) => hosts.next().is_some() || !valid_host(host),
+        None => request.version() == Version::HTTP_11,
+    };
+    if invalid_host {
         return empty_and_close(StatusCode::BAD_REQUEST);
     }
     if request
@@ -574,9 +581,8 @@ mod tests {
     }
 
     async fn server() -> (SocketAddr, Rc<Cell<usize>>, CancellationToken) {
-        let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+        let listener = Listener::bind("127.0.0.1", 0, 64, 0).await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let addr = SocketAddr::from(([127, 0, 0, 1], addr.port()));
         let shutdown = CancellationToken::new();
         let calls = Rc::new(Cell::new(0));
         let calls_for_handler = Rc::clone(&calls);
@@ -594,14 +600,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_missing_host_but_leaves_invalid_host_for_the_route_wrapper() {
+    async fn validates_host_before_dispatch() {
         LocalSet::new()
             .run_until(async {
                 let (addr, calls, shutdown) = server().await;
                 for (version, host, status) in [
                     ("1.1", "", 400),
-                    ("1.1", "Host:\r\n", 200),
-                    ("1.1", "Host: a b\r\n", 200),
+                    ("1.1", "Host:\r\n", 400),
+                    ("1.1", "Host: a b\r\n", 400),
+                    ("1.1", "Host: a\r\nHost: b\r\n", 400),
+                    ("1.1", "Host: UPPERCASE.example\r\n", 200),
+                    ("1.0", "Host: a b\r\n", 400),
                     ("1.0", "", 200),
                 ] {
                     let response = exchange(
@@ -615,7 +624,7 @@ mod tests {
                         "{response}"
                     );
                 }
-                assert_eq!(calls.get(), 3);
+                assert_eq!(calls.get(), 2);
                 shutdown.cancel();
             })
             .await;
