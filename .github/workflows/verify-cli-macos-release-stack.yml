@@ -1,0 +1,38 @@
+name: Verify the CLI small-stack test in macOS release
+
+on:
+  push:
+    branches: [verify/cli-macos-release-stack]
+
+permissions:
+  contents: read
+
+jobs:
+  release-stack:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: "1"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
+
+      - name: Run the unchanged 1 MiB CLI test in release
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          rustc --version --verbose
+          printf 'Runner shell stack soft limit: %s KiB\n' "$(ulimit -s)"
+          log="$RUNNER_TEMP/cli-release-stack.log"
+          cargo test --locked --release -p garcon-cli --lib \
+            transcript_message_format::tests::formats_and_redacts_a_depth_limit_tool_message_on_a_small_stack \
+            -- --exact --nocapture | tee "$log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
