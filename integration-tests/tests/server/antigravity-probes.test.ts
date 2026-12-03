@@ -54,7 +54,11 @@ test.skipIf(process.platform !== 'linux').each(['first prompt', 'delayed steer']
         const chunk = await replies.read();
         if (chunk.done) throw new Error('Ledger probe closed before both ACP replies');
         text += chunk.value;
-        const rows = completeJsonLines<{ result: { pid?: number } }>(text);
+        const rows = completeJsonLines<{
+          jsonrpc: string;
+          id: number;
+          result: { pid?: number; protocolVersion?: number; sessionId?: string };
+        }>(text);
         if (rows.length >= 2) return rows;
       }
     };
@@ -85,6 +89,80 @@ test.skipIf(process.platform !== 'linux').each(['first prompt', 'delayed steer']
     await withTimeout(child.exited, 5_000, () => 'Ledger probe did not finish stopping');
     const survivors = new Set(findFixtureStrays([marker]).map(({ pid }) => pid));
     expect([...survivors], 'an Antigravity probe child outlived its wrapper').toEqual([]);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await child.exited;
+    await reapFixtureStrays([marker], 0);
+    await replies.cancel();
+  }
+}, 20_000);
+
+test.skipIf(process.platform !== 'linux').each([
+  { first: 'input EOF', command: null, code: 27, output: 'ready\n' },
+  { first: 'agent exit', command: 'break-agent', code: 23, output: 'ready\ntail\ndrained\n' },
+  { first: 'output exit', command: 'break-output', code: 29, output: 'ready\n' },
+])('joins the probe pipeline after $first without an external stop', async ({ command, code, output }) => {
+  await using home = await mkdtempDisposable(join(tmpdir(), 'antigravity-pipeline-'));
+  const pipeline = fileURLToPath(new URL('../../support/supervised-probe-pipeline.ts', import.meta.url));
+  const wrapper = join(home.path, 'wrapper.ts');
+  const peer = join(home.path, 'peer.ts');
+  await writeFile(wrapper, `
+    import { superviseProbePipeline } from ${JSON.stringify(pipeline)};
+    const command = [process.execPath, ${JSON.stringify(peer)}];
+    process.exitCode = await superviseProbePipeline(
+      [...command, 'input'], [...command, 'agent'], [...command, 'output'],
+    );
+  `);
+  await writeFile(peer, String.raw`
+    import { createInterface } from 'node:readline';
+    const role = process.argv[2];
+    const write = (line) => Bun.write(Bun.stdout, line + '\n');
+    let inputEnded = false;
+    if (role === 'agent') {
+      process.on('SIGTERM', () => process.exit(inputEnded ? 27 : 29));
+      setInterval(() => {}, 1_000);
+    }
+    for await (const line of createInterface({ input: process.stdin })) {
+      if (role === 'agent' && line === 'break-agent') {
+        await write('tail');
+        process.exit(23);
+      }
+      if (role === 'output' && line === 'break-output') process.exit(43);
+      await write(line);
+    }
+    inputEnded = true;
+    if (role === 'output') await write('drained');
+  `);
+
+  const marker = configDirMarker(home.path);
+  const child = Bun.spawn([process.execPath, wrapper], {
+    env: { ...process.env, GARCON_CONFIG_DIR: home.path },
+    stdin: 'pipe', stdout: 'pipe', stderr: 'inherit',
+  });
+  const replies = child.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  const ready = Promise.withResolvers<void>();
+  const received = (async () => {
+    let text = '';
+    for (;;) {
+      const chunk = await replies.read();
+      if (chunk.done) return text;
+      text += chunk.value;
+      if (text.startsWith('ready\n')) ready.resolve();
+    }
+  })();
+  try {
+    child.stdin.write('ready\n');
+    await child.stdin.flush();
+    await withTimeout(ready.promise, 5_000, () => 'Probe pipeline did not become ready');
+    expect(findFixtureStrays([marker]).filter(({ pid }) => pid !== child.pid)).toHaveLength(3);
+    if (command === null) child.stdin.end();
+    else {
+      child.stdin.write(command + '\n');
+      await child.stdin.flush();
+    }
+    const result = await withTimeout(Promise.all([child.exited, received]), 5_000, () => 'Probe pipeline did not finish after a stage exited');
+    expect(result).toEqual([code, output]);
+    expect(findFixtureStrays([marker]), 'a pipeline child outlived its wrapper').toEqual([]);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     await child.exited;
