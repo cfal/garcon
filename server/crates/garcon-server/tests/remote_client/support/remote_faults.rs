@@ -319,8 +319,8 @@ impl Fixture {
             .unwrap();
     }
 
-    pub async fn start_cli_gateway(&self) {
-        self.worker.start_cli_gateway(&self.project).await.unwrap();
+    pub async fn start_cli_gateway(&self) -> garcon_ipc::Endpoint {
+        self.worker.start_cli_gateway(&self.project).await.unwrap()
     }
 
     pub fn journal_size(&self) -> usize {
