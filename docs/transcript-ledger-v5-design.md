@@ -840,9 +840,10 @@ The decisions:
   parses provider formats; each history import source is read by its
   owning integration. Translation, native parsing, probes, and fork
   mechanics stay behind `@garcon/server-agent-interface` under
-  `server-agents/<id>/`. Capabilities are nullable facets, never
-  optional methods or boolean flags. Preamble selection, target-chat template
-  expansion, ordered per-chat resolution, framing, prompt concatenation,
+  `server/legacy/server-agents/<id>/` in the TypeScript reference. Capabilities
+  are nullable facets, never optional methods or boolean flags. Preamble
+  selection, target-chat template expansion, ordered per-chat resolution,
+  framing, prompt concatenation,
   receipt validation, and normalized-history sanitation remain in
   provider-neutral core. Integrations receive the existing single opaque
   prompt and expose the existing normalized import stream unchanged.

@@ -46,7 +46,7 @@ Ordinary steering, Stop, queueing, compaction, fork, cross-provider handoff, and
 
 The controller owns chat identity and enumeration, canonical per-chat transcript ledgers, Garcon-command interpretation, queues, permissions authorization and durable permission history, scheduling, and application settings. Normalized assistant rows reach the controller before it extracts or acts on Garcon commands.
 
-The executor owns provider startup, binaries, native transport, JSONL/SSE parsing, event translation, native files, discovery, authentication, attachments, compaction, fork, and history import. Provider-specific code stays in `server-agents/<id>/`, behind `@garcon/server-agent-interface`. The worker is not a headless Garcon application: it has no second chat registry, canonical ledger, application queue, or scheduler.
+The executor owns provider startup, binaries, native transport, JSONL/SSE parsing, event translation, native files, discovery, authentication, attachments, compaction, fork, and history import. Provider-specific reference code stays in `server/legacy/server-agents/<id>/`, behind `@garcon/server-agent-interface`. The worker is not a headless Garcon application: it has no second chat registry, canonical ledger, application queue, or scheduler.
 
 An `AgentIntegration` is shared by that provider's chats on an executor; it is not constructed per chat. Operations, producer bindings, permission responses, and other resources provide the narrower lifetimes. Core provider imports remain confined to [default-agent-integrations.ts](../../server/legacy/server/runtime/agents/default-agent-integrations.ts).
 
