@@ -95,11 +95,10 @@ type BindBrowser =
     dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
 
 #[cfg(test)]
-thread_local! {
-    static STARTUP_REPAIR_GATE: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<()>>> =
-        const { std::cell::Cell::new(None) };
-    pub(crate) static STARTUP_METADATA_CLOSE_GATE: std::cell::Cell<Option<StartupMetadataCloseGate>> =
-        const { std::cell::Cell::new(None) };
+#[derive(Default)]
+pub(crate) struct StartupObserver {
+    pub repair: Option<tokio::sync::oneshot::Receiver<()>>,
+    pub metadata_close: Option<StartupMetadataCloseGate>,
 }
 
 #[cfg(test)]
@@ -123,6 +122,8 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) activities: Rc<ActivityTracker>,
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) bind_browser: Box<BindBrowser>,
+    #[cfg(test)]
+    pub(crate) metadata_close_gate: Option<StartupMetadataCloseGate>,
 }
 
 struct OpenedChatStores {
@@ -196,6 +197,8 @@ pub(crate) async fn start_chat_surface(
         activities,
         clock,
         bind_browser,
+        #[cfg(test)]
+        metadata_close_gate,
     } = options;
     let artifacts = match TranscriptArtifactRoutes::open(
         workspace,
@@ -328,7 +331,12 @@ pub(crate) async fn start_chat_surface(
             opened.carryover.close();
             opened.carryover.drain().await;
             close_startup_ledger(&opened.storage.transcript.service, logger.as_ref()).await;
-            close_startup_metadata(&opened.metadata).await;
+            close_startup_metadata(
+                &opened.metadata,
+                #[cfg(test)]
+                metadata_close_gate,
+            )
+            .await;
             return Err(error);
         }
     };
@@ -467,7 +475,12 @@ pub(crate) async fn start_chat_surface(
                 logger.as_ref(),
             );
             close_startup_ledger(&ledger, logger.as_ref()).await;
-            close_startup_metadata(&opened.metadata).await;
+            close_startup_metadata(
+                &opened.metadata,
+                #[cfg(test)]
+                metadata_close_gate,
+            )
+            .await;
             return Err(error);
         }
     };
@@ -772,9 +785,12 @@ async fn close_startup_ledger(ledger: &TranscriptLedgerService, logger: &dyn Log
     ledger.wait_for_trash_removals().await;
 }
 
-async fn close_startup_metadata(metadata: &MetadataIndex) {
+async fn close_startup_metadata(
+    metadata: &MetadataIndex,
+    #[cfg(test)] gate: Option<StartupMetadataCloseGate>,
+) {
     #[cfg(test)]
-    let closed = match STARTUP_METADATA_CLOSE_GATE.take() {
+    let closed = match gate {
         Some(gate) => {
             gate.resume.await.unwrap();
             Some(gate.closed)
@@ -894,11 +910,12 @@ impl StartedChatSurface {
         self.reader.clone()
     }
 
-    pub(crate) fn repair_metadata(&self) {
+    pub(crate) fn repair_metadata(
+        &self,
+        #[cfg(test)] gate: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
-        #[cfg(test)]
-        let gate = STARTUP_REPAIR_GATE.take();
         self.startup_tasks.spawn_local(async move {
             #[cfg(test)]
             if let Some(gate) = gate {
@@ -908,11 +925,6 @@ impl StartedChatSurface {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }
         });
-    }
-
-    #[cfg(test)]
-    pub(crate) fn hold_next_startup_repair(release: tokio::sync::oneshot::Receiver<()>) {
-        assert!(STARTUP_REPAIR_GATE.replace(Some(release)).is_none());
     }
 
     #[cfg(test)]

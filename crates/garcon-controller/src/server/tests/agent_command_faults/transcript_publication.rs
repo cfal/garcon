@@ -6,7 +6,6 @@ use tokio::{
 };
 
 use super::*;
-use crate::chat_surface::StartedChatSurface;
 
 pub(super) struct Browser(TcpStream);
 
@@ -298,10 +297,9 @@ async fn invalidates_the_browser_list_once_after_paced_startup_metadata_repair_c
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
             let (release, hold) = oneshot::channel();
-            StartedChatSurface::hold_next_startup_repair(hold);
-            let controller = Controller::start(config, Rc::new(Local::new(base, &provider)))
-                .await
-                .unwrap();
+            let controller =
+                start_with_repair_gate(config, Rc::new(Local::new(base, &provider)), Some(hold))
+                    .await;
             timeout(WAIT, async {
                 let mut browser = Browser::connect(&controller).await;
                 browser.ping("before-repair").await;

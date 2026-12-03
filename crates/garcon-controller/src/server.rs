@@ -361,7 +361,10 @@ impl Controller {
             },
         );
         if let Some(chats) = &resources.chats {
-            chats.repair_metadata();
+            chats.repair_metadata(
+                #[cfg(test)]
+                resources.startup_observer.repair.take(),
+            );
         }
         Ok(Self {
             address,
@@ -557,6 +560,8 @@ async fn bind_controller(
             logger: logger.clone(),
             activities: activities.clone(),
             clock: clock.clone(),
+            #[cfg(test)]
+            metadata_close_gate: resources.startup_observer.metadata_close.take(),
             bind_browser: Box::new({
                 let instance_id = runtime.identity.instance_id.clone();
                 let activities = activities.clone();

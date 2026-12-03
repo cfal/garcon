@@ -50,6 +50,8 @@ pub(super) struct ControllerResources {
     #[cfg(test)]
     pub clock: Option<Rc<dyn garcon_js::Clock>>,
     #[cfg(test)]
+    pub startup_observer: crate::chat_surface::StartupObserver,
+    #[cfg(test)]
     pub shutdown_timeout: Option<Duration>,
 }
 
