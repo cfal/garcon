@@ -49,6 +49,12 @@ pub(crate) fn log_route_panic(report: &PanicReport) {
     ROUTE_LOGGER.with(|logger| report.log(logger, "Unhandled route error"));
 }
 
+pub(crate) async fn contain_http_connection(connection: impl Future<Output = ()>) {
+    if let Err(report) = contain_future("http.connection", connection).await {
+        ROUTE_LOGGER.with(|logger| report.log(logger, "HTTP connection failed"));
+    }
+}
+
 pub struct RequestBody {
     source: RequestBodySource,
     cancellation: CancellationToken,
@@ -259,11 +265,7 @@ impl Listener {
                     let connection = serve_connection(
                         socket, peer, self.body_limit, self.idle_timeout, handler,
                     );
-                    connections.spawn_local(async move {
-                        if let Err(report) = contain_future("http.connection", connection).await {
-                            ROUTE_LOGGER.with(|logger| report.log(logger, "HTTP connection failed"));
-                        }
-                    });
+                    connections.spawn_local(contain_http_connection(connection));
                 }
             }
         }

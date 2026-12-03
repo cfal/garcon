@@ -1,4 +1,8 @@
 //! Verified, account-private byte streams for local HTTP/1.1.
+//!
+//! Unix requires trusted storage parents: the config root and, for the worker,
+//! its `executor` directory. The endpoint checks `.ipc` and `cli.sock` without
+//! following symlinks, not each ancestor in the storage path.
 
 use std::{fmt, io, path::Path, time::Duration};
 

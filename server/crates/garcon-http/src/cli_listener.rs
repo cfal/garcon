@@ -19,7 +19,7 @@ use crate::{
     controller_cli_routes::HttpControllerCliRoutes,
     http_route::{cli_controller_changed, into_http, shutting_down},
     http_route_types::RouteResponse,
-    listener::{HttpRequest, HttpResponse, serve_private_cli},
+    listener::{HttpRequest, HttpResponse, contain_http_connection, serve_private_cli},
 };
 
 const CONNECTION_LIMIT: usize = 32;
@@ -83,7 +83,7 @@ impl CliListener {
                     match accepted {
                         Ok(stream) => {
                             let context = self.context.clone();
-                            connections.spawn_local(serve_private_cli(
+                            connections.spawn_local(contain_http_connection(serve_private_cli(
                                 stream,
                                 context.options.body_limit,
                                 context.options.idle_seconds,
@@ -91,7 +91,7 @@ impl CliListener {
                                     let context = context.clone();
                                     async move { context.respond(request).await }
                                 },
-                            ));
+                            )));
                         }
                         Err(_) => tokio::select! {
                             () = stop.cancelled() => break,
