@@ -116,6 +116,14 @@ describe('Rust packaging', () => {
     const job = lint.jobs['rust-lint'];
     expect(job['runs-on']).toBe('ubuntu-latest');
     expect(job.needs).toBeUndefined();
+    expect(job.if).toBeUndefined();
+    expect(job.permissions).toBeUndefined();
+    expect(job['continue-on-error']).toBeUndefined();
+    for (const step of job.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step.permissions).toBeUndefined();
+      expect(step['continue-on-error']).toBeUndefined();
+    }
     const commands = job.steps.map(step => step.run ?? '');
     expect(commands).toContain('cargo fmt --all --check');
     expect(commands).toContain('cargo clippy --locked --release --all-targets -- -D warnings');
