@@ -96,6 +96,8 @@ test('canary publication is serialized and limited to a successful canonical mai
   expect(publish.permissions).toEqual({ contents: 'write' });
   expect(musl.permissions).toEqual({ contents: 'read' });
   expect(verify.permissions).toEqual({ contents: 'read' });
+  expect(musl.env).toBeUndefined();
+  expect(verify.env).toBeUndefined();
   expect(publish.concurrency).toEqual({ group: 'garcon-canary-publish', 'cancel-in-progress': false });
   expect(Object.keys(build.on.workflow_dispatch.inputs)).toEqual(['canary_dry_run']);
   expect(build.on.workflow_dispatch.inputs.canary_dry_run).toMatchObject({ type: 'boolean', default: false });
@@ -133,6 +135,7 @@ test('canary publication is serialized and limited to a successful canonical mai
     'bun scripts/release-canary.js dry-run canary-assets',
   ]);
   expect(archiveUpload.uses).toMatch(/^actions\/upload-artifact@/);
+  expect(verify.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))).toEqual([archiveUpload]);
   expect(archiveUpload.with).toMatchObject({ name: 'canary-verified-assets', path: 'canary-assets/' });
   expect(downloads(publish)).toEqual([{ name: 'canary-verified-assets', path: 'canary-assets' }]);
   expect(publish.steps.map(step => step.run ?? step.uses.split('@')[0])).toEqual([
@@ -196,7 +199,7 @@ function expectPublisherProcesses(source) {
     const property = ts.isPropertyAccessExpression(node) ? node.name.text
       : ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text
         : '';
-    if (/^(?:spawn|spawnSync|fork|exec|execSync|execFile|execFileSync)$/.test(property)) {
+    if (/^(?:\$|spawn|spawnSync|fork|exec|execSync|execFile|execFileSync)$/.test(property)) {
       processPrimitives.push(node.getText(tree));
     }
     ts.forEachChild(node, visit);
@@ -220,6 +223,8 @@ test.each([
   ['tar extraction', 'run(["tar", "-xzf", join(directory, archives[0])]);'],
   ['direct spawnSync', 'Bun.spawnSync(["tar", "-xzf", join(directory, archives[0])]);'],
   ['direct spawn', 'Bun.spawn([join(directory, archives[0])]);'],
+  ['Bun shell', 'await Bun.$`tar -xzf ${join(directory, archives[0])}`;'],
+  ['bracketed Bun shell', 'await Bun["$"]`tar -xzf ${join(directory, archives[0])}`;'],
   ['smoke import', 'import { smokeCanaryRole } from "./smoke-canary.js";'],
   ['child process import', 'import { execFileSync } from "node:child_process";'],
 ])('publisher no-exec check rejects planted %s', (_case, plant) => {
