@@ -3029,7 +3029,7 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                             let seen_ack = seen_ack.clone();
                             peer.retain_subscription(peer.transport.on_message(Rc::new(
                                 move |frame| {
-                                    let frame: Value = serde_json::from_str(frame).unwrap();
+                                    let frame: Value = garcon_js::json::from_str(frame).unwrap();
                                     if frame["type"] == "reply-ack" {
                                         let _ = seen_ack.send(frame);
                                     }
@@ -3065,7 +3065,7 @@ async fn bulk_replacement_discards_the_unacknowledged_reply_to_a_consumed_save()
                 eventually(|| old.transport.channel.queued_frames() == 1).await;
                 let queued = old.transport.channel.first_queued_frame_for_test().unwrap();
                 assert_eq!(
-                    serde_json::from_str::<Value>(&queued).unwrap(),
+                    garcon_js::json::from_str::<Value>(&queued).unwrap(),
                     json!({"type":"reply-ack","ids":[id]}),
                 );
                 assert!(peer_acks.try_recv().is_err());
