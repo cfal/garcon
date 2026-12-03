@@ -1,4 +1,4 @@
-import { childPath, type Json } from '../wildcard.js';
+import { childPath, isObject, type Json } from '../wildcard.js';
 
 // A value JSON cannot hold is written as a marker: an object whose `$` key
 // names the kind and whose other keys carry the content. A plain object that
@@ -103,18 +103,10 @@ function encodeFields(
   return encodedProperties(keys.map((key) => [key, encodeInto(record[key], childPath(path, key), seen, instances)]));
 }
 
-export function encodeError(error: Error, path: string, seen: Set<object>, instances = false): Json {
+function encodeError(error: Error, path: string, seen: Set<object>, instances = false): Json {
   const keys = Object.getOwnPropertyNames(error).filter((key) => !ERROR_KEYS_APART.has(key));
   const properties = encodeFields(error, keys, `${path}.properties`, seen, instances);
   return { [MARKER]: 'error', name: encodeString(String(error.name)), message: encodeString(String(error.message)), properties };
-}
-
-// A thrown value: an Error with its name, message, and own enumerable
-// properties; anything else as the value itself.
-function encodeThrown(value: unknown, path: string, seen: Set<object>, instances: boolean): Json {
-  return value instanceof Error
-    ? encodeError(value, path, seen, instances)
-    : { [MARKER]: 'throw', value: encodeInto(value, path, seen, instances) };
 }
 
 function encodeInto(value: unknown, path: string, seen: Set<object>, instances = false): Json {
@@ -262,10 +254,11 @@ export function encodeCall(args: unknown, outcome: Outcome, instances = false):
 export function encodeOutcome(outcome: Outcome, instances = false): EncodedValue {
   const seen = new Set<object>();
   try {
-    const result = outcome.kind === 'throw'
-      ? encodeThrown(outcome.value, '$.result', seen, instances)
-      : encodeInto(outcome.value, '$.result', seen, instances);
-    return { ok: true, value: result };
+    const encoded = encodeInto(outcome.value, '$.result', seen, instances);
+    if (isObject(encoded) && encoded[MARKER] === 'error') {
+      return { ok: true, value: { ...encoded, [MARKER]: outcome.kind === 'throw' ? 'rejection' : 'returned-error' } };
+    }
+    return { ok: true, value: outcome.kind === 'throw' ? { [MARKER]: 'throw', value: encoded } : encoded };
   } catch (error) {
     const failure = error instanceof NotEncodable
       ? error.failure

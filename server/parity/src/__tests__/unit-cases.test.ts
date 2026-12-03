@@ -46,10 +46,32 @@ describe('mergeCaptured', () => {
     expect(merged.noise).toEqual(['create(["x"]): differs between runs at $.result.at, $.result.id']);
   });
 
+  test('refuses either ordering of samples whose common keys change relative order', () => {
+    const first = [call(0, 'parse', [], { items: [{ z: 1, a: 2 }] })];
+    const second = [call(0, 'parse', [], { items: [{ a: 2, z: 1 }] })];
+    expect(() => mergeCaptured(first, second)).toThrow('parse: Object key order differs across recording runs at $.result.items[0]');
+    expect(() => mergeCaptured(second, first)).toThrow('parse: Object key order differs across recording runs at $.result.items[0]');
+  });
+
+  test('refuses an expectation that cannot replay the second sample', () => {
+    const first = [call(0, 'parse', [], { nested: { z: 1 } })];
+    const second = [call(0, 'parse', [], { nested: { extra: 2, z: 1 } })];
+    expect(() => mergeCaptured(first, second)).toThrow('parse: Merged result does not match the second recording run at $.result.nested (order)');
+  });
+
   test('wildcards a call captured in one run only and reports it', () => {
     const merged = mergeCaptured([call(0, 'f', [1], 1), call(1, 'f', [2], 2)], [call(0, 'f', [1], 1), call(1, 'g', [], 9)]);
     expect(shown(merged)).toEqual([['f', [1], 1], ['f', [2], '[..]'], ['g', [], '[..]']]);
     expect(merged.noise).toEqual(['f([2]): captured in the first run only; its result is a wildcard', 'g([]): captured in the second run only; its result is a wildcard']);
+  });
+
+  test('a rejection captured once is missing a sample, not a different outcome kind', () => {
+    const run = [call(0, 'fail', [], { $: 'rejection', name: 'Error', message: 'bad', properties: {} })];
+    for (const sampled of ['first', 'second'] as const) {
+      const merged = sampled === 'first' ? mergeCaptured(run, []) : mergeCaptured([], run);
+      expect(shown(merged)).toEqual([['fail', [], '[..]']]);
+      expect(merged.noise).toEqual([`fail([]): captured in the ${sampled} run only; its result is a wildcard`]);
+    }
   });
 
   test('keeps each distinct result of a call and reports the difference within a run', () => {
@@ -84,7 +106,7 @@ describe('mergeCaptured', () => {
 describe('recordings on disk', () => {
   const cases = [
     { id: 'parse#0', fn: 'parse', args: [''] as Json[], result: '' as Json, origin: 'test' },
-    { id: 'parse#1', fn: 'parse', args: ['/x'] as Json[], result: { $: 'error', name: 'Error', message: 'bad', properties: {} } as Json, origin: 'trap:empty@$.args[0]' },
+    { id: 'parse#1', fn: 'parse', args: ['/x'] as Json[], result: { $: 'rejection', name: 'Error', message: 'bad', properties: {} } as Json, origin: 'trap:empty@$.args[0]' },
   ];
   const manifest = { module: 'common/parse.ts', tests: ['common/__tests__/parse.test.js'], inputs: null, guards: [], jsonArguments: [], bunVersion: '1.4.3', notCaptured: [] };
 

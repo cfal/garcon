@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { delimiter, dirname, relative, resolve } from 'node:path';
 import { isObject, wildcardPaths, type Json } from '../wildcard.js';
-import { callKey, mergeCaptured, sameJson, type CaptureRecord, type Case, type Guard, type GuardSpec, type JsonArgument, type Manifest, type NotCaptured, type RecordedCase } from './cases.js';
+import { callKey, mergeCaptured, mergeResults, type CaptureRecord, type Case, type Guard, type GuardSpec, type JsonArgument, type Manifest, type NotCaptured, type RecordedCase } from './cases.js';
 import { INSTANCES_VARIABLE, normalizeInputStrings, recordLine, type EncodeFailure } from './encode.js';
 import { runWithRecordStream, type StreamRun } from './process.js';
 import { candidateVariants, MAX_VARIANTS_PER_FUNCTION, type Variant } from './traps.js';
@@ -189,7 +189,7 @@ function mergeEvaluation(input: Input, first: Evaluation, second: Evaluation, st
     const failure = 'notCaptured' in first ? first.notCaptured : (second as { notCaptured: EncodeFailure }).notCaptured;
     return { noise: [], notCaptured: { fn: input.fn, where: 'result', ...failure, at: null, count: 1 } };
   }
-  const result = sameJson(first.result, second.result);
+  const result = mergeResults(input.fn, first.result, second.result);
   return { result, noise: wildcardPaths({ result }, '$').map((path) => `${label}: differs between runs at ${path}`) };
 }
 

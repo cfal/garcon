@@ -110,18 +110,20 @@ export function mergeStrings(left: string, right: string): string {
 
 // Merges two recordings of the same case into one expectation, turning every
 // position where they disagree into a wildcard.
-export function mergeRecordings(left: Json | undefined, right: Json | undefined): Json {
+export function mergeRecordings(left: Json | undefined, right: Json | undefined, keyOrder: 'sorted' | 'recorded' = 'sorted'): Json {
   if (left === undefined || right === undefined) return WILDCARD;
   if (typeof left === 'string' && typeof right === 'string') return mergeStrings(left, right);
   if (Array.isArray(left) && Array.isArray(right)) {
     if (left.length !== right.length) return WILDCARD;
-    return left.map((item, index) => mergeRecordings(item, right[index]));
+    return left.map((item, index) => mergeRecordings(item, right[index], keyOrder));
   }
   if (isObject(left) && isObject(right)) {
-    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-    return Object.fromEntries([...keys].sort().map((key) => [key, mergeRecordings(
+    const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])];
+    if (keyOrder === 'sorted') keys.sort();
+    return Object.fromEntries(keys.map((key) => [key, mergeRecordings(
       Object.hasOwn(left, key) ? left[key] : undefined,
       Object.hasOwn(right, key) ? right[key] : undefined,
+      keyOrder,
     )]));
   }
   return Object.is(left, right) ? left : WILDCARD;
