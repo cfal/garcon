@@ -20,7 +20,11 @@ test('maps each moved tree to its path before the move and back', () => {
     expect(canonicalPath(path)).toBe(path);
   }
   expect(layoutPaths('server/remote/transport/rpc-protocol.ts'))
-    .toEqual(['legacy/server/remote/transport/rpc-protocol.ts', 'server/remote/transport/rpc-protocol.ts']);
+    .toEqual(['server/legacy/server/remote/transport/rpc-protocol.ts', 'legacy/server/remote/transport/rpc-protocol.ts', 'server/remote/transport/rpc-protocol.ts']);
+  expect(layoutPaths(`rust/${rustWire}`)).toEqual([`server/crates/${rustWire}`, `crates/${rustWire}`, `rust/${rustWire}`]);
+  expect(layoutPaths('rust/parity/cli.ts')).toEqual(['server/parity/cli.ts', 'parity/cli.ts', 'rust/parity/cli.ts']);
+  expect(canonicalPath('server/parity/cli.ts')).toBe('rust/parity/cli.ts');
+  expect(layoutRoot('server/Cargo.toml')).toBeUndefined();
   expect(layoutPaths('common/json.ts')).toEqual(['common/json.ts']);
 });
 
@@ -86,6 +90,8 @@ test('finds a moved tree held at both layouts', () => {
   expect(layoutConflicts(['rust', 'server', 'cli'])).toEqual([]);
   expect(layoutConflicts(['crates', 'legacy/server', 'legacy/server-agents', 'legacy/cli'])).toEqual([]);
   expect(layoutConflicts(['rust', 'crates', 'server', 'legacy/cli', 'cli'])).toEqual(['rust and crates', 'cli and legacy/cli']);
+  expect(layoutConflicts(['rust', 'crates', 'server/crates', 'parity', 'server/parity']))
+    .toEqual(['rust and crates and server/crates', 'parity and server/parity']);
 });
 
 test('compares exclusions and configuration by their paths before the move', () => {
@@ -142,6 +148,7 @@ describe('gates over a history that moves the layout', () => {
   let base: string;
   let beforeMove: string;
   let moved: string;
+  let nested: string;
 
   beforeAll(() => {
     repo = mkdtempSync(join(tmpdir(), 'path-aware-gates-'));
@@ -164,9 +171,56 @@ describe('gates over a history that moves the layout', () => {
     }
     write('tsconfig.tests.json', tsconfig('legacy/'));
     moved = commit('Move the layout');
+    move('legacy', 'server/legacy');
+    move('crates', 'server/crates');
+    write('server/Cargo.toml', '[workspace]\n');
+    write('tsconfig.tests.json', tsconfig('server/legacy/'));
+    nested = commit('Nest the workspace under server');
   });
 
   afterAll(() => rmSync(repo, { recursive: true, force: true }));
+
+  test('both gates accept the container and reject an alternate layout within it', () => {
+    for (const script of ['protocol-review-gate.ts', 'test-debt-gate.ts']) {
+      for (const start of [base, moved]) {
+        expect(gate(script, start, nested)).toMatchObject({ ok: true });
+      }
+    }
+
+    git('checkout', '-q', nested);
+    write(`server/crates/${rustWire}`, 'pub struct Frame(u64);\n');
+    write(`crates/${rustWire}`, 'pub struct Frame;\n');
+    write(`server/${legacyTest}`, 'export {};\n');
+    write('server/parity/cli.ts', 'export {};\n');
+    write('rust/parity/cli.ts', 'export {};\n');
+    const mixed = commit('Restore files at earlier layout paths');
+    for (const script of ['protocol-review-gate.ts', 'test-debt-gate.ts']) {
+      const result = gate(script, nested, mixed);
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('crates and server/crates');
+      expect(result.output).toContain('server and server/legacy/server');
+      expect(result.output).toContain('rust/parity and server/parity');
+    }
+    expect(gate('test-debt-gate.ts', nested, mixed).output).toContain(`New backend tests must use TypeScript: server/${legacyTest}`);
+  });
+
+  test('the workspace container does not satisfy a stale TypeScript configuration', () => {
+    git('checkout', '-q', nested);
+    write('tsconfig.tests.json', JSON.stringify({ ...JSON.parse(tsconfig('server/legacy/')), include: ['server/**/__tests__/**/*.ts'] }));
+    const stale = commit('Point the test typecheck at the workspace container');
+    for (const result of [gate('test-debt-gate.ts', nested, stale), gate('test-debt-gate.ts', null, stale)]) {
+      expect(result.output).toContain('names a moved tree at its absent layout: server/**/__tests__/**/*.ts');
+      expect(result.ok).toBe(false);
+    }
+  });
+
+  test('reads the nested protocol revision and rejects an unreviewed nested wire change', () => {
+    git('checkout', '-q', nested);
+    write(`server/crates/${rustWire}`, 'pub struct Frame(u32);\n');
+    const result = gate('protocol-review-gate.ts', nested, commit('Edit the nested wire type'));
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain(`server/crates/${rustWire}`);
+  });
 
   test('the protocol gate reviews a wire change on either side of the move, not the move', () => {
     const unreviewed = gate('protocol-review-gate.ts', base, beforeMove);
@@ -260,6 +314,15 @@ describe('gates over a history that moves the layout', () => {
     for (const result of [gate('test-debt-gate.ts', base, linked), gate('test-debt-gate.ts', null, linked)]) {
       expect(result.ok).toBe(false);
       expect(result.output).toContain('names a moved tree at its absent layout: legacy/server/**/__tests__/**/*.ts');
+    }
+
+    git('checkout', '-q', nested);
+    move('server/legacy/server', 'decoy/server');
+    symlinkSync('../../decoy/server', join(repo, 'server/legacy/server'));
+    const nestedLink = commit('Replace the nested reference with a symlink');
+    for (const result of [gate('test-debt-gate.ts', nested, nestedLink), gate('test-debt-gate.ts', null, nestedLink)]) {
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('names a moved tree at its absent layout: server/legacy/server/**/__tests__/**/*.ts');
     }
 
     git('checkout', '-q', moved);
