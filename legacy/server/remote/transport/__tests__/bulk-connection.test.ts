@@ -3,6 +3,7 @@ import { ExecutorRpcConnection, type RpcConnectionOptions } from '../rpc-connect
 import { RpcAdmissionBudgets } from '../rpc-admission.js';
 import { ParkedRpcCalls, type ExecutorRpc } from '../rpc.js';
 import { RpcReplyJournal } from '../rpc-journal.js';
+import type { ExecutorRpcRequest, ReplyAckFrame } from '../rpc-protocol.js';
 import { WebSocketLink } from '../websocket-link.js';
 import type { SessionTransport } from '../session-transport.js';
 
@@ -41,7 +42,11 @@ async function pair(dialer: 'controller' | 'worker', configure?: (controller: Re
   const failures: Parameters<NonNullable<RpcConnectionOptions['bulkFailed']>>[0][] = [];
   const connections = {} as Record<'controller' | 'worker', ExecutorRpcConnection>;
   const endpoints = {} as Record<'controller' | 'worker', ExecutorRpc[]>;
-  const hooks = { read: async () => ['synthetic-file'], reverse: async () => ({ status: 200, body: [] }) };
+  const hooks = {
+    read: async () => ['synthetic-file'],
+    save: async () => ({ success: true as const, path: '/project/file.txt', message: 'Saved', revision: 'saved-revision' }),
+    reverse: async () => ({ status: 200, body: [] }),
+  };
   let executions = 0;
   const bulkTiming = { redialDelaysMs: [0, 10, 20], setupTimeoutMs: 300, stableSessionMs: 100 };
   controller.onSession((transport) => {
@@ -60,6 +65,7 @@ async function pair(dialer: 'controller' | 'worker', configure?: (controller: Re
       endpoints.worker.push(rpc);
       rpc.handle(async (call) => {
         if (call.method === 'files.list') { executions++; return hooks.read(); }
+        if (call.method === 'files.save') return hooks.save();
         return { ok: true };
       });
     });
@@ -181,6 +187,65 @@ for (const dialer of ['controller', 'worker'] as const) {
       await expect(primary).resolves.toEqual([]);
       await until(() => fixture.workerAdmission.incoming.size === 0);
     } finally { primaryResult.resolve([]); await fixture.dispose(); }
+  });
+
+  test(`bulk replacement discards the unacknowledged reply to a consumed save (${dialer} dials)`, async () => {
+    const fixture = await pair(dialer);
+    try {
+      fixture.start(); await fixture.ready();
+      const old = fixture.connections.controller.bulk.current!;
+      const peer = fixture.connections.worker.bulk.current!;
+      let saves = 0;
+      const save = fixture.hooks.save;
+      fixture.hooks.save = () => { saves++; return save(); };
+
+      const outgoingAcks = new Set<string>();
+      const peerAcks = new Set<string>();
+      let saveId: string | undefined;
+      const saveAckSent = () => saveId !== undefined && outgoingAcks.has(saveId);
+      const send = old.transport.send.bind(old.transport);
+      old.transport.send = encoded => {
+        const frame = JSON.parse(encoded) as ExecutorRpcRequest | ReplyAckFrame;
+        if (frame.type === 'request' && frame.method === 'files.save') saveId = frame.id;
+        if (frame.type === 'reply-ack') for (const id of frame.ids) outgoingAcks.add(id);
+        send(encoded);
+      };
+      peer.transport.onMessage(encoded => {
+        const frame = JSON.parse(encoded) as ReplyAckFrame;
+        if (frame.type === 'reply-ack') for (const id of frame.ids) peerAcks.add(id);
+      });
+
+      fixture.gates.worker.bulk = true;
+      const answer = old.call('', 'files.save', {
+        projectPath: '/project', filePath: 'file.txt', data: Buffer.from('synthetic').toString('base64'),
+        expectedRevision: 'original-revision', conflictResolution: 'reject',
+      });
+      void answer.catch(() => undefined);
+      await until(() => saves === 1 && peer.transport.channel.queuedFrames > 0);
+      expect(saveId).toBeDefined();
+      // A decoded acknowledgement for another call is not evidence about the save.
+      const other = { type: 'reply-ack', ids: ['unrelated'] } satisfies ReplyAckFrame;
+      old.transport.send(JSON.stringify(other));
+      await until(() => peerAcks.has('unrelated'));
+      expect(saveAckSent()).toBe(false);
+
+      fixture.gates.controller.bulk = true;
+      fixture.gates.worker.bulk = false;
+      expect(await answer).toMatchObject({ success: true, revision: 'saved-revision' });
+      await until(saveAckSent);
+      expect(old.transport.channel.queuedFrames).toBe(1);
+      expect(peerAcks.has(saveId!)).toBe(false);
+      expect(fixture.journal.has(saveId!)).toBe(true);
+
+      old.transport.close();
+      fixture.gates.controller.bulk = false;
+      await fixture.ready();
+      expect(fixture.connections.controller.bulk.current!.transport.id).not.toBe(old.transport.id);
+      expect(fixture.connections.controller.bulk.current!.transport.peerRuntimeId).toBe(old.transport.peerRuntimeId);
+      expect(peerAcks.has(saveId!)).toBe(false);
+      expect(fixture.journal.has(saveId!)).toBe(false);
+      expect(saves).toBe(1);
+    } finally { await fixture.dispose(); }
   });
 }
 
