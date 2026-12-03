@@ -343,7 +343,7 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         help_text(ServerBinary::ControllerOnly),
         format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
     );
-    // Apart from the invocations, only the bind-address line differs: it no longer names a Bun server.
+    // Native has no discovery URL override, and the bind option no longer names Bun.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let original = Command::new("bun")
         .args(["server/legacy/server/main.ts", "--help"])
@@ -357,10 +357,14 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     let original_options = format!("Options:\n{options}");
     let original_bind = "  --bind-address <host-or-ip>    Bind hostname/address for Bun server.\n";
     let native_bind = "  --bind-address <host-or-ip>    Bind hostname/address.\n";
+    let removed_origin = "  --runtime-origin <origin>      Origin published for CLI discovery when a front door owns the listener.\n";
     assert_eq!(original_options.matches(original_bind).count(), 1);
+    assert_eq!(original_options.matches(removed_origin).count(), 1);
     assert_eq!(HELP_OPTIONS.matches(native_bind).count(), 1);
     assert_eq!(
-        original_options.replace(original_bind, native_bind),
+        original_options
+            .replace(original_bind, native_bind)
+            .replace(removed_origin, ""),
         HELP_OPTIONS
     );
 }
