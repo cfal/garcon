@@ -2,17 +2,17 @@
 
 ## Where the original uses it
 
-`legacy/server/controller/chats/token-fitting/budget.ts:9-11,43-95` delegates to
+`server/legacy/server/controller/chats/token-fitting/budget.ts:9-11,43-95` delegates to
 `tokenx@2.1.1` without options, then measures complete renderings to decide
 whether to return, correct the entry budget, or fail.
-`legacy/server/controller/chats/token-fitting/carryover.ts:53,74-82` also uses it for
+`server/legacy/server/controller/chats/token-fitting/carryover.ts:53,74-82` also uses it for
 the no-compaction threshold, fixed frame and per-entry costs.
 
 ## Behavior the port must keep
 
 Port the installed implementation, not a model tokenizer or a different
 word/byte estimate. The order below is the order in
-`legacy/server/node_modules/tokenx/dist/index.mjs:2-114`:
+`server/legacy/server/node_modules/tokenx/dist/index.mjs:2-114`:
 
 1. Split into runs of JavaScript `\s`, runs of the explicit ASCII
    punctuation class, and intervening text. Retain both delimiter runs;
@@ -63,6 +63,6 @@ Measured with the original `estimateHandoffTokens` on Bun 1.4.3.
 
 ## Sources
 
-- Installed `legacy/server/node_modules/tokenx/dist/index.mjs:2-114` (2.1.1).
+- Installed `server/legacy/server/node_modules/tokenx/dist/index.mjs:2-114` (2.1.1).
 - [ECMAScript String and RegExp definitions](https://tc39.es/ecma262/),
-  and the `garcon-js` source in `crates/garcon-js/src`.
+  and the `garcon-js` source in `server/crates/garcon-js/src`.

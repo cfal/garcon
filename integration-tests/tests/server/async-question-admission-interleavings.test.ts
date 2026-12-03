@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { asyncQuestionReplyText } from '../../../common/async-user-questions.js';
 import { UserMessage } from '../../../common/chat-types.js';
 import { nextRunOrSteerRoute } from '../../../common/run-or-steer.js';
-import { DomainError } from '../../../legacy/server/common/domain-error.js';
-import { QueueExecutionAttempt } from '../../../legacy/server/controller/chat-execution/execution-attempt.js';
-import { ExecutionOwnership } from '../../../legacy/server/controller/chat-execution/execution-ownership.js';
-import { SteerInputDelivery } from '../../../legacy/server/controller/chat-execution/steer-input-delivery.js';
-import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { DomainError } from '../../../server/legacy/server/common/domain-error.js';
+import { QueueExecutionAttempt } from '../../../server/legacy/server/controller/chat-execution/execution-attempt.js';
+import { ExecutionOwnership } from '../../../server/legacy/server/controller/chat-execution/execution-ownership.js';
+import { SteerInputDelivery } from '../../../server/legacy/server/controller/chat-execution/steer-input-delivery.js';
+import { TranscriptLedgerService } from '../../../server/legacy/server/controller/ledger/service.js';
+import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 test('a turn ending after durable answer admission cannot authorize a second run', async () => {
