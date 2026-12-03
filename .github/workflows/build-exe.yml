@@ -275,7 +275,8 @@ jobs:
     name: Verify canary archives
     needs: [version, build-exe, canary-musl]
     if: >-
-      github.repository == 'cfal/garcon' && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
+      github.repository == 'cfal/garcon' && (github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
       || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -306,6 +307,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release-canary.js dry-run canary-assets
       - name: Upload verified canary archives
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: canary-verified-assets

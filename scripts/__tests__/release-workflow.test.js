@@ -90,7 +90,7 @@ test('canary publication is serialized and limited to a successful canonical mai
   expect(musl.needs).toBeUndefined();
   expect(musl.if).toBe("github.repository == 'cfal/garcon' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))");
   expect(verify.needs).toEqual(['version', 'build-exe', 'canary-musl']);
-  expect(verify.if).toBe("github.repository == 'cfal/garcon' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))");
+  expect(verify.if).toBe(musl.if);
   expect(publish.needs).toBe('canary-verify');
   expect(publish.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'");
   expect(publish.permissions).toEqual({ contents: 'write' });
@@ -103,12 +103,16 @@ test('canary publication is serialized and limited to a successful canonical mai
   expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
   const plan = verify.steps.find(step => step.name === 'Print the publication plan');
   expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary_dry_run");
+  expect(plan.env).toEqual({ GH_TOKEN: '${{ github.token }}' });
+  const archiveUpload = verify.steps.at(-1);
+  expect(archiveUpload.if).toBe("github.event_name != 'pull_request'");
   for (const job of [musl, verify, publish]) {
     expect(job['continue-on-error']).toBeUndefined();
     for (const step of job.steps) {
-      if (step !== plan) expect(step.if).toBeUndefined();
+      if (step !== plan && step !== archiveUpload) expect(step.if).toBeUndefined();
       expect(step['continue-on-error']).toBeUndefined();
       expect(step.permissions).toBeUndefined();
+      if (job === verify && step !== plan) expect(step.env).toBeUndefined();
     }
     expect(job.steps[0].with['persist-credentials']).toBe(false);
   }
@@ -128,7 +132,8 @@ test('canary publication is serialized and limited to a successful canonical mai
     'bun scripts/prepare-canary.ts canary-input/bundle canary-input/musl canary-assets',
     'bun scripts/release-canary.js dry-run canary-assets',
   ]);
-  expect(verify.steps.at(-1).with).toMatchObject({ name: 'canary-verified-assets', path: 'canary-assets/' });
+  expect(archiveUpload.uses).toMatch(/^actions\/upload-artifact@/);
+  expect(archiveUpload.with).toMatchObject({ name: 'canary-verified-assets', path: 'canary-assets/' });
   expect(downloads(publish)).toEqual([{ name: 'canary-verified-assets', path: 'canary-assets' }]);
   expect(publish.steps.map(step => step.run ?? step.uses.split('@')[0])).toEqual([
     'actions/checkout', 'oven-sh/setup-bun', 'actions/download-artifact', 'bun scripts/release-canary.js publish canary-assets',
