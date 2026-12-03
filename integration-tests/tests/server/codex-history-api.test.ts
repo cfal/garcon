@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempDisposable, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
-import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
+import { CodexAppServerClient } from '../../../server/legacy/server-agents/codex/src/agents/codex/app-server/client.js';
 import integrationPackage from '../../package.json' with { type: 'json' };
 import { CODEX_BINARY } from '../../support/pinned-agent-binaries.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

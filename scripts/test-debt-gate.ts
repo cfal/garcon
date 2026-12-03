@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { canonicalPath, layoutConflicts, layoutPaths, layoutRoot, layoutRootPaths } from './layout-paths.ts';
+import { canonicalPath, layoutConflicts, layoutPaths, layoutRoot, readLayoutTree } from './layout-paths.ts';
 
 // Paths in the configuration are compared as they were before the layout move.
 function canonicalStrings(value: unknown): unknown {
@@ -85,16 +85,11 @@ if (import.meta.main) {
   let previous: Record<string, unknown> | null = null;
   let added: string[] = [];
   const problems: string[] = [];
-  const roots = (tree: string) => git('ls-tree', '-z', tree, '--', ...layoutRootPaths).split('\0').filter(Boolean)
-    .map((entry) => {
-      const [meta, path] = entry.split('\t');
-      return { mode: meta!.split(' ')[0]!, path: path! };
-    });
-  const headRoots = roots(head);
-  problems.push(...layoutProblems(head, headRoots.map(root => root.path)));
+  const headRoots = readLayoutTree(git, head).roots;
+  problems.push(...layoutProblems(head, [...headRoots.keys()]));
   if (base) {
     const commonBase = git('merge-base', base, head);
-    problems.push(...layoutProblems(commonBase, roots(commonBase).map(root => root.path)));
+    problems.push(...layoutProblems(commonBase, [...readLayoutTree(git, commonBase).roots.keys()]));
     if (git('ls-tree', '--name-only', commonBase, '--', file)) {
       previous = JSON.parse(git('show', `${commonBase}:${file}`));
       before = previous!.exclude as string[];
@@ -105,10 +100,8 @@ if (import.meta.main) {
     added = addedFiles(files(commonBase), files(head));
   }
   problems.push(...testDebtProblems(before, current.exclude, added));
-  // A committed tree holds a configured layout; a symlink or a leftover untracked
-  // directory at that path does not. A local run without a base checks the disk.
-  const directories = new Set(headRoots.filter(root => root.mode === '040000').map(root => root.path));
-  for (const path of absentLayoutRoots(current, base ? root => directories.has(root) : realDirectory)) {
+  // Require a committed layout, and check the checkout as well in local mode.
+  for (const path of absentLayoutRoots(current, root => headRoots.get(root) === '040000' && (Boolean(base) || realDirectory(root)))) {
     problems.push(`Test typecheck configuration names a moved tree at its absent layout: ${path}`);
   }
   if (previous) problems.push(...testConfigurationProblems(previous, current));
