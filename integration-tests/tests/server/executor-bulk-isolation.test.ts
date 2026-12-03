@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { GarconClient } from '../../../legacy/cli/garcon-client.js';
+import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
+import { GarconClient } from '../../../server/legacy/cli/garcon-client.js';
 import type { ExecutionGitResults } from '../../../common/git-execution.js';
 import type { ExecutorSnapshot } from '../../../common/executors.js';
 import type { ReadTextResponse } from '../../../common/file-contracts.js';

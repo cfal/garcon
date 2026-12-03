@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { LegacyCodexProjection } from '../../../../../../legacy/server-agents/codex/src/agents/codex/legacy-history-projection.js';
-import { codexUserInputResponse } from '../../../../../../legacy/server-agents/codex/src/agents/codex/user-input.js';
+import { LegacyCodexProjection } from '../../../../../../server/legacy/server-agents/codex/src/agents/codex/legacy-history-projection.js';
+import { codexUserInputResponse } from '../../../../../../server/legacy/server-agents/codex/src/agents/codex/user-input.js';
 import { historicalAskUserQuestion } from '../ask-user-question-history.js';
 import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 
