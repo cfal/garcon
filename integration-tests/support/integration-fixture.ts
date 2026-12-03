@@ -667,9 +667,7 @@ export class IntegrationFixture {
     }
   }
 
-  // Kills processes that still carry this fixture's configuration root and
-  // reports them. The original leaves provider children behind on a graceful
-  // stop; with GARCON_TEST_FAIL_ON_STRAYS=1 a Rust-side stray fails the test.
+  // Reports original-side and crash-exempt strays without failing teardown.
   async #reapStrays(): Promise<void> {
     const controllerMarker = configDirMarker(this.dirs.config);
     const workerMarker = configDirMarker(this.executionDirs.config);
@@ -687,7 +685,7 @@ export class IntegrationFixture {
     const lines = strays.map(strayLine);
     console.warn(`Integration fixture ${this.dirs.root} left processes behind:\n${lines.join('\n')}`);
     await recordStrays(lines, suiteStraySinks());
-    const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
+    const failing = failingStrays(strays);
     if (failing.length > 0) {
       throw new Error(`A Rust side left processes behind after a graceful stop:\n${failing.map(strayLine).join('\n')}`);
     }

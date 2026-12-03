@@ -2101,14 +2101,15 @@ describe('fixture strays', () => {
       expect(beforeCrash({ controllerCrashTicks: 400 })).toBe(false);
     });
 
-    test('fails only Rust-side strays after the crash boundary, and only when opted in', () => {
+    test('fails Rust-side strays after the crash boundary by default, with an explicit opt-out', () => {
       const classified = classifyStrays(
         [stray(controllerMarker, 600), stray(workerMarker, 400), stray(workerMarker, 600)],
         attribution({ workerRust: true, workerCrashTicks: 500 }),
       );
-      expect(failingStrays(classified, false)).toEqual([]);
-      expect(failingStrays(classified, true).map(({ marker, startTimeTicks }) => [marker, startTimeTicks]))
-        .toEqual([[workerMarker, 600]]);
+      const failing = classified.filter(({ marker, startTimeTicks }) => marker === workerMarker && startTimeTicks === 600);
+      expect(failingStrays(classified, {})).toEqual(failing);
+      expect(failingStrays(classified, { GARCON_TEST_FAIL_ON_STRAYS: '1' })).toEqual(failing);
+      expect(failingStrays(classified, { GARCON_TEST_FAIL_ON_STRAYS: '0' })).toEqual([]);
     });
 
     test('describes a stray on one line, encoding control characters in the executable name', () => {
