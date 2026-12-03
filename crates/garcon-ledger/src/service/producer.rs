@@ -310,24 +310,31 @@ impl TranscriptLedgerService {
             AgentProducerEvent::Rows { rows } => {
                 let publication = canonicalize_garcon_producer_rows(rows)?;
                 let rows = self.store.append(chat_id, view_id, &publication.drafts)?;
+                let notify_rows = |rows: Vec<LedgerRow>| {
+                    if !rows.is_empty() {
+                        self.notifications.notify(TranscriptCommitEvent::Rows {
+                            chat_id: chat_id.into(),
+                            view_id: view_id.clone(),
+                            rows,
+                            queued_input: false,
+                        });
+                    }
+                };
+                if publication.commands.is_empty() && publication.rejections.is_empty() {
+                    notify_rows(rows);
+                    return Ok(());
+                }
                 let run = self.active_run_id(chat_id);
-                dispatch_garcon_commands(
+                // A command can append and register its outcome synchronously.
+                notify_rows(rows.clone());
+                return dispatch_garcon_commands(
                     &publication,
                     chat_id,
                     view_id,
                     run.as_deref(),
                     &rows,
                     |command| (self.producers.command_sink)(command),
-                )?;
-                if rows.is_empty() {
-                    return Ok(());
-                }
-                TranscriptCommitEvent::Rows {
-                    chat_id: chat_id.into(),
-                    view_id: view_id.clone(),
-                    rows,
-                    queued_input: false,
-                }
+                );
             }
             AgentProducerEvent::Notice {
                 run_id,
