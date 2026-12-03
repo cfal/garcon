@@ -2033,8 +2033,8 @@ describe('startup preferences observation', () => {
   test('does not expect a revision after refusal or duplicate acceptance', async () => {
     const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
     const refused = new Error('refused');
-    await expect(observer.observe('refusal', 1, async () => { throw refused; },
-      () => publication(), error => error === refused)).rejects.toThrow('refused');
+    expect(await throwingRejectionOf(observer.observe('refusal', 1, async () => { throw refused; },
+      () => publication(), error => error === refused))).toThrow('refused');
     expect(await observer.observe('duplicate', 1, async () => 'duplicate', () => null, () => false)).toBe('duplicate');
     expect(observer.prepareClose()).toBeUndefined();
   });
@@ -2048,14 +2048,18 @@ describe('startup preferences observation', () => {
     persisted = snapshot(2);
     replacement.receive(persisted);
     old.closed();
-    await expect(old.prepareClose()).rejects.toThrow(/generation 1.*persistedVersion":2.*publication not observed/);
+    const closing = old.prepareClose();
+    if (!closing) throw new Error('Expected a pending startup preferences drain');
+    expect(await throwingRejectionOf(closing)).toThrow(/generation 1.*persistedVersion":2.*publication not observed/);
   });
 
   test('diagnoses an advisory write that never advanced the revision', async () => {
     const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
     await observer.observe('start', 1, async () => 'accepted', () => publication(), () => false);
     observer.closed();
-    await expect(observer.prepareClose()).rejects.toThrow('advisory write did not advance revision');
+    const closing = observer.prepareClose();
+    if (!closing) throw new Error('Expected a pending startup preferences drain');
+    expect(await throwingRejectionOf(closing)).toThrow('advisory write did not advance revision');
   });
 
   test('disjoint revision reservations can complete in reverse publication order', async () => {
@@ -2090,12 +2094,14 @@ describe('startup preferences observation', () => {
 
     let version = 1;
     const observer = new StartupPreferencesObserver(1, async () => snapshot(version), JSON.stringify, new StartupPreferencesRevisions());
-    await expect(observer.observe('ambiguous start', 1, async () => {
+    expect(await throwingRejectionOf(observer.observe('ambiguous start', 1, async () => {
       version++;
       throw apiError(500);
-    }, () => publication(), isDefiniteStartRefusal)).rejects.toThrow('500');
+    }, () => publication(), isDefiniteStartRefusal))).toThrow('500');
     observer.closed();
-    await expect(observer.prepareClose()).rejects.toThrow(/persistedVersion":2.*unknown admission/);
+    const closing = observer.prepareClose();
+    if (!closing) throw new Error('Expected a pending startup preferences drain');
+    expect(await throwingRejectionOf(closing)).toThrow(/persistedVersion":2.*unknown admission/);
   });
 
   for (const twoClients of [false, true]) {
@@ -2148,10 +2154,10 @@ describe('startup preferences observation', () => {
           },
         });
         expect((await start(first, '1234567890123456')).status).toBe('accepted');
-        await expect(start(second, '1234567890123457')).rejects.toThrow(/overlap outstanding revisions 2\.\.2/);
+        expect(await throwingRejectionOf(start(second, '1234567890123457'))).toThrow(/overlap outstanding revisions 2\.\.2/);
         expect(sent).toBe(1);
         sockets[0]?.finishClose();
-        await expect(first.close()).rejects.toThrow('advisory write did not advance revision');
+        expect(await throwingRejectionOf(first.close())).toThrow('advisory write did not advance revision');
       } finally {
         for (const socket of sockets) socket.finishClose();
         await Promise.allSettled(clients.map(client => client.close()));
