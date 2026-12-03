@@ -61,22 +61,45 @@ pub fn validate_executor_socket_url(
     value: &str,
     options: ExecutorSocketUrlOptions,
 ) -> Result<String, DomainError> {
-    let url =
-        Url::parse(value).map_err(|_| DomainError::new_validation("Invalid executor address"))?;
-    if url.fragment().is_some_and(|value| !value.is_empty())
-        || has_credentials(&url)
-        || !(url.scheme() == "wss" || url.scheme() == "ws" && options.no_tls)
-    {
-        return Err(DomainError::new_validation(
-            "Executor connections require TLS unless no-TLS mode is explicit",
-        ));
+    parse_executor_socket_url(value, options)
+        .map(Into::into)
+        .map_err(|error| {
+            DomainError::new_validation(match error {
+                ExecutorSocketUrlError::InvalidAddress => "Invalid executor address",
+                ExecutorSocketUrlError::UnsupportedScheme
+                | ExecutorSocketUrlError::CredentialsOrFragment => {
+                    "Executor connections require TLS unless no-TLS mode is explicit"
+                }
+                ExecutorSocketUrlError::UnspecifiedAddress => {
+                    "Replace the unspecified address with a reachable hostname or IP"
+                }
+            })
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutorSocketUrlError {
+    InvalidAddress,
+    UnsupportedScheme,
+    CredentialsOrFragment,
+    UnspecifiedAddress,
+}
+
+pub fn parse_executor_socket_url(
+    value: &str,
+    options: ExecutorSocketUrlOptions,
+) -> Result<Url, ExecutorSocketUrlError> {
+    let url = Url::parse(value).map_err(|_| ExecutorSocketUrlError::InvalidAddress)?;
+    if !(url.scheme() == "wss" || url.scheme() == "ws" && options.no_tls) {
+        return Err(ExecutorSocketUrlError::UnsupportedScheme);
+    }
+    if url.fragment().is_some_and(|value| !value.is_empty()) || has_credentials(&url) {
+        return Err(ExecutorSocketUrlError::CredentialsOrFragment);
     }
     if !options.allow_placeholder && matches!(url.host_str(), Some("0.0.0.0" | "[::]")) {
-        return Err(DomainError::new_validation(
-            "Replace the unspecified address with a reachable hostname or IP",
-        ));
+        return Err(ExecutorSocketUrlError::UnspecifiedAddress);
     }
-    Ok(url.into())
+    Ok(url)
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]

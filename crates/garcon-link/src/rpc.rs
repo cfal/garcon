@@ -11,6 +11,7 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::errors::{SharedDiagnosticError, error_metadata};
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out};
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -267,6 +268,41 @@ fn decode_failure(value: &Value) -> Result<SessionError, SessionError> {
             }
         }
     }
+}
+
+pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
+    // The public services expose owned errors. Preserve the classes consumers
+    // inspect rather than replacing transport failures with their display text.
+    if let Some(error) = error.downcast_ref::<ExecutorSessionLostError>() {
+        return error.clone().into();
+    }
+    if let Some(error) = error.downcast_ref::<AgentCallError>() {
+        return error.clone().into();
+    }
+    if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+        return error.clone().into();
+    }
+    if let Some(error) = error.downcast_ref::<GitServiceError>() {
+        return error.clone().into();
+    }
+    if let Some(error) = error.downcast_ref::<TerminalError>() {
+        return error.clone().into();
+    }
+    if let Some(error) = as_domain_error(error.as_ref()) {
+        // The link's domain errors carry no cause; RPC does not transmit one.
+        return DomainError {
+            kind: error.kind.clone(),
+            ..DomainError::new(
+                error.code,
+                error.message.clone(),
+                error.status,
+                error.retryable,
+            )
+        }
+        .into();
+    }
+    let metadata = error_metadata(error.as_ref());
+    Box::new(SharedDiagnosticError::new(Rc::clone(&error), metadata))
 }
 
 #[derive(Serialize)]
