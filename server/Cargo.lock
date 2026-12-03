@@ -1477,6 +1477,7 @@ dependencies = [
  "garcon-contract",
  "garcon-execution",
  "garcon-interface",
+ "garcon-ipc",
  "garcon-js",
  "garcon-ledger",
  "garcon-link",

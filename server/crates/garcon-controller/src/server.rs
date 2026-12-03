@@ -30,10 +30,12 @@ use garcon_base::subscription::Subscription;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
+use garcon_contract::server_runtime::CliContext;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
 use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
+use garcon_http::cli_listener::CliListener;
 use garcon_http::compose_routes::compose_routes;
 use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
@@ -112,6 +114,8 @@ pub struct Controller {
     local: Rc<dyn ExecutionRuntimeApi>,
     lease: ControllerLease,
     listener: RunningListener,
+    cli_stop: CancellationToken,
+    cli_listener: tokio::task::JoinHandle<Result<(), garcon_http::cli_listener::CloseError>>,
     resources: ControllerResources,
     lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
@@ -300,6 +304,7 @@ impl Controller {
         let BoundController {
             local,
             listener,
+            cli_listener,
             router,
             address,
             runtime_file,
@@ -319,6 +324,28 @@ impl Controller {
         };
         resources.event_loop_reporting = Some(observe_event_loop(&activities, logger.clone()));
         let listener_shutdown = CancellationToken::new();
+        let cli_stop = CancellationToken::new();
+        let cli_listener = tokio::task::spawn_local({
+            let stop = cli_stop.clone();
+            let fatal = fatal_shutdown.clone();
+            let logger = logger.clone();
+            async move {
+                match contain_future("cli.accept", cli_listener.serve(stop.clone())).await {
+                    Ok(result) => {
+                        if !stop.is_cancelled() {
+                            fatal.cancel();
+                            logger.error("CLI listener stopped without a shutdown request");
+                        }
+                        result
+                    }
+                    Err(report) => {
+                        fatal.cancel();
+                        report.log(logger.as_ref(), "CLI listener panicked");
+                        Ok(())
+                    }
+                }
+            }
+        });
         let router = Rc::new(router);
         let listener = tokio::task::spawn_local({
             let stop = listener_shutdown.clone();
@@ -372,6 +399,8 @@ impl Controller {
                 task: listener,
                 stop: listener_shutdown,
             },
+            cli_stop,
+            cli_listener,
             resources,
             lease_lost,
             fatal_shutdown,
@@ -419,13 +448,16 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
+        self.cli_stop.cancel();
         let cleanup = self
             .resources
             .close(Some(self.listener), self.logger.as_ref())
             .await;
+        let cli = self.cli_listener.await;
         let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
         cleanup?;
+        cli??;
         runtime?;
         lease?;
         Ok(())
@@ -435,6 +467,7 @@ impl Controller {
 struct BoundController {
     local: Rc<dyn ExecutionRuntimeApi>,
     listener: Listener,
+    cli_listener: CliListener,
     router: HttpRouter,
     address: SocketAddr,
     runtime_file: String,
@@ -823,11 +856,34 @@ async fn bind_controller(
             cli_routes,
             runtime.identity.instance_id.clone(),
             config.workspace_name.clone(),
-            Rc::new(move || shutting_down.get()),
+            Rc::new({
+                let shutting_down = shutting_down.clone();
+                move || shutting_down.get()
+            }),
             activities.clone(),
         )));
     features.start()?;
-    let (listener, address, runtime_file) = bind(config, &runtime, logger.as_ref()).await?;
+    let cli_listener = CliListener::bind(
+        Path::new(&config.config_dir),
+        CliContext {
+            server_instance_id: runtime.identity.instance_id.clone(),
+            default_executor_id: "local".into(),
+            workspace_name: config.workspace_name.clone(),
+        },
+        shutting_down,
+    )
+    .await?;
+    let (listener, address, runtime_file) = match bind(config, &runtime, logger.as_ref()).await {
+        Ok(bound) => bound,
+        Err(error) => {
+            if let Err(cleanup) = cli_listener.close().await {
+                logger.warn(&format!(
+                    "Failed to close CLI listener after startup failure: {cleanup}"
+                ));
+            }
+            return Err(error);
+        }
+    };
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
         &chats.execution.runtime.manager,
         &browser_sockets,
@@ -838,6 +894,7 @@ async fn bind_controller(
     Ok(BoundController {
         local,
         listener,
+        cli_listener,
         router,
         address,
         runtime_file,
