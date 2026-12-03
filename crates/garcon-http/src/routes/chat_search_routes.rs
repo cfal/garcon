@@ -5,7 +5,7 @@ use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    errors::{abort_error_with_message, error_metadata},
+    errors::{abort_error_with_message, is_abort_error},
     event_loop::spawn_started,
     http_error::json_error,
     log::{Logger, create_logger},
@@ -385,7 +385,7 @@ impl ChatSearchRouteDeps {
                         elapsed.as_millis(), total.saturating_sub(elapsed).as_millis(), total.as_millis()
                     ));
                 }
-                if signal.is_cancelled() && error_metadata(error.as_ref()).name == "AbortError" {
+                if signal.is_cancelled() && is_abort_error(error.as_ref()) {
                     // INFALLIBLE: 499 is a valid HTTP status code.
                     return Ok(crate::http_route::response(
                         StatusCode::from_u16(499).expect("client closed status"),

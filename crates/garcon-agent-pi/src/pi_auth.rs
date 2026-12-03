@@ -1,7 +1,7 @@
 //! Ports `legacy/server-agents/pi/src/agents/pi/pi-auth.ts`.
 
 use garcon_agents_common::execution::admission::check_signal;
-use garcon_base::errors::error_metadata;
+use garcon_base::errors::is_abort_error;
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::sync::CancellationToken;
@@ -16,7 +16,7 @@ pub async fn get_pi_auth_status(
         Ok(models) => (!models.is_empty(), String::new()),
         Err(error) => {
             check_signal(signal)?;
-            if error_metadata(error.as_ref()).name == "AbortError" {
+            if is_abort_error(error.as_ref()) {
                 return Err(error);
             }
             (false, error.to_string())

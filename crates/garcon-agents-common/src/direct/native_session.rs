@@ -5,7 +5,7 @@ use std::future::Future;
 
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
-use garcon_base::errors::{NamedError, error_metadata};
+use garcon_base::errors::{NamedError, error_metadata, is_abort_error};
 use garcon_contract::chat_message_coercion::ChatImage;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, UserMessage};
 use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
@@ -183,7 +183,7 @@ async fn run_required_session_operation<T>(
     result.map_err(|error| {
         if error
             .downcast_ref::<NamedError>()
-            .is_some_and(|error| error.name == "AbortError")
+            .is_some_and(|error| is_abort_error(error))
         {
             return error;
         }

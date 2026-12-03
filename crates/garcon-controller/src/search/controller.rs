@@ -11,7 +11,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    errors::{NamedError, abort_error_with_message, error_metadata},
+    errors::{NamedError, abort_error_with_message, error_metadata, is_abort_error},
     event_loop_stalls::ActivityTracker,
     subscription::Subscription,
 };
@@ -529,7 +529,7 @@ fn safe_code(value: &str) -> Option<&str> {
 }
 
 fn is_abort(error: &(dyn Error + 'static)) -> bool {
-    error_metadata(error).name == "AbortError"
+    is_abort_error(error)
         || error
             .downcast_ref::<SearchServiceError>()
             .is_some_and(|error| matches!(error, SearchServiceError::Aborted))

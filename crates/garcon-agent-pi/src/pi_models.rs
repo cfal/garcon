@@ -18,7 +18,9 @@ use garcon_agents_common::{
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure,
 };
-use garcon_base::errors::{ErrorInput, NamedError, abort_error, has_node_error_code};
+use garcon_base::errors::{
+    ErrorInput, NamedError, abort_error, has_node_error_code, is_timeout_error,
+};
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{
     model_discovery_error::ModelDiscoveryUnavailableError, resources::ExecutorResult,
@@ -461,7 +463,7 @@ impl State {
                     );
                     let timeout_error = error
                         .downcast_ref::<NamedError>()
-                        .is_some_and(|error| error.name == "TimeoutError");
+                        .is_some_and(|error| is_timeout_error(error));
                     last_error = error.to_string();
                     if missing || invalid_listing || timeout_error {
                         break;
