@@ -79,8 +79,8 @@ async fn both_roles_serve_http_over_verified_owned_streams() {
             .unwrap();
         }
     }
-    controller_listener.close().unwrap();
-    worker_listener.close().unwrap();
+    controller_listener.close().await.unwrap();
+    worker_listener.close().await.unwrap();
     assert!(!controller.is_present().await.unwrap());
     assert!(!worker.is_present().await.unwrap());
 }
@@ -99,7 +99,8 @@ async fn a_pinned_client_sends_zero_bytes_to_a_replacement() {
     .unwrap();
     drop(accepted.unwrap());
     let pinned = connected.unwrap().generation;
-    first.close().unwrap();
+    first.close().await.unwrap();
+    assert!(!endpoint.is_present().await.unwrap());
 
     let mut replacement = endpoint.listen().await.unwrap();
     assert_ne!(replacement.generation(), pinned);
@@ -133,7 +134,7 @@ async fn a_pinned_client_sends_zero_bytes_to_a_replacement() {
     .unwrap();
     drop(accepted.unwrap());
     assert_eq!(connected.unwrap().generation, replacement.generation());
-    replacement.close().unwrap();
+    replacement.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -157,8 +158,9 @@ async fn contended_name_preserves_the_incumbent_and_can_be_rebound() {
     .unwrap();
     drop(accepted.unwrap());
     assert_eq!(connected.unwrap().generation, incumbent.generation());
-    incumbent.close().unwrap();
-    endpoint.listen().await.unwrap().close().unwrap();
+    incumbent.close().await.unwrap();
+    assert!(!endpoint.is_present().await.unwrap());
+    endpoint.listen().await.unwrap().close().await.unwrap();
 }
 
 #[test]
@@ -192,5 +194,5 @@ async fn cancelling_connect_while_waiting_for_the_preface_closes_the_stream() {
         other => panic!("cancelled stream was not closed: {other:?}"),
     }
     drop(accepted);
-    listener.close().unwrap();
+    listener.close().await.unwrap();
 }

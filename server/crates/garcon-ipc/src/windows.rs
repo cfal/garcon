@@ -8,6 +8,7 @@ use std::{
     },
     path::Path,
     ptr::{null, null_mut},
+    time::Duration,
 };
 
 use sha2::{Digest, Sha256};
@@ -37,7 +38,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{Error, RuntimeKind};
+use crate::{Error, OPEN_LIMIT, RuntimeKind};
 
 pub type ClientStream = NamedPipeClient;
 pub type ServerStream = NamedPipeServer;
@@ -304,9 +305,30 @@ impl Listener {
         }
     }
 
-    pub(super) fn close(self) -> Result<(), Error> {
-        drop(self);
-        Ok(())
+    pub(super) async fn close(self) -> Result<(), Error> {
+        let Self { address, next } = self;
+        drop(next);
+
+        // Mio's pending overlapped operations retain handles until IOCP
+        // delivers their completions. Wait for the namespace, not a delay or
+        // a second CreateNamedPipe that might meet someone else's instance.
+        tokio::time::timeout(OPEN_LIMIT, async {
+            #[cfg(test)]
+            let began = tokio::time::Instant::now();
+            while is_present(&address).await? {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            #[cfg(test)]
+            eprintln!("CLI pipe name released after {:?}", began.elapsed());
+            Ok(())
+        })
+        .await
+        .map_err(|_| {
+            Error::Busy(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "CLI pipe name is still occupied after closing the listener",
+            ))
+        })?
     }
 }
 

@@ -218,7 +218,7 @@ impl Listener {
         Ok(stream)
     }
 
-    pub(super) fn close(self) -> Result<(), Error> {
+    pub(super) async fn close(self) -> Result<(), Error> {
         let Self { socket, mut path } = self;
         drop(socket);
         path.remove()

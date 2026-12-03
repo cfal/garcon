@@ -113,8 +113,21 @@ async fn real_second_account_cannot_open_private_pipe_or_receive_http_from_clien
         .unwrap();
         drop(server.unwrap());
         drop(client.unwrap());
-        listener.close().unwrap();
+        listener.close().await.unwrap();
+        assert!(
+            !endpoint.is_present().await.unwrap(),
+            "owner name was not released"
+        );
 
+        {
+            let _impersonation = Impersonating::enter(&token);
+            let control = Address {
+                name: format!("{}-second-account-control", endpoint.address.name),
+                sid: foreign_sid.clone(),
+            };
+            drop(create_private(&control, true).expect("second account can create a fresh pipe"));
+            eprintln!("second account created a fresh private pipe");
+        }
         let mut impostor = {
             let _impersonation = Impersonating::enter(&token);
             let sddl = format!("O:{foreign_sid}D:P(A;;FA;;;{foreign_sid})(A;;FA;;;{owner_sid})");
@@ -123,7 +136,7 @@ async fn real_second_account_cannot_open_private_pipe_or_receive_http_from_clien
                 true,
                 &security_descriptor(&sddl).unwrap(),
             )
-            .unwrap()
+            .expect("second account must be able to create the now-absent name")
         };
         assert!(
             endpoint.listen().await.is_err(),
@@ -151,7 +164,13 @@ async fn real_second_account_cannot_open_private_pipe_or_receive_http_from_clien
         })
         .await
         .unwrap();
-        drop(impostor);
-        endpoint.listen().await.unwrap().close().unwrap();
+        Listener {
+            address: endpoint.address.clone(),
+            next: impostor,
+        }
+        .close()
+        .await
+        .unwrap();
+        endpoint.listen().await.unwrap().close().await.unwrap();
     }
 }

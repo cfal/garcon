@@ -20,7 +20,7 @@ async fn both_roles_count_encoded_bytes_including_the_leaf() {
             endpoint.address.path.as_os_str().as_bytes().len(),
             PATH_LIMIT
         );
-        endpoint.listen().await.unwrap().close().unwrap();
+        endpoint.listen().await.unwrap().close().await.unwrap();
         assert!(matches!(
             Endpoint::resolve(
                 &root.with_file_name(format!("{}x", root.file_name().unwrap().to_str().unwrap())),
@@ -56,7 +56,7 @@ async fn refused_owned_stale_socket_is_present_until_reclaimed() {
         fs::symlink_metadata(&address.path).unwrap().mode() & 0o777,
         0o600
     );
-    listener.close().unwrap();
+    listener.close().await.unwrap();
     assert!(!address.path.exists());
 }
 
@@ -140,7 +140,7 @@ async fn cleanup_checks_the_owned_inode_and_uses_a_stable_lock() {
     let directory_inode = fs::symlink_metadata(&address.directory).unwrap().ino();
     fs::rename(&address.path, address.directory.join("displaced")).unwrap();
     let raw = UnixListener::bind(&address.path).unwrap();
-    assert!(matches!(listener.close(), Err(Error::Busy(_))));
+    assert!(matches!(listener.close().await, Err(Error::Busy(_))));
     assert!(address.path.exists());
     assert_eq!(
         fs::symlink_metadata(&address.directory).unwrap().ino(),

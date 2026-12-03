@@ -157,8 +157,9 @@ impl Listener {
         Ok(stream)
     }
 
-    pub fn close(self) -> Result<(), Error> {
-        self.inner.close()
+    /// Call after dropping accepted streams. Returns when the local name is released.
+    pub async fn close(self) -> Result<(), Error> {
+        self.inner.close().await
     }
 }
 
