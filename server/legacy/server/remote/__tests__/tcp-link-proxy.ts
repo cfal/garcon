@@ -14,6 +14,7 @@ export interface ProxyConnection {
   hold(direction?: ProxyDirection): void;
   restore(): void;
   disconnect(): void;
+  disconnectLeg(leg: 'dialer' | 'listener'): void;
   waitForBytes(direction: ProxyDirection, minimum: number): Promise<void>;
 }
 
@@ -117,8 +118,10 @@ export async function tcpLinkProxy(target: URL) {
       sockets.delete(client); sockets.delete(upstream);
       client.destroy(); upstream.destroy();
     };
-    client.on('close', close); upstream.on('close', close);
-    client.on('error', close); upstream.on('error', close);
+    let split = false;
+    const onClose = () => { if (!split || (client.destroyed && upstream.destroyed)) close(); };
+    client.on('close', onClose); upstream.on('close', onClose);
+    client.on('error', onClose); upstream.on('error', onClose);
     paths.set(id, {
       id,
       get connected() { return !client.destroyed && !upstream.destroyed; },
@@ -137,6 +140,12 @@ export async function tcpLinkProxy(target: URL) {
         for (const lane of lanes) lane.pump();
       },
       disconnect: close,
+      disconnectLeg(leg) {
+        // The surviving leg stays open without buffering undeliverable bytes until disconnect().
+        split = true;
+        client.pause(); upstream.pause();
+        (leg === 'dialer' ? client : upstream).destroy();
+      },
       waitForBytes(direction, minimum) {
         if (received[direction] >= minimum) return Promise.resolve();
         if (client.destroyed || upstream.destroyed) return Promise.reject(new Error('Captured proxy connection closed'));

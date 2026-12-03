@@ -52,7 +52,27 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
       await writeFile(file, 'original');
       const before = await client.get<ReadTextResponse>(route);
       const same = await saveWithReplyHeld(initialBulk, 'saved before bulk disconnect', before.revision);
-      initialBulk.disconnect();
+      const controllerDials = backend === 'remote-controller-dials';
+      const lossCursor = client.markEvents();
+      // A new bulk preparation on primary would retire the worker's old socket before the browser sees the loss.
+      primary.hold(controllerDials ? 'toTarget' : 'fromTarget');
+      try {
+        initialBulk.disconnectLeg(controllerDials ? 'dialer' : 'listener');
+        const loss = await client.waitForEvent(
+          (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
+            && event.executors.some(executor => executor.id === client.executorId && executor.bulk?.availability === 'reconnecting'),
+          'same-worker bulk loss on the controller leg', { afterIndex: lossCursor, timeoutMs: 30_000 },
+        );
+        const executor = loss.executors.find(executor => executor.id === client.executorId);
+        expect(executor).toMatchObject({ instanceId: firstInstance, availability: 'ready' });
+        expect(executor?.bulk?.lastError).toEqual({
+          code: 'EXECUTOR_BULK_UNAVAILABLE', message: 'Executor connection lost',
+        });
+        expect(primary.connected).toBe(true);
+      } finally {
+        initialBulk.disconnect();
+        primary.restore();
+      }
       expect((await same.call.result).revision).toBe(same.revision);
       await waitForBulk(fixture);
       expect(await workerInstance()).toBe(firstInstance);

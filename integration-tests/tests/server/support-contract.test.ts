@@ -6,6 +6,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
+import type { BulkAttemptFailure } from '../../../server/legacy/server/remote/transport/bulk-connection.js';
+import { createExecutorSecret } from '../../../server/legacy/server/remote/transport/connection-url.js';
+import { RpcAdmissionBudgets } from '../../../server/legacy/server/remote/transport/rpc-admission.js';
+import { ExecutorRpcConnection } from '../../../server/legacy/server/remote/transport/rpc-connection.js';
+import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
@@ -891,6 +896,34 @@ describe('integration support contracts', () => {
       expect(await delivered.atLeast(heartbeat.length + payload.length)).toEqual(Buffer.concat([heartbeat, payload]));
     });
   });
+
+  test('cutting only the worker leg reports peer bulk loss over the live primary', async () => {
+    const options = { executorId: 'test-executor', secret: createExecutorSecret(), noTls: true };
+    const controller = new WebSocketLink({ ...options, role: 'controller' });
+    const worker = new WebSocketLink({ ...options, role: 'worker' });
+    const proxy = await tcpLinkProxy(new URL(worker.listen(0, '127.0.0.1')));
+    try {
+      controller.dial(proxy.url);
+      const [primary, peer] = await withTimeout(Promise.all([controller.ready, worker.ready]), 5_000, () => 'primary link handshake');
+      const loss = Promise.withResolvers<BulkAttemptFailure>();
+      const remote = new ExecutorRpcConnection(worker, peer, { admission: new RpcAdmissionBudgets() });
+      const local = new ExecutorRpcConnection(controller, primary, { admission: new RpcAdmissionBudgets(), bulkFailed: loss.resolve });
+      local.activate();
+      const [bulk] = await Promise.all([local.bulk.wait(), remote.bulk.wait()]);
+      expect(proxy.activeConnectionIds).toEqual([1, 2]);
+      const path = proxy.capture(2);
+      try {
+        path.disconnectLeg('listener');
+        expect(await withTimeout(loss.promise, 5_000, () => 'worker bulk-loss notice')).toMatchObject({
+          sessionId: bulk.transport.id, primarySessionId: primary.id, phase: 'ready', reason: 'Peer lost the bulk connection',
+        });
+        expect(primary.connected).toBe(true);
+        expect(peer.connected).toBe(true);
+      } finally { path.disconnect(); }
+    } finally {
+      await Promise.all([controller.dispose(), worker.dispose(), proxy.close()]);
+    }
+  }, 15_000);
 
   test('bounds what a held proxy direction reads, so its sender meets backpressure', async () => {
     await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
