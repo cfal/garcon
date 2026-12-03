@@ -50,8 +50,8 @@ test('edge replay uses approvals only when the build comparison supplies them', 
 });
 
 const listenerDifference = {
-  scenario: 'runtime', case: 'request-target-over-listener-limit', path: '$.headers["content-length"]',
-  result: '0', reason: 'synthetic approval for the native listener',
+  scenario: 'fixture', case: 'ordinary-response', path: '$.headers["content-length"]',
+  result: '0', reason: 'synthetic approval for an ordinary response',
 };
 
 test('retains build labels only on scenario approvals and rejects ambiguous lists', () => {
@@ -82,11 +82,13 @@ test('accepts distinct suite lanes and rejects overlapping approvals', () => {
 
 test('scopes exact results and stale approvals to matching build labels', () => {
   const { scenario, case: name, path } = listenerDifference;
-  const golden = { scenario, cases: [{ name, expected: { status: 431, headers: { connection: 'close' } }, noise: [] }] };
+  const response = (headers: Record<string, string>) => ({
+    request: { method: 'GET', path: '/', auth: 'none' }, status: 200, headers, body: { kind: 'empty' },
+  });
+  const golden = { scenario, cases: [{ name, expected: response({}), noise: [] }] };
   const known = parseKnownDifferences([{ ...listenerDifference, buildLabels: ['native', 'native-debug'] }]);
   const check = (label: string, length?: string) => {
-    const headers = { connection: 'close', ...(length === undefined ? {} : { 'content-length': length }) };
-    const actual = [{ name, capture: { status: 431, headers } }];
+    const actual = [{ name, capture: response(length === undefined ? {} : { 'content-length': length }) }];
     return compareScenario(golden, actual, scenario, scenarioKnownDifferencesForBuild(known, label)).cases[0]?.difference;
   };
   expect(check('native', '0')).toBeNull();
