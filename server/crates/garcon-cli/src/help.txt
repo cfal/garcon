@@ -131,7 +131,6 @@ Chat research:
 Options:
   --config-dir <path>          Garcon config root (default: ~/.garcon)
   --runtime <role>             auto, controller, or executor (default: auto)
-  --server <url>               Assert the selected runtime's exact URL
   --executor <local|uuid>      Execution target for start, scoped lists, or native-session lookup
   --cwd <path>                 Project directory for a new chat (default: current directory)
   --parent <chat-id>           Record an existing parent for a new delegated chat

@@ -52,9 +52,10 @@ GARCON_WEB_BUILD_DIR="$PWD/web/build" "$bin/garcon-server" \
 
 Open the URL printed as `Started at <url>` and complete first-run setup. In
 another shell, pass the same configuration root to the CLI with
-`garcon-cli --config-dir <directory> list agents`. It discovers the selected
-port from the runtime descriptor. To use a remote-only controller, substitute
-`garcon-controller`; start a worker with the listener or dial options from the
+`garcon-cli --config-dir <directory> --runtime controller list agents`. It
+connects to the private endpoint independently of the web port. To use a
+remote-only controller, substitute `garcon-controller`; start a worker with the
+listener or dial options from the
 [pairing guide](../cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 

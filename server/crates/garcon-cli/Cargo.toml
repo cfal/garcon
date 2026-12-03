@@ -11,12 +11,15 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-base64 = "0.23"
+bytes.workspace = true
 garcon-contract.workspace = true
+garcon-ipc.workspace = true
 garcon-js.workspace = true
-garcon-outbound.workspace = true
 getrandom = "0.4"
-hmac = "0.12"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap.workspace = true
 regex = "1"
 serde.workspace = true
@@ -24,12 +27,12 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 garcon-cases.workspace = true

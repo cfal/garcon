@@ -12,7 +12,6 @@ fn connection() -> CliConnectionOptions {
     CliConnectionOptions {
         config_dir: "/config".into(),
         runtime: RuntimeSelection::Controller,
-        server_url: None,
     }
 }
 

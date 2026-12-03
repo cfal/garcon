@@ -134,7 +134,7 @@ async fn submit_start(
     let executor_id = invocation
         .executor_id
         .as_deref()
-        .unwrap_or(&client.default_executor_id);
+        .unwrap_or(client.default_executor_id());
     let (catalog, settings) = tokio::try_join!(
         client.get_model_catalog(
             Some(&invocation.selection.agent_id),

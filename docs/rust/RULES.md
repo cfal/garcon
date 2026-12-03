@@ -288,8 +288,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 
 ## Output
 
-- Lines that tests or tools parse are contract: `Started at <url>`, the
-  runtime descriptor, and the executor's JSON frames (`executor-listening`,
+- Lines that tests or tools parse are contract: `Started at <url>` and
+  the executor's JSON frames (`executor-listening`,
   `executor-connected`, and the rest). Other log lines keep their level and
   message where that costs nothing.
 
