@@ -38,6 +38,14 @@ function recorded(golden: Golden, name: string): { status: number; request: { pa
 }
 
 describe('a scenario run against the stand-in controller', () => {
+  test('cannot record an HTTP framing violation as an expected transport error', async () => {
+    const badHead: Scenario = {
+      name: 'invalid-head', description: '',
+      steps: [{ name: 'head', http: { method: 'HEAD', path: '/probe-invalid-head' } }],
+    };
+    await expect(runScenario(repoRoot, probe, badHead)).rejects.toThrow('head: invalid Content-Type');
+  });
+
   test('captures only typed terminal messages for attachments named in the step', async () => {
     const replay: Scenario = {
       name: 'terminal-attachment',
