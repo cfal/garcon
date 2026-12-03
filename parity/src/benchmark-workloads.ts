@@ -10,18 +10,22 @@ import type { PrimaryWsServerMessage } from '../../common/ws-protocol.js';
 import { ExecutionBackendFixture } from '../../integration-tests/support/execution-backend.js';
 import { FakeChatCompletionsModel, chatCompletionsText } from '../../integration-tests/support/fake-chat-completions-model.js';
 import { GarconTestClient } from '../../integration-tests/support/garcon-client.js';
+import type { BenchmarkRow, RowSelection } from './benchmark-selection.js';
 import { startServer, type ServerBuild, type StartedServer } from './environment.js';
 
-interface Build { name: string; build: ServerBuild; controller: 'original' | 'rust' }
+/** A stack under test; `binaryDir` supplies its native binaries, and the Rust worker paired with the original. */
+interface Build { name: string; build: ServerBuild; controller: 'original' | 'rust'; binaryDir: string }
 interface Stats { cpuMicros: number; rssMiB: number; pids: number[] }
 interface Context {
   repoRoot: string;
-  binaryDir: string;
   webBuildDir: string;
   builds: Build[];
   repetitions: number;
+  selection: RowSelection;
   processTree(...roots: number[]): Stats;
   record(): Promise<unknown>;
+  /** Runs before each stack's fixtures in a round, for example to wait for a quiet host. */
+  beforeConfiguration(round: number, configuration: string): Promise<void>;
   data: WorkloadData;
 }
 interface Key {
@@ -62,7 +66,31 @@ const longRows = 10_000;
 const streamingChunks = 3_000;
 const shell = 'shell';
 const direct = 'direct-openai-compatible';
-const fanoutName = 'Pre-append ledger timestamp to last subscriber';
+
+/** Every stateful workload row; names are the published row names and the `--only` vocabulary. */
+export const workloadRows = {
+  shellTurn: { name: 'Shell short turn', clients: [1, 8, 32] },
+  directTurn: { name: 'Direct short turn', clients: [1, 8, 32] },
+  streaming: { name: 'Direct streaming turn', clients: [1] },
+  settingsRead: { name: 'Settings read', clients: [1] },
+  settingsWrite: { name: 'Settings write (change pin position)', clients: [1] },
+  reload: { name: 'Reload 10,000 rows', clients: [1] },
+  fork: { name: 'Fork 10,000 rows', clients: [1] },
+  export: { name: 'Export 10,000 rows (Markdown)', clients: [1] },
+  append: { name: 'Append one ledger row', clients: [1] },
+  search: { name: 'Indexed transcript search', clients: [1] },
+  fanout: { name: 'Pre-append ledger timestamp to last subscriber', clients: [1, 16, 64] },
+  bulkRead: { name: 'Bulk lane file read, 2 MiB', clients: [1] },
+  terminal: { name: 'Sustained remote PTY output, 1 MiB per transfer', clients: [1] },
+} as const satisfies Record<string, BenchmarkRow>;
+const rows = workloadRows;
+const turnRows = [rows.shellTurn, rows.directTurn, rows.streaming];
+const longChatRows = [rows.reload, rows.fork, rows.export, rows.append, rows.search, rows.fanout];
+const longRowsFixture = [rows.settingsRead, rows.settingsWrite, ...longChatRows];
+const remoteRows = [rows.bulkRead, rows.terminal];
+// The append workload commits one warm-up row plus its measured rows; fan-out runs after them in a full run.
+const appendOperations = 512;
+const appendedBeforeFanout = appendOperations + rows.append.clients[0];
 const textBlocks = [chatCompletionsText('Synthetic short model reply.')];
 const needle = 'garconbenchneedle';
 let chatSequence = 0n;
@@ -207,18 +235,21 @@ async function turnWorkloads(context: Context, build: Build, round: number): Pro
       const provider = await client.createOpenAiProvider(model.baseUrl);
       const roots = [server.pid];
       for (const agent of [shell, direct]) {
-        for (const clients of [1, 8, 32]) {
-          const key: Key = { section: 'D', name: `${agent === shell ? 'Shell' : 'Direct'} short turn`, configuration: build.name, clients, round };
+        const row = agent === shell ? rows.shellTurn : rows.directTurn;
+        for (const clients of row.clients) {
+          if (!context.selection.selects(row.name, clients)) continue;
+          const key: Key = { section: 'D', name: row.name, configuration: build.name, clients, round };
           await sample(context, key, roots, server.logs, Math.max(128, clients * 6), async () => {
             if (agent === direct) model.scriptTurn(textBlocks);
             return { latencyMs: await shortTurn(client, agent, chatId(), server.dirs.projectDir, agent === direct ? provider : undefined) };
           }, agent === direct ? { verify: () => model.assertSettled() } : {});
         }
       }
+      if (!context.selection.selects(rows.streaming.name, 1)) return;
       const blocks = Array.from({ length: streamingChunks }, () => chatCompletionsText('text '));
       const output = 'text '.repeat(streamingChunks).trim();
       const observed: { id: string; ordinal: number }[] = [];
-      await sample(context, { section: 'D', name: 'Direct streaming turn', configuration: build.name, clients: 1, round },
+      await sample(context, { section: 'D', name: rows.streaming.name, configuration: build.name, clients: 1, round },
         roots, server.logs, 6, async () => {
           const id = chatId();
           const afterIndex = client.markEvents();
@@ -286,7 +317,7 @@ async function appendRow(client: GarconTestClient, id: string, view: string): Pr
 
 async function fanout(context: Context, build: Build, server: StartedServer, client: GarconTestClient,
   id: string, clients: number, round: number): Promise<void> {
-  const key: Key = { section: 'C', name: fanoutName, configuration: build.name, clients, round };
+  const key: Key = { section: 'C', name: rows.fanout.name, configuration: build.name, clients, round };
   const sockets: GarconTestClient[] = [];
   try {
     const page = await client.getMessages(id, { limit: 1 });
@@ -317,23 +348,25 @@ async function longWorkloads(context: Context, build: Build, round: number): Pro
     await withLocal(context, build, async (server, client) => {
       const roots = [server.pid];
       const key = (section: Key['section'], name: string, clients = 1): Key => ({ section, name, configuration: build.name, clients, round });
-      await sample(context, key('B', 'Settings read'), roots, server.logs, 256, async () => {
+      const selected = (row: BenchmarkRow) => context.selection.selectsAny([row]);
+      if (selected(rows.settingsRead)) await sample(context, key('B', rows.settingsRead.name), roots, server.logs, 256, async () => {
         await client.get('/api/v1/app/settings');
       });
-      await sample(context, key('B', 'Settings write (change pin position)'), roots, server.logs, 128, async (i) => {
+      if (selected(rows.settingsWrite)) await sample(context, key('B', rows.settingsWrite.name), roots, server.logs, 128, async (i) => {
         const pinnedInsertPosition = i % 2 ? 'top' : 'bottom';
         const reply = await client.updateSettings({ ui: { pinnedInsertPosition } });
         if (!reply.success || reply.settings.ui.pinnedInsertPosition !== pinnedInsertPosition) throw new Error('Settings write was not applied');
       });
+      if (!context.selection.selectsAny(longChatRows)) return;
       const { id, highWatermark } = await prepareLongChat(server, client, model);
       const probe = await clientFor(server);
       try {
-        await sample(context, key('E', 'Reload 10,000 rows'), roots, server.logs, 12, async () => {
+        if (selected(rows.reload)) await sample(context, key('E', rows.reload.name), roots, server.logs, 12, async () => {
           if ((await client.reloadChat(id)).lastOrdinal !== highWatermark) throw new Error('Reload changed the row count');
         }, { probe });
         const forks: string[] = [];
-        try {
-          await sample(context, key('E', 'Fork 10,000 rows'), roots, server.logs, 12, async () => {
+        if (selected(rows.fork)) try {
+          await sample(context, key('E', rows.fork.name), roots, server.logs, 12, async () => {
             const target = chatId();
             const result = await client.forkChat({ sourceChatId: id, chatId: target });
             if (result.chat.id !== target) throw new Error('Fork returned another chat');
@@ -349,30 +382,37 @@ async function longWorkloads(context: Context, build: Build, round: number): Pro
         } finally {
           for (const fork of forks) await client.deleteChat(fork);
         }
-        await sample(context, key('E', 'Export 10,000 rows (Markdown)'), roots, server.logs, 12, async () => {
+        if (selected(rows.export)) await sample(context, key('E', rows.export.name), roots, server.logs, 12, async () => {
           const report = await client.get<TranscriptExportResponse>(`/api/v1/chats/export?chatId=${id}&format=markdown`);
           if (report.totalEntryCount !== longRows || !report.document.includes(needle)) throw new Error('Export dropped seeded rows');
           return { bytes: Buffer.byteLength(report.document) };
         }, { probe });
         const page = await client.getMessages(id, { limit: 1 });
         let ordinal = page.lastOrdinal;
-        await sample(context, key('E', 'Append one ledger row'), roots, server.logs, 512, async () => {
-          const reply = await appendRow(client, id, page.transcriptViewId);
-          if (reply.ordinal !== ++ordinal || reply.status !== 'appended') throw new Error('Append did not commit the next row');
-        }, { probe });
+        if (selected(rows.append)) {
+          await sample(context, key('E', rows.append.name), roots, server.logs, appendOperations, async () => {
+            const reply = await appendRow(client, id, page.transcriptViewId);
+            if (reply.ordinal !== ++ordinal || reply.status !== 'appended') throw new Error('Append did not commit the next row');
+          }, { probe });
+        } else if (selected(rows.fanout)) {
+          // Fan-out publication reads resend candidates back through these notice rows, so a filtered run commits them too.
+          for (let i = 0; i < appendedBeforeFanout; i++) await appendRow(client, id, page.transcriptViewId);
+        }
       } finally { await probe.close(); }
-      try {
+      if (selected(rows.search)) try {
         const request = { query: needle, chatIds: [id] };
         await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
         await client.waitForSearchPhase(['ready'], { timeoutMs: 60_000, trace: 'omit' });
         await client.waitForChatSearch(request, (reply) => reply.results.some((hit) => hit.chatId === id), { timeoutMs: 60_000 });
-        await sample(context, key('B', 'Indexed transcript search'), roots, server.logs, 256, async () => {
+        await sample(context, key('B', rows.search.name), roots, server.logs, 256, async () => {
           if (!(await client.searchChats(request)).results.some((hit) => hit.chatId === id)) throw new Error('Index lost the known hit');
         });
-      } catch (error) { omit(context, key('B', 'Indexed transcript search'), error); }
+      } catch (error) { omit(context, key('B', rows.search.name), error); }
       finally { await client.updateSettings({ features: { transcriptSearch: { enabled: false } } }); }
       await client.disconnect();
-      for (const clients of [1, 16, 64]) await fanout(context, build, server, client, id, clients, round);
+      for (const clients of rows.fanout.clients) {
+        if (context.selection.selects(rows.fanout.name, clients)) await fanout(context, build, server, client, id, clients, round);
+      }
     });
   } finally { model.stop(); }
 }
@@ -392,8 +432,8 @@ function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, a
 
 async function remoteWorkloads(context: Context, build: Build, worker: Worker, round: number): Promise<void> {
   const env = { GARCON_TEST_CONTROLLER: build.controller,
-    GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.binaryDir, 'garcon-server'),
-    GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.binaryDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
+    GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(build.binaryDir, 'garcon-server'),
+    GARCON_TEST_RUST_EXECUTOR_BINARY: join(build.binaryDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const root = await mkdtemp(join(tmpdir(), 'garcon-bench-remote-'));
   const dirs = { root, project: join(root, 'project'), config: join(root, 'config'), workspace: join(root, 'workspace'), home: join(root, 'home') };
@@ -424,15 +464,15 @@ async function remoteWorkloads(context: Context, build: Build, worker: Worker, r
       try {
         const executorId = backend.executorId;
         const query = new URLSearchParams({ executorId, projectPath: dirs.project, path: file });
-        await sample(context, key('Bulk lane file read, 2 MiB'), roots, logs, 24, async () => {
+        if (context.selection.selectsAny([rows.bulkRead])) await sample(context, key(rows.bulkRead.name), roots, logs, 24, async () => {
           const response = await client.fetch(`/api/v1/files/text?${query}`, { headers: { 'Accept-Encoding': 'identity' } });
           if (!response.ok) throw new Error(`Remote file read failed: HTTP ${response.status}`);
           const reply = await response.json() as ReadTextResponse;
           if (reply.content.length !== remoteBytes || reply.content.at(-1) !== 'x') throw new Error('Truncated remote file');
           return { bytes: remoteBytes };
         });
-        const terminalKey = key('Sustained remote PTY output, 1 MiB per transfer');
-        try {
+        const terminalKey = key(rows.terminal.name);
+        if (context.selection.selectsAny([rows.terminal])) try {
           const inventory = await client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${executorId}`);
           const { terminal } = await client.post<TerminalCreateResponse>('/api/v1/terminals', {
             executorId, expectedTerminalRuntimeId: inventory.terminalRuntimeId, requestId: crypto.randomUUID(),
@@ -508,13 +548,16 @@ export async function measureWorkloads(context: Context, scope: 'all' | 'remote'
   for (let round = 1; round <= context.repetitions; round++) {
     for (let offset = 0; offset < context.builds.length; offset++) {
       const build = context.builds[(round - 1 + offset) % context.builds.length]!;
-      if (scope === 'all') {
-        for (const [section, name, run] of [['D', 'Turns', turnWorkloads], ['E', 'Long chat and fan-out', longWorkloads]] as const) {
-          await measureFixture(context, { section, name, configuration: build.name, clients: 1, round },
-            (pending) => run(pending, build, round));
-        }
+      const fixtures = ([['D', 'Turns', turnWorkloads, turnRows], ['E', 'Long chat and fan-out', longWorkloads, longRowsFixture]] as const)
+        .filter(([, , , fixtureRows]) => scope === 'all' && context.selection.selectsAny(fixtureRows));
+      const remote = context.selection.selectsAny(remoteRows);
+      if (!fixtures.length && !remote) continue;
+      await context.beforeConfiguration(round, build.name);
+      for (const [section, name, run] of fixtures) {
+        await measureFixture(context, { section, name, configuration: build.name, clients: 1, round },
+          (pending) => run(pending, build, round));
       }
-      const workers = round % 2 ? ['original', 'rust'] as const : ['rust', 'original'] as const;
+      const workers = !remote ? [] : round % 2 ? ['original', 'rust'] as const : ['rust', 'original'] as const;
       for (const worker of workers) {
         await measureFixture(context, { section: 'G', name: 'Remote fixture', configuration: remoteConfiguration(build, worker), clients: 1, round },
           (pending) => remoteWorkloads(pending, build, worker, round));
@@ -542,7 +585,8 @@ function groups(samples: Sample[]): Sample[][] {
   return [...grouped.values()];
 }
 
-export function renderWorkloads(data: WorkloadData, repetitions: number): string[] {
+/** Renders rows that every stack in `stacks` completed in each repetition. */
+export function renderWorkloads(data: WorkloadData, repetitions: number, stacks: readonly string[]): string[] {
   const lines = ['', '## Stateful Workloads', '',
     '- The Bun benchmark driver uses the integration-test HTTP/WebSocket client for stateful operations. It warms each workload with one concurrent round, then drives a fixed number of successful operations; JSON parsing and socket receipt are included in client latency. Wall time for throughput includes validation.',
     '- The long-operation fixture uses a Direct chat rebuilt from 10,000 synthetic native rows. Reload, fork and export use that source; append and fan-out then grow it. Search waits for the index and a known hit before sampling.',
@@ -551,7 +595,7 @@ export function renderWorkloads(data: WorkloadData, repetitions: number): string
   ];
   const complete = groups(data.samples).filter((runs) => runs.length === repetitions);
   const peer = (sample: Sample, stack: string) => `${stack}${sample.configuration.match(/ \+ .* worker$/)?.[0] ?? ''}`;
-  const comparable = complete.filter(([run]) => ['Bun original', 'Rust native'].every((stack) => complete.some(([other]) =>
+  const comparable = complete.filter(([run]) => stacks.every((stack) => complete.some(([other]) =>
     other?.section === run!.section && other.name === run!.name && other.clients === run!.clients && other.configuration === peer(run!, stack))));
   const table = (section: Key['section']) => {
     lines.push('', `## ${headings[section]}`, '',

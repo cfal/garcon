@@ -2,6 +2,254 @@
 
 Compare Bun and Rust within each session only. The earlier run and the lift candidate used different machines.
 
+## Agent Catalog, Pin, Delete and Paging Lift (2026-12-02, 8 vCPUs)
+
+Targets from [BENCHMARKS-E2E.md](BENCHMARKS-E2E.md), where native trailed Bun: the agent catalog (+81%), pin (+16%) and delete (+8%), and transcript pages at 16 clients, still 8 to 10% behind Bun after the section below. Base is `cd4e2fd20`. "Probe" is base plus the PATH probe change; "new" is probe plus stable ledger statement plans. All native builds use the `dist` profile.
+
+### Method
+
+- Intel Xeon E3-1270 v6, 8 available cores, Linux 6.8.0-142-generic, overlay root filesystem, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- Chat actions: a focused driver (not committed) on the end-to-end benchmark's integration fixture (authentication, the scripted OpenAI-compatible provider, the fixture's system `PATH`) and one Direct chat with one turn. Per configuration it times sequential catalog reads, then reads the catalog from `garcon-bench` for 5 s after 1 s of warm-up at one client (rate and CPU per request of the server process tree), then times 40 pin toggles and, after 20 unmeasured forks, 20 deletes.
+- Pages: the transcript-page rows of [the driver](parity/bench.ts) (seeded 10,000-row ledger, 100-row pages, 16 clients, 5 s after 2 s of warm-up), run by a focused copy.
+- Configurations rotate per round, three rounds per run. Each value is the median of the per-round values with the observed range. Every build and run held the machine-wide lock, and before each configuration the driver waited for a 1-minute load below 3. In run B that wait timed out in the first two rounds (start loads 10.2 to 10.7, from other sessions' work outside the lock); runs A, C and P started every configuration at 2.3 to 2.98. Start loads are listed with each table.
+
+### Where the Time Went
+
+A temporary instrumented build (removed before commit) timed each step.
+
+- **Agent catalog:** the route waits for every integration's catalog snapshot. Pi's snapshot runs model discovery on every read while the Pi CLI is missing, as the original does, since a missing binary is not cached. On this host `/usr/local/bin/pi` links into a directory the user cannot search. Bun's spawn searches `PATH` as `which` does and fails without starting a process; the native probe skipped the launch only when every candidate's `stat` failed with `ENOENT` or `ENOTDIR`, so `EACCES` made it try a spawn for each `PATH` entry up to the unsearchable one and then a forked `execvp`. In the instrumented build at loads of 7 to 10 that held the event loop for 4 to 66 ms per read (1.1 ms of CPU per read in the `dist` build at a load below 3), and every other entry of the response waited behind it. The outcome reported, `Executable not found in $PATH: "pi"`, was the same as without the launch.
+- **Pin:** the pin write publishes a settings snapshot, which reads the same catalog inline before the response is written, so pin carried the same Pi launch. The writes themselves match the original step by step (one atomic write with a file and a directory sync).
+- **Delete:** the same steps, writes and syncs as the original in the same order: the ownership journal, `chats.json`, closing and renaming the chat's ledger, the journal again, then the two settings writes, with provider release detached. No extra sync, rewrite or wait was found, and at a load below 3 base did not trail Bun (table below). Nothing was changed.
+- **Pages:** of the route's 405 us per read under 16 clients, the lookups of the current session row and of the newest resend candidate took about 34 us each although they return at most one row, and the 100-row page query 73 to 83 us before its rows were decoded. SQLite 3.54.1, bundled with rusqlite, recompiles a cached statement of the form `view_id = ? ... ORDER BY ordinal` every time the view is bound again (`StatementStatus::RePrepare` equals runs minus one); Bun's SQLite 3.53.4 keeps the plan. On the seeded ledger, alone: the session query took 19.9 us with and 3.9 us without recompilation, the newest resend row 15.4 and 4.5 us, the 100-row page 40.3 and 27.9 us.
+
+### Changes
+
+- `probe_executable` also treats `EACCES`, `ELOOP` and `ENAMETOOLONG` from a candidate's `stat` as absence. `execve` meets the same error on that path, so no candidate it skips could have started; any other existing candidate is still launched and classified by the real spawn. Pi model discovery, Cursor's CLI probes and the Claude and Amp auth checks use it.
+- Ledger connections enable SQLite's query planner stability guarantee (`SQLITE_DBCONFIG_ENABLE_QPSG`), so a statement keeps the plan chosen when it was prepared, as the original's SQLite does for these statements. `EXPLAIN QUERY PLAN` is unchanged for the page and resend statements, the session statement names its index, and a plan never changes results.
+
+### Results
+
+Agent catalog from `garcon-bench` at one client (run C, start loads 2.84 to 2.98):
+
+| Configuration | Requests/s | CPU per read (us) | p50 (us) |
+| --- | ---: | ---: | ---: |
+| Bun original | 2,550 (2,540..2,558) | 406 (405..409) | 368 |
+| Native base | 702 (698..711) | 1,422 (1,401..1,439) | 1,396 |
+| Native probe | 2,927 (2,925..2,950) | 316 (315..317) | 331 |
+| Native new | 2,936 (2,899..2,994) | 316 (313..320) | 328 |
+
+Run B (start loads 10.2 to 10.7, third round 2.87 to 5.32) gave the same order: Bun 2,433 req/s and 423 us, base 695 and 1,439 us, probe 2,877 and 323 us, new 2,839 and 329 us. Native now serves the catalog 15% faster than Bun at 22% less CPU; base was at 28% of Bun's rate.
+
+Chat actions, request to response (run A: Bun, base and new, start loads 2.88 to 2.98; run C: all four, 2.84 to 2.98):
+
+| Flow | Run | Bun original | Native base | Native probe | Native new |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Agent catalog, 200 sequential reads (ms) | A | 2.14 (2.04..2.36) | 2.41 (2.35..2.62) | | 1.83 (1.82..2.23) |
+| Pin chat, 40 toggles (ms) | A | 84.13 (73.63..97.98) | 87.54 (75.50..101.79) | | 72.74 (63.56..78.83) |
+| Pin chat, 40 toggles (ms) | C | 83.95 (80.62..92.42) | 93.18 (91.08..96.30) | 70.01 (61.93..74.41) | 70.54 (64.82..75.02) |
+| Delete chat, 20 deletes (ms) | A | 253.36 (246.99..307.49) | 254.86 (238.31..375.85) | | 228.01 (227.97..307.52) |
+| Delete chat, 20 deletes (ms) | C | 267.65 (233.43..364.98) | 233.84 (233.73..249.71) | 247.06 (219.76..268.71) | 245.65 (235.34..249.07) |
+
+Pin was lower than base in every round of both runs, and the probe change alone accounts for it. Delete is bound by file and directory syncs on this disk (single syncs took 36 to 185 ms under load); the native builds overlap each other and Bun, so this session shows no delete gap to close.
+
+The end-to-end benchmark itself (`integration-tests/bench/e2e-benchmark.ts`, 10 iterations in sessions of 5, once with base and once with new; start loads 1.98 and 2.94, end loads 3.59 and 5.12) confirms the catalog: native minus Bun went from +3.9 ms (6.5 against 2.6 ms) to +0.2 ms (2.7 against 2.5 ms). Its 10-sample medians of the sync-bound actions are within that session's noise: pin went from -8.0 to +11.6 ms against Bun and delete from -49.9 to -0.3 ms, while rename, whose code neither change touches, went from +8.1 to +18.9 ms.
+
+Transcript pages at 16 clients (run P):
+
+| Workload | Bun original | Native base | Native new | New vs. Bun | New vs. base | Start loads (Bun / base / new) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Transcript page, newest (req/s) | 2,868.4 (2,836.0..2,902.0) | 2,622.0 (2,560.8..2,630.0) | 3,234.6 (3,051.6..3,328.0) | +12.8% | +23.4% | 2.86, 2.47, 2.56 / 2.88, 2.54, 2.34 / 2.78, 2.75, 2.43 |
+| Transcript page, deep (req/s) | 2,804.0 (2,798.0..2,816.0) | 2,651.6 (2,648.4..2,670.0) | 3,140.0 (3,005.8..3,318.0) | +12.0% | +18.4% | same |
+
+| Workload | Bun CPU/op (us) | Base CPU/op (us) | New CPU/op (us) | Bun p99 (ms) | Base p99 (ms) | New p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Transcript page, newest | 371 | 382 | 310 | 11.68 | 8.31 | 6.12 |
+| Transcript page, deep | 370 | 377 | 318 | 11.66 | 8.00 | 6.40 |
+
+Every round of the new build was faster than every round of base and of Bun.
+
+### Tried Without Effect
+
+- Building the bundled SQLite without `SQLITE_ENABLE_STAT4`, which Bun's build lacks: the page statements were still recompiled on every rebind, at the same cost. Not committed.
+
+### Regression Guards
+
+- `a_candidate_behind_an_unsearchable_directory_is_not_launched` (`garcon-agents-common`) fails if a probe launches through a directory it cannot search.
+- `ledger_reads_keep_their_compiled_plan_when_the_view_is_bound_again` (`garcon-ledger` storage tests) fails if ledger statements are recompiled when the view is bound again.
+
+## Merged Optimizations (2026-12-02, 8 vCPUs)
+
+The two lift branches below, merged at `cd4e2fd20`, against their base `4399d3633` and the Bun original, in one session. This checks the rows each branch targeted after both are combined, plus two control rows neither branch should move.
+
+### Method
+
+- Intel Xeon E3-1270 v6, 8 available cores, Linux 6.8.0-142-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13). Both native builds use the `dist` profile, each built from a checkout of its own commit.
+- The committed driver, with the row filter added after the merge, ran all three stacks in one rotation. `<base>` is a checkout of `4399d3633`:
+
+```sh
+bun parity/bench.ts --repetitions 3 --max-load 3 \
+  --native 'Native merged=target/dist' --native 'Native base=<base>/target/dist' \
+  --only 'Pre-append ledger timestamp to last subscriber' \
+  --only 'transcript page, newest@16' --only 'transcript page, deep@16' --only 'chat list, 1000 chats@1' \
+  --only 'Reload 10,000 rows' --only 'Fork 10,000 rows' --only 'Bulk lane file read, 2 MiB' \
+  --only 'WebSocket ping' --only 'Settings read' --output <report> --raw <samples>
+```
+
+- The rows are the driver's: 5 s HTTP and ping windows after 2 s of warm-up; fan-out to 1, 16 and 64 sockets of the reloaded 10,000-row chat after its 513 appended notice rows, 256 rows each; 12 sequential Reload and Fork operations of that chat; 24 sequential 2 MiB identity-encoded reads through a controller-dials worker, where each native controller is paired with its own build's executor and the Bun controller with the merged executor.
+- Each cell is the median of three rounds, with the lowest and highest round in parentheses. CPU/op is user plus system time of the server process tree divided by operations; the remote rows add the controller and worker trees.
+- Every stack started only once the 1-minute load average was below 3. The host was shared with other sessions, whose processes are invisible to the driver; the start loads were:
+
+| Phase | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- |
+| HTTP and ping | Bun 2.89, merged 2.94, base 2.43 | merged 2.31, base 2.21, Bun 2.24 | base 2.25, Bun 2.42, merged 2.22 |
+| Stateful workloads | Bun 2.48, merged 2.99, base 2.92 | merged 2.89, base 2.92, Bun 2.62 | base 2.69, Bun 2.77, merged 2.64 |
+
+### Results
+
+| Workload | Clients | Bun | Native base | Native merged | Merged vs. base | Merged vs. Bun | CPU/op Bun / base / merged (us) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Transcript page, newest (req/s) | 16 | 2,832.8 (2,639.8..2,839.0) | 2,437.8 (2,397.2..2,448.0) | 2,662.0 (2,635.2..2,691.6) | +9.2% | -6.0% | 379 / 411 / 376 |
+| Transcript page, deep (req/s) | 16 | 2,840.2 (2,550.8..2,867.4) | 2,382.2 (2,353.2..2,411.6) | 2,688.2 (2,582.0..2,690.6) | +12.8% | -5.4% | 367 / 420 / 372 |
+| Chat list, 1,000 chats, gzip (req/s) | 1 | 234.0 (207.6..239.6) | 214.4 (213.8..267.0) | 294.8 (285.0..299.8) | +37.5% | +26.0% | 4,624 / 4,562 / 3,277 |
+| Fan-out (rows/s) | 1 | 294.8 (243.6..296.9) | 261.1 (259.9..271.9) | 345.7 (345.5..358.8) | +32.4% | +17.3% | 2,813 / 3,281 / 2,070 |
+| Fan-out (rows/s) | 16 | 208.5 (193.1..217.1) | 171.9 (169.7..172.9) | 270.9 (267.6..271.3) | +57.6% | +29.9% | 4,258 / 5,234 / 2,891 |
+| Fan-out (rows/s) | 64 | 148.6 (133.7..156.9) | 116.9 (115.0..118.0) | 188.5 (170.6..190.3) | +61.1% | +26.8% | 6,016 / 7,852 / 3,906 |
+| 2 MiB bulk read, Rust worker (reads/s) | 1 | 49.3 (48.8..52.7) | 36.9 (36.0..38.0) | 56.8 (39.2..57.5) | +53.8% | +15.1% | 24,583 / 29,583 / 17,917 |
+| 2 MiB bulk read, Bun worker (reads/s) | 1 | 50.7 (49.9..51.0) | 39.3 (35.9..39.5) | 45.5 (44.3..54.5) | +15.8% | -10.3% | 27,500 / 31,250 / 27,083 |
+| WebSocket ping (pongs/s), control | 1 | 27,054.4 (24,460.6..27,498.4) | 28,413.0 (28,046.4..29,067.6) | 28,955.8 (28,118.2..29,543.0) | +1.9% | +7.0% | 23 / 22 / 21 |
+| WebSocket ping (pongs/s), control | 16 | 56,182.4 (52,388.0..56,436.0) | 52,184.2 (51,704.2..52,971.6) | 53,869.0 (52,841.8..54,529.4) | +3.2% | -4.1% | 18 / 19 / 19 |
+| WebSocket ping (pongs/s), control | 64 | 51,432.4 (47,387.4..52,323.4) | 50,557.6 (50,131.8..50,607.8) | 51,272.0 (51,258.6..52,817.2) | +1.4% | -0.3% | 20 / 20 / 19 |
+| Settings read (req/s), control | 1 | 1,020.3 (980.4..1,036.7) | 2,029.8 (1,784.9..2,037.0) | 2,033.4 (1,881.5..2,078.2) | +0.2% | +99.3% | 1,406 / 469 / 430 |
+
+| Long-chat operation | Bun | Native base | Native merged | Merged vs. base |
+| --- | ---: | ---: | ---: | ---: |
+| Reload 10,000 rows, p50 (ms) | 692.03 (689.57..1,557.52) | 742.59 (708.10..748.67) | 635.99 (586.71..703.47) | -14.4% |
+| Reload 10,000 rows, CPU per operation (ms) | 266.67 (264.17..295.83) | 251.67 (250.00..257.50) | 215.83 (213.33..215.83) | -14.2% |
+| Fork 10,000 rows, p50 (ms) | 514.14 (466.23..929.60) | 487.11 (473.92..493.03) | 458.71 (451.76..470.67) | -5.8% |
+| Fork 10,000 rows, CPU per operation (ms) | 147.50 (142.50..160.83) | 134.17 (133.33..138.33) | 108.33 (107.50..110.00) | -19.3% |
+
+Every merged round beat every base round on pages, the chat list, fan-out at each socket count, both bulk reads, and Reload and Fork wall time and CPU, so each targeted gain held after the merge. Against the branches' own measurements, the long-chat and bulk-read gains were larger here (Reload CPU -14% against -7.2%, Fork CPU -19% against -4.9%, all-Rust bulk p50 -35% against -20%) and the other gains similar (fan-out +32 to +61% against +47 to +62%, pages +9 to +13% against +11 to +14%, chat list +38% against +29%). Fan-out to 64 sockets halved its CPU per row. Against Bun, the merged build leads on fan-out, the chat list, Reload and Fork, and still trails on pages, by 5 to 6%. The control rows moved by 3.2% or less; their ranges overlap except for 64-socket ping (+1.4%).
+
+The all-Rust bulk read ran at 39.2 reads/s in its first round and at 56.8 and 57.5 in the other two. Its median p50 was 17.22 ms against 26.60 for base and 19.34 for the Bun controller with the same worker, so at the median the native controller no longer trails Bun on this row. With a Bun worker the merged controller beat base in every round but still trails the Bun controller (21.42 against 19.01 ms p50).
+
+During Reload, both native builds logged event-loop stalls of 252 to 457 ms in `ledger view discard` with the transcript commit fanout, or in `ledger staging batch`: 12 stall lines across the three merged rounds and 9 for base. Merged also logged one 272 ms stall in the export that verifies the forks after the Fork sample. The largest probe round trip during Reload was 379 ms for merged, 462 ms for base and 656 ms for Bun.
+
+## Fan-out, Paging and Chat-list Lift (2026-12-02, 8 vCPUs)
+
+Targets from the lift candidate below: fan-out to 1, 16 and 64 sockets, newest and deep transcript pages at 16 clients, and the 1,000-chat list at one client. Base is `4399d3633`; the changes are the perf-1 commits that follow it. Both native builds use the `dist` profile.
+
+### Method
+
+- Intel Xeon E3-1270 v6, 8 available cores, Linux 6.8.0-142-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- A focused driver (not committed) reused this driver's pieces: `startServer`, the seeded workspaces (10 chats with an identical 10,000-row ledger; 1,000 chats), and `garcon-bench` for HTTP with the same 5 s windows after 2 s of warm-up. Fan-out is the driver's operation: one writer appends a notice row through `POST /api/v1/chats/rows` and waits until every subscribed socket has received its `chat-messages` event, 256 times. It runs on the seeded 10,000-row chat rather than the reloaded long chat. In the final run, 513 notice rows are appended before fan-out, as in the driver, where fan-out follows the 513-row append workload; every idle fan-out reads resend candidates back through those rows.
+- Rates are operations per second over the whole window. CPU/op is user plus system time of the server process tree divided by operations; it includes kernel time for socket writes.
+- Configurations rotate per round; each row is the median of three rounds with the observed range.
+- The host was shared with another optimization session. Every build and run held a machine-wide lock, but processes outside it (orphaned `opencode serve` children of other sessions' suites, about 30 GiB resident and swapped) raised the load during parts of the session. Start 1-minute load averages are listed per row. The first round of the new build ran while the load rose from 6.0 to 13.3; its results are the low ends of the new build's ranges, and each median is the lower of the other two rounds.
+
+### Final Comparison
+
+Final code; fan-out after 513 appended notice rows.
+
+| Workload | Clients | Bun | Native base | Native new | New vs. Bun | New vs. base | Start loads (Bun / base / new) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Transcript page, newest (req/s) | 16 | 2,805.0 (2,354.0..2,826.6) | 2,287.4 (2,143.8..2,313.8) | 2,538.0 (1,368.4..2,566.4) | -9.5% | +11.0% | 8.2, 4.1, 2.3 / 5.7, 9.3, 2.0 / 6.0, 5.9, 3.2 |
+| Transcript page, deep (req/s) | 16 | 2,755.2 (2,263.8..2,755.8) | 2,231.6 (2,077.2..2,273.8) | 2,532.8 (1,244.0..2,556.4) | -8.1% | +13.5% | 7.3, 3.6, 2.3 / 5.5, 8.5, 1.9 / 6.5, 5.5, 3.0 |
+| Fan-out (rows/s) | 1 | 284.7 (248.0..286.0) | 239.6 (215.4..246.0) | 351.5 (119.7..367.7) | +23.5% | +46.7% | 7.3, 3.6, 2.3 / 5.4, 8.5, 1.8 / 6.9, 5.5, 3.0 |
+| Fan-out (rows/s) | 16 | 194.2 (183.7..205.1) | 159.0 (157.3..167.6) | 257.6 (95.7..265.6) | +32.6% | +62.0% | 7.0, 3.6, 2.3 / 5.4, 8.5, 1.8 / 13.3, 5.5, 3.0 |
+| Fan-out (rows/s) | 64 | 152.9 (133.9..153.1) | 114.4 (105.8..115.0) | 177.2 (146.7..186.8) | +15.9% | +54.9% | 7.0, 3.7, 2.2 / 5.2, 8.0, 1.9 / 12.5, 5.2, 2.9 |
+| Chat list, 1,000 chats, gzip (req/s) | 1 | 252.0 (216.8..254.2) | 222.6 (177.8..227.2) | 286.4 (285.8..289.6) | +13.7% | +28.7% | 6.2, 3.3, 2.2 / 4.8, 7.1, 1.6 / 10.9, 4.7, 2.6 |
+
+| Workload | Clients | Bun CPU/op (us) | Base CPU/op (us) | New CPU/op (us) |
+| --- | ---: | ---: | ---: | ---: |
+| Transcript page, newest | 16 | 380 | 437 | 394 |
+| Transcript page, deep | 16 | 377 | 447 | 396 |
+| Fan-out | 1 | 3,164 | 3,438 | 2,266 |
+| Fan-out | 16 | 4,375 | 5,313 | 3,047 |
+| Fan-out | 64 | 6,172 | 7,930 | 4,063 |
+| Chat list, 1,000 chats | 1 | 4,351 | 4,376 | 3,387 |
+
+With the prefilled rows, base native trailed Bun at every socket count (by 16%, 18% and 25%), as in the lift-candidate table; the new build led at every count. Paging gained 11 to 14% over base and still trails Bun by 8 to 10%. At 16 clients Bun's process tree used about 1.06 CPU-seconds per second, while the native controller's work stays on its one core thread (ADR-017), so the remaining gap is CPU per request on that thread. The chat list led Bun by 14%.
+
+### Steps
+
+Each run compares Bun, base and the build at that step, 3 rounds each, without the prefilled rows.
+
+| Step | Run start loads | Measured change against base in the same run |
+| --- | --- | --- |
+| Shared broadcast deflate | 5.8 to 9.2 | Fan-out to 64 sockets 155.3 to 183.0 rows/s, CPU/op 5,664 to 3,789 us; to 16 sockets 259.4 to 295.6 |
+| Plus registry borrow for the chat list, cached resend statements, notice detail without a copy | 1.6 to 5.3 | Chat list 225.0 to 289.0 req/s; pages 2,278.0 to 2,318.8; fan-out to 64 sockets 157.7 to 230.4 |
+| Plus leaf-skipping normalize and drop, owned page projection | 1.4 to 2.3 | Pages 2,312.2 to 2,449.0 (Bun 2,824.2); chat list 228.8 to 297.6; fan-out to 64 sockets 151.8 to 222.3 |
+| Plus text reader without per-string UTF-8 checks, bracket-count depth bound, cached escape finder | 19.9 to 40.0 (A/B against the previous step, pages only) | Pages 2,418.6 to 2,493.0 newest and 2,410.4 to 2,430.0 deep, a small difference at that load. An interleaved reader benchmark of the two pipelines (start load 17.8) measured 748 to 602 ns per stored assistant row (paired ratio 0.794, range 0.758 to 0.931 over 15 pairs) and 1,822 to 1,509 ns per stored notice row (0.840, 0.781 to 0.877) |
+
+### What Changed
+
+- **Fan-out:** Each browser socket compressed every published message with its own deflate state and reset it afterwards; with the 388-byte `chat-messages` event the instrumented base spent 41 us per socket in that send. Every browser socket negotiates the same permessage-deflate parameters without server context takeover, so publication now deflates a message once and stages the encoded frame on each such socket after any control frames the codec owes. Sockets without compression keep the per-socket path. Frames inflate to the same text; their bytes can differ from a socket's own because the codec's output depends on its buffer history. Backpressure still counts encoded bytes per socket.
+- **Resend scan:** An idle fan-out reads resend candidates backwards through every notice since the last provider row, as the original does. A notice detail was copied and normalized before being parsed into its typed form; it is now parsed from the already normalized payload. The resend statements are cached like the ledger's other statements.
+- **Pages:** Stored rows are parsed with less per-row work (normalization and release skip scalar values instead of queueing them; text is read without the byte reader's UTF-8 recheck; the depth check counts brackets when that bound is below serde's recursion limit). A page read moves provider messages into the response instead of copying them.
+- **Chat list:** The route projected entries from a full copy of every registry entry; it now borrows the registry while projecting.
+
+### Scope Checks
+
+- No payload, status or ordering change: parity replay passed 13,414 of 13,414 cases and 129 of 129 disk snapshots against the release build.
+- The page gap is not closed. In an instrumented build, reading the 100 stored rows (the SQLite query and parsing each row into a JSON tree before typed validation) took about 230 of the route's 354 us per request.
+- `deflates_a_broadcast_once_for_every_subscriber_that_negotiated_compression` fails if publication returns to one compression per socket.
+
+## Long-chat and Bulk-read Lift (2026-12-02, 8 vCPUs)
+
+Targets the rows of the lift candidate where native trailed Bun: Reload and Fork of a 10,000-row chat, and the 2 MiB bulk file read through a remote worker. Before and after are `dist` builds of `4399d3633` and of this change, measured in the same session on a different host from the lift candidate, so the absolute numbers are not comparable with the sections below.
+
+### Method
+
+- Host: Intel Xeon E3-1270 v6 (4 cores, 8 threads), Linux 6.8.0-142-generic, overlay root filesystem, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13), `dist` profile for both native builds.
+- The workloads are those of `parity/src/benchmark-workloads.ts`, run by a focused copy of that driver so only these rows run: the same 10,000-row Direct fixture with 12 sequential Reload and Fork operations after one warm-up, and 24 sequential 2 MiB identity-encoded `files/text` reads through a controller-dials worker after one warm-up. Base, after and the Bun original rotate in each of three rounds. CPU per operation is user plus system time of the process trees over the measured operations, from `/proc` ticks; for the bulk read it is reported for the controller and the worker separately.
+- The host was shared: every build and benchmark ran under a machine-wide lock, but unrelated work outside the lock kept the load high. 1-minute load averages are given with each table. Medians are of the three per-round p50s; the range is the lowest and highest round.
+- On this host SQLite inserts and deletes are disk-bound: a long-chat operation took 0.5 to 3.7 s of wall time against 0.2 s on the lift host, with large run-to-run spread. bun:sqlite 3.53.4 and the bundled SQLite 3.54.1 took the same time for the 10,000-row staging inserts and bounded deletes when run alone (inserts 225 to 360 ms and 255 to 400 ms, deletes 190 to 690 ms on both), so the native gap is not in SQLite. CPU per operation is the primary measure for the long-chat rows here; wall time is listed but mostly measures the disk.
+
+### Where the Time Went
+
+A temporary instrumented `release` build (removed before commit) split the native work by phase over one round. Reload, main-thread CPU per operation: reading and decoding the current 10,000 rows 41 ms, loading the Direct native session 31 ms of a 43 ms import, staging the replacement 100 ms (of 448 ms wall), and the chat-list preview fold over the new view 77 ms (of 310 ms wall, interleaved with the bounded deletion of the replaced view, which the reply waits behind). Fork: reading and decoding 45 ms, seeding the target 109 ms. Per 10,000 staged rows, re-parsing every stored payload to validate it cost 22 to 27 ms.
+
+For the bulk read, controller CPU per 2 MiB file was spread over AES-256-GCM decryption of the 86 Noise records (2.14 to 2.24 ms with the RustCrypto `aes-gcm` crate), counting the UTF-16 length of the 2.8 MB base64 field one character at a time (1.41 to 1.45 ms), a lossy UTF-8 copy of the file (1.27 ms), base64 decoding (1.65 ms), parsing the reply frame (0.84 ms), copying the reply value out of the parsed frame (0.20 to 0.23 ms), and serializing the HTTP reply (0.79 ms).
+
+### Changes
+
+- `garcon_js::utf16::len` counts UTF-8 lead bytes in vectorizable chunks: 1.43 to 0.30 ms for 2.8 MB, 1.63 to 0.26 ms for 10,000 strings of 280 bytes. `utf16::cmp` compares bytes and corrects only a four-byte lead against EE or EF. Both are checked against `encode_utf16` on every pair of a boundary corpus.
+- Staging (Reload, Fork, seeding) validates each batch from the payload tree it just encoded instead of parsing the stored text again; appends still return rows decoded from the text. 10,000 rows: 22 to 27 ms to 7.5 to 9.1 ms. A test checks that both accept and refuse the same drafts with the same error.
+- The replacement preview fold consumes the rows instead of cloning each message and builds the last-message preview once: 4.3 to 4.6 ms to 1.5 to 2.4 ms per 10,000 messages. Stable JSON sorts borrowed entries instead of copying keys and looking them up again: 11.8 to 12.3 ms to 9.1 to 11.0 ms per 10,000 rows.
+- The Noise cipher uses ring's AES-256-GCM, expanded once per cipher state and wiped on drop, instead of the `aes-gcm` crate: 2.14 to 0.70 ms to decrypt the 86 records. The wire format is unchanged; the link's recorded vectors and interop tests pass.
+- The RPC reply value moves out of the parsed frame instead of being copied, and `files/text` takes valid UTF-8 without a lossy copy (in process: 1.92 to 0.00 ms).
+
+### Results
+
+Long-chat operations, start 1-minute load 10.19, end 2.51:
+
+| Row | Base | After | Bun original |
+| --- | ---: | ---: | ---: |
+| Reload 10,000 rows, CPU per operation (ms) | 335.83 (335.00 to 349.17) | 311.67 (300.83 to 312.50) | 376.67 (371.67 to 384.17) |
+| Reload 10,000 rows, p50 (ms) | 753.46 (750.16 to 2,624.40) | 801.57 (720.63 to 822.19) | 851.33 (786.27 to 897.33) |
+| Fork 10,000 rows, CPU per operation (ms) | 202.50 (177.50 to 210.00) | 192.50 (190.00 to 194.17) | 253.33 (250.00 to 262.50) |
+| Fork 10,000 rows, p50 (ms) | 634.26 (587.95 to 663.60) | 538.74 (496.72 to 545.21) | 557.95 (546.41 to 566.60) |
+
+Reload CPU fell 7.2%, below the base in every round; its wall time is within the disk noise (one base round ran at load 10.6 and is the 2,624 ms outlier). Fork CPU fell 4.9% at the median but the rounds overlap; its wall p50 was lower in every round. Bun's CPU includes its JIT and garbage collector threads, so CPU is not a like-for-like latency comparison between the stacks. Whether the lift candidate's wall-time gap closes needs a host with fast storage.
+
+2 MiB bulk read, controller dials, start 1-minute load 25.10, end 13.92:
+
+| Configuration | Base p50 (ms) | After p50 (ms) | Base MB/s | After MB/s | Controller CPU per read (ms), base / after | Worker CPU per read (ms), base / after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust controller + Rust worker | 28.27 (27.88 to 31.31) | 22.60 (19.10 to 22.93) | 71.2 (66.4 to 71.7) | 90.5 (90.4 to 105.4) | 19.17 / 12.92 | 13.33 / 11.25 |
+| Rust controller + Bun worker | 26.11 (22.41 to 27.41) | 21.85 (21.66 to 23.58) | 78.6 (73.7 to 90.6) | 92.7 (87.5 to 94.3) | 18.75 / 13.75 | 14.17 / 14.17 |
+| Bun controller + Rust worker (after) | 20.23 (19.28 to 21.91) | | 99.0 (95.2 to 100.6) | | 15.00 | 11.25 |
+| Bun controller + Bun worker | 20.83 (20.10 to 21.55) | | 97.2 (91.1 to 102.7) | | 15.83 | 13.75 |
+
+Every after round of the all-Rust pairing was faster than every base round: p50 20% lower, throughput 27% higher at the median, controller CPU 33% lower and worker CPU 16% lower. With the Bun worker the median p50 fell 16%, though the fastest base round overlaps the after rounds. The native controller now uses less CPU per read than the Bun controller, but its p50 still trails it by 2.4 ms (12%) with the Rust worker and 1.0 ms (5%) with the Bun worker on this host.
+
+### Tried Without Effect
+
+- Dropping shallow JSON trees in place instead of through the iterative work list: 5.5 to 8.4 ms against 3.0 to 8.1 ms per 10,000 payloads, no difference; reverted.
+- Not changed after measuring: base64 decoding (1.65 ms per read), the Direct session's date round-trip check (4.8 to 5.1 ms per 10,000 records), and SQLite itself (same as bun:sqlite above).
+
+`staging_validation_is_cheaper_than_decoding_the_stored_text` (ignored; run with `--ignored`) fails if staging validation goes back to parsing the stored text.
+
 ## Release Profiles (2026-12-01, 8 vCPUs)
 
 Native controller only. Three release builds of the lift candidate's source were measured on its host with its harness. No profile setting was committed: each build overrode the release profile through Cargo environment variables.

@@ -299,14 +299,19 @@ pub fn array_index(key: &str) -> Option<u64> {
 /// Puts property keys in the order JavaScript enumerates them: array indexes
 /// in ascending numeric order, then every other key in the given order.
 pub fn sort_object_keys(keys: &mut [String]) {
-    keys.sort_by(
-        |left, right| match (array_index(left), array_index(right)) {
-            (Some(left), Some(right)) => left.cmp(&right),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        },
-    );
+    keys.sort_by(|left, right| enumeration_order(left, right));
+}
+
+/// The order of two property keys in JavaScript enumeration: array indexes
+/// first and ascending; any other two keys are equal, so a stable sort keeps
+/// them where they were.
+pub(crate) fn enumeration_order(left: &str, right: &str) -> Ordering {
+    match (array_index(left), array_index(right)) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 /// `encodeURIComponent(text)`: every byte but `A-Z a-z 0-9 - _ . ! ~ * ' ( )`

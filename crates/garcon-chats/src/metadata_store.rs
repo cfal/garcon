@@ -562,32 +562,37 @@ impl MetadataIndex {
         let mut steps = EventLoopSteps::new("replacement-metadata");
         let mut first_message = String::new();
         let mut first_at = None;
-        let mut last_text = None;
-        let mut last_at = None;
+        // The last message with text is kept whole; only its preview is built.
+        let mut last_with_text = None;
+        let mut last_at: Option<String> = None;
         while let Some(page) = pages.next().await {
             for message in page.map_err(MetadataError::Transcript)? {
                 let text = text(&message);
                 if first_message.is_empty() && matches!(message, ChatMessage::User(_)) {
                     first_message = first_preview(text);
                 }
-                if !text.is_empty() {
-                    last_text = Some(last_preview(text));
-                }
+                let has_text = !text.is_empty();
                 let timestamp = timestamp(&message);
                 if first_at.is_none() {
                     first_at = Some(timestamp.to_owned());
                 }
-                if last_at
-                    .as_deref()
-                    .is_none_or(|last: &str| last.is_empty() || utf16::cmp(timestamp, last).is_gt())
-                {
-                    last_at = Some(timestamp.to_owned());
+                match &mut last_at {
+                    Some(last) if !last.is_empty() && !utf16::cmp(timestamp, last).is_gt() => {}
+                    Some(last) => {
+                        last.clear();
+                        last.push_str(timestamp);
+                    }
+                    None => last_at = Some(timestamp.to_owned()),
+                }
+                if has_text {
+                    last_with_text = Some(message);
                 }
                 if steps.due() {
                     steps.next().await;
                 }
             }
         }
+        let last_text = last_with_text.map(|message| last_preview(text(&message)));
         if self.view(chat_id)?.as_deref() != Some(transcript_view_id) {
             return Ok(());
         }

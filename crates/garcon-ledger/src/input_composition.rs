@@ -23,7 +23,8 @@ pub fn read_resend_candidates(
         "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
          FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC"
     };
-    let mut statement = entry.db.prepare(sql).map_err(as_error)?;
+    // Every transcript page and idle fan-out reads candidates; reuse the compiled statement.
+    let mut statement = entry.db.prepare_cached(sql).map_err(as_error)?;
     let rows = match through_ordinal {
         Some(ordinal) => statement.query(params![view_id.as_str(), bind_ordinal(ordinal)]),
         None => statement.query([view_id.as_str()]),
@@ -39,7 +40,7 @@ pub fn compose_input_prompt(
     excluded_ordinals: Option<&HashSet<u64>>,
 ) -> LedgerResult<Vec<LedgerRow>> {
     run_query(|| -> LedgerResult<_> {
-        let mut statement = entry.db.prepare(
+        let mut statement = entry.db.prepare_cached(
             "
       SELECT view_id, ordinal, kind, at, client_message_id, payload_json
       FROM transcript_rows

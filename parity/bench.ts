@@ -1,5 +1,11 @@
 #!/usr/bin/env bun
 // Compares the shipped (dist profile) server build with the original. See docs/rust/BENCHMARKS.md.
+//
+// Focused runs: `--only '<row name>[@<clients>]'` (repeatable, exact row names as published) measures
+// only the selected rows and must name its own `--output`; `--native '<name>=<dist directory>'`
+// (repeatable) compares several native builds, the first also supplying the load generator and the
+// Rust worker paired with the original; `--max-load <n>` waits before each stack's start until the
+// 1-minute load average is below n.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -14,13 +20,13 @@ import { transcriptViewId } from '../legacy/server/controller/ledger/contracts.j
 import { TranscriptLedgerStore } from '../legacy/server/controller/ledger/store.js';
 import { CURRENT_WORKSPACE_VERSION } from '../legacy/server/controller/migrations/index.js';
 import { BENCHMARK_RAW_VERSION, readPreviousBenchmark } from './src/benchmark-core.js';
-import { measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
+import { parseRowSelection, type BenchmarkRow } from './src/benchmark-selection.js';
+import { measureWorkloads, renderWorkloads, workloadRows, type WorkloadData } from './src/benchmark-workloads.js';
 import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
 const repoRoot = resolve(import.meta.dir, '..');
-const binaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'target'), 'dist');
-const benchBinary = join(binaryDir, 'garcon-bench');
-const serverBinary = join(binaryDir, 'garcon-server');
+const defaultBinaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'target'), 'dist');
+const defaultOutput = 'docs/rust/BENCHMARKS.md';
 const webBuildDir = join(repoRoot, 'web/build');
 const benchmarkChat = parseChatId('1000000000000001');
 const benchmarkView = transcriptViewId('55555555-5555-4555-8555-555555555555');
@@ -31,12 +37,8 @@ interface Configuration {
   name: string;
   build: ServerBuild;
   controller: 'original' | 'rust';
+  binaryDir: string;
 }
-
-const builds: Configuration[] = [
-  { name: 'Bun original', build: originalBuild(), controller: 'original' },
-  { name: 'Rust native', build: { label: 'native', command: [serverBinary] }, controller: 'rust' },
-];
 
 type Profile = 'empty' | 'small' | 'large';
 interface Scenario {
@@ -271,15 +273,17 @@ async function measure(server: StartedServer, scenario: Scenario, seconds: numbe
 
 const { values } = parseArgs({ args: Bun.argv.slice(2), options: {
   repetitions: { type: 'string', default: '3' }, seconds: { type: 'string', default: '5' },
-  warmup: { type: 'string', default: '2' }, output: { type: 'string', default: 'docs/rust/BENCHMARKS.md' },
+  warmup: { type: 'string', default: '2' }, output: { type: 'string' },
   raw: { type: 'string', default: 'target/bench/raw.json' }, base: { type: 'string' },
   'idle-seconds': { type: 'string', default: '60' },
   phase: { type: 'string', default: 'all' }, previous: { type: 'string' },
+  only: { type: 'string', multiple: true }, native: { type: 'string', multiple: true }, 'max-load': { type: 'string' },
 } });
 const repetitions = Number(values.repetitions);
 const seconds = Number(values.seconds);
 const warmup = Number(values.warmup);
 const idleSeconds = Number(values['idle-seconds']);
+const maxLoad = values['max-load'] === undefined ? undefined : Number(values['max-load']);
 const phase = values.phase;
 if (phase !== 'core' && phase !== 'workloads' && phase !== 'all' && phase !== 'recheck') {
   throw new Error('Expected --phase core, workloads, all or recheck');
@@ -287,24 +291,69 @@ if (phase !== 'core' && phase !== 'workloads' && phase !== 'all' && phase !== 'r
 if (phase === 'recheck' && !values.previous) throw new Error('--phase recheck requires the prior full run via --previous');
 if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
   || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
-for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
+if (maxLoad !== undefined && !(maxLoad > 0)) throw new Error('--max-load must be a positive load average');
+const natives = (values.native?.length ? values.native : [`Rust native=${defaultBinaryDir}`]).map((entry) => {
+  const separator = entry.indexOf('=');
+  if (separator <= 0 || separator === entry.length - 1) throw new Error(`Expected --native <name>=<dist directory>, got ${entry}`);
+  return { name: entry.slice(0, separator), binaryDir: resolve(repoRoot, entry.slice(separator + 1)) };
+});
+const nativeNames = natives.map(({ name }) => name);
+if (new Set(nativeNames).size !== natives.length || nativeNames.includes('Bun original')) {
+  throw new Error('Native build names must be distinct and differ from Bun original');
+}
+const primaryBinaryDir = natives[0]!.binaryDir;
+const benchBinary = join(primaryBinaryDir, 'garcon-bench');
+const serverBinary = join(primaryBinaryDir, 'garcon-server');
+const builds: Configuration[] = [
+  { name: 'Bun original', build: originalBuild(), controller: 'original', binaryDir: primaryBinaryDir },
+  ...natives.map(({ name, binaryDir }): Configuration => ({ name, controller: 'rust', binaryDir,
+    build: { label: name, command: [join(binaryDir, 'garcon-server')] } })),
+];
+for (const required of [benchBinary, join(webBuildDir, 'index.html'),
+  ...natives.flatMap(({ binaryDir }) => [join(binaryDir, 'garcon-server'), join(binaryDir, 'garcon-executor')])]) {
   if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and cargo build --locked --profile dist`);
+}
+const asset = assets();
+const plan = scenarios(asset);
+const coreRows = [...new Set(plan.map(({ name }) => name))].map((name): BenchmarkRow =>
+  ({ name, clients: plan.filter((entry) => entry.name === name).map(({ clients }) => clients) }));
+const selection = parseRowSelection(values.only, [...coreRows, ...Object.values(workloadRows)]);
+const output = values.output ?? defaultOutput;
+if (selection.filtered && resolve(repoRoot, output) === resolve(repoRoot, defaultOutput)) {
+  throw new Error(`A filtered run would replace the full record in ${defaultOutput}; pass --output`);
 }
 const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
   kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], repoRoot),
-  commit: values.base ?? commandOutput(['git', 'rev-parse', 'HEAD']), repetitions, seconds, warmup, idleSeconds };
-const asset = assets();
-const plan = scenarios(asset);
+  commit: values.base ?? commandOutput(['git', 'rev-parse', 'HEAD']), repetitions, seconds, warmup, idleSeconds,
+  ...(selection.filtered ? { only: selection.entries } : {}),
+  ...(values.native?.length ? { natives: natives.map(({ name, binaryDir }) => `${name}=${binaryDir}`) } : {}) };
+const selectedPlan = plan.filter((scenario) => selection.selects(scenario.name, scenario.clients));
 const load: Sample[] = [];
 const processes: ProcessSample[] = [];
 const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
-const sizes = Object.fromEntries([process.execPath, serverBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli')]
+const sizes = Object.fromEntries([process.execPath, serverBinary, join(primaryBinaryDir, 'garcon-executor'), join(primaryBinaryDir, 'garcon-cli')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
 const bunDependencies = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', 'node_modules']).split(/\s+/)[0]);
 const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
 const workloads: WorkloadData = { samples: [], omissions: [] };
-const data = { version: BENCHMARK_RAW_VERSION, metadata, asset, sizes, bunDependencies, webBytes, processes, shutdownRechecks, load, omissions, workloads };
+const startLoads: { phase: 'core' | 'workloads'; round: number; configuration: string; load1: number }[] = [];
+const data = { version: BENCHMARK_RAW_VERSION, metadata, asset, sizes, bunDependencies, webBytes, processes, shutdownRechecks, load, omissions, workloads, startLoads };
+
+const loadAverage = () => Number(readFileSync('/proc/loadavg', 'utf8').split(' ', 1)[0]);
+
+// Records the host's 1-minute load at each stack's start; with --max-load, first waits for it to fall below the bound.
+async function startConfiguration(phase: 'core' | 'workloads', round: number, configuration: string): Promise<void> {
+  let waitedSince: number | undefined;
+  while (maxLoad !== undefined && loadAverage() >= maxLoad) {
+    if (waitedSince === undefined || performance.now() - waitedSince >= 60_000) {
+      console.log(`waiting for load ${loadAverage()} to fall below ${maxLoad} before ${configuration}, round ${round}`);
+      waitedSince = performance.now();
+    }
+    await Bun.sleep(5_000);
+  }
+  startLoads.push({ phase, round, configuration, load1: loadAverage() });
+}
 if (values.previous) {
   if (phase !== 'workloads' && phase !== 'recheck') throw new Error('--previous requires --phase workloads or recheck');
   const previous = await readPreviousBenchmark<typeof data>(resolve(repoRoot, values.previous), metadata);
@@ -324,7 +373,12 @@ await save();
 for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions; round++) {
   for (let offset = 0; offset < builds.length; offset++) {
     const configuration = builds[(round + offset) % builds.length]!;
-    for (const profile of ['empty', 'small', 'large'] as const) {
+    const profiles = (['empty', 'small', 'large'] as const).filter((profile) =>
+      selectedPlan.some((scenario) => scenario.profile === profile));
+    if (profiles.length) await startConfiguration('core', round + 1, configuration.name);
+    for (const profile of profiles) {
+      // A filtered run measures named rows only, so it skips the idle window and the process samples.
+      const measureProcess = profile === 'empty' && !selection.filtered;
       let startupCpuMicros = 0;
       const server = await startServer(repoRoot, configuration.build, { webBuildDir,
         prepare: (dirs) => prepareWorkspace(dirs, profile),
@@ -334,13 +388,13 @@ for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions
         await Bun.sleep(5_000);
         const idleAt = performance.now();
         const idleBefore = processTree(server.pid);
-        if (profile === 'empty') await Bun.sleep(idleSeconds * 1000);
+        if (measureProcess) await Bun.sleep(idleSeconds * 1000);
         const idleAfter = processTree(server.pid);
         const idleWindowMs = performance.now() - idleAt;
         let afterHttpRssMiB = idleAfter.rssMiB;
         const pendingLoad: Sample[] = [];
         const pendingOmissions: typeof omissions = [];
-        for (const scenario of plan.filter((entry) => entry.profile === profile)) {
+        for (const scenario of selectedPlan.filter((entry) => entry.profile === profile)) {
           const key = { name: scenario.name, configuration: configuration.name, clients: scenario.clients, round: round + 1 };
           try {
             const result = await measure(server, scenario, seconds, warmup);
@@ -358,7 +412,7 @@ for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions
         const shutdownMs = performance.now() - stoppedAt;
         load.push(...pendingLoad);
         omissions.push(...pendingOmissions);
-        if (profile === 'empty') processes.push({ configuration: configuration.name, round: round + 1,
+        if (measureProcess) processes.push({ configuration: configuration.name, round: round + 1,
           startupMs: server.startupMs, startupCpuMicros, shutdownMs,
           idleCpuMicros: idleAfter.cpuMicros - idleBefore.cpuMicros, idleWindowMs, idleRssMiB: idleAfter.rssMiB, afterHttpRssMiB });
         await save();
@@ -389,8 +443,10 @@ if (phase === 'recheck') {
   }
 }
 
-if (phase !== 'core') await measureWorkloads({ repoRoot, binaryDir, webBuildDir, builds, repetitions,
-  processTree, record: save, data: workloads }, phase === 'recheck' ? 'remote' : 'all');
+if (phase !== 'core') await measureWorkloads({ repoRoot, webBuildDir, builds, repetitions, selection,
+  processTree, record: save, data: workloads,
+  beforeConfiguration: (round, configuration) => startConfiguration('workloads', round, configuration) },
+phase === 'recheck' ? 'remote' : 'all');
 
 function quantile(values: number[], q: number): number {
   return values.toSorted((a, b) => a - b)[Math.max(0, Math.ceil(values.length * q) - 1)]!;
@@ -406,6 +462,9 @@ const lines = ['# Benchmarks', '', 'Bun original and release Rust native at the 
   '- Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.',
   '- CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.',
   `- Assets: ${fmt(asset.largeBytes / 1024, 1)} KiB largest JS and ${fmt(asset.smallBytes / 1024, 1)} KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.`,
+  ...(selection.filtered ? [`- Selected rows only: ${selection.entries.join('; ')}. The idle window and process samples are skipped.`] : []),
+  `- 1-minute load average at each stack's start${maxLoad === undefined ? '' : ` (each start waited for a load below ${maxLoad})`}: ${
+    startLoads.map((entry) => `${entry.phase} round ${entry.round} ${entry.configuration} ${fmt(entry.load1, 2)}`).join('; ') || 'none'}.`,
   '## A. Process', '',
   '| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Post-load shutdown p50 / p99 (ms) | Shutdown/s | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |',
   '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
@@ -449,7 +508,7 @@ for (const mode of ['http', 'ws'] as const) {
     '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const scenario of plan.filter((entry) => entry.mode === mode)) {
     const matching = load.filter((sample) => sample.name === scenario.name && sample.clients === scenario.clients);
-    if (builds.slice(0, 2).some(({ name }) => matching.filter((sample) => sample.configuration === name).length !== repetitions)) continue;
+    if (builds.some(({ name }) => matching.filter((sample) => sample.configuration === name).length !== repetitions)) continue;
     const originalRate = median(matching.filter((sample) => sample.configuration === builds[0]!.name).map((s) => s.requestsPerSecond));
     for (const configuration of builds) {
       const runs = matching.filter((sample) => sample.configuration === configuration.name);
@@ -461,10 +520,10 @@ for (const mode of ['http', 'ws'] as const) {
     }
   }
 }
-if (phase !== 'core') lines.push(...renderWorkloads(workloads, repetitions));
+if (phase !== 'core') lines.push(...renderWorkloads(workloads, repetitions, builds.map(({ name }) => name)));
 if (omissions.length) lines.push('', '## Incomplete Core Workloads', '');
 for (const omission of new Map(omissions.map((entry) => [`${entry.name}/${entry.clients}/${entry.configuration}`, entry])).values()) {
   lines.push(`- Omitted ${omission.name} (${omission.clients} clients): ${omission.configuration}: ${omission.error.replace(/\s+/g, ' ').slice(0, 240)}`);
 }
-await Bun.write(resolve(repoRoot, values.output!), `${lines.join('\n')}\n`);
-console.log(`wrote ${values.output} and ${values.raw}`);
+await Bun.write(resolve(repoRoot, output), `${lines.join('\n')}\n`);
+console.log(`wrote ${output} and ${values.raw}`);

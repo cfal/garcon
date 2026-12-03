@@ -54,11 +54,12 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
 
 impl ChatListRoutes {
     fn list(&self) -> RouteResult {
-        let sessions = self.registry.list_all_chats();
         let pinned = self.settings.pinned_chat_ids();
         let normal = self.settings.normal_chat_ids();
         let archived = self.settings.archived_chat_ids();
-        let entries = self.projector.build_many(&sessions)?;
+        let entries = self
+            .registry
+            .read_all_chats(|sessions| self.projector.build_many(sessions))?;
         let by_id: HashMap<_, _> = entries
             .iter()
             .map(|(id, entry)| (id.as_str(), entry))

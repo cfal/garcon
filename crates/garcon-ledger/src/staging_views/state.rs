@@ -25,7 +25,7 @@ use crate::{
     write_timings::{WritePhase, measure_ledger_write},
 };
 
-use super::{encode_draft, insert_encoded_rows, materialize_rows};
+use super::{encode_draft, insert_encoded_rows, validate_rows};
 
 const BULK_WRITE_ROWS: usize = 500;
 const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
@@ -214,7 +214,7 @@ impl StagingViews {
                         index += 1;
                     }
                     timings.phase(WritePhase::Validate);
-                    materialize_rows(view_id, &batch, first_ordinal)?;
+                    validate_rows(view_id, &batch, first_ordinal)?;
                     timings.phase(WritePhase::Write);
                     store.write(chat_id, |entry| {
                         if view_record(&entry.db, view_id, "staging")?.is_none() {

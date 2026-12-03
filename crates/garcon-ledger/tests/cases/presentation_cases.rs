@@ -9,7 +9,8 @@ use garcon_ledger::{
     contracts::LedgerRow,
     export_fold::{filter_transcript_export_entries, fold_rows_for_export},
     presentation::{
-        ledger_row_to_message, ledger_rows_to_messages, ledger_rows_to_transcript_messages,
+        ledger_row_to_message, ledger_rows_into_transcript_messages, ledger_rows_to_messages,
+        ledger_rows_to_transcript_messages,
     },
     projection::{PreviewEdges, frozen_conversation_drafts, preview_messages},
 };
@@ -109,6 +110,36 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
         }
         _ => Err(CaseError::unhandled(function)),
     }
+}
+
+#[test]
+fn owned_transcript_projection_matches_the_borrowed_projection_for_every_recorded_row() {
+    let cases = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/presentation/cases.jsonl"
+    ))
+    .unwrap();
+    let mut rows = Vec::new();
+    for line in cases.lines() {
+        let case: Value = garcon_js::json::from_str(line).unwrap();
+        let inputs = match &case["args"][0] {
+            Value::Array(items) => items.clone(),
+            item @ Value::Object(_) => vec![item.clone()],
+            _ => continue,
+        };
+        for input in inputs {
+            if let Ok(input) = serde_json::from_value::<StoredInput>(input)
+                && let Ok(row) = row(input)
+            {
+                rows.push(row);
+            }
+        }
+    }
+    assert!(rows.len() >= 30, "{} recorded rows decoded", rows.len());
+    assert_eq!(
+        serde_json::to_value(ledger_rows_into_transcript_messages(CHAT_ID, rows.clone())).unwrap(),
+        serde_json::to_value(ledger_rows_to_transcript_messages(CHAT_ID, &rows)).unwrap(),
+    );
 }
 
 #[test]

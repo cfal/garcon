@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use garcon_js::path::native;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, config::DbConfig, params};
 
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry, ViewRecord},
@@ -99,7 +99,15 @@ pub fn configure_connection(db: &Connection, synchronous: LedgerSynchronous) -> 
     })
     .map_err(as_error)?;
     db.execute_batch("PRAGMA foreign_keys = ON")
-        .map_err(as_error)
+        .map_err(as_error)?;
+    // SQLite 3.54 marks the bound view of `view_id = ? ... ORDER BY ordinal` as
+    // plan-relevant, so every rebind recompiled the cached statement (about
+    // 10 us per ledger statement), where the original's SQLite 3.53 keeps one
+    // plan. The guarantee keeps the plan chosen at preparation; a plan never
+    // changes results.
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)
+        .map_err(as_error)?;
+    Ok(())
 }
 
 pub fn create_schema(db: &Connection) -> LedgerResult<()> {

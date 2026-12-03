@@ -60,6 +60,16 @@ pub fn message_for_conversation_row(row: &LedgerRow) -> Option<ChatMessage> {
     }
 }
 
+/// [`message_for_conversation_row`] for a row the caller no longer needs.
+pub fn into_message_for_conversation_row(row: LedgerRow) -> Option<ChatMessage> {
+    let conversational = is_conversational_ledger_row(&row);
+    match row.data {
+        LedgerRowData::UserInput { detail } => Some(ChatMessage::User(detail.message)),
+        LedgerRowData::ProviderRow { message } if conversational => Some(message),
+        _ => None,
+    }
+}
+
 pub fn preview_messages(edges: &PreviewEdges) -> Option<PreviewMessages> {
     let first_user = edges.head.iter().find(|row| {
         matches!(
@@ -175,4 +185,55 @@ fn read_preview_edges(
         first_omitted_head_ordinal,
         tail,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::chat_types::parse_chat_message;
+    use serde_json::json;
+
+    use super::*;
+    use crate::{contracts::LedgerNoticeDetail, input_submission::input_detail};
+
+    #[test]
+    fn a_consumed_row_yields_the_message_a_borrowed_row_copies() {
+        let at = "2026-01-01T00:00:00.000Z";
+        let message = |value| parse_chat_message(&value).unwrap().unwrap();
+        let user =
+            json!({"type": "user-message", "timestamp": at, "content": "Synthetic request."});
+        let ChatMessage::User(input) = message(user.clone()) else {
+            panic!("a user message");
+        };
+        let rows = [
+            LedgerRowData::ProviderRow {
+                message: message(user),
+            },
+            LedgerRowData::ProviderRow {
+                message: message(
+                    json!({"type": "error", "timestamp": at, "content": "Synthetic."}),
+                ),
+            },
+            LedgerRowData::UserInput {
+                detail: input_detail(input, Vec::new(), Some("client".into()), false),
+            },
+            LedgerRowData::Notice {
+                message: "Synthetic notice".into(),
+                detail: LedgerNoticeDetail::Other(json!({"type": "synthetic"}).into()),
+            },
+        ]
+        .map(|data| LedgerRow {
+            view_id: TranscriptViewId("view".into()),
+            ordinal: 1,
+            at: at.into(),
+            provider_meta: None,
+            data,
+        });
+        let kept: Vec<_> = rows.iter().map(message_for_conversation_row).collect();
+        assert_eq!(kept.iter().filter(|message| message.is_some()).count(), 2);
+        let consumed: Vec<_> = rows
+            .into_iter()
+            .map(into_message_for_conversation_row)
+            .collect();
+        assert_eq!(consumed, kept);
+    }
 }

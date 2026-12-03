@@ -31,14 +31,13 @@ use crate::listener::{HttpRequest, HttpResponse};
 use crate::websocket_auth::select_web_socket_protocol;
 
 use super::server_sockets::BrowserSockets;
+use super::transport::PERMESSAGE_DEFLATE;
 
 const WEBSOCKET_GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const WEBSOCKET_KEY_DECODER: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
 );
-const PERMESSAGE_DEFLATE: &str =
-    "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
 
 impl BrowserSockets {
     pub(crate) async fn upgrade(self: &Rc<Self>, mut request: HttpRequest) -> RouteResult {

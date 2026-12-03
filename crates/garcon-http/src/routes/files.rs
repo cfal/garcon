@@ -359,10 +359,14 @@ async fn project_read(
                 .read(project.file_target(url)?, options)
                 .await?;
             if matches!(operation, Text) {
+                // Valid UTF-8 moves as is; only invalid bytes pay for the lossy copy.
+                let content = String::from_utf8(result.bytes).unwrap_or_else(|invalid| {
+                    String::from_utf8_lossy(invalid.as_bytes()).into_owned()
+                });
                 return Ok(json_response(
                     StatusCode::OK,
                     &ReadTextResponse {
-                        content: String::from_utf8_lossy(&result.bytes).into_owned(),
+                        content,
                         path: result.path,
                         revision: result.revision,
                     },

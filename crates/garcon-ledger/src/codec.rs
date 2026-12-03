@@ -61,28 +61,14 @@ pub fn encode_ledger_draft(draft: &LedgerRowDraft) -> Result<EncodedLedgerDraft,
     Ok(encoded)
 }
 
+/// Encodes a staged row and keeps its normalized payload tree. Parsing the
+/// stored text yields the same tree up to object key order, which the text
+/// sorts, and the sign of a zero, which the text drops.
 pub(super) fn encode_draft_for_staging(
     draft: &LedgerRowDraft,
-) -> Result<(EncodedLedgerDraft, Option<Value>), LedgerCodecError> {
-    let (encoded, mut payload) = encode_draft_payload(draft)?;
-    // Retain the typed input only where re-reading it would scan attachment data.
-    let user_input = if draft.provider_meta.is_none()
-        && let LedgerRowData::UserInput { detail } = &draft.data
-        && (!detail.attachments.is_empty()
-            || detail
-                .message
-                .images
-                .as_ref()
-                .is_some_and(|images| !images.is_empty()))
-    {
-        let mut value = std::mem::take(&mut payload["value"]);
-        json::normalize(&mut value);
-        Some(value)
-    } else {
-        None
-    };
-    json::drop_value(payload);
-    Ok((encoded, user_input))
+) -> Result<(EncodedLedgerDraft, Opaque), LedgerCodecError> {
+    let (encoded, payload) = encode_draft_payload(draft)?;
+    Ok((encoded, Opaque::from_value(payload)))
 }
 
 fn encode_draft_payload(
@@ -199,23 +185,63 @@ fn decode_row(payload_json: &str, fields: RowFields<'_>) -> Result<LedgerRow, Le
     decoded
 }
 
+/// Decodes a staged row as a read of its stored text returns it.
 pub(super) fn materialize_staged_row(
     view_id: &TranscriptViewId,
     ordinal: u64,
     draft: &LedgerRowDraft,
     encoded: &EncodedLedgerDraft,
-    user_input: Option<&Value>,
+    payload: &Value,
 ) -> Result<LedgerRow, LedgerCodecError> {
-    let fields = RowFields {
+    let fields = staged_row_fields(view_id, ordinal, draft, encoded);
+    // A typed input holds no opaque JSON, so key order cannot reach the row;
+    // reading its tree skips scanning attachment data a second time.
+    if draft.provider_meta.is_none()
+        && let LedgerRowData::UserInput { detail } = &draft.data
+        && (!detail.attachments.is_empty()
+            || detail
+                .message
+                .images
+                .as_ref()
+                .is_some_and(|images| !images.is_empty()))
+    {
+        return decode_row_parts(None, &payload["value"], fields);
+    }
+    decode_row(&encoded.payload_json, fields)
+}
+
+/// Applies the checks of [`materialize_staged_row`] to the payload tree and
+/// discards the row. No check reads key order or the sign of a zero, where
+/// the tree may differ from the stored text, so the outcome is the same
+/// without parsing the text again.
+pub(super) fn validate_staged_row(
+    view_id: &TranscriptViewId,
+    ordinal: u64,
+    draft: &LedgerRowDraft,
+    encoded: &EncodedLedgerDraft,
+    payload: &Value,
+) -> Result<(), LedgerCodecError> {
+    let fields = staged_row_fields(view_id, ordinal, draft, encoded);
+    let provider_meta = match payload.get("providerMeta") {
+        Some(Value::Null) => None,
+        Some(meta @ Value::Object(_)) => Some(Opaque::from_ref(meta)),
+        _ => return Err(type_error("provider metadata must be an object")),
+    };
+    decode_row_parts(provider_meta, &payload["value"], fields).map(drop)
+}
+
+fn staged_row_fields<'a>(
+    view_id: &'a TranscriptViewId,
+    ordinal: u64,
+    draft: &'a LedgerRowDraft,
+    encoded: &'a EncodedLedgerDraft,
+) -> RowFields<'a> {
+    RowFields {
         view_id: view_id.as_str(),
         ordinal: Some(ordinal as f64),
         kind: Ok(draft.data.kind()),
         at: Some(&draft.at),
         client_message_id: Some(encoded.client_message_id.as_deref()),
-    };
-    match user_input {
-        Some(value) => decode_row_parts(None, value, fields),
-        None => decode_row(&encoded.payload_json, fields),
     }
 }
 
@@ -271,9 +297,11 @@ fn decode_row_data(
                 value.get("message").and_then(Value::as_str),
                 "notice message",
             )?;
-            let detail = json_object(field(value, "detail"), "notice detail")?;
-            let cli_detail = parse_ledger_cli_row_notice_detail(&detail)?;
-            let selection_detail = parse_ledger_preamble_selection_changed_notice_detail(&detail)?;
+            // The payload is already normalized; only an untyped detail keeps its own copy.
+            let detail = field(value, "detail");
+            record(detail, "notice detail")?;
+            let cli_detail = parse_ledger_cli_row_notice_detail(detail)?;
+            let selection_detail = parse_ledger_preamble_selection_changed_notice_detail(detail)?;
             let detail = if let Some(cli_detail) = cli_detail {
                 if client_message_id != Some(Some(cli_detail.client_message_id.as_str())) {
                     return Err(type_error(
@@ -302,7 +330,7 @@ fn decode_row_data(
                         "Stored notice has an unexpected client message identity",
                     ));
                 }
-                LedgerNoticeDetail::Other(detail)
+                LedgerNoticeDetail::Other(Opaque::from_ref(detail))
             };
             Notice { message, detail }
         }

@@ -1,7 +1,8 @@
-use aes_gcm::aead::consts::U12;
-use aes_gcm::aead::{Aead, AeadInPlace, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce, Tag};
-use zeroize::{Zeroize, Zeroizing};
+use std::mem::{ManuallyDrop, size_of};
+use std::sync::atomic::{Ordering, compiler_fence};
+
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, Tag, UnboundKey};
+use zeroize::Zeroize;
 
 use super::TypeError;
 use super::errors::{NoiseError, NoiseErrorCode};
@@ -12,9 +13,27 @@ const TAG_BYTES: usize = 16;
 
 /// Noise AESGCM: 32 zero bits followed by a big-endian 64-bit counter.
 pub struct NoiseCipher {
-    key: Option<Zeroizing<[u8; KEY_BYTES]>>,
+    key: Option<ExpandedKey>,
     counter: u64,
     limit: u64,
+}
+
+/// The expanded AES-256-GCM key, expanded once per cipher state. ring's
+/// stitched AES and GHASH run several times faster than separate passes on a
+/// megabyte transfer. ring does not wipe a key, so dropping one overwrites it.
+struct ExpandedKey(ManuallyDrop<LessSafeKey>);
+
+impl Drop for ExpandedKey {
+    fn drop(&mut self) {
+        let bytes = (&mut *self.0 as *mut LessSafeKey).cast::<u8>();
+        for offset in 0..size_of::<LessSafeKey>() {
+            // SAFETY: the bytes belong to this value, which owns no heap memory
+            // or other resources and is never read, moved, or dropped after the
+            // wipe: `ManuallyDrop` skips its destructor.
+            unsafe { bytes.add(offset).write_volatile(0) };
+        }
+        compiler_fence(Ordering::SeqCst);
+    }
 }
 
 impl NoiseCipher {
@@ -26,12 +45,16 @@ impl NoiseCipher {
     /// records. There is no nonce reset, ciphertext retry, or rekey.
     pub fn with_limit(key: &[u8], limit: u64) -> Result<Self, TypeError> {
         let invalid = || TypeError::new("Invalid Noise cipher configuration");
-        let key: [u8; KEY_BYTES] = key.try_into().map_err(|_| invalid())?;
-        if !is_safe_integer(limit) || limit < 1 || limit > MAX_RECORDS_PER_DIRECTION as u64 {
+        if key.len() != KEY_BYTES
+            || !is_safe_integer(limit)
+            || limit < 1
+            || limit > MAX_RECORDS_PER_DIRECTION as u64
+        {
             return Err(invalid());
         }
+        let key = UnboundKey::new(&AES_256_GCM, key).map_err(|_| invalid())?;
         Ok(Self {
-            key: Some(Zeroizing::new(key)),
+            key: Some(ExpandedKey(ManuallyDrop::new(LessSafeKey::new(key)))),
             counter: 0,
             limit,
         })
@@ -61,20 +84,16 @@ impl NoiseCipher {
             self.destroy();
             return Err(NoiseErrorCode::MessageTooLarge.into());
         }
-        let cipher = Aes256Gcm::new(&(*key).into());
-        let encrypted = cipher.encrypt(
-            &nonce,
-            Payload {
-                msg: plaintext,
-                aad: additional_data,
-            },
-        );
-        match encrypted {
-            Ok(bytes) => {
+        let mut encrypted = Vec::with_capacity(plaintext.len() + TAG_BYTES);
+        encrypted.extend_from_slice(plaintext);
+        match key.seal_in_place_separate_tag(nonce, Aad::from(additional_data), &mut encrypted) {
+            Ok(tag) => {
+                encrypted.extend_from_slice(tag.as_ref());
                 self.counter += 1;
-                Ok(bytes)
+                Ok(encrypted)
             }
             Err(_) => {
+                encrypted.zeroize();
                 self.destroy();
                 Err(NoiseErrorCode::AuthenticationFailed.into())
             }
@@ -99,16 +118,19 @@ impl NoiseCipher {
             self.destroy();
             return Err(NoiseErrorCode::ProtocolError.into());
         }
-        let cipher = Aes256Gcm::new(&(*key).into());
         // The length is at least the tag's, so the split point is inside.
         let (body, tag) = ciphertext.split_at(ciphertext.len() - TAG_BYTES);
         let mut plaintext = body.to_vec();
-        let decrypted = cipher.decrypt_in_place_detached(
-            &nonce,
-            additional_data,
-            &mut plaintext,
-            Tag::from_slice(tag),
-        );
+        let decrypted = Tag::try_from(tag).and_then(|tag| {
+            key.open_in_place_separate_tag(
+                nonce,
+                Aad::from(additional_data),
+                tag,
+                &mut plaintext,
+                0..,
+            )
+            .map(|_| ())
+        });
         match decrypted {
             Ok(()) => {
                 self.counter += 1;
@@ -126,15 +148,15 @@ impl NoiseCipher {
         self.key = None;
     }
 
-    fn live(&self) -> Result<(&[u8; KEY_BYTES], Nonce<U12>), NoiseError> {
-        let Some(key) = self.key.as_deref() else {
+    fn live(&self) -> Result<(&LessSafeKey, Nonce), NoiseError> {
+        let Some(key) = self.key.as_ref() else {
             return Err(NoiseErrorCode::Closed.into());
         };
         if self.counter >= self.limit {
             return Err(NoiseErrorCode::RecordLimit.into());
         }
-        let mut nonce = Nonce::<U12>::default();
+        let mut nonce = [0; NONCE_LEN];
         nonce[4..].copy_from_slice(&self.counter.to_be_bytes());
-        Ok((key, nonce))
+        Ok((&*key.0, Nonce::assume_unique_for_key(nonce)))
     }
 }

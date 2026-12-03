@@ -13,7 +13,19 @@ use std::cmp::Ordering;
 
 /// `.length`: the number of UTF-16 code units.
 pub fn len(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
+    // Every UTF-8 lead byte starts one code unit, and a four-byte lead starts a
+    // second. Counting bytes into a `u8` per chunk vectorizes, which decoding
+    // characters does not; 127 bytes count at most 254.
+    text.as_bytes()
+        .chunks(127)
+        .map(|chunk| {
+            let units: u8 = chunk
+                .iter()
+                .map(|&byte| u8::from(byte as i8 >= -0x40) + u8::from(byte >= 0xF0))
+                .sum();
+            usize::from(units)
+        })
+        .sum()
 }
 
 /// `String.prototype.charCodeAt(index)`: the UTF-16 code unit at `index`, or
@@ -136,7 +148,22 @@ pub fn pad_end<'a>(text: &'a str, target_length: usize, pad: &str) -> Cow<'a, st
 /// comparison use: by UTF-16 code unit. `str::cmp` orders astral characters
 /// differently.
 pub fn cmp(left: &str, right: &str) -> Ordering {
-    left.encode_utf16().cmp(right.encode_utf16())
+    // UTF-8 bytes sort in code point order, which is UTF-16 order except that a
+    // surrogate pair sorts below U+E000..U+FFFF. Both strings agree before the
+    // first differing byte, so it starts a character in both or continues the
+    // same lead byte, and only a four-byte lead against EE or EF reverses.
+    let differing = left
+        .bytes()
+        .zip(right.bytes())
+        .find(|(left, right)| left != right);
+    match differing {
+        None => left.len().cmp(&right.len()),
+        Some((left, right)) => match (left >= 0xF0, right >= 0xF0) {
+            (true, false) if right >= 0xEE => Ordering::Less,
+            (false, true) if left >= 0xEE => Ordering::Greater,
+            _ => left.cmp(&right),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -236,5 +263,61 @@ mod tests {
         let mut sorted = ["\u{FF5E}", "\u{5C}", "\u{1F600}", "a", "\u{E000}"];
         sorted.sort_by(|left, right| cmp(left, right));
         assert_eq!(sorted, ["\\", "a", "\u{1F600}", "\u{E000}", "\u{FF5E}"]);
+    }
+
+    /// Strings from characters at every UTF-8 length and UTF-16 ordering
+    /// boundary, in prefix and suffix positions and across byte-count chunks.
+    fn boundary_strings() -> Vec<String> {
+        let characters = [
+            '\0',
+            'a',
+            '\u{7F}',
+            '\u{80}',
+            '\u{E9}',
+            '\u{7FF}',
+            '\u{800}',
+            '\u{D7FF}',
+            '\u{E000}',
+            '\u{FF5E}',
+            '\u{FFFF}',
+            '\u{10000}',
+            '\u{1F600}',
+            '\u{10FFFF}',
+        ];
+        let mut strings = vec![String::new()];
+        for first in characters {
+            strings.push(first.to_string());
+            for second in characters {
+                strings.push(format!("{first}{second}"));
+                strings.push(format!("x{first}y{second}"));
+            }
+        }
+        for character in characters {
+            for padding in [124, 125, 126, 127, 253, 254] {
+                strings.push(format!("{}{character}{character}", "p".repeat(padding)));
+            }
+        }
+        strings
+    }
+
+    #[test]
+    fn counts_every_boundary_string_as_its_code_units() {
+        for text in boundary_strings() {
+            assert_eq!(len(&text), text.encode_utf16().count(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn orders_every_boundary_pair_as_its_code_units() {
+        let strings = boundary_strings();
+        for left in &strings {
+            for right in &strings {
+                assert_eq!(
+                    cmp(left, right),
+                    left.encode_utf16().cmp(right.encode_utf16()),
+                    "{left:?} {right:?}"
+                );
+            }
+        }
     }
 }
