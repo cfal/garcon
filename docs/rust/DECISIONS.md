@@ -123,7 +123,7 @@ rebuild.
 
 Decision: The controller reads the asset root from `GARCON_WEB_BUILD_DIR`,
 defaulting to `<install>/web/build`, and the front door honors the same
-variable. The harness points both at `parity/fixtures/web-build`, a small
+variable. The harness points both at `server/parity/fixtures/web-build`, a small
 committed build covering the shell template, the manifest, and every asset
 type and cache rule.
 
@@ -299,7 +299,7 @@ crate in place of `acorn`.
 
 Status: accepted (2026-11-27)
 
-Context: `legacy/server/controller/migrations/` (3,300 lines), the legacy history
+Context: `server/legacy/server/controller/migrations/` (3,300 lines), the legacy history
 import facets, and the `migration.*` RPC methods exist to upgrade workspaces
 written by earlier releases.
 
@@ -328,7 +328,7 @@ Context: Some recorded behavior follows from Bun and not from design: the
 routing accidents of ADR-004 and the range framing of ADR-005.
 
 Decision: The port does not reproduce them. Each case that then differs is
-listed in `parity/known-differences.json` with its reason and the Rust
+listed in `server/parity/known-differences.json` with its reason and the Rust
 result; the replay passes such a case only with exactly that result, and fails
 once it no longer differs. The list is reviewed by the user at the lift.
 Everything else keeps the bar of ADR-002, including error codes and error
@@ -515,22 +515,22 @@ unit is done the third binary is not built.
 
 Status: accepted (2026-11-27)
 
-Context: The plan put `legacy/server/common` in `garcon-base` below a
+Context: The plan put `server/legacy/server/common` in `garcon-base` below a
 `garcon-contract` that held both `common/` and the agent interface. In the
 original the dependency runs the other way: `common/` imports nothing,
-`legacy/server-agents/interface` imports `common/`, and ten of the 28 `legacy/server/common`
+`server/legacy/server-agents/interface` imports `common/`, and ten of the 28 `server/legacy/server/common`
 modules import one or both (`domain-error`, `http-error`,
 `executor-disconnect`, and others). The planned layering was a crate cycle.
 
 Decision: One shared crate per original package, depending in the original's
 direction: `garcon-js` (the JavaScript-semantics helpers of RULES.md, which
 have no original), `garcon-contract` (`common/`), `garcon-interface`
-(`legacy/server-agents/interface`), `garcon-base` (`legacy/server/common`), `garcon-link`.
+(`server/legacy/server-agents/interface`), `garcon-base` (`server/legacy/server/common`), `garcon-link`.
 A module's path is its package's crate plus its file name in snake case.
 
 Consequences: Supersedes the part of ADR-018 that placed the agent interface
 in `garcon-contract`; the CLI depends on `garcon-contract` and `garcon-js`,
-and may use `garcon-base`. No `legacy/server/common` module is split from its
+and may use `garcon-base`. No `server/legacy/server/common` module is split from its
 directory.
 
 <a id="adr-025-each-session-works-in-its-own-worktree"></a>
@@ -699,7 +699,7 @@ Context: The worker hosts registered integrations through completed contract
 crates. Each integration has its own crate (ADR-027) and compatibility suite.
 
 Decision: Keep CLI-backed integrations independent behind the provider
-contract. Port shared leaves from `legacy/server-agents/common` before
+contract. Port shared leaves from `server/legacy/server-agents/common` before
 their consumers, with one change owning each shared module. Keep registration
 in the worker and direct integrations behind the same contract.
 
@@ -718,10 +718,10 @@ continuations, three settled awaits deep, drained before the second callback.
 That is a real runtime difference, not a guarantee that independent work
 will run in the same order across executions.
 
-The [Local strict pilot](../../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
+The [Local strict pilot](../../server/parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
 found 29 stable and 4 unstable original titles. Native reordered 28 of the
 29 stable titles while the default projection matched. The
-[release follow-up at `2d5b424dd`](../../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
+[release follow-up at `2d5b424dd`](../../server/parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
 matched 27 of 29 without changing the goldens. Across the seven-suite
 Local and remote survey, Bun itself changed order in 52 of 123 lane/title
 pairs. The [seven-suite integration snapshot](https://github.com/cfal/garcon/commit/1920bb3ec210696f79ff37e9e86c552dd52b4f29)
@@ -808,7 +808,7 @@ is diagnostic after a terminal for the same correlated turn on the same chat and
 socket. It is reported with the turn and error, and left out of all projections
 before recording or comparing. A first failure or a second `agent-run-finished`
 stays compared. Rust must not publish the extra failure; see the
-[accepted one-terminal contract](../../parity/known-differences.md#release-and-transport-behavior).
+[accepted one-terminal contract](../../server/parity/known-differences.md#release-and-transport-behavior).
 
 **Search status (A3).** Each implementation publishes phase edges at once
 and coalesces same-phase progress for 250 ms. An immediately repeated
@@ -888,7 +888,7 @@ and keeps the first sample's literal values. Comparison applies both checks
 against the stored values, so exchanging the estimates fails even within
 the tolerance. The exception is keyed to the two suite names, the compaction
 row type, and these fields. New Pi suites need an explicit entry in
-[`pi-compaction-estimates.ts`](../../parity/src/pi-compaction-estimates.ts); other
+[`pi-compaction-estimates.ts`](../../server/parity/src/pi-compaction-estimates.ts); other
 suites compare the estimates exactly. Only broadcast rows are aligned.
 A compaction row in a reload reply would compare exactly; no golden records
 one today.
@@ -907,7 +907,7 @@ contract failures at their owning boundaries.
 Consequences: Strict receive-order traces remain a discovery tool alongside
 ADR-020's existing checks. Classify each difference: fix contract failures;
 record harmless variations once under
-[Accepted interleaving](../../parity/known-differences.md#accepted-interleaving),
+[Accepted interleaving](../../server/parity/known-differences.md#accepted-interleaving),
 not as per-title parity requirements. Passing a strict sample does not prove
 that other schedules preserve the contract; use held tests for the required
 order where possible.
