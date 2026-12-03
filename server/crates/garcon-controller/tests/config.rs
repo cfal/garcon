@@ -102,22 +102,17 @@ fn recorded_configuration_cases_match() {
 }
 
 #[test]
-fn accepts_only_an_http_origin_for_the_published_runtime_url() {
-    assert_eq!(configure(&[], &[]).unwrap().runtime_origin, None);
-    for (argument, expected) in [
-        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
-        ("http://127.0.0.1:80", "http://127.0.0.1"),
+fn rejects_the_removed_runtime_origin_flag() {
+    for arguments in [
+        &["--runtime-origin"][..],
+        &["--runtime-origin", "http://127.0.0.1:8080"],
+        &["--runtime-origin=http://127.0.0.1:8080"],
     ] {
-        let config = configure(&["--runtime-origin", argument], &[]).unwrap();
-        assert_eq!(config.runtime_origin.as_deref(), Some(expected));
-    }
-    for invalid in [
-        "http://127.0.0.1:8080/base",
-        "https://garcon.test",
-        "not a url",
-    ] {
-        let error = configure(&["--runtime-origin", invalid], &[]).unwrap_err();
-        assert!(error.to_string().contains("--runtime-origin"));
+        let error = configure(arguments, &[]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "--runtime-origin has been removed; the CLI connects to the private local endpoint.",
+        );
     }
 }
 

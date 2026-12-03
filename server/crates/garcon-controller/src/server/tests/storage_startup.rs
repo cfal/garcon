@@ -100,7 +100,7 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
                 },
                 resources,
                 Rc::new(create_logger("server")),
-                async |_, _, _| panic!("listener bound after chat surface startup failed"),
+                async |_| panic!("listener bound after chat surface startup failed"),
             ));
             let (workspace, mut rename) = armed.await.unwrap();
             tokio::select! {

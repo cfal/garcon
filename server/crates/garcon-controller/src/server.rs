@@ -22,13 +22,9 @@ use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_base::runtime_thread::build_server_runtime;
-use garcon_base::server_runtime::{
-    ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
-    log_server_ready, publish_server_runtime, remove_server_runtime,
-};
+use garcon_base::server_runtime::{ServerListener, log_server_ready};
 use garcon_base::subscription::Subscription;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
-use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::server_runtime::CliContext;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
@@ -78,7 +74,6 @@ use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
 use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
-use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
@@ -109,7 +104,6 @@ pub(crate) const TEST_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duratio
 
 pub struct Controller {
     pub address: SocketAddr,
-    pub runtime_file: String,
     pub instance_id: String,
     local: Rc<dyn ExecutionRuntimeApi>,
     lease: ControllerLease,
@@ -266,7 +260,7 @@ impl Controller {
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
         mut resources: ControllerResources,
         logger: Rc<dyn Logger>,
-        bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &dyn Logger) -> ListenerBinding,
+        bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
             return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
@@ -307,7 +301,6 @@ impl Controller {
             cli_listener,
             router,
             address,
-            runtime_file,
             instance_id,
         } = match result {
             Ok(values) => values,
@@ -391,7 +384,6 @@ impl Controller {
         }
         Ok(Self {
             address,
-            runtime_file,
             instance_id,
             local,
             lease,
@@ -454,11 +446,9 @@ impl Controller {
             .close(Some(self.listener), self.logger.as_ref())
             .await;
         let cli = self.cli_listener.await;
-        let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
         cleanup?;
         cli??;
-        runtime?;
         lease?;
         Ok(())
     }
@@ -470,11 +460,10 @@ struct BoundController {
     cli_listener: CliListener,
     router: HttpRouter,
     address: SocketAddr,
-    runtime_file: String,
     instance_id: String,
 }
 
-type ListenerBinding = Result<(Listener, SocketAddr, String), Box<dyn Error>>;
+type ListenerBinding = Result<(Listener, SocketAddr), Box<dyn Error>>;
 
 fn observe_event_loop(activities: &Rc<ActivityTracker>, logger: Rc<dyn Logger>) -> Subscription {
     let stop_stalls = activities.monitor_event_loop_stalls(
@@ -510,19 +499,10 @@ async fn bind_controller(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     resources: &mut ControllerResources,
-    bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &dyn Logger) -> ListenerBinding,
+    bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
 ) -> Result<BoundController, Box<dyn Error>> {
     let activities = &resources.activities;
-    let path = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
-    match fs::remove_file(path).await {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
-    let runtime = Rc::new(create_server_runtime_state(
-        lease.workspace_dir().to_string_lossy(),
-        &SystemClock,
-    )?);
+    let instance_id = uuid::Uuid::new_v4().to_string();
     open_workspace(lease.workspace_dir()).await?;
     let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
     #[cfg(test)]
@@ -586,7 +566,7 @@ async fn bind_controller(
                 web_build_dir: PathBuf::from(&config.web_build_dir),
                 public_url: config.public_url.clone(),
             },
-            instance_id: runtime.identity.instance_id.clone(),
+            instance_id: instance_id.clone(),
             local: local.clone(),
             config: executors.clone(),
             preambles: catalogs.stores.preambles.clone(),
@@ -596,7 +576,7 @@ async fn bind_controller(
             activities: activities.clone(),
             clock: clock.clone(),
             bind_browser: Box::new({
-                let instance_id = runtime.identity.instance_id.clone();
+                let instance_id = instance_id.clone();
                 let activities = activities.clone();
                 let (auth, clock) = (auth.clone(), clock.clone());
                 move |chat, terminals| {
@@ -717,8 +697,6 @@ async fn bind_controller(
     )?;
     let title_settings = settings.clone();
     let edge_routes = create_edge_routes(
-        Rc::clone(&runtime),
-        config.workspace_name.clone(),
         StaticRoutes {
             web_build_dir: PathBuf::from(&config.web_build_dir),
             base_path: config.base_path.clone(),
@@ -834,13 +812,10 @@ async fn bind_controller(
             base_path: config.base_path.clone(),
             auth_disabled: config.auth_disabled,
             compression_enabled: config.http_compression_enabled,
-            server_instance_id: Some(runtime.identity.instance_id.clone()),
+            server_instance_id: Some(instance_id.clone()),
             shutting_down: shutting_down.clone(),
         },
-        Rc::new(HttpAuthentication::new(
-            auth,
-            runtime.local_capability.clone(),
-        )),
+        Rc::new(HttpAuthentication::new(auth)),
     )
     .with_activity_tracker(activities.clone())
     .with_workspace_writes(chats.http_workspace_writes.clone())
@@ -854,7 +829,7 @@ async fn bind_controller(
         .manager
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
             cli_routes.clone(),
-            runtime.identity.instance_id.clone(),
+            instance_id.clone(),
             config.workspace_name.clone(),
             Rc::new({
                 let shutting_down = shutting_down.clone();
@@ -863,7 +838,7 @@ async fn bind_controller(
             activities.clone(),
         )));
     features.start()?;
-    let (listener, address, runtime_file) = bind(config, &runtime, logger.as_ref()).await?;
+    let (listener, address) = bind(config).await?;
     let cli_options = CliListenerOptions {
         web_origin: cli_web_origin(address),
         body_limit: config.max_request_body_size.0 as usize,
@@ -872,29 +847,16 @@ async fn bind_controller(
         routes: cli_routes,
         activities: activities.clone(),
     };
-    let cli_listener = match CliListener::bind(
+    let cli_listener = CliListener::bind(
         Path::new(&config.config_dir),
         CliContext {
-            server_instance_id: runtime.identity.instance_id.clone(),
+            server_instance_id: instance_id.clone(),
             default_executor_id: "local".into(),
             workspace_name: config.workspace_name.clone(),
         },
         cli_options,
     )
-    .await
-    {
-        Ok(cli_listener) => cli_listener,
-        Err(error) => {
-            if let Err(cleanup) =
-                remove_server_runtime(runtime_file, &runtime.identity.instance_id).await
-            {
-                logger.warn(&format!(
-                    "Failed to remove controller runtime after startup failure: {cleanup}"
-                ));
-            }
-            return Err(error);
-        }
-    };
+    .await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
         &chats.execution.runtime.manager,
         &browser_sockets,
@@ -908,8 +870,7 @@ async fn bind_controller(
         cli_listener,
         router,
         address,
-        runtime_file,
-        instance_id: runtime.identity.instance_id.clone(),
+        instance_id,
     })
 }
 
@@ -924,11 +885,7 @@ fn cli_web_origin(address: SocketAddr) -> url::Url {
     url::Url::parse(&format!("http://{authority}")).expect("bound web origin")
 }
 
-async fn bind_listener(
-    config: &ServerConfig,
-    runtime: &ServerRuntimeState,
-    logger: &dyn Logger,
-) -> ListenerBinding {
+async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
     let listener = Listener::bind(
         &config.bind_address,
         config.port,
@@ -937,17 +894,7 @@ async fn bind_listener(
     )
     .await?;
     let address = listener.local_addr()?;
-    let origin = config
-        .runtime_origin
-        .clone()
-        .unwrap_or_else(|| advertised_server_url(&config.bind_address, f64::from(address.port())));
-    let base_url = format!("{origin}{}", config.base_path);
-    let published = publish_server_runtime(runtime, &base_url, &config.config_dir).await?;
-    logger.info(&format!(
-        "Published controller runtime at {} ({base_url})",
-        published.file_path
-    ));
-    Ok((listener, address, published.file_path))
+    Ok((listener, address))
 }
 
 #[cfg(test)]
@@ -968,8 +915,10 @@ mod tests {
     use super::*;
     use crate::config::{ConfigEnvironment, parse_server_config};
     use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
+    use garcon_ipc::{Endpoint, RuntimeKind};
     use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
     use serde_json::Value;
+    use tokio::fs;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio::task::LocalSet;
@@ -978,7 +927,7 @@ mod tests {
         let args = vec![
             "--port=0".to_string(),
             "--base-path=/fixture".to_string(),
-            "--bind-address=0.0.0.0".to_string(),
+            "--bind-address=127.0.0.1".to_string(),
             format!("--config-dir={}", root.join("config").display()),
             format!("--workspace-dir={}", root.join("workspace").display()),
         ];
@@ -993,6 +942,12 @@ mod tests {
         .unwrap()
     }
 
+    async fn cli_endpoint(config_dir: &Path) -> Endpoint {
+        Endpoint::resolve(config_dir, RuntimeKind::Controller)
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn accept_loop_panic_runs_orderly_shutdown_and_fails_the_run() {
         LocalSet::new()
@@ -1000,14 +955,15 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let config_lock = Path::new(&config.config_dir).join(WORKSPACE_LOCK_NAME);
+                let config_dir = PathBuf::from(&config.config_dir);
+                let config_lock = config_dir.join(WORKSPACE_LOCK_NAME);
                 let _fault = test_fault::arm_once("http.accept");
                 let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                     .await
                     .unwrap()
                     .with_test_shutdown_timeout(TEST_SHUTDOWN_TIMEOUT);
-                let runtime = PathBuf::from(&controller.runtime_file);
-                assert!(runtime.is_file());
+                let endpoint = cli_endpoint(&config_dir).await;
+                assert!(endpoint.is_present().await.unwrap());
                 let error = tokio::time::timeout(
                     TEST_SHUTDOWN_TIMEOUT * 3,
                     wait_for_shutdown(controller, std::future::pending()),
@@ -1019,7 +975,7 @@ mod tests {
                     error.to_string(),
                     "A critical controller task stopped; the controller shut down"
                 );
-                assert!(!runtime.exists());
+                assert!(!endpoint.is_present().await.unwrap());
                 assert!(!workspace_lock.exists());
                 assert!(!config_lock.exists());
             })
@@ -1048,7 +1004,9 @@ mod tests {
                 ] {
                     let root = tempfile::tempdir().unwrap();
                     let mut config = config(root.path());
-                    let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                    let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                        .await
+                        .unwrap();
                     let workspace = PathBuf::from(&config.workspace_dir);
                     if matches!(stage, FailedStage::Listener) {
                         config.port = occupied.local_addr().unwrap().port();
@@ -1092,7 +1050,7 @@ mod tests {
                 let root = tempfile::tempdir().unwrap();
                 let config = config(root.path());
                 let workspace = PathBuf::from(&config.workspace_dir);
-                let runtime_file = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
+                let config_dir = PathBuf::from(&config.config_dir);
                 let local = Rc::new(DisposeProbe::default());
                 let result = Controller::start_with_resources(
                     config,
@@ -1106,7 +1064,7 @@ mod tests {
                     },
                     ControllerResources::default(),
                     Rc::new(create_logger("server")),
-                    async |_, _, _| panic!("listener bound after scheduler startup failed"),
+                    async |_| panic!("listener bound after scheduler startup failed"),
                 )
                 .await;
 
@@ -1118,7 +1076,7 @@ mod tests {
                     "Unsupported scheduled-prompts.json version: 999"
                 );
                 assert_eq!(local.0.get(), 1);
-                assert!(!Path::new(&runtime_file).exists());
+                assert!(!cli_endpoint(&config_dir).await.is_present().await.unwrap());
                 assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
             })
             .await;
@@ -1135,9 +1093,11 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let mut config = config(root.path());
-                let runtime_file = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
+                let config_dir = PathBuf::from(&config.config_dir);
                 let lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                    .await
+                    .unwrap();
                 config.port = occupied.local_addr().unwrap().port();
                 let local = Rc::new(DisposeProbe::default());
 
@@ -1151,7 +1111,7 @@ mod tests {
                     "{error}"
                 );
                 assert_eq!(local.0.get(), 1);
-                assert!(!Path::new(&runtime_file).exists());
+                assert!(!cli_endpoint(&config_dir).await.is_present().await.unwrap());
                 assert!(!lock.exists());
             })
             .await;
@@ -1165,7 +1125,9 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let mut config = config(root.path());
-                let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                    .await
+                    .unwrap();
                 config.port = occupied.local_addr().unwrap().port();
                 let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let resources = ControllerResources::default();
@@ -1737,31 +1699,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn publishes_readiness_state_before_serving_and_removes_it_on_shutdown() {
+    async fn serves_private_readiness_context_and_removes_the_endpoint_on_shutdown() {
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
             let config = config(root.path());
             let lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+            let config_dir = PathBuf::from(&config.config_dir);
             let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
-            let descriptor = PathBuf::from(&controller.runtime_file);
-            let bytes = fs::read(&descriptor).await.unwrap();
-            let json: Value = garcon_js::json::from_slice(&bytes).unwrap();
-            assert_eq!(json["instanceId"], controller.instance_id);
-            assert_eq!(json["baseUrl"], format!("http://127.0.0.1:{}/fixture", controller.address.port()));
+            let endpoint = cli_endpoint(&config_dir).await;
+            assert!(!config_dir.join("runtime.json").exists());
             assert!(lock.is_dir());
             let addr = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let mut stream = TcpStream::connect(addr).await.unwrap();
-            let token = json["localCapability"].as_str().unwrap();
-            stream.write_all(format!("GET /fixture/api/v1/cli/context HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            let connection = endpoint.connect(None).await.unwrap();
+            let mut stream = connection.stream;
+            stream.write_all(b"GET /api/v1/cli/context HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
             let mut response = String::new();
             tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response)).await.unwrap().unwrap();
             assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
-            assert!(response.contains(&controller.instance_id));
+            let (_, body) = response.split_once("\r\n\r\n").unwrap();
+            let json: Value = garcon_js::json::from_str(body).unwrap();
+            assert_eq!(json["serverInstanceId"], controller.instance_id);
+            assert_eq!(json["endpointGeneration"], connection.generation.to_string());
+            assert_eq!(json["role"], "controller");
             let unavailable = controller.local().get_project_service(None).await.err().unwrap();
             assert!(unavailable.to_string().contains("Local executor is unavailable"));
 
+            drop(stream);
             controller.shutdown().await.unwrap();
-            assert!(!descriptor.exists());
+            assert!(!endpoint.is_present().await.unwrap());
+            assert!(!config_dir.join("runtime.json").exists());
             assert!(!lock.exists());
             assert!(TcpStream::connect(addr).await.is_err());
         }).await;
@@ -1957,7 +1923,7 @@ mod tests {
                     false,
                 )
                 .unwrap();
-                let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
+                let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
                 let address = SocketAddr::from((
                     [127, 0, 0, 1],
                     listener.local_addr().unwrap().port(),

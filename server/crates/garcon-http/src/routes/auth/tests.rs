@@ -91,7 +91,7 @@ impl Fixture {
         ));
         let auth_routes = AuthRoutes::new(service.clone(), false, false).unwrap();
         let routes = create_auth_routes(&auth_routes);
-        let auth = HttpAuthentication::new(service.clone(), String::new());
+        let auth = HttpAuthentication::new(service.clone());
         Self {
             root,
             writer,
