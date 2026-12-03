@@ -1636,7 +1636,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-pi", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-shell", [0, 0, 1, 0, 0, 0]),
     ("garcon-agents-common", [0, 1, 20, 0, 0, 1]),
-    ("garcon-base", [0, 0, 9, 0, 0, 2]),
+    ("garcon-base", [0, 0, 7, 0, 0, 2]),
     ("garcon-chats", [0, 0, 6, 0, 0, 1]),
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
     ("garcon-contract", [0, 0, 43, 0, 1, 1]),

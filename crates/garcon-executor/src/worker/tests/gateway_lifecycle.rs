@@ -68,10 +68,7 @@ async fn exhausted_link_listener_returns_an_error_after_worker_cleanup() {
                 "Executor link listener could not recover"
             );
             assert_lease_released(&data).await;
-            let descriptor = garcon_contract::cli_runtime_paths::cli_gateway_runtime_file(
-                data.to_str().unwrap(),
-            );
-            assert!(!fs::try_exists(descriptor).await.unwrap());
+            assert!(!fs::try_exists(data.join("runtime.json")).await.unwrap());
 
             let stop = CancellationToken::new();
             Executor::serve_with_gateway(
