@@ -59,6 +59,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Type-check integration tests
+        if: ${{ matrix.execution_backend == 'in-process' && matrix.suite.name == 'server-1-of-4' }}
         working-directory: integration-tests
         run: bun run typecheck
 
