@@ -138,7 +138,7 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
                 },
                 ControllerResources::default(),
                 Rc::new(create_logger("server")),
-                async |_, _, _| panic!("listener bound after chat surface startup failed"),
+                async |_| panic!("listener bound after chat surface startup failed"),
             );
             let error = tokio::time::timeout(Duration::from_secs(10), other)
                 .await
@@ -220,7 +220,7 @@ async fn dropped_or_failed_setup_drops_both_startup_gates() {
                     async |_| Err("Synthetic Local setup failure".into()),
                     resources,
                     Rc::new(create_logger("server")),
-                    async |_, _, _| panic!("listener bound after setup failed"),
+                    async |_| panic!("listener bound after setup failed"),
                 );
                 if run_setup {
                     let error = setup.await.err().expect("setup should fail");
