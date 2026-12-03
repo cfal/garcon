@@ -73,6 +73,8 @@ export async function writeAntigravityLedgerProbe(home: string): Promise<string>
     '#!/bin/sh',
     'if [ "$1" != acp ]; then exec "$SCRIPTED_AGY" "$@"; fi',
     'if [ -f "$PWD/agy-reject-start" ]; then',
+    // Leaves initialize pending when stdout closes, rather than racing its write.
+    '  IFS= read -r initialize || exit 42',
     '  printf "%s\\n" "$$" >> "$HOME/agy-rejected-sources"',
     '  exit 42',
     'fi',
