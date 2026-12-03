@@ -73,8 +73,7 @@ export async function writeAntigravityLedgerProbe(home: string): Promise<string>
     '#!/bin/sh',
     'if [ "$1" != acp ]; then exec "$SCRIPTED_AGY" "$@"; fi',
     'if [ -f "$PWD/agy-reject-start" ]; then',
-    '  printf "%s\\n" "$$" >> "$HOME/agy-rejected-sources"',
-    '  exit 42',
+    '  exec "$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" reject-start',
     'fi',
     'exec "$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" supervise "$@"',
     '',
@@ -227,7 +226,28 @@ async function supervise(args: string[]): Promise<number> {
   return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], [...relay, 'output']);
 }
 
+async function rejectStart(): Promise<never> {
+  const stdin = Bun.stdin.stream().getReader();
+  const readFrame = async () => {
+    for (;;) {
+      const { done, value } = await stdin.read();
+      if (done) return false;
+      if (value.includes(0x0a)) return true;
+    }
+  };
+  // Leaves initialize pending when stdout closes, without waiting indefinitely on a bad client.
+  const defaultTimeoutMs = 30_000;
+  const overrideMs = Number(process.env.SCRIPTED_LEDGER_REJECT_TIMEOUT_MS);
+  const timeoutMs = overrideMs > 0 && overrideMs < defaultTimeoutMs ? overrideMs : defaultTimeoutMs;
+  const deadline = new Promise<false>(resolve => setTimeout(() => resolve(false), timeoutMs));
+  if (await Promise.race([readFrame(), deadline]).catch(() => false)) {
+    appendFileSync(join(process.env.HOME!, 'agy-rejected-sources'), `${process.pid}\n`);
+  }
+  process.exit(42);
+}
+
 if (import.meta.main) {
   if (process.argv[2] === 'supervise') process.exitCode = await supervise(process.argv.slice(3));
+  else if (process.argv[2] === 'reject-start') await rejectStart();
   else await probe(process.argv[2]!, process.argv[3]);
 }
