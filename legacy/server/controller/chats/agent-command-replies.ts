@@ -3,7 +3,7 @@ import {
   agentCommandOutcomeTitle,
   garconCommandResultContent,
   type AgentCommandOutcomeNoticeDetail,
-} from '../../../../common/garcon-command-results.js';
+} from '../../../../contract/garcon-command-results.js';
 import type { ChatExecutionCoordinator } from '../chat-execution/chat-execution-coordinator.js';
 import type { AgentCommandSource, GarconCommandRejectionSource } from '../ledger/garcon-command-publication.js';
 import type { TranscriptLedgerService } from '../ledger/service.js';

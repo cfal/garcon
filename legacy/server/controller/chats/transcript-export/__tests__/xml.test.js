@@ -6,7 +6,7 @@ import {
   ErrorMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { renderTranscriptExportXml } from '../xml.ts';
 
 const AT = '2026-08-23T00:00:00.000Z';

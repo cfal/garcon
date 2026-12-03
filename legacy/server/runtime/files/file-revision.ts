@@ -5,7 +5,7 @@ import { hasNodeErrorCode } from '../../common/errors.js';
 import {
   MAX_FILE_VIEW_BYTES,
   type FileRevision,
-} from '../../../../common/file-contracts.ts';
+} from '../../../../contract/file-contracts.ts';
 
 export const FILE_CHANGED_DURING_READ = 'FILE_CHANGED_DURING_READ';
 export const FILE_PATH_MUST_IDENTIFY_FILE = 'FILE_PATH_MUST_IDENTIFY_FILE';

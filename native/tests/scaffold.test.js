@@ -83,7 +83,7 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.env.CARGO_BUILD_JOBS).toBe(1);
   for (const trigger of [workflow.on.push, workflow.on.pull_request]) {
-    expect(trigger.paths).toContain('common/ws-auth.ts');
+    expect(trigger.paths).toContain('contract/ws-auth.ts');
     expect(trigger.paths).toContain('bunfig.toml');
   }
   const android = workflow.jobs.android.steps.find(step => step.name === 'Build Android APK');

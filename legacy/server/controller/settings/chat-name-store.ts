@@ -1,5 +1,5 @@
 import { resolveChatTitle, type DerivedChatNameInput } from '../chats/chat-title.js';
-import { CHAT_TITLE_MAX_BYTES, fitDerivedChatTitle, isChatTitleWithinLimit } from '@garcon/common/chat-title-contracts';
+import { CHAT_TITLE_MAX_BYTES, fitDerivedChatTitle, isChatTitleWithinLimit } from '@garcon/contract/chat-title-contracts';
 import type {
   ProjectSettings,
   SettingsStoreContext

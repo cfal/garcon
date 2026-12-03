@@ -1,4 +1,4 @@
-//! Ports common/ws-revision-invalidations.ts.
+//! Ports contract/ws-revision-invalidations.ts.
 
 use serde::Serialize;
 use serde_json::Value;

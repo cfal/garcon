@@ -1,6 +1,6 @@
 import crypto from 'crypto';
-import { AssistantMessage, CompactionMessage, ErrorMessage } from '@garcon/common/chat-types';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import { AssistantMessage, CompactionMessage, ErrorMessage } from '@garcon/contract/chat-types';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import { extractCompactionSummary, isCompactionSummaryText, parseCompactMetadata } from "./compaction.js";
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
 import { convertClaudePermissionRequest } from "./permission-tool-converter.js";
@@ -13,16 +13,16 @@ import {
   type AgentSteerResult,
 } from '@garcon/server-agent-interface';
 import type { RuntimeSteerRequest as AgentSteerRequest, RuntimeSteerTarget as AgentSteerTarget } from '@garcon/server-agent-common/execution/runtime-events';
-import type { ClaudeThinkingMode, PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+import type { ClaudeThinkingMode, PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 import {
   assertClaudeExecutionOpen,
   type ClaudeProjectPathUpdate,
   type ClaudeResumeRequest,
   type ClaudeStartRequest,
 } from './runtime-types.js';
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import { isManualBypassMode, providerStartupPermissionMode } from '@garcon/server-agent-common/execution/permission-modes';
 import { IdleSessionPurger } from '@garcon/server-agent-common/shared/idle-session-purger';
 import { ClaudeProcessRetirementTracker } from './process-retirements.js';

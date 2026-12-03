@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { GIT_MUTATIONS } from '../../../../../common/git-execution.js';
-import { isGitPatchBody, validateGhResult, validateGitResult } from '../../../../../common/git-result-validation.js';
-import type { GitMethod } from '../../../../../common/git.js';
+import { GIT_MUTATIONS } from '../../../../../contract/git-execution.js';
+import { isGitPatchBody, validateGhResult, validateGitResult } from '../../../../../contract/git-result-validation.js';
+import type { GitMethod } from '../../../../../contract/git.js';
 
 const scope = { executorId: 'local', instanceId: 'fixture' };
 const combined = { ...scope, project: '/repo' };

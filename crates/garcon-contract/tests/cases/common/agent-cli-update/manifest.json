@@ -1,7 +1,7 @@
 {
-  "module": "common/agent-cli-update.ts",
+  "module": "contract/agent-cli-update.ts",
   "tests": [
-    "common/__tests__/agent-cli-update.test.js"
+    "contract/__tests__/agent-cli-update.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/agent-cli-update.jsonl",
   "guards": [],

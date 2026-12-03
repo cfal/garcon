@@ -1,4 +1,4 @@
-import { effectiveExecutorId, LOCAL_EXECUTOR_ID } from '../../../../common/executors.js';
+import { effectiveExecutorId, LOCAL_EXECUTOR_ID } from '../../../../contract/executors.js';
 import type { CreateCarriedContextInput } from '../chats/carryover/context.js';
 import {
   AgentIntegrationError,
@@ -11,16 +11,16 @@ import {
   type AgentEstablishedSession,
   type ExecutorCallOptions,
 } from '@garcon/server-agent-interface';
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
-import type { ChatMessage } from '@garcon/common/chat-types';
-import type { JsonObject } from '@garcon/common/json';
-import type { PermissionDecisionPayload } from '../../../../common/chat-command-contracts.js';
-import type { ChatTransientControlAction } from '../../../../common/chat-transient-feed.js';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import type { JsonObject } from '@garcon/contract/json';
+import type { PermissionDecisionPayload } from '../../../../contract/chat-command-contracts.js';
+import type { ChatTransientControlAction } from '../../../../contract/chat-transient-feed.js';
 import {
   normalizePermissionMode,
   type ThinkingMode,
-} from '../../../../common/chat-modes.js';
-import { normalizeSupportedThinkingMode } from '../../../../common/execution-defaults.js';
+} from '../../../../contract/chat-modes.js';
+import { normalizeSupportedThinkingMode } from '../../../../contract/execution-defaults.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { ApiProviderEndpointResolver } from '../api-providers/endpoint-resolver.js';
 import { assertSameApiProviderBoundary } from '../api-providers/endpoint-resolver.js';

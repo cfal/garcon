@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 
 export function isManualBypassMode(mode: PermissionMode | undefined): boolean {
   return mode === 'manualBypass';

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseTicketWriteResult } from '../../../common/ticket-records.js';
+import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import { CliError } from '../../../legacy/cli/errors.js';
 import { GarconClient, GarconHttpError } from '../../../legacy/cli/garcon-client.js';

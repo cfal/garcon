@@ -1,4 +1,4 @@
-import { parseChatId } from '../../../../common/chat-id.ts';
+import { parseChatId } from '../../../../contract/chat-id.ts';
 
 export function hasChatId(value: { chatId: unknown }): boolean {
   try {

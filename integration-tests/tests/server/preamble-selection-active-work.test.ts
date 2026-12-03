@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
-} from '../../../common/chat-preamble-selection-contracts.js';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+} from '../../../contract/chat-preamble-selection-contracts.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 

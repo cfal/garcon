@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { ChatReloadedMessage, ClientRequestErrorMessage } from '../../../common/ws-events.js';
+import { ChatReloadedMessage, ClientRequestErrorMessage } from '../../../contract/ws-events.js';
 import { GarconWsRequestError, type GarconTestClient } from '../../support/garcon-client.js';
 import { reloadFromNativeHistory } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

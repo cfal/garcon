@@ -1,4 +1,4 @@
-//! Ports common/agent-auth.ts.
+//! Ports contract/agent-auth.ts.
 
 use serde::{Deserialize, Serialize};
 

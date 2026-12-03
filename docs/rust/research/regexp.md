@@ -2,7 +2,7 @@
 
 ## Settings validation
 
-`common/hidden-bash-command-patterns.ts:37` calls `new RegExp(pattern)`
+`contract/hidden-bash-command-patterns.ts:37` calls `new RegExp(pattern)`
 without flags, only to check syntax. The browser then compiles accepted
 patterns itself and drops ones that throw
 (`web/src/lib/chat/transcript/hidden-bash-commands.ts:74`).
@@ -24,7 +24,7 @@ astral group identifiers, and deep groups. All 16 were accepted by the user on
 
 ## Escaped literals at word boundaries
 
-`common/chat-filter-query.ts:287` removes tags with an escaped literal and
+`contract/chat-filter-query.ts:287` removes tags with an escaped literal and
 `\b` under `gi`. The transcript search literal at
 `legacy/server-agents/common/src/search/query.ts:224` instead uses `iu` and
 lookarounds built from Unicode letter, number, and mark classes; the

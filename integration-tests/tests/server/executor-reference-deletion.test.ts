@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { GENERATION_UI_SETTING_KEYS, type RemoteSettingsSnapshot } from '../../../common/settings.js';
+import { GENERATION_UI_SETTING_KEYS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

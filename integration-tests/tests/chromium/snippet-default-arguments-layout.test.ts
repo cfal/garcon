@@ -1,7 +1,7 @@
 import { openComposerSnippets } from '../../support/composer-actions.js';
 import { describe, expect, test } from 'bun:test';
 import type { CDPSession, Locator, Page } from 'playwright';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../common/snippets.js';
+import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 interface ViewportScenario {

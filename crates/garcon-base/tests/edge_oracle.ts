@@ -4,7 +4,7 @@ import { getTokenFromRequest, parseJsonBody } from "../../../legacy/server/commo
 import { jsonError, jsonErrorFromUnknown } from "../../../legacy/server/common/http-error.ts";
 import { runtimeProofResponse } from "../../../legacy/server/common/runtime-proof.ts";
 import { expandTerminalMessageForDelivery, serializeTerminalMessage } from "../../../legacy/server/common/terminal-framing.ts";
-import type { TerminalStreamServerMessage } from "../../../common/terminal.ts";
+import type { TerminalStreamServerMessage } from "../../../contract/terminal.ts";
 import type { ServerRuntimeState } from "../../../legacy/server/common/server-runtime.ts";
 
 async function responseFields(response: Response) {

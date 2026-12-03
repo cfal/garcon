@@ -152,7 +152,7 @@ Provider stream redelivery may be deduplicated only by a real immutable
 provider-issued identity inside the owning integration.
 
 Known tool uses are normalized inside the provider package to explicit types
-in `common/chat-types.ts`. The browser never infers known behavior from a raw
+in `contract/chat-types.ts`. The browser never infers known behavior from a raw
 provider tool name.
 
 ## Native History and Search
@@ -203,7 +203,7 @@ Each provider package contains `package.json`, `tsconfig.json`, and
   "exports": { ".": "./src/index.ts" },
   "scripts": { "typecheck": "bunx tsc -p tsconfig.json" },
   "dependencies": {
-    "@garcon/common": "workspace:*",
+    "@garcon/contract": "workspace:*",
     "@garcon/server-agent-common": "workspace:*",
     "@garcon/server-agent-interface": "workspace:*"
   },

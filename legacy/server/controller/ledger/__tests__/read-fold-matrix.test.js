@@ -9,7 +9,7 @@ import {
   ErrorMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import { TranscriptSearchController } from '../../chats/search/controller.ts';
 import {
   chatIdRequestNoticeDraft,

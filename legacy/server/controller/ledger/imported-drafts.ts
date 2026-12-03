@@ -1,24 +1,24 @@
 import {
   isToolUseMessage,
   type ChatMessage,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 import {
   extractGarconCommands,
   parseGarconMessage,
-} from '../../../../common/garcon-commands.js';
-import { GARCON_ELEMENT_PREFIX } from '../../../../common/garcon-command-envelope.js';
+} from '../../../../contract/garcon-commands.js';
+import { GARCON_ELEMENT_PREFIX } from '../../../../contract/garcon-command-envelope.js';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
 import {
   isCarryoverMigrationQuarantineNoticeDetail,
   isPreambleApplicationNoticeDetail,
   isPublicationGapNoticeDetail,
-} from '../../../../common/transcript-notice-details.js';
+} from '../../../../contract/transcript-notice-details.js';
 import {
   chatIdDisclosureNoticeContent,
   CHAT_ID_DISCOVERY_NOTICE_TITLE,
   parseChatIdDisclosure,
-} from '../../../../common/chat-id-discovery.js';
-import type { JsonObject } from '../../../../common/json.js';
+} from '../../../../contract/chat-id-discovery.js';
+import type { JsonObject } from '../../../../contract/json.js';
 import {
   chatIdRequestNoticeDraft,
   agentActionRequestNoticeDraft,
@@ -26,10 +26,10 @@ import {
   ticketCommandRequestNoticeDraft,
 } from './garcon-command-request.js';
 import type { LedgerRowDraft, LedgerAgentCommandOutcomeDetail, LedgerTicketCommandOutcomeDetail, LedgerCommandRejectionInputDetail } from './contracts.js';
-import { garconCommandRejectionNotice, parseGarconCommandRejection } from '../../../../common/garcon-command-rejection.js';
-import { ticketCommandOutcome, parseGarconTicketResult } from '../../../../common/garcon-ticket-result.js';
-import { ticketCommandNoticeText } from '../../../../common/ticket-command-notice.js';
-import { agentCommandOutcomeContent, agentCommandOutcomeTitle, parseGarconCommandResult } from '../../../../common/garcon-command-results.js';
+import { garconCommandRejectionNotice, parseGarconCommandRejection } from '../../../../contract/garcon-command-rejection.js';
+import { ticketCommandOutcome, parseGarconTicketResult } from '../../../../contract/garcon-ticket-result.js';
+import { ticketCommandNoticeText } from '../../../../contract/ticket-command-notice.js';
+import { agentCommandOutcomeContent, agentCommandOutcomeTitle, parseGarconCommandResult } from '../../../../contract/garcon-command-results.js';
 import type { PreambleHistoryEvidence } from './preamble-history.js';
 
 export interface ImportedRow {

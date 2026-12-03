@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';

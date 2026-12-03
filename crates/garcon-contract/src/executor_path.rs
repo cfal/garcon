@@ -1,4 +1,4 @@
-//! Ports `common/executor-path.ts`.
+//! Ports `contract/executor-path.ts`.
 
 /// An executor path. Executor paths use forward slashes; POSIX filename
 /// backslashes remain literal.

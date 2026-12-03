@@ -3,7 +3,7 @@ import { expect, it, mock } from 'bun:test';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.ts';
 import { TranscriptClearService } from '../clear.ts';
 import { TranscriptReloadService } from '../reload.ts';

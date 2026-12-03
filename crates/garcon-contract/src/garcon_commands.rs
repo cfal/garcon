@@ -1,4 +1,4 @@
-//! Ports `common/garcon-commands.ts`.
+//! Ports `contract/garcon-commands.ts`.
 
 use std::collections::{HashMap, HashSet};
 

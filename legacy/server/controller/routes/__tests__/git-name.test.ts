@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { GIT_NAME_DESCRIPTION_LIMIT } from '../../../../../common/git-name.js';
+import { GIT_NAME_DESCRIPTION_LIMIT } from '../../../../../contract/git-name.js';
 import { createGitNameRoute } from '../git-name.js';
 
 type GitNameAgents = Parameters<typeof createGitNameRoute>[0];

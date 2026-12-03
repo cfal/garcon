@@ -2,7 +2,7 @@ import { expect, it } from 'bun:test';
 import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SharedModelOption } from '../../../common/models.js';
+import type { SharedModelOption } from '../../../contract/models.js';
 import { PI_DISCOVERY_MODELS, preparePiModelDiscoveryFixture } from '../../support/pi-model-discovery-fixture.js';
 import { PI_BINARY } from '../../support/pinned-agent-binaries.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

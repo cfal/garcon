@@ -1,7 +1,7 @@
 import { describe, expect, it, mock, spyOn } from 'bun:test';
-import { AssistantMessage, BashToolUseMessage } from '../../../../../common/chat-types.ts';
-import { isErrorCode } from '../../../../../common/error-codes.ts';
-import { parseTranscriptAnchorResponse } from '../../../../../common/transcript-anchor-page.ts';
+import { AssistantMessage, BashToolUseMessage } from '../../../../../contract/chat-types.ts';
+import { isErrorCode } from '../../../../../contract/error-codes.ts';
+import { parseTranscriptAnchorResponse } from '../../../../../contract/transcript-anchor-page.ts';
 import { DomainError } from '../../../common/domain-error.ts';
 import { TranscriptHistoryUnavailableError } from '../../chats/errors.ts';
 import { LedgerBulkOperationAbandonedError, LedgerFencedError, StaleTranscriptViewError } from '../../ledger/errors.ts';

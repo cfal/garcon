@@ -1,4 +1,4 @@
-import type { ServerWsMessage } from '../../../common/ws-events.js';
+import type { ServerWsMessage } from '../../../contract/ws-events.js';
 import { access, appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { MarkupTicketMutationPayload, TicketMutationPayload } from '../../../../common/ticket-commands.js';
-import type { TicketActor, TicketOwner, TicketSource } from '../../../../common/tickets.js';
+import type { MarkupTicketMutationPayload, TicketMutationPayload } from '../../../../contract/ticket-commands.js';
+import type { TicketActor, TicketOwner, TicketSource } from '../../../../contract/tickets.js';
 import type { ServerPrincipal } from '../lib/http-route-types.js';
-import { ticketActor, ticketInvalid, ticketOwner } from '../../../../common/ticket-validation.js';
+import { ticketActor, ticketInvalid, ticketOwner } from '../../../../contract/ticket-validation.js';
 import { validateTicketInput } from '../../common/ticket-error.js';
 
 export type TicketAuthority =

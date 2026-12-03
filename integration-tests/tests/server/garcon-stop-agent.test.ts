@@ -1,7 +1,7 @@
 import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { ChatMessagesMessage, ServerWsMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage, ServerWsMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';

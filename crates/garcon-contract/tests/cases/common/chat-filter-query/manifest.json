@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-filter-query.ts",
+  "module": "contract/chat-filter-query.ts",
   "tests": [
-    "common/__tests__/chat-filter-relationships.test.js"
+    "contract/__tests__/chat-filter-relationships.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/chat-filter-query.jsonl",
   "guards": [],

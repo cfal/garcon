@@ -2,14 +2,14 @@ import { isDeepStrictEqual } from 'node:util';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionRequest,
-} from '../../../../common/chat-preamble-selection-contracts.js';
+} from '../../../../contract/chat-preamble-selection-contracts.js';
 import {
   type ChatPreambleSelection,
   type PendingPreambleBoundary,
   type PreambleSelectionProjection,
   type PreamblesSnapshot,
-} from '../../../../common/preambles.js';
-import { stableJsonStringify } from '../../../../common/json.js';
+} from '../../../../contract/preambles.js';
+import { stableJsonStringify } from '../../../../contract/json.js';
 import type { AgentOwnershipJournal } from '../chats/agent-ownership-journal.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { ChatRegistryEntry } from '../chats/registry-contracts.js';

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { measureDialogHeightChange, pauseDialogResize } from '../../support/dialog-resize.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`project path field retains keyboard, pin and nested picker behavior (${executionBackend})`, async () => {

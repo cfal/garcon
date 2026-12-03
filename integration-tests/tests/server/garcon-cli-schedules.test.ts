@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptRunLogEntry } from '../../../common/scheduled-prompts.js';
+import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptRunLogEntry } from '../../../contract/scheduled-prompts.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import { GarconClient } from '../../../legacy/cli/garcon-client.js';
 import { cliConfigDir, cliImplementation, withCliFixture, runCli, cliRuntime } from '../../support/cli-fixture.js';

@@ -9,7 +9,7 @@ import type {
   TranscriptSearchRebuildResponse,
   TranscriptSearchStatusResponse,
   TranscriptSearchStatusV1,
-} from '../../../../common/chat-search.js';
+} from '../../../../contract/chat-search.js';
 import {
   CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES,
   CHAT_SEARCH_MAX_OFFSET,
@@ -22,13 +22,13 @@ import {
   CHAT_SEARCH_MAX_WORDS,
   CHAT_SEARCH_SORT_VALUES,
   compileChatSearchQuery,
-} from '../../../../common/chat-search.js';
-import type { ChatListEntry } from '../../../../common/chat-list.js';
-import type { ChatOrderTimestamps } from '../../../../common/chat-order-sort.js';
+} from '../../../../contract/chat-search.js';
+import type { ChatListEntry } from '../../../../contract/chat-list.js';
+import type { ChatOrderTimestamps } from '../../../../contract/chat-order-sort.js';
 import {
   chatActivityTimeMs,
   chatCreationTimeMs,
-} from '../../../../common/chat-order-sort.js';
+} from '../../../../contract/chat-order-sort.js';
 import type { ChatListProjector } from '../chats/chat-list-projector.js';
 import { TranscriptSearchUnavailableError } from '../chats/search/errors.js';
 import { TranscriptSearchSettingsError } from '../chats/search/settings-coordinator.js';

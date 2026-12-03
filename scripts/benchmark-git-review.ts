@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { GitRuntime } from '../legacy/server/runtime/git/runtime.js';
-import type { GitReviewDocumentFileBodiesReady } from '../common/git.js';
+import type { GitReviewDocumentFileBodiesReady } from '../contract/git.js';
 
 export type GitReviewBenchmarkScenario =
   'revision-24' | 'revision-many' | 'working-tree-many' | 'workbench-many' | 'large-file';

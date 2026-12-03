@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseChatSearch } from '../../../common/chat-filter-query.js';
+import { parseChatSearch } from '../../../contract/chat-filter-query.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   type IntegrationFixture,

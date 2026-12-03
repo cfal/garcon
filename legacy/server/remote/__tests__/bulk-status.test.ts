@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ExecutorBulkStatus } from '../../../../common/executors.js';
+import type { ExecutorBulkStatus } from '../../../../contract/executors.js';
 import type { RemoteExecutorClient } from '../client/executor-client.js';
 import { remoteFixture } from './integration-fixture.js';
 

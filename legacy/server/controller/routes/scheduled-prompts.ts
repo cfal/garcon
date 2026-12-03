@@ -7,15 +7,15 @@ import type {
   ScheduleInPromptRequest,
   ScheduleInPromptResponse,
   UpdateScheduledPromptRequest,
-} from '../../../../common/scheduled-prompts.js';
+} from '../../../../contract/scheduled-prompts.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';
 import type { ScheduledPromptScheduler } from '../scheduled-prompts/scheduler.js';
 import { ScheduledPromptDomainError } from '../scheduled-prompts/store.js';
-import { parseRenderScheduledPromptRequest, type RenderScheduledPromptResponse } from '../../../../common/scheduled-prompt-render.js';
-import { renderScheduledPrompt } from '../../../../common/scheduled-prompts.js';
-import { runtimeTemplateValues, TemplateExpansionTooLongError } from '../../../../common/template-tokens.js';
+import { parseRenderScheduledPromptRequest, type RenderScheduledPromptResponse } from '../../../../contract/scheduled-prompt-render.js';
+import { renderScheduledPrompt } from '../../../../contract/scheduled-prompts.js';
+import { runtimeTemplateValues, TemplateExpansionTooLongError } from '../../../../contract/template-tokens.js';
 
 function expectedRevision(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;

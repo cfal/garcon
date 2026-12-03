@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { constants } from 'node:fs';
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CommandWorkingDirectory } from '@garcon/common/command-output';
+import type { CommandWorkingDirectory } from '@garcon/contract/command-output';
 import type { ShellFamily } from './catalog.js';
 import { shellInvocation } from './source.js';
 

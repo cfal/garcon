@@ -1,6 +1,6 @@
 import type {
   ChatSearchSnippetRole,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 
 export interface SearchMessageRowInput {
   readonly role: ChatSearchSnippetRole;

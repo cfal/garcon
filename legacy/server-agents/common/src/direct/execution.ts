@@ -9,7 +9,7 @@ import {
   type AgentRuntimeExecutionContext,
 } from '../execution/runtime-events.js';
 import type { AgentEstablishedSession } from '@garcon/server-agent-interface';
-import { receiptForCarriedContext } from '@garcon/common/transcript-seed';
+import { receiptForCarriedContext } from '@garcon/contract/transcript-seed';
 import { resolveAgentEndpoint } from '../execution/resolve-endpoint.js';
 import type { DirectEndpointRouterRuntime, DirectCompatibleRuntime } from './router.js';
 

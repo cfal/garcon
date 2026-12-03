@@ -1,8 +1,8 @@
 {
-  "module": "common/ws-requests.ts",
+  "module": "contract/ws-requests.ts",
   "tests": [
-    "common/__tests__/ws-transcript-replay.test.js",
-    "common/__tests__/ws-events.test.js"
+    "contract/__tests__/ws-transcript-replay.test.js",
+    "contract/__tests__/ws-events.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/ws-requests.jsonl",
   "guards": [],

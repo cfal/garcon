@@ -1,4 +1,4 @@
-import { FACTORY_MODELS, type SharedModelOption } from '@garcon/common/models';
+import { FACTORY_MODELS, type SharedModelOption } from '@garcon/contract/models';
 import type { FactoryConfig } from '../../config.js';
 import { buildFactoryCliEnv } from './factory-env.js';
 import { inferFactoryModelSupportsImages } from './factory-model-id.js';

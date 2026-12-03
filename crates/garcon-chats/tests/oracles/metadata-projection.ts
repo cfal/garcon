@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.ts';
+import { isRecord } from '../../../../contract/json.ts';
 import { carryOverRevision } from '../../../../legacy/server/controller/chats/carryover/segments.ts';
 import { projectChatActivityStatus } from '../../../../legacy/server/controller/chats/chat-activity-status.ts';
 import { classifyOrderGroup } from '../../../../legacy/server/controller/chats/chat-list-projector.ts';

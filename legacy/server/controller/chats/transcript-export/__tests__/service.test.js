@@ -10,7 +10,7 @@ import {
   ToolResultMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { transcriptViewId } from '../../../ledger/contracts.ts';
 import { storedRow, storedSnapshotReader } from '../../../ledger/__tests__/stored-rows.ts';
 import { TranscriptRenderingWorker } from '../../transcript-rendering/client.ts';

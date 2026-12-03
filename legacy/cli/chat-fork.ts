@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type {
   ForkChatCommandRequest,
   ForkChatResponse,
   ForkRunCommandRequest,
   ForkRunCommandResponse,
-} from '@garcon/common/chat-command-contracts';
-import { createClientChatId } from '@garcon/common/client-chat-id';
+} from '@garcon/contract/chat-command-contracts';
+import { createClientChatId } from '@garcon/contract/client-chat-id';
 import type { ForkAsyncCliCommand, ForkCliCommand } from './args.js';
 import { CliError } from './errors.js';
 import { GarconHttpError } from './garcon-client.js';

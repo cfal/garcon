@@ -3,7 +3,7 @@ import { watch } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
-import type { ExecutionGitResults } from '../../../common/git-execution.js';
+import type { ExecutionGitResults } from '../../../contract/git-execution.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { withTimeout } from '../../support/deferred.js';

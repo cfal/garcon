@@ -1,6 +1,6 @@
 import type { AgentLogger } from '@garcon/server-agent-interface';
-import { isRecord } from '@garcon/common/json';
-import { CompactionMessage, type CompactionTrigger } from '@garcon/common/chat-types';
+import { isRecord } from '@garcon/contract/json';
+import { CompactionMessage, type CompactionTrigger } from '@garcon/contract/chat-types';
 import type {
   OpenCodeOperationRoute,
   OpenCodeOperationRoutes,

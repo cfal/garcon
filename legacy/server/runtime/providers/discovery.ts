@@ -1,5 +1,5 @@
-import type { AgentModelOption } from '../../../../common/agents.js';
-import type { ApiProviderModelDiscoveryResponse } from '../../../../common/api-providers.js';
+import type { AgentModelOption } from '../../../../contract/agents.js';
+import type { ApiProviderModelDiscoveryResponse } from '../../../../contract/api-providers.js';
 import type { ApiProviderDiscoveryRequest, ExecutorCallOptions } from '@garcon/server-agent-interface';
 import { readJsonResponse } from '@garcon/server-agent-common/shared/json-response';
 

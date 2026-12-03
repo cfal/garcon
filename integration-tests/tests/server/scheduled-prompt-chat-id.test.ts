@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ScheduledPromptsInvalidatedMessage } from '../../../common/ws-events.js';
+import type { ScheduledPromptsInvalidatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../../common/json.ts';
+import { isRecord } from '../../../../../contract/json.ts';
 
 export function agentSettingDescriptor(value: unknown): boolean {
   if (!isRecord(value) || typeof value.key !== 'string' || typeof value.label !== 'string') return false;

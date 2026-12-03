@@ -1,8 +1,8 @@
 import type {
   AgentHandoffRequest,
   AgentTurnCommandResponse,
-} from '../../../../common/chat-command-contracts.js';
-import type { ChatListEntry } from '../../../../common/chat-list.js';
+} from '../../../../contract/chat-command-contracts.js';
+import type { ChatListEntry } from '../../../../contract/chat-list.js';
 import type { ChatExecutionCommands } from '../chat-execution/chat-execution-coordinator.js';
 import { hasPendingTurnInput } from '../chat-execution/control-state.js';
 import type { StoredChatExecutionControlState } from '../chat-execution/control-state.js';

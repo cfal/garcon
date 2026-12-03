@@ -1,5 +1,5 @@
 {
-  "module": "common/ask-user-question-response.ts",
+  "module": "contract/ask-user-question-response.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/ask-user-question-decisions.jsonl",
   "guards": [],

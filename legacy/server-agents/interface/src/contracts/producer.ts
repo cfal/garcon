@@ -1,8 +1,8 @@
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
-import type { CommandWorkingDirectory } from '@garcon/common/command-output';
-import type { ChatMessage, ToolUseChatMessage } from '@garcon/common/chat-types';
-import type { JsonObject } from '@garcon/common/json';
-import type { NativeSeedReceipt } from '@garcon/common/transcript-seed';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
+import type { CommandWorkingDirectory } from '@garcon/contract/command-output';
+import type { ChatMessage, ToolUseChatMessage } from '@garcon/contract/chat-types';
+import type { JsonObject } from '@garcon/contract/json';
+import type { NativeSeedReceipt } from '@garcon/contract/transcript-seed';
 import type { AgentExecutionHandle } from './execution-v5.js';
 import type { AgentNativeSessionRef } from './transcript.js';
 import type {

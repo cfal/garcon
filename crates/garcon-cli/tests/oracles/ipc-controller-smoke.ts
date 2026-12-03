@@ -3,7 +3,7 @@ import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/prom
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { webSocketProtocolsForAuth } from '../../../../common/ws-auth.ts';
+import { webSocketProtocolsForAuth } from '../../../../contract/ws-auth.ts';
 import { BoundedLog } from '../../../../integration-tests/support/bounded-log.ts';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../../integration-tests/support/fixture-auth.ts';
 import { pumpLines } from '../../../../integration-tests/support/garcon-process.ts';

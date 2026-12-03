@@ -25,7 +25,8 @@ test('maps each moved tree to its path before the move and back', () => {
   expect(layoutPaths('rust/parity/cli.ts')).toEqual(['server/parity/cli.ts', 'parity/cli.ts', 'rust/parity/cli.ts']);
   expect(canonicalPath('server/parity/cli.ts')).toBe('rust/parity/cli.ts');
   expect(layoutRoot('server/Cargo.toml')).toBeUndefined();
-  expect(layoutPaths('common/json.ts')).toEqual(['common/json.ts']);
+  expect(layoutPaths('common/json.ts')).toEqual(['contract/json.ts', 'common/json.ts']);
+  expect(canonicalPath('contract/json.ts')).toBe('common/json.ts');
 });
 
 test('a moved file is unchanged unless its content changed', () => {
@@ -75,15 +76,16 @@ test('counts a test at another layout path as added while the original remains',
 test('requires every configured moved tree to exist in the layout the configuration names', () => {
   const config = (prefix: string) => ({ extends: `./${prefix}server/tsconfig.json`,
     include: [`${prefix}server/**/__tests__/**/*.ts`, 'common/**/*.ts'], compilerOptions: { typeRoots: [`./${prefix}server/node_modules/@types`] } });
-  const before = (path: string) => path === 'server';
-  const after = (path: string) => path === 'legacy/server';
+  const before = (path: string) => path === 'server' || path === 'common';
+  const after = (path: string) => path === 'legacy/server' || path === 'common';
   expect(absentLayoutRoots(config(''), before)).toEqual([]);
   expect(absentLayoutRoots(config('legacy/'), after)).toEqual([]);
   expect(absentLayoutRoots(config('legacy/'), before)).toEqual(['./legacy/server/tsconfig.json', 'legacy/server/**/__tests__/**/*.ts', './legacy/server/node_modules/@types']);
   expect(absentLayoutRoots(config(''), after)).toEqual(['./server/tsconfig.json', 'server/**/__tests__/**/*.ts', './server/node_modules/@types']);
   expect(layoutRoot('server-agents/claude/x.ts')).toBe('server-agents');
   expect(layoutRoot('legacy/server-agents/claude/x.ts')).toBe('legacy/server-agents');
-  expect(layoutRoot('common/x.ts')).toBeUndefined();
+  expect(layoutRoot('common/x.ts')).toBe('common');
+  expect(layoutRoot('contract/x.ts')).toBe('contract');
 });
 
 test('finds a moved tree held at both layouts', () => {
@@ -228,6 +230,42 @@ describe('gates over a history that moves the layout', () => {
     for (const result of [gate('test-debt-gate.ts', nested, stale), gate('test-debt-gate.ts', null, stale)]) {
       expect(result.output).toContain('names a moved tree at its absent layout: server/**/__tests__/**/*.ts');
       expect(result.ok).toBe(false);
+    }
+  });
+
+  test('the shared package move preserves wire identity and still rejects stale or duplicate paths', () => {
+    git('checkout', '-q', moved);
+    const config = (shared: string) => JSON.stringify({
+      ...JSON.parse(tsconfig('legacy/')),
+      include: ['legacy/server/**/__tests__/**/*.ts', `${shared}/**/*.ts`],
+    });
+    write('common/json.ts', 'export type WireValue = string;\n');
+    write('tsconfig.tests.json', config('common'));
+    const before = commit('Add shared contract fixture');
+
+    write('common/json.ts', 'export type WireValue = number;\n');
+    const changedBefore = commit('Change the shared wire file before the move');
+    expect(gate('protocol-review-gate.ts', before, changedBefore).output).toContain('common/json.ts');
+    git('checkout', '-q', before);
+    move('common', 'contract');
+    write('tsconfig.tests.json', config('contract'));
+    const renamed = commit('Rename the shared contract package');
+    for (const script of ['protocol-review-gate.ts', 'test-debt-gate.ts']) {
+      expect(gate(script, before, renamed)).toMatchObject({ ok: true });
+    }
+
+    write('contract/json.ts', 'export type WireValue = number;\n');
+    const changedAfter = commit('Change the shared wire file after the move');
+    expect(gate('protocol-review-gate.ts', before, changedAfter).output).toContain('contract/json.ts');
+    git('checkout', '-q', renamed);
+    write('tsconfig.tests.json', config('common'));
+    const stale = commit('Retain the former shared configuration path');
+    expect(gate('test-debt-gate.ts', before, stale).output).toContain('absent layout: common/**/*.ts');
+    git('checkout', '-q', renamed);
+    write('common/json.ts', 'export type WireValue = string;\n');
+    const duplicate = commit('Restore the old copy of the shared wire file');
+    for (const script of ['protocol-review-gate.ts', 'test-debt-gate.ts']) {
+      expect(gate(script, before, duplicate).output).toContain('common and contract');
     }
   });
 

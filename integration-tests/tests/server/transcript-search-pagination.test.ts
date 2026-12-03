@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { ChatListEntry } from '../../../common/chat-list.js';
-import type { ChatOrderTimestamps } from '../../../common/chat-order-sort.js';
-import { compareChatOrderNewestFirst } from '../../../common/chat-order-sort.js';
+import type { ChatListEntry } from '../../../contract/chat-list.js';
+import type { ChatOrderTimestamps } from '../../../contract/chat-order-sort.js';
+import { compareChatOrderNewestFirst } from '../../../contract/chat-order-sort.js';
 import {
   createSearchCorpusChats,
   type SearchCorpusTier,

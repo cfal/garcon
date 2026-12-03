@@ -1,4 +1,4 @@
-import { parseChatSnapshotResponse } from '../../../../common/chat-snapshot.ts';
+import { parseChatSnapshotResponse } from '../../../../contract/chat-snapshot.ts';
 
 export function hasChatSnapshot(value: unknown): boolean {
   try {

@@ -3,10 +3,10 @@ import type {
   ChatTagTransitionTarget,
   ReplaceChatTagsRequest,
   TransitionChatTagsRequest,
-} from '../../../../common/chat-tag-mutations.js';
-import { isChatBoardId } from '../../../../common/chat-boards.js';
-import { normalizeTags } from '../../../../common/tags.js';
-import { parseSetChatTagsRequest } from '../../../../common/chat-tags-contracts.js';
+} from '../../../../contract/chat-tag-mutations.js';
+import { isChatBoardId } from '../../../../contract/chat-boards.js';
+import { normalizeTags } from '../../../../contract/tags.js';
+import { parseSetChatTagsRequest } from '../../../../contract/chat-tags-contracts.js';
 import { ChatBoardDomainError } from '../chat-boards/errors.js';
 import type { ChatTagMutationService } from '../chats/chat-tag-mutation-service.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';

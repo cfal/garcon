@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentIntegration, AgentResumeRequestV5 } from '../../../legacy/server-agents/interface/src/index.js';
-import { AssistantMessage } from '../../../common/chat-types.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
 import { ApiProviderEndpointResolver } from '../../../legacy/server/controller/api-providers/endpoint-resolver.js';
 import { AgentDirectory } from '../../../legacy/server/controller/agents/directory.js';
 import { AgentEventBus } from '../../../legacy/server/controller/agents/event-bus.js';

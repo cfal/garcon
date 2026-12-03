@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import crypto from 'node:crypto';
-import { runtimeProofPayload } from '@garcon/common/server-runtime';
+import { runtimeProofPayload } from '@garcon/contract/server-runtime';
 import { parseCliArgs } from '../args.js';
 import { GarconClient, GarconHttpError } from '../garcon-client.js';
 

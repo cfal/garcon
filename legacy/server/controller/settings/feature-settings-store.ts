@@ -1,7 +1,7 @@
 import {
   DEFAULT_REMOTE_FEATURE_SETTINGS,
   normalizeRemoteFeatureSettings,
-} from '../../../../common/settings.js';
+} from '../../../../contract/settings.js';
 import { bumpRemoteSettingsVersion } from './settings-shared.js';
 import type {
   ProjectSettings,

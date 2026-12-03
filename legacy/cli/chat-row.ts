@@ -4,7 +4,7 @@ import {
   type AddChatRowRequest,
   type AddChatRowResponse,
   type ChatRowTargetResponse,
-} from '@garcon/common/chat-row-contracts';
+} from '@garcon/contract/chat-row-contracts';
 import type { AddRowCliCommand } from './args.js';
 import { CliError } from './errors.js';
 import type { CliOutput } from './output.js';

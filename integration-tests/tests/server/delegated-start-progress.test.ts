@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFinishedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { COMPACTION_MODEL, CHILD_TASK, prepareDelegatedHistory, requestSnapshotChild,

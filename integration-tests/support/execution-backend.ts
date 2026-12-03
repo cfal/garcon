@@ -5,7 +5,7 @@ import { GarconProcess, forceWindowsIpcTeardown, isolatedEnvironment, pumpLines,
 import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
-import { parseExecutors, type ExecutorConnection } from '../../common/executors.js';
+import { parseExecutors, type ExecutorConnection } from '../../contract/executors.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';

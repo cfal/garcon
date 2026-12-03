@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { cliGatewayRuntimeFile } from '../../../../common/cli-runtime-paths.js';
+import { cliGatewayRuntimeFile } from '../../../../contract/cli-runtime-paths.js';
 import { createServer, type IncomingMessage } from 'node:http';
 import { once } from 'node:events';
 import { AgentCallError } from '@garcon/server-agent-interface';
-import { CLI_SERVER_INSTANCE_HEADER, parseCliContext, type CliGatewayDescriptor } from '../../../../common/server-runtime.js';
-import type { JsonValue } from '../../../../common/json.js';
+import { CLI_SERVER_INSTANCE_HEADER, parseCliContext, type CliGatewayDescriptor } from '../../../../contract/server-runtime.js';
+import type { JsonValue } from '../../../../contract/json.js';
 import { DomainError } from '../../common/domain-error.js';
 import { getTokenFromRequest } from '../../common/http-body.js';
 import { jsonError } from '../../common/http-error.js';

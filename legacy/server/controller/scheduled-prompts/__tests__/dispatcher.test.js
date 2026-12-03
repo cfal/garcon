@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import {
   SCHEDULED_PROMPT_CHAT_ID_TOKEN,
   SCHEDULED_PROMPT_MAX_LENGTH,
-} from '../../../../../common/scheduled-prompts.ts';
+} from '../../../../../contract/scheduled-prompts.ts';
 import { ScheduledPromptDispatcher } from '../dispatcher.ts';
 
 const CREATED_CHAT_ID = '1783725900000000';

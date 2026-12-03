@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect, type WebSocketRoute } from 'playwright/test';
-import { AssistantMessage } from '../../../common/chat-types.js';
-import { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
+import { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 

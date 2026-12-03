@@ -1,6 +1,6 @@
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
-import type { JsonObject } from '@garcon/common/json';
-import type { NativeSeedReceipt } from '@garcon/common/transcript-seed';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
+import type { JsonObject } from '@garcon/contract/json';
+import type { NativeSeedReceipt } from '@garcon/contract/transcript-seed';
 
 export type AgentTranscriptSourceLocation =
   | { readonly kind: 'filesystem-path'; readonly value: string }

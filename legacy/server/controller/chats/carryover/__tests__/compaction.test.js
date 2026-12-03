@@ -9,15 +9,15 @@ import {
   CommandResultMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.js';
+} from '../../../../../../contract/chat-types.js';
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
-} from '../../../../../../common/transcript-seed.js';
+} from '../../../../../../contract/transcript-seed.js';
 import {
   SMALL_HISTORY_NO_COMPACTION_MAX_ESTIMATED_TOKENS,
   usableHandoffTokenBudget,
-} from '../../../../../../common/handoff-sizing.js';
+} from '../../../../../../contract/handoff-sizing.js';
 import {
   CARRYOVER_COMPACTION_STARTED_NOTICE,
   CARRYOVER_COMPACTION_TIMEOUT_MS,

@@ -1,4 +1,4 @@
-import type { ExecutorSnapshot } from '../../../../common/executors.ts';
+import type { ExecutorSnapshot } from '../../../../contract/executors.ts';
 import type { ChatRegistryEntry } from '../../../../legacy/server/controller/chats/registry-contracts.ts';
 import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.ts';
 import { wireExecutorAvailability } from '../../../../legacy/server/controller/executors/availability-wiring.ts';

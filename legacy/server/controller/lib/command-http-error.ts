@@ -1,5 +1,5 @@
 import { AgentCallError, AgentIntegrationError } from '@garcon/server-agent-interface';
-import { CommandRequestValidationError } from '../../../../common/chat-command-contracts.js';
+import { CommandRequestValidationError } from '../../../../contract/chat-command-contracts.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import { CommandValidationError } from './command-validation-error.js';

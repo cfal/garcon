@@ -1,4 +1,4 @@
-//! Ports common/model-catalog.ts.
+//! Ports contract/model-catalog.ts.
 
 use serde::{Deserialize, Serialize};
 

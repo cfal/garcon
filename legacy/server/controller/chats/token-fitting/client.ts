@@ -1,5 +1,5 @@
-import type { ChatMessage } from '../../../../../common/chat-types.js';
-import type { CarriedContext } from '../../../../../common/transcript-seed.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
+import type { CarriedContext } from '../../../../../contract/transcript-seed.js';
 import { TaskWorker } from '../../lib/task-worker.js';
 import type { RenderedHandoffArtifact } from '../handoff-artifact/model.js';
 import type {

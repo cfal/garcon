@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import type { TranscriptSearchAllowedChat } from '@garcon/common/chat-search';
+import type { TranscriptSearchAllowedChat } from '@garcon/contract/chat-search';
 import { searchTranscriptIndexV1 } from './query.js';
 import { openSearchReadDatabase } from './schema.js';
 import type { ReaderEvent, ReaderRequest } from './worker-protocol.js';

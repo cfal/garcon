@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   antigravityAcpFrames,
   antigravityLedgerProbeOptions,

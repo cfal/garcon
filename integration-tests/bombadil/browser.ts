@@ -1,4 +1,4 @@
-import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../common/chat-command-contracts.js';
+import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../contract/chat-command-contracts.js';
 
 export type Campaign = 'navigation' | 'submission' | 'queue';
 export interface BrowserConfig {

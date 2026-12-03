@@ -1,11 +1,11 @@
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import {
   normalizeCreateScheduledPromptResponse,
   normalizeScheduledPromptsSnapshot,
   type CreateScheduledPromptResponse,
   type ScheduledPromptsSnapshot,
   type ScheduledPromptsMutationResponse,
-} from '@garcon/common/scheduled-prompts';
+} from '@garcon/contract/scheduled-prompts';
 import { CliError } from './errors.js';
 
 function invalidScheduleResponse(): never {

@@ -1,5 +1,5 @@
 {
-  "module": "common/tool-result-content.ts",
+  "module": "contract/tool-result-content.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/tool-result-content.jsonl",
   "guards": [],

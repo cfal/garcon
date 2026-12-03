@@ -1,7 +1,7 @@
 import type {
   PreambleDefinition,
   PreambleId,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 
 export interface BundledPreambleDefinition extends PreambleDefinition {
   readonly id: PreambleId;

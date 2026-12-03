@@ -1,5 +1,5 @@
 import type { AgentSingleQueryRequest } from "@garcon/server-agent-interface";
-import { isThinkingMode } from "../../../../common/chat-modes.ts";
+import { isThinkingMode } from "../../../../contract/chat-modes.ts";
 import {
   singleQueryRuntimeOptions,
   withSingleQueryControl,

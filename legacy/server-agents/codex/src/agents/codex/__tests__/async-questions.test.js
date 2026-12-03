@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { asyncQuestionReplyText } from '@garcon/common/async-user-questions';
-import { FILE_CONTEXT_SEPARATOR } from '@garcon/common/file-mention-context';
-import { UserMessage } from '@garcon/common/chat-types';
+import { asyncQuestionReplyText } from '@garcon/contract/async-user-questions';
+import { FILE_CONTEXT_SEPARATOR } from '@garcon/contract/file-mention-context';
+import { UserMessage } from '@garcon/contract/chat-types';
 import { codexAsyncQuestions, codexQuestionReplyInput, codexHistoricalQuestionReply } from '../async-questions.js';
 import { convertCodexAppServerItem, convertCodexRawCodeModeItem } from '../app-server/converter.js';
 import { normalizeCodexJsonlEntry } from '../history-normalizer.js';

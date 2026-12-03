@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessage } from '../../../common/chat-types.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
 import {
   transcriptViewId,
   type LedgerRow,

@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-execution-command-parsing.ts",
+  "module": "contract/chat-execution-command-parsing.ts",
   "tests": [
-    "common/__tests__/chat-command-contracts.test.js",
+    "contract/__tests__/chat-command-contracts.test.js",
     "crates/garcon-contract/tests/inputs/common/chat-execution-command-parsing.cases.ts"
   ],
   "inputs": null,

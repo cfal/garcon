@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SettingsStore } from '../store.js';
-import { GENERATION_UI_SETTING_KEYS, normalizeRemoteSettingsSnapshot, parseExecutorProjectPreferences } from '../../../../../common/settings.js';
+import { GENERATION_UI_SETTING_KEYS, normalizeRemoteSettingsSnapshot, parseExecutorProjectPreferences } from '../../../../../contract/settings.js';
 import { resolveEffectiveGenerationConfig } from '../generation-effective.js';
 import { buildRemoteSettingsSnapshot } from '../remote-snapshot.js';
 import type { AgentRegistryServiceContract } from '../../agents/registry.js';

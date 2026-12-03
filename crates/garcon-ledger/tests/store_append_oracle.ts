@@ -1,4 +1,4 @@
-import { UserMessage } from '../../../common/chat-types.ts';
+import { UserMessage } from '../../../contract/chat-types.ts';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 import { inputDetail } from '../../../legacy/server/controller/ledger/input-submission.ts';
 

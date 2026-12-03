@@ -9,7 +9,7 @@ import {
   ToolResultMessage,
   CompactionMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { convertCodexFunctionCall, convertCodexCustomToolCall } from './jsonl-tool-use-converter.js';
 import { codexHistoricalUserMessage } from './async-questions.js';
 import {

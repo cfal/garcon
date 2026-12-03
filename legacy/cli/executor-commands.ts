@@ -1,4 +1,4 @@
-import type { ExecutorSnapshot } from '@garcon/common/executors';
+import type { ExecutorSnapshot } from '@garcon/contract/executors';
 import type { ExecutorCliCommand } from './executor-args.js';
 import { GarconHttpError, GarconTransportError, isDefinitiveMutationRejection, type GarconClient } from './garcon-client.js';
 import { CliError } from './errors.js';

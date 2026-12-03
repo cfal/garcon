@@ -1,13 +1,13 @@
 import type {
   ChatHandoffArtifactRequest,
   ChatHandoffArtifactResponse,
-} from '../../../../../common/chat-handoff-artifact-contracts.js';
+} from '../../../../../contract/chat-handoff-artifact-contracts.js';
 import {
   CHAT_HANDOFF_ARTIFACT_FOLD,
   CHAT_HANDOFF_ARTIFACT_GAP_UNIT,
-} from '../../../../../common/chat-handoff-artifact-contracts.js';
-import type { ChatSnapshotChat } from '../../../../../common/chat-snapshot.js';
-import { isHandoffContextWindowTokens } from '../../../../../common/handoff-sizing.js';
+} from '../../../../../contract/chat-handoff-artifact-contracts.js';
+import type { ChatSnapshotChat } from '../../../../../contract/chat-snapshot.js';
+import { isHandoffContextWindowTokens } from '../../../../../contract/handoff-sizing.js';
 import type { TranscriptViewReader } from '../../ledger/view-reader.js';
 import { DomainError, ValidationDomainError } from '../../../common/domain-error.js';
 import type { TokenFitting } from '../token-fitting/client.js';

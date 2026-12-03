@@ -7,7 +7,7 @@ import {
   BashToolUseMessage,
   PermissionRequestMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import { TranscriptAdoptionService } from '../adoption.ts';
 import { transcriptViewId } from '../contracts.ts';
 import { TranscriptLedgerService } from '../service.ts';

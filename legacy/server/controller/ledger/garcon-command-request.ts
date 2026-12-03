@@ -1,11 +1,11 @@
-import type { ChatId } from '../../../../common/chat-id.js';
-import type { JsonObject } from '../../../../common/json.js';
+import type { ChatId } from '../../../../contract/chat-id.js';
+import type { JsonObject } from '../../../../contract/json.js';
 import type { LedgerRow, LedgerRowDraft } from './contracts.js';
-import type { GarconStartAgentCommand } from '../../../../common/garcon-start-agent.js';
-import type { GarconResumeAgentCommand } from '../../../../common/garcon-resume-agent.js';
-import type { GarconStopAgentCommand } from '../../../../common/garcon-stop-agent.js';
-import type { GarconScheduleCommand } from '../../../../common/garcon-schedule.js';
-import type { GarconTicketCommand } from '../../../../common/garcon-ticket-command.js';
+import type { GarconStartAgentCommand } from '../../../../contract/garcon-start-agent.js';
+import type { GarconResumeAgentCommand } from '../../../../contract/garcon-resume-agent.js';
+import type { GarconStopAgentCommand } from '../../../../contract/garcon-stop-agent.js';
+import type { GarconScheduleCommand } from '../../../../contract/garcon-schedule.js';
+import type { GarconTicketCommand } from '../../../../contract/garcon-ticket-command.js';
 
 export const CHAT_ID_REQUEST_NOTICE_TYPE = 'chat-id-request';
 export const INTER_AGENT_SEND_REQUEST_NOTICE_TYPE = 'inter-agent-send-request';

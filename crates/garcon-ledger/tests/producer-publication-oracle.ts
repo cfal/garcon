@@ -1,5 +1,5 @@
 import type { AgentProducedRow } from '@garcon/server-agent-interface';
-import { AssistantMessage, parseChatMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage, parseChatMessage } from '../../../contract/chat-types.ts';
 import { decodeLedgerRow, encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import {

@@ -16,7 +16,7 @@ import {
   parseFileTreeResponse,
   parseReadTextResponse,
   parseSaveTextResponse,
-} from '../../../../../common/file-contracts.ts';
+} from '../../../../../contract/file-contracts.ts';
 
 let projectPath;
 let outsidePath;

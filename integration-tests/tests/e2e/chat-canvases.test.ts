@@ -3,7 +3,7 @@ import type {
   ChatCanvas,
   CanvasContent,
   CanvasListResponse,
-} from '../../../common/chat-canvas.js';
+} from '../../../contract/chat-canvas.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

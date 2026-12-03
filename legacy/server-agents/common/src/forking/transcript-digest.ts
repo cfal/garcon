@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 
 // Accumulates an order-sensitive digest one message at a time, so a long
 // transcript can be digested in time-bounded steps. Each message is digested

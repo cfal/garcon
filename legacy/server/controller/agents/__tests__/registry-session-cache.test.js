@@ -10,7 +10,7 @@ import {
   BashToolUseMessage,
   ErrorMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import { ChatRegistry } from '../../chats/store.ts';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.ts';
 import { TranscriptLedgerService } from '../../ledger/service.ts';

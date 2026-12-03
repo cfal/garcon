@@ -2,17 +2,17 @@ import type {
   TranscriptMessage,
   TranscriptPage as PresentedTranscriptPage,
   TranscriptReplayResult,
-} from '../../../../common/chat-view.js';
-import { CHAT_MESSAGES_MAX_LIMIT } from '../../../../common/chat-view.js';
-import type { TicketSource } from '../../../../common/tickets.js';
-import type { TicketSourceResolution } from '../../../../common/ticket-source-navigation.js';
+} from '../../../../contract/chat-view.js';
+import { CHAT_MESSAGES_MAX_LIMIT } from '../../../../contract/chat-view.js';
+import type { TicketSource } from '../../../../contract/tickets.js';
+import type { TicketSourceResolution } from '../../../../contract/ticket-source-navigation.js';
 import { TranscriptHistoryUnavailableError } from '../chats/errors.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import {
   parseTranscriptAnchorRequest,
   TranscriptAnchorRequestError,
   type TranscriptAnchorRequest,
-} from '../../../../common/transcript-anchor-page.js';
+} from '../../../../contract/transcript-anchor-page.js';
 import type { TranscriptAnchorRead } from '../chats/chat-message-reader.js';
 import type { TranscriptAdoptionService } from './adoption.js';
 import type { TranscriptViewId } from './contracts.js';

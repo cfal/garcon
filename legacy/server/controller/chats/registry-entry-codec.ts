@@ -3,31 +3,31 @@ import {
   normalizeThinkingMode,
   type PermissionMode,
   type ThinkingMode,
-} from '../../../../common/chat-modes.js';
+} from '../../../../contract/chat-modes.js';
 import {
   parseAgentSettingsById,
   type AgentSettingsEnvelope,
-} from '../../../../common/agent-integration.js';
-import type { JsonObject, JsonValue } from '../../../../common/json.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
+} from '../../../../contract/agent-integration.js';
+import type { JsonObject, JsonValue } from '../../../../contract/json.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
 import {
   parseChatLineage,
   type ChatLineage,
-} from '../../../../common/chat-parentage.js';
-import { parseChatId } from '../../../../common/chat-id.js';
+} from '../../../../contract/chat-parentage.js';
+import { parseChatId } from '../../../../contract/chat-id.js';
 import {
   normalizeChatPreambleSelection,
   normalizePendingPreambleBoundary,
   type ChatPreambleSelection,
   type PendingPreambleBoundary,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import {
   parseNativeSeedReceipt,
   type NativeSeedReceipt,
-} from '../../../../common/transcript-seed.js';
+} from '../../../../contract/transcript-seed.js';
 import type { AgentNativeSessionRef } from '@garcon/server-agent-interface';
 import type { AgentName } from '../agents/session-types.js';
-import { isExecutorId } from '../../../../common/executors.js';
+import { isExecutorId } from '../../../../contract/executors.js';
 import { isCarryOverSegmentId } from './carryover/segment-types.js';
 import { CHAT_REGISTRY_VERSION, type CarryOverHandoffTarget, type CarryOverMigrationQuarantine, type CarryOverSegmentRef, type ChatRegistryEntry, type ChatRegistrySnapshot } from './registry-contracts.js';
 

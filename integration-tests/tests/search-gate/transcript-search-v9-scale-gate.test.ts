@@ -7,7 +7,7 @@ import {
   parseChatSearchResponse,
   type ChatSearchRequest,
   type ChatSearchResponse,
-} from '../../../common/chat-search.js';
+} from '../../../contract/chat-search.js';
 import type { ChatSessionRecord } from '../../../web/src/lib/chat/sessions/chat-session-types.js';
 import type { createSidebarSearchStore } from '../../../web/src/lib/sidebar/search/sidebar-search-store.svelte.js';
 import {
@@ -69,7 +69,7 @@ async function loadSidebarSearchStore(): Promise<{
       alias: {
         $lib: join(webRoot, 'src/lib'),
         $app: join(webRoot, 'src/lib/mocks/app'),
-        $shared: join(webRoot, '../common'),
+        $shared: join(webRoot, '../contract'),
       },
     },
     optimizeDeps: { noDiscovery: true },

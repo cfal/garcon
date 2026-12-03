@@ -3,10 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer, connect, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExecutors } from '../../../common/executors.js';
+import { parseExecutors } from '../../../contract/executors.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 
 test('shutdown closes browser sockets and aborts remote work without waiting for its reply', async () => {
   await withIntegrationFixture('executor-shutdown', async fixture => {

@@ -2,10 +2,10 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { TranscriptSearchStatusResponse } from '../../../common/chat-search.js';
-import type { ClearChatRequest } from '../../../common/chat-clear.js';
-import { isRecord } from '../../../common/json.js';
-import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import type { TranscriptSearchStatusResponse } from '../../../contract/chat-search.js';
+import type { ClearChatRequest } from '../../../contract/chat-clear.js';
+import { isRecord } from '../../../contract/json.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
 import {
   SEARCH_CORPUS_TIER_S,

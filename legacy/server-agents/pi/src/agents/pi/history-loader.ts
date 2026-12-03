@@ -1,7 +1,7 @@
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
 import { readJsonlLineEntries } from '@garcon/server-agent-common/shared/history-loader-utils';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import { convertPiMessage } from './message-converter.js';
 import { isPiSessionEntry, projectPiHistory, type PiSessionEntry } from './session-projection.js';
 

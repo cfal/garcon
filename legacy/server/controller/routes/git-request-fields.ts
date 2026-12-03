@@ -1,10 +1,10 @@
 import { GIT_DIFF_LIMITS } from '../../runtime/git/types.js';
-import { GIT_MAX_REQUEST_BYTES } from '../../../../common/git-execution.js';
-import { GIT_REQUEST_FIELDS } from '../../../../common/git-request-validation.js';
-import { GitServiceError } from '../../../../common/git-error.js';
-import { isGitRefKind } from '../../../../common/git-refs.js';
-import { isRecord } from '../../../../common/json.js';
-import type { GitMethod } from '../../../../common/git.js';
+import { GIT_MAX_REQUEST_BYTES } from '../../../../contract/git-execution.js';
+import { GIT_REQUEST_FIELDS } from '../../../../contract/git-request-validation.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
+import { isGitRefKind } from '../../../../contract/git-refs.js';
+import { isRecord } from '../../../../contract/json.js';
+import type { GitMethod } from '../../../../contract/git.js';
 import type { RouteHandler } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';
 import { executorIdFromValue } from './executor-target.js';

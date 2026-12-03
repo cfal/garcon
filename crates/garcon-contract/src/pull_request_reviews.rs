@@ -1,4 +1,4 @@
-//! Ports `common/pull-request-reviews.ts`.
+//! Ports `contract/pull-request-reviews.ts`.
 
 use std::sync::LazyLock;
 

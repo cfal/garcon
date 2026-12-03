@@ -8,7 +8,7 @@
     {
       "fn": "codexSpeed",
       "argument": 0,
-      "guard": "common/agent-integration.ts#parseAgentSettingsEnvelope",
+      "guard": "contract/agent-integration.ts#parseAgentSettingsEnvelope",
       "dropped": 32,
       "kept": 60
     },

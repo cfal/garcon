@@ -1,5 +1,5 @@
-import type { ErrorCode } from '../../../common/error-codes.ts';
-import type { ProjectUnavailableReason } from '../../../common/project-resolution.ts';
+import type { ErrorCode } from '../../../contract/error-codes.ts';
+import type { ProjectUnavailableReason } from '../../../contract/project-resolution.ts';
 export class DomainError extends Error {
   readonly code: ErrorCode;
   readonly status: number;

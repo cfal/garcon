@@ -1,5 +1,5 @@
-import type { Preamble } from '../../../../common/preambles.js';
-import type { Snippet } from '../../../../common/snippets.js';
+import type { Preamble } from '../../../../contract/preambles.js';
+import type { Snippet } from '../../../../contract/snippets.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';
 
 export type SnippetShortNameOwner =

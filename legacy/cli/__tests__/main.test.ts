@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { main } from '../main.js';
 import { createCliOutput, type CliOutput } from '../output.js';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import { chat, chatList, TS } from './chat-research-fixtures.js';
 
 const CHAT_ID = '1785337200123456';

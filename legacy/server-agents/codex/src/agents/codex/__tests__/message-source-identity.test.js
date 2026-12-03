@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { AssistantMessage, BashToolUseMessage, ToolResultMessage } from '@garcon/common/chat-types';
+import { AssistantMessage, BashToolUseMessage, ToolResultMessage } from '@garcon/contract/chat-types';
 import { codexMessageSourceIdentity } from '../message-source-identity.js';
 
 // Locks the canonical Codex identity tuples both the live turn-item ledger

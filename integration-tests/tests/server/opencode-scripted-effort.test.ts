@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { ThinkingMode } from '../../../common/chat-modes.js';
+import type { ThinkingMode } from '../../../contract/chat-modes.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import {
   withIntegrationFixture,

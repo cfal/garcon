@@ -1,5 +1,5 @@
 {
-  "module": "common/terminal-error.ts",
+  "module": "contract/terminal-error.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/terminal-error.jsonl",
   "guards": [],

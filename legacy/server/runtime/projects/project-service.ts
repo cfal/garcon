@@ -6,7 +6,7 @@ import { assertRealWithinBase } from '../../common/path-boundary.js';
 import { readOnlyGitOptions, runGit } from '../git/run.js';
 import { toNativePath, toExecutorPath } from '../../common/executor-path.js';
 import { resolveTicketProjectDefault } from './ticket-project-default.js';
-import { ticketRecord, ticketString } from '../../../../common/ticket-validation.js';
+import { ticketRecord, ticketString } from '../../../../contract/ticket-validation.js';
 
 export class ProjectService implements ExecutionProjectService {
   readonly projectBasePath: string;

@@ -1,10 +1,10 @@
-import { isRecord } from '@garcon/common/json';
-import { parseChatId } from '@garcon/common/chat-id';
-import { isExecutorId } from '@garcon/common/executors';
+import { isRecord } from '@garcon/contract/json';
+import { parseChatId } from '@garcon/contract/chat-id';
+import { isExecutorId } from '@garcon/contract/executors';
 import {
   normalizeScheduledPromptDefinitionInput,
   type ScheduledPromptDefinitionInput,
-} from '@garcon/common/scheduled-prompts';
+} from '@garcon/contract/scheduled-prompts';
 import { argumentError } from './errors.js';
 import { isAbsoluteExecutorPath } from './executor-path.js';
 

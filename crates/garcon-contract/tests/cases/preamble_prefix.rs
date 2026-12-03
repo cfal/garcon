@@ -19,7 +19,7 @@ fn preamble_prefix_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/preamble-prefix"
         ),
-        "common/preamble-prefix.ts",
+        "contract/preamble-prefix.ts",
         |function, args| match function {
             "preamblePrefixSha256" => {
                 let first = args.first();

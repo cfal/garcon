@@ -1,8 +1,8 @@
 {
-  "module": "common/start-selection.ts",
+  "module": "contract/start-selection.ts",
   "tests": [
-    "common/__tests__/start-selection.test.js",
-    "common/__tests__/start-selection-native.test.js"
+    "contract/__tests__/start-selection.test.js",
+    "contract/__tests__/start-selection-native.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/start-selection.jsonl",
   "guards": [

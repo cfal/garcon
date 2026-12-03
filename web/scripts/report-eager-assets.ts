@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { renderRuntimeShell } from '../../common/runtime-shell.js';
+import { renderRuntimeShell } from '../../contract/runtime-shell.js';
 import { assertEagerAssetBudget, assertLazyRendererAssets, collectEagerAssets, linkedAssets, type ManifestEntry } from './eager-assets.js';
 
 interface AssetReport {

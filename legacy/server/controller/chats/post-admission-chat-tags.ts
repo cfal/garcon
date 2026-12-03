@@ -1,5 +1,5 @@
-import type { CommandAcceptedResponse } from '../../../../common/chat-command-contracts.js';
-import type { CommandTagMutationOutcome } from '../../../../common/chat-tag-mutations.js';
+import type { CommandAcceptedResponse } from '../../../../contract/chat-command-contracts.js';
+import type { CommandTagMutationOutcome } from '../../../../contract/chat-tag-mutations.js';
 import type { ChatTagMutationService } from './chat-tag-mutation-service.js';
 
 type ChatTagMutationPort = Pick<ChatTagMutationService, 'applyDeltaWhileChatLocked'>;

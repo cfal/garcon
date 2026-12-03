@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { hasLeadingSlashCommand, scheduledPromptSelectionMatches } from '../../../../common/scheduled-prompts.js';
+import { hasLeadingSlashCommand, scheduledPromptSelectionMatches } from '../../../../contract/scheduled-prompts.js';
 import type {
   QueueEntryCommandResponse,
   QueueEntryCreateCommandRequest,
@@ -8,7 +8,7 @@ import type {
   QueueEntryMoveCommandRequest,
   QueueEntryReplaceCommandRequest,
   QueueMutationResponse,
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 import { QueueEntryMutationError } from '../chat-execution/chat-execution-coordinator.js';
 import {
   hasPendingTurnInput,

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseTicketWriteResult } from '../../../common/ticket-records.js';
+import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { cliImplementation, runCli, spawnCli } from '../../support/cli-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

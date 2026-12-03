@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import { gitOperationOptions, markGitMutationDispatched, trackGitProcess } from '../git/operation-context.js';
 import { readTextStreamPrefix, readTextStreamWithLimit } from '../../common/bounded-text-stream.js';
 import type { GhCommandOptions, GhCommandResult, GhProcessError } from './gh-types.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 
 const GH_DEFAULT_TIMEOUT_MS = 30_000;
 const GH_DEFAULT_MAX_STDOUT_BYTES = 64 * 1024 * 1024;

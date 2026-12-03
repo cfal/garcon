@@ -6,7 +6,7 @@ import {
   type PullRequestReviewMutationResponse,
   type PullRequestReviewRun,
   type PullRequestReviewsSnapshot,
-} from '../../../common/pull-request-reviews.js';
+} from '../../../contract/pull-request-reviews.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 

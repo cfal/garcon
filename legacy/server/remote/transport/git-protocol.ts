@@ -1,7 +1,7 @@
-import type { ExecutionGitRequests, ExecutionGitResults, ExecutionGhResults } from '../../../../common/git-execution.js';
-import type { GitMethod } from '../../../../common/git.js';
-import type { GhRequests } from '../../../../common/gh.js';
-import { isGhMethod, isGitMethod } from '../../../../common/git-request-validation.js';
+import type { ExecutionGitRequests, ExecutionGitResults, ExecutionGhResults } from '../../../../contract/git-execution.js';
+import type { GitMethod } from '../../../../contract/git.js';
+import type { GhRequests } from '../../../../contract/gh.js';
+import { isGhMethod, isGitMethod } from '../../../../contract/git-request-validation.js';
 
 type Call<Q, R> = { readonly request: Q; readonly result: R };
 export interface GitCall<Q> { readonly input: Q; readonly budgetMs: number }

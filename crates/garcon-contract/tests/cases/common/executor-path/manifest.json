@@ -1,5 +1,5 @@
 {
-  "module": "common/executor-path.ts",
+  "module": "contract/executor-path.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/executor-path.jsonl",
   "guards": [],

@@ -1,7 +1,7 @@
 // Implements Direct over OpenAI-compatible Responses APIs.
 // Keeps Responses request/stream parsing separate from chat completions.
 
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import {
   DirectChatRuntimeBase,
   type DirectChatRuntimeBaseConfig,

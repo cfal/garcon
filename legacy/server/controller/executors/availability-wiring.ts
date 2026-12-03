@@ -1,4 +1,4 @@
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import { createLogger } from '../../common/log.js';
 import type { AgentRegistry } from '../agents/registry.js';
 import type { ChatExecutionCoordinator } from '../chat-execution/chat-execution-coordinator.js';

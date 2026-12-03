@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   GARCON_WS_AUTH_PROTOCOL_PREFIX,
   GARCON_WS_PROTOCOL,
-} from '../../../../../common/ws-auth.ts';
+} from '../../../../../contract/ws-auth.ts';
 import { getWebSocketAuthToken, webSocketUpgradeHeaders } from '../websocket-auth.ts';
 
 describe('websocket auth', () => {

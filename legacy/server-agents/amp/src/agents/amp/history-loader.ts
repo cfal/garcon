@@ -5,7 +5,7 @@ import {
   ToolResultMessage,
   UserMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { convertAmpToolUse, isAmpHousekeepingToolUse } from './tool-use-converter.js';
 import { normalizeToolResultContent } from '@garcon/server-agent-common/shared/normalize-util';
 import { stripResolvedFileMentionContext } from '@garcon/server-agent-common/shared/file-mention-context';

@@ -3,8 +3,8 @@ import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { UserMessage, type ChatMessage } from '@garcon/common/chat-types';
-import { createNativeSeedReceipt } from '@garcon/common/transcript-seed';
+import { UserMessage, type ChatMessage } from '@garcon/contract/chat-types';
+import { createNativeSeedReceipt } from '@garcon/contract/transcript-seed';
 import {
   AgentIntegrationError,
   attachNativeMessageSource,

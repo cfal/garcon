@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutionGitResults } from '../../../common/git-execution.js';
-import type { ReadTextResponse } from '../../../common/file-contracts.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
-import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../common/terminal.js';
+import type { ExecutionGitResults } from '../../../contract/git-execution.js';
+import type { ReadTextResponse } from '../../../contract/file-contracts.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
+import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 

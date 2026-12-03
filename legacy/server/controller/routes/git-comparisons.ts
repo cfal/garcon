@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import type { GitRouteService } from './git-executor-service.js';
 import { gitJsonBody, validContextLines, validPositiveLimit } from './git-request-fields.js';
 import {

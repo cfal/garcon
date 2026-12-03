@@ -1,4 +1,4 @@
-//! Ports `common/file-mention-context.ts`.
+//! Ports `contract/file-mention-context.ts`.
 
 use garcon_js::utf16;
 

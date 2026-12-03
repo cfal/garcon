@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PreamblesSnapshot, PreamblesMutationResponse } from '../../../common/preambles.js';
-import type { PreambleSelectionPreviewResponse } from '../../../common/chat-preamble-selection-contracts.js';
-import { parseTerminalStreamServerMessage } from '../../../common/terminal.js';
+import type { PreamblesSnapshot, PreamblesMutationResponse } from '../../../contract/preambles.js';
+import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import { parseTerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { assertRealWithinBase } from '../../../legacy/server/common/path-boundary.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
 
 async function terminalResponse(baseUrl: string, authToken: string | null) {

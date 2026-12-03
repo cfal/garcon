@@ -1,5 +1,5 @@
-import { UserMessage } from '../../../common/chat-types.ts';
-import type { PendingPreambleBoundary, Preamble } from '../../../common/preambles.ts';
+import { UserMessage } from '../../../contract/chat-types.ts';
+import type { PendingPreambleBoundary, Preamble } from '../../../contract/preambles.ts';
 import { encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { inputDetail } from '../../../legacy/server/controller/ledger/input-submission.ts';

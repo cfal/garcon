@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AssistantMessage, CommandOutputMessage, CommandResultMessage, ErrorMessage, TranscriptNoticeMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, CommandOutputMessage, CommandResultMessage, ErrorMessage, TranscriptNoticeMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import { frozenDrafts } from '../imported-drafts.ts';
 import { frozenConversationDrafts } from '../projection.ts';
 import { ledgerRowsToMessages } from '../presentation.ts';

@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-preamble-selection-contracts.ts",
+  "module": "contract/chat-preamble-selection-contracts.ts",
   "tests": [
-    "common/__tests__/chat-preamble-selection-contracts.test.js"
+    "contract/__tests__/chat-preamble-selection-contracts.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/chat-preamble-selection-contracts.jsonl",
   "guards": [],

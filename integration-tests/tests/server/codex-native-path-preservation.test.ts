@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ChatMessage } from '../../../common/chat-types.js';
-import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import {
   type IntegrationDirectories,
   withIntegrationFixture,

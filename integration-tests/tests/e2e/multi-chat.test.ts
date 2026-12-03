@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatReadUpdatedV1Message } from '../../../common/ws-events.js';
+import type { ChatReadUpdatedV1Message } from '../../../contract/ws-events.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { SpaDriver } from '../../support/spa-driver.js';

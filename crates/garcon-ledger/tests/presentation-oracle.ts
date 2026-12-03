@@ -1,5 +1,5 @@
-import { stableJsonStringify } from '../../../common/json.ts';
-import type { TranscriptExportCategory } from '../../../common/chat-export-contracts.ts';
+import { stableJsonStringify } from '../../../contract/json.ts';
+import type { TranscriptExportCategory } from '../../../contract/chat-export-contracts.ts';
 import { decodeLedgerRow, encodeLedgerDraft, type StoredLedgerRow } from '../../../legacy/server/controller/ledger/codec.ts';
 import { filterTranscriptExportEntries, foldRowsForExport } from '../../../legacy/server/controller/ledger/export-fold.ts';
 import { ledgerRowToMessage, ledgerRowsToMessages, ledgerRowsToTranscriptMessages } from '../../../legacy/server/controller/ledger/presentation.ts';

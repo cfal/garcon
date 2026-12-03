@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { expandTemplate } from '../../../../common/template-tokens.ts';
+import { expandTemplate } from '../../../../contract/template-tokens.ts';
 
 test('records single-pass replacements, escapes, and UTF-16 limits', () => {
   expect(expandTemplate('{{chat_id}}', ['chat_id', 'current_date', 'current_date_local'], {

@@ -1,5 +1,5 @@
-import type { AgentChildAdmissionOutcome, AgentResumeOutcomeNoticeDetail, AgentChildRejectionReason } from '../../../../common/garcon-agent-result.js';
-import type { GarconResumeAgentCommand } from '../../../../common/garcon-resume-agent.js';
+import type { AgentChildAdmissionOutcome, AgentResumeOutcomeNoticeDetail, AgentChildRejectionReason } from '../../../../contract/garcon-agent-result.js';
+import type { GarconResumeAgentCommand } from '../../../../contract/garcon-resume-agent.js';
 import type { ChatCommandService } from '../commands/chat-command-service.js';
 import { AgentResumePreparationError } from '../commands/agent-resume-preparation-error.js';
 import type { AgentCommandSource } from '../ledger/garcon-command-publication.js';

@@ -1,4 +1,4 @@
-//! Ports `common/git-result-validation.ts`.
+//! Ports `contract/git-result-validation.ts`.
 
 use std::collections::HashSet;
 

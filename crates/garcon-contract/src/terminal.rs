@@ -1,4 +1,4 @@
-//! Ports `common/terminal.ts`.
+//! Ports `contract/terminal.ts`.
 
 use std::fmt;
 use std::sync::LazyLock;

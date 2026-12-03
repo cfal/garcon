@@ -1,5 +1,5 @@
 {
-  "module": "common/snippet-template.ts",
+  "module": "contract/snippet-template.ts",
   "tests": [
     "legacy/server/controller/snippets/__tests__/template.test.js"
   ],

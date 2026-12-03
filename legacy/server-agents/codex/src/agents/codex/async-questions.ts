@@ -1,12 +1,12 @@
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import {
   asyncQuestionReplyText,
   parseAsyncQuestionReply,
   parseAsyncQuestionSet,
   type AsyncQuestionReply,
   type AsyncQuestionSet,
-} from '@garcon/common/async-user-questions';
-import { isRecord } from '@garcon/common/json';
+} from '@garcon/contract/async-user-questions';
+import { isRecord } from '@garcon/contract/json';
 import { stripResolvedFileMentionContext } from '@garcon/server-agent-common/shared/file-mention-context';
 
 const REPLY_START = '<send_user_message_question_reply>';

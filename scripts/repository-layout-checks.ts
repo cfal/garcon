@@ -1,10 +1,11 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import ts from 'typescript';
-import { layoutReferencePrefixes, workspaceDirectories, workspaceTarget, workspaceToolchain, type checkoutLayout } from './layout-paths.ts';
+import { layoutReferencePrefixes, sharedLayoutRoots, workspaceDirectories, workspaceTarget, workspaceToolchain, type checkoutLayout } from './layout-paths.ts';
 
 type Layout = ReturnType<typeof checkoutLayout>;
 type PathSite = { line: number; path: string; module?: boolean };
+type SharedPathOperand = { line: number; path: string; anchor: string; offset: number; text: string };
 
 function repoPath(base: string, operand: string): string {
   return posix.normalize(posix.join(base, operand.replaceAll('\\', '/'))).replace(/\/$/, '');
@@ -144,8 +145,8 @@ function scriptName(node: ts.Expression): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
 }
 
-export function tsPathSites(file: string, source: string): PathSite[] {
-  if (!/\b(?:import|export|mock|__dirname|__filename|process\.cwd)\b/.test(source)) return [];
+function inspectTsPaths(file: string, source: string, sharedOperands?: SharedPathOperand[]): PathSite[] {
+  if (!sharedOperands && !/\b(?:import|export|mock|__dirname|__filename|process\.cwd)\b/.test(source)) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const directory = posix.dirname(file);
   const sites: PathSite[] = [];
@@ -215,11 +216,39 @@ export function tsPathSites(file: string, source: string): PathSite[] {
         || name === 'dirname' && outsideCheckout(anchor.path) || name === 'URL')) {
         add(node, anchor.path.replace(/\/$/, ''));
       }
+      if (sharedOperands && ts.isCallExpression(node) && (name === 'join' || name === 'resolve')) {
+        const [first, ...rest] = node.arguments;
+        const base = anchored(first, bindings);
+        const directPathCall = ts.isIdentifier(node.expression) || /^(?:path|posix|win32)\./.test(node.expression.getText(tree));
+        // Literal-only path calls in repository tooling are relative to the checkout CWD.
+        const operands = base ? rest : directPathCall ? node.arguments : [];
+        let path = base?.path ?? '.';
+        for (const operand of operands) {
+          if (!ts.isStringLiteralLike(operand) || /^(?:[a-z]+:|[\/\\])/i.test(operand.text)) break;
+          const next = repoPath(path, operand.text);
+          if (sharedLayoutRoots.some(root => (next === root || next.startsWith(root + '/'))
+            && operand.text.split(/[\/\\]/).includes(root))) {
+            sharedOperands.push({ line: line(operand), path: next, anchor: path, offset: operand.getStart(tree) + 1, text: operand.text });
+          }
+          path = next;
+        }
+      }
     }
     ts.forEachChild(node, child => visit(child, bindings));
   }
   visit(tree, new Map());
   return sites;
+}
+
+export function tsPathSites(file: string, source: string): PathSite[] {
+  return inspectTsPaths(file, source);
+}
+
+export function tsSharedPathOperands(file: string, source: string): SharedPathOperand[] {
+  if (!/\b(?:join|resolve)\s*\(/.test(source) || !sharedLayoutRoots.some(root => source.includes(root))) return [];
+  const operands: SharedPathOperand[] = [];
+  inspectTsPaths(file, source, operands);
+  return operands;
 }
 
 const rustChain = String.raw`(?:\s*\.(?:join\(\s*"[^"\r\n]+"\s*\)|parent\(\)|unwrap\(\)|expect\("[^"\r\n]+"\)))*`;

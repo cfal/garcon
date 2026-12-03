@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { nextRunOrSteerRoute, RUN_OR_STEER_MAX_ATTEMPTS, RUN_OR_STEER_RETRY_DELAY_MS } from '@garcon/common/run-or-steer';
+import { nextRunOrSteerRoute, RUN_OR_STEER_MAX_ATTEMPTS, RUN_OR_STEER_RETRY_DELAY_MS } from '@garcon/contract/run-or-steer';
 import type {
   AgentRunCommandRequest,
   AgentStopCommandRequest,
@@ -7,9 +7,9 @@ import type {
   AgentTurnCommandResponse,
   SteerCommandRequest,
   SteerCommandResponse,
-} from '@garcon/common/chat-command-contracts';
-import type { ChatSnapshotResponse } from '@garcon/common/chat-snapshot';
-import type { UserMessagePresentation } from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-command-contracts';
+import type { ChatSnapshotResponse } from '@garcon/contract/chat-snapshot';
+import type { UserMessagePresentation } from '@garcon/contract/chat-types';
 import { abortableDelay } from './abortable-delay.js';
 import { CliError } from './errors.js';
 import { GarconHttpError } from './garcon-client.js';

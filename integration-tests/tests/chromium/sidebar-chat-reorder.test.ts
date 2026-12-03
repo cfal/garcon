@@ -11,11 +11,11 @@ import {
   type ReorderChatResponse,
   type SortChatOrderRequest,
   type SortChatOrderResponse,
-} from '../../../common/chat-order-contracts.js';
+} from '../../../contract/chat-order-contracts.js';
 import {
   compareChatOrderNewestFirst,
   type ChatOrderSortKey,
-} from '../../../common/chat-order-sort.js';
+} from '../../../contract/chat-order-sort.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import {
   withChromiumFixture,

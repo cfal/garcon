@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 import type {

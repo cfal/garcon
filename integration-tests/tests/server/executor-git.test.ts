@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutionGitResults, GitReviewDocumentRef } from '../../../common/git-execution.js';
-import { GIT_MAX_RESULT_BYTES } from '../../../common/git-execution.js';
-import type { GitStashEntry } from '../../../common/git.js';
+import type { ExecutionGitResults, GitReviewDocumentRef } from '../../../contract/git-execution.js';
+import { GIT_MAX_RESULT_BYTES } from '../../../contract/git-execution.js';
+import type { GitStashEntry } from '../../../contract/git.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit, runFixtureGitAt } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

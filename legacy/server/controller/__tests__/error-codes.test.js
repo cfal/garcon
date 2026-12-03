@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ERROR_CODES, isErrorCode } from '../../../../common/error-codes.ts';
+import { ERROR_CODES, isErrorCode } from '../../../../contract/error-codes.ts';
 
 // The subset relationships (CommandErrorCode / ClientRequestErrorCode) and the
 // DomainError constructor are enforced against ERROR_CODES at compile time

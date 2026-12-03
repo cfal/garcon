@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isRecord } from '../../../common/json.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
-import type { AppliedPreambleReference } from '../../../common/transcript-notice-details.js';
+import { isRecord } from '../../../contract/json.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { AppliedPreambleReference } from '../../../contract/transcript-notice-details.js';
 import {
   assistantContents,
   countUserContent,

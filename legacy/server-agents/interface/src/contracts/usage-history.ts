@@ -1,4 +1,4 @@
-import type { AgentUsageReport, UsageReadRequest } from '@garcon/common/usage';
+import type { AgentUsageReport, UsageReadRequest } from '@garcon/contract/usage';
 
 export interface AgentUsageReadRequest extends UsageReadRequest {
   readonly signal?: AbortSignal;

@@ -1,6 +1,6 @@
-import { parseAgentSettingsEnvelope } from '@garcon/common/agent-integration';
-import { isPermissionMode, isThinkingMode } from '@garcon/common/chat-modes';
-import { parseExecutorId } from '../../../../common/executors.js';
+import { parseAgentSettingsEnvelope } from '@garcon/contract/agent-integration';
+import { isPermissionMode, isThinkingMode } from '@garcon/contract/chat-modes';
+import { parseExecutorId } from '../../../../contract/executors.js';
 import type { AgentChatReference } from '@garcon/server-agent-interface';
 import type { ResolvedAgentHandoffTarget } from '../agents/agent-handoff-types.js';
 import type { TranscriptWatermark } from '../ledger/contracts.js';

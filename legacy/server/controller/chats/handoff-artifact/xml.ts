@@ -3,8 +3,8 @@ import {
   CHAT_HANDOFF_ARTIFACT_FOLD,
   CHAT_HANDOFF_ARTIFACT_GAP_UNIT,
   type ChatHandoffArtifactExcludedEntryCount,
-} from '../../../../../common/chat-handoff-artifact-contracts.js';
-import { usableHandoffTokenBudget } from '../../../../../common/handoff-sizing.js';
+} from '../../../../../contract/chat-handoff-artifact-contracts.js';
+import { usableHandoffTokenBudget } from '../../../../../contract/handoff-sizing.js';
 import {
   estimateHandoffTokens,
   fitEstimatedTokenDocument,

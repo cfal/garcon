@@ -1,4 +1,4 @@
-//! Ports `common/ticket-commands.ts`.
+//! Ports `contract/ticket-commands.ts`.
 
 use garcon_js::OptionalNullable;
 use serde::{Deserialize, Serialize};

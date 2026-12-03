@@ -6,7 +6,7 @@ import {
   type UsageCategoryCost,
   type UsageReadRequest,
   type UsageTokenTotals,
-} from '@garcon/common/usage';
+} from '@garcon/contract/usage';
 import type { EventLoopSteps } from '../shared/event-loop.js';
 import { priceUsageRecord } from './usage-pricing.js';
 import { mergeUsageCopies, type UsageRecord } from './usage-record.js';

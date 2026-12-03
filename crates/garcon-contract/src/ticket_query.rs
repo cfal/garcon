@@ -1,4 +1,4 @@
-//! Ports `common/ticket-query.ts`.
+//! Ports `contract/ticket-query.ts`.
 
 use garcon_js::json::{self, Opaque};
 use serde::Serialize;

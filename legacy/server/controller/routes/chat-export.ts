@@ -3,8 +3,8 @@ import {
   isTranscriptExportCategory,
   isTranscriptExportFormat,
   type TranscriptExportCategory,
-} from '../../../../common/chat-export-contracts.js';
-import { parseChatId } from '../../../../common/chat-id.js';
+} from '../../../../contract/chat-export-contracts.js';
+import { parseChatId } from '../../../../contract/chat-id.js';
 import type { TranscriptExportService } from '../chats/transcript-export/service.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';

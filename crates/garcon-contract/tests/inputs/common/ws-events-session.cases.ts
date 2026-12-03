@@ -6,7 +6,7 @@ import {
   WsFaultMessage,
   WsPongMessage,
   parseServerWsMessage,
-} from '../../../../../common/ws-events.ts';
+} from '../../../../../contract/ws-events.ts';
 
 test('parses request errors and faults', () => {
   expect(parseServerWsMessage({

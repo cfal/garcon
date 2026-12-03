@@ -1,4 +1,4 @@
-import { normalizeThinkingMode, type PermissionMode, type ThinkingMode } from '@garcon/common/chat-modes';
+import { normalizeThinkingMode, type PermissionMode, type ThinkingMode } from '@garcon/contract/chat-modes';
 import { withSingleQueryControl } from '@garcon/server-agent-common/shared/single-query-control';
 import { captureSingleQueryInputFailure } from '@garcon/server-agent-common/shared/single-query-input';
 import type { AgentLogger } from '@garcon/server-agent-interface';

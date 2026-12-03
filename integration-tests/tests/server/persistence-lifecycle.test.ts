@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   AssistantMessage,
   BashToolUseMessage,
-} from '../../../common/chat-types.js';
+} from '../../../contract/chat-types.js';
 import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { GarconApiError } from '../../support/garcon-client.js';

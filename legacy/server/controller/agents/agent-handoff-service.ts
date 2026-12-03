@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import type { AgentIntegration } from '@garcon/server-agent-interface';
 import type {
   AgentHandoffRequest,
-} from '../../../../common/chat-command-contracts.js';
-import type { AgentCatalogEntry } from '../../../../common/agents.js';
+} from '../../../../contract/chat-command-contracts.js';
+import type { AgentCatalogEntry } from '../../../../contract/agents.js';
 import type { ApiProviderEndpointResolver } from '../api-providers/endpoint-resolver.js';
 import type { DirectInputPreparationContext } from '../chat-execution/types.js';
 import { type AgentOwnershipJournal, matchesHandoffTarget } from '../chats/agent-ownership-journal.js';
@@ -15,8 +15,8 @@ import { readBefore } from '../../common/interactive-deadline.js';
 import { createLogger } from '../../common/log.js';
 import type { AgentDirectory } from './directory.js';
 import type { AgentModelQuery } from './catalog-service.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import { resolveStartProjectPath } from '../lib/command-project-path.js';
 import type { ResolvedAgentHandoffTarget } from './agent-handoff-types.js';
 import type { TranscriptLedgerService } from '../ledger/service.js';
@@ -26,7 +26,7 @@ import type { CarryOverCompactionInput } from '../chats/carryover/compaction.js'
 import type { CarryOverOutcome } from '../chats/carryover/outcome.js';
 import type { PreparedCarryover } from '../chats/carryover/prepared-store.js';
 import { OwnershipTransferPendingError } from './ownership-transfer-fence.js';
-import { isThinkingModeSupported, isPermissionModeSupported } from '../../../../common/execution-defaults.js';
+import { isThinkingModeSupported, isPermissionModeSupported } from '../../../../contract/execution-defaults.js';
 
 const logger = createLogger('agents:handoff');
 const MAX_RECOVERY_RETRY_DELAY_MS = 1_000;

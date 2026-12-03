@@ -1,6 +1,6 @@
-import { AssistantMessage, ThinkingMessage, ToolResultMessage } from '@garcon/common/chat-types';
+import { AssistantMessage, ThinkingMessage, ToolResultMessage } from '@garcon/contract/chat-types';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import type { AgentFinalResponse } from '@garcon/server-agent-interface';
 import { convertClaudeToolUse } from './tool-use-converter.js';
 import { claudeToolResultContent } from './tool-result-converter.js';

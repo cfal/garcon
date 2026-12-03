@@ -1,6 +1,6 @@
-import { UnknownToolUseMessage } from '@garcon/common/chat-types';
+import { UnknownToolUseMessage } from '@garcon/contract/chat-types';
 import { normalizeToolInput } from '../shared/normalize-util.js';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import { asString } from './event-converter.js';
 import type { AcpAgentPolicy } from './policy.js';
 import type { AcpResumeRequest, AcpStartRequest } from './runtime-types.js';

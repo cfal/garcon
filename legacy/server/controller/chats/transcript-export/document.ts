@@ -2,7 +2,7 @@ import type {
   TranscriptExportCategory,
   TranscriptExportFormat,
   TranscriptExportResponse,
-} from '../../../../../common/chat-export-contracts.js';
+} from '../../../../../contract/chat-export-contracts.js';
 import type { LedgerRow } from '../../ledger/contracts.js';
 import {
   filterTranscriptExportEntries,

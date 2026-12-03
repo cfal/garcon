@@ -1,4 +1,4 @@
-import type { TranscriptExportOmittedCount } from '../../../../../common/chat-export-contracts.js';
+import type { TranscriptExportOmittedCount } from '../../../../../contract/chat-export-contracts.js';
 import type { TranscriptExportEntry } from '../../ledger/export-fold.js';
 
 export interface TranscriptExportChatMetadata {

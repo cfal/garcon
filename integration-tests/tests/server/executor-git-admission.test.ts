@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { GIT_MAX_CONCURRENT_QUERIES, type ExecutionGitResults } from '../../../common/git-execution.js';
+import { GIT_MAX_CONCURRENT_QUERIES, type ExecutionGitResults } from '../../../contract/git-execution.js';
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { RecentAgentSetting } from '../../../common/settings.js';
+import type { RecentAgentSetting } from '../../../contract/settings.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 

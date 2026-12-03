@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import {
   attachNativeMessageSource,
   getNativeMessageSource,

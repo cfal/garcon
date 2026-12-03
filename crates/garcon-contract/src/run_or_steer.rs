@@ -1,4 +1,4 @@
-//! Ports `common/run-or-steer.ts`.
+//! Ports `contract/run-or-steer.ts`.
 
 use serde::{Deserialize, Serialize};
 

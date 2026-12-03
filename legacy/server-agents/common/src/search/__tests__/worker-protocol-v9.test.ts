@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES, compileChatSearchQuery } from '@garcon/common/chat-search';
+import { CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES, compileChatSearchQuery } from '@garcon/contract/chat-search';
 import { SEARCH_INGEST_ROW_MAX_BYTES, SEARCH_TIMESTAMP_MAX_BYTES } from '../schema.js';
 import {
   MAX_FRAME_BYTES,

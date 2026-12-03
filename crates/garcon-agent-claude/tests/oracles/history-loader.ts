@@ -4,7 +4,7 @@ import {
   parseClaudeJsonlEntryWithSource,
   sortClaudeEntries,
 } from '../../../../legacy/server-agents/claude/src/agents/claude/history-loader.ts';
-import type { ChatMessage } from '../../../../common/chat-types.ts';
+import type { ChatMessage } from '../../../../contract/chat-types.ts';
 import { getNativeMessageRevisionSource } from '../../../../legacy/server-agents/interface/src/native-message-source.ts';
 
 export function parseHistoryEntry(line: string, lineNumber: number) {

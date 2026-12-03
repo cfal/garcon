@@ -1,5 +1,5 @@
 {
-  "module": "common/ws-events.ts",
+  "module": "contract/ws-events.ts",
   "tests": [
     "crates/garcon-contract/tests/inputs/common/ws-events-session.cases.ts"
   ],

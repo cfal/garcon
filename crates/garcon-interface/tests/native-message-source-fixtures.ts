@@ -5,7 +5,7 @@ import {
   getNativeMessageSource,
   type NativeMessageSource,
 } from '../../../legacy/server-agents/interface/src/native-message-source.ts';
-import { UserMessage } from '../../../common/chat-types.ts';
+import { UserMessage } from '../../../contract/chat-types.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

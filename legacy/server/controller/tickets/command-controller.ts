@@ -1,17 +1,17 @@
 import { isTicketReadCommand, type GarconTicketCommand, type GarconTicketMutationCommand,
-  type GarconTicketReadCommand } from '../../../../common/garcon-ticket-command.js';
+  type GarconTicketReadCommand } from '../../../../contract/garcon-ticket-command.js';
 import { garconTicketResultContent, ticketCommandOutcome, ticketCommandContext,
-  ticketMutationReceipt, parseTicketCommandResult, type GarconTicketResult } from '../../../../common/garcon-ticket-result.js';
-import { parseMarkupTicketMutationPayload } from '../../../../common/ticket-commands.js';
-import { ticketCommandNoticeText } from '../../../../common/ticket-command-notice.js';
-import { ticketBytes } from '../../../../common/ticket-validation.js';
-import { TICKET_LIMITS } from '../../../../common/tickets.js';
+  ticketMutationReceipt, parseTicketCommandResult, type GarconTicketResult } from '../../../../contract/garcon-ticket-result.js';
+import { parseMarkupTicketMutationPayload } from '../../../../contract/ticket-commands.js';
+import { ticketCommandNoticeText } from '../../../../contract/ticket-command-notice.js';
+import { ticketBytes } from '../../../../contract/ticket-validation.js';
+import { TICKET_LIMITS } from '../../../../contract/tickets.js';
 import { AgentCommandReplies, type AgentCommandContext } from '../chats/agent-command-replies.js';
 import type { AgentCommandSource } from '../ledger/garcon-command-publication.js';
 import { markupTicketContext, type TicketMutationContext } from './contracts.js';
 import { TicketDomainError, validateTicketInput } from '../../common/ticket-error.js';
 import type { TicketProjectResolver } from './project-default.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type { TicketReadBudget } from './queries.js';
 import type { TicketRuntime } from './setup.js';
 

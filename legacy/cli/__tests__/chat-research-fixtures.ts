@@ -1,4 +1,4 @@
-import type { ChatListEntry, ChatListResponse } from '@garcon/common/chat-list';
+import type { ChatListEntry, ChatListResponse } from '@garcon/contract/chat-list';
 
 export const CHAT_ID = '1785337200123456';
 export const OTHER_CHAT_ID = '1785337200123457';

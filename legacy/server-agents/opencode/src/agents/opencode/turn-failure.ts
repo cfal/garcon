@@ -1,4 +1,4 @@
-import { ErrorMessage } from '@garcon/common/chat-types';
+import { ErrorMessage } from '@garcon/contract/chat-types';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
 import type { OpenCodeAssistantTerminal } from './sse-events.js';
 import type { OpenCodeTurnContext } from './turn-events.js';

@@ -1,6 +1,6 @@
-import { normalizePermissionMode } from '../../../../common/chat-modes.js';
-import type { PermissionMode, ThinkingMode } from '../../../../common/chat-modes.js';
-import type { AgentSettingsEnvelope } from '../../../../common/agent-integration.js';
+import { normalizePermissionMode } from '../../../../contract/chat-modes.js';
+import type { PermissionMode, ThinkingMode } from '../../../../contract/chat-modes.js';
+import type { AgentSettingsEnvelope } from '../../../../contract/agent-integration.js';
 import type { ExecutorCallOptions } from '@garcon/server-agent-interface';
 import type { IChatRegistry } from '../chats/store.js';
 import type { ApiProviderEndpointResolver } from '../api-providers/endpoint-resolver.js';
@@ -12,7 +12,7 @@ import { toAgentEndpointSelection } from './execution-planning.js';
 import {
   isThinkingModeSupported,
   normalizeSupportedThinkingMode,
-} from '../../../../common/execution-defaults.js';
+} from '../../../../contract/execution-defaults.js';
 import { DomainError } from '../../common/domain-error.js';
 import { interactiveDeadline, readBefore } from '../../common/interactive-deadline.js';
 import type { ChatExecutionCommands } from '../chat-execution/types.js';

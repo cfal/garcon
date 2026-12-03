@@ -1,5 +1,5 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
-import { effectiveExecutorId } from '../../../../../common/executors.js';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import { effectiveExecutorId } from '../../../../../contract/executors.js';
 import type {
   AgentChatEntry
 } from '../../agents/session-types.js';

@@ -1,8 +1,8 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 
-import { legacyChatIdToCanonical } from '../../../../common/chat-id.js';
-import { isRecord } from '../../../../common/json.js';
+import { legacyChatIdToCanonical } from '../../../../contract/chat-id.js';
+import { isRecord } from '../../../../contract/json.js';
 import { writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { parseStoredJson } from '../../common/stored-json.js';
 import { commandLedgerKey, commandPayloadHash } from '../commands/command-ledger.js';

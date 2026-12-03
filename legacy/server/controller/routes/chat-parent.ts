@@ -1,4 +1,4 @@
-import { parseSetChatParentRequest } from '../../../../common/chat-parent-contracts.js';
+import { parseSetChatParentRequest } from '../../../../contract/chat-parent-contracts.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { ChatParentMutationService } from '../chats/chat-parent-mutation-service.js';
 import type { RouteMap } from '../lib/http-route-types.js';

@@ -2,8 +2,8 @@ import type { IChatRegistry } from '../chats/store.js';
 import type { ProjectAdmissionPort } from '../chat-execution/types.js';
 import { DomainError, ProjectUnavailableError } from '../../common/domain-error.js';
 import { readBefore } from '../../common/interactive-deadline.js';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 
 export class ProjectAdmission implements ProjectAdmissionPort {
   constructor(

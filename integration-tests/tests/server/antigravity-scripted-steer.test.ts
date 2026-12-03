@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatExecutionControlUpdatedMessage } from '../../../common/ws-events.js';
+import type { ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
 import { antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';

@@ -6,7 +6,7 @@ import {
   ErrorMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import {
   ledgerRowsToMessages,
   ledgerRowsToTranscriptMessages,

@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import {
   applyTranscriptAppend,
   type TranscriptMessage,
-} from '../../../common/chat-view.js';
-import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../common/chat-snapshot.js';
+} from '../../../contract/chat-view.js';
+import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../contract/chat-snapshot.js';
 import {
   AssistantMessage,
   BashToolUseMessage,
@@ -12,7 +12,7 @@ import {
   ToolResultMessage,
   UserMessage,
   type ChatMessage,
-} from '../../../common/chat-types.js';
+} from '../../../contract/chat-types.js';
 import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import {

@@ -1,4 +1,4 @@
-import type { AgentDescriptor } from '@garcon/common/agent-integration';
+import type { AgentDescriptor } from '@garcon/contract/agent-integration';
 import type { AgentHost } from './host.js';
 import type {
   AgentAuth,

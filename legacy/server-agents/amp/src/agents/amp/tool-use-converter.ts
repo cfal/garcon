@@ -18,7 +18,7 @@ import {
   AmpReadThreadToolUseMessage,
   AmpTaskListToolUseMessage,
   UnknownToolUseMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 
 type AmpToolUseResult =
   | BashToolUseMessage

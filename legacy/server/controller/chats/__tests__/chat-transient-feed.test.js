@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { BashToolUseMessage } from '../../../../../common/chat-types.ts';
+import { BashToolUseMessage } from '../../../../../contract/chat-types.ts';
 import {
   ChatTransientFeedStore,
   TransientControlActionError,

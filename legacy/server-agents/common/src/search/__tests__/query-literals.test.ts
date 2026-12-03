@@ -3,9 +3,9 @@ import type { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS, compileChatSearchQuery, type TranscriptSearchAllowedChat } from '@garcon/common/chat-search';
-import { parseChatSearch } from '@garcon/common/chat-filter-query';
-import { UserMessage } from '@garcon/common/chat-types';
+import { CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS, compileChatSearchQuery, type TranscriptSearchAllowedChat } from '@garcon/contract/chat-search';
+import { parseChatSearch } from '@garcon/contract/chat-filter-query';
+import { UserMessage } from '@garcon/contract/chat-types';
 import { projectSearchMessage } from '../message-projector.js';
 import { SEARCH_QUERY_MATCH_ROW_LIMIT, searchTranscriptIndexV1 } from '../query.js';
 import {

@@ -12,7 +12,7 @@ const present = file => layoutPaths(file).find(path => existsSync(new URL(`../..
 
 test('every curated wire source names an existing module', () => {
   for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(present(file), file).toBeDefined();
-  expect(requiresProtocolReview('common/transcript-seed.ts')).toBe(true);
+  expect(requiresProtocolReview('contract/transcript-seed.ts')).toBe(true);
 });
 
 test('the Rust and TypeScript peers identify the same protocol revision', async () => {
@@ -94,13 +94,13 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
 test('wire review covers both historical missed protocol bumps', () => {
   // 27eb5a41d added a rendered Pi message; a8a913dea added Shell Notes manifest fields.
   for (const [before, files] of [
-    [2, ['common/chat-types.ts', 'common/transcript-seed.ts']],
-    [26, ['common/agents.ts', 'server-agents/interface/src/contracts/services.ts']],
+    [2, ['contract/chat-types.ts', 'contract/transcript-seed.ts']],
+    [26, ['contract/agents.ts', 'server-agents/interface/src/contracts/services.ts']],
   ]) expect(protocolReviewProblem({ files, before, after: before, message: 'New capability' })).not.toBeNull();
 });
 
 test('a bump or a substantive unchanged declaration records the review', () => {
-  const input = { files: ['common/chat-types.ts'], before: 44, after: 44, message: 'Refactor' };
+  const input = { files: ['contract/chat-types.ts'], before: 44, after: 44, message: 'Refactor' };
   expect(protocolReviewProblem({ ...input, after: 45 })).toBeNull();
   expect(protocolReviewProblem({ ...input, message: 'Refactor\n\nProtocol-Unchanged: Moves helpers without changing payloads.' })).toBeNull();
   expect(protocolReviewProblem({ ...input, message: 'Protocol-Unchanged:' })).not.toBeNull();
@@ -113,10 +113,10 @@ test('recognizes protocol, routing, framing and derived interface contracts with
     'server/remote/transport/websocket-link.ts', 'server-agents/interface/src/contracts/services.ts',
     'server/remote/transport/link-handshake.ts', 'server/remote/transport/rpc-lane.ts',
     'server/remote/transport/rpc.ts', 'server-agents/interface/src/errors.ts',
-    'common/user-message-presentation.ts', 'common/transcript-notice-details.ts', 'common/chat-stop.ts']) {
+    'contract/user-message-presentation.ts', 'contract/transcript-notice-details.ts', 'contract/chat-stop.ts']) {
     expect(requiresProtocolReview(file)).toBe(true);
   }
-  expect(requiresProtocolReview('common/local-calendar.ts')).toBe(false);
+  expect(requiresProtocolReview('contract/local-calendar.ts')).toBe(false);
   expect(protocolRevision('export const EXECUTOR_PROTOCOL_REVISION = 44;')).toBe(44);
   expect(() => protocolRevision('const revision = 44')).toThrow();
 });

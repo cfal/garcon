@@ -3,7 +3,7 @@ import type {
   CodexJsonlNormalizationResult,
 } from './history-normalizer.js';
 import { normalizeCodexJsonlEntry } from './history-normalizer.js';
-import { ExecToolUseMessage, type AskUserQuestionPrompt } from '@garcon/common/chat-types';
+import { ExecToolUseMessage, type AskUserQuestionPrompt } from '@garcon/contract/chat-types';
 import { codexHistoricalQuestionResult } from './user-input.js';
 import {
   codexCodeModeResultToolId,

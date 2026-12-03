@@ -24,7 +24,7 @@ import {
   UnknownToolUseMessage,
   type ToolUseChatMessage,
   type AskUserQuestionPrompt,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeTodoItems } from '@garcon/server-agent-common/shared/normalize-util';
 
 function asObject(v: unknown): Record<string, unknown> {

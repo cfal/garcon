@@ -1,4 +1,4 @@
-//! Ports `common/agents.ts`.
+//! Ports `contract/agents.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};

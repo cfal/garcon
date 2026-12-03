@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 
 // A fixed `username` keeps responses that echo it comparable across runs.
 export async function prepareFixtureAuth(

@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { AuthSessionResponse } from '../../../common/auth.js';
-import type { TerminalCreateResponse, TerminalListResponse } from '../../../common/terminal.js';
-import type { PrimaryWsServerMessage } from '../../../common/ws-protocol.js';
-import type { TicketBootstrap, TicketDetail, TicketWriteResult } from '../../../common/tickets.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import type { AuthSessionResponse } from '../../../contract/auth.js';
+import type { TerminalCreateResponse, TerminalListResponse } from '../../../contract/terminal.js';
+import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
+import type { TicketBootstrap, TicketDetail, TicketWriteResult } from '../../../contract/tickets.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { CLI_SERVER_INSTANCE_HEADER } from '../../../common/server-runtime.js';
+import { CLI_SERVER_INSTANCE_HEADER } from '../../../contract/server-runtime.js';
 import { cliConfigDir, cliImplementation, cliRuntime, runCli } from '../../support/cli-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';

@@ -17,9 +17,9 @@ import {
   collectPreambleHistoryEvidence,
   type PreambleHistoryEvidence,
 } from '../ledger/preamble-history.js';
-import type { JsonObject } from '../../../../common/json.js';
+import type { JsonObject } from '../../../../contract/json.js';
 import { createPreambleBoundaryBinding } from '../preambles/boundary.js';
-import { isPreambleApplicationNoticeDetail } from '../../../../common/transcript-notice-details.js';
+import { isPreambleApplicationNoticeDetail } from '../../../../contract/transcript-notice-details.js';
 
 const logger = createLogger('chats:fork');
 

@@ -9,7 +9,7 @@ import {
   TodoReadToolUseMessage,
   UnknownToolUseMessage,
   type ToolUseChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)

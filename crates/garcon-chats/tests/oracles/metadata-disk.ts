@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessage } from '../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../contract/chat-types.js';
 import { carryOverRevision } from '../../../../legacy/server/controller/chats/carryover/segments.ts';
 import { ChatListProjector } from '../../../../legacy/server/controller/chats/chat-list-projector.ts';
 import { MetadataIndex } from '../../../../legacy/server/controller/chats/metadata-store.ts';

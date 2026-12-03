@@ -6,7 +6,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
 import { codexFinalAnswerMessage } from '../../support/fake-codex-model.js';
-import { parseServerWsMessage } from '../../../common/ws-events.js';
+import { parseServerWsMessage } from '../../../contract/ws-events.js';
 
 for (const width of [1440, 390]) {
   test(`question and queue updates preserve the chat-switching surface at ${width}px`, async () => {

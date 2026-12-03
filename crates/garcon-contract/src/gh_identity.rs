@@ -1,4 +1,4 @@
-//! Ports `common/gh-identity.ts`.
+//! Ports `contract/gh-identity.ts`.
 
 use std::sync::LazyLock;
 

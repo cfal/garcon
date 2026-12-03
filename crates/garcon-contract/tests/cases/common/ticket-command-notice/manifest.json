@@ -1,21 +1,21 @@
 {
-  "module": "common/ticket-command-notice.ts",
+  "module": "contract/ticket-command-notice.ts",
   "tests": [
-    "common/__tests__/garcon-ticket-result.test.js"
+    "contract/__tests__/garcon-ticket-result.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/ticket-command-notice.jsonl",
   "guards": [
     {
       "fn": "ticketCommandNoticeParts",
       "argument": 0,
-      "guard": "common/garcon-ticket-result.ts#parseTicketCommandOutcome",
+      "guard": "contract/garcon-ticket-result.ts#parseTicketCommandOutcome",
       "dropped": 309,
       "kept": 60
     },
     {
       "fn": "ticketCommandNoticeText",
       "argument": 0,
-      "guard": "common/garcon-ticket-result.ts#parseTicketCommandOutcome",
+      "guard": "contract/garcon-ticket-result.ts#parseTicketCommandOutcome",
       "dropped": 309,
       "kept": 60
     }

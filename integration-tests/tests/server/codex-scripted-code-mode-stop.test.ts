@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isRecord } from '../../../common/json.js';
+import { isRecord } from '../../../contract/json.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexCodeModeCall } from '../../support/fake-codex-model.js';

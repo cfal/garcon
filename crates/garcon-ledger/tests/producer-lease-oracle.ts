@@ -1,4 +1,4 @@
-import { AssistantMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../contract/chat-types.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { TranscriptSinkClosedError } from '../../../legacy/server/controller/ledger/errors.ts';
 import { ProducerLease } from '../../../legacy/server/controller/ledger/producer-lease.ts';

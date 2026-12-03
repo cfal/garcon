@@ -1,4 +1,4 @@
-import type { JsonObject } from '@garcon/common/json';
+import type { JsonObject } from '@garcon/contract/json';
 import {
   AgentIntegrationError,
   type AgentNativeSessionRef,

@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { chatAttachmentExtension } from '@garcon/common/attachments';
+import { chatAttachmentExtension } from '@garcon/contract/attachments';
 import { attachmentMimeType, parseAttachmentDataUrl, type AttachmentInput } from './attachments.js';
 
 export interface AttachmentFile {

@@ -1,6 +1,6 @@
 import {
   CATALOG_INSTANCE_HEADER, LOGIN_AGENT_QUERY, type ModelCatalogResponse,
-} from '../../../../../common/model-catalog.ts';
+} from '../../../../../contract/model-catalog.ts';
 
 const empty: ModelCatalogResponse = { catalog: { agents: [], apiProviders: [] } };
 const populated: ModelCatalogResponse = {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TicketStore } from '../store.js';
 import { TicketService } from '../service.js';
 import { deriveTicketCaller, markupTicketContext } from '../contracts.js';
-import { parseMarkupTicketMutationPayload } from '../../../../../common/ticket-commands.js';
+import { parseMarkupTicketMutationPayload } from '../../../../../contract/ticket-commands.js';
 
 export const CHAT_ID = '1000000000000001';
 export const OTHER_CHAT_ID = '1000000000000002';

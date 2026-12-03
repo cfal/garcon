@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
-import { ErrorMessage, UserMessage } from '../../../../../../common/chat-types.js';
+import { ErrorMessage, UserMessage } from '../../../../../../contract/chat-types.js';
 import { transcriptViewId } from '../../../ledger/contracts.js';
 import { LedgerFencedError } from '../../../ledger/errors.js';
 import { TranscriptSearchController } from '../controller.js';

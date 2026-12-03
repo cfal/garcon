@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect, type Page } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import type { TicketBootstrap, TicketWriteResult } from '../../../common/tickets.js';
+import type { TicketBootstrap, TicketWriteResult } from '../../../contract/tickets.js';
 
 async function authenticationSettings(page: Page) {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();

@@ -4,8 +4,8 @@ import { promises as nativeFs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadReviewDiffBatches, planReviewDiffBatches, limitGitReviewResponseBodies } from '../review-diff-batch.js';
-import { GIT_MAX_RESULT_BYTES } from '../../../../../common/git-execution.js';
-import { validateGitResult } from '../../../../../common/git-result-validation.js';
+import { GIT_MAX_RESULT_BYTES } from '../../../../../contract/git-execution.js';
+import { validateGitResult } from '../../../../../contract/git-result-validation.js';
 
 const temporaryDirectories = [];
 

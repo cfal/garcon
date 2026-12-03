@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
 import { encodeLedgerDraft, type StoredLedgerRow } from '../codec.js';
 import type { LedgerRow } from '../contracts.js';
 import type { StoredTranscriptSnapshot, TranscriptViewReader } from '../view-reader.js';

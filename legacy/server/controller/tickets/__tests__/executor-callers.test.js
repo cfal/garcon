@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { ticketFixture, caller, CHAT_ID } from './fixture.js';
 import { deriveTicketCaller, ticketAuthorityKey } from '../contracts.js';
-import { ticketActor, ticketOwner, parseTicketAssigneeQuery } from '../../../../../common/ticket-validation.js';
+import { ticketActor, ticketOwner, parseTicketAssigneeQuery } from '../../../../../contract/ticket-validation.js';
 
 const executorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const principal = { mode: 'executor', key: executorId, executorId, expiresAtMs: null };

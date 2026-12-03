@@ -1,4 +1,4 @@
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import type { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
 
 export interface PiSessionEntry extends Record<string, unknown> {

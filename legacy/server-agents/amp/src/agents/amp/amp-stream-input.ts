@@ -1,4 +1,4 @@
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import { parseAttachmentDataUrl } from '@garcon/server-agent-common/shared/attachments';
 
 interface AmpUserInputContentPart {

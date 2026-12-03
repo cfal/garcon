@@ -1,7 +1,7 @@
 {
-  "module": "common/prompt-refinement.ts",
+  "module": "contract/prompt-refinement.ts",
   "tests": [
-    "common/__tests__/prompt-refinement.test.js"
+    "contract/__tests__/prompt-refinement.test.js"
   ],
   "inputs": null,
   "guards": [

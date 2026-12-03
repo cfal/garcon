@@ -1,5 +1,5 @@
-import type { ChatActivityStatus, ChatRunOutcome } from '../../../../common/chat-activity.js';
-import type { ChatProcessingPhase } from '../../../../common/chat-types.js';
+import type { ChatActivityStatus, ChatRunOutcome } from '../../../../contract/chat-activity.js';
+import type { ChatProcessingPhase } from '../../../../contract/chat-types.js';
 
 export function projectChatActivityStatus(input: {
   processingPhase: ChatProcessingPhase | null;

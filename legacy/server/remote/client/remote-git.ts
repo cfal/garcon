@@ -1,10 +1,10 @@
 import { AgentCallError, type ExecutionGitService, type ExecutionGhService, type ExecutorCallOptions } from '@garcon/server-agent-interface';
-import type { GitMethod } from '../../../../common/git.js';
-import { isGhMutation, type GhRequests } from '../../../../common/gh.js';
-import { GIT_OPERATION_TIMEOUT_MS, ghOperationTimeoutMs, isGitMutation, type ExecutionGitRequests, type ExecutionGitResults, type ExecutionGhResults } from '../../../../common/git-execution.js';
-import { validateGitRequest, validateGhRequest } from '../../../../common/git-request-validation.js';
-import { validateGitResult, validateGhResult } from '../../../../common/git-result-validation.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import type { GitMethod } from '../../../../contract/git.js';
+import { isGhMutation, type GhRequests } from '../../../../contract/gh.js';
+import { GIT_OPERATION_TIMEOUT_MS, ghOperationTimeoutMs, isGitMutation, type ExecutionGitRequests, type ExecutionGitResults, type ExecutionGhResults } from '../../../../contract/git-execution.js';
+import { validateGitRequest, validateGhRequest } from '../../../../contract/git-request-validation.js';
+import { validateGitResult, validateGhResult } from '../../../../contract/git-result-validation.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import type { RemoteSessions } from './executor-client.js';
 import { rpcLane } from '../transport/rpc-routing.js';
 

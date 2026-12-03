@@ -1,4 +1,4 @@
-import type { CommandErrorCode } from '../../../../common/chat-command-contracts.js';
+import type { CommandErrorCode } from '../../../../contract/chat-command-contracts.js';
 import { CommandValidationError } from './command-validation-error.js';
 
 export type PermissionDecisionErrorCode = Extract<

@@ -1,5 +1,5 @@
-import { UserMessage } from '../../../common/chat-types.ts';
-import { preamblePrefixSha256 } from '../../../common/preamble-prefix.ts';
+import { UserMessage } from '../../../contract/chat-types.ts';
+import { preamblePrefixSha256 } from '../../../contract/preamble-prefix.ts';
 import { sanitizeRecordedPreamblePrefixes } from '../../../legacy/server/controller/ledger/preamble-history.ts';
 
 export function sanitizePreambleFixture(

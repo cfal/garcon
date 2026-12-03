@@ -1,7 +1,7 @@
-import type { StartChatCommandRequest, StartChatCommandResponse } from '../../common/chat-command-contracts.js';
-import { effectiveExecutorId } from '../../common/executors.js';
-import type { RemoteSettingsSnapshot } from '../../common/settings.js';
-import type { SettingsChangedMessage } from '../../common/ws-events.js';
+import type { StartChatCommandRequest, StartChatCommandResponse } from '../../contract/chat-command-contracts.js';
+import { effectiveExecutorId } from '../../contract/executors.js';
+import type { RemoteSettingsSnapshot } from '../../contract/settings.js';
+import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import type { DirectStartInput, GarconTestClient } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 

@@ -1,4 +1,4 @@
-import { isRuntimeProbeChallenge } from '@garcon/common/server-runtime';
+import { isRuntimeProbeChallenge } from '@garcon/contract/server-runtime';
 import { createServerRuntimeProof, type ServerRuntimeState } from './server-runtime.js';
 
 export function runtimeProofResponse(runtime: ServerRuntimeState, url: URL): Response {

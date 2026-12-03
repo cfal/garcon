@@ -1,7 +1,7 @@
 {
-  "module": "common/execution-defaults.ts",
+  "module": "contract/execution-defaults.ts",
   "tests": [
-    "common/__tests__/execution-defaults.test.js"
+    "contract/__tests__/execution-defaults.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/execution-defaults.jsonl",
   "guards": [
@@ -29,7 +29,7 @@
     {
       "fn": "isThinkingModeSupported",
       "argument": 0,
-      "guard": "common/chat-modes.ts#isThinkingMode",
+      "guard": "contract/chat-modes.ts#isThinkingMode",
       "dropped": 74,
       "kept": 0
     },

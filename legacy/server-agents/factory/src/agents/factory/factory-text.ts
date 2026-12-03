@@ -1,4 +1,4 @@
-import { AssistantMessage, type ChatMessage } from '@garcon/common/chat-types';
+import { AssistantMessage, type ChatMessage } from '@garcon/contract/chat-types';
 
 const THINK_CLOSE_TAG = '</think>';
 

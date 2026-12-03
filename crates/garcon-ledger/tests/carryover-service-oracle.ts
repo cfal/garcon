@@ -1,4 +1,4 @@
-import { AssistantMessage, ErrorMessage, UserMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage, ErrorMessage, UserMessage } from '../../../contract/chat-types.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';

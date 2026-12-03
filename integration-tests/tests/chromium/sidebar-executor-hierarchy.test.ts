@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
-import type { ChatListEntry, ChatListResponse } from '../../../common/chat-list.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
+import type { ChatListEntry, ChatListResponse } from '../../../contract/chat-list.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;

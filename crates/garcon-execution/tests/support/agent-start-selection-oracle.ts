@@ -1,6 +1,6 @@
 import fixture from '../fixtures/agent-start-selection.json';
-import { parseGarconStartAgent } from '../../../../common/garcon-start-agent.ts';
-import { StartSelectionError } from '../../../../common/start-selection.ts';
+import { parseGarconStartAgent } from '../../../../contract/garcon-start-agent.ts';
+import { StartSelectionError } from '../../../../contract/start-selection.ts';
 import { AgentStartSelectionService } from '../../../../legacy/server/controller/agents/agent-start-selection-service.ts';
 
 export function delegatedStartSelectionTrace(attributes: string, overrides: Record<string, unknown>) {

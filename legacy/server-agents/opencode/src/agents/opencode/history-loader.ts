@@ -7,7 +7,7 @@ import {
   ToolResultMessage,
   type ChatImage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import path from 'node:path';
 import { convertOpenCodeToolUse } from './tool-use-converter.js';
 import { normalizeOpenCodeToolResultContent } from './tool-result-converter.js';

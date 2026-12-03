@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { ChatMessage } from '../../../../../common/chat-types.js';
-import { AgentSwitchMessage, parseChatMessages } from '../../../../../common/chat-types.js';
-import { parseNativeSeedReceipt } from '../../../../../common/transcript-seed.js';
-import { isRecord } from '../../../../../common/json.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
+import { AgentSwitchMessage, parseChatMessages } from '../../../../../contract/chat-types.js';
+import { parseNativeSeedReceipt } from '../../../../../contract/transcript-seed.js';
+import { isRecord } from '../../../../../contract/json.js';
 import { parseStoredJson } from '../../../common/stored-json.js';
 import type { AgentChatReference } from '@garcon/server-agent-interface';
 import { emptyOwnershipJournalV5, type AgentOwnershipJournalFileV5, type DeleteIntentV2 } from '../../chats/agent-ownership-journal-format.js';

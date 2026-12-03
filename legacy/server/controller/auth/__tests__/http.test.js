@@ -1,5 +1,5 @@
 import { expect, mock, spyOn, test } from 'bun:test';
-import { AuthValidationError } from '../../../../../common/auth.js';
+import { AuthValidationError } from '../../../../../contract/auth.js';
 import { readAuthBody } from '../http.js';
 
 const encoder = new TextEncoder();

@@ -19,7 +19,7 @@ import {
   WebFetchToolUseMessage,
   WebSearchToolUseMessage,
   WriteToolUseMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { convertAmpToolUse } from '../tool-use-converter.js';
 
 const TS = '2026-01-01T00:00:00.000Z';

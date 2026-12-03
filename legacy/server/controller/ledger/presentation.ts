@@ -8,11 +8,11 @@ import {
   TranscriptNoticeMessage,
   UserMessage,
   type ChatMessage,
-} from '../../../../common/chat-types.js';
-import { parseTranscriptNoticeDetail } from '../../../../common/transcript-notice-details.js';
-import { normalizeAskUserQuestionDecisionResponse } from '../../../../common/ask-user-question-response.js';
-import { parseAgentStartProgressNotice } from '../../../../common/agent-start-progress.js';
-import type { TranscriptMessage } from '../../../../common/chat-view.js';
+} from '../../../../contract/chat-types.js';
+import { parseTranscriptNoticeDetail } from '../../../../contract/transcript-notice-details.js';
+import { normalizeAskUserQuestionDecisionResponse } from '../../../../contract/ask-user-question-response.js';
+import { parseAgentStartProgressNotice } from '../../../../contract/agent-start-progress.js';
+import type { TranscriptMessage } from '../../../../contract/chat-view.js';
 import { isLedgerPrivateGarconCommandRow } from './garcon-command-request.js';
 import {
   isLedgerCliRowNoticeDetail,

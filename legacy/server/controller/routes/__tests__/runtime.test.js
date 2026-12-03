@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { LOCAL_CAPABILITY_PREFIX } from '../../../../../common/server-runtime.js';
+import { LOCAL_CAPABILITY_PREFIX } from '../../../../../contract/server-runtime.js';
 import { isNoAuthHandler } from '../../lib/http-route.js';
 import { createServerRuntimeProof } from '../../../common/server-runtime.js';
 import { createRuntimeRoutes } from '../runtime.js';

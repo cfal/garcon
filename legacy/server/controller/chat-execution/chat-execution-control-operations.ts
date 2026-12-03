@@ -1,6 +1,6 @@
-import type { AutomaticQueuePauseKind, QueueEntry } from '../../../../common/queue-state.ts';
-import type { QueueEntryPlacement } from '../../../../common/chat-command-contracts.ts';
-import type { AgentCommandImage } from '../../../../common/ws-requests.ts';
+import type { AutomaticQueuePauseKind, QueueEntry } from '../../../../contract/queue-state.ts';
+import type { QueueEntryPlacement } from '../../../../contract/chat-command-contracts.ts';
+import type { AgentCommandImage } from '../../../../contract/ws-requests.ts';
 import {
   cloneStoredChatExecutionControl,
   type StoredChatExecutionControlState,

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compileChatSearchQuery } from '@garcon/common/chat-search';
+import { compileChatSearchQuery } from '@garcon/contract/chat-search';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { openSearchReadDatabase, statusCounts } from '../schema.js';
 import {

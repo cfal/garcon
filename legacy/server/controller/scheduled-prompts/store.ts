@@ -6,12 +6,12 @@ import {
   SCHEDULED_PROMPT_MAX_COUNT,
   normalizeScheduledPrompt,
   type ScheduledPrompt,
-} from '../../../../common/scheduled-prompts.js';
-import { scheduledPromptLabel } from '../../../../common/garcon-schedule.js';
+} from '../../../../contract/scheduled-prompts.js';
+import { scheduledPromptLabel } from '../../../../contract/garcon-schedule.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import { AtomicJsonWriteError, syncDirectory, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { parseStoredJson } from '../../common/stored-json.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type { RetainExecutorReferences } from '../executors/reference-writes.js';
 import { ApiProviderDurableReferences, type RetainProviderReferences } from '../api-providers/reference-writes.js';
 import { createLogger } from '../../common/log.js';

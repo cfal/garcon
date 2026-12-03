@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { TerminalCreateResponse, TerminalListResponse } from '../../../common/terminal.js';
+import type { TerminalCreateResponse, TerminalListResponse } from '../../../contract/terminal.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 

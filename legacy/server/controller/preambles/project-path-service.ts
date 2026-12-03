@@ -1,4 +1,4 @@
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import { PreambleDomainError } from './errors.js';
 
 export class PreambleProjectPathService {

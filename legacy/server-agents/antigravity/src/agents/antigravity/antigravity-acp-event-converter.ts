@@ -4,7 +4,7 @@ import {
   ThinkingMessage,
   type ChatMessage,
   type ToolUseChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import {
   ACP_TERMINAL_TOOL_STATUSES,
   MAX_TOOL_ENTRIES_PER_SESSION,

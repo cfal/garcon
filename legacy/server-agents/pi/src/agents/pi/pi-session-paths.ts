@@ -1,7 +1,7 @@
 import { opendir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import { hasNodeErrorCode } from '@garcon/server-agent-common/lib/errors';
 import { readJsonlLineEntries } from '@garcon/server-agent-common/shared/history-loader-utils';
 import type { PiConfig } from '../../config.js';

@@ -1,10 +1,10 @@
-import { scheduledPromptLabel } from '@garcon/common/garcon-schedule';
+import { scheduledPromptLabel } from '@garcon/contract/garcon-schedule';
 import {
   SCHEDULED_PROMPT_RUN_LOG_LIMIT,
   type ScheduledPrompt,
   type ScheduledPromptsMutationResponse,
   type ScheduledPromptsSnapshot,
-} from '@garcon/common/scheduled-prompts';
+} from '@garcon/contract/scheduled-prompts';
 import type { ScheduleCliCommand } from './schedule-args.js';
 import { CliError, argumentError } from './errors.js';
 import { isDefinitiveScheduleMutationRejection, type GarconClient } from './garcon-client.js';

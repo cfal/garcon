@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
-import type { SlashCommand } from '@garcon/common/slash-commands';
+import type { SlashCommand } from '@garcon/contract/slash-commands';
 import type { AgentLogger } from '@garcon/server-agent-interface';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import { ClaudeProcessTransport } from './cli-process-transport.js';
 
 const PROBE_TIMEOUT_MS = 12_000;

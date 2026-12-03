@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cliRuntimeFile, type RuntimeKind } from '../../common/cli-runtime-paths.js';
-import { parseCliRuntimeDescriptor } from '../../common/server-runtime.js';
+import { cliRuntimeFile, type RuntimeKind } from '../../contract/cli-runtime-paths.js';
+import { parseCliRuntimeDescriptor } from '../../contract/server-runtime.js';
 import { cliEnvironment } from './cli-environment.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from './integration-fixture.js';
 import { recordSuiteLaunchSync } from './suite-launch-evidence.js';

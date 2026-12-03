@@ -1,8 +1,8 @@
-import { InvalidChatIdError, parseChatId } from '../../../../common/chat-id.js';
+import { InvalidChatIdError, parseChatId } from '../../../../contract/chat-id.js';
 import {
   CommandRequestValidationError,
-} from '../../../../common/command-request-validation.js';
-import { parseAddChatRowRequest } from '../../../../common/chat-row-contracts.js';
+} from '../../../../contract/command-request-validation.js';
+import { parseAddChatRowRequest } from '../../../../contract/chat-row-contracts.js';
 import type { ChatRowService } from '../chats/chat-row-service.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';

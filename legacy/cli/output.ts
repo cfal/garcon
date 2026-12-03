@@ -1,5 +1,5 @@
-import type { ChatStopOutcome } from '@garcon/common/chat-types';
-import type { AgentTurnCommandResponse } from '@garcon/common/chat-command-contracts';
+import type { ChatStopOutcome } from '@garcon/contract/chat-types';
+import type { AgentTurnCommandResponse } from '@garcon/contract/chat-command-contracts';
 import { terminalBody, terminalLine } from './terminal-output.js';
 
 export interface CliWritable {

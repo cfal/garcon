@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { GIT_REQUEST_FIELDS } from '../../common/git-request-validation.js';
+import { GIT_REQUEST_FIELDS } from '../../contract/git-request-validation.js';
 
 test.each([
   ['legacy/server/runtime/git/runtime.ts', 'this.#run'],

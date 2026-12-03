@@ -3,8 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   AgentTurnCommandResponse, CommandAcceptedResponse, CompactCommandRequest, ExecutionSettingsPatchRequest,
-} from '../../../common/chat-command-contracts.js';
-import { generationModelTestConfigurationKey, type GenerationModelTestResponse } from '../../../common/generation-test-contracts.js';
+} from '../../../contract/chat-command-contracts.js';
+import { generationModelTestConfigurationKey, type GenerationModelTestResponse } from '../../../contract/generation-test-contracts.js';
 import { codexUsageFormat } from '../../../legacy/server-agents/codex/src/agents/codex/usage-format.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

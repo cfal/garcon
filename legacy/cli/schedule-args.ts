@@ -1,4 +1,4 @@
-import { SCHEDULED_PROMPT_RUN_LOG_LIMIT, type ScheduledPromptDefinitionInput } from '@garcon/common/scheduled-prompts';
+import { SCHEDULED_PROMPT_RUN_LOG_LIMIT, type ScheduledPromptDefinitionInput } from '@garcon/contract/scheduled-prompts';
 import type { CliConnectionOptions } from './args.js';
 import { argumentError } from './errors.js';
 import { parseScheduleDefinition } from './schedule-definition.js';

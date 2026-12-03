@@ -154,7 +154,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 - `JSON.stringify(value, null, 2)` is `serde_json::to_string_pretty`. Add a
   trailing newline only where the original does.
 - A message type has one field order in the port, the shared parser's
-  (`common/chat-message-coercion.ts`), also where a provider converter of the
+  (`contract/chat-message-coercion.ts`), also where a provider converter of the
   original writes the same keys in another order (the Claude and opencode
   converters write `allowMultiple` before `header` in an ask-user-question
   prompt). Every reader re-parses a message with the shared parser

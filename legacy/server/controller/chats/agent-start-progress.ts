@@ -1,4 +1,4 @@
-import { AGENT_START_PROGRESS_CONTENT, type AgentStartProgressPhase } from '../../../../common/agent-start-progress.js';
+import { AGENT_START_PROGRESS_CONTENT, type AgentStartProgressPhase } from '../../../../contract/agent-start-progress.js';
 import type { TranscriptCommitEvent, TranscriptLedgerService } from '../ledger/service.js';
 import type { TranscriptViewId } from '../ledger/contracts.js';
 import { DomainError } from '../../common/domain-error.js';

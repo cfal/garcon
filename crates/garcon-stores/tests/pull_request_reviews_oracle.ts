@@ -1,4 +1,4 @@
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, type PullRequestReviewScan } from '../../../common/pull-request-reviews.ts';
+import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, type PullRequestReviewScan } from '../../../contract/pull-request-reviews.ts';
 import { PullRequestReviewStore, type StoredRepository, type StoredRun } from '../../../legacy/server/controller/pull-request-reviews/store.ts';
 
 const [operation, workspace] = process.argv.slice(2);

@@ -119,7 +119,7 @@ fn command_output_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/command-output"
         ),
-        "common/command-output.ts",
+        "contract/command-output.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {

@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import { matchSnippetTemplateTokens, normalizeSnippetDefinitionInput, normalizeSnippetsSnapshot } from '../../../../common/snippets.ts';
+import { matchSnippetTemplateTokens, normalizeSnippetDefinitionInput, normalizeSnippetsSnapshot } from '../../../../contract/snippets.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

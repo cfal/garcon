@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import type { ChatTitleUpdatedMessage } from '../../../common/ws-events.js';
+import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

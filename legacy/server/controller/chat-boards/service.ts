@@ -9,7 +9,7 @@ import {
   type DeleteChatBoardRequest,
   type ReorderChatBoardsRequest,
   type UpdateChatBoardRequest,
-} from '../../../../common/chat-boards.js';
+} from '../../../../contract/chat-boards.js';
 import { ChatBoardCatalogCommittedUnknownError, ChatBoardDomainError } from './errors.js';
 import { ChatBoardStore } from './store.js';
 import { createLogger } from '../../common/log.js';

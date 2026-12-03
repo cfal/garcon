@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../common/terminal.js';
-import { parseTerminalReference } from '../../../common/terminal-identity.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
+import { parseTerminalReference } from '../../../contract/terminal-identity.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';

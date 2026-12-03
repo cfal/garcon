@@ -5,7 +5,7 @@ import { PreambleProjectPathService } from './project-path-service.js';
 import { PreambleService } from './service.js';
 import { PreambleStore } from './store.js';
 import type { SnippetShortNameCoordinator } from '../snippets/short-name-coordinator.js';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 
 export async function initializePreambleStore(workspaceDir: string, retainExecutorReferences?: RetainExecutorReferences): Promise<PreambleStore> {
   const store = new PreambleStore(workspaceDir, retainExecutorReferences);

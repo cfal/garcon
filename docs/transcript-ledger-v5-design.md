@@ -977,7 +977,7 @@ Kind semantics:
   projection carries it through reload, continuation, and fork.
 - `provider-row`: one finalized normalized output row (assistant, thinking,
   every tool-use/result family, compaction summary, provider error, and every
-  explicit provider-specific message type from `common/chat-types.ts`). An
+  explicit provider-specific message type from `contract/chat-types.ts`). An
   `ErrorMessage` is presentation-only even though its integration provenance
   keeps it in this row kind; every other provider row is conversational.
   Streaming deltas are overlay, never rows. Core recognizes only an assistant
@@ -1999,7 +1999,7 @@ model context, carryover, or export.
 - **Shares are snapshot artifacts**: publishing a share copies its
   rendering fold into the share store (the existing product behavior —
   `legacy/server/controller/routes/shares.ts`, `server/controller/chats/share-store.ts`,
-  `common/share-types.ts`); the share never reads the ledger again and
+  `contract/share-types.ts`); the share never reads the ledger again and
   is unaffected by reload or deletion of views. Share revocation policy
   is unchanged. Share artifacts withhold execution context the share
   never renders: command output carries a null context and a reported

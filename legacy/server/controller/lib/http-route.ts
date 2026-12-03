@@ -12,8 +12,8 @@ import {
 } from './http-route-types.js';
 import { createLogger } from '../../common/log.js';
 import { trackActivity } from '../../common/event-loop-stalls.js';
-import { CLI_SERVER_INSTANCE_HEADER } from '@garcon/common/server-runtime';
-import { stripBasePath } from '@garcon/common/base-path';
+import { CLI_SERVER_INSTANCE_HEADER } from '@garcon/contract/server-runtime';
+import { stripBasePath } from '@garcon/contract/base-path';
 
 const logger = createLogger('lib:http-route');
 

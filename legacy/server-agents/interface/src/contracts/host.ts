@@ -1,5 +1,5 @@
-import type { AgentCredentialReference } from '@garcon/common/agent-execution';
-import type { JsonObject, JsonValue } from '@garcon/common/json';
+import type { AgentCredentialReference } from '@garcon/contract/agent-execution';
+import type { JsonObject, JsonValue } from '@garcon/contract/json';
 import type { AgentResourceScope } from './resources.js';
 
 export interface AgentHost {

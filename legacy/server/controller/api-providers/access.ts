@@ -1,8 +1,8 @@
-import type { AgentCredentialReference } from '../../../../common/agent-execution.js';
+import type { AgentCredentialReference } from '../../../../contract/agent-execution.js';
 import { AgentCallError, type AgentIntegrationErrorCode } from '@garcon/server-agent-interface';
-import { isApiProviderId } from '../../../../common/api-providers.js';
-import { isExecutorId } from '../../../../common/executors.js';
-import { isRecord } from '../../../../common/json.js';
+import { isApiProviderId } from '../../../../contract/api-providers.js';
+import { isExecutorId } from '../../../../contract/executors.js';
+import { isRecord } from '../../../../contract/json.js';
 import { DomainError } from '../../common/domain-error.js';
 import type { ApiProviderAssignmentStore } from './assignments.js';
 import type { ApiProviderStore } from './store.js';

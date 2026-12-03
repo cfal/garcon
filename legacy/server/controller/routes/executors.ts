@@ -1,4 +1,4 @@
-import { parseCreateExecutorRequest, parseUpdateExecutorRequest } from '../../../../common/executors.js';
+import { parseCreateExecutorRequest, parseUpdateExecutorRequest } from '../../../../contract/executors.js';
 import type { ExecutorManager } from '../executors/manager.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';

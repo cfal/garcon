@@ -4,7 +4,7 @@ import {
   ScheduledSnippetBoundaryError,
   SnippetExpansionError,
   type SnippetTemplateValues,
-} from '../../../../common/snippet-template.js';
+} from '../../../../contract/snippet-template.js';
 import { SnippetDomainError } from './errors.js';
 
 function mapTemplateError(error: unknown): never {

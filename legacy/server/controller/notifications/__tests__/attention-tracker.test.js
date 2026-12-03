@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, mock } from 'bun:test';
 import { EventEmitter } from 'events';
 import { AttentionTracker } from '../attention-tracker.js';
-import { PermissionRequestMessage, AssistantMessage, BashToolUseMessage } from '../../../../../common/chat-types.js';
+import { PermissionRequestMessage, AssistantMessage, BashToolUseMessage } from '../../../../../contract/chat-types.js';
 
 function createMockAgentRegistry() {
   const emitter = new EventEmitter();

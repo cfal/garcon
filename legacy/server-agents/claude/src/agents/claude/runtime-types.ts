@@ -1,9 +1,9 @@
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import type {
   ClaudeThinkingMode,
   PermissionMode,
   ThinkingMode,
-} from '@garcon/common/chat-modes';
+} from '@garcon/contract/chat-modes';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 
 export interface ClaudeExecutionAdmission {

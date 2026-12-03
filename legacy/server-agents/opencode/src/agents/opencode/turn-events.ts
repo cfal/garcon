@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import type { AgentFinalResponse, AgentLogger } from '@garcon/server-agent-interface';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 import {

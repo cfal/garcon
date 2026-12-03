@@ -1,4 +1,4 @@
-//! Ports `common/transcript-anchor-page.ts`.
+//! Ports `contract/transcript-anchor-page.ts`.
 
 use garcon_js::{is_safe_integer, json::as_number, trim};
 use serde::{Deserialize, Serialize};

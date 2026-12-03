@@ -1,4 +1,4 @@
-//! Ports `common/snippet-template.ts`.
+//! Ports `contract/snippet-template.ts`.
 
 use std::fmt;
 

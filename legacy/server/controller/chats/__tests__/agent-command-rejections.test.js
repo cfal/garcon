@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { AgentCommandRejections } from '../agent-command-rejections.js';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '../../../../../common/settings.js';
-import { GARCON_ENVELOPE_COMMANDS } from '../../../../../common/garcon-command-envelope.js';
-import { parseGarconCommandRejection } from '../../../../../common/garcon-command-rejection.js';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '../../../../../contract/settings.js';
+import { GARCON_ENVELOPE_COMMANDS } from '../../../../../contract/garcon-command-envelope.js';
+import { parseGarconCommandRejection } from '../../../../../contract/garcon-command-rejection.js';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.js';
 
 const source = { chatId: '1000000000000001', viewId: '11111111-1111-4111-8111-111111111111', noticeOrdinal: 2 };

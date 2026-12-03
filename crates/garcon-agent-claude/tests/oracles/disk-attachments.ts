@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import type { AgentAttachment } from '../../../../common/agent-execution.ts';
+import type { AgentAttachment } from '../../../../contract/agent-execution.ts';
 import { materializeClaudeDiskAttachments } from '../../../../legacy/server-agents/claude/src/agents/claude/disk-attachments.ts';
 
 const [filename] = process.argv.slice(2);

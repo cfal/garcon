@@ -1,4 +1,4 @@
-import { parseNativeSeedReceipt } from '../../../../../common/transcript-seed.ts';
+import { parseNativeSeedReceipt } from '../../../../../contract/transcript-seed.ts';
 
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

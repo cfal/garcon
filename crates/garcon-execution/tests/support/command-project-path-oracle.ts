@@ -1,4 +1,4 @@
-import type { ProjectResolution } from '../../../../common/project-resolution.ts';
+import type { ProjectResolution } from '../../../../contract/project-resolution.ts';
 import {
   resolveStartProjectPath,
   resolveUpdatedProjectPath,

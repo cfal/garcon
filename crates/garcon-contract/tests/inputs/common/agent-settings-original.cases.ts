@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import * as settings from '../../../../../common/agent-settings.ts';
+import * as settings from '../../../../../contract/agent-settings.ts';
 
 mock.module('vitest', () => ({ describe, expect, it }));
 mock.module('$shared/agent-settings', () => settings);

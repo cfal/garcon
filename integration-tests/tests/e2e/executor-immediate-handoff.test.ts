@@ -5,7 +5,7 @@ import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { openModelSelector, selectExecutor, selectModelOption } from '../../support/executor-ui.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
-import { effectiveExecutorId } from '../../../common/executors.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 
 type SettingsGateGlobal = typeof globalThis & { releaseSettings?: () => void };
 

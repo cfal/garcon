@@ -86,13 +86,13 @@ describe('mergeCaptured', () => {
 
   test('lists calls that could not be encoded with where the test made them', () => {
     const merged = mergeCaptured(
-      [uncaptured(0, 'wrap', 'result', '$.result', 'a Thing instance', 'common/__tests__/x.test.js:12:9'), uncaptured(1, 'wrap', 'result', '$.result', 'a Thing instance', 'common/__tests__/x.test.js:12:9'), uncaptured(2, 'save', 'args', '$.args[0].stream', 'a function', 'common/__tests__/x.test.js:20:5')],
-      [uncaptured(0, 'wrap', 'result', '$.result', 'a Thing instance', 'common/__tests__/x.test.js:12:9'), uncaptured(1, 'save', 'args', '$.args[0].stream', 'a function', 'common/__tests__/x.test.js:20:5')],
+      [uncaptured(0, 'wrap', 'result', '$.result', 'a Thing instance', 'contract/__tests__/x.test.js:12:9'), uncaptured(1, 'wrap', 'result', '$.result', 'a Thing instance', 'contract/__tests__/x.test.js:12:9'), uncaptured(2, 'save', 'args', '$.args[0].stream', 'a function', 'contract/__tests__/x.test.js:20:5')],
+      [uncaptured(0, 'wrap', 'result', '$.result', 'a Thing instance', 'contract/__tests__/x.test.js:12:9'), uncaptured(1, 'save', 'args', '$.args[0].stream', 'a function', 'contract/__tests__/x.test.js:20:5')],
     );
     expect(merged.cases).toEqual([]);
     expect(merged.notCaptured).toEqual([
-      { fn: 'wrap', where: 'result', path: '$.result', type: 'a Thing instance', at: 'common/__tests__/x.test.js:12:9', count: 2 },
-      { fn: 'save', where: 'args', path: '$.args[0].stream', type: 'a function', at: 'common/__tests__/x.test.js:20:5', count: 1 },
+      { fn: 'wrap', where: 'result', path: '$.result', type: 'a Thing instance', at: 'contract/__tests__/x.test.js:12:9', count: 2 },
+      { fn: 'save', where: 'args', path: '$.args[0].stream', type: 'a function', at: 'contract/__tests__/x.test.js:20:5', count: 1 },
     ]);
   });
 
@@ -108,7 +108,7 @@ describe('recordings on disk', () => {
     { id: 'parse#0', fn: 'parse', args: [''] as Json[], result: '' as Json, origin: 'test' },
     { id: 'parse#1', fn: 'parse', args: ['/x'] as Json[], result: { $: 'rejection', name: 'Error', message: 'bad', properties: {} } as Json, origin: 'trap:empty@$.args[0]' },
   ];
-  const manifest = { module: 'common/parse.ts', tests: ['common/__tests__/parse.test.js'], inputs: null, guards: [], jsonArguments: [], bunVersion: '1.4.3', notCaptured: [] };
+  const manifest = { module: 'contract/parse.ts', tests: ['contract/__tests__/parse.test.js'], inputs: null, guards: [], jsonArguments: [], bunVersion: '1.4.3', notCaptured: [] };
 
   test('say which Bun made them, as a replay warns when it is another', async () => {
     const directory = await temporary();

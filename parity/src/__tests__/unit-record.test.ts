@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { parseTicketMutationPayload } from '@garcon/common/ticket-commands';
+import { parseTicketMutationPayload } from '@garcon/contract/ticket-commands';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';

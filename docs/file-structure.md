@@ -17,7 +17,7 @@ legacy/
   server/                  TypeScript reference server (bun run server:original)
   server-agents/           TypeScript reference provider integrations
   cli/                     TypeScript reference CLI (bun run cli:original)
-common/                    Browser/server contracts shared by the web app and the reference
+contract/                    Browser/server contracts shared by the web app and the reference
 web/                       SvelteKit and Svelte 5 frontend
 integration-tests/         Black-box server, provider and browser workflows
 native/                    Desktop app; native/src-tauri is its own Cargo workspace
@@ -59,7 +59,7 @@ legacy/server/
   common/                    Shared backend primitives, not application domains
 ```
 
-Agent-specific integrations remain in `legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
+Agent-specific integrations remain in `legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `contract/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
 
 ## Names And Boundaries
 

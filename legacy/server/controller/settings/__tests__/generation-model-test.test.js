@@ -9,7 +9,7 @@ import {
   GenerationModelTestError,
   testGenerationModel,
 } from '../generation-model-test.js';
-import { generationModelTestConfigurationKey } from '../../../../../common/generation-test-contracts.js';
+import { generationModelTestConfigurationKey } from '../../../../../contract/generation-test-contracts.js';
 
 const titleConfigurationKey = generationModelTestConfigurationKey({
   agentId: 'direct-openai-compatible',

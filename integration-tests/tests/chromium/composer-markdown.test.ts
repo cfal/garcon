@@ -4,7 +4,7 @@ import { expect as browserExpect, type Page } from "playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
-import type { SnippetsSnapshot } from "../../../common/snippets.js";
+import type { SnippetsSnapshot } from "../../../contract/snippets.js";
 
 const table =
   "| Check | Example |\n| --- | --- |\n| **Startup ready** | Resolve earlier work before submitting. |\n| **Current data** | Use the latest observation.<br>Keep context current. |\n| **Code** | `a  b` |";

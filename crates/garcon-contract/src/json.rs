@@ -1,4 +1,4 @@
-//! Ports `common/json.ts`.
+//! Ports `contract/json.ts`.
 
 use serde_json::{Map, Value};
 

@@ -1,4 +1,4 @@
-//! Replays the recordings of the `common/` modules ported in this crate
+//! Replays the recordings of the `contract/` modules ported in this crate
 //! (ADR-020). `bun parity/cli.ts unit record <module> --tests <its
 //! tests> --inputs tests/inputs/common/<module>.jsonl --out tests/cases/common/<module>`
 //! writes each recording, and every case must match here. Arguments are read
@@ -73,7 +73,7 @@ fn base_path_cases_match() {
             }
         },
     );
-    assert_all_match("common/base-path.ts", stats);
+    assert_all_match("contract/base-path.ts", stats);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn cli_runtime_paths_cases_match() {
         },
     );
     assert_eq!((stats.total, stats.native_retired), (2, 5));
-    assert_all_match("common/cli-runtime-paths.ts", stats);
+    assert_all_match("contract/cli-runtime-paths.ts", stats);
 }
 
 #[test]
@@ -134,7 +134,7 @@ fn config_dir_cases_match() {
                 .map_err(|error| CaseError::new("Error", error.to_string()))
         },
     );
-    assert_all_match("common/config-dir.ts", stats);
+    assert_all_match("contract/config-dir.ts", stats);
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn client_chat_id_cases_match() {
             Ok(as_json_value(ids))
         },
     );
-    assert_all_match("common/client-chat-id.ts", stats);
+    assert_all_match("contract/client-chat-id.ts", stats);
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn server_runtime_contract_cases_match() {
         },
     );
     assert_eq!((stats.total, stats.native_retired), (68, 240));
-    assert_all_match("common/server-runtime.ts", stats);
+    assert_all_match("contract/server-runtime.ts", stats);
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn chat_plan_cases_match() {
             Ok(to_result(result))
         },
     );
-    assert_all_match("common/chat-plan.ts", stats);
+    assert_all_match("contract/chat-plan.ts", stats);
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn chat_stop_cases_match() {
             }
         },
     );
-    assert_all_match("common/chat-stop.ts", stats);
+    assert_all_match("contract/chat-stop.ts", stats);
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn cli_presentation_cases_match() {
             })
         },
     );
-    assert_all_match("common/cli-presentation.ts", stats);
+    assert_all_match("contract/cli-presentation.ts", stats);
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn tool_schedule_cases_match() {
             })
         },
     );
-    assert_all_match("common/tool-schedule.ts", stats);
+    assert_all_match("contract/tool-schedule.ts", stats);
 }
 
 fn assert_all_match(module: &str, stats: Stats) {
@@ -436,7 +436,7 @@ fn chat_id_cases_match() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/chat-id"),
         dispatch_chat_id,
     );
-    assert_all_match("common/chat-id.ts", stats);
+    assert_all_match("contract/chat-id.ts", stats);
 }
 
 fn as_json_value<T: serde::Serialize>(value: T) -> Value {
@@ -527,7 +527,7 @@ fn executors_cases_match() {
         },
         dispatch_executors,
     );
-    assert_all_match("common/executors.ts", stats);
+    assert_all_match("contract/executors.ts", stats);
 }
 
 fn dispatch_json(function: &str, args: &[Value]) -> Result<Value, CaseError> {
@@ -551,7 +551,7 @@ fn json_cases_match() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/json"),
         dispatch_json,
     );
-    assert_all_match("common/json.ts", stats);
+    assert_all_match("contract/json.ts", stats);
 }
 
 #[test]
@@ -569,7 +569,7 @@ fn error_codes_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_all_match("common/error-codes.ts", stats);
+    assert_all_match("contract/error-codes.ts", stats);
 }
 
 #[test]
@@ -593,7 +593,7 @@ fn executor_path_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_all_match("common/executor-path.ts", stats);
+    assert_all_match("contract/executor-path.ts", stats);
 }
 
 /// The file types an agent accepts, as the original receives them: `"any"`,
@@ -677,7 +677,7 @@ fn attachments_cases_match() {
         ),
         dispatch_attachments,
     );
-    assert_all_match("common/attachments.ts", stats);
+    assert_all_match("contract/attachments.ts", stats);
 }
 
 fn dispatch_input_format(function: &str, args: &[Value]) -> Result<Value, CaseError> {
@@ -766,7 +766,7 @@ fn project_resolution_cases_match() {
         ),
         dispatch_project_resolution,
     );
-    assert_all_match("common/project-resolution.ts", stats);
+    assert_all_match("contract/project-resolution.ts", stats);
 }
 
 #[test]
@@ -778,7 +778,7 @@ fn input_format_cases_match() {
         ),
         dispatch_input_format,
     );
-    assert_all_match("common/input-format.ts", stats);
+    assert_all_match("contract/input-format.ts", stats);
 }
 
 /// The fallback a recorded call names, or the original's default when the
@@ -831,7 +831,7 @@ fn chat_modes_cases_match() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/chat-modes"),
         dispatch_chat_modes,
     );
-    assert_all_match("common/chat-modes.ts", stats);
+    assert_all_match("contract/chat-modes.ts", stats);
 }
 
 fn dispatch_agents(function: &str, args: &[Value]) -> Result<Value, CaseError> {
@@ -849,7 +849,7 @@ fn agents_cases_match() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/agents"),
         dispatch_agents,
     );
-    assert_all_match("common/agents.ts", stats);
+    assert_all_match("contract/agents.ts", stats);
 }
 
 fn dispatch_api_providers(function: &str, args: &[Value]) -> Result<Value, CaseError> {
@@ -879,7 +879,7 @@ fn api_providers_cases_match() {
         ),
         dispatch_api_providers,
     );
-    assert_all_match("common/api-providers.ts", stats);
+    assert_all_match("contract/api-providers.ts", stats);
 }
 
 fn dispatch_agent_integration(function: &str, args: &[Value]) -> Result<Value, CaseError> {
@@ -911,5 +911,5 @@ fn agent_integration_cases_match() {
         ),
         dispatch_agent_integration,
     );
-    assert_all_match("common/agent-integration.ts", stats);
+    assert_all_match("contract/agent-integration.ts", stats);
 }

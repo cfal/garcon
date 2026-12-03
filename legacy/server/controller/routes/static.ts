@@ -5,7 +5,7 @@ import { jsonError } from '../../common/http-error.js';
 import type { RouteHandler, RouteMap } from '../lib/http-route-types.js';
 import { createLogger } from '../../common/log.js';
 import { getBasePath, getWebBuildDir } from '../config.js';
-import { renderRuntimeShell } from '../../../../common/runtime-shell.js';
+import { renderRuntimeShell } from '../../../../contract/runtime-shell.js';
 import {
   applyManifestTitle,
   injectAppTitleIntoShell,

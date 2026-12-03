@@ -1,18 +1,18 @@
 import type { AgentProducedRow } from '@garcon/server-agent-interface';
-import type { ChatId } from '../../../../common/chat-id.js';
+import type { ChatId } from '../../../../contract/chat-id.js';
 import {
   extractGarconCommands,
   INTER_AGENT_MESSAGE_NOTICE_TITLE,
   type GarconEdgeCommand,
   type GarconCommandIssue,
-} from '../../../../common/garcon-commands.js';
-import { garconCommandRejectionNotice } from '../../../../common/garcon-command-rejection.js';
+} from '../../../../contract/garcon-commands.js';
+import { garconCommandRejectionNotice } from '../../../../contract/garcon-command-rejection.js';
 import type { LedgerRow, LedgerRowDraft, TranscriptViewId } from './contracts.js';
-import type { GarconStartAgentCommand } from '../../../../common/garcon-start-agent.js';
-import type { GarconResumeAgentCommand } from '../../../../common/garcon-resume-agent.js';
-import type { GarconStopAgentCommand } from '../../../../common/garcon-stop-agent.js';
-import type { GarconScheduleCommand } from '../../../../common/garcon-schedule.js';
-import type { GarconTicketCommand } from '../../../../common/garcon-ticket-command.js';
+import type { GarconStartAgentCommand } from '../../../../contract/garcon-start-agent.js';
+import type { GarconResumeAgentCommand } from '../../../../contract/garcon-resume-agent.js';
+import type { GarconStopAgentCommand } from '../../../../contract/garcon-stop-agent.js';
+import type { GarconScheduleCommand } from '../../../../contract/garcon-schedule.js';
+import type { GarconTicketCommand } from '../../../../contract/garcon-ticket-command.js';
 import {
   chatIdRequestNoticeDraft,
   agentActionRequestNoticeDraft,

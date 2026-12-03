@@ -1,8 +1,8 @@
-import type { ChatSnapshotResponse } from '../../../../common/chat-snapshot.ts';
+import type { ChatSnapshotResponse } from '../../../../contract/chat-snapshot.ts';
 import {
   AssistantMessage, AskUserQuestionToolUseMessage, CliRowMessage, ErrorMessage, PermissionRequestMessage,
   ToolResultMessage, TranscriptNoticeMessage, UserMessage,
-} from '../../../../common/chat-types.ts';
+} from '../../../../contract/chat-types.ts';
 
 export function statusFixture(mode: string, view: ChatSnapshotResponse): ChatSnapshotResponse {
   const timestamp = view.observedAt;

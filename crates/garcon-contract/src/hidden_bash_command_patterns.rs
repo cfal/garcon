@@ -1,4 +1,4 @@
-//! Ports common/hidden-bash-command-patterns.ts.
+//! Ports contract/hidden-bash-command-patterns.ts.
 
 use std::collections::HashSet;
 

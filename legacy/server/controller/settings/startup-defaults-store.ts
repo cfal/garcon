@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import { createLogger } from '../../common/log.js';
 import { bumpRemoteSettingsVersion } from './settings-shared.js';
 import {

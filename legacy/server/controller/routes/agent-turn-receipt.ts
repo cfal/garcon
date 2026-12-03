@@ -2,7 +2,7 @@ import type { CommandLedger } from '../commands/command-ledger.js';
 import { projectAgentTurnReceipt } from '../commands/agent-turn-receipt-projector.js';
 import { jsonError } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';
-import type { AgentTurnReceipt } from '../../../../common/agent-turn-receipt.js';
+import type { AgentTurnReceipt } from '../../../../contract/agent-turn-receipt.js';
 import { CLI_ENVELOPE_BYTES, cliReplyBytes } from '../../remote/transport/cli-protocol.js';
 
 export function createAgentTurnReceiptRoutes(ledger: CommandLedger): RouteMap {

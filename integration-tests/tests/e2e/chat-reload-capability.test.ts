@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { ChatListResponse } from '../../../common/chat-list.js';
-import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
+import type { ChatListResponse } from '../../../contract/chat-list.js';
+import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

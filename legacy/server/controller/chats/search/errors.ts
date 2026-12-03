@@ -1,4 +1,4 @@
-import type { ErrorCode } from '../../../../../common/error-codes.js';
+import type { ErrorCode } from '../../../../../contract/error-codes.js';
 import { DomainError } from '../../../common/domain-error.js';
 
 export type TranscriptSearchUnavailableCode = Extract<

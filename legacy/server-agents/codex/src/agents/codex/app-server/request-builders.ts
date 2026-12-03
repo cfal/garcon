@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { AgentAttachment } from '@garcon/common/agent-execution';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 import {
   GPT_6_2_SOL_MODEL,
   GPT_6_2_ASTRA_MODEL,
@@ -9,7 +9,7 @@ import {
   GPT_6_1_TERRA_MODEL,
   GPT_6_SOL_MODEL,
   GPT_6_LUNA_MODEL,
-} from '@garcon/common/models';
+} from '@garcon/contract/models';
 import type { CodexProviderConfig, CodexStartRequest, CodexThreadConfiguration } from '../runtime-types.js';
 import { codexServiceTier, normalizeCodexServiceTier, type CodexSpeed } from '../service-tier.js';
 import type { CodexSkillRef } from '../slash-command-discovery.js';

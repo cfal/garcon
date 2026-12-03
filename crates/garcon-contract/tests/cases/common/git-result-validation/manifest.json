@@ -1,7 +1,7 @@
 {
-  "module": "common/git-result-validation.ts",
+  "module": "contract/git-result-validation.ts",
   "tests": [
-    "common/__tests__/git-result-validation.test.js",
+    "contract/__tests__/git-result-validation.test.js",
     "crates/garcon-contract/tests/inputs/common/git-result-validation.cases.ts"
   ],
   "inputs": null,
@@ -9,14 +9,14 @@
     {
       "fn": "validateGitResult",
       "argument": 0,
-      "guard": "common/git-request-validation.ts#isGitMethod",
+      "guard": "contract/git-request-validation.ts#isGitMethod",
       "dropped": 1,
       "kept": 0
     },
     {
       "fn": "validateGhResult",
       "argument": 0,
-      "guard": "common/git-request-validation.ts#isGhMethod",
+      "guard": "contract/git-request-validation.ts#isGhMethod",
       "dropped": 2,
       "kept": 0
     }

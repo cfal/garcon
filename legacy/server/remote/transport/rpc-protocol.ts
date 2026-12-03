@@ -1,4 +1,4 @@
-import type { AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope } from '@garcon/common/agent-integration';
+import type { AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
 import type { FileRpcMethods } from './file-protocol.js';
 import { isGitRpcMethod, type GitRpcMethods } from './git-protocol.js';
 import type { TerminalRpcMethods } from './terminal-protocol.js';

@@ -1,7 +1,7 @@
 import { promises as fs, type Dirent } from 'node:fs';
 import path from 'node:path';
 import { createZstdDecompress } from 'node:zlib';
-import { USAGE_RETENTION_DAYS } from '@garcon/common/usage';
+import { USAGE_RETENTION_DAYS } from '@garcon/contract/usage';
 import { hasNodeErrorCode } from '../lib/errors.js';
 import type { EventLoopSteps } from '../shared/event-loop.js';
 import type { Readable } from 'node:stream';

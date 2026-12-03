@@ -1,4 +1,4 @@
-//! Ports `common/garcon-resume-agent.ts`.
+//! Ports `contract/garcon-resume-agent.ts`.
 
 use garcon_js::trim;
 use serde::Serialize;

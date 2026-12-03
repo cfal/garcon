@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseChatMessage, ToolResultMessage } from '@garcon/common/chat-types';
+import { parseChatMessage, ToolResultMessage } from '@garcon/contract/chat-types';
 import { projectSearchMessage } from '@garcon/server-agent-common/search/message-projector';
 import { decodeLedgerRow, encodeLedgerDraft } from '../../../ledger/codec.js';
 

@@ -1,7 +1,7 @@
 {
-  "module": "common/pull-request-reviews.ts",
+  "module": "contract/pull-request-reviews.ts",
   "tests": [
-    "common/__tests__/pull-request-reviews.test.js",
+    "contract/__tests__/pull-request-reviews.test.js",
     "crates/garcon-contract/tests/inputs/common/pull-request-reviews.cases.ts"
   ],
   "inputs": null,

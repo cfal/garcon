@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { ChatMessage } from '../../../../../common/chat-types.js';
-import { boundProjectedMessage, isProjectableMessage, isPublicationGapMessage } from '../../../../../common/transcript-seed.js';
-import { AgentSwitchMessage } from '../../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
+import { boundProjectedMessage, isProjectableMessage, isPublicationGapMessage } from '../../../../../contract/transcript-seed.js';
+import { AgentSwitchMessage } from '../../../../../contract/chat-types.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { writeJsonFileAtomic, syncDirectory } from '../../../common/json-file-store.js';
 import { parseStoredJson } from '../../../common/stored-json.js';

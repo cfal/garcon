@@ -4,7 +4,7 @@ import {
 	buildSidebarChatListProjection,
 	buildSidebarRowModel,
 } from '../src/lib/sidebar/display/sidebar-row-model.js';
-import { matchesChatFilter, parseChatSearch } from '../../common/chat-filter-query.js';
+import { matchesChatFilter, parseChatSearch } from '../../contract/chat-filter-query.js';
 
 const SIZES = [200, 500, 2_000];
 const SAMPLES = Number(process.env.GARCON_PROFILE_SAMPLES ?? 7);

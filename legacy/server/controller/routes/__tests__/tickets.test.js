@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseTicketBootstrap, parseTicketCommentsPage, parseTicketCounts, parseTicketDetail,
-  parseTicketFacets, parseTicketHistoryPage, parseTicketPage } from '../../../../../common/ticket-responses.js';
-import { parseTicketWriteResult } from '../../../../../common/ticket-records.js';
-import { TICKET_LIMITS } from '../../../../../common/tickets.js';
+  parseTicketFacets, parseTicketHistoryPage, parseTicketPage } from '../../../../../contract/ticket-responses.js';
+import { parseTicketWriteResult } from '../../../../../contract/ticket-records.js';
+import { TICKET_LIMITS } from '../../../../../contract/tickets.js';
 import { CHAT_ID, ticketFixture, principal } from '../../tickets/__tests__/fixture.js';
 import { TICKET_ERROR_POLICY, TicketDomainError } from '../../../common/ticket-error.js';
 import { ticketErrorResponse } from '../../tickets/http.js';

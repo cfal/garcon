@@ -5,7 +5,7 @@ import {
   type DeleteChatBoardRequest,
   type ReorderChatBoardsRequest,
   type UpdateChatBoardRequest,
-} from '../../../../common/chat-boards.js';
+} from '../../../../contract/chat-boards.js';
 import { ChatBoardDomainError } from '../chat-boards/errors.js';
 import type { ChatBoardService } from '../chat-boards/service.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';

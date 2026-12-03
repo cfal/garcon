@@ -1,4 +1,4 @@
-import { usageDayFormatter, type AgentUsageReport, type UsageReadRequest } from '../../../../common/usage.ts';
+import { usageDayFormatter, type AgentUsageReport, type UsageReadRequest } from '../../../../contract/usage.ts';
 import { sampleBucket, sampleReport } from '../inputs/common/usage-guards.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`expected Bun 1.4.3, got ${Bun.version}`);

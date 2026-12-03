@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CanvasStore } from '../../../../legacy/server/controller/chat-canvas/store.ts';
-import { parseCanvasContent } from '../../../../common/chat-canvas.ts';
+import { parseCanvasContent } from '../../../../contract/chat-canvas.ts';
 
 const [operation, workspace] = Bun.argv.slice(2);
 if (!workspace) throw new Error('A workspace directory is required');

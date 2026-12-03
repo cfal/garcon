@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import { TranscriptSearchController } from '../../chats/search/controller.ts';
 import { createTranscriptEventFanout } from '../event-fanout.ts';
 import { frozenConversationDrafts } from '../projection.ts';

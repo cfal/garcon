@@ -1,5 +1,5 @@
-import { isRecord } from '@garcon/common/json';
-import { toolResultTextPart } from '@garcon/common/tool-result-content';
+import { isRecord } from '@garcon/contract/json';
+import { toolResultTextPart } from '@garcon/contract/tool-result-content';
 import type { TrackedCall } from './tool-call-snapshot.js';
 
 type Block = Record<string, unknown>;

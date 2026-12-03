@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { effectiveExecutorId } from '../../../common/executors.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';

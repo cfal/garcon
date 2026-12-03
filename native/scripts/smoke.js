@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { GARCON_WS_PROTOCOL, webSocketProtocolsForAuth } from '../../common/ws-auth.ts';
+import { GARCON_WS_PROTOCOL, webSocketProtocolsForAuth } from '../../contract/ws-auth.ts';
 import { prepareWorkflows, checkWorkflows } from './workflows-smoke.js';
 
 const root = resolve(import.meta.dir, '..');

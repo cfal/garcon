@@ -1,11 +1,11 @@
 import type { Database } from 'bun:sqlite';
-import { runtimeTemplateValues } from '../../../../common/template-tokens.js';
-import { createPreamblePrefix } from '../../../../common/preamble-prefix.js';
+import { runtimeTemplateValues } from '../../../../contract/template-tokens.js';
+import { createPreamblePrefix } from '../../../../contract/preamble-prefix.js';
 import {
   renderPreambleContent,
   type PendingPreambleBoundary,
   type Preamble,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import type {
   LedgerRowDraft,
   LedgerUserInputDetail,

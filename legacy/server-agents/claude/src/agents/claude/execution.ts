@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { receiptForCarriedContext } from '@garcon/common/transcript-seed';
-import type { ClaudeThinkingMode } from '@garcon/common/chat-modes';
+import { receiptForCarriedContext } from '@garcon/contract/transcript-seed';
+import type { ClaudeThinkingMode } from '@garcon/contract/chat-modes';
 import {
   AgentIntegrationError,
   type AgentHost,

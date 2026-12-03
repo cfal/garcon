@@ -1,4 +1,4 @@
-import { chatIdCreatedAt } from '../../../../common/chat-id.ts';
+import { chatIdCreatedAt } from '../../../../contract/chat-id.ts';
 import { TranscriptSearchUnavailableError } from '../../../../legacy/server/controller/chats/search/errors.ts';
 import { TranscriptSearchSettingsError } from '../../../../legacy/server/controller/chats/search/settings-coordinator.ts';
 import { createChatSearchRoutes } from '../../../../legacy/server/controller/routes/chat-search-routes.ts';

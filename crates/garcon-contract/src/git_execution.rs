@@ -1,4 +1,4 @@
-//! Ports `common/git-execution.ts`.
+//! Ports `contract/git-execution.ts`.
 use serde::{Deserialize, Serialize};
 
 use crate::gh::{GhMethod, GhResults};

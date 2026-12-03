@@ -1,7 +1,7 @@
 import {
   AssistantMessage, BashToolUseMessage, CommandOutputMessage, CommandResultMessage,
   ToolResultMessage, TranscriptNoticeMessage, UserMessage,
-} from '../../../../common/chat-types.ts';
+} from '../../../../contract/chat-types.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../../legacy/server/controller/ledger/contracts.ts';
 import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 import { TranscriptRenderingWorker } from '../../../../legacy/server/controller/chats/transcript-rendering/client.ts';

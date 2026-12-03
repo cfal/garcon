@@ -1,4 +1,4 @@
-import type { AgentModelOption } from '@garcon/common/agents';
+import type { AgentModelOption } from '@garcon/contract/agents';
 import type { AgentCatalog, AgentLogger } from '@garcon/server-agent-interface';
 
 export interface ModelCatalogOptions {

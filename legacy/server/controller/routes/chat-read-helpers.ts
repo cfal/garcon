@@ -1,4 +1,4 @@
-import { InvalidChatIdError } from '../../../../common/chat-id.js';
+import { InvalidChatIdError } from '../../../../contract/chat-id.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 
 export function requiredSingleParameter(parameters: URLSearchParams, name: string): string {

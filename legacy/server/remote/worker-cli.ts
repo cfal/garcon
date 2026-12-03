@@ -6,8 +6,8 @@ import { createSecureContext } from 'node:tls';
 import { parseArgs } from 'node:util';
 import { executorConnectionUrl, parseConnectionUrl, validateExecutorSocketUrl } from './transport/connection-url.js';
 import type { ExecutorWorkerOptions } from './worker.js';
-import { resolveConfigDirectory } from '../../../common/config-dir.js';
-import { executorDataDirectory } from '../../../common/cli-runtime-paths.js';
+import { resolveConfigDirectory } from '../../../contract/config-dir.js';
+import { executorDataDirectory } from '../../../contract/cli-runtime-paths.js';
 import { readListenerSecret } from './listener-secret.js';
 
 export const EXECUTOR_WORKER_HELP = `Garcon executor

@@ -1,4 +1,4 @@
-import { terminalIdForMessage, type TerminalStreamServerMessage } from "../../../../common/terminal.js";
+import { terminalIdForMessage, type TerminalStreamServerMessage } from "../../../../contract/terminal.js";
 
 export const TERMINAL_STREAM_MAX_PENDING_MESSAGES = 256;
 export const TERMINAL_STREAM_MAX_PENDING_BYTES = 16 * 1024 * 1024;

@@ -1,5 +1,5 @@
 {
-  "module": "common/ws-protocol.ts",
+  "module": "contract/ws-protocol.ts",
   "tests": [
     "legacy/server/runtime/terminals/__tests__/terminal-contracts.test.js"
   ],

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   optionalAgentHandoffRequest, optionalAgentSettings, optionalApiProtocol, optionalPermissionMode,
   optionalThinkingMode, parseAgentHandoffCommandRequest, requiredAgentSettings,
-} from '../../../../../common/chat-execution-command-parsing.ts';
+} from '../../../../../contract/chat-execution-command-parsing.ts';
 
 const settings = { ownerId: 'codex', schemaVersion: 1, values: {} };
 const handoff = {

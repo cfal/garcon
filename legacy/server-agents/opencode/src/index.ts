@@ -1,8 +1,8 @@
-import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
+import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
 import {
   DOCUMENT_FILE_ATTACHMENT_MIME_TYPES,
   VIDEO_FILE_ATTACHMENT_MIME_TYPES,
-} from '@garcon/common/attachments';
+} from '@garcon/contract/attachments';
 import {
   AgentIntegrationError,
   type AgentChatReference,

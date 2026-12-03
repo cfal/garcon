@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { BashToolUseMessage } from '../../../../../common/chat-types.ts';
+import { BashToolUseMessage } from '../../../../../contract/chat-types.ts';
 import { TranscriptLedgerService } from '../../ledger/service.ts';
 import { TranscriptLedgerStore } from '../../ledger/store.ts';
 import { PermissionNotActionableError } from '../../ledger/errors.ts';

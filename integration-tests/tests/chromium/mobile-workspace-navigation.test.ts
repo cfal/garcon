@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { GhStatusResponse } from '../../../common/gh.js';
-import type { GitExecutorScope } from '../../../common/git-execution.js';
+import type { GhStatusResponse } from '../../../contract/gh.js';
+import type { GitExecutorScope } from '../../../contract/git-execution.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 test('keeps the mobile shell full height across non-keyboard viewport discrepancies and resume', async () => {

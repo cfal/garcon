@@ -1,7 +1,7 @@
 import type {
   ChatProcessingEntry,
   ChatProcessingPhase,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 
 interface RunningChatSource {
   isChatRunning(chatId: string): boolean;

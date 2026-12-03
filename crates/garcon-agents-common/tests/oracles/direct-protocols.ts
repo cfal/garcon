@@ -1,4 +1,4 @@
-import type { AgentAttachment } from "../../../../common/agent-execution.ts";
+import type { AgentAttachment } from "../../../../contract/agent-execution.ts";
 import {
   anthropicMessagesUrl, buildAnthropicCompatibleUserContent,
 } from "../../../../legacy/server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts";

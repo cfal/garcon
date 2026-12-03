@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { withTimeout } from '../../support/deferred.js';
 import { GarconTestClient } from '../../support/garcon-client.js';

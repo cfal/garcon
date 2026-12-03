@@ -16,7 +16,7 @@ export class GhDomainError extends Error {
   }
 }
 
-export type * from '../../../../common/gh.js';
+export type * from '../../../../contract/gh.js';
 
 export interface GhCommandOptions {
   timeoutMs?: number;

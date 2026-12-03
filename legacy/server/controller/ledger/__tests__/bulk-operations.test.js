@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AssistantMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../../../contract/chat-types.ts';
 import { getTransactionRollbackFailure } from '../sqlite-operations.ts';
 import {
   LedgerBulkOperationAbandonedError,

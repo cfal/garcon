@@ -66,7 +66,7 @@ The first stage already supports both dial directions, authenticated replay, ind
 | Integrations | [integration-registry.ts](../../legacy/server/runtime/agents/integration-registry.ts) and [directory.ts](../../legacy/server/controller/agents/directory.ts) index by agent ID. | One registry per executor, with explicit executor-qualified lookup. |
 | Run loss | [runtime-router.ts](../../legacy/server/controller/agents/runtime-router.ts) and [server-event-wiring.ts](../../legacy/server/controller/server-event-wiring.ts) treat executor loss globally. | Fail/close only the lost executor's runs and bindings; wake only its queues. |
 | Projects | [project-service.ts](../../legacy/server/runtime/projects/project-service.ts) implements remote inspection/mentions; composition injects one global service. | Select the service by draft target or current chat binding. |
-| Chat selection | [store.ts](../../legacy/server/controller/chats/store.ts), [session-types.ts](../../legacy/server/controller/agents/session-types.ts), and [chat-list.ts](../../common/chat-list.ts) have no executor identity. | Persist optional executor ID and expose effective identity to clients. |
+| Chat selection | [store.ts](../../legacy/server/controller/chats/store.ts), [session-types.ts](../../legacy/server/controller/agents/session-types.ts), and [chat-list.ts](../../contract/chat-list.ts) have no executor identity. | Persist optional executor ID and expose effective identity to clients. |
 | Handoff | [agent-handoff-service.ts](../../legacy/server/controller/agents/agent-handoff-service.ts) changes agent within the single executor. | Compare `(executorId, agentId)` and include destination project path in the same ownership decision. |
 | Model UI | [model-selector-types.ts](../../web/src/lib/components/model-selector/model-selector-types.ts) and [model-catalog-store.svelte.ts](../../web/src/lib/agents/model-catalog-store.svelte.ts) are agent-keyed. | Add executor to values, catalog keys, requests, and recents. |
 | Generation | [generation-effective.ts](../../legacy/server/controller/settings/generation-effective.ts) selects from one global catalog. | Explicit executor selection; Auto considers only Local. |
@@ -88,7 +88,7 @@ For example: `Build Executor -> Codex -> configured endpoint -> chosen model`. T
 Use explicit fields, not encoded agent IDs such as `node:codex`:
 
 ```ts
-// common/executors.ts (new)
+// contract/executors.ts (new)
 export const LOCAL_EXECUTOR_ID = 'local';
 export type ExecutorId = string;
 
@@ -300,7 +300,7 @@ Shutdown first quiesces admissions/dial loops, requests best-effort abort/cleanu
 
 ### Management API
 
-Add typed contracts in `common/executors.ts` and authenticated routes in `legacy/server/controller/routes/executors.ts`:
+Add typed contracts in `contract/executors.ts` and authenticated routes in `legacy/server/controller/routes/executors.ts`:
 
 | API | Purpose |
 | --- | --- |
@@ -422,7 +422,7 @@ Do not change all provider settings to executor-scoped preferences merely becaus
 
 Route `ExecutionProjectService.inspect()` and `resolveFileMentions()` by selected executor. A project identity is `(executorId, portablePath)`, not the path alone. The same `/workspace/app` on two executors denotes two different projects.
 
-Extend [ProjectTarget](../../common/project-resolution.ts), response validation, and project-resolution cache keys:
+Extend [ProjectTarget](../../contract/project-resolution.ts), response validation, and project-resolution cache keys:
 
 ```ts
 type ProjectTarget =
@@ -484,7 +484,7 @@ Add `executorId` to `ModelSelectorValue`, `ModelSelectorChange`, and recent sele
 
 Never-connected/offline executors remain visible in management and on existing selections. Disable new model selection until their first live catalog is available. An existing chat keeps its saved target while offline, with explicit unavailability rather than auto-selecting Local. Ordinary same-executor model changes use the existing configuration flow. Changing executor or integration on an existing chat uses ownership handoff, not a selector-only registry patch.
 
-Extend [GenerationSelectionUiSettings](../../common/settings.ts) and effective generation config with the executor:
+Extend [GenerationSelectionUiSettings](../../contract/settings.ts) and effective generation config with the executor:
 
 ```ts
 interface GenerationSelectionUiSettings {
@@ -583,9 +583,9 @@ Each slice should be a scoped commit with its own focused tests. Do not combine 
 
 ### 1. Identity And Private Configuration
 
-Add `common/executors.ts`, `legacy/server/controller/executors/config-store.ts`, and `connection-url.ts` using the types/parser above. Add optional chat/settings/schedule executor fields and serialization rules. Reject direct chat-executor patching. Wire private CRUD independently of successful connection so the API can represent offline executors.
+Add `contract/executors.ts`, `legacy/server/controller/executors/config-store.ts`, and `connection-url.ts` using the types/parser above. Add optional chat/settings/schedule executor fields and serialization rules. Reject direct chat-executor patching. Wire private CRUD independently of successful connection so the API can represent offline executors.
 
-Primary files: [registry-entry-codec.ts](../../legacy/server/controller/chats/registry-entry-codec.ts), [store.ts](../../legacy/server/controller/chats/store.ts), [settings.ts](../../common/settings.ts), [chat-list.ts](../../common/chat-list.ts), and new executor routes. Test missing/null Local, remote round-trip, invalid IDs, duplicate secrets, permission checks, URL fragment stripping, credential redaction, and no local-field backfill. Add settings/executor contracts on both server and client boundaries, not unchecked JSON casts.
+Primary files: [registry-entry-codec.ts](../../legacy/server/controller/chats/registry-entry-codec.ts), [store.ts](../../legacy/server/controller/chats/store.ts), [settings.ts](../../contract/settings.ts), [chat-list.ts](../../contract/chat-list.ts), and new executor routes. Test missing/null Local, remote round-trip, invalid IDs, duplicate secrets, permission checks, URL fragment stripping, credential redaction, and no local-field backfill. Add settings/executor contracts on both server and client boundaries, not unchecked JSON casts.
 
 ### 2. Connection Lifecycle And Public Worker Mode
 
@@ -629,7 +629,7 @@ Proposed files below are additions unless an existing file is linked. Use synthe
 
 | Test file | Required cases |
 | --- | --- |
-| `common/__tests__/executors.test.js` | ID parsing, null/absent Local, unknown explicit executor not falling back, executor-qualified target/cache keys, public DTO excludes secrets. |
+| `contract/__tests__/executors.test.js` | ID parsing, null/absent Local, unknown explicit executor not falling back, executor-qualified target/cache keys, public DTO excludes secrets. |
 | `legacy/server/remote/transport/__tests__/connection-url.test.ts` | Both descriptor paths, round-trip secret, duplicate/extra fragments, canonical 32-byte decoding, invalid protocol/userinfo/query, ws opt-in, no fragment in WebSocket URL or errors. |
 | `legacy/server/controller/executors/__tests__/config-store.test.ts` | Atomic persistence/private permissions, generated IDs/secrets, listener-secret reuse, duplicates, CRUD/reference conflicts, no Local record. |
 | `legacy/server/controller/executors/__tests__/manager.test.ts` | Local plus two late/offline executors, independent initialization/lifecycle, candidate not ready early, disabled connector cleanup, no overlapping retry loops, stale callbacks ignored. |

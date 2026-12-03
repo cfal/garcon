@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type {
   SnippetsMutationResponse,
   SnippetsSnapshot,
-} from "../../../common/snippets.js";
+} from "../../../contract/snippets.js";
 import { withE2eFixture } from "../../support/e2e-fixture.js";
 import { SpaDriver } from "../../support/spa-driver.js";
 

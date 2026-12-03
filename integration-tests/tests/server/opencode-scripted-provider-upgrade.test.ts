@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { isRecord } from '../../../common/json.js';
+import { isRecord } from '../../../contract/json.js';
 import { assistantContents, messagesOfType } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { FakeCodexModel } from '../../support/fake-codex-model.js';
