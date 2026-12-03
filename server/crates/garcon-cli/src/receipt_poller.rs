@@ -13,7 +13,6 @@ const INITIAL_POLL_DELAY_MS: u64 = 250;
 const MAX_POLL_DELAY_MS: u64 = 2_000;
 const MAX_CONSECUTIVE_TRANSPORT_FAILURES: u8 = 8;
 const MAX_TRANSPORT_RECOVERY_MS: u64 = 30_000;
-const RUNTIME_RECHECK_INTERVAL_MS: u64 = 30_000;
 
 #[async_trait::async_trait(?Send)]
 pub trait ReceiptClient {
@@ -23,11 +22,6 @@ pub trait ReceiptClient {
         turn_id: &str,
         signal: Option<&CancellationToken>,
     ) -> Result<AgentTurnReceipt, GarconClientError>;
-
-    async fn verify_runtime(
-        &self,
-        signal: Option<&CancellationToken>,
-    ) -> Result<bool, GarconClientError>;
 }
 
 #[async_trait::async_trait(?Send)]
@@ -39,13 +33,6 @@ impl ReceiptClient for GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<AgentTurnReceipt, GarconClientError> {
         Self::get_turn_receipt(self, chat_id, turn_id, signal).await
-    }
-
-    async fn verify_runtime(
-        &self,
-        signal: Option<&CancellationToken>,
-    ) -> Result<bool, GarconClientError> {
-        Self::verify_runtime(self, signal).await
     }
 }
 
@@ -76,7 +63,8 @@ impl ReceiptPollerDependencies for SystemReceiptPollerDependencies {
 fn is_retryable(error: &GarconClientError) -> bool {
     match error {
         GarconClientError::Transport(_) => true,
-        GarconClientError::Cli(error) => error.phase == CliErrorPhase::RuntimeVerification,
+        GarconClientError::BeforeDispatch(_) => error.is_retryable_before_dispatch(),
+        GarconClientError::Cli(_) => false,
         GarconClientError::Http(error) => {
             error.retryable || matches!(error.status, 408 | 425 | 429 | 502 | 503 | 504)
         }
@@ -124,7 +112,6 @@ async fn poll_correlated_turn_receipt(
     let mut poll_delay = INITIAL_POLL_DELAY_MS;
     let mut consecutive_failures = 0;
     let mut recovery_started_at = None;
-    let mut last_runtime_check = dependencies.now_ms();
 
     loop {
         if signal.is_some_and(CancellationToken::is_cancelled) {
@@ -152,12 +139,6 @@ async fn poll_correlated_turn_receipt(
             if !matches!(receipt, AgentTurnReceipt::Pending(_)) {
                 return Ok(Some(receipt));
             }
-            if dependencies.now_ms() - last_runtime_check >= RUNTIME_RECHECK_INTERVAL_MS as i64 {
-                if !client.verify_runtime(signal).await? {
-                    return Err(restarted());
-                }
-                last_runtime_check = dependencies.now_ms();
-            }
             Ok(None)
         }
         .await;
@@ -169,23 +150,14 @@ async fn poll_correlated_turn_receipt(
                 if signal.is_some_and(CancellationToken::is_cancelled) {
                     return Err(error);
                 }
+                if error.is_generation_mismatch() {
+                    return Err(restarted(error));
+                }
                 if let GarconClientError::Http(http) = &error {
                     match (http.status, http.error_code.as_deref()) {
-                        (401 | 403, _) => {
-                            verify_runtime(client, signal).await?;
-                            return Err(error);
-                        }
+                        (401 | 403, _) => return Err(error),
                         (404, Some("TURN_RECEIPT_NOT_FOUND")) => {
-                            let same = client.verify_runtime(signal).await.map_err(|cause| {
-                                CliError::new(CliErrorPhase::TransportRecovery,
-                                    "the accepted chat may still be running, but Garcon could not be verified after its turn receipt disappeared",
-                                    CliExitCode::ConnectionFailure).with_cause(cause)
-                            })?;
-                            return Err(if same {
-                                polling_error("the accepted turn receipt is unavailable on the verified Garcon instance").with_cause(error).into()
-                            } else {
-                                restarted()
-                            });
+                            return Err(polling_error("the accepted turn receipt is unavailable on the verified Garcon instance").with_cause(error).into());
                         }
                         (410, Some("TURN_RESULT_EXPIRED")) => return Err(
                             polling_error("the turn result expired before the CLI could read it; view the complete transcript in Garcon").with_cause(error).into(),
@@ -198,9 +170,6 @@ async fn poll_correlated_turn_receipt(
                 }
                 consecutive_failures += 1;
                 recovery_started_at.get_or_insert_with(|| dependencies.now_ms());
-                if verify_runtime(client, signal).await? {
-                    last_runtime_check = dependencies.now_ms();
-                }
                 if consecutive_failures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES {
                     return Err(recovery_failure().with_cause(error).into());
                 }
@@ -221,20 +190,6 @@ async fn poll_correlated_turn_receipt(
     }
 }
 
-async fn verify_runtime(
-    client: &dyn ReceiptClient,
-    signal: Option<&CancellationToken>,
-) -> Result<bool, GarconClientError> {
-    match client.verify_runtime(signal).await {
-        Ok(true) => Ok(true),
-        Ok(false) => Err(restarted()),
-        Err(GarconClientError::Cli(error)) if error.phase == CliErrorPhase::TransportRecovery => {
-            Err(error.into())
-        }
-        Err(_) => Ok(false),
-    }
-}
-
 fn recovery_failure() -> CliError {
     CliError::new(
         CliErrorPhase::TransportRecovery,
@@ -243,12 +198,13 @@ fn recovery_failure() -> CliError {
     )
 }
 
-fn restarted() -> GarconClientError {
+fn restarted(cause: GarconClientError) -> GarconClientError {
     CliError::new(
         CliErrorPhase::TransportRecovery,
         "Garcon restarted while the turn was running",
         CliExitCode::ConnectionFailure,
     )
+    .with_cause(cause)
     .into()
 }
 
