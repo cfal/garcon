@@ -353,7 +353,7 @@ the binary still has no runtime dependency on system libraries beyond libc.
 
 ## ADR-017: One core thread
 
-Status: accepted (2026-11-27)
+Status: accepted (2026-11-27); amended (2026-12-03, migration to multi-threaded controller in progress)
 
 Context: The original's invariants assume one event loop: code between two
 awaits runs to completion, and admission fences, queue transitions, and
@@ -370,6 +370,30 @@ original uses a Worker or `EventLoopSteps`.
 Consequences: The first pass is a faithful translation and adds no races the
 original does not have. Throughput is bounded by one core, as it is today;
 revisit in the reshape pass after the lift.
+
+### Amendment: Multi-threaded controller destination
+
+Status: accepted by the user (2026-12-03)
+
+**What is superseded:** ADR-017 achieved its lift goal: a verifiable, race-free translation of the single-threaded original. It is superseded as the controller's permanent execution model. Specifically, the following assumptions are retired over the migration rather than preserved:
+- One core thread as the controller's long-term runtime flavor;
+- Shared lock-free `Rc`/`RefCell` state accessed by convention across independent controller tasks;
+- Synchronous SQLite and filesystem-dependent storage lifecycle work on the controller loop;
+- Implicit run-to-completion between two `.await` points as the enforcement mechanism for admission fences, commit-to-publication ordering, and deletion/replacement safety.
+
+**Destination:** The controller (`garcon-controller` and the controller half of `garcon-server`) moves to a standard multi-threaded Tokio runtime (`Builder::new_multi_thread()`) with explicit ownership expressed in types:
+- **Per-chat settlement owner (`ChatOwner`):** One bounded owner task per active chat serializes final checks, SQLite commit, local state effects, and ordered publication registration (bounded by bytes and item count, with reserved capacity for `Stop`, completions, and drain). The owner suspends only on tracked ledger operations; it never awaits provider calls, link I/O, external coordinators, registry flushes, or peer socket sends.
+- **External orchestration and non-blocking link receipt:** Multi-chat and workspace workflows (fork, handoff, delegated child turns, workspace relations, deletion) run in external coordinators holding structured re-entry tokens and reservations, never awaiting one chat's owner from another's. The shared executor link receive driver never awaits chat mailbox capacity; remote ACK and reconnect resume advance only over a contiguous settled frontier.
+- **Async-only `Send + Sync` storage handles:** Per-chat SQLite runs on a bounded blocking pool with per-chat logical FIFO ordering, idle LRU residency separated from active in-flight pins, and separate typed capabilities for creating writes (owner only), hidden fork staging, and incarnation-bound `open_existing` paged reads. Singleton `tickets` and `pull_request_reviews` databases run on one dedicated blocking thread each; `garcon-search` retains its two dedicated threads. Started blocking operations own their pin, settlement, and workspace-lease token through actual completion, draining unboundedly before file rename, reopen, or workspace lease release.
+- **Owned executor boundary:** An owned `Send + Sync` `ExecutorFacade` replaces `Rc`-returning facets on `ExecutionRuntimeApi`. During migration, in-process Local runs on one named, joined current-thread OS thread with bounded typed request/reply/producer channels and an independently serviced bounded reverse credential/callback channel; the standalone `garcon-executor` worker remains single-threaded until provider migration proceeds one adapter family at a time.
+- **Parallel HTTP/WS edge and musl allocator:** Hyper (`TokioExecutor`) and per-peer WebSocket tasks run across worker threads while preserving aggregate drained-byte backpressure semantics. Static Linux musl canary builds adopt a benchmark-verified allocator subject to explicit idle and loaded RSS ceilings.
+
+**What stays in force until the flip:**
+- **Single-threaded runtime during Milestone 1–4:** The controller continues running on `current_thread` + `LocalSet` (and `ChatOwner` begins as a `spawn_local` task retaining `Rc` internals) while three vertical slices (append with publication, two-chat fork, deletion racing a paged read) prove the invariants on `main` and extract the real interfaces before any `Send` conversion or runtime flip.
+- **No dual writer and no dual publishing path:** Every migrated operation family routes exclusively through its owner/coordinator with its legacy direct path removed. `CommitNotifications` (Q1) -> `ChatTaskQueue` (Q2) remains the sole publication authority until every producer and lifecycle-only registrar has moved to a proved replacement passing captured-prefix order tests. Live SQLite writes remain synchronous on the controller loop until every writer family for a chat shares the per-chat settlement owner; truthful producer completion and contiguous remote settled-frontier ACK/resume take effect at the first asynchronous mailbox handoff.
+- **Contract, panic, overload, and flip gates:** ADR-033 (strict causal edges never relaxed; commuting swaps narrowly documented with dual review; native-only winners require explicit owner decision) and ADR-034 (panic containment and guard-based cleanup, using non-poisoning locks across threads) remain in force throughout. Unlike the TypeScript reference (which queues `POST /api/v1/chats/rows` unboundedly on its per-chat lock), the native owner enforces bounded admission (initially 8 requests / 512 KiB per chat and 128 requests / 8 MiB per workspace, charging UTF-8 content and title after adoption and counting the in-flight command) and rejects excess pre-admission offers with retryable `503 TRANSCRIPT_WORK_BUSY` as a definite mutation rejection (not an unknown outcome). Changing the controller's default runtime from `current_thread` to `multi_thread` requires passing every per-step, per-platform (Linux glibc, static Linux musl on both `garcon-server` and `garcon-controller`, native Windows, and macOS), falsification, and three-way performance/memory gate on the same candidate revision.
+
+The [CLI row owner saturation policy](../../integration-tests/tests/owner-proof/chat-row-owner.test.ts) runs with `bun run --cwd integration-tests test:owner-proof`, using native binaries built with `garcon-execution/test-support,garcon-ledger/test-support` for the held schedules. The owner limits post-adoption work, not HTTP ingress memory.
 
 ## ADR-018: One contract crate; the CLI is ported last
 

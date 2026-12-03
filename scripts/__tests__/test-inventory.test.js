@@ -34,6 +34,7 @@ const lanes = [
   { name: 'webkit', include: ['integration-tests/tests/webkit/*.test.ts'] },
   { name: 'search scale', include: ['integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts'] },
   { name: 'search endurance', include: ['integration-tests/tests/search-gate/transcript-search-v9-endurance.test.ts'] },
+  { name: 'owner proof', include: ['integration-tests/tests/owner-proof/chat-row-owner.test.ts'] },
 ];
 const pattern = name => lanes.find(lane => lane.name === name).include[0];
 const integrationPattern = name => pattern(name).replace(/^integration-tests\//, '');
@@ -67,6 +68,7 @@ test('inventory patterns match the executable discovery commands', () => {
     'test:webkit': `bun ../scripts/run-test-files.js '${integrationPattern('webkit')}' --max-concurrency=1 --timeout=120000`,
     'test:search-gate': `bun test --max-concurrency=1 --timeout=900000 ${integrationPattern('search scale')}`,
     'test:search-endurance': `bun test --max-concurrency=1 --timeout=2400000 ${integrationPattern('search endurance')}`,
+    'test:owner-proof': `bun test --max-concurrency=1 ${integrationPattern('owner proof')}`,
     'test:live': 'bun run test:live:claude && bun run test:live:codex && bun run test:live:opencode',
   });
   for (const { directory, timeout } of directoryLanes) {

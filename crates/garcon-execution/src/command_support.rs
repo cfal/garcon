@@ -97,6 +97,19 @@ impl CommandSupport {
         let deadline = interactive_deadline_at((self.now)());
         let lock = self.chat_mutation_lock.clone();
         let keys: Vec<_> = chat_ids.iter().map(|id| format!("chat:{id}")).collect();
+        #[cfg(feature = "test-support")]
+        let lock_observation = crate::chat_owner::test_driver::workflow_wait_observation(&keys);
+        #[cfg(feature = "test-support")]
+        let work = {
+            let observation = lock_observation.clone();
+            move |deadline| async move {
+                if let Some((keys, entered)) = observation {
+                    entered.set(true);
+                    crate::chat_owner::test_driver::workflow_lock_acquired(&keys).await;
+                }
+                work(deadline).await
+            }
+        };
         let mut operation = Box::pin(self.tasks.track_future(async move {
             let keys: Vec<_> = keys.iter().map(String::as_str).collect();
             lock.run_exclusive_many(&keys, || work(deadline)).await
@@ -104,6 +117,12 @@ impl CommandSupport {
         // Enter the FIFO lock on this turn, as KeyedPromiseLock does.
         if let Some(result) = operation.as_mut().now_or_never() {
             return result;
+        }
+        #[cfg(feature = "test-support")]
+        if let Some((keys, entered)) = lock_observation
+            && !entered.get()
+        {
+            crate::chat_owner::test_driver::workflow_lock_wait(&keys);
         }
         // The operation keeps the lock through settlement after a request drops.
         tokio::task::spawn_local(operation).await?

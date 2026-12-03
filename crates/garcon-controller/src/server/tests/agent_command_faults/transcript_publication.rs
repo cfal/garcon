@@ -178,7 +178,7 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                 .enumerate()
                 {
                     f.ledger
-                        .append_chat_row(
+                        .append_chat_row_for_test(
                             CHAT,
                             AppendChatRowInput {
                                 view_id: &f.view,

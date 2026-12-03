@@ -206,7 +206,7 @@ async fn suppresses_resend_candidates_in_commit_broadcasts_while_processing() {
             let view = fixture.store.current_view(CHAT).unwrap().unwrap();
             fixture
                 .ledger
-                .append_chat_row(
+                .append_chat_row_for_test(
                     CHAT,
                     AppendChatRowInput {
                         view_id: &view.view_id,

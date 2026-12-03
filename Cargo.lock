@@ -1565,6 +1565,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-ledger",
  "indexmap",
  "libc",
  "rusqlite",
