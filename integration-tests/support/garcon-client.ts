@@ -121,11 +121,11 @@ import {
 } from './startup-preferences-observer.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
-import type { ClientTrace } from '../../parity/src/trace-sink.js';
-import type { Json } from '../../parity/src/wildcard.js';
+import type { ClientTrace } from '../../server/parity/src/trace-sink.js';
+import type { Json } from '../../server/parity/src/wildcard.js';
 
 const traceDirectory = process.env.GARCON_TEST_TRACE_DIR;
-const traceTools = traceDirectory ? await import('../../parity/src/trace-sink.js') : null;
+const traceTools = traceDirectory ? await import('../../server/parity/src/trace-sink.js') : null;
 if (traceTools) await traceTools.installTraceTestContext();
 
 export interface HttpExchange {
@@ -927,15 +927,27 @@ export class GarconTestClient {
     phases: readonly TranscriptSearchPhase[],
     options: { timeoutMs: number; matches?: (status: TranscriptSearchStatusResponse) => boolean } & RequestTraceOptions,
   ): Promise<TranscriptSearchStatusResponse> {
+    return this.waitForSearchStatus(
+      (status) => phases.includes(status.phase) && (options.matches?.(status) ?? true),
+      `search phase ${JSON.stringify(phases)}`,
+      options,
+    );
+  }
+
+  async waitForSearchStatus(
+    matches: (status: TranscriptSearchStatusResponse) => boolean,
+    description: string,
+    options: { timeoutMs: number } & RequestTraceOptions,
+  ): Promise<TranscriptSearchStatusResponse> {
     const deadline = Date.now() + options.timeoutMs;
     let last: TranscriptSearchStatusResponse | null = null;
     while (Date.now() < deadline) {
       last = await this.request<TranscriptSearchStatusResponse>('GET', '/api/v1/chats/search/status', undefined, options);
-      if (phases.includes(last.phase) && (options.matches?.(last) ?? true)) return last;
+      if (matches(last)) return last;
       await Bun.sleep(250);
     }
     throw new Error(
-      `Timed out waiting for search phase ${JSON.stringify(phases)} to match. Last: ${JSON.stringify(last)}`,
+      `Timed out waiting for ${description} to match. Last: ${JSON.stringify(last)}`,
     );
   }
 

@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
 import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
@@ -70,7 +70,6 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(performance.now() - requested).toBeLessThan(29_000);
         expect((await client.listChats()).sessions.some((chat) => chat.id === chatId)).toBe(false);
         proxy!.restore();
-        proxy!.disconnect();
       }, {
         executionBackend,
         interceptExecutorConnection: async (url) => { proxy = await tcpLinkProxy(url); return proxy.url; },

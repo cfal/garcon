@@ -74,15 +74,19 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
       const stopCursor = fixture.client.markEvents();
       const stop = await fixture.client.runDirectChat({ chatId: parent, content: 'Stop synthetic child.', agent });
       await stopEmission.received;
-      heldChild.expectAbort();
+      const childAborted = heldChild.expectAbort();
       stopEmission.releaseText(`Synthetic stop issued.\n<garcon-stop-agent chat-id="${child}"${remove ? ' remove="true"' : ''} />`);
+      await Promise.all([
+        childAborted,
+        remove
+          ? fixture.client.waitForEvent((event): event is ServerWsMessage => event.type === 'chat-session-deleted' && event.chatId === child,
+            'delegated child deleted', { afterIndex: stopCursor })
+          : fixture.client.waitForSessionStopped(child, { afterIndex: stopCursor }),
+      ]);
       if (remove) {
-        await fixture.client.waitForEvent((event): event is ServerWsMessage => event.type === 'chat-session-deleted' && event.chatId === child,
-          'delegated child deleted', { afterIndex: stopCursor });
         expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === child)).toBe(false);
         expect(await throwingRejectionOf(fixture.client.getMessages(child))).toThrow();
       } else {
-        await fixture.client.waitForSessionStopped(child, { afterIndex: stopCursor });
         expect(userContents((await fixture.client.getMessages(child)).messages)).toEqual(['Synthetic child task.']);
       }
       await fixture.client.waitForTurnTerminal(parent, stop.turnId!, { afterIndex: stopCursor });
@@ -137,9 +141,9 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await ack.received;
     await fixture.client.enqueueNew(child, 'Synthetic queued work.');
     const pending = await fixture.client.getExecutionControl(child);
-    childRun.expectAbort();
+    const childAborted = childRun.expectAbort();
     ack.releaseText(`<garcon-stop-agent chat-id="${child}" remove="${remove}" />`);
-    const interrupted = await childOutcome(fixture, parent, 'pending', 'interrupted', cursor);
+    const [, interrupted] = await Promise.all([childAborted, childOutcome(fixture, parent, 'pending', 'interrupted', cursor)]);
     expect(interrupted).toMatchObject({ reason: remove ? 'chat-deleted' : 'user-stop',
       output: { availability: 'unavailable', reason: 'no-final-response' } });
     await terminal.received;

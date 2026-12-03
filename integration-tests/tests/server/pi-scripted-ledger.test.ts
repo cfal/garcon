@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ChatSessionStoppedMessage } from '../../../common/ws-events.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -186,8 +187,14 @@ test('records one core interruption before a held Pi turn can finish', async () 
         expect(value(terminals[0]!)).toMatchObject({ outcome: 'interrupted', origin: 'core' });
         expect(terminals[0]!.ordinal).toBe(rows.at(-1)!.ordinal);
         expect(rows.some(row => row.kind === 'provider-row')).toBe(false);
+        const beforeIdleStop = fixture.client.markEvents();
         const idleStop = await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
         expect(idleStop.outcome).toBe('already-idle');
+        await fixture.client.waitForEvent(
+          (event): event is ChatSessionStoppedMessage => event.type === 'chat-session-stopped' && event.chatId === chatId
+            && event.intent === 'stop' && event.outcome === 'already-idle',
+          'second Stop chat-session-stopped (already-idle)', { afterIndex: beforeIdleStop },
+        );
         expect(readRows(fixture, chatId)).toEqual(rows);
       } finally { held.release(); }
     }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });

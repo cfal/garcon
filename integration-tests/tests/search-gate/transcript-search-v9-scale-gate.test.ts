@@ -23,10 +23,14 @@ import {
   createSearchPrefixPerformanceFixture,
   type SearchPrefixPerformanceFixture,
 } from '../../support/search-prefix-performance-fixture.js';
-import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import {
+  withIntegrationFixture,
+  type GarconRestartTimings,
+  type IntegrationFixture,
+} from '../../support/integration-fixture.js';
 import { cpuSecondsOf, rssBytesOf, sampleDuty, trackPeakRss } from '../../support/process-probes.js';
-import { TranscriptSearchService } from '../../../legacy/server-agents/common/src/search/transcript-search-service.js';
-import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
+import { TranscriptSearchService } from '../../../server/legacy/server-agents/common/src/search/transcript-search-service.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../server/legacy/server-agents/common/src/search/schema.js';
 
 const LISTEN_BUDGET_MS = 60_000;
 const BUILD_BUDGET_MS = 180_000;
@@ -192,13 +196,20 @@ function searchService(workspaceDirectory: string): TranscriptSearchService {
   });
 }
 
+function checkListenBudget(label: string, timings: GarconRestartTimings): void {
+  console.log(`[search scale] ${label}: close=${timings.closeMs.toFixed(1)} ms, `
+    + `seed=${timings.seedMs.toFixed(1)} ms, listen=${timings.listenMs.toFixed(1)} ms, `
+    + `reconnect=${timings.reconnectMs.toFixed(1)} ms`);
+  expect(timings.listenMs).toBeLessThan(LISTEN_BUDGET_MS);
+}
+
 test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and idempotent', async () => {
   await withIntegrationFixture('transcript-search-v9-scale-gate', async (fixture) => {
     const corpus = await createSearchCorpusChats(fixture, SEARCH_CORPUS_TIER_M);
     await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
     let totals = { rows: 0, bodyBytes: 0 };
-    const restartStarted = performance.now();
     await fixture.restartGarcon({
+      onTimings: (timings) => checkListenBudget('cold restart', timings),
       beforeStart: async () => {
         totals = await bulkAppendCorpusRows(
           fixture.dirs.workspace,
@@ -211,14 +222,7 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
         });
       },
     });
-    expect(performance.now() - restartStarted).toBeLessThan(LISTEN_BUDGET_MS);
     expect(totals.rows).toBeGreaterThan(100_000);
-
-    const initial = await fixture.client.waitForSearchPhase(['rebuilding'], { timeoutMs: 10_000 });
-    expect(initial.resync?.totalChats).toBeGreaterThanOrEqual(
-      SEARCH_CORPUS_TIER_M.denseChats + SEARCH_CORPUS_TIER_M.sparseChats,
-    );
-    expect(initial.resync!.completedChats).toBeLessThan(initial.resync!.totalChats);
 
     const pid = fixture.garcon.pid;
     if (!pid) throw new Error('Garcon process has no pid');
@@ -227,31 +231,25 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     const buildCpuStart = await cpuSecondsOf(pid);
     const buildStarted = performance.now();
 
-    let during: Awaited<ReturnType<typeof fixture.client.timedSearchChats>> | null = null;
-    const duringDeadline = Date.now() + 60_000;
-    while (Date.now() < duringDeadline) {
-      const status = await fixture.client.waitForSearchPhase(
-        ['rebuilding', 'ready', 'degraded'],
-        { timeoutMs: 5_000 },
-      );
-      if (status.phase !== 'rebuilding') break;
-      if (status.chats.indexed >= 1) {
-        during = await fixture.client.timedSearchChats({ query: corpus.markerTerm, limit: 50 });
-        break;
-      }
-      await Bun.sleep(200);
-    }
-    expect(during).not.toBeNull();
-    expect(during!.status).toBe(200);
-    expect(during!.elapsedMs).toBeLessThan(FIRST_SEARCH_BUDGET_MS);
-    expect(during!.body.results.length).toBeGreaterThanOrEqual(1);
-    // Held Worker tests cover partial populations; this request may also observe convergence.
-    const coverage = during!.body.index;
+    // First searchable coverage persists through convergence. Held indexer tests exercise partial builds.
+    const initial = await fixture.client.waitForSearchStatus(
+      ({ chats }) => chats.indexed >= 1,
+      'indexed chat coverage',
+      { timeoutMs: 60_000 },
+    );
+    expect(initial.chats.total).toBeGreaterThanOrEqual(
+      SEARCH_CORPUS_TIER_M.denseChats + SEARCH_CORPUS_TIER_M.sparseChats,
+    );
+    const first = await fixture.client.timedSearchChats({ query: corpus.markerTerm, limit: 50 });
+    expect(first.status).toBe(200);
+    expect(first.elapsedMs).toBeLessThan(FIRST_SEARCH_BUDGET_MS);
+    // The first indexed chat can be sparse and have no match for this marker.
+    const coverage = first.body.index;
     expect(coverage.indexedChatCount).toBeGreaterThanOrEqual(1);
     expect(coverage.failedChatCount).toBe(0);
     expect(coverage.unsupportedChatCount).toBe(0);
     expect(coverage.indexedChatCount + coverage.pendingChatCount + coverage.unindexedChatCount)
-      .toBe(initial.resync!.totalChats);
+      .toBe(initial.chats.total);
 
     for (let probe = 0; probe < 5; probe += 1) {
       const runtime = await fixture.client.timedGet('/api/v1/chats/search/status');
@@ -407,9 +405,9 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     expect(idle.cpuMs / idle.wallMs).toBeLessThan(IDLE_DUTY_CEILING);
     expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
 
-    const secondRestartStarted = performance.now();
-    await fixture.restartGarcon();
-    expect(performance.now() - secondRestartStarted).toBeLessThan(LISTEN_BUDGET_MS);
+    await fixture.restartGarcon({
+      onTimings: (timings) => checkListenBudget('warm restart', timings),
+    });
     const listenedAt = performance.now();
     await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: RESTART_READY_BUDGET_MS });
     expect(performance.now() - listenedAt).toBeLessThan(RESTART_READY_BUDGET_MS);

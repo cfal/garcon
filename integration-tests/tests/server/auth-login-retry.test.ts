@@ -13,12 +13,14 @@ import {
   withIntegrationFixture,
   type IntegrationDirectories,
 } from '../../support/integration-fixture.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 
 const SIGN_IN_URL = 'https://example.test/authorize/synthetic-claude-login';
 const INCOMPLETE_CODE_ERROR = 'Paste the complete authorization code, including the # suffix, and submit it again.';
 const REJECTED_CODE = 'synthetic-rejected-code#synthetic-suffix';
 const ACCEPTED_CODE = 'synthetic-accepted-code#synthetic-suffix';
 const ACCOUNT_LABEL = 'synthetic-claude-account@example.test';
+const STATUS_POLL = { timeoutMs: 10_000, intervalMs: 20 };
 
 interface LoginProcessOwner {
   pid: number;
@@ -86,7 +88,8 @@ test(`Claude auth HTTP recovers a rejected code on its executor (${executionBack
     const rejected = await complete(REJECTED_CODE);
     expect(rejected.status).toBe(200);
     expect(await rejected.json() as AgentAuthLoginCompleteResult).toEqual({ submitted: true, sessionId: launched.sessionId });
-    await waitFor('the rejected code reaches the CLI', () => readCodes(stateDir), codes => codes.length === 1);
+    await waitForStableState('the rejected code reaches the CLI', () => readCodes(stateDir),
+      codes => codes.length === 1, STATUS_POLL);
     expect(await sessionStatus()).toMatchObject({
       state: 'running', sessionId: launched.sessionId, completionPending: true,
     });
@@ -98,8 +101,9 @@ test(`Claude auth HTTP recovers a rejected code on its executor (${executionBack
     expect(await readCodes(stateDir)).toEqual([REJECTED_CODE]);
 
     await writeFile(join(stateDir, 'release-rejection'), 'release');
-    await waitFor('the CLI rejection allows a retry', sessionStatus, result =>
-      result.state === 'running' && !result.completionPending && result.retryableError === INCOMPLETE_CODE_ERROR);
+    await waitForStableState('the CLI rejection allows a retry', sessionStatus,
+      result => result.state === 'running' && !result.completionPending && result.retryableError === INCOMPLETE_CODE_ERROR,
+      STATUS_POLL);
     expect(await status()).toMatchObject({
       state: 'running', sessionId: launched.sessionId, completionPending: false, retryableError: INCOMPLETE_CODE_ERROR,
       deviceAuth: launched.deviceAuth,
@@ -108,7 +112,8 @@ test(`Claude auth HTTP recovers a rejected code on its executor (${executionBack
     const accepted = await complete(ACCEPTED_CODE);
     expect(accepted.status).toBe(200);
     expect(await accepted.json() as AgentAuthLoginCompleteResult).toEqual({ submitted: true, sessionId: launched.sessionId });
-    await waitFor('the accepted code reaches the CLI', () => readCodes(stateDir), codes => codes.length === 2);
+    await waitForStableState('the accepted code reaches the CLI', () => readCodes(stateDir),
+      codes => codes.length === 2, STATUS_POLL);
     expect(await sessionStatus()).toMatchObject({
       state: 'running', sessionId: launched.sessionId, completionPending: true,
     });
@@ -119,7 +124,8 @@ test(`Claude auth HTTP recovers a rejected code on its executor (${executionBack
     const { executors } = await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
     const instanceId = executors.find(executor => executor.id === executorId)?.instanceId;
     if (!instanceId) throw new Error('Missing sign-in executor instance');
-    const succeeded = await waitFor('successful sign-in', sessionStatus, result => result.state === 'succeeded');
+    const succeeded = await waitForStableState('successful sign-in', sessionStatus,
+      result => result.state === 'succeeded', STATUS_POLL);
     if (succeeded.state !== 'succeeded') throw new Error('Missing terminal login status');
     expect(succeeded).toEqual({
       state: 'succeeded', running: false, sessionId: launched.sessionId,
@@ -149,7 +155,8 @@ test(`Claude auth HTTP recovers a rejected code on its executor (${executionBack
         text => JSON.parse(text) as LoginProcessOwner,
         () => null,
       );
-      if (owner) await waitFor('owned login process cleanup', async () => processRunning(owner.pid), running => !running);
+      if (owner) await waitForStableState('owned login process cleanup', async () => processRunning(owner.pid),
+        running => !running, STATUS_POLL);
     },
   });
 }, 60_000);
@@ -170,17 +177,6 @@ function processRunning(pid: number): boolean {
     if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
     throw error;
   }
-}
-
-async function waitFor<T>(description: string, read: () => Promise<T>, matches: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 10_000;
-  let last: T | undefined;
-  while (Date.now() < deadline) {
-    last = await read();
-    if (matches(last)) return last;
-    await Bun.sleep(20);
-  }
-  throw new Error(`Timed out waiting for ${description}. Last value: ${JSON.stringify(last)}`);
 }
 
 function authCliSource(stateDir: string): string {

@@ -12,7 +12,7 @@ function createPiHome() {
 }
 
 async function discover(home: string, env: Record<string, string> = {}): Promise<SharedModelOption[]> {
-  const modulePath = new URL('../../../legacy/server-agents/pi/src/agents/pi/pi-models.ts', import.meta.url).href;
+  const modulePath = new URL('../../../server/legacy/server-agents/pi/src/agents/pi/pi-models.ts', import.meta.url).href;
   const proc = Bun.spawn([process.execPath, '--no-install', '-e', `
     const { getPiAvailableModels } = await import(${JSON.stringify(modulePath)});
     console.log(JSON.stringify(await getPiAvailableModels(${JSON.stringify(PI_BINARY)})));

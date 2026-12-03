@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AgentChildOutcomeNoticeDetail } from '../../../common/garcon-agent-result.js';
 import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../common/ws-events.js';
-import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/chats/registry-contracts.js';
+import type { ChatRegistrySnapshot } from '../../../server/legacy/server/controller/chats/registry-contracts.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -100,9 +100,8 @@ describe('delegated snapshot turns and results', () => {
           && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Pending admission observed.'),
         'pending acknowledgment consumed', { afterIndex: cursor },
       );
-      child.expectAbort();
       const requestCount = model.requests().length;
-      await fixture.restartGarcon();
+      await Promise.all([child.expectAbort(), fixture.restartGarcon()]);
       expect(model.requests()).toHaveLength(requestCount);
       expect((await fixture.client.getChatSnapshot(admitted.chatId)).chat.title).toBe('Synthetic pending child');
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === admitted.chatId)?.parentChatId)

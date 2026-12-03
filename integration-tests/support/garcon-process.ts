@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
@@ -21,6 +22,7 @@ export interface GarconProcessOptions {
   redactEnvironmentValues?: boolean;
   authentication?: 'existing';
   port?: number;
+  probeListener?: boolean;
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
@@ -92,8 +94,8 @@ export async function pumpLines(
 
 export function controllerLaunch(repoRoot: string) {
   const controller = process.env.GARCON_TEST_CONTROLLER ?? 'original';
-  if (controller === 'original') return { controller, command: [process.execPath, 'legacy/server/main.ts'] };
-  const releaseBinary = join(repoRoot, 'target/release/garcon-server');
+  if (controller === 'original') return { controller, command: [process.execPath, 'server/legacy/server/main.ts'] };
+  const releaseBinary = join(repoRoot, 'server/target/release/garcon-server');
   if (controller === 'rust') {
     return {
       controller,
@@ -110,6 +112,7 @@ export class GarconProcess {
   readonly #stderrPump: Promise<void>;
   #baseUrl = '';
   #startedAt = 0;
+  #listenerTiming: { spawnedAt: number; probedAt: number } | undefined;
   #authToken: string | null = null;
   #credentials: { username: string; password: string } | null = null;
   #expectedExit = false;
@@ -156,6 +159,7 @@ export class GarconProcess {
     const workspaceArguments = options.workspaceName
       ? ['--workspace', options.workspaceName]
       : ['--workspace-dir', options.workspaceDir];
+    const spawnedAt = performance.now();
     const child = Bun.spawn({
       cmd: [
         ...launch.command,
@@ -190,6 +194,19 @@ export class GarconProcess {
       );
       instance.#baseUrl = started.baseUrl;
       instance.#startedAt = started.startedAt;
+      if (options.probeListener) {
+        const { hostname, port } = new URL(started.baseUrl);
+        const socket = createConnection({ host: hostname, port: Number(port) || 80 });
+        try {
+          await withTimeout(new Promise<void>((resolve, reject) => {
+            socket.once('connect', resolve);
+            socket.once('error', reject);
+          }), options.startupTimeoutMs ?? 20_000, () => 'Timed out probing the Garcon listener.');
+          instance.#listenerTiming = { spawnedAt, probedAt: performance.now() };
+        } finally {
+          socket.destroy();
+        }
+      }
       if (credentials) instance.#authToken = await fixtureAuthToken(instance.#baseUrl, credentials);
       instance.#credentials = credentials;
       return instance;
@@ -205,6 +222,10 @@ export class GarconProcess {
 
   get startedAt(): number {
     return this.#startedAt;
+  }
+
+  get listenerTiming() {
+    return this.#listenerTiming;
   }
 
   get authToken(): string | null {

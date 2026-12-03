@@ -1,0 +1,391 @@
+use std::{
+    collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::LazyLock,
+    time::Instant,
+};
+
+use garcon_base::{
+    event_loop_stalls::STALL_REPORT_THRESHOLD_MS,
+    log::{Logger, ScopedLogger, create_logger},
+};
+use garcon_js::path::native;
+use indexmap::IndexMap;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Serialize;
+
+use crate::{
+    connection_entry::{ConnectionCloseAttempt, ConnectionEntry, ViewRecord},
+    contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
+    directories::{chmod, ensure_ledger_chat_directory},
+    errors::LedgerError,
+    file_stat::stat_size_if_exists,
+    session_query::SESSION_INDEX_SQL,
+    sqlite_operations::{
+        LedgerResult, SqliteError, as_error, next_ordinal, non_negative_integer, run_query,
+        run_transaction,
+    },
+    ticket_outcome_query::TICKET_OUTCOME_INDEX_SQL,
+};
+
+const LEDGER_SCHEMA_VERSION: i64 = 3;
+static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:open"));
+
+const CREATE_SCHEMA_SQL: &str = "
+      CREATE TABLE transcript_views (
+        view_id               TEXT PRIMARY KEY,
+        status                TEXT NOT NULL CHECK (status IN ('current', 'staging')),
+        created_at            TEXT NOT NULL,
+        content_start_ordinal INTEGER NOT NULL
+      ) STRICT;
+
+      CREATE UNIQUE INDEX transcript_one_current
+        ON transcript_views(status)
+        WHERE status = 'current';
+
+      CREATE TABLE transcript_rows (
+        view_id           TEXT NOT NULL
+                          REFERENCES transcript_views(view_id) ON DELETE CASCADE,
+        ordinal           INTEGER NOT NULL,
+        kind              TEXT NOT NULL,
+        at                TEXT NOT NULL,
+        client_message_id TEXT,
+        payload_json      TEXT NOT NULL,
+        PRIMARY KEY (view_id, ordinal)
+      ) WITHOUT ROWID, STRICT;
+
+      CREATE UNIQUE INDEX transcript_submission
+        ON transcript_rows(view_id, client_message_id)
+        WHERE client_message_id IS NOT NULL;
+    ";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LedgerSynchronous {
+    #[default]
+    Normal,
+    Full,
+}
+
+pub fn open_connection(
+    root_directory: &str,
+    chat_id: &str,
+    synchronous: LedgerSynchronous,
+    retained_staging_views: &HashSet<String>,
+) -> LedgerResult<ConnectionEntry> {
+    measure_open(
+        &Instant::now,
+        |line| LOGGER.warn(line),
+        |timings| {
+            open_connection_timed(
+                root_directory,
+                chat_id,
+                synchronous,
+                retained_staging_views,
+                timings,
+            )
+        },
+    )
+}
+
+fn open_connection_timed(
+    root_directory: &str,
+    chat_id: &str,
+    synchronous: LedgerSynchronous,
+    retained_staging_views: &HashSet<String>,
+    timings: &mut OpenTimings<'_>,
+) -> LedgerResult<ConnectionEntry> {
+    let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
+        let directory = ensure_ledger_chat_directory(root_directory, chat_id)?;
+        let database_path = native::join(&[&directory, "ledger.sqlite"]);
+        let existed = stat_size_if_exists(&database_path)?.unwrap_or(0) > 0;
+        Ok::<_, Box<dyn std::error::Error>>((directory, database_path, existed))
+    })?;
+    let db = timings
+        .measure("sqliteOpen", || Connection::open(&database_path))
+        .map_err(as_error)?;
+    configure_connection(&db, synchronous, timings)?;
+    if existed {
+        let version = timings.measure("schema", || check_schema(&db))?;
+        if version < LEDGER_SCHEMA_VERSION {
+            timings.measure("indexMigration", || migrate_schema(&db, version))?;
+        }
+    } else {
+        timings.measure("schema", || create_schema(&db))?;
+    }
+    let (views, current) = timings.measure("currentView", || {
+        let views = load_views(&db)?;
+        let current = validated_current_view(&views)?;
+        Ok::<_, Box<dyn std::error::Error>>((views, current))
+    })?;
+    timings.measure("stagingCleanup", || {
+        clean_staging_views(&db, views, retained_staging_views)
+    })?;
+    timings.measure("permissions", || chmod(&database_path, 0o600))?;
+    let ordinal = match &current {
+        Some(view) => {
+            timings.measure("nextOrdinal", || next_ordinal(&db, view.view_id.as_str()))?
+        }
+        None => 1,
+    };
+    Ok(ConnectionEntry {
+        chat_id: chat_id.into(),
+        directory,
+        db,
+        current,
+        next_ordinal: ordinal,
+    })
+}
+
+fn configure_connection(
+    db: &Connection,
+    synchronous: LedgerSynchronous,
+    timings: &mut OpenTimings<'_>,
+) -> LedgerResult<()> {
+    // Setting the timeout before the journal mode lets setup wait for a
+    // connection that holds the database exclusively; the original sets it
+    // last and fails at once.
+    timings
+        .measure("busyTimeout", || {
+            db.execute_batch("PRAGMA busy_timeout = 5000")
+        })
+        .map_err(as_error)?;
+    timings
+        .measure("journalMode", || {
+            db.execute_batch("PRAGMA journal_mode = WAL")
+        })
+        .map_err(as_error)?;
+    timings
+        .measure("synchronous", || {
+            db.execute_batch(match synchronous {
+                LedgerSynchronous::Normal => "PRAGMA synchronous = NORMAL",
+                LedgerSynchronous::Full => "PRAGMA synchronous = FULL",
+            })
+        })
+        .map_err(as_error)?;
+    timings
+        .measure("foreignKeys", || {
+            db.execute_batch("PRAGMA foreign_keys = ON")
+        })
+        .map_err(as_error)
+}
+
+pub fn create_schema(db: &Connection) -> LedgerResult<()> {
+    run_transaction(db, || {
+        db.execute_batch(CREATE_SCHEMA_SQL).map_err(as_error)?;
+        db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
+            .map_err(as_error)?;
+        db.execute_batch(SESSION_INDEX_SQL).map_err(as_error)?;
+        db.execute_batch("PRAGMA user_version = 3")
+            .map_err(as_error)
+    })
+}
+
+fn check_schema(db: &Connection) -> LedgerResult<i64> {
+    let version = db
+        .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        .optional()
+        .map_err(as_error)?
+        .unwrap_or(0);
+    if !(1..=LEDGER_SCHEMA_VERSION).contains(&version) {
+        return Err(LedgerError::Schema(format!(
+            "Unsupported transcript ledger schema version {version}"
+        ))
+        .into());
+    }
+    let mut required = HashSet::from(["transcript_views", "transcript_rows"]);
+    let mut statement = db
+        .prepare_cached(
+            "
+    SELECT name FROM sqlite_master
+    WHERE type = 'table' AND name IN ('transcript_views', 'transcript_rows')
+  ",
+        )
+        .map_err(as_error)?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(as_error)?;
+    for name in names {
+        required.remove(name.map_err(as_error)?.as_str());
+    }
+    if !required.is_empty() {
+        return Err(LedgerError::Schema("Transcript ledger schema is incomplete".into()).into());
+    }
+    Ok(version)
+}
+
+fn migrate_schema(db: &Connection, version: i64) -> LedgerResult<()> {
+    run_transaction(db, || {
+        if version < 2 {
+            db.execute_batch(TICKET_OUTCOME_INDEX_SQL)
+                .map_err(as_error)?;
+        }
+        db.execute_batch(SESSION_INDEX_SQL).map_err(as_error)?;
+        db.execute_batch("PRAGMA user_version = 3")
+            .map_err(as_error)
+    })
+}
+
+fn clean_staging_views(
+    db: &Connection,
+    views: Vec<ViewRecord>,
+    retained_staging_views: &HashSet<String>,
+) -> LedgerResult<()> {
+    for view in views {
+        if view.status != "staging" || retained_staging_views.contains(&view.view_id) {
+            continue;
+        }
+        db.prepare_cached("DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?")
+            .and_then(|mut statement| statement.execute([view.view_id]))
+            .map_err(as_error)?;
+    }
+    Ok(())
+}
+
+struct OpenTimings<'a> {
+    now: &'a dyn Fn() -> Instant,
+    phases_ms: IndexMap<&'static str, f64>,
+}
+
+impl OpenTimings<'_> {
+    fn measure<T>(&mut self, phase: &'static str, work: impl FnOnce() -> T) -> T {
+        let started = (self.now)();
+        let result = work();
+        let elapsed = (self.now)() - started;
+        self.phases_ms.insert(phase, elapsed.as_secs_f64() * 1000.0);
+        result
+    }
+}
+
+fn measure_open<T>(
+    now: &dyn Fn() -> Instant,
+    report: impl FnOnce(&str),
+    work: impl FnOnce(&mut OpenTimings<'_>) -> LedgerResult<T>,
+) -> LedgerResult<T> {
+    let started = now();
+    let mut timings = OpenTimings {
+        now,
+        phases_ms: IndexMap::new(),
+    };
+    let result = work(&mut timings);
+    let wall_ms = (now() - started).as_secs_f64() * 1000.0;
+    if wall_ms >= STALL_REPORT_THRESHOLD_MS {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SlowOpen<'a> {
+            wall_ms: f64,
+            phases_ms: &'a IndexMap<&'static str, f64>,
+            succeeded: bool,
+        }
+        // A diagnostic failure cannot replace the storage result.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            if let Ok(payload) = serde_json::to_string(&SlowOpen {
+                wall_ms,
+                phases_ms: &timings.phases_ms,
+                succeeded: result.is_ok(),
+            }) {
+                report(&format!("Slow ledger open {payload}"));
+            }
+        }));
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;
+
+pub fn load_views(db: &Connection) -> LedgerResult<Vec<ViewRecord>> {
+    run_query(|| {
+        let mut statement = db.prepare_cached(
+            "
+      SELECT view_id, status, created_at, content_start_ordinal
+      FROM transcript_views
+    ",
+        )?;
+        statement
+            .query_map([], view_from_row)?
+            .collect::<rusqlite::Result<_>>()
+    })
+}
+
+pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<TranscriptView>> {
+    let mut current = views.iter().filter(|view| view.status == "current");
+    let first = current.next();
+    if current.next().is_some() {
+        return Err(LedgerError::Schema(
+            "Established transcript ledger must have exactly one current view".into(),
+        )
+        .into());
+    }
+    first.map(to_view).transpose()
+}
+
+pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
+    let current = validated_current_view(&load_views(&entry.db)?)?;
+    let ordinal = match &current {
+        Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,
+        None => 1,
+    };
+    entry.current = current;
+    entry.next_ordinal = ordinal;
+    Ok(())
+}
+
+pub fn view_record(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    status: &str,
+) -> LedgerResult<Option<ViewRecord>> {
+    run_query(|| {
+        db.prepare_cached(
+            "
+      SELECT view_id, status, created_at, content_start_ordinal
+      FROM transcript_views WHERE view_id = ? AND status = ?
+    ",
+        )?
+        .query_row(params![view_id.as_str(), status], view_from_row)
+        .optional()
+    })
+}
+
+fn view_from_row(row: &Row<'_>) -> rusqlite::Result<ViewRecord> {
+    Ok(ViewRecord {
+        view_id: row.get(0)?,
+        status: row.get(1)?,
+        created_at: row.get(2)?,
+        content_start_ordinal: non_negative_integer(row.get(3)?, 3)?,
+    })
+}
+
+pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
+    let view_id = transcript_view_id(&record.view_id)?;
+    let status = match record.status.as_str() {
+        "current" => TranscriptViewStatus::Current,
+        "staging" => TranscriptViewStatus::Staging,
+        unknown => {
+            return Err(
+                LedgerError::Schema(format!("Invalid transcript view status {unknown}")).into(),
+            );
+        }
+    };
+    Ok(TranscriptView {
+        view_id,
+        status,
+        created_at: record.created_at.clone(),
+        content_start_ordinal: record.content_start_ordinal,
+    })
+}
+
+pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
+    let checkpoint_failure = entry
+        .db
+        .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
+        .err()
+        .map(as_error);
+    match entry.db.close() {
+        Ok(()) => ConnectionCloseAttempt::Closed { checkpoint_failure },
+        Err((db, failure)) => ConnectionCloseAttempt::Failed {
+            entry: Box::new(ConnectionEntry { db, ..entry }),
+            failure: SqliteError::new(failure),
+        },
+    }
+}

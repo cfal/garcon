@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasNodeErrorCode } from '../../legacy/server/common/errors.js';
+import { hasNodeErrorCode } from '../../server/legacy/server/common/errors.js';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
@@ -50,8 +50,8 @@ async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClie
   if (status.phase !== 'disabled') return;
   // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
   // coalescer plus margin from the startup banner (search/controller.ts initialize;
-  // legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
-  // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
+  // server/legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
+  // server/crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
   const remaining = garcon.startedAt + 300 - performance.now();
   if (remaining > 0) await Bun.sleep(remaining);
 }
@@ -73,6 +73,13 @@ export interface IntegrationDirectories {
   workspace: string;
   project: string;
   home: string;
+}
+
+export interface GarconRestartTimings {
+  closeMs: number;
+  seedMs: number;
+  listenMs: number;
+  reconnectMs: number;
 }
 
 export interface IntegrationFixtureOptions {
@@ -473,15 +480,31 @@ export class IntegrationFixture {
     preserveExecutorWorker?: boolean;
     /** Observes startup events instead of waiting for the search startup barrier on this restart. */
     observeStartupEvents?: boolean;
+    onTimings?: (timings: GarconRestartTimings) => void;
   } = {}): Promise<void> {
+    const closeStarted = performance.now();
     await this.#closeClients();
     await this.garcon.stop();
     this.#noteControllerCrash();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
+    const seedStarted = performance.now();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon(undefined, options.beforeConnect, options.observeStartupEvents);
+    const seededAt = performance.now();
+    await this.#startReplacementGarcon(
+      undefined, options.beforeConnect, options.observeStartupEvents, options.onTimings !== undefined,
+    );
+    if (options.onTimings) {
+      const timing = this.garcon.listenerTiming;
+      if (!timing) throw new Error('Missing replacement listener timing.');
+      options.onTimings({
+        closeMs: seedStarted - closeStarted,
+        seedMs: seededAt - seedStarted,
+        listenMs: timing.probedAt - timing.spawnedAt,
+        reconnectMs: performance.now() - timing.probedAt,
+      });
+    }
   }
 
   async crashAndRestartGarcon(options: {
@@ -705,6 +728,7 @@ export class IntegrationFixture {
     port?: number,
     beforeConnect?: GarconTestClientOptions['beforeConnect'],
     observeStartupEvents = false,
+    probeListener = false,
   ): Promise<void> {
     const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
@@ -716,6 +740,7 @@ export class IntegrationFixture {
       environment: this.#serverEnvironment,
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
+      probeListener,
     }, this.#executorReadiness);
     this.garcon = started;
     this.client = await GarconTestClient.connect(started.baseUrl, {

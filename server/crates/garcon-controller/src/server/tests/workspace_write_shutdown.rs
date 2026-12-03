@@ -1,0 +1,340 @@
+use std::{net::SocketAddr, path::PathBuf};
+
+use garcon_base::{
+    json_file_store::testing::{RenameGate, hold_rename},
+    workspace_lease::WORKSPACE_LOCK_NAME,
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpStream,
+    task::LocalSet,
+    time::timeout,
+};
+
+use super::{Controller, SHUTDOWN_TIMEOUT, add_chat, config};
+
+const CHAT: &str = "1787000000000001";
+const PARENT: &str = "1787000000000002";
+
+#[tokio::test]
+async fn every_workspace_route_has_an_admission_disposition() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, mut controller) = start_with_http_chats(&[]).await;
+            let inventory = std::mem::take(&mut controller.resources.workspace_route_inventory);
+            let observed: std::collections::BTreeSet<_> = inventory
+                .iter()
+                .filter(|(_, writing)| !writing)
+                .map(|(route, _)| route.as_str())
+                .collect();
+            let read_only = include_str!("workspace_read_only_routes.txt");
+            let expected: std::collections::BTreeSet<_> = read_only
+                .lines()
+                .map(|row| {
+                    let (route, reason) =
+                        row.split_once(" | ").expect("route with read-only reason");
+                    assert!(!reason.trim().is_empty(), "{route}");
+                    route
+                })
+                .collect();
+            controller.shutdown().await.unwrap();
+            let missing = observed.difference(&expected).copied().collect::<Vec<_>>();
+            let obsolete = expected.difference(&observed).copied().collect::<Vec<_>>();
+            assert!(
+                missing.is_empty() && obsolete.is_empty(),
+                "Unclassified routes:\n{}\nObsolete read-only entries:\n{}",
+                missing.join("\n"),
+                obsolete.join("\n")
+            );
+        })
+        .await;
+}
+
+pub(super) async fn start_with_http_chats(
+    chats: &[&str],
+) -> (tempfile::TempDir, PathBuf, Controller) {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = config(root.path());
+    config.auth_disabled = true;
+    let controller = Controller::start_without_local(config).await.unwrap();
+    // Store paths come from the lease's real path, not the configured spelling.
+    let workspace = controller.lease.workspace_dir().to_owned();
+    for chat in chats {
+        add_chat(&controller.chats().registry(), chat);
+    }
+    (root, workspace, controller)
+}
+
+pub(super) async fn wait_for_held_rename(client: &mut TcpStream, rename: &mut RenameGate) {
+    let mut response = String::new();
+    tokio::select! {
+        biased;
+        entered = &mut rename.entered => entered.unwrap(),
+        result = client.read_to_string(&mut response) => {
+            panic!("request ended before entering the held rename: {result:?}\n{response}");
+        }
+    }
+}
+
+async fn assert_late_body_is_refused(method: &str, path: &str, body: Value) {
+    assert_late_body_is_refused_at(method, path, body, true).await;
+}
+
+async fn assert_late_body_is_refused_at(method: &str, path: &str, body: Value, dispose: bool) {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, mut controller) = start_with_http_chats(&[CHAT, PARENT]).await;
+            let body = body.to_string();
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let mut client = BufReader::new(TcpStream::connect(address).await.unwrap());
+            client
+                .write_all(
+                    format!(
+                        "{method} /fixture/api/v1{path} HTTP/1.1\r\nHost: localhost\r\n\
+                         Content-Type: application/json\r\nContent-Length: {}\r\n\
+                         Expect: 100-continue\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            // Hyper sends Continue only after the admitted handler polls the body.
+            let mut header = String::new();
+            client.read_line(&mut header).await.unwrap();
+            client.read_line(&mut header).await.unwrap();
+            assert_eq!(header, "HTTP/1.1 100 Continue\r\n\r\n");
+
+            // Keep the listener running for a request admitted before quiesce.
+            let registry = controller.chats().registry();
+            registry.flush().await.unwrap();
+            controller.shutting_down.set(true);
+            let surface = controller.resources.chats.take().unwrap();
+            let quiesced = surface.quiesce_execution();
+            let surface = if dispose {
+                surface.dispose(quiesced).await.unwrap();
+                None
+            } else {
+                Some((surface, quiesced))
+            };
+            let chats_file = workspace.join("chats.json");
+            let settings_file = workspace.join("project-settings.json");
+            let chats_before = tokio::fs::read(&chats_file).await.unwrap();
+            let settings_before = tokio::fs::read(&settings_file).await.ok();
+
+            client.write_all(body.as_bytes()).await.unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            if let Some((surface, quiesced)) = surface {
+                surface.dispose(quiesced).await.unwrap();
+            }
+            controller.shutdown().await.unwrap();
+
+            assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
+            let (_, body) = response.split_once("\r\n\r\n").unwrap();
+            assert_eq!(
+                garcon_js::json::parse(body).unwrap()["errorCode"],
+                "SERVER_SHUTTING_DOWN"
+            );
+            assert_eq!(tokio::fs::read(chats_file).await.unwrap(), chats_before);
+            assert_eq!(tokio::fs::read(settings_file).await.ok(), settings_before);
+            assert!(
+                registry
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .last_read_at
+                    .as_option()
+                    .is_none()
+            );
+            assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_read_body_released_after_quiesce() {
+    assert_late_body_is_refused_at(
+        "POST",
+        "/chats/read",
+        json!({"entries": [{"chatId": CHAT}]}),
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_read_body_released_after_chat_disposal() {
+    assert_late_body_is_refused(
+        "POST",
+        "/chats/read",
+        json!({"entries": [{"chatId": CHAT}]}),
+    )
+    .await;
+}
+
+async fn assert_parked_write_keeps_lease(
+    path: &str,
+    body: Value,
+    file: &str,
+    closed_phase: &str,
+    timeout_error: &str,
+) {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, controller) = start_with_http_chats(&[]).await;
+            let file = workspace.join(file);
+            let mut rename = hold_rename(&file, 0);
+            let body = body.to_string();
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client
+                .write_all(
+                    format!(
+                        "POST /fixture/api/v1{path} HTTP/1.1\r\nHost: localhost\r\n\
+                         Content-Type: application/json\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            wait_for_held_rename(&mut client, &mut rename).await;
+            let lock = workspace.join(WORKSPACE_LOCK_NAME);
+            let closed = controller.resources.closed.clone();
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
+            let mut shutdown = Box::pin(controller.shutdown());
+            tokio::time::pause();
+            let premature = timeout(SHUTDOWN_TIMEOUT * 6, &mut shutdown).await;
+            tokio::time::resume();
+            let lease_held = lock.exists();
+            let drain_finished = closed.borrow().contains(&closed_phase);
+            rename.release.send(Ok(())).unwrap();
+            assert!(
+                premature.is_err(),
+                "shutdown completed under a held rename: {premature:?}"
+            );
+            assert!(
+                drain_finished,
+                "shutdown never reached the {closed_phase} deadline"
+            );
+            assert!(lease_held, "the workspace was reusable before the rename");
+            assert_eq!(shutdown.await.unwrap_err().to_string(), timeout_error);
+            assert!(!lock.exists());
+            let saved = tokio::fs::read_to_string(&file).await.unwrap();
+            assert!(saved.contains("Synthetic held write"), "{saved}");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_lease_under_a_parked_folder_rename() {
+    assert_parked_write_keeps_lease(
+        "/app/folders",
+        json!({"name": "Synthetic held write"}),
+        "project-settings.json",
+        "chat settings",
+        "server: chat settings drain timed out",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_lease_under_a_parked_board_rename() {
+    assert_parked_write_keeps_lease(
+        "/chat-boards",
+        json!({"name": "Synthetic held write", "expectedRevision": 0}),
+        "chat-boards.json",
+        "boards",
+        "server: board drain timed out",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn disposed_search_rebuild_cannot_delete_the_index() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, mut controller) = start_with_http_chats(&[]).await;
+            let surface = controller.resources.chats.take().unwrap();
+            let coordinator = surface.search_settings();
+            coordinator
+                .set_enabled(true, Default::default())
+                .await
+                .unwrap();
+            let quiesced = surface.quiesce_execution();
+            surface.dispose(quiesced).await.unwrap();
+            let marker = workspace
+                .join("transcript-search")
+                .join("synthetic-index-marker");
+            tokio::fs::write(&marker, "retained").await.unwrap();
+            assert!(coordinator.rebuild().await.is_err());
+            controller.shutdown().await.unwrap();
+            assert_eq!(
+                tokio::fs::read_to_string(&marker).await.unwrap(),
+                "retained"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_tag_body_released_after_chat_disposal() {
+    assert_late_body_is_refused(
+        "PUT",
+        "/chats/tags",
+        json!({"chatId": CHAT, "tags": ["late"]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_parent_body_released_after_chat_disposal() {
+    assert_late_body_is_refused(
+        "PUT",
+        "/chats/parent",
+        json!({"chatId": CHAT, "parentChatId": PARENT}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_delete_body_released_after_chat_disposal() {
+    assert_late_body_is_refused("DELETE", "/chats", json!({"chatId": CHAT})).await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_order_toggle_body_released_after_chat_disposal() {
+    assert_late_body_is_refused("POST", "/chats/pin", json!({"chatId": CHAT})).await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_order_state_body_released_after_chat_disposal() {
+    assert_late_body_is_refused(
+        "PUT",
+        "/chats/pin",
+        json!({"chatId": CHAT, "isPinned": true}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_session_name_body_released_after_chat_disposal() {
+    assert_late_body_is_refused(
+        "PUT",
+        "/app/session-name",
+        json!({"chatId": CHAT, "title": "Late title"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn shutdown_refuses_app_settings_body_released_after_chat_disposal() {
+    assert_late_body_is_refused(
+        "PUT",
+        "/app/settings",
+        json!({"paths": {"lastDir": "/late"}}),
+    )
+    .await;
+}

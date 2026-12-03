@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
 import { ApiProvidersInvalidatedMessage, SettingsChangedMessage } from '../../../common/ws-events.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { GarconClient } from '../../../legacy/cli/garcon-client.js';
+import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
+import { GarconClient } from '../../../server/legacy/cli/garcon-client.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
 import { ExecutionBackendFixture } from '../../support/execution-backend.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';
@@ -93,10 +93,11 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       }
       const afterIndex = fixture.client.markEvents();
       expect(await invoke(['delete', id])).toEqual({ id, deleted: true });
+      const cleanupVersion = origin === 'local' ? 3 : 4;
       await Promise.all([
         fixture.client.waitForEvent(
-          (event): event is SettingsChangedMessage => event instanceof SettingsChangedMessage,
-          'executor preference cleanup after deletion', { afterIndex },
+          (event): event is SettingsChangedMessage => event instanceof SettingsChangedMessage && event.settings.version === cleanupVersion,
+          `settings-changed v${cleanupVersion} after deleting the assigned executor`, { afterIndex },
         ),
         fixture.client.waitForEvent(
           (event): event is ApiProvidersInvalidatedMessage => event instanceof ApiProvidersInvalidatedMessage,

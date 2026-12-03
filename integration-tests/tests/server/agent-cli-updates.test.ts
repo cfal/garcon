@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   parseAgentCliUpdatesResponse,
@@ -13,10 +14,12 @@ import {
   withIntegrationFixture,
   type IntegrationDirectories,
 } from '../../support/integration-fixture.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 
 const PACKAGE = '@anthropic-ai/claude-code';
 const INSTALLED_VERSION = '2.1.285';
 const LATEST_VERSION = '2.1.300';
+const STATUS_POLL = { timeoutMs: 15_000, intervalMs: 50 };
 
 interface InstallerRun {
   pid: number;
@@ -24,15 +27,17 @@ interface InstallerRun {
   args: string;
 }
 
-const toolsDirectory = (directories: IntegrationDirectories) => join(directories.root, 'cli-update-tools');
-const npmPrefix = (directories: IntegrationDirectories) => join(directories.root, 'cli-update-npm-prefix');
-const packageDirectory = (directories: IntegrationDirectories) => join(npmPrefix(directories), 'lib', 'node_modules', PACKAGE);
+type InstallerDirectories = Pick<IntegrationDirectories, 'root'>;
+
+const toolsDirectory = (directories: InstallerDirectories) => join(directories.root, 'cli-update-tools');
+const npmPrefix = (directories: InstallerDirectories) => join(directories.root, 'cli-update-npm-prefix');
+const packageDirectory = (directories: InstallerDirectories) => join(npmPrefix(directories), 'lib', 'node_modules', PACKAGE);
 const claudeLauncher = (directories: IntegrationDirectories) => join(npmPrefix(directories), 'bin', 'claude');
 const codexLauncher = (directories: IntegrationDirectories) => join(toolsDirectory(directories), 'custom-codex');
-const installerLog = (directories: IntegrationDirectories) => join(directories.root, 'cli-update-npm.jsonl');
+const installerLog = (directories: InstallerDirectories) => join(directories.root, 'cli-update-npm.jsonl');
 // The fake installer holds `npm install` until this file exists, so the test
 // observes the run while it is still in progress.
-const installRelease = (directories: IntegrationDirectories) => join(directories.root, 'cli-update-npm-release');
+const installRelease = (directories: InstallerDirectories) => join(directories.root, 'cli-update-npm-release');
 
 test(`Claude Code updates through its npm installer on its executor (${executionBackend()})`, async () => {
   await withIntegrationFixture('agent-cli-updates', async (fixture) => {
@@ -85,7 +90,8 @@ test(`Claude Code updates through its npm installer on its executor (${execution
     expect(repeated?.run.startedAt).toBe(started!.run.startedAt);
     await writeFile(installRelease(fixture.executionDirs), '');
 
-    const settled = await waitFor('the update to settle', statuses, (response) => response.statuses.claude?.run.state !== 'running');
+    const settled = await waitForStableState('the update to settle', statuses,
+      response => response.statuses.claude?.run.state !== 'running', STATUS_POLL);
     expect(settled.statuses.claude).toMatchObject({
       currentVersion: LATEST_VERSION,
       advisory: 'current',
@@ -121,6 +127,25 @@ test(`Claude Code updates through its npm installer on its executor (${execution
   });
 }, 60_000);
 
+test('the fake npm installer fails without a release and leaves the installed version intact', async () => {
+  const directories = { root: await mkdtemp(join(tmpdir(), 'garcon-cli-update-fixture-')) };
+  try {
+    const versionFile = join(packageDirectory(directories), 'VERSION');
+    await mkdir(dirname(versionFile), { recursive: true });
+    await writeFile(versionFile, INSTALLED_VERSION);
+    const installer = join(toolsDirectory(directories), 'npm');
+    await writeExecutable(installer, fakeNpmSource(directories, 25));
+
+    const result = Bun.spawnSync([installer, 'install'], { stdout: 'pipe', stderr: 'pipe', timeout: 5_000 });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain('Fake npm install timed out waiting for release');
+    expect(result.stdout.toString()).toBe('');
+    expect(await readFile(versionFile, 'utf8')).toBe(INSTALLED_VERSION);
+  } finally {
+    await rm(directories.root, { recursive: true, force: true });
+  }
+});
+
 async function writeExecutable(path: string, source: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, source);
@@ -140,7 +165,7 @@ exit 2
 
 // Answers `npm view` with the latest version and installs it on `npm install`,
 // recording each run with the process that started it.
-function fakeNpmSource(directories: IntegrationDirectories): string {
+function fakeNpmSource(directories: InstallerDirectories, releaseTimeoutMs = 15_000): string {
   return `#!${process.execPath}
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
@@ -148,8 +173,14 @@ appendFileSync(${JSON.stringify(installerLog(directories))}, JSON.stringify({ pi
 if (args[0] === 'view') {
   console.log(JSON.stringify(${JSON.stringify(LATEST_VERSION)}));
 } else if (args[0] === 'install') {
-  const deadline = Date.now() + 15_000;
-  while (!existsSync(${JSON.stringify(installRelease(directories))}) && Date.now() < deadline) await Bun.sleep(10);
+  const deadline = Date.now() + ${releaseTimeoutMs};
+  while (!existsSync(${JSON.stringify(installRelease(directories))})) {
+    if (Date.now() >= deadline) {
+      console.error('Fake npm install timed out waiting for release');
+      process.exit(1);
+    }
+    await Bun.sleep(10);
+  }
   console.log('added 1 package in 1s');
   writeFileSync(${JSON.stringify(join(packageDirectory(directories), 'VERSION'))}, ${JSON.stringify(LATEST_VERSION)});
 } else {
@@ -162,15 +193,4 @@ if (args[0] === 'view') {
 async function readInstallerRuns(directories: IntegrationDirectories): Promise<InstallerRun[]> {
   const contents = await readFile(installerLog(directories), 'utf8');
   return contents.split('\n').filter(Boolean).map((line) => JSON.parse(line) as InstallerRun);
-}
-
-async function waitFor<T>(description: string, read: () => Promise<T>, matches: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 15_000;
-  let last: T | undefined;
-  while (Date.now() < deadline) {
-    last = await read();
-    if (matches(last)) return last;
-    await Bun.sleep(50);
-  }
-  throw new Error(`Timed out waiting for ${description}. Last value: ${JSON.stringify(last)}`);
 }

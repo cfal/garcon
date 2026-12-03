@@ -1,7 +1,9 @@
 import { expect } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ExecutorSnapshot } from '../../common/executors.js';
 import type { ExecutorsChangedMessage } from '../../common/ws-events.js';
-import { tcpLinkProxy, type ProxyConnection } from '../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy, type ProxyConnection } from '../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { withIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
 
 export const BULK_BACKENDS = ['remote-controller-dials', 'remote-executor-dials'] as const;
@@ -43,4 +45,14 @@ export function observePending<T>(promise: Promise<T>) {
   const result = promise.finally(() => { settled = true; });
   void result.catch(() => undefined);
   return { result, get settled() { return settled; } };
+}
+
+export async function waitForFileText(file: string, matches: (text: string) => boolean, signal: AbortSignal): Promise<string> {
+  // File notifications can coalesce the truncate and write. Only the bytes release the barrier.
+  while (true) {
+    signal.throwIfAborted();
+    const text = await readFile(file, 'utf8');
+    if (matches(text)) return text;
+    await delay(10, undefined, { signal });
+  }
 }

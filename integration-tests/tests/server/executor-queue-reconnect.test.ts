@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -27,8 +28,8 @@ for (const executionBackend of remoteBackendsForTrace()) {
         if (!pause) throw new Error('Expected a paused queue');
         const cursor = client.markEvents();
 
-        // A silent link keeps the executor reconnecting until it is restored.
-        proxy!.blackhole();
+        // Each redial fails the same way until the queue has been resumed.
+        const refused = proxy!.refuseConnections();
         proxy!.disconnect();
         const reconnecting = await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
@@ -42,9 +43,17 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(waiting.queue.pause).toBeNull();
         expect(fakeProviders.openAi.requests().filter(request => request.lastUserText === queuedText)).toEqual([]);
 
-        // Dropping the silent attempt permits the next reconnect attempt.
-        proxy!.restore();
-        proxy!.disconnect();
+        await withTimeout(refused, 20_000, () => 'Proxy did not refuse a reconnect attempt');
+        if (executionBackend === 'remote-controller-dials') {
+          await client.waitForEvent(
+            (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
+              && event.executors.some(executor => executor.id === client.executorId
+                && executor.availability === 'reconnecting'
+                && executor.lastError?.message === 'Executor encrypted connection failed (TRANSPORT_ERROR)'),
+            'controller observed the refused reconnect', { afterIndex: cursor, timeoutMs: 20_000 },
+          );
+        }
+        proxy!.acceptConnections();
         const ready = await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
             && event.executors.some(executor => executor.id === client.executorId && executor.availability === 'ready'),

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage, SettingsChangedMessage } from '../../../common/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -144,9 +144,20 @@ describe('scripted Claude chat ID discovery', () => {
           )).toBe(false);
           testEnvironment.model.assertSettled();
         } finally {
-          await fixture.client.updateSettings({
+          const beforeRestore = fixture.client.markEvents();
+          const restored = await fixture.client.updateSettings({
             features: { agentCommands: { chatIdDiscovery: true } },
           });
+          const revision = restored.settings.version;
+          expect(restored.settings.features.agentCommands.chatIdDiscovery).toBe(true);
+          const publication = await fixture.client.waitForEvent(
+            (event): event is SettingsChangedMessage => event.type === 'settings-changed'
+              && event.settings.version === revision && event.settings.features.agentCommands.chatIdDiscovery === true,
+            `settings-changed v${revision} restoring Claude chat ID discovery`, { afterIndex: beforeRestore },
+          );
+          const rawIndex = fixture.client.events().indexOf(publication);
+          expect(fixture.client.rawEvents()[rawIndex], `settings-changed v${revision} restores discovery on the wire`)
+            .toMatchObject({ settings: { features: { agentCommands: { chatIdDiscovery: true } } } });
         }
       }, { serverEnvironment: testEnvironment.serverEnvironment });
     } finally {

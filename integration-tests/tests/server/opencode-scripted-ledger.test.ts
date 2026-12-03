@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../../common/ws-events.js';
-import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../legacy/server/controller/ledger/native-activity.js';
+import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/legacy/server/controller/ledger/native-activity.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';

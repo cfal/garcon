@@ -28,7 +28,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: . -> target
+          workspaces: server -> target
 
       - name: Install Bun oracle dependencies
         run: bun install --frozen-lockfile
@@ -37,15 +37,47 @@ jobs:
         run: git --version
 
       - name: Test the controller
-        run: cargo test --locked -p garcon-controller --lib
+        working-directory: server
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'controller-smoke.log'
+          cargo test --locked -p garcon-controller --lib -- --show-output *> $log
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            Get-Content $log
+            exit $result
+          }
+          $forkRun = $false
+          $cronDrain = $false
+          Get-Content $log | ForEach-Object {
+            if ($_ -match '^---- (.+) stdout ----$') {
+              $forkRun = $Matches[1] -eq 'server::tests::agent_command_faults::http_fork::post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_the_target_turn'
+              $cronDrain = $Matches[1] -eq 'scheduled_prompts::tests::drain_awaits_a_dispatch_the_composed_cron_left_running'
+            }
+            $forkLine = $forkRun -and $_ -match 'Slow ledger open|Event loop stalled'
+            $cronLine = $cronDrain -and $_ -match '^scheduled-cron drain:'
+            if ($_ -match '^(test |fork-run )' -or $forkLine -or $cronLine) {
+              Write-Output $_
+            }
+          }
 
       - name: Test the executor
+        working-directory: server
         run: cargo test --locked -p garcon-executor --lib
 
       - name: Test PTY thread start failures
+        working-directory: server
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
+      - name: Test native Windows project path boundaries
+        working-directory: server
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-base --lib path_boundary::windows_tests:: | tee "$RUNNER_TEMP/project-paths.log"
+          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/project-paths.log"
+
       - name: Test Win32 error code mapping
+        working-directory: server
         shell: bash
         run: |
           cargo test --locked -p garcon-base --test integration \
@@ -53,14 +85,16 @@ jobs:
           grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
 
       - name: Test deep Code Mode programs on small stacks
+        working-directory: server
         run: |
           cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
 
       - name: Build the controller and executor
+        working-directory: server
         run: cargo build --locked -p garcon-controller -p garcon-executor
 
       - name: Start both binaries and open and close a worker PTY
         run: |
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
-          bun scripts/smoke-rust-processes.js target/debug
+          bun scripts/smoke-rust-processes.js server/target/debug

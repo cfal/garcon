@@ -2,28 +2,28 @@
 
 ## Where the original uses it
 
-- `legacy/server/common/path-boundary.ts:17-114` checks containment and walks to the
+- `server/legacy/server/common/path-boundary.ts:17-114` checks containment and walks to the
   nearest existing ancestor for a potentially missing path. Its callers include
-  project inspection (`legacy/server/runtime/projects/project-service.ts:18-44`),
-  Files (`legacy/server/runtime/files/service.ts:85-165`, `directory-reader.ts:56,115`),
-  Git (`legacy/server/runtime/git/runtime.ts:96,231`, `operation-context.ts:96`,
-  `discard.ts:76`), and terminals (`legacy/server/runtime/terminals/terminal-manager.ts:728`).
+  project inspection (`server/legacy/server/runtime/projects/project-service.ts:18-44`),
+  Files (`server/legacy/server/runtime/files/service.ts:85-165`, `directory-reader.ts:56,115`),
+  Git (`server/legacy/server/runtime/git/runtime.ts:96,231`, `operation-context.ts:96`,
+  `discard.ts:76`), and terminals (`server/legacy/server/runtime/terminals/terminal-manager.ts:728`).
 - Other user-influenced executor inputs reach realpath in file mentions
-  (`legacy/server/runtime/projects/file-mentions.ts:95,106,180`), Git conflict reads
-  and repository/worktree discovery (`legacy/server/runtime/git/conflicts.ts:110`,
+  (`server/legacy/server/runtime/projects/file-mentions.ts:95,106,180`), Git conflict reads
+  and repository/worktree discovery (`server/legacy/server/runtime/git/conflicts.ts:110`,
   `repository-coordination.ts:12`, `worktree-admin.ts:42,203`), and native
-  Claude/Pi sessions (`legacy/server-agents/claude/src/agents/claude/native-path.ts:56`,
-  `legacy/server-agents/pi/src/agents/pi/pi-session-paths.ts:49,67,102`).
+  Claude/Pi sessions (`server/legacy/server-agents/claude/src/agents/claude/native-path.ts:56`,
+  `server/legacy/server-agents/pi/src/agents/pi/pi-session-paths.ts:49,67,102`).
 - Selected workspace/config roots and CLI cwd are also canonicalized
-  (`legacy/server/common/workspace-lease.ts:35`, `legacy/server/controller/lib/workspace-lease.ts:14,16`,
-  `legacy/server/common/server-runtime.ts:73`, `legacy/server/controller/ledger/directories.ts:12,32`,
-  `legacy/cli/main.ts:134`). Executable or installation paths reach realpath in
-  `legacy/server/runtime/agents/integration-host.ts:88,91` and
-  `legacy/server-agents/common/src/cli-update/{cli-update-service.ts:256,install-resolution.ts:200}`.
+  (`server/legacy/server/common/workspace-lease.ts:35`, `server/legacy/server/controller/lib/workspace-lease.ts:14,16`,
+  `server/legacy/server/common/server-runtime.ts:73`, `server/legacy/server/controller/ledger/directories.ts:12,32`,
+  `server/legacy/cli/main.ts:134`). Executable or installation paths reach realpath in
+  `server/legacy/server/runtime/agents/integration-host.ts:88,91` and
+  `server/legacy/server-agents/common/src/cli-update/{cli-update-service.ts:256,install-resolution.ts:200}`.
 - Static assets canonicalize the distribution root and candidate before
-  opening through `Bun.file` (`legacy/server/controller/routes/static.ts:81-82,133`).
+  opening through `Bun.file` (`server/legacy/server/controller/routes/static.ts:81-82,133`).
   Share text is opened directly from a server-owned filename
-  (`legacy/server/controller/routes/shares.ts:202`).
+  (`server/legacy/server/controller/routes/shares.ts:202`).
 
 ## Behavior the port must keep
 
@@ -37,16 +37,16 @@
   rethrow the original ENOENT. Only truly absent entries can be appended
   after finding a canonical parent. `inspectProjectDirectory` translates
   ENOENT, ENOTDIR and ELOOP to `not-found`; outside-base and permission errors
-  have their own outcomes (`legacy/server/runtime/projects/project-directory-service.ts:21-46`).
+  have their own outcomes (`server/legacy/server/runtime/projects/project-directory-service.ts:21-46`).
 - Do not expand that into a global ban on backslashes in canonical output.
   A slash-only alias can return a backslash-containing canonical name.
   Subsequent calls on that returned string may fail. Worktree administration
   has a separate forgiving walk that ignores ENOENT/ENOTDIR without an lstat
-  check (`legacy/server/runtime/git/worktree-admin.ts:37-50,186`); preserve that
+  check (`server/legacy/server/runtime/git/worktree-admin.ts:37-50,186`); preserve that
   caller's distinction from project containment.
 - POSIX path operations treat the backslash as an ordinary name byte.
   Executor slash translation runs only with a Windows separator
-  (`legacy/server/common/executor-path.ts:4-9`). The runtime realpath quirk documented
+  (`server/legacy/server/common/executor-path.ts:4-9`). The runtime realpath quirk documented
   here was measured on Linux, not on Windows.
 
 ## Rust implementation
@@ -81,4 +81,4 @@ and `C:\\`, each containing a `file.txt` whose body is `body`.
   version-specific difference is from runtime probes, not a documented Bun API.
 - Rust [canonicalize](https://doc.rust-lang.org/std/fs/fn.canonicalize.html) and
   [symlink_metadata](https://doc.rust-lang.org/std/fs/fn.symlink_metadata.html);
-  `crates/garcon-js/src/path.rs` and `crates/garcon-js/tests`.
+  `server/crates/garcon-js/src/path.rs` and `server/crates/garcon-js/tests`.
