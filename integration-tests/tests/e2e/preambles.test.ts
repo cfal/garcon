@@ -221,7 +221,13 @@ describe('Lightpanda preambles', () => {
       await app.clickButton('Clear preamble filter');
       await app.waitForText('Global UI rules');
 
-      await clickPreambleRowAction(fixture, 'Project UI rules', 'Move Project UI rules up');
+      // The catalog renders the optimistic order before new chats can use it.
+      const [reordered] = await Promise.all([
+        fixture.page.waitForResponse((response) => response.request().method() === 'PUT'
+          && new URL(response.url()).pathname === '/api/v1/preambles/reorder', { timeout: 20_000 }),
+        clickPreambleRowAction(fixture, 'Project UI rules', 'Move Project UI rules up'),
+      ]);
+      expect(reordered.status()).toBe(200);
       await fixture.page.waitForFunction(
         () => [...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row-title"]')]
           .map((element) => element.textContent?.trim())
