@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scanServerSuiteFiles } from '../../../../integration-tests/support/server-suite-inventory.js';
+import fixtureOnlySuites from '../../suite-fixture-only.json';
 import { PIN } from '../bun-version.js';
 import { evidencePath, prepareEvidenceAttempt, writeSuiteReport } from '../suite-evidence.js';
 import { originalTraceCensus } from '../suite-evidence-census.js';
@@ -28,6 +30,12 @@ test('writes the selected inputs and outcomes under the tested commit', async ()
 test('rejects abbreviated revisions and output paths in an evidence run', () => {
   expect(() => evidencePath('/repo', 'HEAD')).toThrow('full lowercase Git commit SHA');
   expect(() => evidencePath('/repo', commit, '../bad.md')).toThrow('Markdown filename');
+});
+
+test('every fixture-only declaration names an existing server suite', () => {
+  const directory = fileURLToPath(new URL('../../../../integration-tests/', import.meta.url));
+  const suites = new Set(scanServerSuiteFiles(directory));
+  expect(Object.keys(fixtureOnlySuites).filter(file => !suites.has(file))).toEqual([]);
 });
 
 test('accepts only explicitly declared fixture-only suites without launches', async () => {
