@@ -3,4 +3,4 @@ web/src/lib/assets/favicon.svg text eol=lf
 web/static/icons/*.svg text eol=lf
 
 # Replay manifests hash the recorded bytes, including their line endings.
-crates/**/tests/cases/**/cases.jsonl -text
+server/crates/**/tests/cases/**/cases.jsonl -text

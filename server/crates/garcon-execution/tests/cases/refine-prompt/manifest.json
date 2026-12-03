@@ -1,0 +1,16 @@
+{
+  "module": "server/crates/garcon-execution/tests/support/refine-prompt-oracle.ts",
+  "tests": [],
+  "inputs": "server/crates/garcon-execution/tests/inputs/refine-prompt.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "refinePromptTrace",
+      "argument": 0
+    }
+  ],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 10,
+  "sha256": "3efa4e58223d5f25a74e19121d4d7411df221a7a066119656d111a84968495a9"
+}

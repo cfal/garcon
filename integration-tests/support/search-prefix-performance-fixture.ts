@@ -8,7 +8,7 @@ import {
   insertRowsBatch,
   openSearchDatabase,
   planChatSync,
-} from '../../legacy/server-agents/common/src/search/schema.js';
+} from '../../server/legacy/server-agents/common/src/search/schema.js';
 import { mulberry32, syntheticBody } from './synthetic-text.js';
 
 const PERFORMANCE_FIXTURE_ROOT = join(homedir(), 'tmp');
