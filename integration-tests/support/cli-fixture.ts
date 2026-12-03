@@ -54,8 +54,12 @@ function cliDirectories(fixture: IntegrationFixture, runtime: RuntimeKind) {
   return runtime === 'controller' ? fixture.dirs : fixture.executionDirs;
 }
 
+export function cliConfigDir(fixture: IntegrationFixture, runtime = cliRuntime(fixture)): string {
+  return cliDirectories(fixture, runtime).config;
+}
+
 export function cliConnectionArguments(fixture: IntegrationFixture, runtime = cliRuntime(fixture)): string[] {
-  const configDir = cliDirectories(fixture, runtime).config;
+  const configDir = cliConfigDir(fixture, runtime);
   const args = ['--config-dir', configDir, '--runtime', runtime];
   if (cliImplementation(runtime) === 'rust') return args;
   const descriptor = parseCliRuntimeDescriptor(JSON.parse(readFileSync(cliRuntimeFile(configDir, runtime), 'utf8')));

@@ -1,4 +1,4 @@
-import type { IntegrationFixture } from './cli-fixture.js';
+import { cliConfigDir, type IntegrationFixture } from './cli-fixture.js';
 import { withTimeout } from './deferred.js';
 import { pumpLines } from './garcon-process.js';
 
@@ -12,7 +12,7 @@ type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
 
 export async function holdOperation(fixture: IntegrationFixture, role: Role, operation: Operation, project: string) {
   if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');
-  const config = (role === 'controller' ? fixture.dirs : fixture.executionDirs).config;
+  const config = cliConfigDir(fixture, role);
   const probe = Bun.spawn([probeBinary, config, role, operation, project], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
   const stderr = new Response(probe.stderr).text();
   const pinned = Promise.withResolvers<Pinned>();
