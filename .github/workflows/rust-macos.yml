@@ -63,7 +63,7 @@ jobs:
           echo 'Both roles bound a 103-byte path and refused a 104-byte path.'
 
       - name: Test local CLI IPC with two macOS accounts
-        run: bash scripts/test-unix-ipc-accounts.sh
+        run: /bin/bash scripts/test-unix-ipc-accounts.sh
 
       - name: Test the CLI and shared contract libraries
         run: cargo test --locked -p garcon-cli -p garcon-contract --lib
