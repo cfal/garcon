@@ -11,6 +11,10 @@ const bundleName = 'garcon-canary-linux-x64.tar.gz';
 const executorName = 'garcon-executor-canary-linux-x86_64-musl';
 const checksumName = 'SHA256SUMS';
 const expectedAssets = [bundleName, executorName, checksumName];
+const pendingNotice = [
+  '> **Canary update in progress or incomplete. Do not use the current assets.**',
+  '> Assets may be missing, mixed, or newer than the tag and notes until the next successful publish.',
+].join('\n');
 
 function run(args) {
   const result = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'inherit' });
@@ -57,6 +61,17 @@ async function listAssets(id) {
   }
 }
 
+async function findCanaryRelease() {
+  const published = await api(`releases/tags/${tag}`, { optional: true });
+  if (published) return published;
+  // The tag lookup cannot find a draft left by an interrupted first publish.
+  for (let page = 1; ; page++) {
+    const batch = await api(`releases?per_page=100&page=${page}`);
+    const draft = batch.find(release => release.draft && release.tag_name === tag);
+    if (draft || batch.length < 100) return draft;
+  }
+}
+
 async function releaseCanary(mode, bundle, executor) {
   if (!['publish', 'dry-run'].includes(mode) || !bundle || !executor) {
     throw new Error('Usage: bun scripts/release-canary.js <publish|dry-run> <bundle> <executor>');
@@ -78,19 +93,20 @@ async function releaseCanary(mode, bundle, executor) {
       name: 'Garcon Canary',
       prerelease: true,
       make_latest: 'false',
-      body: [
-        'Unsigned, unstable build of main. Use a versioned release for stable installs.',
-        '',
-        `Commit: ${GITHUB_SHA}`,
-        `Prepared at: ${new Date().toISOString()}`,
-        `Source run: https://github.com/${repository}/actions/runs/${GITHUB_RUN_ID}`,
-        `Corresponding source: https://github.com/${repository}/archive/${GITHUB_SHA}.tar.gz`,
-        `License: https://github.com/${repository}/blob/${GITHUB_SHA}/LICENSE`,
-        '',
-        'Downloads are replaced in place and can briefly be out of sync. Verify SHA256SUMS before use; retry if a file is missing or a checksum fails.',
-      ].join('\n'),
     };
-    const release = await api(`releases/tags/${tag}`, { optional: true });
+    const releaseBody = publishedAt => [
+      'Unsigned, unstable build of main. Use a versioned release for stable installs.',
+      '',
+      `Commit: ${GITHUB_SHA}`,
+      `Published at: ${publishedAt}`,
+      `Source run: https://github.com/${repository}/actions/runs/${GITHUB_RUN_ID}`,
+      `Corresponding source: https://github.com/${repository}/archive/${GITHUB_SHA}.tar.gz`,
+      `License: https://github.com/${repository}/blob/${GITHUB_SHA}/LICENSE`,
+      '',
+      'During an update or after a failed publish, downloads can be missing, mixed, or newer than the tag and these notes. The tag can be newer than the notes if the final edit fails. The next successful publish rewrites all assets.',
+      'Use the commit in these notes only when no update warning is present and the Published at time is newer than all asset upload times. SHA256SUMS is uploaded after the binaries; verify it against the files you downloaded.',
+    ].join('\n');
+    const release = await findCanaryRelease();
     if (release?.immutable || (release && !release.prerelease)) {
       throw new Error('Refusing to replace an immutable or non-prerelease canary');
     }
@@ -98,7 +114,8 @@ async function releaseCanary(mode, bundle, executor) {
     const main = await api('git/ref/heads/main');
     if (dryRun) {
       console.log(JSON.stringify({ wouldSkipStale: main.object.sha !== GITHUB_SHA,
-        previousCommit: ref?.object.sha ?? null, commit: GITHUB_SHA, metadata,
+        previousCommit: ref?.object.sha ?? null, commit: GITHUB_SHA,
+        metadata: { ...metadata, body: releaseBody('<after asset uploads>') },
         replaceAssets: expectedAssets, removeAssets: release ? (await listAssets(release.id))
           .filter(asset => !expectedAssets.includes(asset.name)).map(asset => asset.name) : [] }, null, 2));
       return;
@@ -107,12 +124,16 @@ async function releaseCanary(mode, bundle, executor) {
       console.log(`Skipping canary for ${GITHUB_SHA}; main is now ${main.object.sha}`);
       return;
     }
-    if (!ref) {
-      await api('git/refs', { method: 'POST', body: { ref: `refs/tags/${tag}`, sha: GITHUB_SHA } });
-    } else if (ref.object.sha !== GITHUB_SHA) {
-      await api(`git/refs/tags/${tag}`, { method: 'PATCH', body: { sha: GITHUB_SHA, force: true } });
+    let current = release;
+    if (!current) {
+      current = await api('releases', { method: 'POST', body: {
+        ...metadata, body: pendingNotice, draft: true, target_commitish: GITHUB_SHA,
+      } });
+    } else if (!current.body?.startsWith(pendingNotice)) {
+      await api(`releases/${current.id}`, { method: 'PATCH', body: {
+        body: [pendingNotice, current.body].filter(Boolean).join('\n\n'), make_latest: 'false',
+      } });
     }
-    const current = release ?? await api('releases', { method: 'POST', body: metadata });
     const upload = (...names) => run(['gh', 'release', 'upload', tag, '--clobber', '--repo', repository,
       ...names.map(name => join(output, name))]);
     upload(bundleName, executorName);
@@ -125,7 +146,14 @@ async function releaseCanary(mode, bundle, executor) {
       || expectedAssets.some(name => !assets.some(asset => asset.name === name && asset.state === 'uploaded'))) {
       throw new Error('Canary release is missing an expected asset or still has extra assets');
     }
-    await api(`releases/${current.id}`, { method: 'PATCH', body: metadata });
+    if (!ref) {
+      await api('git/refs', { method: 'POST', body: { ref: `refs/tags/${tag}`, sha: GITHUB_SHA } });
+    } else if (ref.object.sha !== GITHUB_SHA) {
+      await api(`git/refs/tags/${tag}`, { method: 'PATCH', body: { sha: GITHUB_SHA, force: true } });
+    }
+    await api(`releases/${current.id}`, { method: 'PATCH', body: {
+      ...metadata, draft: false, body: releaseBody(new Date().toISOString()),
+    } });
     console.log(`Published ${tag} for ${GITHUB_SHA}`);
   } finally {
     await rm(output, { recursive: true, force: true });
