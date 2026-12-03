@@ -4,7 +4,8 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { ticketFingerprint, type TicketCaller } from '../../../legacy/server/controller/tickets/contracts.js';
-import { readCases, recordedErrorOutcome, sameJson, writeCases, type CaptureRecord, type GuardSpec, type JsonArgument, type RecordedCase } from '../unit/cases.js';
+import { mergeCaptured, mergeResults, readCases, writeCases, type CaptureRecord, type GuardSpec, type JsonArgument, type RecordedCase } from '../unit/cases.js';
+import { recordedErrorOutcome } from '../unit/comparison.js';
 import { encodeString } from '../unit/encode.js';
 import { askGuards, captureTests, evaluateInputs, recordUnit, type Input } from '../unit/record.js';
 import { replayCases, replayUnit } from '../unit/replay.js';
@@ -60,7 +61,7 @@ test('records exact surrogate units in input-file arguments without wildcarding 
     args: [{ $: 'utf16', value: [0xd800], text: '\ufffd' }],
     result: { $: 'utf16', value: [0xd800], text: '\ufffd' },
   });
-  expect(() => sameJson({ value: encodeString('\ud800') }, { value: encodeString('\ud801') }))
+  expect(() => mergeResults('echo', { value: encodeString('\ud800') }, { value: encodeString('\ud801') }))
     .toThrow('UTF-16 code units differ across runs at $.result.value');
 });
 
@@ -469,6 +470,24 @@ describe('a guard', () => {
 });
 
 describe('replayUnit', () => {
+  test('both nested samples replay when only one contains a wildcarded key', async () => {
+    const module = fixture('functions.ts');
+    const first = { nested: { z: 1, extra: 2, a: 3 } };
+    const second = { nested: { z: 1, a: 3 } };
+    const { cases } = mergeCaptured(
+      [{ seq: 0, fn: 'echo', args: [], result: first }],
+      [{ seq: 0, fn: 'echo', args: [], result: second }],
+    );
+    expect(cases[0]?.result).toEqual({ nested: { z: 1, extra: '[..]', a: 3 } });
+    const samples = [first, second, { nested: { a: 3, z: 1 } }, { nested: { z: 1, a: 4 } }];
+    const replay = await replayCases(resolve(repoRoot, module), samples.map((value, index) => ({
+      ...cases[0]!, id: `sample#${index}`, args: [value],
+    })), module);
+    expect(replay.cases.slice(0, 2).map(({ difference }) => difference)).toEqual([null, null]);
+    expect(replay.cases[2]?.difference).toMatchObject({ path: '$.nested', kind: 'order' });
+    expect(replay.cases[3]?.difference).toMatchObject({ path: '$.nested.a', kind: 'value' });
+  });
+
   test('writes explicit Error outcomes and rejects swapping the return and rejection', async () => {
     const directory = await temporary();
     const module = fixture('classes.ts');
@@ -485,10 +504,10 @@ describe('replayUnit', () => {
       return { ...entry, result: { ...entry.result, $: entry.result.$ === 'rejection' ? 'returned-error' : 'rejection' } };
     });
     expect((await replayCases(recording.modulePath, swapped, module)).cases.map(({ difference }) => difference?.path)).toEqual(['$.$', '$.$']);
-    expect(() => sameJson(loaded.cases[0]!.result, loaded.cases[1]!.result)).toThrow('Error outcome kind differs');
+    expect(() => mergeResults('sample', loaded.cases[0]!.result, loaded.cases[1]!.result)).toThrow('Error outcome kind differs');
     const rejected = loaded.cases[0]!.result;
     if (!isObject(rejected)) throw new Error('Expected a recorded rejection');
-    const merged = sameJson(rejected, { ...rejected, message: 'failed E_Y' });
+    const merged = mergeResults('Ticket.fail', rejected, { ...rejected, message: 'failed E_Y' });
     expect(recordedErrorOutcome(merged)).toBe('rejected');
     expect(Object.keys(merged as object)).toEqual(Object.keys(rejected));
   });

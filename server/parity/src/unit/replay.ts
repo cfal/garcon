@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
 import { renderReport, type ScenarioResult } from '../report.js';
-import { childPath, firstDifference, isObject, type Difference, type Json } from '../wildcard.js';
-import { readCases, recordedErrorOutcome, type RecordedCase } from './cases.js';
+import type { Json } from '../wildcard.js';
+import { readCases, type RecordedCase } from './cases.js';
+import { compareResult } from './comparison.js';
 import { EVALUATE_STALL_MS, evaluateInputs, type Evaluation } from './record.js';
 
 // An outcome that is not an encoded result, as the value the comparison sees.
@@ -10,33 +11,6 @@ function captureOf(evaluation: Evaluation): Json {
   if ('timedOut' in evaluation) return { 'no outcome within': `${EVALUATE_STALL_MS} ms` };
   if ('missing' in evaluation) return { 'no longer exported': true };
   return { 'not encodable': `${evaluation.notCaptured.type} at ${evaluation.notCaptured.path}` };
-}
-
-function firstOrderDifference(expected: Json, actual: Json, path = '$'): Difference | null {
-  if (Array.isArray(expected) && Array.isArray(actual)) {
-    for (const [index, item] of expected.entries()) {
-      const difference = firstOrderDifference(item, actual[index]!, childPath(path, index));
-      if (difference) return difference;
-    }
-  } else if (isObject(expected) && isObject(actual)) {
-    const keys = Object.keys(expected);
-    const actualKeys = Object.keys(actual);
-    if (keys.length !== actualKeys.length || keys.some((key, index) => key !== actualKeys[index])) {
-      return { path, kind: 'order', expected: JSON.stringify(keys), actual: JSON.stringify(actualKeys) };
-    }
-    for (const key of keys) {
-      const difference = firstOrderDifference(expected[key]!, actual[key]!, childPath(path, key));
-      if (difference) return difference;
-    }
-  }
-  return null;
-}
-
-function compareResult(expected: Json, capture: Json): Difference | null {
-  const actualKind = recordedErrorOutcome(capture);
-  const actual = recordedErrorOutcome(expected) === 'unrecorded' && isObject(capture)
-    && (actualKind === 'returned' || actualKind === 'rejected') ? { ...capture, $: 'error' } : capture;
-  return firstDifference(expected, actual) ?? firstOrderDifference(expected, actual);
 }
 
 // Calls the original with every case in a fresh process and compares each

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { childPath, isObject, mergeRecordings, wildcardPaths, type Json } from '../wildcard.js';
+import { compareResult, firstOrderDifference, recordedErrorOutcome } from './comparison.js';
 
 export const CASES_FILE = 'cases.jsonl';
 export const MANIFEST_FILE = 'manifest.json';
@@ -36,17 +37,6 @@ export interface Case {
 
 export interface RecordedCase extends Case {
   id: string;
-}
-
-// The legacy root Error marker did not say which way the call completed.
-export function recordedErrorOutcome(result: Json | undefined): 'unrecorded' | 'returned' | 'rejected' | null {
-  if (!isObject(result)) return null;
-  switch (result.$) {
-    case 'error': return 'unrecorded';
-    case 'returned-error': return 'returned';
-    case 'rejection': return 'rejected';
-    default: return null;
-  }
 }
 
 // A guard keeps a trap variant of argument `argument` of calls to `fn` only
@@ -95,16 +85,29 @@ export interface Merge {
   noise: string[];
 }
 
-// The value of the first run, or the two merged where they differ.
-export function sameJson(first: Json | undefined, second: Json | undefined): Json {
-  if (JSON.stringify(first) === JSON.stringify(second) && first !== undefined) return first;
-  const before = recordedErrorOutcome(first);
-  const after = recordedErrorOutcome(second);
-  if (before !== after && (before === 'returned' || before === 'rejected' || after === 'returned' || after === 'rejected')) {
-    throw new Error('Error outcome kind differs across recording runs');
+// Merges the samples only if their result can replay both observations.
+export function mergeResults(fn: string, first: Json | undefined, second: Json | undefined): Json {
+  const path = '$.result';
+  const identical = first !== undefined && JSON.stringify(first) === JSON.stringify(second);
+  if (!identical) {
+    if (first !== undefined && second !== undefined) {
+      const before = recordedErrorOutcome(first);
+      const after = recordedErrorOutcome(second);
+      if (before !== after && (before === 'returned' || before === 'rejected' || after === 'returned' || after === 'rejected')) {
+        throw new Error(`${fn}: Error outcome kind differs across recording runs at ${path}`);
+      }
+      const order = firstOrderDifference(first, second, path);
+      if (order) throw new Error(`${fn}: Object key order differs across recording runs at ${order.path}`);
+    }
+    assertStableUnits(first, second, path);
   }
-  assertStableUnits(first, second, '$.result');
-  return mergeRecordings(first, second, 'recorded');
+  const result = identical ? first : mergeRecordings(first, second, 'recorded');
+  for (const [run, sample] of [['first', first], ['second', second]] as const) {
+    if (sample === undefined) continue;
+    const difference = compareResult(result, sample, path);
+    if (difference) throw new Error(`${fn}: Merged result does not match the ${run} recording run at ${difference.path} (${difference.kind})`);
+  }
+  return result;
 }
 
 function assertStableUnits(first: Json | undefined, second: Json | undefined, path: string): void {
@@ -197,7 +200,7 @@ export function mergeCaptured(first: CaptureRecord[], second: CaptureRecord[]): 
     const length = Math.max(here?.results.length ?? 0, there?.results.length ?? 0);
     for (let index = 0; index < length; index += 1) {
       // Equal results are kept as recorded, in the original's key order.
-      const result = sameJson(here?.results[index], there?.results[index]);
+      const result = mergeResults(fn, here?.results[index], there?.results[index]);
       const text = JSON.stringify(result);
       if (seen.has(text)) continue;
       seen.add(text);

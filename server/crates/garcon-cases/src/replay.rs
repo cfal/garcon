@@ -848,6 +848,55 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_error_approval_requires_migration_on_either_explicit_arm() {
+        let old = CaseError::new("Error", "old");
+        let new = CaseError::new("Error", "new");
+        let mut sidecar = json!({ "fn": "f", "args": [], "result": new.recorded(), "reason": "synthetic fixture" });
+
+        let (directory, _) = recording(&[("f", json!([]), old.recorded())]);
+        let legacy = approval(directory.path(), &sidecar);
+        assert_eq!(
+            check(&legacy, &mut |_, _| Ok(new.recorded()))
+                .stats
+                .known_differences,
+            1
+        );
+        assert_eq!(
+            check(&legacy, &mut |_, _| Err(new.clone()))
+                .stats
+                .known_differences,
+            1
+        );
+
+        for (marker, rejects) in [("returned-error", false), ("rejection", true)] {
+            let mut result = old.recorded();
+            result["$"] = json!(marker);
+            let (directory, _) = recording(&[("f", json!([]), result)]);
+            sidecar["result"]["$"] = json!("error");
+            std::fs::write(
+                directory.path().join("known-differences.jsonl"),
+                sidecar.to_string(),
+            )
+            .expect("the legacy known difference file");
+            assert!(
+                matches!(manifest::read(directory.path()), Err(error) if error.contains("f#0: approved Error outcome kind not recorded"))
+            );
+
+            sidecar["result"]["$"] = json!(marker);
+            let migrated = approval(directory.path(), &sidecar);
+            let returning = check(&migrated, &mut |_, _| Ok(new.recorded()));
+            let rejecting = check(&migrated, &mut |_, _| Err(new.clone()));
+            let (right, wrong) = if rejects {
+                (rejecting, returning)
+            } else {
+                (returning, rejecting)
+            };
+            assert_eq!(right.stats.known_differences, 1, "{marker}");
+            assert_eq!(wrong.failures[0].difference.path, "$.result.$", "{marker}");
+        }
+    }
+
+    #[test]
     fn an_approval_without_a_recorded_case_fails_to_load() {
         let (directory, _) = recording(&[("f", json!([1]), json!("original"))]);
         std::fs::write(
