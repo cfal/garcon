@@ -14,8 +14,8 @@ import type {
   ChatOperationalNoticeMessage,
   ChatReloadProgressMessage,
 } from '../../../common/ws-events.js';
-import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/legacy/server/controller/ledger/native-activity.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../legacy/server/controller/ledger/native-activity.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import {
   assistantContents,
   messagesOfType,

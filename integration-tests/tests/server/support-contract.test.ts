@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
-import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
-import type { BulkAttemptFailure } from '../../../server/legacy/server/remote/transport/bulk-connection.js';
-import { createExecutorSecret } from '../../../server/legacy/server/remote/transport/connection-url.js';
-import { RpcAdmissionBudgets } from '../../../server/legacy/server/remote/transport/rpc-admission.js';
-import { ExecutorRpcConnection } from '../../../server/legacy/server/remote/transport/rpc-connection.js';
-import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
+import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import type { BulkAttemptFailure } from '../../../legacy/server/remote/transport/bulk-connection.js';
+import { createExecutorSecret } from '../../../legacy/server/remote/transport/connection-url.js';
+import { RpcAdmissionBudgets } from '../../../legacy/server/remote/transport/rpc-admission.js';
+import { ExecutorRpcConnection } from '../../../legacy/server/remote/transport/rpc-connection.js';
+import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,

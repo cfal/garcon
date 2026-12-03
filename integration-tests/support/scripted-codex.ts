@@ -5,7 +5,7 @@
 
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { shellQuote } from '../../server/legacy/cli/shell-quote.js';
+import { shellQuote } from '../../legacy/cli/shell-quote.js';
 import { codexAssistantMessage, codexExecCommandCall, FakeCodexModel } from './fake-codex-model.js';
 import { LIVE_TURN_TIMEOUT_MS } from './live-agent.js';
 import {

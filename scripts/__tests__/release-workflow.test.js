@@ -53,7 +53,7 @@ test('the release job smokes and uploads exactly the Linux Rust release inputs',
   expect(bundleUpload.with['if-no-files-found']).toBe('error');
   const cache = steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
   expect(cache.if).toBe("${{ !startsWith(github.ref, 'refs/tags/') }}");
-  expect(cache.with.workspaces).toBe('server -> target');
+  expect(cache.with?.workspaces).toBeUndefined();
   expect(steps.indexOf(cache)).toBeGreaterThan(steps.findIndex(step => step.run?.includes('rustup toolchain install')));
   expect(steps.indexOf(cache)).toBeLessThan(steps.findIndex(step => step.run === 'bun run build-exe:compile'));
 });

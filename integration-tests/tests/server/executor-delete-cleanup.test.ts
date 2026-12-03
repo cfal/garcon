@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DeleteIntentV2 } from '../../../server/legacy/server/controller/chats/agent-ownership-journal-format.js';
+import type { DeleteIntentV2 } from '../../../legacy/server/controller/chats/agent-ownership-journal-format.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 

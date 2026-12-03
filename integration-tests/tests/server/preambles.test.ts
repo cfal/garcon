@@ -12,7 +12,7 @@ import type {
   PreamblesSnapshot,
 } from '../../../common/preambles.js';
 import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
-import { BUNDLED_PREAMBLES } from '../../../server/legacy/server/controller/preambles/bundled.js';
+import { BUNDLED_PREAMBLES } from '../../../legacy/server/controller/preambles/bundled.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';

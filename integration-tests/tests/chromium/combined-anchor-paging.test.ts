@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { AssistantMessage } from '../../../common/chat-types.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { parseTranscriptAnchorResponse, isCompleteTranscriptAnchorResponse, type TranscriptAnchorRequest } from '../../../common/transcript-anchor-page.js';
 import { COMBINED_PROMPT, COMBINED_RESPONSE, seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';

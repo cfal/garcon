@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
-import type { SessionTransport } from '../../../server/legacy/server/remote/transport/session-transport.js';
+import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
+import type { SessionTransport } from '../../../legacy/server/remote/transport/session-transport.js';
 
 for (const dialer of ['controller', 'worker'] as const) {
   for (const failingPeer of ['controller', 'worker'] as const) {

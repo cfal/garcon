@@ -48,7 +48,7 @@ The host directory selected by `GARCON_PROJECT_DIR` appears inside the container
 docker compose up --build -d
 ```
 
-The image's Rust stage uses every core by default and peaks at about 2.7 GiB per linking process. On a small builder, pass `--build-arg CARGO_BUILD_JOBS=1` (for Compose, `docker compose build --build-arg CARGO_BUILD_JOBS=1`); a serial cold build took about 31 minutes on one measured machine. The stage copies the Cargo files and crates from `server/`, not the reference or replay files, so changes to the web app or TypeScript sources reuse its cached layer.
+The image's Rust stage uses every core by default and peaks at about 2.7 GiB per linking process. On a small builder, pass `--build-arg CARGO_BUILD_JOBS=1` (for Compose, `docker compose build --build-arg CARGO_BUILD_JOBS=1`); a serial cold build took about 31 minutes on one measured machine. The stage copies only Rust inputs, so changes to the web app or TypeScript sources reuse its cached layer.
 
 Open `http://127.0.0.1:8080`. Set `GARCON_PORT` to change the port. The host listener defaults to `127.0.0.1`; set `GARCON_HOST_ADDRESS=0.0.0.0` only when other devices need access. Authentication remains enabled.
 

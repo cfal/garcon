@@ -2,10 +2,10 @@ import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ExecutorManager } from '../../../server/legacy/server/controller/executors/manager.js';
-import { createProjectResolutionRoutes } from '../../../server/legacy/server/controller/routes/project-resolution.js';
-import { remoteFixture } from '../../../server/legacy/server/remote/__tests__/integration-fixture.js';
-import { ProjectService } from '../../../server/legacy/server/runtime/projects/project-service.js';
+import { ExecutorManager } from '../../../legacy/server/controller/executors/manager.js';
+import { createProjectResolutionRoutes } from '../../../legacy/server/controller/routes/project-resolution.js';
+import { remoteFixture } from '../../../legacy/server/remote/__tests__/integration-fixture.js';
+import { ProjectService } from '../../../legacy/server/runtime/projects/project-service.js';
 import { withTimeout } from '../../support/deferred.js';
 
 for (const dialer of ['local', 'controller', 'worker'] as const) {

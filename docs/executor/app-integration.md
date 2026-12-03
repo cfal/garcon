@@ -61,15 +61,15 @@ The first stage already supports both dial directions, authenticated replay, ind
 | Composition | [controller-node.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/controller-node.ts) chooses one global executor using `GARCON_AGENT_EXECUTOR_CONFIG` and awaits discovery. | Always construct Local; load configured remote executors without waiting for them. |
 | Worker startup | [worker-main.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/worker-main.ts) takes a private JSON configuration path and awaits readiness before installing shutdown handlers. | Public CLI connection/listener modes; persistent listener secret; startup independent of connection. |
 | Connection identity | [config.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/config.ts) requires both sides to configure the same executor ID. | Controller owns the stable ID; worker receives it through authenticated hello. |
-| Listener | [websocket-link.ts](../../server/legacy/server/remote/transport/websocket-link.ts) owns a separate listener for each link. | Route inbound worker sockets through one controller HTTP listener. |
-| Remote facade | [remote.ts](../../server/legacy/server/remote/client/executor-client.ts) waits for initial readiness; replacement facades are stable. | Construct with known ID while offline; first initialization and replacement both finish before ready. |
-| Integrations | [integration-registry.ts](../../server/legacy/server/runtime/agents/integration-registry.ts) and [directory.ts](../../server/legacy/server/controller/agents/directory.ts) index by agent ID. | One registry per executor, with explicit executor-qualified lookup. |
-| Run loss | [runtime-router.ts](../../server/legacy/server/controller/agents/runtime-router.ts) and [server-event-wiring.ts](../../server/legacy/server/controller/server-event-wiring.ts) treat executor loss globally. | Fail/close only the lost executor's runs and bindings; wake only its queues. |
-| Projects | [project-service.ts](../../server/legacy/server/runtime/projects/project-service.ts) implements remote inspection/mentions; composition injects one global service. | Select the service by draft target or current chat binding. |
-| Chat selection | [store.ts](../../server/legacy/server/controller/chats/store.ts), [session-types.ts](../../server/legacy/server/controller/agents/session-types.ts), and [chat-list.ts](../../common/chat-list.ts) have no executor identity. | Persist optional executor ID and expose effective identity to clients. |
-| Handoff | [agent-handoff-service.ts](../../server/legacy/server/controller/agents/agent-handoff-service.ts) changes agent within the single executor. | Compare `(executorId, agentId)` and include destination project path in the same ownership decision. |
+| Listener | [websocket-link.ts](../../legacy/server/remote/transport/websocket-link.ts) owns a separate listener for each link. | Route inbound worker sockets through one controller HTTP listener. |
+| Remote facade | [remote.ts](../../legacy/server/remote/client/executor-client.ts) waits for initial readiness; replacement facades are stable. | Construct with known ID while offline; first initialization and replacement both finish before ready. |
+| Integrations | [integration-registry.ts](../../legacy/server/runtime/agents/integration-registry.ts) and [directory.ts](../../legacy/server/controller/agents/directory.ts) index by agent ID. | One registry per executor, with explicit executor-qualified lookup. |
+| Run loss | [runtime-router.ts](../../legacy/server/controller/agents/runtime-router.ts) and [server-event-wiring.ts](../../legacy/server/controller/server-event-wiring.ts) treat executor loss globally. | Fail/close only the lost executor's runs and bindings; wake only its queues. |
+| Projects | [project-service.ts](../../legacy/server/runtime/projects/project-service.ts) implements remote inspection/mentions; composition injects one global service. | Select the service by draft target or current chat binding. |
+| Chat selection | [store.ts](../../legacy/server/controller/chats/store.ts), [session-types.ts](../../legacy/server/controller/agents/session-types.ts), and [chat-list.ts](../../common/chat-list.ts) have no executor identity. | Persist optional executor ID and expose effective identity to clients. |
+| Handoff | [agent-handoff-service.ts](../../legacy/server/controller/agents/agent-handoff-service.ts) changes agent within the single executor. | Compare `(executorId, agentId)` and include destination project path in the same ownership decision. |
 | Model UI | [model-selector-types.ts](../../web/src/lib/components/model-selector/model-selector-types.ts) and [model-catalog-store.svelte.ts](../../web/src/lib/agents/model-catalog-store.svelte.ts) are agent-keyed. | Add executor to values, catalog keys, requests, and recents. |
-| Generation | [generation-effective.ts](../../server/legacy/server/controller/settings/generation-effective.ts) selects from one global catalog. | Explicit executor selection; Auto considers only Local. |
+| Generation | [generation-effective.ts](../../legacy/server/controller/settings/generation-effective.ts) selects from one global catalog. | Explicit executor selection; Auto considers only Local. |
 
 The first-stage [project integration tests](../../integration-tests/tests/server/executor-projects.test.ts) already prove worker IO with disjoint controller/worker roots. This proposal routes that existing capability, rather than adding a generic filesystem service.
 
@@ -121,7 +121,7 @@ Resource scopes remain `{ executorId, instanceId, integrationId }`. A stable exe
 Add a private, workspace-scoped `executors.json`, owned by a new `ExecutorConfigStore`. Local is implicit and never stored as a remote record. Keep credentials out of the normal settings snapshot and browser persistence.
 
 ```ts
-// server/legacy/server/controller/executors/config-store.ts (new)
+// legacy/server/controller/executors/config-store.ts (new)
 interface RemoteExecutorConfig {
   readonly id: string;
   readonly label: string;
@@ -189,7 +189,7 @@ garcon executor --listen 19781 --allow-insecure-development \
 
 `0.0.0.0` is an editable placeholder, not a remotely reachable destination. The app prompts the user to replace an unspecified address before saving. An optional `--advertise-url wss://worker.example.com/executor` lets a deployment behind TLS print a usable address; it is not certificate automation. Restarting with the same worker state directory reuses the listener secret and provider state. A dialing worker gets its credential from `--connect`; it need not save a second copy of that secret.
 
-Use one public worker mode in the existing Garcon executable, dispatched before normal controller initialization in [server/main.ts](../../server/legacy/server/main.ts). The native server runs that mode as `garcon-server executor ...` or the standalone `garcon-executor ...`; the TypeScript reference still accepts `bun server/legacy/server/main.ts executor ...`. Keep the existing provider build contributions in [build-exe.js](../../scripts/build-exe.js); do not invent a second distribution solely for this mode. `--connect` and `--listen` are mutually exclusive. Default worker storage to a dedicated `executor` directory under the Garcon config directory, not the controller's default workspace. Default its project base to the worker account's home directory, matching existing local path policy. Explicit worker flags override these defaults; do not accidentally inherit the controller's workspace environment. A worker state directory must not be shared with a running controller or another worker.
+Use one public worker mode in the existing Garcon executable, dispatched before normal controller initialization in [server/main.ts](../../legacy/server/main.ts). The native server runs that mode as `garcon-server executor ...` or the standalone `garcon-executor ...`; the TypeScript reference still accepts `bun legacy/server/main.ts executor ...`. Keep the existing provider build contributions in [build-exe.js](../../scripts/build-exe.js); do not invent a second distribution solely for this mode. `--connect` and `--listen` are mutually exclusive. Default worker storage to a dedicated `executor` directory under the Garcon config directory, not the controller's default workspace. Default its project base to the worker account's home directory, matching existing local path policy. Explicit worker flags override these defaults; do not accidentally inherit the controller's workspace environment. A worker state directory must not be shared with a running controller or another worker.
 
 ### Secret-Bearing Descriptor, Secret-Free Network URL
 
@@ -203,7 +203,7 @@ wss://worker.example.com/executor#secret=<base64url-32-bytes>
 This is a connection descriptor accepted by Garcon, not a URL to navigate to in a browser. Parse and remove the fragment before constructing a WebSocket. Continue authenticating with the existing nonce/HMAC handshake; the secret is not sent as an HTTP query parameter or WebSocket subprotocol.
 
 ```ts
-// server/legacy/server/remote/transport/connection-url.ts (new)
+// legacy/server/remote/transport/connection-url.ts (new)
 export function parseConnectionUrl(value: string): {
   readonly socketUrl: string;
   readonly secret: string;
@@ -254,13 +254,13 @@ The controller knows `RemoteExecutorClient.id` immediately from configuration. I
 
 The controller owns upgrades at `/executor/<executor-uuid>` on the normal HTTP/WS listener. Look up the UUID directly in the enabled configuration map, then hand the socket to that executor's `WebSocketLink`. Unknown/disabled IDs are rejected. The path selects a secret; it is not authentication.
 
-Split physical server ownership from per-link socket/authentication callbacks in [websocket-link.ts](../../server/legacy/server/remote/transport/websocket-link.ts). Keep a single-executor listener wrapper for workers. In [server.ts](../../server/legacy/server/controller/server.ts), use a discriminated socket-data union to route chat `/ws` and executor callbacks. Do not send worker frames into `PrimaryWsHandler` or require a browser login cookie for the worker HMAC endpoint. Executor-management HTTP routes still require normal app authentication.
+Split physical server ownership from per-link socket/authentication callbacks in [websocket-link.ts](../../legacy/server/remote/transport/websocket-link.ts). Keep a single-executor listener wrapper for workers. In [server.ts](../../legacy/server/controller/server.ts), use a discriminated socket-data union to route chat `/ws` and executor callbacks. Do not send worker frames into `PrimaryWsHandler` or require a browser login cookie for the worker HMAC endpoint. Executor-management HTTP routes still require normal app authentication.
 
 Captured socket data must name the exact link object. A late close/message from an old link must not look up the latest executor record and act on its replacement. Existing attached-session duplicate rejection remains; a second live worker does not silently take over a healthy executor.
 
 ### Executor Manager And Readiness
 
-Add a controller-owned `ExecutorManager` in `server/legacy/server/controller/executors/manager.ts`. It owns configuration application, one Local executor, remote links/facades, per-executor integration registries, availability subscriptions, and cleanup. It is not an execution scheduler.
+Add a controller-owned `ExecutorManager` in `legacy/server/controller/executors/manager.ts`. It owns configuration application, one Local executor, remote links/facades, per-executor integration registries, availability subscriptions, and cleanup. It is not an execution scheduler.
 
 ```ts
 interface ExecutorDirectory {
@@ -300,7 +300,7 @@ Shutdown first quiesces admissions/dial loops, requests best-effort abort/cleanu
 
 ### Management API
 
-Add typed contracts in `common/executors.ts` and authenticated routes in `server/legacy/server/controller/routes/executors.ts`:
+Add typed contracts in `common/executors.ts` and authenticated routes in `legacy/server/controller/routes/executors.ts`:
 
 | API | Purpose |
 | --- | --- |
@@ -583,21 +583,21 @@ Each slice should be a scoped commit with its own focused tests. Do not combine 
 
 ### 1. Identity And Private Configuration
 
-Add `common/executors.ts`, `server/legacy/server/controller/executors/config-store.ts`, and `connection-url.ts` using the types/parser above. Add optional chat/settings/schedule executor fields and serialization rules. Reject direct chat-executor patching. Wire private CRUD independently of successful connection so the API can represent offline executors.
+Add `common/executors.ts`, `legacy/server/controller/executors/config-store.ts`, and `connection-url.ts` using the types/parser above. Add optional chat/settings/schedule executor fields and serialization rules. Reject direct chat-executor patching. Wire private CRUD independently of successful connection so the API can represent offline executors.
 
-Primary files: [registry-entry-codec.ts](../../server/legacy/server/controller/chats/registry-entry-codec.ts), [store.ts](../../server/legacy/server/controller/chats/store.ts), [settings.ts](../../common/settings.ts), [chat-list.ts](../../common/chat-list.ts), and new executor routes. Test missing/null Local, remote round-trip, invalid IDs, duplicate secrets, permission checks, URL fragment stripping, credential redaction, and no local-field backfill. Add settings/executor contracts on both server and client boundaries, not unchecked JSON casts.
+Primary files: [registry-entry-codec.ts](../../legacy/server/controller/chats/registry-entry-codec.ts), [store.ts](../../legacy/server/controller/chats/store.ts), [settings.ts](../../common/settings.ts), [chat-list.ts](../../common/chat-list.ts), and new executor routes. Test missing/null Local, remote round-trip, invalid IDs, duplicate secrets, permission checks, URL fragment stripping, credential redaction, and no local-field backfill. Add settings/executor contracts on both server and client boundaries, not unchecked JSON casts.
 
 ### 2. Connection Lifecycle And Public Worker Mode
 
 Refactor link listener ownership, role-specific hello, known-ID remote construction, candidate lifecycle initialization, fixed retries, and worker startup as described above. Add manager/config subscriptions and integrate the execution socket union in `server.ts`. A connected remote becomes ready only after describe and lifecycle; the controller process can serve Local before that.
 
-Primary files: [websocket-link.ts](../../server/legacy/server/remote/transport/websocket-link.ts), [session-transport.ts](../../server/legacy/server/remote/transport/session-transport.ts), [remote.ts](../../server/legacy/server/remote/client/executor-client.ts), [worker-main.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/worker-main.ts), [main.ts](../../server/legacy/server/main.ts), and [controller-node.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/controller-node.ts). Test both directions, late first connection, authenticated ID assignment, two simultaneous inbound executors, stale socket callbacks, initialization failure isolation, and worker shutdown before any connection. Preserve all replay/session-replacement regressions.
+Primary files: [websocket-link.ts](../../legacy/server/remote/transport/websocket-link.ts), [session-transport.ts](../../legacy/server/remote/transport/session-transport.ts), [remote.ts](../../legacy/server/remote/client/executor-client.ts), [worker-main.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/worker-main.ts), [main.ts](../../legacy/server/main.ts), and [controller-node.ts](https://github.com/cfal/garcon/blob/2bf52dafc/server/execution-nodes/controller-node.ts). Test both directions, late first connection, authenticated ID assignment, two simultaneous inbound executors, stale socket callbacks, initialization failure isolation, and worker shutdown before any connection. Preserve all replay/session-replacement regressions.
 
 ### 3. Runtime, Catalog, And Project Routing
 
 Replace bare integration lookups with `AgentExecutionTarget`, single inspector injection with executor-aware resolution, and global queue/loss gates with chat/executor-qualified ones. Update model/auth/configuration routes, native-reference indexes, snippets/preambles, schedules, ticket defaults, and all ordinary command entry points. Local executor-service routes remain available with remote-target rejection.
 
-Primary files: [registry.ts](../../server/legacy/server/controller/agents/registry.ts), [runtime-router.ts](../../server/legacy/server/controller/agents/runtime-router.ts), [catalog-service.ts](../../server/legacy/server/controller/agents/catalog-service.ts), [project-admission.ts](../../server/legacy/server/controller/projects/project-admission.ts), [project-resolution.ts](../../server/legacy/server/controller/routes/project-resolution.ts), [queue-drainer.ts](../../server/legacy/server/controller/chat-execution/queue-drainer.ts), and [server-event-wiring.ts](../../server/legacy/server/controller/server-event-wiring.ts). Test Local plus two workers with colliding agent/native IDs, disjoint roots, separate credentials/catalogs, one-executor loss, scoped queue wake-up, and restart with every remote offline while their saved chats/ledgers remain intact. Never use global map clear operations for one remote failure.
+Primary files: [registry.ts](../../legacy/server/controller/agents/registry.ts), [runtime-router.ts](../../legacy/server/controller/agents/runtime-router.ts), [catalog-service.ts](../../legacy/server/controller/agents/catalog-service.ts), [project-admission.ts](../../legacy/server/controller/projects/project-admission.ts), [project-resolution.ts](../../legacy/server/controller/routes/project-resolution.ts), [queue-drainer.ts](../../legacy/server/controller/chat-execution/queue-drainer.ts), and [server-event-wiring.ts](../../legacy/server/controller/server-event-wiring.ts). Test Local plus two workers with colliding agent/native IDs, disjoint roots, separate credentials/catalogs, one-executor loss, scoped queue wake-up, and restart with every remote offline while their saved chats/ledgers remain intact. Never use global map clear operations for one remote failure.
 
 ### 4. Dialog, Selector, And Manual Project UX
 
@@ -607,13 +607,13 @@ Test adding/editing both connection types, URL copy/reveal/redaction, reconnect 
 
 ### 5. One-Shot Selection
 
-Update [generation-config-source.ts](../../server/legacy/server/controller/settings/generation-config-source.ts), [generation-effective.ts](../../server/legacy/server/controller/settings/generation-effective.ts), [generation-model-test.ts](../../server/legacy/server/controller/settings/generation-model-test.ts), runtime single-query lookup, and the settings selector. Auto feeds only Local maps into existing choice logic; manual selection resolves the named executor without requiring other executors to be discoverable.
+Update [generation-config-source.ts](../../legacy/server/controller/settings/generation-config-source.ts), [generation-effective.ts](../../legacy/server/controller/settings/generation-effective.ts), [generation-model-test.ts](../../legacy/server/controller/settings/generation-model-test.ts), runtime single-query lookup, and the settings selector. Auto feeds only Local maps into existing choice logic; manual selection resolves the named executor without requiring other executors to be discoverable.
 
 Test all four generation settings, explicit remote invocation, offline failure without remote-to-local fallback, Auto staying Local for a remote chat, and no working-directory argument. A remote generation test must include the existing provider-timeout-plus-transport-grace contract.
 
 ### 6. Cross-Executor Ownership Handoff
 
-Extend [agent-handoff-types.ts](../../server/legacy/server/controller/agents/agent-handoff-types.ts), [agent-handoff-service.ts](../../server/legacy/server/controller/agents/agent-handoff-service.ts), [agent-ownership-journal.ts](../../server/legacy/server/controller/chats/agent-ownership-journal.ts), [agent-ownership-journal-format.ts](../../server/legacy/server/controller/chats/agent-ownership-journal-format.ts), [prepared carryover store](../../server/legacy/server/controller/chats/carryover/prepared-store.ts), command contracts, and agent-switch row/projection/rendering. Add destination-path input to the existing handoff confirmation and enable composer executor changes only when this path is complete.
+Extend [agent-handoff-types.ts](../../legacy/server/controller/agents/agent-handoff-types.ts), [agent-handoff-service.ts](../../legacy/server/controller/agents/agent-handoff-service.ts), [agent-ownership-journal.ts](../../legacy/server/controller/chats/agent-ownership-journal.ts), [agent-ownership-journal-format.ts](../../legacy/server/controller/chats/agent-ownership-journal-format.ts), the [prepared carryover store](../../legacy/server/controller/chats/carryover/prepared-store.ts), command contracts, and agent-switch row/projection/rendering. Add destination-path input to the existing handoff confirmation and enable composer executor changes only when this path is complete.
 
 Keep the existing checkpoint/journal decision boundary. Test same-agent cross-executor transfer, destination-path installation, both crash sides of the decision, unavailable source, late old rows, uncertain destination start, switching back, and Reload preserving executor-aware boundaries. Update the governing ledger design with this explicit ownership extension when implementing, without changing accepted restart losses.
 
@@ -630,12 +630,12 @@ Proposed files below are additions unless an existing file is linked. Use synthe
 | Test file | Required cases |
 | --- | --- |
 | `common/__tests__/executors.test.js` | ID parsing, null/absent Local, unknown explicit executor not falling back, executor-qualified target/cache keys, public DTO excludes secrets. |
-| `server/legacy/server/remote/transport/__tests__/connection-url.test.ts` | Both descriptor paths, round-trip secret, duplicate/extra fragments, canonical 32-byte decoding, invalid protocol/userinfo/query, ws opt-in, no fragment in WebSocket URL or errors. |
-| `server/legacy/server/controller/executors/__tests__/config-store.test.ts` | Atomic persistence/private permissions, generated IDs/secrets, listener-secret reuse, duplicates, CRUD/reference conflicts, no Local record. |
-| `server/legacy/server/controller/executors/__tests__/manager.test.ts` | Local plus two late/offline executors, independent initialization/lifecycle, candidate not ready early, disabled connector cleanup, no overlapping retry loops, stale callbacks ignored. |
-| [websocket-link.test.js](../../server/legacy/server/remote/transport/__tests__/websocket-link.test.js) and [session-replacement.test.ts](../../server/legacy/server/remote/transport/__tests__/session-replacement.test.ts) | Authenticated controller ID assignment, wrong scope rejection, both directions, unchanged replay/fresh-session fencing, no re-dispatched mutation. |
-| `server/legacy/server/controller/chats/__tests__/executor-persistence.test.ts` | Old/missing/null field stays local without backfill; remote save/load; native ID collision by executor; generic patch cannot move ownership. |
-| `server/legacy/server/controller/agents/__tests__/executor-routing.test.ts` | All operation facets resolve stored executor; wrong-executor refs reject; loss snapshots isolate runs, handles, permissions, producer leases, and queues. |
+| `legacy/server/remote/transport/__tests__/connection-url.test.ts` | Both descriptor paths, round-trip secret, duplicate/extra fragments, canonical 32-byte decoding, invalid protocol/userinfo/query, ws opt-in, no fragment in WebSocket URL or errors. |
+| `legacy/server/controller/executors/__tests__/config-store.test.ts` | Atomic persistence/private permissions, generated IDs/secrets, listener-secret reuse, duplicates, CRUD/reference conflicts, no Local record. |
+| `legacy/server/controller/executors/__tests__/manager.test.ts` | Local plus two late/offline executors, independent initialization/lifecycle, candidate not ready early, disabled connector cleanup, no overlapping retry loops, stale callbacks ignored. |
+| [websocket-link.test.js](../../legacy/server/remote/transport/__tests__/websocket-link.test.js) and [session-replacement.test.ts](../../legacy/server/remote/transport/__tests__/session-replacement.test.ts) | Authenticated controller ID assignment, wrong scope rejection, both directions, unchanged replay/fresh-session fencing, no re-dispatched mutation. |
+| `legacy/server/controller/chats/__tests__/executor-persistence.test.ts` | Old/missing/null field stays local without backfill; remote save/load; native ID collision by executor; generic patch cannot move ownership. |
+| `legacy/server/controller/agents/__tests__/executor-routing.test.ts` | All operation facets resolve stored executor; wrong-executor refs reject; loss snapshots isolate runs, handles, permissions, producer leases, and queues. |
 | `server/controller/agents/__tests__/cross-executor-handoff.test.ts` | Idle/queue guards, pre-decision failure, committed roll-forward with destination offline, executor/path atomic config, prepared context identity, no native resume/transfer. |
 | `server/controller/settings/__tests__/generation-executor-selection.test.ts` | Auto Local, explicit remote, no silent fallback, all four settings/test endpoints, provider owns invocation directory. |
 | `integration-tests/tests/server/executor-app.test.ts` | Normal HTTP CRUD, Local + two real worker processes, both dial directions, late startup, restart/secret reuse, executor-scoped loss, authenticated shared upgrades, saved remote chats/refs/ledgers surviving controller startup with all workers offline. |
@@ -668,7 +668,7 @@ This sketch specifies the required observation, not an existing helper API. Impl
 Run focused suites per slice, then the full repository gates. Commands below are for implementation, not a requirement to rerun application suites for this documentation-only change:
 
 ```sh
-bun scripts/run-test-files.js 'server/legacy/server/{controller/executors,remote,runtime}/**/__tests__/*.{test.js,test.ts}'
+bun scripts/run-test-files.js 'legacy/server/{controller/executors,remote,runtime}/**/__tests__/*.{test.js,test.ts}'
 bun run --cwd web i18n:compile
 bun run check
 bun run test
@@ -680,8 +680,8 @@ GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-te
 bun run build
 bun run build-exe:compile
 bun run build-exe:smoke
-bun run rust:build
-timeout 30s server/target/release/garcon-server --port 0 --bind-address 0.0.0.0
+cargo build --release -p garcon-server
+timeout 30s target/release/garcon-server --port 0 --bind-address 0.0.0.0
 ```
 
 Verify the final bounded startup reaches readiness; a timeout after healthy startup is expected, a compile/startup failure is not. Use a separate workspace/port, never the user's running server. Extend executable smoke coverage to worker mode and its full-URL argument. The existing scripted roster remains Claude, Codex, OpenCode on Linux, Pi, and the three Direct integrations; conformance covers all shipped integrations, not equal live behavioral evidence. Cursor remains unit-only. No paid/live gate is claimed by passing these checks.

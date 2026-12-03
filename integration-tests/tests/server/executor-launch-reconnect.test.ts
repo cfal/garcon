@@ -4,31 +4,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEndpointSelection } from '../../../common/agent-execution.js';
 import { AssistantMessage } from '../../../common/chat-types.js';
-import type { AgentRuntimeEvent } from '../../../server/legacy/server-agents/common/src/execution/runtime-events.js';
-import { resolveAgentEndpoint } from '../../../server/legacy/server-agents/common/src/execution/resolve-endpoint.js';
+import type { AgentRuntimeEvent } from '../../../legacy/server-agents/common/src/execution/runtime-events.js';
+import { resolveAgentEndpoint } from '../../../legacy/server-agents/common/src/execution/resolve-endpoint.js';
 import {
   AgentCallError, AgentIntegrationError, type AgentHost, type ExecutorAvailability,
-} from '../../../server/legacy/server-agents/interface/src/index.js';
-import { ApiProviderEndpointResolver } from '../../../server/legacy/server/controller/api-providers/endpoint-resolver.js';
-import { ChatRegistry } from '../../../server/legacy/server/controller/chats/store.js';
-import { AgentDirectory, type ExecutionIntegrationDirectory } from '../../../server/legacy/server/controller/agents/directory.js';
-import { AgentEventBus } from '../../../server/legacy/server/controller/agents/event-bus.js';
-import { IntegrationHostFactory } from '../../../server/legacy/server/runtime/agents/integration-host.js';
-import { IntegrationRegistry } from '../../../server/legacy/server/runtime/agents/integration-registry.js';
-import { AgentRuntimeRouter } from '../../../server/legacy/server/controller/agents/runtime-router.js';
+} from '../../../legacy/server-agents/interface/src/index.js';
+import { ApiProviderEndpointResolver } from '../../../legacy/server/controller/api-providers/endpoint-resolver.js';
+import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';
+import { AgentDirectory, type ExecutionIntegrationDirectory } from '../../../legacy/server/controller/agents/directory.js';
+import { AgentEventBus } from '../../../legacy/server/controller/agents/event-bus.js';
+import { IntegrationHostFactory } from '../../../legacy/server/runtime/agents/integration-host.js';
+import { IntegrationRegistry } from '../../../legacy/server/runtime/agents/integration-registry.js';
+import { AgentRuntimeRouter } from '../../../legacy/server/controller/agents/runtime-router.js';
 import {
   admissionFault, integrationFixture, isExecutionHandleReply, isProducerResumeReply, linkOptions, outgoingFault, outgoingHold,
-} from '../../../server/legacy/server/remote/__tests__/integration-fixture.js';
-import { ProducerRelay } from '../../../server/legacy/server/remote/server/producer-relay.js';
-import { RpcReplyJournal } from '../../../server/legacy/server/remote/transport/rpc-journal.js';
-import type { ExecutorRpc } from '../../../server/legacy/server/remote/transport/rpc.js';
-import { connectRemoteExecutor, servePairedRuntime } from '../../../server/legacy/server/remote/__tests__/runtime-adapter.js';
-import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
-import { TranscriptAdoptionService } from '../../../server/legacy/server/controller/ledger/adoption.js';
-import { TranscriptLedgerService } from '../../../server/legacy/server/controller/ledger/service.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
-import { DomainError } from '../../../server/legacy/server/common/domain-error.js';
-import { EXECUTOR_DISCONNECTED_BEFORE_START } from '../../../server/legacy/server/common/executor-disconnect.js';
+} from '../../../legacy/server/remote/__tests__/integration-fixture.js';
+import { ProducerRelay } from '../../../legacy/server/remote/server/producer-relay.js';
+import { RpcReplyJournal } from '../../../legacy/server/remote/transport/rpc-journal.js';
+import type { ExecutorRpc } from '../../../legacy/server/remote/transport/rpc.js';
+import { connectRemoteExecutor, servePairedRuntime } from '../../../legacy/server/remote/__tests__/runtime-adapter.js';
+import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
+import { TranscriptAdoptionService } from '../../../legacy/server/controller/ledger/adoption.js';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { DomainError } from '../../../legacy/server/common/domain-error.js';
+import { EXECUTOR_DISCONNECTED_BEFORE_START } from '../../../legacy/server/common/executor-disconnect.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const EXECUTOR = '33333333-3333-4333-8333-333333333333';

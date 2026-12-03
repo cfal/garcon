@@ -8,14 +8,14 @@ execution-node configuration are neither upgraded nor supported.
 ## Repository
 
 ```text
-server/                    Cargo workspace (manifest, lock file, toolchain and Clippy config)
-  crates/                  Native server, controller, executor and CLI, and their libraries
-  parity/                  Record and replay harness: the native build against the reference
-  legacy/
-    server/                TypeScript reference server (bun run server:original)
-    server-agents/         TypeScript reference provider integrations
-    cli/                   TypeScript reference CLI (bun run cli:original)
-  target/                  Default Cargo build output (not tracked)
+Cargo.toml, Cargo.lock     Rust workspace manifest and lock file
+rust-toolchain.toml        Rust toolchain pin shared by both Cargo workspaces
+crates/                    Native server, controller, executor and CLI, and their libraries
+parity/                    Record and replay harness: the native build against the reference
+legacy/
+  server/                  TypeScript reference server (bun run server:original)
+  server-agents/           TypeScript reference provider integrations
+  cli/                     TypeScript reference CLI (bun run cli:original)
 common/                    Browser/server contracts shared by the web app and the reference
 web/                       SvelteKit and Svelte 5 frontend
 integration-tests/         Black-box server, provider and browser workflows
@@ -26,16 +26,15 @@ docs/rust/                 Port decisions, map, rules, benchmarks and research
 The native crates follow the boundaries below; [docs/rust/MAP.md](rust/MAP.md) maps
 each original module to its crate.
 
-When adding a file or directory directly under `server/`, add its name to
-`serverWorkspaceEntries` in [scripts/layout-paths.ts](../scripts/layout-paths.ts)
-so the history gates don't mistake it for the old TypeScript server.
+Cargo commands for the shipped backend run from the repository root.
+The native app uses the same toolchain but keeps its own Cargo workspace and lock file.
 
 ## Structure
 
-The TypeScript reference server, under `server/legacy/`:
+The TypeScript reference server, under `legacy/`:
 
 ```text
-server/legacy/server/
+legacy/server/
   main.ts                    Public executable entrypoint and mode selection
   controller/                Application orchestration and controller-owned state
     executors/               Configured targets, admission, references, reverse CLI dispatch
@@ -59,7 +58,7 @@ server/legacy/server/
   common/                    Shared backend primitives, not application domains
 ```
 
-Agent-specific integrations remain in `server/legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
+Agent-specific integrations remain in `legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
 
 ## Names And Boundaries
 
@@ -89,7 +88,7 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
 
 ## Domain Navigation
 
-Paths are relative to `server/legacy/server/`.
+Paths are relative to `legacy/server/`.
 
 - `controller/chats/carryover/` owns carried-context planning, prepared context,
   segment readers/codecs, and artifact collection. Conversion and rollback stay

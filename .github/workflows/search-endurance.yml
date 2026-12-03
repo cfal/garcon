@@ -15,7 +15,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - working-directory: server/legacy/server
+      - working-directory: legacy/server
         run: bun install --frozen-lockfile
       - working-directory: integration-tests
         run: bun install --frozen-lockfile

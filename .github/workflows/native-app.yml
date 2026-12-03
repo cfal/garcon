@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'native/**'
+      - 'rust-toolchain.toml'
       - 'web/static/icons/**'
       - 'web/src/lib/utils/clipboard.ts'
       - 'common/ws-auth.ts'
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      - 'rust-toolchain.toml'
       - 'web/static/icons/**'
       - 'web/src/lib/utils/clipboard.ts'
       - 'common/ws-auth.ts'

@@ -12,7 +12,7 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export function cliCommand(): string[] {
   const binary = process.env.GARCON_TEST_RUST_CLI_BINARY;
-  return binary ? [binary] : [process.execPath, fileURLToPath(new URL('../../server/legacy/cli/main.ts', import.meta.url))];
+  return binary ? [binary] : [process.execPath, fileURLToPath(new URL('../../legacy/cli/main.ts', import.meta.url))];
 }
 
 // Every suite spawn of the CLI goes through here, so each launch is suite evidence.

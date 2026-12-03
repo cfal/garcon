@@ -204,6 +204,23 @@ describe('gates over a history that moves the layout', () => {
     expect(gate('test-debt-gate.ts', nested, mixed).output).toContain(`New backend tests must use TypeScript: server/${legacyTest}`);
   });
 
+  test('both gates accept the return to the root layout and still inspect it', () => {
+    git('checkout', '-q', nested);
+    move('server/Cargo.toml', 'Cargo.toml');
+    move('server/crates', 'crates');
+    move('server/legacy', 'legacy');
+    write('tsconfig.tests.json', tsconfig('legacy/'));
+    const returned = commit('Return the workspace to the root');
+    for (const script of ['protocol-review-gate.ts', 'test-debt-gate.ts']) {
+      expect(gate(script, nested, returned)).toMatchObject({ ok: true });
+    }
+    write(`crates/${rustWire}`, 'pub struct Frame(u64);\n');
+    write('legacy/server/__tests__/extra.test.js', 'export {};\n');
+    const changed = commit('Change the returned workspace');
+    expect(gate('protocol-review-gate.ts', nested, changed).ok).toBe(false);
+    expect(gate('test-debt-gate.ts', nested, changed).ok).toBe(false);
+  });
+
   test('the workspace container does not satisfy a stale TypeScript configuration', () => {
     git('checkout', '-q', nested);
     write('tsconfig.tests.json', JSON.stringify({ ...JSON.parse(tsconfig('server/legacy/')), include: ['server/**/__tests__/**/*.ts'] }));

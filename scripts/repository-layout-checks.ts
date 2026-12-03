@@ -17,7 +17,7 @@ const layoutPrefix = layoutReferencePrefixes.map(escapeRegex).join('|');
 const rootOperand = new RegExp(
   String.raw`(?<![\w./\\:%-])(?:\.[/\\])?(?:${layoutPrefix})[/\\](?:[\w./\\@*?-]|<[\w-]+>)*`, 'g',
 );
-const workspaceCwd = new RegExp(String.raw`\b(?:cd\s+|working-directory:\s*|[Ff]rom\s+)["'\x60]?(${workspaceDirectories.map(escapeRegex).join('|')})\/?(?=$|[\s"'\x60,.;])`);
+const workspaceCwd = new RegExp(String.raw`\b(?:cd\s+["'\x60]?|working-directory:\s*["'\x60]?|[Ff]rom\s+["'\x60])(${workspaceDirectories.map(escapeRegex).join('|')})\/?(?=$|[\s"'\x60,.;])`);
 const bareToolchain = new RegExp(String.raw`\x60${escapeRegex(workspaceToolchain)}\x60`);
 const links = /!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+["'][^)]*)?\)|^\s*\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/g;
 

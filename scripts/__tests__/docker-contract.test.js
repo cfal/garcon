@@ -62,7 +62,7 @@ beforeAll(async () => {
     readFile(path.join(repositoryRoot, '.github/workflows/docker-publish.yml'), 'utf8'),
     readFile(path.join(repositoryRoot, 'package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/package.json'), 'utf8').then(JSON.parse),
-    readFile(path.join(repositoryRoot, 'server/legacy/server-agents/opencode/package.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(repositoryRoot, 'legacy/server-agents/opencode/package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/support/opencode-process-supervisor.ts'), 'utf8'),
   ]);
 });
@@ -110,15 +110,15 @@ describe('Docker contract', () => {
     expect([...rustBuild.matchAll(/^COPY .+$/gm)].map(match => match[0])).toEqual([
       'COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun',
       'COPY package.json ./',
-      'COPY server/Cargo.toml server/Cargo.lock server/rust-toolchain.toml server/clippy.toml server/',
-      'COPY server/crates/ server/crates/',
+      'COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./',
+      'COPY crates/ crates/',
       'COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/',
     ]);
     expect(stages.some(stage => stage.startsWith('--platform=$BUILDPLATFORM ${BUN_IMAGE} AS build-bun'))).toBe(true);
     expect(rustBuild).toMatch(/^ARG CARGO_BUILD_JOBS$/m);
     expect(rustBuild).toContain('CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu');
     expect(rustBuild).toContain('CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc');
-    expect(rustBuild).toContain('bun scripts/rust-packaging.js --binaries-only; \\\n    rm -rf server/target');
+    expect(rustBuild).toContain('bun scripts/rust-packaging.js --binaries-only; \\\n    rm -rf target');
   });
 
   test('provides a standalone worker with independent persistent state and no public listener', () => {
@@ -147,7 +147,7 @@ describe('Docker contract', () => {
   });
 
   test('provisions every CLI-backed agent integration', async () => {
-    const directories = await readdir(path.join(repositoryRoot, 'server/legacy/server-agents'), { withFileTypes: true });
+    const directories = await readdir(path.join(repositoryRoot, 'legacy/server-agents'), { withFileTypes: true });
     const agentIds = directories
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
@@ -294,13 +294,12 @@ describe('Docker contract', () => {
   test('smokes the candidate Docker image before merging packaging changes', () => {
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
     const paths = workflow.on.pull_request.paths;
-    for (const path of ['Dockerfile', 'common/**', 'web/**', '**/package.json', 'bun.lock',
-      'server/Cargo.toml', 'server/Cargo.lock', 'server/rust-toolchain.toml', 'server/clippy.toml', 'server/crates/**',
+    for (const path of ['Dockerfile', 'common/**', 'web/**', '**/package.json', 'bun.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'crates/**',
       'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
       expect(paths).toContain(path);
     }
     // The image carries only the web build and the native binaries.
-    for (const path of ['docker/**', 'server/legacy/cli/**', 'server/legacy/server/**', 'server/legacy/server-agents/**']) expect(paths).not.toContain(path);
+    for (const path of ['docker/**', 'legacy/cli/**', 'legacy/server/**', 'legacy/server-agents/**']) expect(paths).not.toContain(path);
     const verify = workflow.jobs.verify_pr;
     expect(verify['timeout-minutes']).toBe(60);
     expect(verify.if).toBe("github.event_name == 'pull_request'");

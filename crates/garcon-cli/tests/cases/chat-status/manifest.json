@@ -1,0 +1,142 @@
+{
+  "module": "legacy/cli/chat-status.ts",
+  "tests": [
+    "legacy/cli/__tests__/chat-status.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "formatChatStatus",
+      "argument": 0,
+      "guard": "crates/garcon-cli/tests/oracles/chat-status-guard.ts#hasChatSnapshot",
+      "dropped": 110,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:101:22",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:115:12",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:174:12",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transientFeed.rows[0].message",
+      "type": "a PermissionRequestMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:189:19",
+      "fn": "formatChatStatus",
+      "count": 2
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:226:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:291:24",
+      "fn": "formatChatStatus",
+      "count": 12
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:352:24",
+      "fn": "formatChatStatus",
+      "count": 4
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a UserMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:370:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a AssistantMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:402:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a CliRowMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:422:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a UserMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:488:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a UserMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:514:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].transcript.messages[0].message",
+      "type": "a TranscriptNoticeMessage instance",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:540:19",
+      "fn": "formatChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[1].getChatSnapshot",
+      "type": "a function",
+      "where": "args",
+      "at": null,
+      "fn": "runChatStatus",
+      "count": 1
+    },
+    {
+      "path": "$.args[1].getChatSnapshot",
+      "type": "a function",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-status.test.ts:598:16",
+      "fn": "runChatStatus",
+      "count": 2
+    }
+  ],
+  "cases": 62,
+  "sha256": "b0a8fece1a73de3c53935cdcaeca72b8637fbdd7062e66d467b2923c8e35abe0"
+}

@@ -1,0 +1,54 @@
+{
+  "module": "legacy/cli/chat-permission.ts",
+  "tests": [
+    "legacy/cli/__tests__/chat-permission.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "permissionDecisionClientRequestId",
+      "argument": 0,
+      "guard": "crates/garcon-cli/tests/oracles/chat-permission-guard.ts#hasChatId",
+      "dropped": 7,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [
+    {
+      "path": "$.args[1].decidePermission",
+      "type": "a function",
+      "where": "args",
+      "at": null,
+      "fn": "runPermissionDecision",
+      "count": 1
+    },
+    {
+      "path": "$.args[1].decidePermission",
+      "type": "a function",
+      "where": "args",
+      "at": null,
+      "fn": "runPermissionAnswer",
+      "count": 1
+    },
+    {
+      "path": "$.args[1].decidePermission",
+      "type": "a function",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-permission.test.ts:153:34",
+      "fn": "runPermissionAnswer",
+      "count": 1
+    },
+    {
+      "path": "$.args[1].decidePermission",
+      "type": "a function",
+      "where": "args",
+      "at": "legacy/cli/__tests__/chat-permission.test.ts:165:34",
+      "fn": "runPermissionDecision",
+      "count": 1
+    }
+  ],
+  "cases": 67,
+  "sha256": "0146c18a8364ab8d976c6060bfcf5572c919dced90d17f0a5d0373a4d35c2886"
+}

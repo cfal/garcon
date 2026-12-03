@@ -2,19 +2,19 @@
 
 ## Where the original uses it
 
-- `server/legacy/server/runtime/git/run.ts:20-43,174-228` spawns Git directly with an
+- `legacy/server/runtime/git/run.ts:20-43,174-228` spawns Git directly with an
   executor-local cwd, separate bounded output pipes and a choice of stdin.
   It explicitly owns cancellation of the process group.
-- `server/legacy/server-agents/codex/src/agents/codex/app-server/client.ts:112-141,576-598`
+- `legacy/server-agents/codex/src/agents/codex/app-server/client.ts:112-141,576-598`
   holds a long-lived piped stdio process and escalates on shutdown.
-- `server/legacy/server-agents/claude/src/agents/claude/claude-cli.ts:940`,
+- `legacy/server-agents/claude/src/agents/claude/claude-cli.ts:940`,
   `cli-process-transport.ts:66,249-252,291`, and
-  `server/legacy/server-agents/common/src/acp/transport.ts:60-72,110,189` use separate
+  `legacy/server-agents/common/src/acp/transport.ts:60-72,110,189` use separate
   pipe/exit controls for protocol processes.
 - Not all agents use Bun.spawn:
-  `server/legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:1,94-105`
+  `legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:1,94-105`
   uses Node child_process and observes termination beyond server readiness.
-  `server/legacy/server-agents/common/src/lifecycle/process-exit-fence.ts:35-44` fences
+  `legacy/server-agents/common/src/lifecycle/process-exit-fence.ts:35-44` fences
   state until the process actually exits, not just until a signal is issued.
 
 ## Behavior the port must keep
@@ -42,7 +42,7 @@
 ## Rust crate
 
 `tokio 1.54.1` with `process`, `io-util`, `macros`, and a runtime
-(`rt` in the scratch probe; see [`server/Cargo.toml`](../../../server/Cargo.toml)
+(`rt` in the scratch probe; see [`Cargo.toml`](../../../Cargo.toml)
 for workspace features).
 The piped echo/exit case passed with this version on Rust 1.99.1.
 Use `tokio::process::Command` and explicit pipe reads/drains. Unix

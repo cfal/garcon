@@ -67,16 +67,16 @@ describe('Rust packaging', () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain('cd server && cargo run --release -p garcon-server --');
+    expect(result.stderr.toString()).toContain('cargo run --release -p garcon-server --');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
     expect(scripts['start:original']).toBe('bun scripts/start.js');
-    expect(scripts['server:original']).toBe('bun server/legacy/server/main.ts');
+    expect(scripts['server:original']).toBe('bun legacy/server/main.ts');
     expect(Object.entries(scripts).filter(([, command]) => /server\/main\.ts|scripts\/start\.js|--original/.test(command))
       .every(([name]) => name.includes(':original'))).toBe(true);
   });
 
   test('shipped builds use a dist profile that keeps unwinding and symbols and leaves release at its defaults', async () => {
-    const manifest = Bun.TOML.parse(await Bun.file(path.join(repoRoot, 'server/Cargo.toml')).text());
+    const manifest = Bun.TOML.parse(await Bun.file(path.join(repoRoot, 'Cargo.toml')).text());
     expect(manifest.profile).toEqual({
       [shippedRustProfile]: { inherits: 'release', lto: 'thin', 'codegen-units': 1, panic: 'unwind' },
     });
@@ -86,8 +86,7 @@ describe('Rust packaging', () => {
     const workflow = Bun.YAML.parse(await Bun.file(path.join(repoRoot, '.github/workflows/rust-parity.yml')).text());
     const packaging = workflow.jobs['rust-dist'];
     const run = (name) => packaging.steps.find((step) => step.name === name);
-    const binaries = `server/target/${shippedRustProfile}`;
-    expect(run('Build the shipped binaries')['working-directory']).toBe('server');
+    const binaries = `target/${shippedRustProfile}`;
     expect(run('Build the shipped binaries').run).toEndWith(
       `--profile ${shippedRustProfile} --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli`);
     expect(run('Run native smoke suites').env.GARCON_SMOKE_RELEASE_DIR).toBe(`\${{ github.workspace }}/${binaries}`);
@@ -96,13 +95,10 @@ describe('Rust packaging', () => {
       .toContain(`bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"`);
     expect(run('Replay recordings against the original').run).toBe('bun run parity:replay');
     expect(run('Replay recordings against the native controller').run)
-      .toBe(`bun server/parity/cli.ts replay --build ${binaries}/garcon-server --report server/parity/replay-report-native.md`);
-    expect(JSON.stringify(packaging)).not.toContain('server/target/release');
+      .toBe(`bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`);
+    expect(JSON.stringify(packaging)).not.toContain('target/release');
     const tests = workflow.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
     expect(tests.length).toBeGreaterThan(0);
-    for (const step of tests) {
-      expect(step['working-directory']).toBe('server');
-      expect(step.run).toMatch(/ --release(?: |$)/);
-    }
+    for (const step of tests) expect(step.run).toMatch(/ --release(?: |$)/);
   });
 });
