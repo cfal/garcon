@@ -179,7 +179,6 @@ async fn sends_the_startup_status_only_to_sockets_attached_before_its_publicatio
             config.auth_disabled = true;
             // Time stays paused, so the startup publication waits for the test to advance the clock.
             let controller = Controller::start_without_local(config).await.unwrap();
-            // The listener binds the wildcard address, which Windows cannot dial.
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let mut before = attach(address).await;
             tokio::time::advance(Duration::from_millis(300)).await;
