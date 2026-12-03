@@ -94,7 +94,7 @@ jobs:
         run: bun run test:server
 
       - name: Run CLI checks
-        run: bun run --cwd legacy/cli typecheck && bun run --cwd legacy/cli test
+        run: bun run --cwd server/legacy/cli typecheck && bun run --cwd server/legacy/cli test
 
       - name: Run web tests for release validation
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -114,7 +114,7 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: . -> target
+          workspaces: server -> target
 
       - name: Package the Linux x64 Rust bundle
         run: bun run build-exe:compile
