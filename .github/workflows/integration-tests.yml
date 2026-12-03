@@ -51,7 +51,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -103,7 +103,7 @@ jobs:
         if: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script }}
         env:
           GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
-        run: bun parity/cli.ts traces coverage --junit "$RUNNER_TEMP/server-lane.xml" "$RUNNER_TEMP/traces"
+        run: bun server/parity/cli.ts traces coverage --junit "$RUNNER_TEMP/server-lane.xml" "$RUNNER_TEMP/traces"
 
       - name: Upload server integration diagnostics
         if: ${{ failure() }}
@@ -173,7 +173,7 @@ jobs:
 
       - name: Install server dependencies
         if: steps.claude-config.outputs.available == 'true'
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -271,7 +271,7 @@ jobs:
 
       - name: Install server dependencies
         if: steps.codex-key.outputs.available == 'true'
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -365,7 +365,7 @@ jobs:
 
       - name: Install server dependencies
         if: steps.opencode-key.outputs.available == 'true'
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -438,7 +438,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies
@@ -521,7 +521,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies
@@ -604,7 +604,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: legacy/server
+        working-directory: server/legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies
