@@ -6,6 +6,7 @@ import { compileOptionsForTarget } from '../build-exe.js';
 import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, writeBundleChecksums } from '../rust-packaging.js';
 
 const repoRoot = path.resolve(import.meta.dir, '../..');
+const readWorkflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());
 
 describe('compileOptionsForTarget', () => {
   test('uses Bun target resolution when no executable is configured', () => {
@@ -83,8 +84,8 @@ describe('Rust packaging', () => {
   });
 
   test('CI smoke-tests and replays the binaries built with the shipped profile', async () => {
-    const workflow = Bun.YAML.parse(await Bun.file(path.join(repoRoot, '.github/workflows/rust-parity.yml')).text());
-    const packaging = workflow.jobs['rust-dist'];
+    const parity = await readWorkflow('rust-parity');
+    const packaging = (await readWorkflow('rust-dist')).jobs['rust-dist'];
     const run = (name) => packaging.steps.find((step) => step.name === name);
     const binaries = `target/${shippedRustProfile}`;
     expect(run('Build the shipped binaries')['working-directory']).toBeUndefined();
@@ -98,7 +99,7 @@ describe('Rust packaging', () => {
     expect(run('Replay recordings against the native controller').run)
       .toBe(`bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`);
     expect(JSON.stringify(packaging)).not.toContain('target/release');
-    const tests = workflow.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
+    const tests = parity.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
     expect(tests.length).toBeGreaterThan(0);
     for (const step of tests) {
       expect(step['working-directory']).toBeUndefined();
@@ -106,10 +107,56 @@ describe('Rust packaging', () => {
     }
   });
 
+  test('PR distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
+    const build = await readWorkflow('build-exe');
+    const parity = await readWorkflow('rust-parity');
+    const dist = await readWorkflow('rust-dist');
+    const uses = './.github/workflows/rust-dist.yml';
+    const permissions = { contents: 'read' };
+    const pullRequest = "github.event_name == 'pull_request'";
+    const notPullRequest = "github.event_name != 'pull_request'";
+    expect(build.jobs['rust-dist']).toEqual({
+      needs: ['version', 'build-exe'], if: pullRequest, permissions, uses,
+      with: { 'artifact-version': '${{ needs.version.outputs.version }}' },
+    });
+    expect(parity.jobs['rust-dist']).toEqual({ if: notPullRequest, permissions, uses });
+    for (const [name, job] of Object.entries(build.jobs)) {
+      if (name !== 'rust-dist') expect([job.needs].flat()).not.toContain('rust-dist');
+    }
+    expect(Object.keys(dist.on)).toEqual(['workflow_call']);
+    expect(Object.keys(dist.on.workflow_call)).toEqual(['inputs']);
+    expect(Object.keys(dist.jobs)).toEqual(['rust-dist']);
+    const job = dist.jobs['rust-dist'];
+    expect(job.permissions).toEqual(permissions);
+    expect(job.if).toBeUndefined();
+    expect(job['continue-on-error']).toBeUndefined();
+    const steps = job.steps;
+    expect(steps[0].with).toEqual({ 'persist-credentials': false });
+    const downloads = steps.filter((step) => step.uses?.startsWith('actions/download-artifact@'));
+    expect(downloads.map(step => step.with)).toEqual([
+      { name: 'garcon-v${{ inputs.artifact-version }}-linux-x64', path: 'dist-input/bundle' },
+      { name: 'garcon-executor-v${{ inputs.artifact-version }}-linux-x86_64-musl', path: 'dist-input/static-executor' },
+    ]);
+    const prOnly = [...downloads.map(step => step.name), 'Verify and stage the downloaded binaries'];
+    const buildOnly = ['Build the shipped binaries', 'Install the x86-64 musl toolchain', 'Package the static Linux executor'];
+    expect(steps.filter(step => step.if === pullRequest).map(step => step.name)).toEqual(prOnly);
+    expect(steps.filter(step => step.if === notPullRequest).map(step => step.name)).toEqual(buildOnly);
+    expect(steps.filter(step => step.if).map(step => step.name).sort()).toEqual([...prOnly, ...buildOnly].sort());
+    for (const step of steps) expect(step['continue-on-error']).toBeUndefined();
+    expect(steps.filter(step => step.run?.startsWith('cargo build')).map(step => [step.name, step.if])).toEqual([
+      ['Build the shipped binaries', notPullRequest], ['Build the CLI IPC test probe', undefined],
+    ]);
+    const probe = steps.findIndex(step => step.name === 'Build the CLI IPC test probe');
+    expect(steps[probe].run).toBe('cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe');
+    expect(steps.slice(probe + 1, probe + 5).map(step => step.name)).toEqual([
+      ...prOnly, 'Exercise native CLI discovery over Unix sockets',
+    ]);
+    expect(steps[probe + 3].run).toBe('bun scripts/stage-rust-dist-inputs.js dist-input/bundle dist-input/static-executor');
+  });
+
   test('Rust formatting and Linux and Windows GNU Clippy run independently of parity', async () => {
-    const workflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());
-    const parity = await workflow('rust-parity');
-    const lint = await workflow('rust-lint');
+    const parity = await readWorkflow('rust-parity');
+    const lint = await readWorkflow('rust-lint');
     expect(lint.on).toEqual(parity.on);
     expect(lint.permissions).toEqual({ contents: 'read' });
     expect(Object.keys(lint.jobs)).toEqual(['rust-lint']);
