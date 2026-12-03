@@ -1080,6 +1080,26 @@
               "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
+          },
+          {
+            "status": {
+              "version": 1,
+              "phase": "ready",
+              "chats": {
+                "total": 1,
+                "indexed": 1,
+                "pending": 0,
+                "failed": 0,
+                "unindexed": 0
+              },
+              "queuedJobs": 0,
+              "resync": null,
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
+            },
+            "type": "transcript-search-status"
           }
         ]
       }
@@ -1144,11 +1164,6 @@
               "type": "transcript-search-status",
               "chat": null,
               "detail": "ready"
-            },
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "rebuilding"
             }
           ]
         }
@@ -1836,6 +1851,11 @@
           3
         ],
         [
+          null,
+          "transcript-search-status",
+          "rebuilding"
+        ],
+        [
           "{{chatId1}}",
           "chat-messages",
           4,
@@ -1860,11 +1880,6 @@
           "{{chatId1}}",
           "agent-run-finished",
           "finished"
-        ],
-        [
-          null,
-          "transcript-search-status",
-          "rebuilding"
         ],
         [
           "{{chatId1}}",
@@ -2018,6 +2033,11 @@
           "finished"
         ],
         [
+          null,
+          "transcript-search-status",
+          "ready"
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -2034,14 +2054,9 @@
           12
         ],
         [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "working"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-processing-updated",
-          "running"
+          null,
+          "transcript-search-status",
+          "rebuilding"
         ],
         [
           "{{chatId1}}",
@@ -2052,6 +2067,16 @@
           null,
           "transcript-search-status",
           "ready"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
         ],
         [
           "{{chatId1}}",
@@ -2089,6 +2114,11 @@
           "{{chatId1}}",
           "agent-run-finished",
           "finished"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "ready"
         ]
       ],
       "2": [
