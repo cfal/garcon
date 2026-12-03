@@ -102,12 +102,27 @@ pub(super) async fn request(
     suffix: &str,
     body: Value,
 ) -> (u16, String, Value) {
+    request_with_watchdog(controller, method, suffix, body, WAIT)
+        .await
+        .unwrap()
+}
+
+pub(super) async fn request_with_watchdog(
+    controller: &Controller,
+    method: &str,
+    suffix: &str,
+    body: Value,
+    watchdog: Duration,
+) -> Result<(u16, String, Value), tokio::time::error::Elapsed> {
     let body = if body.is_null() {
         String::new()
     } else {
         body.to_string()
     };
-    request_raw(controller, method, suffix, &body).await
+    let path = format!("{ROUTES}/{suffix}");
+    let (status, headers, body) =
+        timeout(watchdog, exchange_at(controller, method, &path, &body)).await?;
+    Ok((status, headers, garcon_js::json::from_str(&body).unwrap()))
 }
 
 pub(super) async fn request_raw(
@@ -135,20 +150,26 @@ pub(super) async fn request_response_at(
     path: &str,
     body: &str,
 ) -> (u16, String, String) {
+    timeout(WAIT, exchange_at(controller, method, path, body))
+        .await
+        .unwrap()
+}
+
+async fn exchange_at(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, String, String) {
     let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     let wire = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len(),
     );
-    let response = timeout(WAIT, async {
-        let mut stream = TcpStream::connect(address).await.unwrap();
-        stream.write_all(wire.as_bytes()).await.unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).await.unwrap();
-        response
-    })
-    .await
-    .unwrap();
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream.write_all(wire.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
     let (headers, body) = response.split_once("\r\n\r\n").unwrap();
     let status = headers
         .split_ascii_whitespace()
