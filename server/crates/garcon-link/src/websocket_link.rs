@@ -1,6 +1,12 @@
 //! Ports `server/legacy/server/remote/transport/websocket-link.ts`.
 
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{
+    executor_connection_url::{
+        ExecutorSocketUrlError, ExecutorSocketUrlOptions, parse_executor_socket_url,
+    },
+    listener_set::ListenerSet,
+    subscription::Subscription,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -549,24 +555,27 @@ impl WebSocketLink {
         if self.is_dialer() || self.quiescing() {
             return Err(link_error("Executor dial loop cannot start"));
         }
-        let target = Url::parse(address).map_err(|_| link_error("Invalid URL"))?;
-        if !(target.scheme() == "wss" || target.scheme() == "ws" && self.options.no_tls) {
-            return Err(link_error(
-                "Executor connections require TLS unless no-TLS mode is explicit",
-            ));
-        }
-        if target
-            .fragment()
-            .is_some_and(|fragment| !fragment.is_empty())
-            || !target.username().is_empty()
-            || target
-                .password()
-                .is_some_and(|password| !password.is_empty())
-        {
-            return Err(link_error(
-                "Executor network URL must not contain userinfo or a fragment",
-            ));
-        }
+        parse_executor_socket_url(
+            address,
+            ExecutorSocketUrlOptions {
+                no_tls: self.options.no_tls,
+                allow_placeholder: true,
+            },
+        )
+        .map_err(|error| {
+            link_error(match error {
+                ExecutorSocketUrlError::InvalidAddress => "Invalid URL",
+                ExecutorSocketUrlError::UnsupportedScheme => {
+                    "Executor connections require TLS unless no-TLS mode is explicit"
+                }
+                ExecutorSocketUrlError::CredentialsOrFragment => {
+                    "Executor network URL must not contain userinfo or a fragment"
+                }
+                ExecutorSocketUrlError::UnspecifiedAddress => {
+                    "Replace the unspecified address with a reachable hostname or IP"
+                }
+            })
+        })?;
         {
             let mut state = self.state.borrow_mut();
             state.dialing = true;
