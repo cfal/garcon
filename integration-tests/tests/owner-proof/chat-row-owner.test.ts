@@ -10,6 +10,7 @@ import {
   assertSocketLedger, readPublicationLedger, type PublicationWrite,
 } from '../../support/ledger-publication-witness.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
 const rows = '/api/v1/chats/rows';
@@ -337,7 +338,7 @@ test.skipIf(!native)('owner cancellation before SQL and dropped waiter after a k
     const [stored] = durableRow(f, input);
     expect(stored?.ordinal).toBe(baseline.lastOrdinal + 1);
     controller.abort();
-    await expect(response).rejects.toBeDefined();
+    expect(await rejectionOf(response)).toMatchObject({ name: 'AbortError' });
     observeDrop('D');
     const release = await replyHeld();
     expect(await waitForRequest(gate, 'waiter-dropped', input)).toEqual(receipt);

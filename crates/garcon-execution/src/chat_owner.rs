@@ -440,13 +440,12 @@ impl ChatOwner {
                 if result
                     .as_ref()
                     .is_ok_and(|response| response.status == AddChatRowStatus::Appended)
+                    && test_driver::gate("after-registration", &event).await == b'D'
                 {
-                    if test_driver::gate("after-registration", &event).await == b'D' {
-                        tokio::time::timeout(std::time::Duration::from_secs(25), reply.closed())
-                            .await
-                            .expect("Timed out waiting for the HTTP row waiter to drop");
-                        test_driver::mark("waiter-dropped", event.clone());
-                    }
+                    tokio::time::timeout(std::time::Duration::from_secs(25), reply.closed())
+                        .await
+                        .expect("Timed out waiting for the HTTP row waiter to drop");
+                    test_driver::mark("waiter-dropped", event.clone());
                 }
                 test_driver::gate("before-reply", &event).await;
             }
