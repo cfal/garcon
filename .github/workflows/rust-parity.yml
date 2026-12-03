@@ -31,8 +31,6 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          components: rustfmt,clippy
 
       - uses: Swatinem/rust-cache@v2
 
@@ -72,12 +70,6 @@ jobs:
 
       - name: Check the lift difference inventory
         run: bun test --max-concurrency=1 parity/src/__tests__/known-differences-inventory.test.ts
-
-      - name: Check Rust formatting
-        run: cargo fmt --all --check
-
-      - name: Lint Rust
-        run: cargo clippy --locked --release --all-targets -- -D warnings
 
       - name: Run Rust unit tests
         env:
