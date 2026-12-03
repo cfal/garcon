@@ -105,10 +105,11 @@ describe('delegated startup progress', () => {
       await compacting.received;
       await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 1);
       const aborted = compacting.expectAbort();
+      const stopCursor = fixture.client.markEvents();
       expect(await fixture.client.stopChat({ chatId: accepted.chatId, clientRequestId: crypto.randomUUID() }))
         .toMatchObject({ outcome: 'interrupt-requested' });
       await aborted;
-      expect(await waitForStartOutcome(fixture, parent, 'interrupted', cursor))
+      expect(await waitForStartOutcome(fixture, parent, 'interrupted', stopCursor))
         .toMatchObject({
           chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
           requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal,
@@ -135,10 +136,11 @@ describe('delegated startup progress', () => {
       expect(parseGarconAgentResult(request.lastUserText)).toEqual(accepted);
 
       const aborted = compacting.expectAbort();
+      const stopCursor = fixture.client.markEvents();
       expect(await fixture.client.stopChat({ chatId: accepted.chatId, clientRequestId: crypto.randomUUID() }))
         .toMatchObject({ outcome: 'interrupt-requested' });
       await aborted;
-      const interrupted = await waitForStartOutcome(fixture, parent, 'interrupted', cursor);
+      const interrupted = await waitForStartOutcome(fixture, parent, 'interrupted', stopCursor);
       expect(interrupted)
         .toMatchObject({
           chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
