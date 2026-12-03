@@ -105,4 +105,22 @@ describe('Rust packaging', () => {
       expect(step.run).toMatch(/ --release(?: |$)/);
     }
   });
+
+  test('Rust formatting and Linux and Windows GNU Clippy run independently of parity', async () => {
+    const workflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());
+    const parity = await workflow('rust-parity');
+    const lint = await workflow('rust-lint');
+    expect(lint.on).toEqual(parity.on);
+    expect(lint.permissions).toEqual({ contents: 'read' });
+    expect(Object.keys(lint.jobs)).toEqual(['rust-lint']);
+    const job = lint.jobs['rust-lint'];
+    expect(job['runs-on']).toBe('ubuntu-latest');
+    expect(job.needs).toBeUndefined();
+    const commands = job.steps.map(step => step.run ?? '');
+    expect(commands).toContain('cargo fmt --all --check');
+    expect(commands).toContain('cargo clippy --locked --release --all-targets -- -D warnings');
+    expect(commands).toContain('cargo clippy --locked --release --target x86_64-pc-windows-gnu --all-targets -- -D warnings');
+    expect(job.steps.find(step => step.name === 'Set up Rust').with.targets).toBe('x86_64-pc-windows-gnu');
+    expect(parity.jobs['rust-parity'].steps.map(step => step.run ?? '').join('\n')).not.toMatch(/cargo (?:fmt|clippy)\b/);
+  });
 });
