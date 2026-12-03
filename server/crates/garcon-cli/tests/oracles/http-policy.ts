@@ -874,8 +874,10 @@ try {
       if (rustBinary) {
         const actual = await run([rustBinary, ...args]);
         const obsolete = "  --server <url>               Assert the selected runtime's exact URL\n";
-        const comparable = mode === 'argv-help' || mode === 'argv-empty'
-          ? { ...expected, stdout: expected.stdout.replace(obsolete, ''), stderr: expected.stderr.replace(obsolete, '') }
+        const originalSelection = 'auto selects the newer startedAt when both runtime files exist, with a stderr warning.\n';
+        const nativeSelection = "auto selects an endpoint only when exactly one role's endpoint is present under the config root; if both are present, it fails and asks you to specify --runtime controller or --runtime executor.\n";
+        const comparable = mode === 'argv-help'
+          ? { ...expected, stdout: expected.stdout.replace(obsolete, '').replace(originalSelection, nativeSelection) }
           : expected;
         if (!sameApplication(actual, comparable)) {
           throw new Error(`CLI arguments mismatch: ${JSON.stringify({ expected, actual })}`);
