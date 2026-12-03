@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ExecutorSnapshot } from '../../common/executors.js';
 import type { ExecutorsChangedMessage } from '../../common/ws-events.js';
-import { tcpLinkProxy, type ProxyConnection } from '../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy, type ProxyConnection } from '../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { withIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
 
 export const BULK_BACKENDS = ['remote-controller-dials', 'remote-executor-dials'] as const;

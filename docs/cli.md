@@ -2,7 +2,7 @@
 
 `garcon-cli` controls ordinary Garcon chats through an already-running server. Chats started or resumed from the CLI stay visible in the SPA with their tools, permission requests, transcript, queue, and Stop controls.
 
-The examples use the native binaries by name: `garcon-server`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; `bun run rust:build` from a source checkout places them in `server/target/release/`. None of them needs Bun at runtime. `garcon-server executor` runs the same worker as `garcon-executor`.
+The examples use the native binaries by name: `garcon-server`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; `bun run rust:build` from a source checkout places them in `target/release/`. None of them needs Bun at runtime. `garcon-server executor` runs the same worker as `garcon-executor`.
 
 ## Server Configuration
 
@@ -1124,6 +1124,8 @@ Startup atomically publishes a private JSON file containing the actual bound add
 ```
 
 These are runtime metadata, not configuration. Named and explicit-directory controllers both publish at the root, so `--port 0` works without giving the CLI a port or workspace. After taking its lease, each process clears its role's predecessor file before initialization, publishes fresh metadata when listening, and removes only its own instance on clean shutdown. Crashes can leave stale files; discovery never deletes them.
+
+On Unix, `SIGTERM`, `SIGINT`, `SIGHUP`, and `SIGQUIT` ask the native server, controller, or executor to shut down in order. Repeating these signals does not force an exit. On Windows, Ctrl-C requests shutdown; Ctrl-Break and closing the console do not run Garcon's shutdown handler.
 
 `auto` reads only these two locations. With one file, it selects that role. With both, it compares `startedAt` (not filesystem modification time), chooses the newer runtime, and prints a warning on **stderr** naming the selection and how to select a role explicitly. Equal timestamps choose the controller. Malformed or insecure files are errors, not candidates to silently skip. With neither file, the CLI reports that no runtime is available under the selected root. Explicit `controller` or `executor` selection reads only that role's file and does not warn about the other role.
 

@@ -1,0 +1,1510 @@
+//! Process-owned executor services and the worker that serves them.
+
+use std::cell::{Cell, RefCell};
+use std::error::Error;
+use std::ffi::OsString;
+use std::io;
+use std::path::Path;
+use std::rc::Rc;
+
+use async_trait::async_trait;
+use futures::future::join_all;
+use garcon_base::errors::abort_error;
+use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
+use garcon_base::listener_set::ListenerSet;
+use garcon_base::log::{Logger, create_logger};
+use garcon_base::shutdown_signal::ShutdownSignal;
+use garcon_base::subscription::Subscription;
+use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
+use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
+use garcon_contract::cli_runtime_paths::{cli_gateway_runtime_file, executor_data_directory};
+use garcon_contract::git_execution::GitExecutorScope;
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+use garcon_interface::execution_runtime::{
+    ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
+    ExecutorAvailability, ExecutorInfo, ExecutorServices,
+};
+use garcon_interface::files::ExecutionFilesService;
+use garcon_interface::git::{ExecutionGhService, ExecutionGitService};
+use garcon_interface::host::AgentResolvedCredential;
+use garcon_interface::integration::{AgentIntegration, AgentIntegrationClass};
+use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::terminals::ExecutionTerminalService;
+use garcon_js::{Number, json::Opaque};
+use garcon_link::link_handshake::LinkRole;
+use garcon_link::message_session::SessionError;
+use garcon_link::rpc::{ExecutorRpc, ExecutorRpcContinuity, RpcCallOptions, own_rpc_error};
+use garcon_link::rpc_admission::RpcAdmissionBudgets;
+use garcon_link::rpc_connection::{ExecutorRpcConnection, RpcConnectionOptions};
+use garcon_link::rpc_journal::RpcReplyJournal;
+use garcon_link::rpc_protocol::method;
+use garcon_link::session_transport::SessionTransport;
+use garcon_link::websocket_link::{
+    ExecutorListenerTls, WebSocketLink, WebSocketLinkOptions, should_log_link_failure,
+};
+use garcon_runtime::ChildEnvironment;
+use garcon_runtime::agents::integration_host::{
+    IntegrationHostFactory, IntegrationHostFactoryOptions, ReadIntegrationEnvironment,
+    ResolveIntegrationCredential, ResolveIntegrationCredentialRequest,
+};
+use garcon_runtime::agents::integration_registry::IntegrationRegistry;
+use garcon_runtime::files::service::{FilesService, FilesServiceOptions};
+use garcon_runtime::git::review_document_registry::GitReviewDocumentRegistry;
+use garcon_runtime::git::runtime::{GitRuntime, GitRuntimeOptions};
+use garcon_runtime::projects::project_service::ProjectService;
+use garcon_runtime::providers::discovery::discover_api_provider_models;
+use garcon_runtime::terminals::runtime::{TerminalRuntime, TerminalService};
+use garcon_runtime::terminals::terminal_manager::TerminalManagerOptions;
+use serde::Serialize;
+use serde_json::json;
+use tokio::fs;
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+use url::Url;
+use uuid::Uuid;
+
+use crate::cli::environment_value;
+use crate::cli_gateway::CliGateway;
+use crate::default_agent_integrations::default_agent_integrations;
+use crate::executor_rpc_server::{ExecutorRpcServer, decode_opaque, describe, not_dispatched};
+use crate::listener_secret::load_listener_secret;
+use crate::producer_relay::ProducerRelay;
+
+pub enum WorkerConnection {
+    Dial {
+        url: String,
+        secret: String,
+    },
+    Listen {
+        port: u16,
+        bind_address: String,
+        tls: Option<ExecutorListenerTls>,
+    },
+}
+
+pub struct ExecutorWorkerOptions {
+    pub config_dir: String,
+    pub project_base_path: String,
+    pub no_tls: bool,
+    pub allow_unverified_tls: bool,
+    pub connection: WorkerConnection,
+    pub advertised_url: Option<String>,
+}
+
+pub struct ExecutorOptions {
+    pub executor_id: String,
+    pub project_base_path: String,
+    pub terminal_runtime_id: Option<String>,
+    pub user_shell: Option<String>,
+    pub child_environment: Option<ChildEnvironment>,
+    pub integrations: Option<ExecutorIntegrationOptions>,
+}
+
+pub struct ExecutorIntegrationOptions {
+    pub workspace_dir: String,
+    pub resolve_credential: Rc<ResolveIntegrationCredential>,
+}
+
+type AvailabilityListener = dyn Fn(ExecutorAvailability);
+
+#[derive(Default)]
+struct ExecutorLifetime {
+    disposed: Cell<bool>,
+    listeners: ListenerSet<AvailabilityListener>,
+}
+
+impl ExecutorLifetime {
+    fn available(&self, options: Option<&ExecutorCallOptions>) -> ExecutorResult<()> {
+        if options
+            .and_then(|opts| opts.signal.as_ref())
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Err(abort_error());
+        }
+        if self.disposed.get() {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "Executor is disposed",
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct ExecutorApi {
+    info: ExecutorInfo,
+    integrations: IntegrationRegistry,
+    pub(crate) projects: Rc<ProjectService>,
+    pub(crate) files: Rc<FilesService>,
+    git: Rc<GitRuntime>,
+    terminals: Rc<TerminalService>,
+    terminal_runtime: TerminalRuntime,
+    lifetime: Rc<ExecutorLifetime>,
+    #[cfg(test)]
+    stop_logger: Option<Rc<dyn Logger>>,
+}
+
+impl ExecutorApi {
+    pub(crate) fn info(&self) -> &ExecutorInfo {
+        &self.info
+    }
+
+    pub(crate) fn projects(&self) -> &dyn ExecutionProjectService {
+        self.projects.as_ref()
+    }
+
+    pub(crate) fn files(&self) -> &dyn ExecutionFilesService {
+        self.files.as_ref()
+    }
+
+    pub(crate) fn terminals(&self) -> Rc<dyn ExecutionTerminalService> {
+        self.terminals.clone()
+    }
+
+    pub(crate) fn integrations(&self) -> Vec<Rc<AgentIntegration>> {
+        self.integrations.list()
+    }
+
+    fn dispose_services(&self) -> bool {
+        if self.lifetime.disposed.replace(true) {
+            return false;
+        }
+        self.git.dispose();
+        self.terminals.dispose();
+        self.terminal_runtime.shutdown();
+        let listeners = &self.lifetime.listeners;
+        for listener in listeners.snapshot() {
+            if listeners
+                .iter_live()
+                .any(|registered| Rc::ptr_eq(&registered, &listener))
+            {
+                listener(ExecutorAvailability::Disposed);
+            }
+        }
+        listeners.clear();
+        true
+    }
+}
+
+#[async_trait(?Send)]
+impl ExecutionRuntimeApi for ExecutorApi {
+    fn id(&self) -> &str {
+        &self.info.executor_id
+    }
+
+    fn availability(&self) -> ExecutorAvailability {
+        if self.lifetime.disposed.get() {
+            ExecutorAvailability::Disposed
+        } else {
+            ExecutorAvailability::Ready
+        }
+    }
+
+    async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.info.clone())
+    }
+
+    async fn get_agent_integration(
+        &self,
+        agent_id: &str,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<AgentIntegration>> {
+        self.lifetime.available(options.as_ref())?;
+        self.integrations.require(agent_id)
+    }
+
+    async fn get_project_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.projects.clone())
+    }
+
+    async fn discover_api_provider_models(
+        &self,
+        request: ApiProviderDiscoveryRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+        self.lifetime.available(options.as_ref())?;
+        discover_api_provider_models(request, options).await
+    }
+
+    async fn get_files_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.files.clone())
+    }
+
+    async fn get_git_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.git.clone())
+    }
+
+    async fn get_gh_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.git.clone())
+    }
+
+    async fn get_terminal_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
+        self.lifetime.available(options.as_ref())?;
+        Ok(self.terminals())
+    }
+
+    fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
+        self.lifetime
+            .listeners
+            .subscribe_unique(listener)
+            .into_unsubscribe()
+    }
+
+    async fn dispose(&self) -> ExecutorResult<()> {
+        if self.dispose_services() {
+            let log = create_logger("executor");
+            let log: &dyn Logger = &log;
+            #[cfg(test)]
+            let log = self.stop_logger.as_deref().unwrap_or(log);
+            join_all(
+                self.integrations
+                    .list()
+                    .into_iter()
+                    .map(|integration| async move {
+                        if let Err(error) = integration.lifecycle.stop().await {
+                            log.error(&format!(
+                                "Failed to stop integration {}: {error}",
+                                integration.descriptor.id
+                            ));
+                        }
+                    }),
+            )
+            .await;
+        }
+        Ok(())
+    }
+}
+
+pub struct Executor {
+    api: Rc<ExecutorApi>,
+}
+
+impl Executor {
+    /// Starts Local, including each integration's migration and startup.
+    pub async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
+        Self::start_with_integrations(options, &default_agent_integrations()).await
+    }
+
+    async fn start_with_integrations(
+        options: ExecutorOptions,
+        classes: &[&dyn AgentIntegrationClass],
+    ) -> ExecutorResult<Self> {
+        let executor = Self::build_unstarted(options, classes)?;
+        executor.api.integrations.start().await?;
+        Ok(executor)
+    }
+
+    fn build_unstarted(
+        options: ExecutorOptions,
+        classes: &[&dyn AgentIntegrationClass],
+    ) -> ExecutorResult<Self> {
+        let instance_id = Uuid::new_v4().to_string();
+        let integrations = match options.integrations {
+            Some(integrations) => {
+                let host = IntegrationHostFactory::new(IntegrationHostFactoryOptions {
+                    workspace_dir: integrations.workspace_dir,
+                    executor_id: Some(options.executor_id.clone()),
+                    instance_id: Some(instance_id.clone()),
+                    resolve_credential: integrations.resolve_credential,
+                    read_environment: options.child_environment.as_ref().map(|environment| {
+                        let environment = environment.clone();
+                        Rc::new(move |name: &str| environment_value(&environment, name))
+                            as Rc<ReadIntegrationEnvironment>
+                    }),
+                    logger_factory: None,
+                });
+                IntegrationRegistry::from_classes(classes, &host)?
+            }
+            None => IntegrationRegistry::from_instances([])?,
+        };
+        let lifetime: Rc<ExecutorLifetime> = Rc::default();
+        let available = Rc::new({
+            let lifetime = Rc::clone(&lifetime);
+            move |options: Option<&ExecutorCallOptions>| lifetime.available(options)
+        });
+        let mut projects = ProjectService::new(&options.project_base_path, available.clone())?;
+        if let Some(environment) = options.child_environment.clone() {
+            projects = projects.with_child_environment(environment);
+        }
+        let files = FilesService::new(FilesServiceOptions {
+            executor_id: options.executor_id.clone(),
+            project_base_path: options.project_base_path.clone(),
+            assert_available: Some(available.clone()),
+            ..Default::default()
+        });
+        let mut terminal_options = TerminalManagerOptions::new(options.project_base_path);
+        terminal_options.terminal_runtime_id = options.terminal_runtime_id;
+        terminal_options.user_shell = options.user_shell;
+        terminal_options.child_environment = options.child_environment.clone();
+        let terminal_runtime = TerminalRuntime::new(terminal_options);
+        let terminals = Rc::new(terminal_runtime.service(&options.executor_id)?);
+        let git = Rc::new(GitRuntime::new(GitRuntimeOptions {
+            scope: GitExecutorScope {
+                executor_id: options.executor_id.clone(),
+                instance_id: instance_id.clone(),
+            },
+            project_base_path: projects.project_base_path.clone(),
+            child_environment: options.child_environment,
+            review_registry: Some(Rc::new(GitReviewDocumentRegistry::new(Default::default()))),
+            assert_available: Some(available),
+        }));
+        let info = ExecutorInfo {
+            executor_id: options.executor_id,
+            instance_id,
+            integration_ids: integrations
+                .list()
+                .iter()
+                .map(|integration| integration.descriptor.id.clone())
+                .collect(),
+            project_base_path: projects.project_base_path.clone(),
+            services: ExecutorServices {
+                files: true,
+                git: true,
+                gh: true,
+                terminals: true,
+                directory_creation: files.can_create_directories(),
+            },
+        };
+        let api = Rc::new(ExecutorApi {
+            info,
+            integrations,
+            projects: Rc::new(projects),
+            files: Rc::new(files),
+            git,
+            terminals,
+            terminal_runtime,
+            lifetime,
+            #[cfg(test)]
+            stop_logger: None,
+        });
+        Ok(Self { api })
+    }
+
+    pub fn api(&self) -> Rc<dyn ExecutionRuntimeApi> {
+        self.api.clone()
+    }
+
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    pub(crate) async fn start_shell_for_test(
+        options: ExecutorOptions,
+    ) -> ExecutorResult<(Self, Rc<ExecutorApi>)> {
+        let shell = default_agent_integrations()
+            .into_iter()
+            .find(|integration| integration.integration_id() == "shell")
+            .expect("Shell is in the fixture platform's worker roster");
+        let executor = Self::start_with_integrations(options, &[shell]).await?;
+        let api = Rc::clone(&executor.api);
+        Ok((executor, api))
+    }
+
+    /// Runs the remote worker until shutdown. The authenticated controller
+    /// supplies its executor identity before the process services are started.
+    pub async fn serve(
+        options: ExecutorWorkerOptions,
+        environment: Vec<(OsString, OsString)>,
+    ) -> ExecutorResult<()> {
+        Self::serve_with_gateway(
+            options,
+            environment,
+            CancellationToken::new(),
+            start_gateway,
+            |url, advertised_url| {
+                frame(
+                    "executor-listening",
+                    Listening {
+                        url: url.as_str(),
+                        advertised_url,
+                    },
+                );
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    async fn serve_with_gateway(
+        options: ExecutorWorkerOptions,
+        environment: Vec<(OsString, OsString)>,
+        stop: CancellationToken,
+        start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
+        on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
+    ) -> ExecutorResult<()> {
+        let signal = ShutdownSignal::register()?;
+        let data_dir = executor_data_directory(&options.config_dir);
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.create(&data_dir).await?;
+        let lease = acquire_workspace_lease(
+            &data_dir,
+            WorkspaceLeaseOptions {
+                on_compromised: Some(Box::new({
+                    let stop = stop.clone();
+                    move |error| {
+                        stop.cancel();
+                        eprintln!("Executor storage lease was compromised: {error}");
+                    }
+                })),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let environment =
+            crate::cli::Environment::from(environment).for_worker(&options.config_dir);
+        let result = serve_leased(
+            options,
+            environment.into(),
+            &lease.workspace_dir,
+            stop,
+            signal,
+            start_gateway,
+            on_listening,
+        )
+        .await;
+        let release = lease.release().await.map_err(Box::<dyn Error>::from);
+        result.and(release)
+    }
+}
+
+impl Drop for Executor {
+    fn drop(&mut self) {
+        self.api.dispose_services();
+    }
+}
+
+struct Serving {
+    _subscriptions: [Subscription; 3],
+    connection: Rc<ExecutorRpcConnection>,
+    server: Rc<ExecutorRpcServer>,
+}
+
+struct Worker {
+    link: Rc<WebSocketLink>,
+    project_base_path: String,
+    data_dir: String,
+    child_environment: ChildEnvironment,
+    executor: RefCell<Option<Executor>>,
+    serving: RefCell<Option<Serving>>,
+    mismatched: RefCell<Option<Rc<ExecutorRpc>>>,
+    relay: Rc<ProducerRelay>,
+    journal: Rc<RpcReplyJournal>,
+    handlers: TaskTracker,
+    admission: Rc<RpcAdmissionBudgets>,
+    activity: Rc<ActivityTracker>,
+}
+
+#[cfg(feature = "test-support")]
+#[path = "worker_fixture.rs"]
+pub mod testing;
+
+impl Worker {
+    fn new(
+        link: Rc<WebSocketLink>,
+        project_base_path: String,
+        data_dir: String,
+        child_environment: ChildEnvironment,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            link,
+            project_base_path,
+            data_dir,
+            child_environment,
+            executor: RefCell::default(),
+            serving: RefCell::default(),
+            mismatched: RefCell::default(),
+            relay: ProducerRelay::new(Default::default()),
+            journal: RpcReplyJournal::new(Default::default()),
+            handlers: TaskTracker::new(),
+            admission: Rc::default(),
+            activity: Rc::new(ActivityTracker::default()),
+        })
+    }
+
+    fn on_session(self: &Rc<Self>) -> Result<Subscription, SessionError> {
+        let worker = Rc::downgrade(self);
+        self.link.on_session(Rc::new(move |transport| {
+            if let Some(worker) = worker.upgrade() {
+                worker.install(transport)
+            } else {
+                Err(not_dispatched("Worker session retired"))
+            }
+        }))
+    }
+
+    fn install(self: &Rc<Self>, transport: Rc<SessionTransport>) -> Result<(), SessionError> {
+        if let Some(prior) = self.serving.take() {
+            prior.server.dispose();
+        }
+        if let Some(prior) = self.mismatched.take() {
+            prior.retire_unknown();
+        }
+        let api = self
+            .executor
+            .borrow()
+            .as_ref()
+            .map(|executor| Rc::clone(&executor.api));
+        let api = if let Some(api) = api {
+            if api.info().executor_id != transport.executor_id {
+                let rpc = ExecutorRpc::new(transport, ExecutorRpcContinuity::default());
+                rpc.handle(Rc::new(move |call, _, _, _| {
+                    let api = Rc::clone(&api);
+                    Box::pin(async move {
+                        if call.method == method::EXECUTOR_DESCRIBE {
+                            describe(api.info(), &[])
+                        } else {
+                            Err(not_dispatched(
+                                "Restart the worker to serve a different executor",
+                            ))
+                        }
+                    })
+                }));
+                rpc.activate();
+                self.mismatched.replace(Some(rpc));
+                return Ok(());
+            }
+            api
+        } else {
+            // The controller starts remote integrations through lifecycle RPCs.
+            let executor = Executor::build_unstarted(
+                ExecutorOptions {
+                    executor_id: transport.executor_id.clone(),
+                    project_base_path: self.project_base_path.clone(),
+                    terminal_runtime_id: Some(self.link.runtime_id.clone()),
+                    user_shell: None,
+                    child_environment: Some(Rc::clone(&self.child_environment)),
+                    integrations: Some(ExecutorIntegrationOptions {
+                        workspace_dir: self.data_dir.clone(),
+                        resolve_credential: Rc::new({
+                            let worker = Rc::downgrade(self);
+                            move |request| {
+                                let connection = worker.upgrade().and_then(|worker| {
+                                    worker
+                                        .serving
+                                        .borrow()
+                                        .as_ref()
+                                        .map(|serving| serving.connection.clone())
+                                });
+                                Box::pin(resolve_credential(connection, request))
+                            }
+                        }),
+                    }),
+                },
+                &default_agent_integrations(),
+            )
+            .map_err(Rc::from)?;
+            let api = Rc::clone(&executor.api);
+            self.executor.replace(Some(executor));
+            api
+        };
+        let connection = ExecutorRpcConnection::new(
+            Rc::clone(&self.link),
+            Rc::clone(&transport),
+            RpcConnectionOptions {
+                admission: Rc::clone(&self.admission),
+                journal: Some(Rc::clone(&self.journal)),
+                activity: Some(Rc::clone(&self.activity)),
+                bulk_failed: Some(Rc::new(|failure| {
+                    if failure
+                        .failure
+                        .retries
+                        .checked_add(1)
+                        .is_some_and(usize::is_power_of_two)
+                    {
+                        warn_frame("executor-bulk-failed", failure);
+                    }
+                })),
+                ..Default::default()
+            },
+        )?;
+        let server = ExecutorRpcServer::new(
+            api,
+            &connection.primary,
+            Rc::clone(&self.relay),
+            self.handlers.clone(),
+        );
+        let endpoint = connection.on_endpoint(Rc::new({
+            let server = Rc::downgrade(&server);
+            move |endpoint| {
+                if let Some(server) = server.upgrade() {
+                    server.install(&endpoint)?;
+                }
+                Ok(())
+            }
+        }))?;
+        let failure = transport.on_failure(Rc::new({
+            let worker = Rc::downgrade(self);
+            let connection = Rc::downgrade(&connection);
+            move |_| {
+                if let Some((worker, connection)) = worker.upgrade().zip(connection.upgrade()) {
+                    let current = worker
+                        .serving
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(&current.connection, &connection));
+                    if current {
+                        worker.serving.take();
+                    }
+                }
+            }
+        }));
+        let availability = transport.on_availability(Rc::new({
+            let executor_id = transport.executor_id.clone();
+            let runtime_id = self.link.runtime_id.clone();
+            move |available| {
+                if available {
+                    frame(
+                        "executor-connected",
+                        Connected {
+                            executor_id: &executor_id,
+                            runtime_id: &runtime_id,
+                        },
+                    );
+                }
+            }
+        }));
+        self.serving.replace(Some(Serving {
+            _subscriptions: [endpoint, failure, availability],
+            connection,
+            server,
+        }));
+        // The controller's bulk prepare ends the primary installation reserve.
+        Ok(())
+    }
+}
+
+async fn resolve_credential(
+    connection: Option<Rc<ExecutorRpcConnection>>,
+    request: ResolveIntegrationCredentialRequest,
+) -> ExecutorResult<Option<AgentResolvedCredential>> {
+    let connection = connection.ok_or_else(|| {
+        AgentCallError::new(
+            AgentDeliveryOutcome::NotDispatched,
+            "Executor controller is disconnected",
+        )
+    })?;
+    let value = connection
+        .primary
+        .call(
+            &request.agent_id,
+            method::CREDENTIALS_RESOLVE,
+            Opaque::from_value(json!({"reference": request.reference})),
+            RpcCallOptions {
+                signal: Some(request.signal),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(own_rpc_error)?;
+    Ok(value
+        .as_ref()
+        .map(decode_opaque::<Option<AgentResolvedCredential>>)
+        .transpose()
+        .map_err(|_| "Invalid provider credential reply")?
+        .flatten())
+}
+
+async fn start_gateway(data_dir: &str, worker: &Rc<Worker>) -> ExecutorResult<CliGateway> {
+    let worker = Rc::downgrade(worker);
+    CliGateway::start(
+        data_dir,
+        Rc::new(move || {
+            worker.upgrade().and_then(|worker| {
+                worker
+                    .serving
+                    .borrow()
+                    .as_ref()
+                    .map(|serving| Rc::clone(&serving.connection))
+            })
+        }),
+    )
+    .await
+}
+
+async fn serve_leased(
+    options: ExecutorWorkerOptions,
+    child_environment: ChildEnvironment,
+    data_dir: &Path,
+    stop: CancellationToken,
+    signal: ShutdownSignal,
+    start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
+    on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
+) -> ExecutorResult<()> {
+    let data_dir = data_dir.to_string_lossy();
+    let gateway_file = cli_gateway_runtime_file(&data_dir);
+    match fs::remove_file(gateway_file).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let secret = match &options.connection {
+        WorkerConnection::Dial { secret, .. } => secret.clone(),
+        WorkerConnection::Listen { .. } => load_listener_secret(&data_dir).await?,
+    };
+    let mut link_options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
+    link_options.no_tls = options.no_tls;
+    link_options.allow_unverified_tls = options.allow_unverified_tls;
+    let link = WebSocketLink::new(link_options)?;
+    let worker = Worker::new(
+        Rc::clone(&link),
+        options.project_base_path,
+        data_dir.to_string(),
+        child_environment,
+    );
+    let stop_monitor = worker.activity.monitor_event_loop_stalls(
+        |stall| {
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Stalled {
+                stall_ms: Number,
+                heap_used_mb: u64,
+                activities: Vec<String>,
+            }
+            warn_frame(
+                "executor-event-loop-stalled",
+                Stalled {
+                    stall_ms: Number(stall.stall_ms),
+                    heap_used_mb: stall.heap_used_mb,
+                    activities: stall.activities,
+                },
+            )
+        },
+        EventLoopStallOptions::default(),
+    );
+    let gateway = match start_gateway(&data_dir, &worker).await {
+        Ok(gateway) => Some(gateway),
+        Err(error) => {
+            warn_frame(
+                "executor-cli-unavailable",
+                serde_json::json!({ "message": error.to_string() }),
+            );
+            None
+        }
+    };
+    let link_error = link.on_error(Rc::new(|failure| {
+        if should_log_link_failure(failure) {
+            warn_frame("executor-unavailable", failure);
+        }
+    }));
+    let link_closure = link.on_closure(Rc::new({
+        let worker = Rc::downgrade(&worker);
+        move |closure| {
+            let diagnostics = worker.upgrade().and_then(|worker| {
+                worker
+                    .serving
+                    .borrow()
+                    .as_ref()
+                    .map(|current| current.connection.diagnostics())
+            });
+            #[derive(Serialize)]
+            struct Closed<'a> {
+                #[serde(flatten)]
+                closure: &'a garcon_link::websocket_link::LinkClosure,
+                #[serde(flatten)]
+                diagnostics: Option<garcon_link::rpc_connection::RpcConnectionDiagnostics>,
+            }
+            warn_frame(
+                "executor-link-closed",
+                Closed {
+                    closure,
+                    diagnostics,
+                },
+            );
+        }
+    }));
+    let session = worker.on_session();
+    let result = async {
+        let _session = session.map_err(startup_link_error)?;
+        match options.connection {
+            WorkerConnection::Listen {
+                port,
+                bind_address,
+                tls,
+            } => {
+                let url = link
+                    .listen(port, &bind_address, tls)
+                    .await
+                    .map_err(startup_link_error)?;
+                let mut url = Url::parse(&url)?;
+                if bind_address == "0.0.0.0" {
+                    url.set_host(Some(&bind_address))?;
+                }
+                on_listening(&url, options.advertised_url.as_deref())?;
+            }
+            WorkerConnection::Dial { url, .. } => {
+                link.dial(&url).map_err(startup_link_error)?;
+                frame(
+                    "executor-started",
+                    serde_json::json!({ "direction": "executor-connects" }),
+                );
+            }
+        }
+        tokio::select! {
+            () = stop.cancelled() => {}
+            () = signal.wait() => {}
+            () = link.wait_for_listener_failure() => {
+                return Err("Executor link listener could not recover".into());
+            }
+        }
+        Ok(())
+    }
+    .await;
+    worker.handlers.close();
+    stop_monitor();
+    let gateway_cleanup = match gateway {
+        Some(gateway) => gateway.dispose().await,
+        None => Ok(()),
+    };
+    link.dispose().await;
+    drop((link_error, link_closure));
+    if let Some(serving) = worker.serving.take() {
+        serving.server.dispose();
+    }
+    if let Some(rpc) = worker.mismatched.take() {
+        rpc.retire_unknown();
+    }
+    worker.relay.dispose();
+    worker.journal.dispose();
+    let executor = worker.executor.take();
+    let executor_cleanup = match executor {
+        Some(executor) => executor.api.dispose().await,
+        None => Ok(()),
+    };
+    // Cancellation fences new work, not a durable write already in progress.
+    worker.handlers.wait().await;
+    // Cleanup runs even after startup fails and reports its own first error.
+    gateway_cleanup.and(executor_cleanup).and(result)
+}
+
+fn startup_link_error(error: SessionError) -> Box<dyn Error> {
+    error.to_string().into()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listening<'a> {
+    url: &'a str,
+    advertised_url: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Connected<'a> {
+    executor_id: &'a str,
+    runtime_id: &'a str,
+}
+
+fn frame(kind: &str, payload: impl Serialize) {
+    if let Ok(line) = wire_frame(kind, payload) {
+        println!("{line}");
+    }
+}
+
+fn warn_frame(kind: &str, payload: impl Serialize) {
+    if let Ok(line) = wire_frame(kind, payload) {
+        eprintln!("{line}");
+    }
+}
+
+fn wire_frame(kind: &str, payload: impl Serialize) -> Result<String, serde_json::Error> {
+    #[derive(Serialize)]
+    struct Frame<'a, T> {
+        r#type: &'a str,
+        #[serde(flatten)]
+        payload: T,
+    }
+    garcon_js::json::to_string(&Frame {
+        r#type: kind,
+        payload,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    mod gateway_lifecycle;
+
+    use std::time::Duration;
+
+    use garcon_base::domain_error::{DomainError, as_domain_error};
+    use garcon_base::errors::NamedError;
+    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_contract::error_codes::ErrorCode;
+    use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+    use garcon_interface::{host::AgentHost, services::AgentLifecycle};
+    use garcon_js::json::Opaque;
+    use garcon_link::rpc::{RpcCallOptions, RpcTimeout};
+    use serde_json::json;
+    use tokio::{sync::mpsc, task::LocalSet, time::timeout};
+
+    use super::*;
+
+    type LifecycleEvents = Rc<RefCell<Vec<(String, &'static str)>>>;
+
+    struct ObservedIntegration<'a> {
+        class: &'a dyn AgentIntegrationClass,
+        events: LifecycleEvents,
+        fail_start: bool,
+        fail_stop: bool,
+    }
+
+    impl AgentIntegrationClass for ObservedIntegration<'_> {
+        fn integration_id(&self) -> &str {
+            self.class.integration_id()
+        }
+
+        fn api_version(&self) -> u64 {
+            self.class.api_version()
+        }
+
+        fn create(&self, host: AgentHost) -> AgentIntegration {
+            let mut integration = self.class.create(host);
+            integration.lifecycle = Rc::new(ObservedLifecycle {
+                id: integration.descriptor.id.clone(),
+                delegate: integration.lifecycle,
+                events: self.events.clone(),
+                fail_start: self.fail_start,
+                fail_stop: self.fail_stop,
+            });
+            integration
+        }
+    }
+
+    struct ObservedLifecycle {
+        id: String,
+        delegate: Rc<dyn AgentLifecycle>,
+        events: LifecycleEvents,
+        fail_start: bool,
+        fail_stop: bool,
+    }
+
+    #[async_trait(?Send)]
+    impl AgentLifecycle for ObservedLifecycle {
+        async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
+            self.events.borrow_mut().push((self.id.clone(), "migrate"));
+            self.delegate.migrate_owned_storage().await
+        }
+
+        async fn start(&self) -> ExecutorResult<()> {
+            tokio::task::yield_now().await;
+            self.events.borrow_mut().push((self.id.clone(), "start"));
+            if self.fail_start {
+                return Err("synthetic integration start failure".into());
+            }
+            self.delegate.start().await
+        }
+
+        async fn stop(&self) -> ExecutorResult<()> {
+            tokio::task::yield_now().await;
+            self.delegate.stop().await?;
+            self.events.borrow_mut().push((self.id.clone(), "stop"));
+            if self.fail_stop {
+                return Err("synthetic unconfirmed child exit".into());
+            }
+            Ok(())
+        }
+    }
+
+    fn local_options(root: &str) -> ExecutorOptions {
+        ExecutorOptions {
+            executor_id: "local".into(),
+            project_base_path: root.into(),
+            terminal_runtime_id: None,
+            user_shell: None,
+            child_environment: None,
+            integrations: Some(ExecutorIntegrationOptions {
+                workspace_dir: root.into(),
+                resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn local_awaits_each_integration_start_and_stop_once() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let events: LifecycleEvents = Rc::default();
+                let classes = default_agent_integrations()
+                    .into_iter()
+                    .map(|class| ObservedIntegration {
+                        class,
+                        events: events.clone(),
+                        fail_start: false,
+                        fail_stop: false,
+                    })
+                    .collect::<Vec<_>>();
+                let roster: Vec<&dyn AgentIntegrationClass> = classes
+                    .iter()
+                    .map(|class| class as &dyn AgentIntegrationClass)
+                    .collect();
+                let executor = Executor::start_with_integrations(
+                    local_options(root.path().to_str().unwrap()),
+                    &roster,
+                )
+                .await
+                .unwrap();
+                let expected = roster
+                    .iter()
+                    .flat_map(|class| {
+                        ["migrate", "start"].map(|event| (class.integration_id().to_owned(), event))
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(*events.borrow(), expected);
+                let api = executor.api();
+                api.dispose().await.unwrap();
+                api.dispose().await.unwrap();
+                let mut stopped = events.borrow()[expected.len()..].to_vec();
+                let mut expected_stops = roster
+                    .iter()
+                    .map(|class| (class.integration_id().to_owned(), "stop"))
+                    .collect::<Vec<_>>();
+                stopped.sort();
+                expected_stops.sort();
+                assert_eq!(stopped, expected_stops);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn dispose_logs_a_failed_stop_and_joins_every_integration() {
+        use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+
+        #[derive(Clone, Default)]
+        struct StopLog(Rc<RefCell<Vec<(LogMethod, String)>>>);
+
+        impl Sink for StopLog {
+            fn write(&self, method: LogMethod, message: &str) {
+                self.0.borrow_mut().push((method, message.to_owned()));
+            }
+        }
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let events: LifecycleEvents = Rc::default();
+            let classes = default_agent_integrations();
+            let failing = ObservedIntegration {
+                class: classes[0],
+                events: events.clone(),
+                fail_start: false,
+                fail_stop: true,
+            };
+            let other = ObservedIntegration {
+                class: classes[1],
+                events: events.clone(),
+                fail_start: false,
+                fail_stop: false,
+            };
+            let mut executor = Executor::start_with_integrations(
+                local_options(root.path().to_str().unwrap()),
+                &[&failing, &other],
+            ).await.unwrap();
+            events.borrow_mut().clear();
+            let sink = StopLog::default();
+            let log = ScopedLogger::with_sink("executor", LogLevel::Error, sink.clone());
+            Rc::get_mut(&mut executor.api).unwrap().stop_logger = Some(Rc::new(log));
+
+            executor.api().dispose().await.unwrap();
+
+            let stops = events.borrow();
+            assert_eq!(stops.len(), 2);
+            assert!(stops.contains(&(failing.integration_id().into(), "stop")));
+            assert!(stops.contains(&(other.integration_id().into(), "stop")));
+            assert_eq!(
+                *sink.0.borrow(),
+                [(LogMethod::Error, format!(
+                    "[executor] Failed to stop integration {}: synthetic unconfirmed child exit",
+                    failing.integration_id()
+                ))]
+            );
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn local_start_failure_rolls_back_started_integrations() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let events: LifecycleEvents = Rc::default();
+                let classes = default_agent_integrations();
+                let first = ObservedIntegration {
+                    class: classes[0],
+                    events: events.clone(),
+                    fail_start: false,
+                    fail_stop: false,
+                };
+                let second = ObservedIntegration {
+                    class: classes[1],
+                    events: events.clone(),
+                    fail_start: true,
+                    fail_stop: false,
+                };
+                let error = Executor::start_with_integrations(
+                    local_options(root.path().to_str().unwrap()),
+                    &[&first, &second],
+                )
+                .await
+                .err()
+                .expect("startup failed");
+                assert_eq!(error.to_string(), "synthetic integration start failure");
+                assert_eq!(
+                    *events.borrow(),
+                    [
+                        (first.integration_id().into(), "migrate"),
+                        (first.integration_id().into(), "start"),
+                        (second.integration_id().into(), "migrate"),
+                        (second.integration_id().into(), "start"),
+                        (first.integration_id().into(), "stop"),
+                    ]
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shared_runtime_api_returns_stable_services_and_notifies_disposal_once() {
+        LocalSet::new()
+            .run_until(async {
+                let project = tempfile::tempdir().unwrap();
+                let root = project.path().to_str().unwrap();
+                let executor = Executor::start(ExecutorOptions {
+                    executor_id: "local".to_owned(),
+                    project_base_path: root.to_owned(),
+                    terminal_runtime_id: None,
+                    user_shell: None,
+                    child_environment: None,
+                    integrations: None,
+                })
+                .await
+                .unwrap();
+                let api: Rc<dyn ExecutionRuntimeApi> = executor.api();
+                assert_eq!(api.id(), "local");
+                assert_eq!(api.availability(), ExecutorAvailability::Ready);
+                let info = api.get_info(None).await.unwrap();
+                assert!(info.services.files && info.services.terminals);
+                assert!(info.services.git && info.services.gh);
+                assert_eq!(
+                    info.services.directory_creation,
+                    garcon_runtime::files::directory_creation::descriptor_paths_directory()
+                        .is_some(),
+                );
+                assert!(Rc::ptr_eq(
+                    &api.get_project_service(None).await.unwrap(),
+                    &api.get_project_service(None).await.unwrap(),
+                ));
+                assert!(Rc::ptr_eq(
+                    &api.get_files_service(None).await.unwrap(),
+                    &api.get_files_service(None).await.unwrap(),
+                ));
+                assert!(Rc::ptr_eq(
+                    &api.get_terminal_service(None).await.unwrap(),
+                    &api.get_terminal_service(None).await.unwrap(),
+                ));
+                assert!(Rc::ptr_eq(
+                    &api.get_git_service(None).await.unwrap(),
+                    &api.get_git_service(None).await.unwrap()
+                ));
+                assert!(Rc::ptr_eq(
+                    &api.get_gh_service(None).await.unwrap(),
+                    &api.get_gh_service(None).await.unwrap()
+                ));
+                let unknown = api
+                    .get_agent_integration("missing", None)
+                    .await
+                    .err()
+                    .unwrap();
+                assert_eq!(
+                    unknown.to_string(),
+                    "Unsupported agent integration: missing"
+                );
+
+                let changes = Rc::new(RefCell::new(Vec::new()));
+                let off = api.on_availability_changed(Rc::new(|_| panic!("unsubscribed callback")));
+                off();
+                let projects = api.get_project_service(None).await.unwrap();
+                let _off = api.on_availability_changed(Rc::new({
+                    let api = Rc::clone(&api);
+                    let changes = Rc::clone(&changes);
+                    move |state| {
+                        assert_eq!(api.availability(), state);
+                        changes.borrow_mut().push(state);
+                    }
+                }));
+                api.dispose().await.unwrap();
+                drop(executor);
+                assert_eq!(&*changes.borrow(), &[ExecutorAvailability::Disposed]);
+                let error = projects
+                    .inspect(
+                        garcon_interface::execution_runtime::ExecutionProjectInspectRequest {
+                            project_path: root.to_owned(),
+                            include_git_repository: None,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.to_string(), "Executor is disposed");
+                let signal = CancellationToken::new();
+                signal.cancel();
+                let error = api
+                    .get_info(Some(ExecutorCallOptions {
+                        signal: Some(signal),
+                        ..Default::default()
+                    }))
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<NamedError>().unwrap().name,
+                    "AbortError"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn authenticated_worker_describes_its_services_and_resolves_credentials() {
+        verify_worker_credentials(LinkRole::Controller).await;
+        verify_worker_credentials(LinkRole::Worker).await;
+    }
+
+    async fn verify_worker_credentials(dialer: LinkRole) {
+        LocalSet::new()
+            .run_until(async {
+                let secret = create_executor_secret().unwrap();
+                let project = tempfile::tempdir().unwrap();
+                let root = project.path().to_str().unwrap();
+                let mut listener = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
+                listener.no_tls = true;
+                let listener = WebSocketLink::new(listener).unwrap();
+                let worker = Worker::new(Rc::clone(&listener), root.to_owned(), root.to_owned(), Vec::new().into());
+                let _unsubscribe = worker.on_session().unwrap();
+
+                let executor_id = "22222222-2222-4222-8222-222222222222";
+                let mut controller = WebSocketLinkOptions::new(LinkRole::Controller, secret);
+                controller.no_tls = true;
+                controller.executor_id = Some(executor_id.to_owned());
+                let controller = WebSocketLink::new(controller).unwrap();
+                let (send, mut recv) = mpsc::unbounded_channel();
+                let _unsubscribe = controller
+                    .on_session(Rc::new({
+                        let weak = Rc::downgrade(&controller);
+                        move |session| {
+                            let controller = weak.upgrade().unwrap();
+                            let connection = ExecutorRpcConnection::new(
+                                controller,
+                                session,
+                                Default::default(),
+                            )?;
+                            let _ = send.send(connection);
+                            Ok(())
+                        }
+                    }))
+                    .unwrap();
+                let (dialing, listening) = match dialer {
+                    LinkRole::Controller => (&controller, &listener),
+                    LinkRole::Worker => (&listener, &controller),
+                };
+                let address = listening.listen(0, "127.0.0.1", None).await.unwrap();
+                dialing.dial(&address).unwrap();
+                let connection = timeout(Duration::from_secs(5), recv.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                timeout(Duration::from_secs(5), connection.primary.transport.ready())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let credential_requests = Rc::new(Cell::new(0));
+                let reference = json!({"kind":"api-provider-endpoint","apiProviderId":"provider","endpointId":"endpoint","revision":7});
+                connection.primary.handle(Rc::new({
+                    let credential_requests = credential_requests.clone();
+                    let reference = reference.clone();
+                    move |call, _, _, _| {
+                        let credential_requests = credential_requests.clone();
+                        let reference = reference.clone();
+                        Box::pin(async move {
+                            assert_eq!(call.method, "credentials.resolve");
+                            assert_eq!(call.integration_id, "direct-openai-compatible");
+                            assert_eq!(call.request, Opaque::from_value(json!({"reference":reference})));
+                            let count = credential_requests.get();
+                            credential_requests.set(count + 1);
+                            match count {
+                                0 => Ok(Some(Opaque::from_value(json!({"kind":"api-key","value":"synthetic-secret"})))),
+                                1 => Err(Rc::new(AgentIntegrationError::new(
+                                    AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
+                                    "Fixture profile changed", false, None,
+                                )) as SessionError),
+                                3 => Err(Rc::new(DomainError::new(
+                                    ErrorCode::EXECUTOR_UNAVAILABLE, "Fixture credentials unavailable", 503, true,
+                                )) as SessionError),
+                                _ => Ok(Some(Opaque::from_value(json!("synthetic-malformed-credential")))),
+                            }
+                        })
+                    }
+                }));
+                connection.activate().unwrap();
+                let options = || RpcCallOptions {
+                    timeout: RpcTimeout::Milliseconds(2000),
+                    ..Default::default()
+                };
+                let request = || Opaque::from_value(json!({}));
+                let describe = connection
+                    .primary
+                    .call("", "executor.describe", request(), options())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(describe["info"]["executorId"], executor_id);
+                assert_eq!(describe["info"]["services"]["files"], true);
+                assert_eq!(describe["info"]["services"]["terminals"], true);
+                assert_eq!(describe["info"]["services"]["gh"], true);
+                let id = "direct-openai-compatible";
+                let manifests = describe["integrations"].as_array().unwrap();
+                let advertised_ids: Vec<_> = manifests.iter().map(|entry| entry["descriptor"]["id"].as_str().unwrap()).collect();
+                assert_eq!(describe["info"]["integrationIds"], json!(advertised_ids));
+                let manifest = manifests.iter().find(|entry| entry["descriptor"]["id"] == id).unwrap();
+                assert_eq!(manifest["scope"]["instanceId"], describe["info"]["instanceId"]);
+                assert_eq!(manifest["capabilities"]["singleQuery"], true);
+                assert_eq!(manifest["capabilities"]["forking"], false);
+                let catalog = connection.primary.call(id, "catalog.snapshot", Opaque::from_value(json!({"strict":false})), options()).await.unwrap().unwrap();
+                assert_eq!(&catalog["generation"], Opaque::from_value(json!({"priority":50,"model":""})).as_value());
+                let settings = Opaque::from_value(json!({"ownerId":id,"schemaVersion":1,"values":{}}));
+                assert_eq!(connection.primary.call(id, "settings.migrate", settings.clone(), options()).await.unwrap(), Some(settings));
+                assert!(connection.primary.call(id, "lifecycle.start", request(), options()).await.unwrap().is_none());
+                assert!(connection.primary.call(id, "lifecycle.stop", request(), options()).await.unwrap().is_none());
+                let absent = connection.primary.call(id, "forking.fork", request(), options()).await.unwrap_err();
+                let absent = absent.downcast_ref::<AgentCallError>().unwrap();
+                assert_eq!(absent.outcome, AgentDeliveryOutcome::Rejected);
+                assert_eq!(absent.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
+                assert_eq!(absent.message, "Integration capability unavailable");
+                let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
+                let credential = resolve_credential(Some(current), ResolveIntegrationCredentialRequest {
+                    executor_id: executor_id.into(), agent_id: id.into(),
+                    reference: serde_json::from_value(reference.clone()).unwrap(), signal: CancellationToken::new(),
+                }).await.unwrap().unwrap();
+                assert_eq!(credential.value, "synthetic-secret");
+                let denied = connection.primary.call(id, "singleQuery.run", Opaque::from_value(json!({
+                    "prompt":"synthetic", "model":"fixture", "thinkingMode":"none",
+                    "settings":{"ownerId":id,"schemaVersion":1,"values":{}},
+                    "endpoint":{
+                        "apiProviderId":"provider", "endpointId":"endpoint", "providerLabel":"Synthetic", "protocol":"openai-compatible",
+                        "baseUrl":"http://127.0.0.1:0/v1", "model":"fixture", "isLocal":true, "headers":{}, "capabilities":null, "credential":reference,
+                    },
+                })), options()).await.unwrap_err();
+                let denied = denied.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert_eq!(denied.code, AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED);
+                assert_eq!(denied.message, "Fixture profile changed");
+                let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
+                let malformed = resolve_credential(Some(current), ResolveIntegrationCredentialRequest {
+                    executor_id: executor_id.into(), agent_id: id.into(),
+                    reference: serde_json::from_value(reference.clone()).unwrap(), signal: CancellationToken::new(),
+                }).await.err().unwrap();
+                assert_eq!(malformed.to_string(), "Invalid provider credential reply");
+                let current = worker.serving.borrow().as_ref().unwrap().connection.clone();
+                let unavailable = resolve_credential(Some(current), ResolveIntegrationCredentialRequest {
+                    executor_id: executor_id.into(), agent_id: id.into(),
+                    reference: serde_json::from_value(reference).unwrap(), signal: CancellationToken::new(),
+                }).await.err().unwrap();
+                let unavailable = as_domain_error(unavailable.as_ref()).expect("credential RPC preserves DomainError");
+                assert_eq!(unavailable.code, ErrorCode::EXECUTOR_UNAVAILABLE);
+                assert_eq!(unavailable.message, "Fixture credentials unavailable");
+                assert_eq!(unavailable.status, 503);
+                assert!(unavailable.retryable);
+                assert_eq!(credential_requests.get(), 4);
+                let inspected = connection
+                    .primary
+                    .call(
+                        "",
+                        "projects.inspect",
+                        Opaque::from_value(json!({ "projectPath": root })),
+                        options(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(inspected["resolution"]["kind"], "available");
+                for path in [project.path().join("missing"), project.path().parent().unwrap().into()] {
+                    let error = connection.primary.call(
+                        "", "projects.ticketProjectDefault",
+                        Opaque::from_value(json!({"projectPath": path.to_str().unwrap()})),
+                        options(),
+                    ).await.unwrap_err();
+                    let error = error.downcast_ref::<DomainError>().unwrap();
+                    assert_eq!(error.code, ErrorCode::TICKET_PROJECT_UNAVAILABLE);
+                    assert_eq!(error.status, 503);
+                    assert!(error.retryable);
+                    assert_eq!(error.message, "Cannot resolve the project default. Check the context directory, or enter an explicit project.");
+                }
+                for (request, message) in [
+                    (json!({"projectPath": root, "extra": true}), "Unexpected ticket field."),
+                    (json!({}), "projectPath must be well-formed Unicode text."),
+                    (json!({"projectPath": 3}), "projectPath must be well-formed Unicode text."),
+                ] {
+                    let error = connection.primary.call(
+                        "", "projects.ticketProjectDefault", Opaque::from_value(request), options(),
+                    ).await.unwrap_err();
+                    let error = error.downcast_ref::<garcon_interface::errors::AgentIntegrationError>().unwrap();
+                    assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+                    assert_eq!(error.message, message);
+                    assert!(!error.retryable);
+                }
+                let error = connection
+                    .primary
+                    .call(
+                        "unknown-integration",
+                        "execution.start",
+                        request(),
+                        options(),
+                    )
+                    .await
+                    .unwrap_err();
+                let error = error.downcast_ref::<AgentCallError>().unwrap();
+                assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
+                assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
+                assert_eq!(error.message, "Unknown integration");
+                let discovery = connection
+                    .primary
+                    .call(
+                        "",
+                        "apiProviders.discoverModels",
+                        Opaque::from_value(json!({"protocol":"openai-compatible","baseUrl":"","modelDiscovery":"none"})),
+                        options(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(discovery.as_value(), &json!({"success":true}));
+                assert!(connection.primary.active());
+                let retired = worker.serving.borrow_mut().take().unwrap();
+                let retained_connection = retired.connection.clone();
+                let registered = Rc::weak_count(&worker);
+                retired.server.dispose();
+                drop(retired);
+                assert!(Rc::weak_count(&worker) < registered);
+                drop(retained_connection);
+                controller.dispose().await;
+                listener.dispose().await;
+            })
+            .await;
+    }
+}

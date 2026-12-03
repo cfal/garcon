@@ -1,0 +1,21 @@
+{
+  "module": "legacy/cli/args.ts",
+  "tests": [
+    "legacy/cli/__tests__/args.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "parseCliArgs",
+      "argument": 2,
+      "guard": "crates/garcon-cli/tests/oracles/args-guard.ts#hasAbsoluteCwd",
+      "dropped": 1,
+      "kept": 0
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 396,
+  "sha256": "f20409446249faee3e0a332363c793269b5e7b9cb1f31c638c4db581abc64789"
+}

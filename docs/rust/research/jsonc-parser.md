@@ -2,7 +2,7 @@
 
 ## Where the original uses it
 
-`server/legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:21-65` parses
+`legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:21-65` parses
 inherited `OPENCODE_CONFIG_CONTENT` with `jsonc-parser@3.3.1`; lines 68-91
 put the merged JSON back into the child environment.
 
@@ -49,7 +49,7 @@ plugin URL is `file:///plugin.js`.
 
 ## Sources
 
-- Installed `server/legacy/server-agents/opencode/node_modules/jsonc-parser` (3.3.1),
+- Installed `legacy/server-agents/opencode/node_modules/jsonc-parser` (3.3.1),
   `lib/esm/main.js` and `lib/esm/impl/{parser,scanner}.js`.
 - [Rust crate source](https://docs.rs/crate/jsonc-parser/0.34.0/source/)
   and [serde adapter](https://docs.rs/jsonc-parser/0.34.0/jsonc_parser/fn.parse_to_serde_value.html).

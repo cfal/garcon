@@ -3,13 +3,13 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquireControllerLease } from '../../../server/legacy/server/controller/lib/workspace-lease.js';
+import { acquireControllerLease } from '../../../legacy/server/controller/lib/workspace-lease.js';
 import { isolatedEnvironment } from '../../support/garcon-process.js';
 import { withTimeout } from '../../support/deferred.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { CURRENT_WORKSPACE_VERSION } from '../../../server/legacy/server/controller/migrations/index.js';
-import { TranscriptLedgerStore } from '../../../server/legacy/server/controller/ledger/store.js';
-import { transcriptViewId } from '../../../server/legacy/server/controller/ledger/contracts.js';
+import { CURRENT_WORKSPACE_VERSION } from '../../../legacy/server/controller/migrations/index.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.js';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -31,7 +31,7 @@ test.each(['missing', 'null', '[]', '{"version":5,"sessions":null}'])('startup p
   ledger.close();
   const ledgerPath = join(ledgerRoot, chatId, 'ledger.sqlite');
   const before = await readFile(ledgerPath);
-  const child = Bun.spawn([process.execPath, 'server/legacy/server/main.ts', '--config-dir', join(root, 'config'),
+  const child = Bun.spawn([process.execPath, 'legacy/server/main.ts', '--config-dir', join(root, 'config'),
     '--workspace-dir', workspaceDir, '--port', '0', '--bind-address', '0.0.0.0', '--project-base-dir', root],
   { cwd: REPO, env: isolatedEnvironment(home), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const output = new Response(child.stdout).text();
@@ -71,7 +71,7 @@ test.each(['occupied-port', 'unclearable-runtime'] as const)('controller runtime
         localCapability: `garcon_local_${Buffer.alloc(32, 1).toString('base64url')}`,
       }), { mode: 0o600 });
     }
-    const processHandle = Bun.spawn([process.execPath, 'server/legacy/server/main.ts', '--config-dir', configDir,
+    const processHandle = Bun.spawn([process.execPath, 'legacy/server/main.ts', '--config-dir', configDir,
       '--workspace-dir', workspaceDir, '--port', String(occupied.port), '--bind-address', '0.0.0.0',
       '--project-base-dir', root], { cwd: REPO, env: isolatedEnvironment(home), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
     child = processHandle;

@@ -4,7 +4,7 @@ This is the single list of what has been decided, what remains before the Rust
 server PR merges, and what is deliberately left for later. It is updated as
 work progresses. Design rationale stays in [`DECISIONS.md`](DECISIONS.md),
 the port map in [`MAP.md`](MAP.md), and behavior differences in
-[`server/parity/known-differences.md`](../../server/parity/known-differences.md); this file points
+[`parity/known-differences.md`](../../parity/known-differences.md); this file points
 to them instead of repeating them.
 
 Status values: `open`, `in progress`, `done`, `deferred`.

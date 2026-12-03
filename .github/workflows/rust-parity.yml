@@ -35,8 +35,6 @@ jobs:
           components: rustfmt,clippy
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: server -> target
 
       - name: Install the shells the Shell suites run
         run: |
@@ -70,27 +68,23 @@ jobs:
           base=$(git rev-parse --verify "$UNIT_REPLAY_BASE^{commit}")
           head=$(git rev-parse HEAD)
           printf 'Original unit replay: checkout %s, base %s\n' "$head" "$base" | tee -a "$GITHUB_STEP_SUMMARY"
-          bun server/parity/cli.ts unit replay-all "$base" | tee -a "$GITHUB_STEP_SUMMARY"
+          bun parity/cli.ts unit replay-all "$base" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check the lift difference inventory
-        run: bun test --max-concurrency=1 server/parity/src/__tests__/known-differences-inventory.test.ts
+        run: bun test --max-concurrency=1 parity/src/__tests__/known-differences-inventory.test.ts
 
       - name: Check Rust formatting
-        working-directory: server
         run: cargo fmt --all --check
 
       - name: Lint Rust
-        working-directory: server
         run: cargo clippy --locked --release --all-targets -- -D warnings
 
       - name: Run Rust unit tests
-        working-directory: server
         env:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
         run: cargo test --locked --release
 
       - name: Run the long transcript render comparisons
-        working-directory: server
         shell: bash
         run: |
           cargo test --locked --release -p garcon-chats --test integration \
@@ -98,13 +92,11 @@ jobs:
           grep -q '^test result: ok\. 3 passed' "$RUNNER_TEMP/long-renders.log"
 
       - name: Build the Rust workspace
-        working-directory: server
         run: cargo build --locked --release --workspace
 
       - name: Exercise the native worker in both dial directions
-        working-directory: server
         env:
-          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/server/target/release/garcon-executor
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/release/garcon-executor
         run: cargo test --locked --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
 
   # Builds what ships with the dist profile and verifies those binaries.
@@ -126,8 +118,6 @@ jobs:
         uses: dtolnay/rust-toolchain@1.99.1
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: server -> target
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -136,13 +126,12 @@ jobs:
         run: bun install --cwd integration-tests --frozen-lockfile
 
       - name: Build the shipped binaries
-        working-directory: server
         run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
 
       - name: Run native smoke suites
         env:
-          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/server/target/dist
-        run: bash server/parity/native-smoke-stage.sh
+          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/target/dist
+        run: bash parity/native-smoke-stage.sh
 
       - name: Install the x86-64 musl toolchain
         run: |
@@ -170,7 +159,7 @@ jobs:
             echo "Static executor has an ELF interpreter or a shared library dependency" >&2
             exit 1
           fi
-          bun scripts/smoke-rust-processes.js server/target/dist --static-executor "$binary"
+          bun scripts/smoke-rust-processes.js target/dist --static-executor "$binary"
 
       - name: Upload the static Linux executor
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -185,7 +174,7 @@ jobs:
         run: bun run parity:replay
 
       - name: Replay recordings against the native controller
-        run: bun server/parity/cli.ts replay --build server/target/dist/garcon-server --report server/parity/replay-report-native.md
+        run: bun parity/cli.ts replay --build target/dist/garcon-server --report parity/replay-report-native.md
 
       - name: Check the committed native replay report
-        run: git diff --exit-code server/parity/replay-report-native.md
+        run: git diff --exit-code parity/replay-report-native.md

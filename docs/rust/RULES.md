@@ -10,7 +10,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   when input is invalid in two ways, the first error is part of the contract.
 - Review intentional behavior changes explicitly. Update the contract and its
   tests together, and record a reviewed divergence from the reference in the
-  [known-difference inventory](../../server/parity/known-differences.md) when applicable.
+  [known-difference inventory](../../parity/known-differences.md) when applicable.
 
 ## Crates
 
@@ -158,8 +158,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   original writes the same keys in another order (the Claude and opencode
   converters write `allowMultiple` before `header` in an ask-user-question
   prompt). Every reader re-parses a message with the shared parser
-  (`server/legacy/server/remote/client/remote-agent-integration.ts`,
-  `server/legacy/server/controller/ledger/codec.ts`, the web projection), so the
+  (`legacy/server/remote/client/remote-agent-integration.ts`,
+  `legacy/server/controller/ledger/codec.ts`, the web projection), so the
   converter's order is never read. The converter's replay names that subtree,
   and only it, in a `ResultOrderException` with the reason. The contract type
   does not change and gains no order switch.
@@ -336,7 +336,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   worker in both dial directions on the same machine. Local is not evidence
   for a standalone worker. Keep credential-backed live tests out of parity runs.
 - Only a test that a lane runs is named `*.test.ts` or `*.spec.ts`. A fixture
-  suite, a recorder input, or an oracle script under `server/crates/` or `server/parity/` gets another
+  suite, a recorder input, or an oracle script under `crates/` or `parity/` gets another
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
   on any test-named file that no lane discovers, and it is part of the gate.
 
@@ -351,7 +351,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   rerun commands, and coverage citations in the same change. Filter by the
   module prefix after `--` to preserve a former target's test selection;
   selecting the consolidated binary alone runs its other modules too.
-- A disposition row states what is true, and `server/parity/src/unit-coverage.ts`
+- A disposition row states what is true, and `parity/src/unit-coverage.ts`
   checks it. `tests`, `recording` and `suite` mean every original title is
   covered and every cited Rust test, case directory and suite file exists.
   A row that still names an open title is `partial`. A title that cannot be
@@ -372,8 +372,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 
 ## Build
 
-- Use the Rust toolchain pinned in `server/rust-toolchain.toml`.
-- From `server/`, run `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
+- Use the Rust toolchain pinned in `rust-toolchain.toml`.
+- From the repository root, run `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
   -D warnings`, then `cargo test -p <crate>`.
 - The reference runtime of the original is the Bun that CI and the release
   build pin, 1.4.3 (ADR-026). Record, replay, and run oracles with that Bun,
@@ -384,7 +384,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   crate-specific dependencies in the owning crate's manifest.
 - For reference tests that use the checkout itself as a project, scope
   `GARCON_PROJECT_BASE_DIR` to the repository root in the test command.
-- From `server/`, run `cargo test -p garcon-server --test workspace_structure`
+- From the repository root, run `cargo test -p garcon-server --test workspace_structure`
   for manifest changes, and run the tests of affected dependents for shared
   code changes.
 

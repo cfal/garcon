@@ -34,25 +34,25 @@ WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY patches/ patches/
 COPY common/package.json common/
-COPY server/legacy/server/package.json server/legacy/server/
+COPY legacy/server/package.json legacy/server/
 COPY web/package.json web/
-COPY server/legacy/cli/package.json server/legacy/cli/
+COPY legacy/cli/package.json legacy/cli/
 COPY native/package.json native/
-COPY server/legacy/server-agents/interface/package.json server/legacy/server-agents/interface/
-COPY server/legacy/server-agents/common/package.json server/legacy/server-agents/common/
-COPY server/legacy/server-agents/amp/package.json server/legacy/server-agents/amp/
-COPY server/legacy/server-agents/antigravity/package.json server/legacy/server-agents/antigravity/
-COPY server/legacy/server-agents/claude/package.json server/legacy/server-agents/claude/
-COPY server/legacy/server-agents/codex/package.json server/legacy/server-agents/codex/
-COPY server/legacy/server-agents/cursor/package.json server/legacy/server-agents/cursor/
-COPY server/legacy/server-agents/direct-anthropic-compatible/package.json server/legacy/server-agents/direct-anthropic-compatible/
-COPY server/legacy/server-agents/direct-openai-compatible/package.json server/legacy/server-agents/direct-openai-compatible/
-COPY server/legacy/server-agents/direct-openai-responses-compatible/package.json server/legacy/server-agents/direct-openai-responses-compatible/
-COPY server/legacy/server-agents/factory/package.json server/legacy/server-agents/factory/
-COPY server/legacy/server-agents/opencode/package.json server/legacy/server-agents/opencode/
-COPY server/legacy/server-agents/pi/package.json server/legacy/server-agents/pi/
-COPY server/legacy/server-agents/shell/package.json server/legacy/server-agents/shell/
-COPY server/parity/package.json server/parity/
+COPY legacy/server-agents/interface/package.json legacy/server-agents/interface/
+COPY legacy/server-agents/common/package.json legacy/server-agents/common/
+COPY legacy/server-agents/amp/package.json legacy/server-agents/amp/
+COPY legacy/server-agents/antigravity/package.json legacy/server-agents/antigravity/
+COPY legacy/server-agents/claude/package.json legacy/server-agents/claude/
+COPY legacy/server-agents/codex/package.json legacy/server-agents/codex/
+COPY legacy/server-agents/cursor/package.json legacy/server-agents/cursor/
+COPY legacy/server-agents/direct-anthropic-compatible/package.json legacy/server-agents/direct-anthropic-compatible/
+COPY legacy/server-agents/direct-openai-compatible/package.json legacy/server-agents/direct-openai-compatible/
+COPY legacy/server-agents/direct-openai-responses-compatible/package.json legacy/server-agents/direct-openai-responses-compatible/
+COPY legacy/server-agents/factory/package.json legacy/server-agents/factory/
+COPY legacy/server-agents/opencode/package.json legacy/server-agents/opencode/
+COPY legacy/server-agents/pi/package.json legacy/server-agents/pi/
+COPY legacy/server-agents/shell/package.json legacy/server-agents/shell/
+COPY parity/package.json parity/
 
 RUN bun install --frozen-lockfile --filter '!garcon-native'
 
@@ -86,8 +86,8 @@ WORKDIR /app
 COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun
 # Only Rust inputs reach this stage, so its cached layers survive web and TypeScript changes.
 COPY package.json ./
-COPY server/Cargo.toml server/Cargo.lock server/rust-toolchain.toml server/clippy.toml server/
-COPY server/crates/ server/crates/
+COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./
+COPY crates/ crates/
 COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
 # Builders on small machines pass --build-arg CARGO_BUILD_JOBS=1; unset uses every core.
 ARG CARGO_BUILD_JOBS
@@ -100,7 +100,7 @@ RUN set -eu; \
         AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
     fi; \
     bun scripts/rust-packaging.js --binaries-only; \
-    rm -rf server/target
+    rm -rf target
 
 FROM base AS runtime
 

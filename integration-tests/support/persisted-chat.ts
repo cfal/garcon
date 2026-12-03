@@ -2,8 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationDirectories, IntegrationFixture } from './integration-fixture.js';
 import { captureFixtureSettingsBeforeRestart } from './startup-preferences-barrier.js';
-import type { ChatRegistryEntry, ChatRegistrySnapshot } from '../../server/legacy/server/controller/chats/registry-contracts.js';
-import { CHAT_REGISTRY_VERSION } from '../../server/legacy/server/controller/chats/registry-contracts.js';
+import type { ChatRegistryEntry, ChatRegistrySnapshot } from '../../legacy/server/controller/chats/registry-contracts.js';
+import { CHAT_REGISTRY_VERSION } from '../../legacy/server/controller/chats/registry-contracts.js';
 
 export async function restartWithSeededChat(
   fixture: IntegrationFixture,

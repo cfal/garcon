@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ExecutorProcess } from '../../support/execution-backend.js';
-import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
-import { parseConnectionUrl } from '../../../server/legacy/server/remote/transport/connection-url.js';
-import { RemoteExecutorClient } from '../../../server/legacy/server/remote/client/executor-client.js';
-import { connectRemoteExecutor } from '../../../server/legacy/server/remote/__tests__/runtime-adapter.js';
-import { ExecutorRpc } from '../../../server/legacy/server/remote/transport/rpc.js';
-import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
+import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
+import { parseConnectionUrl } from '../../../legacy/server/remote/transport/connection-url.js';
+import { RemoteExecutorClient } from '../../../legacy/server/remote/client/executor-client.js';
+import { connectRemoteExecutor } from '../../../legacy/server/remote/__tests__/runtime-adapter.js';
+import { ExecutorRpc } from '../../../legacy/server/remote/transport/rpc.js';
+import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import { withTimeout } from '../../support/deferred.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
 

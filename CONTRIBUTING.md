@@ -9,7 +9,7 @@ Thanks for contributing to Garcon.
 - Run local validation:
   - `bun run check`
   - `bun run test`
-  - `cargo run --release -p garcon-server -- --port 0` (from `server/`, with a timeout)
+  - `cargo run --release -p garcon-server -- --port 0` (with a timeout)
 
 ## Pull request guidelines
 
@@ -24,7 +24,7 @@ Thanks for contributing to Garcon.
 bun run setup
 bun run setup:integration
 bun run build
-(cd server && cargo run --release -p garcon-server)
+cargo run --release -p garcon-server
 ```
 
 Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling; the server itself is the native binary. `bun run start:original` starts the TypeScript reference server for comparison work only.

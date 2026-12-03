@@ -37,7 +37,7 @@ test.each(['after-initialization', 'partial-assignment-file'] as const)(
     const preload = interruption === 'after-initialization'
       ? ['--preload', './integration-tests/support/fail-after-carryover-init.ts'] : [];
     const failed = Bun.spawn([process.execPath, ...preload,
-      'server/legacy/server/main.ts', '--config-dir', configDir, '--workspace-dir', workspaceDir,
+      'legacy/server/main.ts', '--config-dir', configDir, '--workspace-dir', workspaceDir,
       '--port', '0', '--bind-address', '0.0.0.0', '--project-base-dir', root], {
       cwd: REPO, env: isolatedEnvironment(homeDir), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
     });

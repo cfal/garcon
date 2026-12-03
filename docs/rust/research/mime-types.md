@@ -2,12 +2,12 @@
 
 ## Where the original uses it
 
-- `server/legacy/server/controller/routes/files.ts:57-65` uses `mime-types@3.0.2`
+- `legacy/server/controller/routes/files.ts:57-65` uses `mime-types@3.0.2`
   for raw file responses, with `application/octet-stream` fallback.
   The text endpoint is JSON and bypasses MIME lookup.
-- Static assets are separate: `server/legacy/server/controller/routes/static.ts:81-133`
+- Static assets are separate: `legacy/server/controller/routes/static.ts:81-133`
   constructs a response from `Bun.file`. The current Rust table in
-  `server/crates/garcon-server/src/static_assets.rs:17-60` matches selected Bun build
+  `crates/garcon-server/src/static_assets.rs:17-60` matches selected Bun build
   asset types, not arbitrary executor files.
 
 ## Behavior the port must keep
@@ -39,6 +39,6 @@ Observed with pinned `mime.lookup` under Bun 1.4.3.
 
 ## Sources
 
-- Installed `server/legacy/server/node_modules/mime-types/index.js` (3.0.2),
+- Installed `legacy/server/node_modules/mime-types/index.js` (3.0.2),
   the dependency lock entries for `mime-types` / `mime-db`, and the original
   and Rust route sources above.

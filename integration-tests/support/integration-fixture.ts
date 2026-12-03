@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasNodeErrorCode } from '../../server/legacy/server/common/errors.js';
+import { hasNodeErrorCode } from '../../legacy/server/common/errors.js';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
@@ -50,8 +50,8 @@ async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClie
   if (status.phase !== 'disabled') return;
   // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
   // coalescer plus margin from the startup banner (search/controller.ts initialize;
-  // server/legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
-  // server/crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
+  // legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
+  // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
   const remaining = garcon.startedAt + 300 - performance.now();
   if (remaining > 0) await Bun.sleep(remaining);
 }
@@ -692,9 +692,7 @@ export class IntegrationFixture {
     }
   }
 
-  // Kills processes that still carry this fixture's configuration root and
-  // reports them. The original leaves provider children behind on a graceful
-  // stop; with GARCON_TEST_FAIL_ON_STRAYS=1 a Rust-side stray fails the test.
+  // Reports original-side and crash-exempt strays without failing teardown.
   async #reapStrays(): Promise<void> {
     const controllerMarker = configDirMarker(this.dirs.config);
     const workerMarker = configDirMarker(this.executionDirs.config);
@@ -712,7 +710,7 @@ export class IntegrationFixture {
     const lines = strays.map(strayLine);
     console.warn(`Integration fixture ${this.dirs.root} left processes behind:\n${lines.join('\n')}`);
     await recordStrays(lines, suiteStraySinks());
-    const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
+    const failing = failingStrays(strays);
     if (failing.length > 0) {
       throw new Error(`A Rust side left processes behind after a graceful stop:\n${failing.map(strayLine).join('\n')}`);
     }

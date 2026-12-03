@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
-import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../server/legacy/server/remote/__tests__/tcp-link-proxy.js';
-import type { BulkAttemptFailure } from '../../../server/legacy/server/remote/transport/bulk-connection.js';
-import { createExecutorSecret } from '../../../server/legacy/server/remote/transport/connection-url.js';
-import { RpcAdmissionBudgets } from '../../../server/legacy/server/remote/transport/rpc-admission.js';
-import { ExecutorRpcConnection } from '../../../server/legacy/server/remote/transport/rpc-connection.js';
-import { WebSocketLink } from '../../../server/legacy/server/remote/transport/websocket-link.js';
+import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import type { BulkAttemptFailure } from '../../../legacy/server/remote/transport/bulk-connection.js';
+import { createExecutorSecret } from '../../../legacy/server/remote/transport/connection-url.js';
+import { RpcAdmissionBudgets } from '../../../legacy/server/remote/transport/rpc-admission.js';
+import { ExecutorRpcConnection } from '../../../legacy/server/remote/transport/rpc-connection.js';
+import { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
@@ -2320,14 +2320,15 @@ describe('fixture strays', () => {
       expect(beforeCrash({ controllerCrashTicks: 400 })).toBe(false);
     });
 
-    test('fails only Rust-side strays after the crash boundary, and only when opted in', () => {
+    test('fails Rust-side strays after the crash boundary by default, with an explicit opt-out', () => {
       const classified = classifyStrays(
         [stray(controllerMarker, 600), stray(workerMarker, 400), stray(workerMarker, 600)],
         attribution({ workerRust: true, workerCrashTicks: 500 }),
       );
-      expect(failingStrays(classified, false)).toEqual([]);
-      expect(failingStrays(classified, true).map(({ marker, startTimeTicks }) => [marker, startTimeTicks]))
-        .toEqual([[workerMarker, 600]]);
+      const failing = classified.filter(({ marker, startTimeTicks }) => marker === workerMarker && startTimeTicks === 600);
+      expect(failingStrays(classified, {})).toEqual(failing);
+      expect(failingStrays(classified, { GARCON_TEST_FAIL_ON_STRAYS: '1' })).toEqual(failing);
+      expect(failingStrays(classified, { GARCON_TEST_FAIL_ON_STRAYS: '0' })).toEqual([]);
     });
 
     test('describes a stray on one line, encoding control characters in the executable name', () => {
