@@ -85,6 +85,10 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build launcher and icons
         run: bun run build
+      - name: Lint the Linux native host
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: cargo clippy --locked --manifest-path native/src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Test launcher and scaffold
         run: bun run test
       - name: Check host formatting
