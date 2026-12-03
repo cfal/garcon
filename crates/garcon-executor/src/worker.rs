@@ -877,9 +877,7 @@ async fn serve_leased(
         }
         tokio::select! {
             () = stop.cancelled() => {}
-            () = signal.wait() => {
-                create_logger("executor").info("executor: shutting down...");
-            }
+            () = signal.wait() => {}
             () = link.wait_for_listener_failure() => {
                 return Err("Executor link listener could not recover".into());
             }

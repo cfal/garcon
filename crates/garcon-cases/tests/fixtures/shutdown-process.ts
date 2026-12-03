@@ -11,6 +11,7 @@ import { WebSocketLink } from '../../../../legacy/server/remote/transport/websoc
 const [binary, role, root] = process.argv.slice(2) as [string, 'server' | 'controller' | 'executor', string];
 const executorId = '22222222-2222-4222-8222-222222222222';
 const signInUrl = 'https://example.test/authorize/synthetic-login';
+const loopback = '127.0.0.1';
 const lock = '.garcon-workspace.lock';
 const failures: Error[] = [];
 
@@ -29,7 +30,7 @@ for (const signal of ['SIGHUP', 'SIGQUIT'] as const) {
     socket.once('close', () => sockets.delete(socket));
     socket.resume();
   });
-  guard.listen(0, '0.0.0.0');
+  guard.listen(0, loopback);
   await once(guard, 'listening');
   const pidFile = join(home, 'login.pid');
   const login = join(home, 'claude');
@@ -38,16 +39,16 @@ for (const signal of ['SIGHUP', 'SIGQUIT'] as const) {
 import { connect } from 'node:net';
 import { writeFileSync } from 'node:fs';
 if (Bun.argv.slice(2).join(' ') !== 'auth login') process.exit(2);
-const socket = connect(${(guard.address() as AddressInfo).port}, '127.0.0.1', () => {
+const socket = connect(${(guard.address() as AddressInfo).port}, ${JSON.stringify(loopback)}, () => {
   writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
   console.log(${JSON.stringify(signInUrl)});
 });
 socket.on('close', () => process.exit());
 `, { mode: 0o700 });
 
-  const args = ['--config-dir', config, '--project-base-dir', home];
+  const args = ['--config-dir', config, '--project-base-dir', home, '--bind-address', loopback];
   if (role === 'executor') args.push('--listen', '0', '--no-tls');
-  else args.push('--workspace-dir', workspace, '--port', '0', '--bind-address', '0.0.0.0');
+  else args.push('--workspace-dir', workspace, '--port', '0');
   const child = Bun.spawn([binary, ...args], {
     env: { HOME: home, PATH: process.env.PATH, CLAUDE_BINARY: login },
     stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
@@ -80,7 +81,7 @@ socket.on('close', () => process.exit());
 
       if (role === 'executor') {
         const address = new URL(JSON.parse(listening).url);
-        address.hostname = '127.0.0.1';
+        assert.equal(address.hostname, loopback);
         const { secret } = JSON.parse(await readFile(join(data, 'executor-secret.json'), 'utf8'));
         link = new WebSocketLink({ role: 'controller', executorId, secret, noTls: true });
         const attached = Promise.withResolvers<void>();
@@ -112,8 +113,11 @@ socket.on('close', () => process.exit());
       child.kill(signal);
       assert.equal(await child.exited, 0, `${role} did not exit cleanly after ${signal}`);
       await read;
-      const scope = role === 'executor' ? 'executor' : 'server';
-      assert.equal(stdout.filter(line => line === `[${scope}] ${scope}: shutting down...`).length, 1);
+      if (role === 'executor') {
+        for (const line of stdout) assert.doesNotThrow(() => JSON.parse(line), line);
+      } else {
+        assert.equal(stdout.filter(line => line === '[server] server: shutting down...').length, 1);
+      }
       for (const path of [runtime, ...leases]) await assert.rejects(stat(path), { code: 'ENOENT' });
       if (providerPid !== undefined) {
         assert.throws(() => process.kill(providerPid!, 0), { code: 'ESRCH' });
