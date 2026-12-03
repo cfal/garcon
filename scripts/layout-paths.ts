@@ -17,6 +17,7 @@ export const workspaceTarget = 'target';
 const workspaceFiles = ['Cargo.toml', 'Cargo.lock', workspaceToolchain, 'clippy.toml', workspaceTarget];
 const nestedWorkspace = workspaces[1].directory;
 export const workspaceDirectories = workspaces.map(workspace => workspace.directory).filter(path => path !== '.');
+// These entries distinguish the former nested workspace from the older TypeScript server.
 const serverWorkspaceEntries = new Set([
   ...workspaceFiles,
   ...layoutRootPaths.filter(path => path.startsWith(nestedWorkspace + '/')).map(path => path.split('/')[1]!),
@@ -67,7 +68,7 @@ export function canonicalPath(path: string): string {
   return `${prefix}${original}${path.slice(prefix.length + root.length)}`;
 }
 
-/** Every path a file with this canonical path can have, newest first. */
+/** Every path a file with this canonical path can have, in reverse declaration order. */
 export function layoutPaths(canonical: string): string[] {
   const root = layoutRoot(canonical);
   const layout = layouts.find(([original]) => original === root);

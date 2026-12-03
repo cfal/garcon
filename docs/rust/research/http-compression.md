@@ -2,10 +2,10 @@
 
 ## Original and front door
 
-`server/legacy/server/controller/lib/http-compression.ts:68-154,259-375` handles
+`legacy/server/controller/lib/http-compression.ts:68-154,259-375` handles
 range selection, eligibility, negotiation, streaming compression and
-headers. `server/legacy/server/controller/lib/http-route.ts:130-134` runs it after
-the route. `server/crates/garcon-server/src/compression.rs` buffers the complete native
+headers. `legacy/server/controller/lib/http-route.ts:130-134` runs it after
+the route. `crates/garcon-server/src/compression.rs` buffers the complete native
 response; range requests fall back to Bun under ADR-005.
 
 - Highest positive quality wins, with equal weights preferring gzip,
@@ -42,7 +42,7 @@ response; range requests fall back to Bun under ADR-005.
 | 1500-byte body with `bytes=1-3`, `bytes=2000-`, or a weak If-Range | 206 with three bytes, 416 with empty body, or full 200 respectively; none compress. |
 
 Source and Rust dependencies: original code above plus
-`server/crates/garcon-server/Cargo.toml` and `Cargo.lock`:
+`crates/garcon-server/Cargo.toml` and `Cargo.lock`:
 `flate2 1.1.11` (`zlib-rs`, defaults off) and
 `ruzstd 0.8.3` (default features), built on 1.99.1 by the existing
 front-door suite. The Bun probe decoded gzip, zlib and zstd successfully.

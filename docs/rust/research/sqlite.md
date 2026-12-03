@@ -12,7 +12,7 @@ Twenty-eight files outside tests import `bun:sqlite`: 147 `db.query` calls (cach
 9 `prepare`, 6 `transaction`, 5 `iterate`, and no custom SQL function, hook, collation,
 `loadExtension`, blob API, backup, serialize, or in-memory database. Every parameter is positional.
 
-- Ledger: `server/legacy/server/controller/ledger/connection-setup.ts:26` opens `new Database(path)`;
+- Ledger: `legacy/server/controller/ledger/connection-setup.ts:26` opens `new Database(path)`;
   `:47` to `:50` set `journal_mode = WAL`, `synchronous = NORMAL` or `FULL`,
   `foreign_keys = ON`, `busy_timeout = 5000`; `:84` sets `user_version = 3`; `:174`
   runs `wal_checkpoint(PASSIVE)` before `close()`. `sqlite-operations.ts:16` runs
@@ -20,18 +20,18 @@ Twenty-eight files outside tests import `bun:sqlite`: 147 `db.query` calls (cach
   `failure-fences.ts:87` and `store.ts:643` check `error.code` for `SQLITE_CORRUPT`,
   the `SQLITE_CORRUPT_` prefix, and `SQLITE_NOTADB`. `activity-query.ts:10` opens a
   second read-only connection.
-- Tickets and pull-request reviews: `server/legacy/server/controller/lib/private-sqlite.ts:41` opens
+- Tickets and pull-request reviews: `legacy/server/controller/lib/private-sqlite.ts:41` opens
   with `{ strict: true, readwrite: true, create: false }`; `:64` sets `foreign_keys=ON`
-  and `synchronous=FULL` and reads both back. Tickets: `server/legacy/server/controller/tickets/store.ts:27`
+  and `synchronous=FULL` and reads both back. Tickets: `legacy/server/controller/tickets/store.ts:27`
   to `:46`, `:42` (`transaction(...).immediate()`), `:93` (schema compared), `:98` (`quick_check`).
   Reviews: `pull-request-reviews/store.ts:113`; `schema.ts:37`: generated columns over `json_extract`.
-- Search: `server/legacy/server-agents/common/src/search/schema.ts:141` to `:146` (pragmas), `:149` to
+- Search: `legacy/server-agents/common/src/search/schema.ts:141` to `:146` (pragmas), `:149` to
   `:164` (schema, FTS5 configuration, `user_version = 11`), `:166` to `:211` (validation on
   open), `:233` (`VACUUM` on a fresh database), `:264` to `:277` (read-only reader with
   `busy_timeout = 2000` and `temp_store = MEMORY`), `query.ts:479` (`MATCH ?` and `rank`).
-- Shell native store: `server/legacy/server-agents/shell/src/native-store.ts:88` and `:106`
+- Shell native store: `legacy/server-agents/shell/src/native-store.ts:88` and `:106`
   (`journal_mode = DELETE`, `synchronous = EXTRA`). Cursor history:
-  `server/legacy/server-agents/cursor/src/agents/cursor/history-loader.ts:275` opens a file Cursor wrote.
+  `legacy/server-agents/cursor/src/agents/cursor/history-loader.ts:275` opens a file Cursor wrote.
 
 ## Behavior the port must keep
 

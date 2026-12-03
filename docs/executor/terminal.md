@@ -29,9 +29,9 @@ Out of scope: durable terminal recovery, command execution queues, cross-executo
 
 ## Current Implementation
 
-The process-owned [TerminalRuntime](../../server/legacy/server/runtime/terminals/runtime.ts) lends a service to each replaceable executor session. Local uses that service directly; [RemoteTerminalService](../../server/legacy/server/remote/client/remote-terminals.ts) adapts the same contract over Noise RPC and attachment-qualified events. [TerminalController](../../server/legacy/server/controller/terminals/controller.ts) owns browser routing and authentication, not remote PTY lifetime.
+The process-owned [TerminalRuntime](../../legacy/server/runtime/terminals/runtime.ts) lends a service to each replaceable executor session. Local uses that service directly; [RemoteTerminalService](../../legacy/server/remote/client/remote-terminals.ts) adapts the same contract over Noise RPC and attachment-qualified events. [TerminalController](../../legacy/server/controller/terminals/controller.ts) owns browser routing and authentication, not remote PTY lifetime.
 
-The [terminal service contract](../../server/legacy/server-agents/interface/src/contracts/terminals.ts) supports list, create, rename, terminate, attach, input, resize, and peer cleanup. Lists return process-runtime identity and an attachment epoch. Creates check the expected runtime; attaches check the listed epoch. Qualified IDs preserve executor, runtime, and session identity through browser state and layout.
+The [terminal service contract](../../legacy/server-agents/interface/src/contracts/terminals.ts) supports list, create, rename, terminate, attach, input, resize, and peer cleanup. Lists return process-runtime identity and an attachment epoch. Creates check the expected runtime; attaches check the listed epoch. Qualified IDs preserve executor, runtime, and session identity through browser state and layout.
 
 The browser keeps per-executor inventories, bounded fragments, sequence-gap recovery, and retained xterm renderers. Creation menus offer available hosts with per-executor admission. Default names contain the host; custom titles retain host context in the mobile picker. An attachment indicator remains visible at narrow widths.
 
@@ -41,7 +41,7 @@ This section describes the pre-remoting implementation at the revision above, no
 
 ### Controller And PTY
 
-[TerminalManager](../../server/legacy/server/runtime/terminals/terminal-manager.ts) lived once in the controller, outside `ExecutionRuntime`. Its state was entirely in memory:
+[TerminalManager](../../legacy/server/runtime/terminals/terminal-manager.ts) lived once in the controller, outside `ExecutionRuntime`. Its state was entirely in memory:
 
 - Sessions are partitioned by server-derived principal and identified by a random terminal UUID.
 - Each principal can retain eight sessions, including exited sessions not yet removed.
@@ -58,9 +58,9 @@ The executor contract then advertised `terminals: false`, and `getTerminalServic
 
 ### Browser Protocol
 
-There is one browser WebSocket endpoint, `/ws`. [PrimaryWsHandler](../../server/legacy/server/controller/ws/primary.ts) multiplexes terminal messages alongside Chat; terminals do not currently open a separate browser socket.
+There is one browser WebSocket endpoint, `/ws`. [PrimaryWsHandler](../../legacy/server/controller/ws/primary.ts) multiplexes terminal messages alongside Chat; terminals do not currently open a separate browser socket.
 
-[HTTP routes](../../server/legacy/server/controller/routes/terminals.ts) provide list/create/rename/terminate at `/api/v1/terminals`. [Shared contracts](../../common/terminal.ts) define the stream messages:
+[HTTP routes](../../legacy/server/controller/routes/terminals.ts) provide list/create/rename/terminate at `/api/v1/terminals`. [Shared contracts](../../common/terminal.ts) define the stream messages:
 
 ```text
 Browser -> controller: attach, input, resize
@@ -69,7 +69,7 @@ Controller -> browser: attached, output, replay batch/fragment,
                        replay-truncated, error
 ```
 
-[TerminalStreamHandler](../../server/legacy/server/controller/ws/terminal-stream.ts) takes identity from the authenticated socket, not message fields. Authorization expires at the socket principal's token deadline: terminal queues/subscriptions are detached while the shared Chat connection stays open. Browser credential refresh takes effect through a replacement `/ws`, as described in [Security Notes](../security.md).
+[TerminalStreamHandler](../../legacy/server/controller/ws/terminal-stream.ts) takes identity from the authenticated socket, not message fields. Authorization expires at the socket principal's token deadline: terminal queues/subscriptions are detached while the shared Chat connection stays open. Browser credential refresh takes effect through a replacement `/ws`, as described in [Security Notes](../security.md).
 
 ### Three Existing Lifetimes
 
@@ -83,9 +83,9 @@ The manager serializes input and resize, coalesces only adjacent resizes, and re
 
 ### Output And Recovery
 
-Each PTY output callback receives a monotonically increasing terminal `sequence`. [TerminalReplayBuffer](../../server/legacy/server/runtime/terminals/terminal-replay-buffer.ts) retains a one-MiB tail per terminal. Attach supplies `afterSequence`; if that cursor is older than retained output, the server emits `terminal-replay-truncated` before replay.
+Each PTY output callback receives a monotonically increasing terminal `sequence`. [TerminalReplayBuffer](../../legacy/server/runtime/terminals/terminal-replay-buffer.ts) retains a one-MiB tail per terminal. Attach supplies `afterSequence`; if that cursor is older than retained output, the server emits `terminal-replay-truncated` before replay.
 
-[TerminalOutputQueue](../../server/legacy/server/controller/ws/terminal-output-queue.ts) already fragments large messages, batches replay, applies byte/count budgets, and rotates delivery across terminals. Ordinary per-terminal overflow detaches that terminal and reports an error; an inability to deliver even control/error traffic can still close the shared browser socket.
+[TerminalOutputQueue](../../legacy/server/controller/ws/terminal-output-queue.ts) already fragments large messages, batches replay, applies byte/count budgets, and rotates delivery across terminals. Ordinary per-terminal overflow detaches that terminal and reports an error; an inability to deliver even control/error traffic can still close the shared browser socket.
 
 [TerminalRegistry](../../web/src/lib/terminal/sessions/terminal-registry.svelte.ts) lists before restoring attachments, fences delayed List responses against newer stream mutations, suppresses duplicate output, assembles fragments, and resends dimensions after attaching. A full page reload starts a new renderer and replays available history; a retained renderer resumes from its received sequence.
 
@@ -335,7 +335,7 @@ Terminal survival across executor process restart, full-screen snapshots, automa
 
 ## Verification Criteria
 
-Existing focused coverage lives under [terminal manager tests](../../server/legacy/server/runtime/terminals/__tests__/terminal-manager.test.js), [stream tests](../../server/legacy/server/controller/ws/__tests__/terminal-stream.test.js), [registry tests](../../web/src/lib/terminal/sessions/__tests__/terminal-registry.test.ts), and the [terminal window lifecycle E2E](../../integration-tests/tests/e2e/terminal-window-lifecycle.test.ts). Retain those behaviors and add cross-executor evidence:
+Existing focused coverage lives under [terminal manager tests](../../legacy/server/runtime/terminals/__tests__/terminal-manager.test.js), [stream tests](../../legacy/server/controller/ws/__tests__/terminal-stream.test.js), [registry tests](../../web/src/lib/terminal/sessions/__tests__/terminal-registry.test.ts), and the [terminal window lifecycle E2E](../../integration-tests/tests/e2e/terminal-window-lifecycle.test.ts). Retain those behaviors and add cross-executor evidence:
 
 - Local plus two workers, colliding terminal/path/title fixtures, and two principals: every control, output event, placement, and replay remains scoped correctly.
 - Both connection directions through public worker startup; actual shell startup, Unicode/ANSI output, resize, input, natural exit, and cleanup with the real PTY dependency.

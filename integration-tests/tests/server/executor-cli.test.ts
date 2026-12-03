@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { cliCommand, cliImplementation, spawnCli } from '../../support/cli-fixture.js';
 import { holdOperation, inspectCliContext } from '../../support/ipc-cli-probe.js';
-import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
-import { GarconClient } from '../../../server/legacy/cli/garcon-client.js';
-import { shellQuote } from '../../../server/legacy/cli/shell-quote.js';
+import { discoverRuntime } from '../../../legacy/cli/discovery.js';
+import { GarconClient } from '../../../legacy/cli/garcon-client.js';
+import { shellQuote } from '../../../legacy/cli/shell-quote.js';
 import { parseTicketWriteResult } from '../../../common/ticket-records.js';
 import { effectiveExecutorId } from '../../../common/executors.js';
 import type { TerminalCreateResponse, TerminalListResponse } from '../../../common/terminal.js';
@@ -21,7 +21,7 @@ import { cliRuntimeFile, type RuntimeSelection } from '../../../common/cli-runti
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
-import { aliasTraceFixture } from '../../../server/parity/src/trace-sink.js';
+import { aliasTraceFixture } from '../../../parity/src/trace-sink.js';
 
 const workerCli = cliCommand('executor');
 const controllerCli = cliCommand('controller');

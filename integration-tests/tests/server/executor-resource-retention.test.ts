@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { AssistantMessage } from '../../../common/chat-types.js';
-import { createAgentResourceRef, type AgentProducerNotification } from '../../../server/legacy/server-agents/interface/src/index.js';
-import { remoteFixture, requestFor } from '../../../server/legacy/server/remote/__tests__/integration-fixture.js';
+import { createAgentResourceRef, type AgentProducerNotification } from '../../../legacy/server-agents/interface/src/index.js';
+import { remoteFixture, requestFor } from '../../../legacy/server/remote/__tests__/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 for (const dialer of ['controller', 'worker'] as const) {

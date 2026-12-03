@@ -27,8 +27,6 @@ jobs:
           bun-version: 1.4.3
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: server -> target
 
       - name: Install Bun oracle dependencies
         run: bun install --frozen-lockfile
@@ -37,7 +35,6 @@ jobs:
         run: git --version
 
       - name: Test local CLI IPC with two Windows accounts
-        working-directory: server
         run: |
           $ErrorActionPreference = 'Stop'
           $account = "garcon_ipc_$PID"
@@ -62,7 +59,6 @@ jobs:
           exit $result
 
       - name: Test the controller
-        working-directory: server
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'controller-smoke.log'
           cargo test --locked -p garcon-controller --lib -- --show-output *> $log
@@ -86,15 +82,12 @@ jobs:
           }
 
       - name: Test the executor
-        working-directory: server
         run: cargo test --locked -p garcon-executor --lib
 
       - name: Test PTY thread start failures
-        working-directory: server
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
       - name: Test native Windows project path boundaries
-        working-directory: server
         shell: bash
         run: |
           set -o pipefail
@@ -102,7 +95,6 @@ jobs:
           grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/project-paths.log"
 
       - name: Test Win32 error code mapping
-        working-directory: server
         shell: bash
         run: |
           cargo test --locked -p garcon-base --test integration \
@@ -110,13 +102,11 @@ jobs:
           grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
 
       - name: Test deep Code Mode programs on small stacks
-        working-directory: server
         run: |
           cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
 
       - name: Build the controller, executor, and CLI
-        working-directory: server
         run: |
           cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -125,16 +115,16 @@ jobs:
       - name: Exercise the shipped CLI endpoints and a PowerShell PTY child
         run: |
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
-          bun scripts/smoke-rust-processes.js server/target/debug --cli-ipc
+          bun scripts/smoke-rust-processes.js target/debug --cli-ipc
 
       - name: Test shipped CLI dispatch and independent restarts in both dial directions
         run: |
           $env:GARCON_TEST_CONTROLLER = 'rust'
           $env:GARCON_TEST_WORKER = 'rust'
-          $env:GARCON_TEST_RUST_CONTROLLER_BINARY = Join-Path $pwd 'server/target/debug/garcon-controller.exe'
-          $env:GARCON_TEST_RUST_EXECUTOR_BINARY = Join-Path $pwd 'server/target/debug/garcon-executor.exe'
-          $env:GARCON_TEST_RUST_CLI_BINARY = Join-Path $pwd 'server/target/debug/garcon-cli.exe'
-          $env:GARCON_TEST_RUST_CLI_PROBE = Join-Path $pwd 'server/target/debug/examples/ipc-restart-probe.exe'
+          $env:GARCON_TEST_RUST_CONTROLLER_BINARY = Join-Path $pwd 'target/debug/garcon-controller.exe'
+          $env:GARCON_TEST_RUST_EXECUTOR_BINARY = Join-Path $pwd 'target/debug/garcon-executor.exe'
+          $env:GARCON_TEST_RUST_CLI_BINARY = Join-Path $pwd 'target/debug/garcon-cli.exe'
+          $env:GARCON_TEST_RUST_CLI_PROBE = Join-Path $pwd 'target/debug/examples/ipc-restart-probe.exe'
           Get-FileHash -Algorithm SHA256 -LiteralPath $env:GARCON_TEST_RUST_CONTROLLER_BINARY, $env:GARCON_TEST_RUST_EXECUTOR_BINARY, $env:GARCON_TEST_RUST_CLI_BINARY, $env:GARCON_TEST_RUST_CLI_PROBE
           $log = Join-Path $env:RUNNER_TEMP 'cli-ipc-process-cases.log'
           bun test --max-concurrency=1 integration-tests/tests/server/executor-cli-ipc-pairing.test.ts integration-tests/tests/server/executor-cli-ipc-restart.test.ts *> $log

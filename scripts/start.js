@@ -10,4 +10,4 @@ if (await isWebBuildCurrent()) {
 } else {
   await import('./build-web.js');
 }
-await import('../server/legacy/server/main.js');
+await import('../legacy/server/main.js');
