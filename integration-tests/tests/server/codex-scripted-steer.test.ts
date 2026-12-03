@@ -316,9 +316,15 @@ describe('scripted Codex strict steering', () => {
           content: secondSteer,
         },
       ] as const;
+      const [plainView, reviewView] = await Promise.all([
+        fixture.client.getMessages(chatId, { limit: 1 }),
+        fixture.client.getMessages(chatId, { limit: 1 }),
+      ]);
+      expect(plainView.chatId).toBe(chatId);
+      expect(reviewView).toMatchObject({ chatId, transcriptViewId: plainView.transcriptViewId });
       const [firstResult, secondResult] = await Promise.all([
-        fixture.client.steer(plainSteer),
-        fixture.client.steer(reviewSteer),
+        fixture.client.steer({ ...plainSteer, transcriptViewId: plainView.transcriptViewId }),
+        fixture.client.steer({ ...reviewSteer, transcriptViewId: reviewView.transcriptViewId }),
       ]);
       for (const [input, result] of [[plainSteer, firstResult], [reviewSteer, secondResult]] as const) {
         expect(result).toMatchObject({ clientRequestId: input.clientRequestId, chatId, status: 'accepted', turnId: first.turnId });
@@ -352,8 +358,10 @@ describe('scripted Codex strict steering', () => {
         const input = inputs.find(steer => steer.clientMessageId === row.clientMessageId);
         return input ? [{ ordinal: row.ordinal, clientMessageId: input.clientMessageId, content: input.content }] : [];
       });
-      const liveInput = fixture.client.eventsSince(eventCursor)
-        .flatMap(event => event.type === 'chat-messages' && event.chatId === chatId ? event.messages : [])
+      const liveMessages = fixture.client.eventsSince(eventCursor).filter((event): event is ChatMessagesMessage =>
+        event.type === 'chat-messages' && event.chatId === chatId);
+      expect(liveMessages[0]).toMatchObject({ transcriptViewId: plainView.transcriptViewId });
+      const liveInput = liveMessages.flatMap(event => event.messages)
         .flatMap(({ ordinal, message }) => message.type === 'user-message'
           ? [{ ordinal, clientMessageId: message.metadata?.clientMessageId, content: message.content }] : []);
       expect(liveInput[0]?.content).toBe(firstPrompt);
