@@ -20,6 +20,15 @@ impl Browser {
             .await
             .unwrap();
         loop {
+            let value = self.next_event().await;
+            if value["clientRequestId"] == id && value["type"] != "chat-reload-progress" {
+                return value;
+            }
+        }
+    }
+
+    pub async fn next_event(&mut self) -> Value {
+        loop {
             match self
                 .0
                 .next()
@@ -27,12 +36,7 @@ impl Browser {
                 .expect("controller WebSocket closed")
                 .unwrap()
             {
-                Message::Text(text) => {
-                    let value: Value = garcon_js::json::from_str(&text).unwrap();
-                    if value["clientRequestId"] == id && value["type"] != "chat-reload-progress" {
-                        return value;
-                    }
-                }
+                Message::Text(text) => return garcon_js::json::from_str(&text).unwrap(),
                 Message::Close(frame) => panic!("controller closed WebSocket: {frame:?}"),
                 _ => {}
             }
