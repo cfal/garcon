@@ -3,7 +3,7 @@
 import {
   AssistantMessage,
   isAbortAcknowledged,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 import type { TranscriptCommitEvent } from '../ledger/service.js';
 import type { TelegramNotifier } from './telegram.js';
 import { createLogger } from '../../common/log.js';

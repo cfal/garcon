@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ChatCanvas } from '../../../common/chat-canvas.js';
+import type { ChatCanvas } from '../../../contract/chat-canvas.js';
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

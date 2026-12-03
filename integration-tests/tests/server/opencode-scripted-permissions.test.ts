@@ -1,7 +1,7 @@
 import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import {
   chatCompletionsText,

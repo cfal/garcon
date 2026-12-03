@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type { WaitCliCommand } from '../args.js';
 import { runChatWait } from '../chat-wait.js';
 import { CliError } from '../errors.js';

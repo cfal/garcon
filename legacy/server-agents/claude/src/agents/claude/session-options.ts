@@ -2,7 +2,7 @@ import type {
   ClaudeThinkingMode,
   PermissionMode,
   ThinkingMode,
-} from '@garcon/common/chat-modes';
+} from '@garcon/contract/chat-modes';
 
 export interface ClaudeSessionOptions {
   agentSessionId: string;

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect, type Page } from 'playwright/test';
-import type { ShareChatResponse } from '../../../common/share-types.js';
+import type { ShareChatResponse } from '../../../contract/share-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 

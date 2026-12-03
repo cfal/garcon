@@ -1,5 +1,5 @@
 {
-  "module": "common/ws-value-parsing.ts",
+  "module": "contract/ws-value-parsing.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/ws-value-parsing.jsonl",
   "guards": [],

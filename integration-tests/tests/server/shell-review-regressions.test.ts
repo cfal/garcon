@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { TranscriptExportResponse } from '../../../common/chat-export-contracts.js';
-import type { ScheduledPromptsMutationResponse } from '../../../common/scheduled-prompts.js';
-import type { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
+import type { TranscriptExportResponse } from '../../../contract/chat-export-contracts.js';
+import type { ScheduledPromptsMutationResponse } from '../../../contract/scheduled-prompts.js';
+import type { ChatActivityUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';

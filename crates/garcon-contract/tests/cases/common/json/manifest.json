@@ -1,8 +1,8 @@
 {
-  "module": "common/json.ts",
+  "module": "contract/json.ts",
   "tests": [
-    "common/__tests__/json.test.js",
-    "common/__tests__/tickets.test.js"
+    "contract/__tests__/json.test.js",
+    "contract/__tests__/tickets.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/json.jsonl",
   "guards": [],

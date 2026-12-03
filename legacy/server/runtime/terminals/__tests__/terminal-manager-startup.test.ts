@@ -4,7 +4,7 @@ import type { IPty } from "bun-pty";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TerminalStreamServerMessage } from "../../../../../common/terminal.js";
+import type { TerminalStreamServerMessage } from "../../../../../contract/terminal.js";
 import { TerminalManager } from "../terminal-manager.js";
 
 test("retains output and exit emitted in the PTY spawn microtask", async () => {

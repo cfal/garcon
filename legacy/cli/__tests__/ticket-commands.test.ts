@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { HttpTicketMutationRequest } from '@garcon/common/ticket-commands';
-import type { Ticket, TicketDetail, TicketPage, TicketWriteResult } from '@garcon/common/tickets';
+import type { HttpTicketMutationRequest } from '@garcon/contract/ticket-commands';
+import type { Ticket, TicketDetail, TicketPage, TicketWriteResult } from '@garcon/contract/tickets';
 import { main } from '../main.js';
 import { createCliOutput } from '../output.js';
-import { ticketQueryParams, ticketSearchParams } from '@garcon/common/ticket-query';
+import { ticketQueryParams, ticketSearchParams } from '@garcon/contract/ticket-query';
 
 const STORE = '22222222-2222-4222-8222-222222222222';
 const REQUEST = '11111111-1111-4111-8111-111111111111';

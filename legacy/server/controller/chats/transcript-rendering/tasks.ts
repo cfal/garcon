@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { parseStoredJson } from '../../../common/stored-json.js';
 import { decodeClonedStoredRows } from '../../ledger/codec.js';
 import { ledgerRowToMessage } from '../../ledger/presentation.js';
-import type { ChatMessage } from '../../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
 import { renderSharedChatText } from '../shares/transcript.ts';
 import { withholdExecutionContext } from '../shares/public-messages.ts';
 import {

@@ -1,22 +1,22 @@
 import crypto from 'node:crypto';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type {
   AgentRunCommandRequest,
   AgentTurnCommandResponse,
   StartChatCommandResponse,
   StartChatCommandRequest,
-} from '@garcon/common/chat-command-contracts';
-import { createClientChatId } from '@garcon/common/client-chat-id';
-import { effectiveExecutorId } from '@garcon/common/executors';
-import type { ChatSnapshotResponse } from '@garcon/common/chat-snapshot';
+} from '@garcon/contract/chat-command-contracts';
+import { createClientChatId } from '@garcon/contract/client-chat-id';
+import { effectiveExecutorId } from '@garcon/contract/executors';
+import type { ChatSnapshotResponse } from '@garcon/contract/chat-snapshot';
 import type {
   UpdateChatTitleRequest,
   UpdateChatTitleResponse,
-} from '@garcon/common/chat-title-contracts';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
-import type { CommandTagMutationOutcome } from '@garcon/common/chat-tag-mutations';
-import { normalizeTags } from '@garcon/common/tags';
+} from '@garcon/contract/chat-title-contracts';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
+import type { CommandTagMutationOutcome } from '@garcon/contract/chat-tag-mutations';
+import { normalizeTags } from '@garcon/contract/tags';
 import type { CliInvocation, StartAsyncCliInvocation } from './args.js';
 import {
   resolveModelSelection,

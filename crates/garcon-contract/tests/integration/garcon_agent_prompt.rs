@@ -1,4 +1,4 @@
-//! Ports `common/__tests__/garcon-agent-prompt.test.js`. Each title that the
+//! Ports `contract/__tests__/garcon-agent-prompt.test.js`. Each title that the
 //! original renders per prompt family is one test per family here.
 
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};

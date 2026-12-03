@@ -1,4 +1,4 @@
-import type { CliContext } from '@garcon/common/server-runtime';
+import type { CliContext } from '@garcon/contract/server-runtime';
 import { markRouteNoAuth } from '../lib/http-route.js';
 import type { RouteMap } from '../lib/http-route-types.js';
 import type { ServerRuntimeState } from '../../common/server-runtime.js';

@@ -1,6 +1,6 @@
-import type { HttpTicketMutationRequest } from '@garcon/common/ticket-commands';
+import type { HttpTicketMutationRequest } from '@garcon/contract/ticket-commands';
 import type { Ticket, TicketActor, TicketActivity, TicketDetail, TicketOwner, TicketPage,
-  TicketSequencePage, TicketStatus, TicketWriteResult } from '@garcon/common/tickets';
+  TicketSequencePage, TicketStatus, TicketWriteResult } from '@garcon/contract/tickets';
 import type { CliConnectionOptions } from './args.js';
 import { connectionOptionEntries } from './connection-options.js';
 

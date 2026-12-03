@@ -1,4 +1,4 @@
-import { isPermissionMode } from '../../../../../common/chat-modes.ts';
+import { isPermissionMode } from '../../../../../contract/chat-modes.ts';
 import { executionDefaults } from './execution-defaults-guards.ts';
 
 export function startSelectionSettings(value: unknown): boolean {

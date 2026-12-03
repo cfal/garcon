@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatSnapshotResponse } from '@garcon/common/chat-snapshot';
+import type { ChatSnapshotResponse } from '@garcon/contract/chat-snapshot';
 import {
   AssistantMessage,
   AskUserQuestionToolUseMessage,
@@ -10,7 +10,7 @@ import {
   ToolResultMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import type { StatusCliCommand } from '../args.js';
 import { formatChatStatus, runChatStatus, type ChatStatusClient } from '../chat-status.js';
 import { GarconHttpError } from '../garcon-client.js';

@@ -5,15 +5,15 @@
 import type {
   AgentId,
   AgentModelOption,
-} from '../../../../common/agents.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import type { AgentEndpointSelection } from '../../../../common/agent-execution.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+} from '../../../../contract/agents.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import type { AgentEndpointSelection } from '../../../../contract/agent-execution.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import { DomainError } from '../../common/domain-error.js';
 import {
   endpointModelOptionValue,
   rawModelFromEndpointOptionValue,
-} from '../../../../common/model-routing.js';
+} from '../../../../contract/model-routing.js';
 import type {
   StoredApiProvider,
   StoredApiProviderEndpoint,

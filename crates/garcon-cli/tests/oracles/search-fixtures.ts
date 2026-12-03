@@ -1,5 +1,5 @@
-import type { ChatListResponse } from '../../../../common/chat-list.ts';
-import type { ChatSearchResponse, ChatSearchSnippetRole } from '../../../../common/chat-search.ts';
+import type { ChatListResponse } from '../../../../contract/chat-list.ts';
+import type { ChatSearchResponse, ChatSearchSnippetRole } from '../../../../contract/chat-search.ts';
 
 const otherChatId = '1785337200123457';
 const unsafe = 'Synthetic\x1b]52;c;YWJj\x07\u009b\u202e';

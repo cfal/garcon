@@ -14,7 +14,7 @@ import {
   BashToolUseMessage,
   ToolResultMessage,
   WebSearchToolUseMessage,
-} from "../../../common/chat-types.js";
+} from "../../../contract/chat-types.js";
 import { TranscriptLedgerStore } from "../../../legacy/server/controller/ledger/store.js";
 
 test("typography readiness does not imply authenticated settings are mounted", async () => {

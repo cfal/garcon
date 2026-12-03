@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import type { CodexAppServerClientOptions } from './app-server/client.js';
 import { CodexAppServerClient } from './app-server/client.js';

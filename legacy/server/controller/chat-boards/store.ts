@@ -8,7 +8,7 @@ import {
   normalizeChatBoardCatalog,
   type ChatBoard,
   type ChatBoardCatalog,
-} from '../../../../common/chat-boards.js';
+} from '../../../../contract/chat-boards.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import { AtomicJsonWriteError, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { parseStoredJson } from '../../common/stored-json.js';

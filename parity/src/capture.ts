@@ -1,8 +1,8 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { request as httpRequest, validateHeaderName, validateHeaderValue, type IncomingMessage } from 'node:http';
 import { gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib';
-import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../common/terminal.js';
-import { webSocketProtocolsForAuth } from '../../common/ws-auth.js';
+import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../contract/terminal.js';
+import { webSocketProtocolsForAuth } from '../../contract/ws-auth.js';
 import type { StartedServer } from './environment.js';
 import { captureHeadResponse } from './head-response.js';
 import { byteBody, httpFraming, InvalidHttpFraming, validateBodyLength, validateHeadHeaders, validateRange } from './http-framing.js';

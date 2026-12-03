@@ -13,11 +13,11 @@ import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
   StartChatCommandRequest,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
 import {
   FakeChatCompletionsModel,
   type ChatCompletionsFault,

@@ -1,7 +1,7 @@
 {
-  "module": "common/auth.ts",
+  "module": "contract/auth.ts",
   "tests": [
-    "common/__tests__/auth.test.js"
+    "contract/__tests__/auth.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/auth.jsonl",
   "guards": [],

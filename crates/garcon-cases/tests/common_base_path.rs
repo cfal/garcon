@@ -1,7 +1,7 @@
-//! The demonstration of ADR-020's unit level: `common/base-path.ts` ported
+//! The demonstration of ADR-020's unit level: `contract/base-path.ts` ported
 //! here and replayed against its recording in `cases/common/base-path`, which
-//! `bun parity/cli.ts unit record common/base-path.ts --tests
-//! common/__tests__/base-path.test.js --out crates/garcon-cases/tests/cases/common/base-path`
+//! `bun parity/cli.ts unit record contract/base-path.ts --tests
+//! contract/__tests__/base-path.test.js --out crates/garcon-cases/tests/cases/common/base-path`
 //! writes.
 
 use std::fs;

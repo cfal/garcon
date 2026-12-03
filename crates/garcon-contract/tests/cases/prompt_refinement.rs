@@ -11,7 +11,7 @@ fn prompt_refinement_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/prompt-refinement"
         ),
-        "common/prompt-refinement.ts",
+        "contract/prompt-refinement.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             let target = |value: &Value| {

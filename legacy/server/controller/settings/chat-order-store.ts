@@ -3,8 +3,8 @@ import type {
   ReorderChatRequest,
   ReorderChatResponse,
   SetChatOrderStateResponse,
-} from '../../../../common/chat-order-contracts.js';
-import type { ChatOrderIdComparator } from '../../../../common/chat-order-sort.js';
+} from '../../../../contract/chat-order-contracts.js';
+import type { ChatOrderIdComparator } from '../../../../contract/chat-order-sort.js';
 import { createLogger } from '../../common/log.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { dedup } from './order-helpers.js';

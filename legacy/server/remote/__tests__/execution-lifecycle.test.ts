@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import type { AgentProducerNotification } from '@garcon/server-agent-interface';
 import { integrationFixture, remoteFixture, requestFor } from './integration-fixture.js';
 

@@ -48,7 +48,7 @@ Use `withIntegrationFixture` so every test receives fresh config, workspace, pro
 
 Controllers bind `0.0.0.0` with authentication enabled. Each fixture seeds random credentials before startup, and its HTTP, WebSocket, and browser clients authenticate automatically. Use `fixture.client.fetch()` for raw controller requests; plain `fetch()` remains unauthenticated for negative tests. Controller restarts preserve the fixture's signing secret so existing browser tokens remain valid.
 
-For additional Chromium contexts, call `authenticateChromiumContext(context, integration)` before navigation. Playwright `page.request` calls do not inherit browser local storage; use the authenticated fixture client or pass `Authorization: Bearer ${integration.garcon.authToken}` explicitly. Raw WebSocket upgrades must pass `webSocketProtocolsForAuth(integration.garcon.authToken)` from `common/ws-auth.ts`.
+For additional Chromium contexts, call `authenticateChromiumContext(context, integration)` before navigation. Playwright `page.request` calls do not inherit browser local storage; use the authenticated fixture client or pass `Authorization: Bearer ${integration.garcon.authToken}` explicitly. Raw WebSocket upgrades must pass `webSocketProtocolsForAuth(integration.garcon.authToken)` from `contract/ws-auth.ts`.
 
 ```ts
 test('preserves the invariant', async () => {

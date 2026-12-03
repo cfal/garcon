@@ -1,6 +1,6 @@
 // Normalizes provider payloads into the canonical chat contract.
 
-import type { TodoItem, TodoStatus } from '@garcon/common/chat-types';
+import type { TodoItem, TodoStatus } from '@garcon/contract/chat-types';
 
 // Coerces a provider-specific status value to the canonical TodoStatus.
 // Handles Codex's boolean `completed` and string variants like 'done'.

@@ -5,13 +5,13 @@ import {
   AskUserQuestionToolUseMessage,
   CursorCreatePlanToolUseMessage,
   ErrorMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { AcpTransport } from '@garcon/server-agent-common/acp/transport';
 import { AcpAgentRuntime } from '@garcon/server-agent-common/acp/agent-runtime';
 import { CursorAcpEventConverter } from '../cursor-acp-event-converter.js';
 import { createCursorAcpPolicy } from '../cursor-acp-policy.js';
 import { runSingleQuery } from '../run-single-query.js';
-import { extractGarconCommands } from '../../../../../../../common/garcon-commands.js';
+import { extractGarconCommands } from '../../../../../../../contract/garcon-commands.js';
 
 const TEST_CURSOR_CONFIG = {
   binary: () => 'cursor-agent',

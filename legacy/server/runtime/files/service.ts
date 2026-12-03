@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { ExecutionFilesService, ExecutionFileTarget, ExecutorCallOptions } from '@garcon/server-agent-interface';
-import { MAX_FILE_SAVE_BYTES, directoryNameProblem, parseSaveTextRequest, type DirectoryNameProblem, type FileTreeHomeDirectory } from '../../../../common/file-contracts.js';
+import { MAX_FILE_SAVE_BYTES, directoryNameProblem, parseSaveTextRequest, type DirectoryNameProblem, type FileTreeHomeDirectory } from '../../../../contract/file-contracts.js';
 import { assertRealWithinBase, resolveRealWithinBase } from '../../common/path-boundary.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';

@@ -3,7 +3,7 @@ import {
   codexSubagentSourceFingerprint,
   type CodexSubagentState,
   type CodexSubagentStatus,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 
 const FINAL_ANSWER_PATTERN = /^Message Type: FINAL_ANSWER\r?\nTask name: ([^\r\n]+)\r?\nSender: ([^\r\n]+)\r?\nPayload:(?:\r?\n([\s\S]*))?$/;
 const SUBAGENT_NOTIFICATION_PATTERN = /^<subagent_notification>\s*([\s\S]*?)\s*<\/subagent_notification>$/;

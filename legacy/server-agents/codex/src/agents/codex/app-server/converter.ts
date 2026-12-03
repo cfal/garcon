@@ -24,7 +24,7 @@ import {
   type CodexSubagentDetails,
   type CodexSubagentState,
   type CompactionTrigger,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { codexAsyncQuestions, codexHistoricalUserMessage } from '../async-questions.js';
 import { normalizeTodoItems, normalizeToolInput, normalizeToolResultContent } from '@garcon/server-agent-common/shared/normalize-util';
 import { convertCodexSubagentToolUse } from '../subagent-tool-use.js';

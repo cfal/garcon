@@ -1,4 +1,4 @@
-//! Ports `common/project-resolution.ts`.
+//! Ports `contract/project-resolution.ts`.
 
 use std::fmt;
 

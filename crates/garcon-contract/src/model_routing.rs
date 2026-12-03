@@ -1,4 +1,4 @@
-//! Ports common/model-routing.ts.
+//! Ports contract/model-routing.ts.
 
 const ENDPOINT_MODEL_VALUE_SEPARATOR: char = ':';
 

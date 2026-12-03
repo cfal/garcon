@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type {
   ChatMessagesMessage,
   ChatTitleUpdatedMessage,
-} from '../../../common/ws-events.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+} from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
   assistantContents,

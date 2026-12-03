@@ -1,8 +1,8 @@
-import { parseAgentTurnReceipt } from '../../../../common/agent-turn-receipt.ts';
-import { parseChatExecutionControlState } from '../../../../common/chat-execution-control.ts';
-import { parseChatId } from '../../../../common/chat-id.ts';
-import { parseChatListResponse } from '../../../../common/chat-list.ts';
-import { parseChatLineage } from '../../../../common/chat-parentage.ts';
+import { parseAgentTurnReceipt } from '../../../../contract/agent-turn-receipt.ts';
+import { parseChatExecutionControlState } from '../../../../contract/chat-execution-control.ts';
+import { parseChatId } from '../../../../contract/chat-id.ts';
+import { parseChatListResponse } from '../../../../contract/chat-list.ts';
+import { parseChatLineage } from '../../../../contract/chat-parentage.ts';
 
 export function hasLifecycleResult(value: {
   accepted?: Record<string, unknown>; response?: Record<string, unknown>;

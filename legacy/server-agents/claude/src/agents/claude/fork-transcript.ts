@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import type { ChatMessage } from '@garcon/common/chat-types';
-import { isRecord } from '@garcon/common/json';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import { isRecord } from '@garcon/contract/json';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
 import { OrderedTranscriptDigest } from '@garcon/server-agent-common/forking/transcript-digest';

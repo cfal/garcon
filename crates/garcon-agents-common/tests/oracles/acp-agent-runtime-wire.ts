@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { AssistantMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../../contract/chat-types.ts';
 import { AcpAgentRuntime } from '../../../../legacy/server-agents/common/src/acp/agent-runtime.ts';
 import { runtimeOperation, type AgentRuntimeEvent } from '../../../../legacy/server-agents/common/src/execution/runtime-events.ts';
 

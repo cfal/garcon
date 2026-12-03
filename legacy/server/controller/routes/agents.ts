@@ -8,7 +8,7 @@ import type { ApiProviderService } from '../api-providers/service.js';
 import { asJsonBody, type JsonBody } from './route-helpers.js';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { executorIdFromUrl, executorIdFromValue, onLoginInstance } from './executor-target.js';
-import { LOGIN_INSTANCE_QUERY, type AgentAuthLoginHttpStatus } from '../../../../common/agent-auth.js';
+import { LOGIN_INSTANCE_QUERY, type AgentAuthLoginHttpStatus } from '../../../../contract/agent-auth.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 
 interface AgentRouteDeps {

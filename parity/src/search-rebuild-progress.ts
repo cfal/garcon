@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isTranscriptSearchStatusV1, type TranscriptSearchStatusV1 } from '../../common/chat-search.js';
+import { isTranscriptSearchStatusV1, type TranscriptSearchStatusV1 } from '../../contract/chat-search.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { isObject, type Json } from './wildcard.js';
 

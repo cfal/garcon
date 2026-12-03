@@ -1,5 +1,5 @@
-import { TICKET_LIMITS } from '@garcon/common/tickets';
-import { ticketBody } from '@garcon/common/ticket-validation';
+import { TICKET_LIMITS } from '@garcon/contract/tickets';
+import { ticketBody } from '@garcon/contract/ticket-validation';
 import { argumentError } from './errors.js';
 
 export function validateTicketStdin(text: string): string {

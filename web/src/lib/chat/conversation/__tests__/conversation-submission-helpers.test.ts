@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	MAX_CHAT_ATTACHMENT_FILE_BYTES,
 	MAX_CHAT_ATTACHMENT_TOTAL_BYTES,
-} from '@garcon/common/attachments';
+} from '@garcon/contract/attachments';
 import { prepareChatImages } from '../conversation-submission-helpers.js';
 
 function file(name: string, type: string, size: number): File {

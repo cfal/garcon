@@ -1,6 +1,6 @@
 // OpenAI-compatible chat-completions protocol adapter for direct runtimes.
 
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import { readSseDataEvents } from '@garcon/server-agent-common/shared/sse';
 import { readJsonResponse } from '@garcon/server-agent-common/shared/json-response';
 import {

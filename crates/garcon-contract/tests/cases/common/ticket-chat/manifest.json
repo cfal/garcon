@@ -1,7 +1,7 @@
 {
-  "module": "common/ticket-chat.ts",
+  "module": "contract/ticket-chat.ts",
   "tests": [
-    "common/__tests__/ticket-chat.test.js"
+    "contract/__tests__/ticket-chat.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/ticket-chat.jsonl",
   "guards": [],

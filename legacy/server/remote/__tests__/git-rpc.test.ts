@@ -5,7 +5,7 @@ import { gitRpcFixture } from './git-rpc-fixture.js';
 import { runGit } from '../../runtime/git/run.js';
 import { RemoteGitServices } from '../client/remote-git.js';
 import type { RemoteSessions } from '../client/executor-client.js';
-import { GIT_MAX_RESULT_BYTES } from '../../../../common/git-execution.js';
+import { GIT_MAX_RESULT_BYTES } from '../../../../contract/git-execution.js';
 
 for (const lane of ['local', 'controller', 'worker'] as const) {
   test(`large review batches defer without exceeding the result cap on ${lane}`, async () => {

@@ -1,4 +1,4 @@
-import { ChatExecutionControlUpdatedMessage } from '../../../../common/ws-events.ts';
+import { ChatExecutionControlUpdatedMessage } from '../../../../contract/ws-events.ts';
 import { createQueueEntry } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
 import {
   emptyStoredChatExecutionControl,

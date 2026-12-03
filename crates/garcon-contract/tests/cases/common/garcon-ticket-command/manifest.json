@@ -1,7 +1,7 @@
 {
-  "module": "common/garcon-ticket-command.ts",
+  "module": "contract/garcon-ticket-command.ts",
   "tests": [
-    "common/__tests__/garcon-ticket-command.test.js"
+    "contract/__tests__/garcon-ticket-command.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-ticket-command.jsonl",
   "guards": [],

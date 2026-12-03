@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isInputFormatByModel } from '@garcon/common/input-format';
-import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/common/attachments';
+import { isInputFormatByModel } from '@garcon/contract/input-format';
+import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
 import type {
   AgentIntegrationClass,
   AgentIntegration,

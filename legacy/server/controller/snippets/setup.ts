@@ -1,6 +1,6 @@
 import type { IChatRegistry } from '../chats/store.js';
 import type { RetainExecutorReferences } from '../executors/reference-writes.js';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import {
   createPreambleService,
   initializePreambleStore,

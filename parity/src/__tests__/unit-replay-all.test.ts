@@ -9,7 +9,7 @@ import { replayAllUnits } from '../unit/replay-all.js';
 
 const first = 'crates/example/tests/cases/first';
 const second = 'crates/example/tests/cases/nested/second';
-const source = 'common/reference.ts';
+const source = 'contract/reference.ts';
 const directories: string[] = [];
 
 afterEach(async () => {
@@ -37,7 +37,7 @@ async function fixture(): Promise<{ root: string; base: string }> {
   const root = await mkdtemp(join(tmpdir(), 'garcon-original-replay-'));
   directories.push(root);
   git(root, 'init', '-q');
-  await mkdir(join(root, 'common'));
+  await mkdir(join(root, 'contract'));
   await writeFile(join(root, source), 'export function answer() { return 7; }\n');
   await writeCases(join(root, first), [answer], manifest);
   return { root, base: commit(root) };

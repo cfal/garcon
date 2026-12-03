@@ -4,7 +4,7 @@ import type {
   RemoveSnippetRequest,
   SnippetsMutationResponse,
   UpdateSnippetRequest,
-} from '../../../../common/snippets.js';
+} from '../../../../contract/snippets.js';
 import { SnippetDomainError } from '../snippets/errors.js';
 import type { SnippetService } from '../snippets/service.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';

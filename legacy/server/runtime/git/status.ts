@@ -6,7 +6,7 @@ import { createLogger } from '../../common/log.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import { chunkGitPathspecs, literalGitPathspec } from './pathspecs.js';
 import { GIT_REF_RESULT_LIMITS, type GitCommandOptions } from './types.js';
-import { DEFAULT_GIT_REF_SORT } from '../../../../common/git-refs.js';
+import { DEFAULT_GIT_REF_SORT } from '../../../../contract/git-refs.js';
 import { isExpectedMissingGitResult } from './comparison-errors.js';
 import { commitSelectedFiles } from './selected-file-commit.js';
 import { withRepositoryMutation } from './repository-coordination.js';

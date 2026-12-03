@@ -7,7 +7,7 @@ import {
   DEFAULT_PROMPT_REFINEMENT_PROMPT,
   GENERATION_PROMPT_TEMPLATE_MAX_LENGTH,
   PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
-} from '../../../../common/generation-prompts.js';
+} from '../../../../contract/generation-prompts.js';
 import {
   normalizeRefinePromptRequest,
   normalizeRefinePromptResponse,
@@ -15,9 +15,9 @@ import {
   promptRefinementTargetMaxLength,
   type RefinePromptRequest,
   type RefinePromptResponse,
-} from '../../../../common/prompt-refinement.js';
-import { hasSameSnippetTemplateTokenSignature } from '../../../../common/snippets.js';
-import { isRecord } from '../../../../common/json.js';
+} from '../../../../contract/prompt-refinement.js';
+import { hasSameSnippetTemplateTokenSignature } from '../../../../contract/snippets.js';
+import { isRecord } from '../../../../contract/json.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { DomainError } from '../../common/domain-error.js';
 import { createLogger } from '../../common/log.js';

@@ -1,7 +1,7 @@
-import type { TranscriptPage, TranscriptReadPurpose } from '../../../../common/chat-view.js';
-import type { TranscriptAnchorPage, TranscriptAnchorRequest } from '../../../../common/transcript-anchor-page.js';
-import type { TicketSource } from '../../../../common/tickets.js';
-import type { TicketSourceResolution } from '../../../../common/ticket-source-navigation.js';
+import type { TranscriptPage, TranscriptReadPurpose } from '../../../../contract/chat-view.js';
+import type { TranscriptAnchorPage, TranscriptAnchorRequest } from '../../../../contract/transcript-anchor-page.js';
+import type { TicketSource } from '../../../../contract/tickets.js';
+import type { TicketSourceResolution } from '../../../../contract/ticket-source-navigation.js';
 
 export interface TicketSourceReader {
   resolveTicketSource(source: TicketSource, signal?: AbortSignal): Promise<TicketSourceResolution>;

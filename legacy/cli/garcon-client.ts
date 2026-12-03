@@ -1,5 +1,5 @@
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
-import { parseSetChatParentResponse, type SetChatParentRequest, type SetChatParentResponse } from '@garcon/common/chat-parent-contracts';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
+import { parseSetChatParentResponse, type SetChatParentRequest, type SetChatParentResponse } from '@garcon/contract/chat-parent-contracts';
 import type {
   CreateScheduledPromptRequest,
   CreateScheduledPromptResponse,
@@ -8,12 +8,12 @@ import type {
   RemoveScheduledPromptRequest,
   ScheduledPromptsSnapshot,
   ScheduledPromptsMutationResponse,
-} from '@garcon/common/scheduled-prompts';
+} from '@garcon/contract/scheduled-prompts';
 import { scheduleSnapshot, scheduleMutation, scheduleCreation } from './schedule-responses.js';
 import { isRemoteExecutorId, parseExecutorConnection, type CreateExecutorRequest, type UpdateExecutorRequest,
-  type ExecutorSnapshot, type ExecutorConnection } from '@garcon/common/executors';
+  type ExecutorSnapshot, type ExecutorConnection } from '@garcon/contract/executors';
 import { executorSnapshots, executorProviders, executorResponseError, type ExecutorProvider } from './executor-responses.js';
-import { parseAgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import { parseAgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type {
   AgentRunCommandRequest,
   CommandAcceptedResponse,
@@ -29,28 +29,28 @@ import type {
   ForkChatResponse,
   ForkRunCommandRequest,
   ForkRunCommandResponse,
-} from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-command-contracts';
 import {
   parseAddChatRowResponse,
   parseChatRowTargetResponse,
   type AddChatRowRequest,
   type AddChatRowResponse,
   type ChatRowTargetResponse,
-} from '@garcon/common/chat-row-contracts';
-import { parseChatExecutionControlState } from '@garcon/common/chat-execution-control';
+} from '@garcon/contract/chat-row-contracts';
+import { parseChatExecutionControlState } from '@garcon/contract/chat-execution-control';
 import {
   normalizeCommandTagMutationOutcome,
   normalizeRecoverChatTagsResponse,
-} from '@garcon/common/chat-tag-mutations';
-import { CHAT_STOP_OUTCOMES, type ChatStopOutcome } from '@garcon/common/chat-types';
-import { parseChatListResponse, type ChatListResponse } from '@garcon/common/chat-list';
-import { chatLineagesEqual, parseChatLineage, type ChatRelationships } from '@garcon/common/chat-parentage';
-import { parseChatId } from '@garcon/common/chat-id';
+} from '@garcon/contract/chat-tag-mutations';
+import { CHAT_STOP_OUTCOMES, type ChatStopOutcome } from '@garcon/contract/chat-types';
+import { parseChatListResponse, type ChatListResponse } from '@garcon/contract/chat-list';
+import { chatLineagesEqual, parseChatLineage, type ChatRelationships } from '@garcon/contract/chat-parentage';
+import { parseChatId } from '@garcon/contract/chat-id';
 import {
   parseChatHistoryResponse,
   type ChatHistoryResponse,
   type ChatMessagesRequest,
-} from '@garcon/common/chat-view';
+} from '@garcon/contract/chat-view';
 import {
   parseChatSearchResponse,
   parseTranscriptSearchStatusResponse,
@@ -59,60 +59,60 @@ import {
   type ChatSearchResponse,
   type TranscriptSearchStatusResponse,
   type TranscriptSearchRebuildResponse,
-} from '@garcon/common/chat-search';
-import { stableJsonStringify } from '@garcon/common/json';
+} from '@garcon/contract/chat-search';
+import { stableJsonStringify } from '@garcon/contract/json';
 import {
   parseChatSnapshotResponse,
   type ChatSnapshotResponse,
-} from '@garcon/common/chat-snapshot';
+} from '@garcon/contract/chat-snapshot';
 import type {
   UpdateChatTitleRequest,
   UpdateChatTitleResponse,
-} from '@garcon/common/chat-title-contracts';
-import { parseUpdateChatTitleResponse } from '@garcon/common/chat-title-contracts';
+} from '@garcon/contract/chat-title-contracts';
+import { parseUpdateChatTitleResponse } from '@garcon/contract/chat-title-contracts';
 import {
   parseSetChatOrderStateResponse,
   type SetChatArchivedRequest,
   type SetChatOrderStateResponse,
   type SetChatPinnedRequest,
-} from '@garcon/common/chat-order-contracts';
+} from '@garcon/contract/chat-order-contracts';
 import {
   parseSetChatTagsResponse,
   type SetChatTagsRequest,
   type SetChatTagsResponse,
-} from '@garcon/common/chat-tags-contracts';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
+} from '@garcon/contract/chat-tags-contracts';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
 import {
   normalizePreamblesSnapshot,
   type PreamblesSnapshot,
-} from '@garcon/common/preambles';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+} from '@garcon/contract/preambles';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import {
   parseNativeSessionLookupResponse,
   type NativeSessionLookupRequest,
-} from '@garcon/common/native-session-lookup';
+} from '@garcon/contract/native-session-lookup';
 import {
   parseTranscriptExportResponse,
   type TranscriptExportCategory,
   type TranscriptExportFormat,
   type TranscriptExportResponse,
-} from '@garcon/common/chat-export-contracts';
+} from '@garcon/contract/chat-export-contracts';
 import {
   parseChatHandoffArtifactResponse,
   type ChatHandoffArtifactResponse,
-} from '@garcon/common/chat-handoff-artifact-contracts';
-import { normalizeRemoteSettingsSnapshot } from '@garcon/common/settings';
+} from '@garcon/contract/chat-handoff-artifact-contracts';
+import { normalizeRemoteSettingsSnapshot } from '@garcon/contract/settings';
 import { abortableDelay } from './abortable-delay.js';
 import { CliError, type CliErrorPhase } from './errors.js';
 import { probeRuntime, type RuntimeConnection } from './discovery.js';
 import { cliRequestInit } from './loopback-requests.js';
-import { CLI_SERVER_INSTANCE_HEADER, parseCliContext } from '@garcon/common/server-runtime';
-import type { HttpTicketMutationRequest } from '@garcon/common/ticket-commands';
-import { ticketSearchParams } from '@garcon/common/ticket-query';
-import { parseTicketWriteResult } from '@garcon/common/ticket-records';
+import { CLI_SERVER_INSTANCE_HEADER, parseCliContext } from '@garcon/contract/server-runtime';
+import type { HttpTicketMutationRequest } from '@garcon/contract/ticket-commands';
+import { ticketSearchParams } from '@garcon/contract/ticket-query';
+import { parseTicketWriteResult } from '@garcon/contract/ticket-records';
 import { parseTicketBootstrap, parseTicketDetail, parseTicketHistoryPage, parseTicketPage,
-  parseTicketProjectDefault } from '@garcon/common/ticket-responses';
-import type { TicketHistoryQuery, TicketListQuery, TicketReadQuery } from '@garcon/common/tickets';
+  parseTicketProjectDefault } from '@garcon/contract/ticket-responses';
+import type { TicketHistoryQuery, TicketListQuery, TicketReadQuery } from '@garcon/contract/tickets';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const HANDOFF_REQUEST_TIMEOUT_MS = 10 * 60_000;

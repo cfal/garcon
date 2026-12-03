@@ -1,7 +1,7 @@
 {
-  "module": "common/server-runtime.ts",
+  "module": "contract/server-runtime.ts",
   "tests": [
-    "common/__tests__/server-runtime.test.js"
+    "contract/__tests__/server-runtime.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/server-runtime.jsonl",
   "guards": [],

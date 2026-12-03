@@ -30,7 +30,7 @@ fn transcript_seed_receipt_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/transcript-seed-receipts"
         ),
-        "common/transcript-seed.ts (receipts)",
+        "contract/transcript-seed.ts (receipts)",
         |function, args| {
             let value = unknown(function, args.first())?;
             let session_id =

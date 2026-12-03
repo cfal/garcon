@@ -8,7 +8,7 @@ import { DomainError } from '../../../common/domain-error.ts';
 import { ScheduledPromptRunLog } from '../run-log.ts';
 import { bunCronRuntime, cronExpressionForUtcInstant, ScheduledPromptScheduler } from '../scheduler.ts';
 import { ScheduledPromptStore } from '../store.ts';
-import { parseGarconSchedule, garconScheduleActionContent } from '../../../../../common/garcon-schedule.ts';
+import { parseGarconSchedule, garconScheduleActionContent } from '../../../../../contract/garcon-schedule.ts';
 import { AtomicJsonWriteError } from '../../../common/json-file-store.ts';
 import { ExecutorReferenceWrites } from '../../executors/reference-writes.js';
 import { withPromiseTimeout } from '../../../common/promise-timeout.js';

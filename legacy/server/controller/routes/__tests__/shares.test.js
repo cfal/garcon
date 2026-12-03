@@ -7,7 +7,7 @@ import {
   CommandOutputMessage,
   CommandResultMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import createShareRoutes, {
   SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS,
   SHARED_CHAT_RATE_LIMIT_WINDOW_MS,

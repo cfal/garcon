@@ -1,10 +1,10 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { parseChatHandoffArtifactResponse } from '../../../../../../common/chat-handoff-artifact-contracts.ts';
+import { parseChatHandoffArtifactResponse } from '../../../../../../contract/chat-handoff-artifact-contracts.ts';
 import {
   AssistantMessage,
   ToolResultMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { transcriptViewId } from '../../../ledger/contracts.ts';
 import { DomainError } from '../../../../common/domain-error.ts';
 import { HandoffArtifactService } from '../service.ts';

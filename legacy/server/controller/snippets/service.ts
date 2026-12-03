@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import {
   SNIPPET_ERROR_CODES,
   SNIPPET_VALIDATION_ERROR_MESSAGE,
@@ -16,9 +16,9 @@ import {
   type SnippetsInvalidationReason,
   type SnippetsSnapshot,
   type UpdateSnippetRequest,
-} from '../../../../common/snippets.js';
-import { renderPreambleContent } from '../../../../common/preambles.js';
-import { runtimeTemplateValues } from '../../../../common/template-tokens.js';
+} from '../../../../contract/snippets.js';
+import { renderPreambleContent } from '../../../../contract/preambles.js';
+import { runtimeTemplateValues } from '../../../../contract/template-tokens.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { SnippetDomainError } from './errors.js';
 import { SnippetCatalogCommittedUnknownError, SnippetStore } from './store.js';

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ApiProviderManagement } from '../../../common/api-providers.js';
+import type { ApiProviderManagement } from '../../../contract/api-providers.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provider access is a saved draft with responsive switches and executor pills (%s)', async (executionBackend) => {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import { EventEmitter } from 'node:events';
 import {
   isPreambleId,
@@ -14,7 +14,7 @@ import {
   type RemovePreambleRequest,
   type ReorderPreamblesRequest,
   type UpdatePreambleRequest,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import { PreambleCatalogCommittedUnknownError, PreambleStore } from './store.js';
 import { PreambleDomainError } from './errors.js';
 import { applicablePreambles } from './matching.js';

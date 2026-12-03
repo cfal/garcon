@@ -1,8 +1,8 @@
 // API provider management service. Owns validation, redaction, endpoint
 // testing, and model discovery for user-managed compatible endpoints.
 
-import { apiProviderTemplate } from '../../../../common/api-provider-templates.js';
-import type { AgentModelOption } from '../../../../common/agents.js';
+import { apiProviderTemplate } from '../../../../contract/api-provider-templates.js';
+import type { AgentModelOption } from '../../../../contract/agents.js';
 import type { ApiProviderDiscoveryRequest } from '@garcon/server-agent-interface';
 import {
   API_PROVIDER_TEMPLATE_IDS,
@@ -20,7 +20,7 @@ import {
   type ApiProtocol,
   type ModelDiscoveryKind,
   type OpenAiEndpointCapabilities,
-} from '../../../../common/api-providers.js';
+} from '../../../../contract/api-providers.js';
 import type { ApiProviderStore, CreateApiProviderInput, StoredApiProvider, UpdateApiProviderInput } from './store.js';
 import type { ApiProviderAccess } from './access.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';

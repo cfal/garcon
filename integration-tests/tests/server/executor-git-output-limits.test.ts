@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { GIT_MAX_RESULT_BYTES, type ExecutionGitResults } from '../../../common/git-execution.js';
+import { GIT_MAX_RESULT_BYTES, type ExecutionGitResults } from '../../../contract/git-execution.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

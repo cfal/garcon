@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { TicketCommandController } from '../command-controller.js';
 import { createTicketProjectResolver } from '../project-default.js';
-import { parseGarconTicketCommand } from '../../../../../common/garcon-ticket-command.js';
-import { parseGarconTicketResult } from '../../../../../common/garcon-ticket-result.js';
-import { ticketBytes } from '../../../../../common/ticket-validation.js';
-import { TICKET_LIMITS } from '../../../../../common/tickets.js';
-import { escapeGarconXmlText } from '../../../../../common/garcon-command-envelope.js';
+import { parseGarconTicketCommand } from '../../../../../contract/garcon-ticket-command.js';
+import { parseGarconTicketResult } from '../../../../../contract/garcon-ticket-result.js';
+import { ticketBytes } from '../../../../../contract/ticket-validation.js';
+import { TICKET_LIMITS } from '../../../../../contract/tickets.js';
+import { escapeGarconXmlText } from '../../../../../contract/garcon-command-envelope.js';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.js';
 import { CHAT_ID, VIEW_ID, ticketFixture } from './fixture.js';
 

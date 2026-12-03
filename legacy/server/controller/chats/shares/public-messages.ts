@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../../common/json.js';
+import { isRecord } from '../../../../../contract/json.js';
 
 // Removes execution context a share renders nowhere: the executor and starting directory
 // of command output and the reported working directory of a command result. Works on the

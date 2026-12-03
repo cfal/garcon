@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import type {
   AskUserQuestionDecisionResponse,
   PermissionDecisionPayload,
-} from '@garcon/common/chat-command-contracts';
-import type { AskUserQuestionPrompt } from '@garcon/common/chat-types';
-import { isRecord } from '@garcon/common/json';
+} from '@garcon/contract/chat-command-contracts';
+import type { AskUserQuestionPrompt } from '@garcon/contract/chat-types';
+import { isRecord } from '@garcon/contract/json';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import type {
   AgentRuntimeEvent,

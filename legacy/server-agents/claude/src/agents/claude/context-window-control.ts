@@ -1,4 +1,4 @@
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 
 type ClaudeContextControlRequest =
   | { subtype: 'get_settings' }

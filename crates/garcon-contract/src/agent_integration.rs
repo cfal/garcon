@@ -1,4 +1,4 @@
-//! Ports `common/agent-integration.ts`.
+//! Ports `contract/agent-integration.ts`.
 //!
 //! Known difference: parsing `{"__proto__":{"ownerId":"__proto__","schemaVersion":1,"values":{}}}`
 //! as settings by ID replaces the original object's prototype and writes
@@ -382,7 +382,7 @@ mod tests {
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
                 "-e",
-                "import {parseAgentSettingsEnvelope} from '../../common/agent-integration.ts'; process.stdout.write(JSON.stringify(parseAgentSettingsEnvelope(JSON.parse(process.argv.at(-1)))));",
+                "import {parseAgentSettingsEnvelope} from '../../contract/agent-integration.ts'; process.stdout.write(JSON.stringify(parseAgentSettingsEnvelope(JSON.parse(process.argv.at(-1)))));",
                 "--",
                 input,
             ])

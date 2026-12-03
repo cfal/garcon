@@ -3,7 +3,7 @@ import type { WorkingDirectorySettlement, WorkingDirectorySettlementPort } from 
 import type { ChatExecutionControlOperations } from './chat-execution-control-operations.js';
 import type { ExecutionOwnership } from './execution-ownership.js';
 import type { QueueExecutionAttempt } from './execution-attempt.js';
-import type { ChatStopOutcome } from '../../../../common/chat-types.js';
+import type { ChatStopOutcome } from '../../../../contract/chat-types.js';
 
 interface TerminalSettlementDependencies {
   ownership: ExecutionOwnership;

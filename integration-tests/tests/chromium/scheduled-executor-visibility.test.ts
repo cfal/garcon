@@ -3,7 +3,7 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import type { ScheduledPromptTarget } from '../../../common/scheduled-prompts.js';
+import type { ScheduledPromptTarget } from '../../../contract/scheduled-prompts.js';
 
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled executor context stays visible (${executionBackend})`, async () => {

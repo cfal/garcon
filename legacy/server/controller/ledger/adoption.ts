@@ -4,8 +4,8 @@ import {
   type AgentIntegration,
   type AgentLogger,
 } from '@garcon/server-agent-interface';
-import type { ChatMessage } from '../../../../common/chat-types.js';
-import { sanitizeRecordedCarriedContext } from '../../../../common/transcript-seed.js';
+import type { ChatMessage } from '../../../../contract/chat-types.js';
+import { sanitizeRecordedCarriedContext } from '../../../../contract/transcript-seed.js';
 import { toAgentChatReference } from '../agents/integration-chat-reference.js';
 import type { AgentDirectory } from '../agents/directory.js';
 import type { AgentChatEntry } from '../agents/session-types.js';

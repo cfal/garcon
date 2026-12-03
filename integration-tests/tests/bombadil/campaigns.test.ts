@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { runBombadilCampaign } from '../../support/bombadil-fixture.js';
 import { terminalOutcomesMatch } from '../../bombadil/settlement.js';
-import { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../common/ws-events.js';
+import { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
 
 test('seeded navigation preserves canonical transcripts and dispatch counts', () => runBombadilCampaign('navigation'), 180_000);
 test('click and Enter each dispatch exactly one committed turn', () => runBombadilCampaign('submission'), 180_000);

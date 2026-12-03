@@ -1,4 +1,4 @@
-import { AuthValidationError } from '../../../../common/auth.js';
+import { AuthValidationError } from '../../../../contract/auth.js';
 import { DomainError } from '../../common/domain-error.js';
 
 const MAX_BODY_BYTES = 4096;

@@ -4,7 +4,7 @@
 // Stdout is sanitized JSONL; only runs ending with "complete" include all checks and cleanup.
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
-import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../common/workspace-layout.js';
+import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../contract/workspace-layout.js';
 import { withTimeout } from '../support/deferred.js';
 import { createIntegrationFixture } from '../support/integration-fixture.js';
 import { requireCurrentWebBuild } from '../support/web-build-gate.js';

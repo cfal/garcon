@@ -1,7 +1,7 @@
-import { parseChatId } from '../../../../common/chat-id.ts';
-import { parseChatMessage } from '../../../../common/chat-types.ts';
-import { isTranscriptExportCategory } from '../../../../common/chat-export-contracts.ts';
-import { isRecord } from '../../../../common/json.ts';
+import { parseChatId } from '../../../../contract/chat-id.ts';
+import { parseChatMessage } from '../../../../contract/chat-types.ts';
+import { isTranscriptExportCategory } from '../../../../contract/chat-export-contracts.ts';
+import { isRecord } from '../../../../contract/json.ts';
 
 export function isExportModel(value: unknown): boolean {
   if (!isRecord(value) || !isRecord(value.chat) || !Array.isArray(value.omitted) || !Array.isArray(value.entries)) return false;

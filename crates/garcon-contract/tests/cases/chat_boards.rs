@@ -24,7 +24,7 @@ fn chat_boards_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-boards"
         ),
-        "common/chat-boards.ts",
+        "contract/chat-boards.ts",
         |function, args| {
             let value = || unknown(function, args.first());
             match function {

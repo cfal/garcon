@@ -1,7 +1,7 @@
 {
-  "module": "common/scheduled-prompt-render.ts",
+  "module": "contract/scheduled-prompt-render.ts",
   "tests": [
-    "common/__tests__/scheduled-prompt-render.test.js"
+    "contract/__tests__/scheduled-prompt-render.test.js"
   ],
   "inputs": null,
   "guards": [],

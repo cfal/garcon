@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { configureServiceWorkerPrecache, prepareRuntimeShell } from '../runtime-shell.ts';
-import { renderRuntimeShell, RUNTIME_BASE_PATH_TOKEN } from '../../common/runtime-shell.ts';
+import { renderRuntimeShell, RUNTIME_BASE_PATH_TOKEN } from '../../contract/runtime-shell.ts';
 
 const fixture = `<!doctype html><html><head>
 <link rel="icon" href="/icons/icon.svg"><link rel="stylesheet" href="/_app/style.css">

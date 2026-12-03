@@ -2,7 +2,7 @@ import { constants, promises as fs } from 'node:fs';
 import type {
   ProjectResolution,
   ProjectUnavailableReason,
-} from '../../../../common/project-resolution.js';
+} from '../../../../contract/project-resolution.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import { isProjectBoundaryError } from '../../common/path-boundary.js';
 

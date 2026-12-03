@@ -2,7 +2,7 @@ import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { HeldOpenAiRequest } from './held-openai-request.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 
 export interface FakeOpenAiContentPart {
   type: string;

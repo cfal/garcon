@@ -1,4 +1,4 @@
-//! Ports `common/command-request-validation.ts`.
+//! Ports `contract/command-request-validation.ts`.
 
 use garcon_js::{OptionalNullable, trim};
 use serde_json::{Map, Value};

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { CliUpdateService } from '@garcon/server-agent-common/cli-update/cli-update-service';
 import { channelLatestVersion } from '@garcon/server-agent-common/cli-update/latest-version';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import type { ClaudeConfig } from '../../config.js';
 import { claudeConfigHomeDir } from './native-path.js';
 import { installerEnvironment } from '@garcon/server-agent-common/cli-update/installer-environment';

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { loadSuiteTraces } from './suite-trace-check.js';
 import { encodeTraceTests } from './trace-storage.js';

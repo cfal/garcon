@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { AskUserQuestionAnswerPayload } from '../../../common/ask-user-question-response.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { AskUserQuestionAnswerPayload } from '../../../contract/ask-user-question-response.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { codexFinalAnswerMessage, type CodexScriptedItem } from '../../support/fake-codex-model.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';

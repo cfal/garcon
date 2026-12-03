@@ -12,7 +12,7 @@ fn agent_cli_update_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/agent-cli-update"
         ),
-        "common/agent-cli-update.ts",
+        "contract/agent-cli-update.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {

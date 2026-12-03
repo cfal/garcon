@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import type { CreateScheduledPromptRequest, UpdateScheduledPromptRequest, SetScheduledPromptEnabledRequest, RemoveScheduledPromptRequest } from '@garcon/common/scheduled-prompts';
+import type { CreateScheduledPromptRequest, UpdateScheduledPromptRequest, SetScheduledPromptEnabledRequest, RemoveScheduledPromptRequest } from '@garcon/contract/scheduled-prompts';
 import { parseCliArgs } from '../args.js';
 import { runScheduleCommand, type ScheduleCommandClient } from '../schedule-commands.js';
 import { GarconHttpError } from '../garcon-client.js';

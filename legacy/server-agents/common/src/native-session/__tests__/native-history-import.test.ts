@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import { attachNativeMessageSource } from '@garcon/server-agent-interface';
 import { createNativeHistoryImport } from '../native-history-import.js';
 

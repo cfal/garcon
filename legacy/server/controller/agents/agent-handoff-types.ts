@@ -1,6 +1,6 @@
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import type { AgentSettingsEnvelope } from '../../../../common/agent-integration.js';
-import type { PermissionMode, ThinkingMode } from '../../../../common/chat-modes.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import type { AgentSettingsEnvelope } from '../../../../contract/agent-integration.js';
+import type { PermissionMode, ThinkingMode } from '../../../../contract/chat-modes.js';
 
 export interface ResolvedAgentHandoffTarget {
   readonly executorId?: string | null;

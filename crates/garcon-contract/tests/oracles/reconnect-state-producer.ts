@@ -1,4 +1,4 @@
-import { ReconnectStateMessage } from '../../../../common/ws-events.js';
+import { ReconnectStateMessage } from '../../../../contract/ws-events.js';
 import {
   emptyStoredChatExecutionControl,
   toClientChatExecutionControlState,

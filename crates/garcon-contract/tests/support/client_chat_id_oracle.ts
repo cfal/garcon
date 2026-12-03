@@ -1,7 +1,7 @@
 let sequence = 0;
 
 export async function createClientChatIds(observations: (number | null)[]): Promise<string[]> {
-  const { createClientChatId } = await import("../../../../common/client-chat-id.ts?sample=" + sequence++);
+  const { createClientChatId } = await import("../../../../contract/client-chat-id.ts?sample=" + sequence++);
   const priorPerformance = Object.getOwnPropertyDescriptor(globalThis, "performance");
   const priorNow = Date.now;
   Date.now = () => 1783725900000;

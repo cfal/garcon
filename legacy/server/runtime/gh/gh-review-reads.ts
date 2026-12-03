@@ -3,9 +3,9 @@ import { buildPullRequestList, buildReviewTarget } from './gh-mappers.js';
 import { GhDomainError } from './gh-types.js';
 import { runGhJson } from './run.js';
 import { LABELS_QUERY, LIST_QUERY, REQUESTED_QUERY, REVIEW_REQUESTS_QUERY, REVIEW_TARGET_QUERY } from './gh-review-queries.js';
-import type { GhActorIdentity, GhRepositoryIdentity } from '../../../../common/gh.js';
-import { ghRepositoryIdentity, sameGhRepository } from '../../../../common/gh-identity.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import type { GhActorIdentity, GhRepositoryIdentity } from '../../../../contract/gh.js';
+import { ghRepositoryIdentity, sameGhRepository } from '../../../../contract/gh-identity.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import { assertGhActor, repositoryFields, requireGhActor } from './gh-repository.js';
 
 type ReadEnvelope = { data?: { viewer?: GhActorIdentity | null; repository?: { nameWithOwner?: string; url?: string } | null } | null };

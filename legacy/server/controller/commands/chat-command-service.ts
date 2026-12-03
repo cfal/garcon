@@ -7,7 +7,7 @@ import type {
   QueueEntryReplaceCommandRequest,
   QueueEntrySteerCommandRequest,
   SteerCommandRequest,
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 import {
   CommandSupport,
   type ChatCommandServiceDeps,
@@ -26,7 +26,7 @@ import {
   type SubmitRunInput,
   type UpdateProjectPathInput,
 } from './command-support.js';
-import type { SelfHandoffRunCommandRequest } from '../../../../common/self-handoff-contracts.js';
+import type { SelfHandoffRunCommandRequest } from '../../../../contract/self-handoff-contracts.js';
 import { ForkCommands } from './fork-commands.js';
 import { SelfHandoffCommands } from './self-handoff-commands.js';
 import { QueueCommands } from './queue-commands.js';

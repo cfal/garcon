@@ -22,7 +22,7 @@ import {
 import {
   categoryForPath, createReviewPatchBody, errorPatchFileBody, limitedPatchFileBody,
 } from '../../../legacy/server/runtime/git/review-patch.js';
-import type { GitCommitFileSummary, GitReviewFilePatchBody, GitReviewFileSummary, GitReviewLimitReason } from '../../../common/git.js';
+import type { GitCommitFileSummary, GitReviewFilePatchBody, GitReviewFileSummary, GitReviewLimitReason } from '../../../contract/git.js';
 import { changedWorkingPathTokens, type GitWorkingPathToken } from '../../../legacy/server/runtime/git/working-path-token.js';
 import { notRepositoryFingerprint, parseLsFilesStageZ } from '../../../legacy/server/runtime/git/working-tree-observation.js';
 import { compareWorktreePaths, type WorktreeRecord } from '../../../legacy/server/runtime/git/worktree-record.js';

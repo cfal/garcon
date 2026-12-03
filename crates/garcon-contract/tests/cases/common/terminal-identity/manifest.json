@@ -1,5 +1,5 @@
 {
-  "module": "common/terminal-identity.ts",
+  "module": "contract/terminal-identity.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/terminal-identity.jsonl",
   "guards": [],

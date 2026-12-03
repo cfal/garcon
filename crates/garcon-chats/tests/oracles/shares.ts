@@ -1,4 +1,4 @@
-import { AssistantMessage, CommandOutputMessage, CommandResultMessage, UserMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage, CommandOutputMessage, CommandResultMessage, UserMessage } from '../../../../contract/chat-types.ts';
 import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
 import { TranscriptRenderingWorker } from '../../../../legacy/server/controller/chats/transcript-rendering/client.ts';

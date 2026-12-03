@@ -1,10 +1,10 @@
 import { constants } from 'node:fs';
 import { access, mkdir, writeFile } from 'node:fs/promises';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
   StartChatCommandRequest,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
 import type { IntegrationFixtureOptions } from './integration-fixture.js';
 import {
   OPENCODE_BINARY,

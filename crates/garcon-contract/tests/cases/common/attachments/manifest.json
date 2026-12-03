@@ -1,7 +1,7 @@
 {
-  "module": "common/attachments.ts",
+  "module": "contract/attachments.ts",
   "tests": [
-    "common/__tests__/attachments.test.js"
+    "contract/__tests__/attachments.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/attachments.jsonl",
   "guards": [],

@@ -17,7 +17,7 @@ import {
   BashToolUseMessage,
   PermissionRequestMessage,
   UserMessage,
-} from '../../../../../common/chat-types.js';
+} from '../../../../../contract/chat-types.js';
 import { TranscriptLedgerStore } from '../../ledger/store.ts';
 import { TranscriptLedgerService } from '../../ledger/service.ts';
 import { TranscriptAdoptionService } from '../../ledger/adoption.ts';
@@ -36,13 +36,13 @@ import { AgentStartController } from '../../chats/agent-start-controller.js';
 import { AgentResumeController } from '../../chats/agent-resume-controller.js';
 import { createForkedChat as createForkedChatTransaction } from '../../chats/fork-chat.js';
 import { CommandSupport, CommandValidationError } from '../command-support.js';
-import { parseGarconCommandResult } from '../../../../../common/garcon-command-results.js';
+import { parseGarconCommandResult } from '../../../../../contract/garcon-command-results.js';
 import {
   COMMAND_CORRELATION_ID_MAX_BYTES,
   QUEUE_ENTRY_ID_MAX_BYTES,
   parseForkChatCommandRequest,
   parseStartChatCommandRequest,
-} from '../../../../../common/chat-command-contracts.ts';
+} from '../../../../../contract/chat-command-contracts.ts';
 
 let workspaceDir;
 let projectBaseDir;

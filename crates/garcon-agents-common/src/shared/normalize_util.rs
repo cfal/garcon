@@ -6,7 +6,7 @@ use garcon_js::trim;
 use serde_json::{Map, Value};
 
 // Normalizes a provider-specific todo/plan list into canonical TodoItem[],
-// the coercion `common/chat-plan.ts` owns.
+// the coercion `contract/chat-plan.ts` owns.
 pub fn normalize_todo_items(raw: &Value) -> Option<Vec<TodoItem>> {
     coerce_todo_items(raw)
 }

@@ -182,7 +182,7 @@ gh.minimizePullRequestComment({ projectPath, repository, actor, commentId }, cal
 
 The service is already acquired from a selected executor. Validate returned executor identity against that selection rather than letting a response retarget a call. `ExecutorCallOptions` carries local abort/deadline plumbing; do not serialize `AbortSignal`, callbacks, `Response`, mutable trace arrays, Maps, or filesystem handles. Return serializable optional diagnostics if needed, and keep HTTP serialization metrics at the controller.
 
-Several current Git methods return `unknown`, and browser types are partly duplicated. Replace those gaps with concrete shared result unions at this boundary. Share transportable contracts through `common/` and the interface package; browser code must not import server implementation modules. Preserve meaningful existing outcomes such as `not-git-repository`, `working-tree-changing`, `no-merge-base`, per-file body errors, and limited results.
+Several current Git methods return `unknown`, and browser types are partly duplicated. Replace those gaps with concrete shared result unions at this boundary. Share transportable contracts through `contract/` and the interface package; browser code must not import server implementation modules. Preserve meaningful existing outcomes such as `not-git-repository`, `working-tree-changing`, `no-merge-base`, per-file body errors, and limited results.
 
 Browser endpoints stay under `/api/v1/git/*` and `/api/v1/gh/*`, adding executor-qualified targets rather than creating a parallel remote API. Distinguish repository-executor selection from generation-executor selection as described below. Validate unknown fields/enum values and collection sizes before invoking executor operations; never rely solely on browser validation or TypeScript types.
 
@@ -228,7 +228,7 @@ Mutation replies are also inline. A result that exceeds the size limit after a m
 
 Propagate the operation deadline through RPC, subprocesses, and lock waits. Cancellation stops undispatched work and requests interruption of dispatched subprocesses; it is not rollback. Temporary-index cleanup and repository locks remain executor-owned until native operations settle. Connection loss alone never permits mutation replay.
 
-`ghOperationTimeoutMs` in `common/git-execution.ts` owns the per-method GitHub
+`ghOperationTimeoutMs` in `contract/git-execution.ts` owns the per-method GitHub
 budget. Pull request lists, details, and review posting targets each share
 60 seconds across all pages; status and GitHub mutations
 receive 30 seconds. Local admission, the remote facade, and worker envelope

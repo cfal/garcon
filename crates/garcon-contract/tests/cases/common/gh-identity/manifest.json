@@ -1,7 +1,7 @@
 {
-  "module": "common/gh-identity.ts",
+  "module": "contract/gh-identity.ts",
   "tests": [
-    "common/__tests__/gh-identity.test.js"
+    "contract/__tests__/gh-identity.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/gh-identity.jsonl",
   "guards": [

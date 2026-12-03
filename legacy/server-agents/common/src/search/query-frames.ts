@@ -2,7 +2,7 @@ import type {
   ChatSearchQueryV1,
   ChatSearchResultMode,
   TranscriptSearchAllowedChat,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 import {
   MAX_ALLOWLIST_PER_FRAME,
   MAX_FRAME_BYTES,

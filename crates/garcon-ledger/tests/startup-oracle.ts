@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AssistantMessage, UserMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../contract/chat-types.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { safeFenceDiagnostic } from '../../../legacy/server/controller/ledger/errors.ts';
 import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';

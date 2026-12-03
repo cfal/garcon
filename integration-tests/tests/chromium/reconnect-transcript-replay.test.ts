@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
-import { AssistantMessage } from '../../../common/chat-types.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
 import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';

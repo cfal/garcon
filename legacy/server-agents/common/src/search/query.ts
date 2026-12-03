@@ -10,7 +10,7 @@ import type {
   ChatSearchSnippetRole,
   ChatSearchTokenV1,
   TranscriptSearchAllowedChat,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 import {
   classifyChatSearchFailureRecovery,
   CHAT_SEARCH_DEFAULT_PAGE_SIZE,
@@ -22,7 +22,7 @@ import {
   CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
   CHAT_SEARCH_MAX_TERMS,
   CHAT_SEARCH_MAX_WORDS,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 import type { TranscriptSearchOrder } from './worker-protocol.js';
 
 const SNIPPET_PREFIX = '... ';

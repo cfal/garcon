@@ -10,11 +10,11 @@ import {
   type CursorPlanTodo,
   type CursorPlanTodoStatus,
   type ToolUseChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import {
   normalizeAskUserQuestionDecisionResponse,
   type PermissionDecisionPayload,
-} from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-command-contracts';
 import { normalizeCursorToolResultContent } from './tool-result-converter.js';
 import { convertCursorToolUse } from './tool-use-converter.js';
 import {

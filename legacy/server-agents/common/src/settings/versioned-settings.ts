@@ -1,8 +1,8 @@
 import type {
   AgentSettingDescriptor,
   AgentSettingsEnvelope,
-} from '@garcon/common/agent-integration';
-import type { JsonObject } from '@garcon/common/json';
+} from '@garcon/contract/agent-integration';
+import type { JsonObject } from '@garcon/contract/json';
 import {
   AgentIntegrationError,
   type AgentSettings,

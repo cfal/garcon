@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { UserMessage } from '../../../../../../common/chat-types.js';
+import { UserMessage } from '../../../../../../contract/chat-types.js';
 import { TranscriptSearchService } from '../../../../../server-agents/common/src/search/transcript-search-service.ts';
 import { transcriptViewId } from '../../../ledger/contracts.js';
 import { TranscriptSearchController } from '../controller.js';

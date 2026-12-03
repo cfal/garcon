@@ -1,4 +1,4 @@
-//! Ports `common/chat-id-discovery.ts`.
+//! Ports `contract/chat-id-discovery.ts`.
 
 use garcon_js::trim;
 

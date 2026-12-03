@@ -1,6 +1,6 @@
 import type { ExecutionGitService } from '@garcon/server-agent-interface';
-import type { GitOperationDiagnostics } from '../../../../common/git-diagnostics.js';
-import type { GitMethod } from '../../../../common/git.js';
+import type { GitOperationDiagnostics } from '../../../../contract/git-diagnostics.js';
+import type { GitMethod } from '../../../../contract/git.js';
 import type { AgentRegistryServiceContract } from '../../../../legacy/server/controller/agents/registry.js';
 import { invokeRawRouteHandler } from '../../../../legacy/server/controller/lib/http-route.ts';
 import createGitRoutes from '../../../../legacy/server/controller/routes/git.ts';

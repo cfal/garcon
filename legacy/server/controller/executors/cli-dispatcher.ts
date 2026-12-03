@@ -1,5 +1,5 @@
-import type { CliContext } from '../../../../common/server-runtime.js';
-import type { JsonValue } from '../../../../common/json.js';
+import type { CliContext } from '../../../../contract/server-runtime.js';
+import type { JsonValue } from '../../../../contract/json.js';
 import { DomainError } from '../../common/domain-error.js';
 import { readTextStreamWithLimit } from '../../common/bounded-text-stream.js';
 import { trackActivity } from '../../common/event-loop-stalls.js';

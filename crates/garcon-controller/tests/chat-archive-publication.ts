@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseSetChatOrderStateResponse } from '../../../common/chat-order-contracts.js';
-import { parsePrimaryWsServerMessage } from '../../../common/ws-protocol.js';
+import { parseSetChatOrderStateResponse } from '../../../contract/chat-order-contracts.js';
+import { parsePrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { commandBuild, originalBuild, startServer } from '../../../parity/src/environment.js';
 import scenario from '../../../parity/scenarios/chat-archive.json';
 

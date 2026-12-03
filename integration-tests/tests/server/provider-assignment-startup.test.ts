@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ApiProviderManagement } from '../../../common/api-providers.js';
+import type { ApiProviderManagement } from '../../../contract/api-providers.js';
 import { GarconProcess, isolatedEnvironment } from '../../support/garcon-process.js';
 import { prepareFixtureAuth } from '../../support/fixture-auth.js';
 import { withTimeout } from '../../support/deferred.js';

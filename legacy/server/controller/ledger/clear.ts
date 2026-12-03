@@ -1,4 +1,4 @@
-import type { ClearChatRequest, ClearChatResponse } from '../../../../common/chat-clear.js';
+import type { ClearChatRequest, ClearChatResponse } from '../../../../contract/chat-clear.js';
 import { DomainError } from '../../common/domain-error.js';
 import type { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import type { IChatRegistry } from '../chats/store.js';

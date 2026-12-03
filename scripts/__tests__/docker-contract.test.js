@@ -97,7 +97,7 @@ describe('Docker contract', () => {
     expect(runtime).toMatch(/^ENV GARCON_WEB_BUILD_DIR=\/app\/web\/build$/m);
     const build = stages.find(stage => stage.startsWith('base AS build\n')) ?? '';
     expect(copies(build.slice(build.indexOf('RUN bun install')))).toEqual([
-      'COPY common/ common/', 'COPY scripts/ scripts/', 'COPY web/ web/',
+      'COPY contract/ contract/', 'COPY scripts/ scripts/', 'COPY web/ web/',
     ]);
     expect(build).toContain('RUN bun run build && rm -f web/build/.garcon-build-input-hash');
     expect(dockerfile).not.toContain('ENTRYPOINT');
@@ -294,7 +294,7 @@ describe('Docker contract', () => {
   test('smokes the candidate Docker image before merging packaging changes', () => {
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
     const paths = workflow.on.pull_request.paths;
-    for (const path of ['Dockerfile', 'common/**', 'web/**', '**/package.json', 'bun.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'crates/**',
+    for (const path of ['Dockerfile', 'contract/**', 'web/**', '**/package.json', 'bun.lock', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'crates/**',
       'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
       expect(paths).toContain(path);
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { AssistantMessage, UserMessage } from '@garcon/common/chat-types';
-import { renderCarriedContext } from '@garcon/common/transcript-seed';
+import { AssistantMessage, UserMessage } from '@garcon/contract/chat-types';
+import { renderCarriedContext } from '@garcon/contract/transcript-seed';
 import { createPathNativeSessionCodec } from '@garcon/server-agent-common/native-session/path-native-session';
 import { CodexExecution } from '../execution.ts';
 

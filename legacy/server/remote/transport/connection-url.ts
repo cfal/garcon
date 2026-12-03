@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ValidationDomainError } from '../../common/domain-error.js';
-import { isExecutorSecret } from '../../../../common/executors.js';
+import { isExecutorSecret } from '../../../../contract/executors.js';
 
 export { isExecutorSecret };
 

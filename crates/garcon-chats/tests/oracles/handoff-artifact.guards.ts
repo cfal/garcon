@@ -1,8 +1,8 @@
-import { isRecord } from '../../../../common/json.ts';
-import { parseChatId } from '../../../../common/chat-id.ts';
-import { parseChatMessage } from '../../../../common/chat-types.ts';
-import { isTranscriptExportCategory } from '../../../../common/chat-export-contracts.ts';
-import { isHandoffContextWindowTokens } from '../../../../common/handoff-sizing.ts';
+import { isRecord } from '../../../../contract/json.ts';
+import { parseChatId } from '../../../../contract/chat-id.ts';
+import { parseChatMessage } from '../../../../contract/chat-types.ts';
+import { isTranscriptExportCategory } from '../../../../contract/chat-export-contracts.ts';
+import { isHandoffContextWindowTokens } from '../../../../contract/handoff-sizing.ts';
 
 function count(value: unknown): boolean { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0; }
 function category(value: unknown): boolean { return value === 'conversation' || isTranscriptExportCategory(value); }

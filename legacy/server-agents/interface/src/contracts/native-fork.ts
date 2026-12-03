@@ -1,7 +1,7 @@
-import type { AgentEndpointSelection } from '@garcon/common/agent-execution';
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
-import type { JsonObject } from '@garcon/common/json';
+import type { AgentEndpointSelection } from '@garcon/contract/agent-execution';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
+import type { JsonObject } from '@garcon/contract/json';
 import type { AgentEstablishedSession } from './producer.js';
 import type { AgentChatReference } from './transcript.js';
 import type { AgentInstanceCallOptions } from './resources.js';

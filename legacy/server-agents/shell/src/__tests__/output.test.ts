@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { CommandOutputMessage } from '@garcon/common/chat-types';
+import { CommandOutputMessage } from '@garcon/contract/chat-types';
 import { COMMAND_OUTPUT_BYTES, CommandOutputTail } from '../output.js';
 
 const message = (channel: 'stdout' | 'stderr', content: string, offset = 0) => new CommandOutputMessage(

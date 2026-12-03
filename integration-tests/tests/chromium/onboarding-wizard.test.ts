@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { Page } from 'playwright';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 
 async function expectUsableWorkspace(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'More actions', exact: true }).click();

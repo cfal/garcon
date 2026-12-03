@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ChatMessage, ToolResultMessage } from '@garcon/common/chat-types';
+import type { ChatMessage, ToolResultMessage } from '@garcon/contract/chat-types';
 import { projectSearchMessage } from '@garcon/server-agent-common/search/message-projector';
 import { session, textBlock } from './acp-tool-call-fixture.js';
 

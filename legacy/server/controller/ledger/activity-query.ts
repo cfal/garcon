@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
-import type { ChatRunOutcome } from '../../../../common/chat-activity.js';
-import { isRecord } from '../../../../common/json.js';
+import type { ChatRunOutcome } from '../../../../contract/chat-activity.js';
+import { isRecord } from '../../../../contract/json.js';
 import { parseStoredJson } from '../../common/stored-json.js';
 import type { LedgerActivityTask } from './activity-tasks.js';
 import { UndecodableLedgerRowError } from './errors.js';

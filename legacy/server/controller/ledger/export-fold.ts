@@ -1,14 +1,14 @@
 import type {
   TranscriptExportCategory,
   TranscriptExportOmittedCount,
-} from '../../../../common/chat-export-contracts.js';
+} from '../../../../contract/chat-export-contracts.js';
 import {
   type ChatMessage,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 import {
   transcriptEntryCategoryForMessage,
   type TranscriptEntryCategory,
-} from '../../../../common/transcript-entry-categories.js';
+} from '../../../../contract/transcript-entry-categories.js';
 import type { AgentRunFailureDetail } from '@garcon/server-agent-interface';
 import type { LedgerRow } from './contracts.js';
 import { ledgerRowToMessage } from './presentation.js';

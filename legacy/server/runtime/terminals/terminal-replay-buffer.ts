@@ -1,4 +1,4 @@
-import type { TerminalOutputChunk } from '../../../../common/terminal.js';
+import type { TerminalOutputChunk } from '../../../../contract/terminal.js';
 
 export const DEFAULT_TERMINAL_REPLAY_BYTES = 1024 * 1024;
 

@@ -4,7 +4,7 @@ import { describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { AssistantMessage, BashToolUseMessage, CommandResultMessage, UserMessage } from '../../../../common/chat-types.js';
+import { AssistantMessage, BashToolUseMessage, CommandResultMessage, UserMessage } from '../../../../contract/chat-types.js';
 import { emptyStoredChatExecutionControl } from '../chat-execution/control-state.ts';
 import { ChatTransientFeedStore } from '../chats/chat-transient-feed.js';
 import { ChatActivityOutcomes } from '../chats/chat-activity-outcomes.js';

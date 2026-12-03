@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import {
   parseChatHandoffArtifactResponse,
   type ChatHandoffArtifactResponse,
-} from '../../../common/chat-handoff-artifact-contracts.js';
+} from '../../../contract/chat-handoff-artifact-contracts.js';
 import {
   parseTranscriptExportResponse,
   type TranscriptExportResponse,
-} from '../../../common/chat-export-contracts.js';
+} from '../../../contract/chat-export-contracts.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import type { ConfiguredDirectTestAgent } from '../../support/garcon-client.js';
 import {

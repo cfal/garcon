@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { withTimeout } from '../../support/deferred.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

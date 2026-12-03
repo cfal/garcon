@@ -1,4 +1,4 @@
-import type { PullRequestReviewRun, PullRequestReviewRunDetail, PullRequestReviewRunsResponse, PullRequestReviewRecoveryResponse, PullRequestReviewsSnapshot, PullRequestReviewRepository } from '../../../../common/pull-request-reviews.js';
+import type { PullRequestReviewRun, PullRequestReviewRunDetail, PullRequestReviewRunsResponse, PullRequestReviewRecoveryResponse, PullRequestReviewsSnapshot, PullRequestReviewRepository } from '../../../../contract/pull-request-reviews.js';
 import { createLogger } from '../../common/log.js';
 import type { TranscriptCommitEvent } from '../ledger/service.js';
 import { reviewConflict, reviewNotFound, reviewStorageUnavailable } from './errors.js';

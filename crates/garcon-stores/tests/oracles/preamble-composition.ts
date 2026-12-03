@@ -1,4 +1,4 @@
-import type { Preamble } from '../../../../common/preambles.ts';
+import type { Preamble } from '../../../../contract/preambles.ts';
 import { preambleCatalogCompositionViolation } from '../../../../legacy/server/controller/preambles/catalog-budget.ts';
 
 interface Entry {

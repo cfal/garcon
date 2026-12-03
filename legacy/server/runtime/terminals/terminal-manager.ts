@@ -10,15 +10,15 @@ import {
   type TerminalRenameResponse,
   type TerminalStreamServerMessage,
   type TerminalTerminateResponse,
-} from "../../../../common/terminal.js";
+} from "../../../../contract/terminal.js";
 import { defaultUserShell } from "../../common/user-shell.js";
 import { KeyedPromiseLock } from "../../common/keyed-lock.js";
 import { assertRealWithinBase } from "../../common/path-boundary.js";
 import { toNativePath, toExecutorPath } from '../../common/executor-path.js';
 import type { TerminalAuthority as ServerPrincipal, TerminalPeer } from '@garcon/server-agent-interface';
-import { terminalId as qualifiedTerminalId } from '../../../../common/terminal-identity.js';
-import { TerminalError as TerminalManagerError } from '../../../../common/terminal-error.js';
-export { TerminalError as TerminalManagerError } from '../../../../common/terminal-error.js';
+import { terminalId as qualifiedTerminalId } from '../../../../contract/terminal-identity.js';
+import { TerminalError as TerminalManagerError } from '../../../../contract/terminal-error.js';
+export { TerminalError as TerminalManagerError } from '../../../../contract/terminal-error.js';
 import { createLogger } from "../../common/log.js";
 import { errorMessage } from "../../common/errors.js";
 import { TerminalReplayBuffer } from "./terminal-replay-buffer.js";
@@ -399,7 +399,7 @@ export class TerminalManager {
     principal: ServerPrincipal,
     peer: TerminalStreamPeer,
     request: Extract<
-      import("../../../../common/terminal.js").TerminalStreamClientMessage,
+      import("../../../../contract/terminal.js").TerminalStreamClientMessage,
       { type: "terminal-attach" }
     >,
   ): void {

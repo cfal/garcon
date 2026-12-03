@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import type { AgentChatReference, AgentProducerNotification } from '@garcon/server-agent-interface';
 import { ProducerBindings } from '../../../controller/agents/producer-bindings.js';
 import { ProducerLease } from '../../../controller/ledger/producer-lease.js';

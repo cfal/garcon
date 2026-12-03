@@ -1,5 +1,5 @@
-import type { TranscriptMessage } from '@garcon/common/chat-view';
-import { CliRowMessage, type ToolUseChatMessage } from '@garcon/common/chat-types';
+import type { TranscriptMessage } from '@garcon/contract/chat-view';
+import { CliRowMessage, type ToolUseChatMessage } from '@garcon/contract/chat-types';
 import { terminalBody, terminalLine } from './terminal-output.js';
 
 const MESSAGE_TEXT_LIMIT = 4_000;

@@ -1,11 +1,11 @@
 import type { ExecutionRuntimeApi, ExecutorCallOptions } from '@garcon/server-agent-interface';
-import { GIT_OPERATION_TIMEOUT_MS, ghOperationTimeoutMs } from '../../../../common/git-execution.js';
-import { isGhMethod, isGitMethod, validateGhRequest, validateGitRequest } from '../../../../common/git-request-validation.js';
-import type { GhRequests } from '../../../../common/gh.js';
-import type { GitMethod } from '../../../../common/git.js';
-import type { ExecutionGitRequests } from '../../../../common/git-execution.js';
-import { GitServiceError } from '../../../../common/git-error.js';
-import { isRecord } from '../../../../common/json.js';
+import { GIT_OPERATION_TIMEOUT_MS, ghOperationTimeoutMs } from '../../../../contract/git-execution.js';
+import { isGhMethod, isGitMethod, validateGhRequest, validateGitRequest } from '../../../../contract/git-request-validation.js';
+import type { GhRequests } from '../../../../contract/gh.js';
+import type { GitMethod } from '../../../../contract/git.js';
+import type { ExecutionGitRequests } from '../../../../contract/git-execution.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
+import { isRecord } from '../../../../contract/json.js';
 import type { GitRpcRequest } from '../transport/git-protocol.js';
 
 export class GitRpcServer {

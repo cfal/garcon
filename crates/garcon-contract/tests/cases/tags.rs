@@ -10,7 +10,7 @@ use crate::helpers::recorded_cases;
 fn tags_cases_match() {
     recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/tags"),
-        "common/tags.ts",
+        "contract/tags.ts",
         |function, args| match function {
             "normalizeTagSlug" => {
                 let raw =

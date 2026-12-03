@@ -1,4 +1,4 @@
-//! Ports `common/ticket-records.ts`.
+//! Ports `contract/ticket-records.ts`.
 
 use serde_json::Value;
 

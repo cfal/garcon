@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
-import type { ChatPreambleSelectionTargetResponse } from '../../../common/chat-preamble-selection-contracts.js';
-import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 

@@ -1,5 +1,5 @@
 import { GIT_REVIEW_DOCUMENT_LIMITS } from './types.js';
-import { GIT_MAX_RESULT_BYTES } from '../../../../common/git-execution.js';
+import { GIT_MAX_RESULT_BYTES } from '../../../../contract/git-execution.js';
 import type {
   GitFileReviewCategory,
   GitReviewFilePatchBody,

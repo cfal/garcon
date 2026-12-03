@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentRunCommandRequest } from '../../../common/chat-command-contracts.js';
-import { effectiveExecutorId, type ExecutorSnapshot } from '../../../common/executors.js';
+import type { AgentRunCommandRequest } from '../../../contract/chat-command-contracts.js';
+import { effectiveExecutorId, type ExecutorSnapshot } from '../../../contract/executors.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import { selectExecutor, selectModelOption } from '../../support/executor-ui.js';

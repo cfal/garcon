@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { rename } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTicketDetail, parseTicketPage } from '../../../common/ticket-responses.js';
-import { parseTicketWriteResult } from '../../../common/ticket-records.js';
+import { parseTicketDetail, parseTicketPage } from '../../../contract/ticket-responses.js';
+import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { cliConnectionArguments, spawnCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
 

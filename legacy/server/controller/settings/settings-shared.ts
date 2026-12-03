@@ -6,8 +6,8 @@ import {
   normalizeCommitMessageUiSettings,
   normalizePromptRefinementUiSettings,
   normalizeTicketChatUiSettings,
-} from '../../../../common/settings.js';
-import { parseHiddenBashCommandPatterns } from '../../../../common/hidden-bash-command-patterns.js';
+} from '../../../../contract/settings.js';
+import { parseHiddenBashCommandPatterns } from '../../../../contract/hidden-bash-command-patterns.js';
 
 function normalizeAppIdentitySettings(value: unknown): { title: string } | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;

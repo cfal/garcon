@@ -1,21 +1,21 @@
 {
-  "module": "common/tickets.ts",
+  "module": "contract/tickets.ts",
   "tests": [
-    "common/__tests__/tickets.test.js"
+    "contract/__tests__/tickets.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/tickets.jsonl",
   "guards": [
     {
       "fn": "ticketAssigneeQuery",
       "argument": 0,
-      "guard": "common/ticket-validation.ts#ticketOwner",
+      "guard": "contract/ticket-validation.ts#ticketOwner",
       "dropped": 104,
       "kept": 21
     },
     {
       "fn": "ticketOwnerKey",
       "argument": 0,
-      "guard": "common/ticket-validation.ts#ticketOwner",
+      "guard": "contract/ticket-validation.ts#ticketOwner",
       "dropped": 79,
       "kept": 21
     }

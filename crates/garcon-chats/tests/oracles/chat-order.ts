@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.ts';
+import { isRecord } from '../../../../contract/json.ts';
 import { buildChatOrderComparator } from '../../../../legacy/server/controller/chats/chat-order-ranking.ts';
 import type { ChatMetadata } from '../../../../legacy/server/controller/chats/metadata-store.ts';
 

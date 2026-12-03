@@ -5,13 +5,13 @@ import path from 'node:path';
 import { GitRuntime } from '../runtime.js';
 import { runGit } from '../run.js';
 import { GitReviewDocumentRegistry } from '../review-document-registry.js';
-import { validateGitRequest } from '../../../../../common/git-request-validation.js';
-import { validateGitResult } from '../../../../../common/git-result-validation.js';
-import type { GitStashEntry } from '../../../../../common/git.js';
+import { validateGitRequest } from '../../../../../contract/git-request-validation.js';
+import { validateGitResult } from '../../../../../contract/git-result-validation.js';
+import type { GitStashEntry } from '../../../../../contract/git.js';
 import { withRepositoryMutation } from '../repository-coordination.js';
 import { withGitOperation, trackGitProcess } from '../operation-context.js';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.js';
-import { GIT_MAX_CONCURRENT_QUERIES } from '../../../../../common/git-execution.js';
+import { GIT_MAX_CONCURRENT_QUERIES } from '../../../../../contract/git-execution.js';
 import { ExecutionRuntime } from '../../execution-runtime.js';
 import { runtimeAdapter, RUNTIME_BACKENDS } from '../../../remote/__tests__/runtime-adapter.js';
 

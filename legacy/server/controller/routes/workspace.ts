@@ -5,19 +5,19 @@ import { createSavedSearchRoutes } from './saved-searches.js';
 import {
   parseUpdateChatTitleRequest,
   type UpdateChatTitleResponse,
-} from '../../../../common/chat-title-contracts.js';
-import { parseExecutorId } from '../../../../common/executors.js';
+} from '../../../../contract/chat-title-contracts.js';
+import { parseExecutorId } from '../../../../contract/executors.js';
 import {
   GENERATION_PROMPT_TEMPLATE_MAX_LENGTH,
   PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
-} from '../../../../common/generation-prompts.js';
-import { isGenerationTestTarget } from '../../../../common/generation-test-contracts.js';
+} from '../../../../contract/generation-prompts.js';
+import { isGenerationTestTarget } from '../../../../contract/generation-test-contracts.js';
 import {
   HIDDEN_BASH_COMMAND_PATTERN_MAX_COUNT,
   HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH,
   parseHiddenBashCommandPatterns,
-} from '../../../../common/hidden-bash-command-patterns.js';
-import { isRecord } from '../../../../common/json.js';
+} from '../../../../contract/hidden-bash-command-patterns.js';
+import { isRecord } from '../../../../contract/json.js';
 import {
   AGENT_COMMAND_SETTING_KEYS,
   GENERATION_UI_SETTING_KEYS,
@@ -30,8 +30,8 @@ import {
   parseExecutorProjectPreferencesPatch,
   type AgentCommandsFeatureSettings,
   type RemoteFeatureSettings
-} from '../../../../common/settings.js';
-import { TICKET_CHAT_TOKENS, ticketChatPromptError } from '../../../../common/ticket-chat.js';
+} from '../../../../contract/settings.js';
+import { TICKET_CHAT_TOKENS, ticketChatPromptError } from '../../../../contract/ticket-chat.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { AppTitleValidationError, sanitizeAppIdentityPatch } from '../app-title-settings.js';

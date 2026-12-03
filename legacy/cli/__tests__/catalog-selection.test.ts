@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentCatalogEntry } from '@garcon/common/agents';
-import type { ApiProviderCatalogEntry } from '@garcon/common/api-providers';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+import type { AgentCatalogEntry } from '@garcon/contract/agents';
+import type { ApiProviderCatalogEntry } from '@garcon/contract/api-providers';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import {
   requireCatalogAgent,
   resolveHandoffSelection,

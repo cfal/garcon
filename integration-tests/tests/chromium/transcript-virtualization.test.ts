@@ -12,8 +12,8 @@ import {
   UserMessage,
   WebSearchToolUseMessage,
   type ChatMessage,
-} from '../../../common/chat-types.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+} from '../../../contract/chat-types.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';

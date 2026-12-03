@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { RUNTIME_BASE_PATH_TOKEN } from '../common/runtime-shell.js';
+import { RUNTIME_BASE_PATH_TOKEN } from '../contract/runtime-shell.js';
 import { collectEagerAssets, linkedAssets, type ManifestEntry } from '../web/scripts/eager-assets.js';
 import { isDefaultThemeId, THEME_PROFILES } from '../web/src/lib/theme/themes.js';
 

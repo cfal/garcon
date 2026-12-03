@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
-import type { ChatMessagesMessage, ChatTitleUpdatedMessage } from '../../../common/ws-events.js';
+import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
+import type { ChatMessagesMessage, ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';

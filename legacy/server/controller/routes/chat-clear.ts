@@ -1,5 +1,5 @@
-import { parseClearChatRequest } from '../../../../common/chat-clear.js';
-import { CommandRequestValidationError } from '../../../../common/command-request-validation.js';
+import { parseClearChatRequest } from '../../../../contract/chat-clear.js';
+import { CommandRequestValidationError } from '../../../../contract/command-request-validation.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { TranscriptClearService } from '../ledger/clear.js';

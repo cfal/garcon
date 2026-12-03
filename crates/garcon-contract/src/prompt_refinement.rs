@@ -1,4 +1,4 @@
-//! Ports `common/prompt-refinement.ts`.
+//! Ports `contract/prompt-refinement.ts`.
 
 use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};

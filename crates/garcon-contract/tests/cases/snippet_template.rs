@@ -28,7 +28,7 @@ fn snippet_template_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/snippet-template"
         ),
-        "common/snippet-template.ts",
+        "contract/snippet-template.ts",
         |function, args| {
             let input = || -> Result<_, CaseError> {
                 let template =

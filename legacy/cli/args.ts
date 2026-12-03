@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { resolveConfigDirectory } from '@garcon/common/config-dir';
-import type { RuntimeSelection } from '@garcon/common/cli-runtime-paths';
+import { resolveConfigDirectory } from '@garcon/contract/config-dir';
+import type { RuntimeSelection } from '@garcon/contract/cli-runtime-paths';
 import {
   isPermissionMode,
   isThinkingMode,
@@ -9,14 +9,14 @@ import {
   THINKING_MODE_VALUES,
   type PermissionMode,
   type ThinkingMode,
-} from '@garcon/common/chat-modes';
-import { parseChatId, type ChatId } from '@garcon/common/chat-id';
-import { isAgentId, type AgentId } from '@garcon/common/agents';
-import { isExecutorId } from '@garcon/common/executors';
-import { SCHEDULED_PROMPT_RUN_LOG_LIMIT } from '@garcon/common/scheduled-prompts';
+} from '@garcon/contract/chat-modes';
+import { parseChatId, type ChatId } from '@garcon/contract/chat-id';
+import { isAgentId, type AgentId } from '@garcon/contract/agents';
+import { isExecutorId } from '@garcon/contract/executors';
+import { SCHEDULED_PROMPT_RUN_LOG_LIMIT } from '@garcon/contract/scheduled-prompts';
 import {
   parseChatRowTitle,
-} from '@garcon/common/chat-row-contracts';
+} from '@garcon/contract/chat-row-contracts';
 import {
   CLI_PRESET_PRESENTATION_STYLES,
   CLI_PRESENTATION_STYLE_LIST,
@@ -26,23 +26,23 @@ import {
   type CliBodyDisclosure,
   type CliPresentation,
   type CliRowFormat,
-} from '@garcon/common/cli-presentation';
+} from '@garcon/contract/cli-presentation';
 import {
   isCommandCorrelationIdWithinLimit,
   normalizeAskUserQuestionDecisionResponse,
   type AskUserQuestionAnsweredResponse,
-} from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-command-contracts';
 import {
   isPreambleId,
   PREAMBLE_MAX_COUNT,
   type PreambleId,
-} from '@garcon/common/preambles';
-import type { UserMessagePresentation } from '@garcon/common/chat-types';
+} from '@garcon/contract/preambles';
+import type { UserMessagePresentation } from '@garcon/contract/chat-types';
 import {
   CHAT_SNAPSHOT_DEFAULT_MESSAGE_LIMIT,
   CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT,
-} from '@garcon/common/chat-snapshot';
-import { normalizeTags, normalizeTagSlug } from '@garcon/common/tags';
+} from '@garcon/contract/chat-snapshot';
+import { normalizeTags, normalizeTagSlug } from '@garcon/contract/tags';
 import {
   TRANSCRIPT_EXPORT_CATEGORIES,
   TRANSCRIPT_EXPORT_CATEGORY_ALIASES,
@@ -51,13 +51,13 @@ import {
   isTranscriptExportFormat,
   type TranscriptExportCategory,
   type TranscriptExportFormat,
-} from '@garcon/common/chat-export-contracts';
+} from '@garcon/contract/chat-export-contracts';
 import {
   DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS,
   HANDOFF_CONTEXT_WINDOW_MAX_TOKENS,
   HANDOFF_CONTEXT_WINDOW_MIN_TOKENS,
   isHandoffContextWindowTokens,
-} from '@garcon/common/handoff-sizing';
+} from '@garcon/contract/handoff-sizing';
 import {
   CHAT_SEARCH_DEFAULT_PAGE_SIZE,
   CHAT_SEARCH_MAX_OFFSET,
@@ -65,20 +65,20 @@ import {
   CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
   CHAT_SEARCH_SORT_VALUES,
   type ChatSearchSort,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 import {
   TRANSCRIPT_ENTRY_CATEGORY_ALIASES,
   TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES,
   canonicalTranscriptEntryOptionalCategories,
   isTranscriptEntryOptionalCategory,
   type TranscriptEntryOptionalCategory,
-} from '@garcon/common/transcript-entry-categories';
+} from '@garcon/contract/transcript-entry-categories';
 import {
   NativeSessionLookupValidationError,
   parseNativeSessionId,
-} from '@garcon/common/native-session-lookup';
+} from '@garcon/contract/native-session-lookup';
 import { argumentError } from './errors.js';
-import { CHAT_TITLE_MAX_BYTES, isChatTitleWithinLimit } from '@garcon/common/chat-title-contracts';
+import { CHAT_TITLE_MAX_BYTES, isChatTitleWithinLimit } from '@garcon/contract/chat-title-contracts';
 import { SHARED_PARSE_OPTIONS } from './shared-options.js';
 import { TICKET_PARSE_OPTIONS, TICKET_STRING_OPTIONS, parseTicketCliCommand, type TicketCliCommand } from './ticket-args.js';
 import { EXECUTOR_PARSE_OPTIONS, EXECUTOR_STRING_OPTIONS, parseExecutorCliCommand, type ExecutorCliCommand } from './executor-args.js';

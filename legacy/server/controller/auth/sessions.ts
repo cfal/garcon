@@ -1,5 +1,5 @@
-import { isRecord } from '../../../../common/json.js';
-import { isAuthSessionId } from '../../../../common/auth.js';
+import { isRecord } from '../../../../contract/json.js';
+import { isAuthSessionId } from '../../../../contract/auth.js';
 
 export const AUTH_SESSION_LIMIT = 256;
 

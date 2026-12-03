@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import type { CodexExecutionRequest, CodexThreadConfiguration } from '../runtime-types.js';
 import { codexServiceTier, type CodexServiceTier } from '../service-tier.js';

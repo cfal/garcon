@@ -1,6 +1,6 @@
-import type { GhActorIdentity, GhRepositoryIdentity } from '../../../../common/gh.js';
-import { ghRepositoryIdentity, isGhActorIdentity, sameGhRepository } from '../../../../common/gh-identity.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import type { GhActorIdentity, GhRepositoryIdentity } from '../../../../contract/gh.js';
+import { ghRepositoryIdentity, isGhActorIdentity, sameGhRepository } from '../../../../contract/gh-identity.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import { runGhJson } from './run.js';
 
 export async function resolveCheckoutRepository(projectPath: string, expected?: GhRepositoryIdentity, signal?: AbortSignal): Promise<GhRepositoryIdentity> {

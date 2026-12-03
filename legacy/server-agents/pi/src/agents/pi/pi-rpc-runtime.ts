@@ -6,7 +6,7 @@ import path from 'node:path';
 import {
   ErrorMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { isArtificialNativePath } from '@garcon/server-agent-common/chats/artificial-native-path';
 import {
   runtimeRows,

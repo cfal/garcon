@@ -123,7 +123,7 @@ fn chat_command_contract_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-command-contracts"
         ),
-        "common/chat-command-contracts.ts",
+        "contract/chat-command-contracts.ts",
         main_dispatch,
     );
 }
@@ -135,7 +135,7 @@ fn chat_execution_command_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-execution-command-parsing"
         ),
-        "common/chat-execution-command-parsing.ts",
+        "contract/chat-execution-command-parsing.ts",
         |function, args| {
             let input = round_tripped(function, args.first())?;
             let value = input.as_deref();
@@ -180,7 +180,7 @@ fn chat_fork_command_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-fork-command-parsing"
         ),
-        "common/chat-fork-command-parsing.ts",
+        "contract/chat-fork-command-parsing.ts",
         |function, args| {
             let input = unknown(function, args.first())?;
             Ok(match function {

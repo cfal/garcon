@@ -1,4 +1,4 @@
-//! Ports `common/tags.ts`.
+//! Ports `contract/tags.ts`.
 
 use std::borrow::Cow;
 

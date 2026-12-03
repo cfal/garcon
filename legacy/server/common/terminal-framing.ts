@@ -1,4 +1,4 @@
-import type { TerminalStreamServerMessage } from "../../../common/terminal.js";
+import type { TerminalStreamServerMessage } from "../../../contract/terminal.js";
 
 export const TERMINAL_STREAM_TARGET_MESSAGE_BYTES = 64 * 1024;
 const OUTPUT_FRAGMENT_BASE64_CHARS = 48 * 1024;

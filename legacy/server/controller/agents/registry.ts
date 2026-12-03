@@ -7,14 +7,14 @@ import type {
   AgentTranscriptSourceLocation,
   ExecutorCallOptions,
 } from '@garcon/server-agent-interface';
-import type { AgentAuthStatus } from '../../../../common/agent-execution.js';
-import type { PermissionDecisionPayload } from '../../../../common/chat-command-contracts.js';
-import type { ChatMessage } from '@garcon/common/chat-types';
-import type { ChatTransientControlAction } from '../../../../common/chat-transient-feed.js';
-import type { PermissionMode, ThinkingMode } from '../../../../common/chat-modes.js';
-import type { AgentCatalogEntry, AgentModelOption } from '../../../../common/agents.js';
-import type { SlashCommand } from '../../../../common/slash-commands.js';
-import { acceptsFileAttachmentMimeType, isTextAttachmentMimeType } from '../../../../common/attachments.js';
+import type { AgentAuthStatus } from '../../../../contract/agent-execution.js';
+import type { PermissionDecisionPayload } from '../../../../contract/chat-command-contracts.js';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import type { ChatTransientControlAction } from '../../../../contract/chat-transient-feed.js';
+import type { PermissionMode, ThinkingMode } from '../../../../contract/chat-modes.js';
+import type { AgentCatalogEntry, AgentModelOption } from '../../../../contract/agents.js';
+import type { SlashCommand } from '../../../../contract/slash-commands.js';
+import { acceptsFileAttachmentMimeType, isTextAttachmentMimeType } from '../../../../contract/attachments.js';
 
 // Text over an inline-only agent's limit would reach it truncated.
 export type FileAttachmentAdmission =
@@ -25,7 +25,7 @@ import type {
   AgentAuthLoginCompleteResult,
   AgentAuthLoginLaunchResult,
   AgentAuthLoginStatus,
-} from '../../../../common/agent-auth.js';
+} from '../../../../contract/agent-auth.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { CarryOverOutcome } from '../chats/carryover/outcome.js';
 import type { ApiProviderEndpointResolver } from '../api-providers/endpoint-resolver.js';
@@ -48,10 +48,10 @@ import { AgentEventBus, type TurnEventMetadata } from './event-bus.js';
 import { AgentRuntimeRouter, type RunSingleQueryOptions } from './runtime-router.js';
 import { type CreateCarriedContextInput } from '../chats/carryover/context.js';
 import { AgentSessionSettingsService, type AgentConfigurationInput, type SettingsExecutionPort } from './session-settings-service.js';
-import { literalInputFormat } from '../../../../common/input-format.js';
+import { literalInputFormat } from '../../../../contract/input-format.js';
 import { toAgentChatReference } from './integration-chat-reference.js';
 import { createLogger } from '../../common/log.js';
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import type { UserInputAdmissionOptions } from '../chat-execution/types.js';
 import type { TranscriptAdoptionService } from '../ledger/adoption.js';
 import { transcriptViewId } from '../ledger/contracts.js';
@@ -64,7 +64,7 @@ import {
 import {
   PendingPreambleBoundary,
   samePreambleBoundary,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import { StaleTranscriptViewError, SubmissionConflictError } from '../ledger/errors.js';
 import { DomainError } from '../../common/domain-error.js';
 import { ownershipTransferPendingError } from './ownership-transfer-fence.js';
@@ -73,7 +73,7 @@ import {
   isThinkingModeSupported,
   isPermissionModeSupported,
   normalizeSupportedThinkingMode,
-} from '../../../../common/execution-defaults.js';
+} from '../../../../contract/execution-defaults.js';
 
 const logger = createLogger('agents:registry');
 
@@ -117,7 +117,7 @@ export interface AgentRegistryServiceContract {
     options: UserInputAdmissionOptions,
   ): boolean;
   publishSessionFact(chatId: string, session: StartedAgentSession): void;
-  resendCandidates(chatId: string): readonly import('../../../../common/chat-view.js').ResendCandidate[];
+  resendCandidates(chatId: string): readonly import('../../../../contract/chat-view.js').ResendCandidate[];
   captureSteerTarget(chatId: string, deadline: number | null): Promise<AgentSteerTarget | null>;
   steerInput(
     chatId: string,

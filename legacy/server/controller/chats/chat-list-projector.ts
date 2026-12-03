@@ -1,19 +1,19 @@
-import type { ChatListEntry, ChatOrderGroup } from '../../../../common/chat-list.js';
-import type { ChatSnapshotChat } from '../../../../common/chat-snapshot.js';
-import type { ChatProcessingPhase } from '../../../../common/chat-types.js';
+import type { ChatListEntry, ChatOrderGroup } from '../../../../contract/chat-list.js';
+import type { ChatSnapshotChat } from '../../../../contract/chat-snapshot.js';
+import type { ChatProcessingPhase } from '../../../../contract/chat-types.js';
 import {
   normalizePermissionMode,
   normalizeThinkingMode,
-} from '../../../../common/chat-modes.js';
-import { chatIdCreatedAt } from '../../../../common/chat-id.js';
-import { normalizeTags } from '../../../../common/tags.js';
+} from '../../../../contract/chat-modes.js';
+import { chatIdCreatedAt } from '../../../../contract/chat-id.js';
+import { normalizeTags } from '../../../../contract/tags.js';
 import type { ChatMetadata } from './metadata-store.js';
 import type { IChatRegistry } from './store.js';
 import type { ChatRegistryEntry } from './registry-contracts.js';
 import { extractFirstLine } from '../lib/text.js';
 import { resolveChatTitle } from './chat-title.js';
 import { carryOverRevision } from './carryover/segments.js';
-import type { ChatActivityStatus, ChatRunOutcome } from '../../../../common/chat-activity.js';
+import type { ChatActivityStatus, ChatRunOutcome } from '../../../../contract/chat-activity.js';
 import type { ChatTransientFeedStore } from './chat-transient-feed.js';
 import { projectChatActivityStatus } from './chat-activity-status.js';
 

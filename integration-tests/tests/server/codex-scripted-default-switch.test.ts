@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { ChatTitleUpdatedMessage } from '../../../common/ws-events.js';
+import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import {
   type IntegrationDirectories,

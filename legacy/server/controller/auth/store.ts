@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import { getConfigDir } from '../config.js';
 import { AtomicJsonWriteError, readJsonStateFile, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';

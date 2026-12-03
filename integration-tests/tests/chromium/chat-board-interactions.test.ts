@@ -4,9 +4,9 @@ import type {
   ChatBoardCatalog,
   ChatBoardMutationResponse,
   CreateChatBoardResponse,
-} from '../../../common/chat-boards.js';
-import type { ChatTagsMutationResponse } from '../../../common/chat-tag-mutations.js';
-import { normalizeTags } from '../../../common/tags.js';
+} from '../../../contract/chat-boards.js';
+import type { ChatTagsMutationResponse } from '../../../contract/chat-tag-mutations.js';
+import { normalizeTags } from '../../../contract/tags.js';
 import {
   withChromiumFixture,
   type ChromiumFixture,

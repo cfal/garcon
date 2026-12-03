@@ -3,8 +3,8 @@ import { openModelSelector, selectExecutor, selectModelOption } from '../../supp
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { effectiveExecutorId, type ExecutorSnapshot } from '../../../common/executors.js';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import { effectiveExecutorId, type ExecutorSnapshot } from '../../../contract/executors.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withE2eFixture, type E2eFixture } from '../../support/e2e-fixture.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';

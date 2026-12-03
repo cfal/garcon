@@ -7,7 +7,7 @@ import {
   type PullRequestReviewRunMutationResponse,
   type PullRequestReviewRunsResponse,
   type PullRequestReviewsSnapshot,
-} from '../../../common/pull-request-reviews.js';
+} from '../../../contract/pull-request-reviews.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';

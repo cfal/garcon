@@ -4,7 +4,7 @@ import {
   BashToolUseMessage,
   ToolResultMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { decodeStoredLedgerRow } from '../../../ledger/codec.ts';
 import { storedProviderRows } from '../../../ledger/__tests__/stored-rows.ts';
 import { foldRowsForExport } from '../../../ledger/export-fold.ts';

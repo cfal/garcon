@@ -1,5 +1,5 @@
 import type { TranscriptViewId } from '../../ledger/contracts.js';
-import { effectiveExecutorId } from '../../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../../contract/executors.js';
 import type { CarryOverOutcome } from './outcome.js';
 
 export interface PreparedCarryover {

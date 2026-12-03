@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.js';
-import { GARCON_ENVELOPE_COMMANDS } from '../../../../../common/garcon-command-envelope.js';
-import { garconCommandRejectionContent, garconCommandRejectionGuidance } from '../../../../../common/garcon-command-rejection.js';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.js';
+import { GARCON_ENVELOPE_COMMANDS } from '../../../../../contract/garcon-command-envelope.js';
+import { garconCommandRejectionContent, garconCommandRejectionGuidance } from '../../../../../contract/garcon-command-rejection.js';
 import { canonicalizeGarconProducerRows, dispatchGarconCommands } from '../garcon-command-publication.js';
 import { importedDrafts, frozenDrafts } from '../imported-drafts.js';
 import { ledgerRowsToTranscriptMessages } from '../presentation.js';

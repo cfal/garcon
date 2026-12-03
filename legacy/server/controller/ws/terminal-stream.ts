@@ -2,7 +2,7 @@ import {
   parseTerminalStreamClientMessage,
   terminalIdForMessage,
   type TerminalStreamServerMessage,
-} from "../../../../common/terminal.js";
+} from "../../../../contract/terminal.js";
 import type { PrimaryWebSocket } from "./primary-delivery.js";
 import {
   TerminalManagerError,

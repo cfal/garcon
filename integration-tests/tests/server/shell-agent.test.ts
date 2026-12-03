@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnCli } from '../../support/cli-fixture.js';
-import type { ModelCatalogResponse } from '../../../common/model-catalog.js';
+import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 

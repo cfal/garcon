@@ -6,7 +6,7 @@ import {
   ThinkingMessage,
   ToolResultMessage,
   UserMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import {
   OpenCodeTranscriptNotFoundError,
   loadLegacyOpenCodeChatMessages,

@@ -2,9 +2,9 @@ import type {
   AgentHandoffRequest,
   AgentRunCommandRequest,
   ForkRunCommandRequest,
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 import type { RunAgentTurnOptions } from './session-types.js';
-import type { UserMessagePresentation } from '../../../../common/chat-types.js';
+import type { UserMessagePresentation } from '../../../../contract/chat-types.js';
 
 export interface NormalizedAgentRunCommandInput {
   readonly chatId: string;

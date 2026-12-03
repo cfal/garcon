@@ -1,8 +1,8 @@
 import type { AgentHistoryImport, AgentIntegration } from '@garcon/server-agent-interface';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
-import type { ChatMessage } from '../../../../common/chat-types.js';
-import type { JsonObject } from '../../../../common/json.js';
-import { sanitizeRecordedCarriedContext } from '../../../../common/transcript-seed.js';
+import type { ChatMessage } from '../../../../contract/chat-types.js';
+import type { JsonObject } from '../../../../contract/json.js';
+import { sanitizeRecordedCarriedContext } from '../../../../contract/transcript-seed.js';
 import { toAgentChatReference } from '../agents/integration-chat-reference.js';
 import type { AgentChatEntry } from '../agents/session-types.js';
 import { DomainError } from '../../common/domain-error.js';

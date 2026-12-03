@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatActivityUpdatedMessage } from '../../../contract/ws-events.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

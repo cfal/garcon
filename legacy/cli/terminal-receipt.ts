@@ -1,4 +1,4 @@
-import type { AgentTurnOutputUnavailable, AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnOutputUnavailable, AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import { CliError } from './errors.js';
 import type { CliOutput } from './output.js';
 

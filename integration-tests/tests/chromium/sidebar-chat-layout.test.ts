@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { createSidebarDelegationFixture } from '../../support/sidebar-delegation-fixture.js';
-import { parseChatListResponse } from '../../../common/chat-list.js';
+import { parseChatListResponse } from '../../../contract/chat-list.js';
 
 async function openSidebar(page: Page): Promise<void> {
   const mobile = page.viewportSize()!.width <= 768;

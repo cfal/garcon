@@ -4,7 +4,7 @@ import { createForkedChat } from '../../chats/fork-chat.js';
 import { ChatListProjector } from '../../chats/chat-list-projector.js';
 import { inspectProjectDirectory } from '../../__tests__/project-inspector.ts';
 import { controllerSafetyDependencies } from '../../__tests__/safety-dependencies.js';
-import { BashToolUseMessage, PermissionRequestMessage } from '../../../../../common/chat-types.js';
+import { BashToolUseMessage, PermissionRequestMessage } from '../../../../../contract/chat-types.js';
 
 export function createRouteCommandLedger() {
   return new CommandLedger();

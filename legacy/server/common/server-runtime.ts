@@ -12,7 +12,7 @@ import {
   type ServerRuntimeDescriptor,
   type ServerRuntimeIdentity,
   type CliRuntimeDescriptor,
-} from '@garcon/common/server-runtime';
+} from '@garcon/contract/server-runtime';
 
 export interface ServerRuntimeState {
   identity: ServerRuntimeIdentity;

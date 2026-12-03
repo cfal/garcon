@@ -1,8 +1,8 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { UserMessage, AssistantMessage, ErrorMessage } from '../../../../../common/chat-types.js';
+import { UserMessage, AssistantMessage, ErrorMessage } from '../../../../../contract/chat-types.js';
 import { createForkedChat } from '../fork-chat.js';
 import { transcriptViewId } from '../../ledger/contracts.js';
-import { createPreamblePrefix } from '../../../../../common/preamble-prefix.js';
+import { createPreamblePrefix } from '../../../../../contract/preamble-prefix.js';
 
 const envelope = (ownerId, values = {}) => ({ ownerId, schemaVersion: 1, values });
 const PREAMBLE_ID = '3502b645-222b-49d2-ac39-1c91f9fb1174';

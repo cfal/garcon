@@ -3,10 +3,10 @@ import type { ExecutorCallOptions } from './resources.js';
 import type { ExecutionFilesService } from './files.js';
 import type { ExecutionGitService, ExecutionGhService } from './git.js';
 import type { ExecutionTerminalService } from './terminals.js';
-import type { ExecutorPath } from '@garcon/common/executor-path';
-import type { TicketProjectDefault } from '@garcon/common/tickets';
-import type { ProjectResolution } from '@garcon/common/project-resolution';
-import type { ApiProtocol, ModelDiscoveryKind, ApiProviderModelDiscoveryResponse } from '@garcon/common/api-providers';
+import type { ExecutorPath } from '@garcon/contract/executor-path';
+import type { TicketProjectDefault } from '@garcon/contract/tickets';
+import type { ProjectResolution } from '@garcon/contract/project-resolution';
+import type { ApiProtocol, ModelDiscoveryKind, ApiProviderModelDiscoveryResponse } from '@garcon/contract/api-providers';
 
 export interface ApiProviderDiscoveryRequest {
   readonly protocol: ApiProtocol;

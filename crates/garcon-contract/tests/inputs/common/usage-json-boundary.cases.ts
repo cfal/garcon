@@ -3,7 +3,7 @@ import {
   enumerateUsageDays, isUsageDay, isUsageTimeZone, isUsageWindowDays, isUsageWindowInRange,
   MAX_USAGE_BUCKETS, parseAgentUsageReport, parseUsageReadRequest, parseUsageSummary,
   usageDayFormatter, usageTotalTokens, usageWindowLength,
-} from '../../../../../common/usage.ts';
+} from '../../../../../contract/usage.ts';
 import { sampleBucket as bucket, sampleReport as report } from './usage-guards.ts';
 
 test('calendar days, windows and token totals', () => {

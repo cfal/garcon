@@ -1,8 +1,8 @@
 import type {
   AgentAttachment,
   AgentEndpointSelection,
-} from '@garcon/common/agent-execution';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+} from '@garcon/contract/agent-execution';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 import type { AgentNativeSessionRef } from '@garcon/server-agent-interface';
 import type { AgentRuntimeOperation } from '../execution/runtime-events.js';
 

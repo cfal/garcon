@@ -4,10 +4,10 @@
 
 import path from 'path';
 import os from 'os';
-import { resolveConfigDirectory, resolveHomeDirectory } from '@garcon/common/config-dir';
+import { resolveConfigDirectory, resolveHomeDirectory } from '@garcon/contract/config-dir';
 import { defaultUserShell } from '../common/user-shell.js';
 import { parsePublicUrl } from './executors/public-url.js';
-import { parseBasePath } from '@garcon/common/base-path';
+import { parseBasePath } from '@garcon/contract/base-path';
 
 const serverRoot = path.resolve(import.meta.dir, '../../..');
 

@@ -1,5 +1,5 @@
-import { isGitPatchBody } from '../../../common/git-result-validation.js';
-import { isRecord } from '../../../common/json.js';
+import { isGitPatchBody } from '../../../contract/git-result-validation.js';
+import { isRecord } from '../../../contract/json.js';
 
 const CATEGORIES = ['normal', 'generated', 'lockfile', 'binary', 'large'];
 const BODY_STATES = ['unloaded', 'loading', 'loaded', 'binary', 'too-large', 'error'];

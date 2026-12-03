@@ -1,5 +1,5 @@
 {
-  "module": "common/agent-settings.ts",
+  "module": "contract/agent-settings.ts",
   "tests": [
     "crates/garcon-contract/tests/inputs/common/agent-settings-original.cases.ts"
   ],
@@ -8,28 +8,28 @@
     {
       "fn": "normalizeAgentSettings",
       "argument": 1,
-      "guard": "common/agent-integration.ts#parseAgentSettingsEnvelope",
+      "guard": "contract/agent-integration.ts#parseAgentSettingsEnvelope",
       "dropped": 8,
       "kept": 14
     },
     {
       "fn": "normalizeAgentSettings",
       "argument": 2,
-      "guard": "common/agent-integration.ts#parseAgentSettingsEnvelope",
+      "guard": "contract/agent-integration.ts#parseAgentSettingsEnvelope",
       "dropped": 8,
       "kept": 29
     },
     {
       "fn": "cloneAgentSettings",
       "argument": 0,
-      "guard": "common/agent-integration.ts#parseAgentSettingsEnvelope",
+      "guard": "contract/agent-integration.ts#parseAgentSettingsEnvelope",
       "dropped": 8,
       "kept": 57
     },
     {
       "fn": "withAgentSetting",
       "argument": 0,
-      "guard": "common/agent-integration.ts#parseAgentSettingsEnvelope",
+      "guard": "contract/agent-integration.ts#parseAgentSettingsEnvelope",
       "dropped": 9,
       "kept": 12
     },

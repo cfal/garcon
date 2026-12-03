@@ -1,4 +1,4 @@
-//! Ports `common/chat-parentage.ts`.
+//! Ports `contract/chat-parentage.ts`.
 
 use garcon_js::is_safe_integer;
 use serde::{Deserialize, Serialize};

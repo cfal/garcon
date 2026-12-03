@@ -1,4 +1,4 @@
-//! Ports `common/api-providers.ts`.
+//! Ports `contract/api-providers.ts`.
 
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;

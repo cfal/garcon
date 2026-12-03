@@ -1,5 +1,5 @@
 import { assertGitWorkingPath, markGitMutationDispatched } from './operation-context.js';
-import type { GitMutationResult } from '../../../../common/git.js';
+import type { GitMutationResult } from '../../../../contract/git.js';
 import { promises as fs } from 'fs';
 import { GitDomainError } from './git-domain-error.js';
 import { resolveRealWithinBase } from '../../common/path-boundary.js';

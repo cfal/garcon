@@ -1,7 +1,7 @@
 {
-  "module": "common/base-path.ts",
+  "module": "contract/base-path.ts",
   "tests": [
-    "common/__tests__/base-path.test.js"
+    "contract/__tests__/base-path.test.js"
   ],
   "inputs": null,
   "guards": [],

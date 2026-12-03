@@ -1,4 +1,4 @@
-import { isUsageWindowInRange, parseUsageReadRequest } from '../../../../common/usage.js';
+import { isUsageWindowInRange, parseUsageReadRequest } from '../../../../contract/usage.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';

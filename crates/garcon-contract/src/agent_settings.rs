@@ -1,4 +1,4 @@
-//! Ports common/agent-settings.ts.
+//! Ports contract/agent-settings.ts.
 
 use std::borrow::Cow;
 

@@ -33,7 +33,7 @@ WORKDIR /app
 
 COPY package.json bun.lock bunfig.toml ./
 COPY patches/ patches/
-COPY common/package.json common/
+COPY contract/package.json contract/
 COPY legacy/server/package.json legacy/server/
 COPY web/package.json web/
 COPY legacy/cli/package.json legacy/cli/
@@ -56,7 +56,7 @@ COPY parity/package.json parity/
 
 RUN bun install --frozen-lockfile --filter '!garcon-native'
 
-COPY common/ common/
+COPY contract/ contract/
 COPY scripts/ scripts/
 COPY web/ web/
 

@@ -1,13 +1,13 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import type { TranscriptExportResponse } from '../../../common/chat-export-contracts.js';
-import type { ProjectResolutionResponse } from '../../../common/project-resolution.js';
+import type { TranscriptExportResponse } from '../../../contract/chat-export-contracts.js';
+import type { ProjectResolutionResponse } from '../../../contract/project-resolution.js';
 import type {
   AgentRunFinishedMessage,
   ChatExecutionControlUpdatedMessage,
   ChatOperationalNoticeMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { userContents } from '../../support/chat-assertions.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

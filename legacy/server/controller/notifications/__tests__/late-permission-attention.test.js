@@ -1,6 +1,6 @@
 import { expect, it, mock } from 'bun:test';
 
-import { BashToolUseMessage } from '../../../../../common/chat-types.ts';
+import { BashToolUseMessage } from '../../../../../contract/chat-types.ts';
 import { AttentionTracker } from '../attention-tracker.ts';
 
 const AT = '2026-08-16T00:00:00.000Z';

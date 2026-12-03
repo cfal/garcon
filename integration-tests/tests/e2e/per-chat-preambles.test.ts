@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
-import type { ChatPreambleSelectionTargetResponse } from '../../../common/chat-preamble-selection-contracts.js';
-import type { ChatListResponse } from '../../../common/chat-list.js';
-import { TranscriptNoticeMessage } from '../../../common/chat-types.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import type { ChatListResponse } from '../../../contract/chat-list.js';
+import { TranscriptNoticeMessage } from '../../../contract/chat-types.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import {
   type E2eFixture,

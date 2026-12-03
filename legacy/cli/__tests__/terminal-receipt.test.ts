@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { AgentTurnReceipt, PendingAgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt, PendingAgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import { requireCompletedTurnReceipt, writeTerminalResult } from '../terminal-receipt.js';
 import { createCliOutput } from '../output.js';
 

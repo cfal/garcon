@@ -1,4 +1,4 @@
-//! Ports `common/garcon-command-envelope.ts`.
+//! Ports `contract/garcon-command-envelope.ts`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

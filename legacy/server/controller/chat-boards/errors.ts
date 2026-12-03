@@ -1,4 +1,4 @@
-import type { ChatBoardCatalog } from '../../../../common/chat-boards.js';
+import type { ChatBoardCatalog } from '../../../../contract/chat-boards.js';
 
 export class ChatBoardDomainError extends Error {
   constructor(

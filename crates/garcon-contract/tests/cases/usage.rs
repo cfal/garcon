@@ -22,7 +22,7 @@ fn range_error(error: impl Display) -> Value {
 fn usage_cases_match() {
     recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/usage"),
-        "common/usage.ts",
+        "contract/usage.ts",
         |function, args| {
             let string = |i: usize| {
                 text(function, args.get(i))?.ok_or_else(|| CaseError::unhandled(function))

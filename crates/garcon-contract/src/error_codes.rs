@@ -1,4 +1,4 @@
-//! Ports `common/error-codes.ts`.
+//! Ports `contract/error-codes.ts`.
 //!
 //! The single registry of every structured error code that can cross a server
 //! boundary. `DomainError` is constructed with one of these, and the

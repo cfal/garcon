@@ -1,4 +1,4 @@
-//! Ports `common/chat-transient-feed.ts`.
+//! Ports `contract/chat-transient-feed.ts`.
 
 use std::collections::HashSet;
 

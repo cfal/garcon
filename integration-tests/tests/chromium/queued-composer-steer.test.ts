@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import {
   parseSteerCommandRequest, type QueuedSteerCommandResponse, type SteerCommandResponse,
-} from '../../../common/chat-command-contracts.js';
-import { ChatMessagesMessage, parseServerWsMessage } from '../../../common/ws-events.js';
+} from '../../../contract/chat-command-contracts.js';
+import { ChatMessagesMessage, parseServerWsMessage } from '../../../contract/ws-events.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { ClaudeSessionStartGate } from '../../support/claude-session-start-gate.js';
 import { Deferred } from '../../support/deferred.js';

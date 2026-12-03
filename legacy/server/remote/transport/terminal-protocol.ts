@@ -5,8 +5,8 @@ import {
   type TerminalCreateRequest, type TerminalCreateResponse, type TerminalListResponse,
   type TerminalRenameRequest, type TerminalRenameResponse, type TerminalTerminateRequest,
   type TerminalTerminateResponse, type TerminalStreamClientMessage, type TerminalStreamServerMessage,
-} from '../../../../common/terminal.js';
-import { TerminalError } from '../../../../common/terminal-error.js';
+} from '../../../../contract/terminal.js';
+import { TerminalError } from '../../../../contract/terminal-error.js';
 
 type Call<Q, R> = { readonly request: Q; readonly result: R };
 type Authenticated<T> = T & { readonly authority: TerminalAuthority };

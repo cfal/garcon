@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { isApiProviderId } from '@garcon/common/api-providers';
+import { isApiProviderId } from '@garcon/contract/api-providers';
 import { isExecutorId, isRemoteExecutorId, parseCreateExecutorRequest, parseUpdateExecutorRequest,
-  type CreateExecutorRequest, type UpdateExecutorRequest } from '@garcon/common/executors';
+  type CreateExecutorRequest, type UpdateExecutorRequest } from '@garcon/contract/executors';
 import type { CliConnectionOptions } from './args.js';
 import { argumentError } from './errors.js';
 import { SHARED_PARSE_OPTIONS } from './shared-options.js';

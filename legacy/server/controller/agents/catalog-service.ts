@@ -1,13 +1,13 @@
 import type {
   AgentCatalogEntry,
   AgentModelOption,
-} from "../../../../common/agents.js";
+} from "../../../../contract/agents.js";
 import { AgentCallError, AgentIntegrationError } from '@garcon/server-agent-interface';
 import { DomainError } from '../../common/domain-error.js';
 import type { ApiProviderEndpointResolver } from "../api-providers/endpoint-resolver.js";
 import type { AgentDirectory } from "./directory.js";
 import { createLogger } from "../../common/log.js";
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 
 const logger = createLogger("agents:catalog-service");
 

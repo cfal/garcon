@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, type Locator, type Page } from 'playwright';
 import { expect as browserExpect } from 'playwright/test';
-import type { PersistedWorkspaceLayoutV2 } from '../../../common/workspace-layout.js';
+import type { PersistedWorkspaceLayoutV2 } from '../../../contract/workspace-layout.js';
 import type { ThemePreference } from '../../../web/src/lib/theme/themes.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';

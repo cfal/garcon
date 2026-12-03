@@ -1,13 +1,13 @@
-import { parseChatId, type ChatId } from '../../../../common/chat-id.js';
+import { parseChatId, type ChatId } from '../../../../contract/chat-id.js';
 import {
   garconMessageContent,
   INTER_AGENT_MESSAGE_NOTICE_TITLE,
-} from '../../../../common/garcon-commands.js';
+} from '../../../../contract/garcon-commands.js';
 import type {
   InterAgentMessageFailureReason,
   InterAgentMessageReceivedNoticeDetail,
   InterAgentMessageResult,
-} from '../../../../common/transcript-notice-details.js';
+} from '../../../../contract/transcript-notice-details.js';
 import type {
   ServerControlDisposition,
   ServerControlInput,

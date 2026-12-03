@@ -1,10 +1,10 @@
 import jwt from 'jsonwebtoken';
 import { randomBytes } from 'node:crypto';
-import { parseAuthTokenIdentity } from '../../../../common/auth.js';
+import { parseAuthTokenIdentity } from '../../../../contract/auth.js';
 import { getAuthStore, type AuthSnapshot } from './store.js';
 import { getJwtTokenExpiry } from '../config.js';
 import type { ServerPrincipal } from '../lib/http-route-types.js';
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import type { AuthBrowserSession } from './sessions.js';
 
 export interface VerifiedAuthClaims {

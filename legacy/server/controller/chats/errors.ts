@@ -1,4 +1,4 @@
-import type { ChatHistoryState } from '../../../../common/chat-view.js';
+import type { ChatHistoryState } from '../../../../contract/chat-view.js';
 import { DomainError } from '../../common/domain-error.js';
 
 export class TranscriptHistoryUnavailableError extends DomainError {

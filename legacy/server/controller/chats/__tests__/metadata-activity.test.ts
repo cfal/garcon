@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'bun:test';
-import { UserMessage } from '../../../../../common/chat-types.js';
-import type { ChatRunOutcome } from '../../../../../common/chat-activity.js';
+import { UserMessage } from '../../../../../contract/chat-types.js';
+import type { ChatRunOutcome } from '../../../../../contract/chat-activity.js';
 import { LedgerFencedError } from '../../ledger/errors.js';
 import { MetadataIndex } from '../metadata-store.js';
 import type { ChatRegistryEntry } from '../registry-contracts.js';

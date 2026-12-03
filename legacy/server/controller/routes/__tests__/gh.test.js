@@ -1,6 +1,6 @@
 import { describe, it, expect, mock } from 'bun:test';
 import createGhRoutes from '../gh.js';
-import { GH_DETAIL_TIMEOUT_MS, GIT_OPERATION_TIMEOUT_MS } from '../../../../../common/git-execution.js';
+import { GH_DETAIL_TIMEOUT_MS, GIT_OPERATION_TIMEOUT_MS } from '../../../../../contract/git-execution.js';
 
 function makeService(overrides = {}) {
   return {

@@ -1,8 +1,8 @@
 {
-  "module": "common/chat-title-contracts.ts",
+  "module": "contract/chat-title-contracts.ts",
   "tests": [
-    "common/__tests__/chat-title-contracts.test.js",
-    "common/__tests__/chat-metadata-contracts.test.js"
+    "contract/__tests__/chat-title-contracts.test.js",
+    "contract/__tests__/chat-metadata-contracts.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/chat-title-contracts.jsonl",
   "guards": [],

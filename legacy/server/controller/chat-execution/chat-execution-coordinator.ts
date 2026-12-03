@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'events';
-import type { QueueEntryPlacement } from '../../../../common/chat-command-contracts.ts';
-import type { AutomaticQueuePauseKind, QueueEntry } from '../../../../common/queue-state.ts';
+import type { QueueEntryPlacement } from '../../../../contract/chat-command-contracts.ts';
+import type { AutomaticQueuePauseKind, QueueEntry } from '../../../../contract/queue-state.ts';
 import {
   isStopSatisfied,
   type ChatStopIntent,
   type ChatStopOutcome,
-} from '../../../../common/chat-types.ts';
+} from '../../../../contract/chat-types.ts';
 import type { AgentExecutionAdmission, RunAgentTurnOptions } from '../agents/session-types.js';
 import { waitAbortably } from '../../common/abortable-wait.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';

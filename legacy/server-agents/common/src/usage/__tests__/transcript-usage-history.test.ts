@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { parseAgentUsageReport } from '@garcon/common/usage';
+import { parseAgentUsageReport } from '@garcon/contract/usage';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { USAGE_PRICING_AS_OF } from '../model-prices.js';
 import { createTranscriptUsageHistory } from '../transcript-usage-history.js';

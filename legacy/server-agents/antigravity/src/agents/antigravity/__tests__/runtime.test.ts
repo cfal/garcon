@@ -4,7 +4,7 @@ import type { AcpInitializeResult, AcpJsonRpcMessage } from '@garcon/server-agen
 import { AcpAgentRuntime } from '@garcon/server-agent-common/acp/agent-runtime';
 import { AcpExecution } from '@garcon/server-agent-common/acp/execution';
 import { createPathNativeSessionCodec } from '@garcon/server-agent-common/native-session/path-native-session';
-import { receiptForCarriedContext } from '@garcon/common/transcript-seed';
+import { receiptForCarriedContext } from '@garcon/contract/transcript-seed';
 import type { AcpStartRequest } from '@garcon/server-agent-common/acp/runtime-types';
 import { AcpTransport, type AcpProcess } from '@garcon/server-agent-common/acp/transport';
 import {

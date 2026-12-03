@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants as zlibConstants } from 'node:zlib';
-import { UserMessage } from '../../../../../../../common/chat-types.js';
+import { UserMessage } from '../../../../../../../contract/chat-types.js';
 import { decodeCarryOverPage } from '../../page-codec.ts';
 
 const compress = promisify(brotliCompress);

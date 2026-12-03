@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { UserMessage } from '../../../../../../common/chat-types.js';
+import { UserMessage } from '../../../../../../contract/chat-types.js';
 import { CarryOverGarbageCollector } from '../garbage-collector.ts';
 import { CarryOverTranscriptStore } from '../transcript-store.ts';
 

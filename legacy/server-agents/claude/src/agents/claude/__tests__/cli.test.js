@@ -9,7 +9,7 @@ import {
   claudeResultFailureMessage,
 } from '../cli-protocol.js';
 import { convertClaudePermissionRequest } from '../permission-tool-converter.js';
-import { AskUserQuestionToolUseMessage, BashToolUseMessage, ExitPlanModeToolUseMessage } from '@garcon/common/chat-types';
+import { AskUserQuestionToolUseMessage, BashToolUseMessage, ExitPlanModeToolUseMessage } from '@garcon/contract/chat-types';
 import {
   CLAUDE_STEERING_PROMPT_PREFIX,
   buildClaudeInitialUserContent,

@@ -3,7 +3,7 @@ import {
   ReconnectStateMessage,
   WsPongMessage,
   parseServerWsMessage,
-} from '../../../../../common/ws-events.ts';
+} from '../../../../../contract/ws-events.ts';
 
 export function processing(value: unknown): boolean {
   const message = parseServerWsMessage({

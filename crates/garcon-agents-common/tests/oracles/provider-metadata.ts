@@ -1,4 +1,4 @@
-import { AssistantMessage } from "../../../../common/chat-types.ts";
+import { AssistantMessage } from "../../../../contract/chat-types.ts";
 import { attachNativeMessageSource, type NativeMessageSource } from "../../../../legacy/server-agents/interface/src/native-message-source.ts";
 import { providerMetadata } from "../../../../legacy/server-agents/common/src/native-session/provider-metadata.ts";
 import { runtimeRows } from "../../../../legacy/server-agents/common/src/execution/runtime-events.ts";

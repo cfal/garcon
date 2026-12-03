@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parseExecutorConnection, type CreateExecutorRequest } from '../../../../../common/executors.js';
+import { parseExecutorConnection, type CreateExecutorRequest } from '../../../../../contract/executors.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { ExecutorManager } from '../../executors/manager.js';
 import type { HttpRouteContext } from '../../lib/http-route-types.js';

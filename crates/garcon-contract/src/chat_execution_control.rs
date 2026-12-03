@@ -1,4 +1,4 @@
-//! Ports common/chat-execution-control.ts.
+//! Ports contract/chat-execution-control.ts.
 
 use garcon_js::{trim, utf16};
 use serde::Serialize;

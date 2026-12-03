@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AssistantMessage, BashToolUseMessage, ErrorMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, BashToolUseMessage, ErrorMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import { TranscriptLedgerStore } from '../store.ts';
 import { TranscriptLedgerService } from '../service.ts';
 import { LedgerActivityWorker } from '../activity-worker.ts';

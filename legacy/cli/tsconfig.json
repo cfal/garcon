@@ -16,7 +16,7 @@
   },
   "include": [
     "**/*.ts",
-    "../../common/**/*.ts"
+    "../../contract/**/*.ts"
   ],
   "exclude": [
     "node_modules",

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { AssistantMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '../../common/chat-types.js';
+import { AssistantMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '../../contract/chat-types.js';
 import type { LedgerRowDraft } from '../../legacy/server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../legacy/server/controller/ledger/store.js';
 import type { IntegrationFixture } from './integration-fixture.js';

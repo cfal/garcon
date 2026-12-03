@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect, type Locator, type WebSocketRoute } from 'playwright/test';
-import { AssistantMessage, BashToolUseMessage, ToolResultMessage, WebFetchToolUseMessage, type ChatMessage } from '../../../common/chat-types.js';
-import { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { AssistantMessage, BashToolUseMessage, ToolResultMessage, WebFetchToolUseMessage, type ChatMessage } from '../../../contract/chat-types.js';
+import { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
 import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
 import { reduceWorkspaceLayout } from '../../../web/src/lib/workspace/workspace-layout.svelte.js';

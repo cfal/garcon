@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { TEMPLATE_VALIDATION_VALUES } from '../../../../../common/template-tokens.js';
-import { AssistantMessage } from '../../../../../common/chat-types.js';
-import { extractGarconCommands } from '../../../../../common/garcon-commands.js';
+import { TEMPLATE_VALIDATION_VALUES } from '../../../../../contract/template-tokens.js';
+import { AssistantMessage } from '../../../../../contract/chat-types.js';
+import { extractGarconCommands } from '../../../../../contract/garcon-commands.js';
 import {
   normalizePreamble,
   normalizePreambleDefinitionInput,
   renderPreambleContent,
-} from '../../../../../common/preambles.js';
-import { TICKET_ACTIONS } from '../../../../../common/ticket-commands.js';
+} from '../../../../../contract/preambles.js';
+import { TICKET_ACTIONS } from '../../../../../contract/ticket-commands.js';
 import { BUNDLED_PREAMBLES } from '../bundled.ts';
 import { preambleCatalogCompositionViolation } from '../catalog-budget.ts';
 

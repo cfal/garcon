@@ -1,4 +1,4 @@
-//! Ports `common/chat-input-command-parsing.ts`.
+//! Ports `contract/chat-input-command-parsing.ts`.
 
 use serde_json::{Map, Value};
 

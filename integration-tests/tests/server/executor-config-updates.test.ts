@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
+import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { backendsForTrace } from '../../support/execution-backend.js';

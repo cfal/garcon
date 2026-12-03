@@ -1,5 +1,5 @@
 import { AgentCallError } from '../../../../legacy/server-agents/interface/src/index.ts';
-import { parsePermissionDecisionCommandRequest } from '../../../../common/chat-command-contracts.ts';
+import { parsePermissionDecisionCommandRequest } from '../../../../contract/chat-command-contracts.ts';
 import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
 import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
 import { TransientControlActionError } from '../../../../legacy/server/controller/chats/chat-transient-feed.ts';

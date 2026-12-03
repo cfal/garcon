@@ -1,7 +1,7 @@
 {
-  "module": "common/project-resolution.ts",
+  "module": "contract/project-resolution.ts",
   "tests": [
-    "common/__tests__/project-resolution.test.js"
+    "contract/__tests__/project-resolution.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/project-resolution.jsonl",
   "guards": [],

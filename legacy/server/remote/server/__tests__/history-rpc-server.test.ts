@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { AgentImportedTranscriptRow, AgentRunningSession } from '@garcon/server-agent-interface';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import { integrationFixture } from '../../__tests__/integration-fixture.js';
 import { HistoryRpcServer } from '../history-rpc-server.js';
 import type { ExecutorRpcMethods, ExecutorRpcRequest, HistoryReaderRef } from '../../transport/rpc-protocol.js';

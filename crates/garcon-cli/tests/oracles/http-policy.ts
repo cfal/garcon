@@ -3,8 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, 
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
-import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
+import { cliRuntimeFile } from '../../../../contract/cli-runtime-paths.ts';
+import { runtimeProofPayload } from '../../../../contract/server-runtime.ts';
 import { GarconClient, GarconHttpError, GarconTransportError } from '../../../../legacy/cli/garcon-client.ts';
 import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../legacy/cli/__tests__/schedule-fixtures.ts';
 import catalog from '../fixtures/catalog-query.json';

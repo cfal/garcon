@@ -1,5 +1,5 @@
-import type { Ticket, TicketComment, TicketErrorCode } from '../../../common/tickets.js';
-import { TicketValidationError } from '../../../common/ticket-validation.js';
+import type { Ticket, TicketComment, TicketErrorCode } from '../../../contract/tickets.js';
+import { TicketValidationError } from '../../../contract/ticket-validation.js';
 import { DomainError } from './domain-error.js';
 
 export const TICKET_ERROR_POLICY: Readonly<Record<TicketErrorCode, { status: number; retryable: boolean }>> = {

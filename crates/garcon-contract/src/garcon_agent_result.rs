@@ -1,4 +1,4 @@
-//! Ports `common/garcon-agent-result.ts`.
+//! Ports `contract/garcon-agent-result.ts`.
 
 use std::borrow::Cow;
 

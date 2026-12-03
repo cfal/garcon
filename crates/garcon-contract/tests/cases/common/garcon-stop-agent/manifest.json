@@ -1,7 +1,7 @@
 {
-  "module": "common/garcon-stop-agent.ts",
+  "module": "contract/garcon-stop-agent.ts",
   "tests": [
-    "common/__tests__/garcon-stop-agent.test.js"
+    "contract/__tests__/garcon-stop-agent.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-stop-agent.jsonl",
   "guards": [],

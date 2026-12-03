@@ -1,7 +1,7 @@
 {
-  "module": "common/user-message-presentation.ts",
+  "module": "contract/user-message-presentation.ts",
   "tests": [
-    "common/__tests__/user-message-presentation.test.js"
+    "contract/__tests__/user-message-presentation.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/user-message-presentation.jsonl",
   "guards": [],

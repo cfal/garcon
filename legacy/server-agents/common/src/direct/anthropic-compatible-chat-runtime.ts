@@ -1,6 +1,6 @@
 // Anthropic-compatible Messages protocol adapter for direct runtimes.
 
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import {
   DirectChatRuntimeBase,
   type DirectChatRuntimeBaseConfig,

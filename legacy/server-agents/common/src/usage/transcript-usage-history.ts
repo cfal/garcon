@@ -3,7 +3,7 @@ import {
   parseUsageReadRequest,
   type AgentUsageReport,
   type UsageReadRequest,
-} from '@garcon/common/usage';
+} from '@garcon/contract/usage';
 import {
   AgentIntegrationError,
   type AgentUsageHistory,

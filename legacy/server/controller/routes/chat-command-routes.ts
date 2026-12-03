@@ -9,7 +9,7 @@ import {
   parseForkRunCommandRequest,
   parseQueueEntrySteerCommandRequest,
   parseSteerCommandRequest
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 import type {
   CommandAcceptedResponse,
   ExecutionSettingsPatchRequest,
@@ -17,7 +17,7 @@ import type {
   QueueCommandErrorResponse,
   QueueEntrySteerErrorResponse,
   RunningChatsResponse,
-} from '../../../../common/chat-command-contracts.ts';
+} from '../../../../contract/chat-command-contracts.ts';
 import {
   parsePermissionDecisionCommandRequest,
   parseProjectPathPatchRequest,
@@ -28,15 +28,15 @@ import {
   parseQueueMutationRequest,
   parseQueueResumeRequest,
   parseStartChatCommandRequest,
-} from '../../../../common/chat-command-contracts.ts';
+} from '../../../../contract/chat-command-contracts.ts';
 import {
   normalizePermissionMode,
   normalizeThinkingMode,
-} from '../../../../common/chat-modes.js';
-import type { ChatRelationships } from '../../../../common/chat-parentage.js';
-import { AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS } from '../../../../common/handoff-timeouts.js';
-import type { JsonObject } from '../../../../common/json.js';
-import { parseSelfHandoffRunCommandRequest } from '../../../../common/self-handoff-contracts.js';
+} from '../../../../contract/chat-modes.js';
+import type { ChatRelationships } from '../../../../contract/chat-parentage.js';
+import { AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS } from '../../../../contract/handoff-timeouts.js';
+import type { JsonObject } from '../../../../contract/json.js';
+import { parseSelfHandoffRunCommandRequest } from '../../../../contract/self-handoff-contracts.js';
 import { DomainError } from '../../common/domain-error.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';

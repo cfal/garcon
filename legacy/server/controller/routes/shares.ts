@@ -16,7 +16,7 @@ import type {
   ShareChatResponse,
   SharedChatMessagePage,
   ShareStatusResponse,
-} from '../../../../common/share-types.ts';
+} from '../../../../contract/share-types.ts';
 import type { SharedChatMessages } from '../chats/shares/store.js';
 import type { TranscriptViewReader } from '../ledger/view-reader.js';
 import {

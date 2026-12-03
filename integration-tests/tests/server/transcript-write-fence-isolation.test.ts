@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { join } from 'node:path';
 import { userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

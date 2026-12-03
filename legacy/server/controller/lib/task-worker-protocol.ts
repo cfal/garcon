@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 
 // A task's parameters travel in `begin`; its transcript items follow in bounded batches, so
 // no single structured clone holds the main thread for long; `run` starts it.

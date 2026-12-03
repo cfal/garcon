@@ -1,7 +1,7 @@
 {
-  "module": "common/hidden-bash-command-patterns.ts",
+  "module": "contract/hidden-bash-command-patterns.ts",
   "tests": [
-    "common/__tests__/hidden-bash-command-patterns.test.js"
+    "contract/__tests__/hidden-bash-command-patterns.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/hidden-bash-command-patterns.jsonl",
   "guards": [

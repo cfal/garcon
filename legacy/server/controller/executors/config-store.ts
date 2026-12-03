@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import {
   isRemoteExecutorId, LOCAL_EXECUTOR_LABEL, parseCreateExecutorRequest, parseUpdateExecutorRequest,
   type CreateExecutorRequest, type UpdateExecutorRequest,
-} from '../../../../common/executors.js';
-import { isRecord } from '../../../../common/json.js';
+} from '../../../../contract/executors.js';
+import { isRecord } from '../../../../contract/json.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { AtomicJsonWriteError, CorruptStateFileError, readJsonStateFile, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { createExecutorSecret, isExecutorSecret, executorConnectionUrl, parseConnectionUrl, validateExecutorSocketUrl } from '../../remote/transport/connection-url.js';

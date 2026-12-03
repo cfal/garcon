@@ -15,7 +15,7 @@
 		"moduleResolution": "bundler",
 		"paths": {
 			"$lib/*": ["./src/lib/*"],
-			"$shared/*": ["../common/*"]
+			"$shared/*": ["../contract/*"]
 		}
 	}
 }

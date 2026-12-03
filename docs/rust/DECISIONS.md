@@ -18,7 +18,7 @@ never renumbered; a changed decision gets a new ADR that supersedes the old one.
 Status: accepted (2026-11-26)
 
 Context: The backend is roughly 165,000 lines of TypeScript across `server/`,
-`server-agents/`, `common/`, and `cli/`, with live behavior that must not
+`server-agents/`, `contract/`, and `cli/`, with live behavior that must not
 regress while the port is in progress: chat execution, provider processes, the
 encrypted executor link, PTYs, and browser WebSockets. A rewrite delivered in
 one step could not be verified or reviewed.
@@ -375,21 +375,21 @@ revisit in the reshape pass after the lift.
 
 Status: accepted (2026-11-27)
 
-Context: `common/` is the contract shared by the server, the CLI, the web
+Context: `contract/` is the contract shared by the server, the CLI, the web
 client (100 modules through `$shared`), and the integration tests. `cli/`
 depends on nothing else.
 
 Decision: `garcon-contract` holds the Rust form of every DTO, parser, and
-validator the server, worker, or CLI needs, one module per `common/` module
+validator the server, worker, or CLI needs, one module per `contract/` module
 with the same name. `garcon-cli` is ported in the last wave and depends on
 `garcon-contract` and `garcon-base` only. Until then the TypeScript CLI runs
-unchanged against the Rust server. `common/` stays where it is as the web
+unchanged against the Rust server. `contract/` stays where it is as the web
 client's and the integration tests' contract; modules only the server used are
 removed with the original.
 
 Consequences: After the lift the contract exists in two languages. The
 recorded cases of ADR-020 are the guard against drift: both the Rust tests and
-`common/__tests__` run them. The shipped artifact needs no Bun once the CLI
+`contract/__tests__` run them. The shipped artifact needs no Bun once the CLI
 is ported.
 
 ## ADR-019: Targets
@@ -516,15 +516,15 @@ unit is done the third binary is not built.
 Status: accepted (2026-11-27)
 
 Context: The plan put `legacy/server/common` in `garcon-base` below a
-`garcon-contract` that held both `common/` and the agent interface. In the
-original the dependency runs the other way: `common/` imports nothing,
-`legacy/server-agents/interface` imports `common/`, and ten of the 28 `legacy/server/common`
+`garcon-contract` that held both `contract/` and the agent interface. In the
+original the dependency runs the other way: `contract/` imports nothing,
+`legacy/server-agents/interface` imports `contract/`, and ten of the 28 `legacy/server/common`
 modules import one or both (`domain-error`, `http-error`,
 `executor-disconnect`, and others). The planned layering was a crate cycle.
 
 Decision: One shared crate per original package, depending in the original's
 direction: `garcon-js` (the JavaScript-semantics helpers of RULES.md, which
-have no original), `garcon-contract` (`common/`), `garcon-interface`
+have no original), `garcon-contract` (`contract/`), `garcon-interface`
 (`legacy/server-agents/interface`), `garcon-base` (`legacy/server/common`), `garcon-link`.
 A module's path is its package's crate plus its file name in snake case.
 

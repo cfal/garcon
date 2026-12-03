@@ -1,7 +1,7 @@
 // Opt-in, isolated production workload; see docs/qa/webkit-spa-responsiveness/composer-input.md.
 import assert from 'node:assert/strict';
 import { parseArgs } from 'node:util';
-import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../common/workspace-layout.js';
+import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../contract/workspace-layout.js';
 import { createIntegrationFixture } from '../support/integration-fixture.js';
 import { requireCurrentWebBuild } from '../support/web-build-gate.js';
 import { compactPaneViewport, openPaneBenchmarkDriver, paneViewport } from './pane-benchmark-driver.js';

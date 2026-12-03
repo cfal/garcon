@@ -4,10 +4,10 @@ import type {
   CommandAcceptedResponse,
   ForkChatResponse,
   ForkRunCommandResponse,
-} from '@garcon/common/chat-command-contracts';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
-import type { AddChatRowResponse } from '@garcon/common/chat-row-contracts';
-import type { ChatLineage } from '@garcon/common/chat-parentage';
+} from '@garcon/contract/chat-command-contracts';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
+import type { AddChatRowResponse } from '@garcon/contract/chat-row-contracts';
+import type { ChatLineage } from '@garcon/contract/chat-parentage';
 import type { CliError } from './errors.js';
 import { GarconHttpError } from './garcon-client.js';
 import type { ResumeChatAsyncResult, StopChatResult } from './chat-control.js';

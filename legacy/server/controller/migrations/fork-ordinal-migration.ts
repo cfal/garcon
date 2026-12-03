@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { parseChatId } from '../../../../common/chat-id.js';
+import { parseChatId } from '../../../../contract/chat-id.js';
 import { writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { parseStoredJson } from '../../common/stored-json.js';
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 
 export async function removeLegacyForkOrdinals(workspaceDir: string): Promise<void> {
   const registryPath = path.join(workspaceDir, 'chats.json');

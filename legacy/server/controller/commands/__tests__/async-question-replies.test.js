@@ -1,8 +1,8 @@
 import { controllerSafetyDependencies } from "../../__tests__/safety-dependencies.js";
 import { expect, it, mock } from 'bun:test';
 import { CommandSupport } from '../command-support.js';
-import { asyncQuestionReplyText } from '../../../../../common/async-user-questions.js';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.js';
+import { asyncQuestionReplyText } from '../../../../../contract/async-user-questions.js';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.js';
 import { submissionFingerprint } from '../../ledger/codec.js';
 
 const question = { id: 'question', prompt: 'Which environment?', options: [], allowFreeText: true };

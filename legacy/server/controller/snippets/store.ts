@@ -7,7 +7,7 @@ import {
   type Snippet,
   type SnippetDefinitionInput,
   type SnippetsSnapshot,
-} from '../../../../common/snippets.js';
+} from '../../../../contract/snippets.js';
 import { hasNodeErrorCode } from '../../common/errors.js';
 import { AtomicJsonWriteError, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { parseStoredJson } from '../../common/stored-json.js';

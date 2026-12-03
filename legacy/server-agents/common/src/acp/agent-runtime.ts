@@ -3,8 +3,8 @@ import {
   ErrorMessage,
   isToolUseMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-types';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import {
   runtimeRows,
   type AgentRuntimeEvent,

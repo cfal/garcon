@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { UpdateChatTitleResponse } from '../../../common/chat-title-contracts.js';
-import type { ChatTitleUpdatedMessage } from '../../../common/ws-events.js';
+import type { UpdateChatTitleResponse } from '../../../contract/chat-title-contracts.js';
+import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import workspace from '../../../parity/scenarios/workspace-seeded.json';
 import { startServer } from '../../../parity/src/environment.js';
 import { GarconTestClient } from '../../support/garcon-client.js';

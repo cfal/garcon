@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { stableJsonStringify } from '../../common/json.js';
+import { stableJsonStringify } from '../../contract/json.js';
 import type { ParityDirectories } from './environment.js';
 import type { DiskNormalizer } from './normalize.js';
 import { isObject, type Json } from './wildcard.js';

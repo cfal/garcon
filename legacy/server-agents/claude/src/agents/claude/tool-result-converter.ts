@@ -1,5 +1,5 @@
 import { normalizeToolResultContent } from '@garcon/server-agent-common/shared/normalize-util';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 
 export function claudeToolResultContent(
   content: unknown,

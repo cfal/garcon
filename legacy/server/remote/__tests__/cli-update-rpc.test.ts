@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { AgentCallError, AgentIntegrationError, type AgentCliUpdateStatusRequest } from '@garcon/server-agent-interface';
-import type { AgentCliUpdateStatus } from '@garcon/common/agent-cli-update';
+import type { AgentCliUpdateStatus } from '@garcon/contract/agent-cli-update';
 import { rpcContinuity } from '../transport/rpc-protocol.js';
 import { rpcLane } from '../transport/rpc-routing.js';
 import { remoteFixture } from './integration-fixture.js';

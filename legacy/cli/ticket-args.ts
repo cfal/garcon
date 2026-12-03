@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { TICKET_ACTIONS, parseMarkupTicketMutationPayload, type TicketAction,
-  type TicketReadPayload, type MarkupTicketMutationPayload } from '@garcon/common/ticket-commands';
-import { ticketQueryParams, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery } from '@garcon/common/ticket-query';
-import { ticketChatId, ticketUuid, parseTicketAssigneeQuery } from '@garcon/common/ticket-validation';
+  type TicketReadPayload, type MarkupTicketMutationPayload } from '@garcon/contract/ticket-commands';
+import { ticketQueryParams, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery } from '@garcon/contract/ticket-query';
+import { ticketChatId, ticketUuid, parseTicketAssigneeQuery } from '@garcon/contract/ticket-validation';
 import type { CliConnectionOptions } from './args.js';
 import { argumentError } from './errors.js';
 import { SHARED_PARSE_OPTIONS } from './shared-options.js';

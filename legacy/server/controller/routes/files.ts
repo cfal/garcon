@@ -1,9 +1,9 @@
 import mime from 'mime-types';
 import type { ExecutionFilesService, ExecutorCallOptions } from '@garcon/server-agent-interface';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import { isRecord } from '../../../../common/json.js';
-import { FILE_REVISION_HEADER, parseCreateDirectoryRequest, parseSaveTextRequest, type ReadTextResponse } from '../../../../common/file-contracts.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import { isRecord } from '../../../../contract/json.js';
+import { FILE_REVISION_HEADER, parseCreateDirectoryRequest, parseSaveTextRequest, type ReadTextResponse } from '../../../../contract/file-contracts.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { withJsonBody } from '../lib/json-route.js';

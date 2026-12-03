@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
-import { isRecord } from '../../../common/json.js';
-import type { ChatMessagesMessage, ChatOperationalNoticeMessage, ServerWsMessage } from '../../../common/ws-events.js';
+import { isRecord } from '../../../contract/json.js';
+import type { ChatMessagesMessage, ChatOperationalNoticeMessage, ServerWsMessage } from '../../../contract/ws-events.js';
 import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';

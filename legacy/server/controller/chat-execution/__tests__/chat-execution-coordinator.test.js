@@ -6,7 +6,7 @@ import { DomainError, ProjectUnavailableError } from '../../../common/domain-err
 import { INTERACTIVE_EXECUTOR_WAIT_MS } from '../../../common/interactive-deadline.ts';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.js';
 import { AgentCommandRejections } from '../../chats/agent-command-rejections.js';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '../../../../../common/settings.js';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '../../../../../contract/settings.js';
 import { TicketCommandController } from '../../tickets/command-controller.js';
 import { CHAT_ID, VIEW_ID, ticketFixture } from '../../tickets/__tests__/fixture.js';
 

@@ -1,6 +1,6 @@
 import type { ServerWebSocket, WebSocketHandler } from 'bun';
 import { MAX_FRAME_BYTES, type NoiseSocketData } from '@cfal/noise-ws';
-import { WsFaultMessage } from '../../../../common/ws-events.js';
+import { WsFaultMessage } from '../../../../contract/ws-events.js';
 import type { ServerConfig } from '../config.js';
 import type { Logger } from '../../common/log.js';
 import type { WebSocketAdmissionController } from '../../common/websocket-capacity.js';
@@ -12,7 +12,7 @@ import { isCurrentBrowserPrincipal } from '../auth/token.js';
 import { getAuthStore } from '../auth/store.js';
 import type { ServerPrincipal } from '../lib/http-route-types.js';
 import { AUTH_REVOKED_CLOSE_CODE, AUTH_REVOKED_CLOSE_REASON,
-  AUTH_UNAVAILABLE_CLOSE_CODE, AUTH_UNAVAILABLE_CLOSE_REASON } from '../../../../common/ws-auth.js';
+  AUTH_UNAVAILABLE_CLOSE_CODE, AUTH_UNAVAILABLE_CLOSE_REASON } from '../../../../contract/ws-auth.js';
 
 interface PrimaryConnectionData extends PrimaryWebSocketData {
   kind: 'primary';

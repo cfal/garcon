@@ -1,4 +1,4 @@
-//! Ports `common/attachments.ts`.
+//! Ports `contract/attachments.ts`.
 //!
 //! Known difference: with an empty declared type, filenames `constructor`
 //! and `__proto__` make the original return `Object` and `Object.prototype`,

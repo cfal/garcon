@@ -1,4 +1,4 @@
-import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptsSnapshot } from '@garcon/common/scheduled-prompts';
+import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptsSnapshot } from '@garcon/contract/scheduled-prompts';
 
 export const scheduleId = '11111111-1111-4111-8111-111111111111';
 export const scheduleChatId = '1000000000000001';

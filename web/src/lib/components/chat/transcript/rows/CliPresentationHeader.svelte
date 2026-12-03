@@ -1,6 +1,6 @@
 <script lang="ts">
 	import SquareTerminal from '@lucide/svelte/icons/square-terminal';
-	import type { CliPresentationStyle } from '@garcon/common/cli-presentation';
+	import type { CliPresentationStyle } from '@garcon/contract/cli-presentation';
 	import { cliPresentationLabel } from '$lib/chat/transcript/cli-presentation-style';
 
 	let { style, title }: { style: CliPresentationStyle; title?: string } = $props();

@@ -3,7 +3,7 @@ import {
   generationModelTestConfigurationKey,
   type GenerationModelTestResponse,
   type GenerationTestTarget,
-} from '../../../../common/generation-test-contracts.js';
+} from '../../../../contract/generation-test-contracts.js';
 import { AgentCallError, isUnsupportedSingleQueryThinkingMode } from '@garcon/server-agent-interface';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { DomainError } from '../../common/domain-error.js';

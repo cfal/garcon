@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PermissionDecisionCommandRequest } from '@garcon/common/chat-command-contracts';
+import type { PermissionDecisionCommandRequest } from '@garcon/contract/chat-command-contracts';
 import type { PermissionAnswerCliCommand, PermissionDecisionCliCommand } from '../args.js';
 import {
   permissionDecisionClientRequestId,

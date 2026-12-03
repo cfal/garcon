@@ -1,5 +1,5 @@
 {
-  "module": "common/config-dir.ts",
+  "module": "contract/config-dir.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/config-dir.jsonl",
   "guards": [],

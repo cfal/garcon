@@ -1,7 +1,7 @@
 {
-  "module": "common/garcon-command-rejection.ts",
+  "module": "contract/garcon-command-rejection.ts",
   "tests": [
-    "common/__tests__/garcon-command-rejection.test.js"
+    "contract/__tests__/garcon-command-rejection.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-command-rejection.jsonl",
   "guards": [],

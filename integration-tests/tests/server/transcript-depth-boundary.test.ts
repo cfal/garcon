@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { ChatSnapshotResponse } from '../../../common/chat-snapshot.js';
-import { ToolResultMessage } from '../../../common/chat-types.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
-import type { JsonValue } from '../../../common/json.js';
-import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse } from '../../../common/transcript-anchor-page.js';
+import type { ChatSnapshotResponse } from '../../../contract/chat-snapshot.js';
+import { ToolResultMessage } from '../../../contract/chat-types.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import type { JsonValue } from '../../../contract/json.js';
+import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse } from '../../../contract/transcript-anchor-page.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { runCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';

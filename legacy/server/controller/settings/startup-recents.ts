@@ -1,14 +1,14 @@
-import type { ApiProtocol } from '../../../../common/api-providers.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
 import {
   DEFAULT_PERMISSION_MODE,
   DEFAULT_THINKING_MODE,
   normalizePermissionMode,
   normalizeThinkingMode,
-} from '../../../../common/chat-modes.js';
-import { parseAgentSettingsById } from '../../../../common/agent-integration.js';
-import { isRecord } from '../../../../common/json.js';
-import { effectiveExecutorId, parseExecutorId, LOCAL_EXECUTOR_ID } from '../../../../common/executors.js';
-import { parseExecutorProjectPreferences } from '../../../../common/settings.js';
+} from '../../../../contract/chat-modes.js';
+import { parseAgentSettingsById } from '../../../../contract/agent-integration.js';
+import { isRecord } from '../../../../contract/json.js';
+import { effectiveExecutorId, parseExecutorId, LOCAL_EXECUTOR_ID } from '../../../../contract/executors.js';
+import { parseExecutorProjectPreferences } from '../../../../contract/settings.js';
 import type {
   ExecutionDefaults,
   ExecutionDefaultsSettings,

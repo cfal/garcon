@@ -1,8 +1,8 @@
-import { parseChatMessage, isToolUseMessage } from '@garcon/common/chat-types';
-import { isInputFormatByModel } from '@garcon/common/input-format';
-import { parseCommandWorkingDirectory } from '@garcon/common/command-output';
-import { parseAgentUsageReport } from '@garcon/common/usage';
-import { parseAgentCliUpdateStatus, type AgentCliUpdateStatus } from '@garcon/common/agent-cli-update';
+import { parseChatMessage, isToolUseMessage } from '@garcon/contract/chat-types';
+import { isInputFormatByModel } from '@garcon/contract/input-format';
+import { parseCommandWorkingDirectory } from '@garcon/contract/command-output';
+import { parseAgentUsageReport } from '@garcon/contract/usage';
+import { parseAgentCliUpdateStatus, type AgentCliUpdateStatus } from '@garcon/contract/agent-cli-update';
 import {
   AgentCallError,
   AgentIntegrationError,

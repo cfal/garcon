@@ -8,9 +8,9 @@ import type {
   PermissionDecisionCommandRequest,
   StartChatCommandRequest,
   SteerCommandRequest,
-} from '@garcon/common/chat-command-contracts';
-import { runtimeProofPayload } from '@garcon/common/server-runtime';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '@garcon/common/settings';
+} from '@garcon/contract/chat-command-contracts';
+import { runtimeProofPayload } from '@garcon/contract/server-runtime';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS } from '@garcon/contract/settings';
 import { GarconClient, GarconHttpError, GarconTransportError } from '../garcon-client.js';
 
 const connection = {

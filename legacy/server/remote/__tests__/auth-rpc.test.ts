@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { AgentAuthLoginStatus } from '@garcon/common/agent-auth';
+import type { AgentAuthLoginStatus } from '@garcon/contract/agent-auth';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { integrationFixture } from './integration-fixture.js';
 import { RUNTIME_BACKENDS, runtimeAdapter } from './runtime-adapter.js';

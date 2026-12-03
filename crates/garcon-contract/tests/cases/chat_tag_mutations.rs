@@ -13,7 +13,7 @@ fn chat_tag_mutation_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-tag-mutations"
         ),
-        "common/chat-tag-mutations.ts",
+        "contract/chat-tag-mutations.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parsePrimaryWsServerMessage } from '../../../common/ws-protocol.js';
+import { parsePrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { commandBuild, originalBuild, startServer } from '../../../parity/src/environment.js';
 import tags from '../../../parity/scenarios/chat-tags.json';
 import parents from '../../../parity/scenarios/chat-parent.json';

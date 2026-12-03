@@ -11,7 +11,7 @@ import {
   UpdatePlanToolUseMessage,
   UnknownToolUseMessage,
   type ToolUseChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeToolInput, normalizeTodoItems } from '@garcon/server-agent-common/shared/normalize-util';
 import { convertCodexSubagentToolUse } from './subagent-tool-use.js';
 import { codexHistoricalUserInput } from './user-input.js';

@@ -1,5 +1,5 @@
-import type { CommandWorkingDirectory } from '../../../../common/command-output.js';
-import type { AgentAttachment } from '../../../../common/agent-execution.js';
+import type { CommandWorkingDirectory } from '../../../../contract/command-output.js';
+import type { AgentAttachment } from '../../../../contract/agent-execution.js';
 import type {
   AgentEstablishedSession,
   AgentFinalResponse,
@@ -12,7 +12,7 @@ import type {
   CliRowMessage,
   ErrorMessage,
   UserMessage,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 import {
   isCliBodyDisclosure,
   isCliPresentation,
@@ -20,19 +20,19 @@ import {
   type CliBodyDisclosure,
   type CliPresentation,
   type CliRowFormat,
-} from '../../../../common/cli-presentation.js';
-import type { JsonObject } from '../../../../common/json.js';
-import { isCommandCorrelationIdWithinLimit } from '../../../../common/command-request-validation.js';
+} from '../../../../contract/cli-presentation.js';
+import type { JsonObject } from '../../../../contract/json.js';
+import { isCommandCorrelationIdWithinLimit } from '../../../../contract/command-request-validation.js';
 import {
   isPreambleId,
   normalizePreambleTitle,
   PREAMBLE_MAX_COUNT,
   type PendingPreambleBoundary,
   type Preamble,
-} from '../../../../common/preambles.js';
-import type { PreamblePrefixReceipt } from '../../../../common/preamble-prefix.js';
-import { parseAgentCommandOutcome, type AgentCommandOutcomeNoticeDetail } from '../../../../common/garcon-command-results.js';
-import { parseStoredTicketCommandOutcome, type TicketCommandOutcome } from '../../../../common/garcon-ticket-result.js';
+} from '../../../../contract/preambles.js';
+import type { PreamblePrefixReceipt } from '../../../../contract/preamble-prefix.js';
+import { parseAgentCommandOutcome, type AgentCommandOutcomeNoticeDetail } from '../../../../contract/garcon-command-results.js';
+import { parseStoredTicketCommandOutcome, type TicketCommandOutcome } from '../../../../contract/garcon-ticket-result.js';
 
 export type LedgerTicketCommandOutcomeDetail = TicketCommandOutcome & {
   readonly nativeResultInput?: true;

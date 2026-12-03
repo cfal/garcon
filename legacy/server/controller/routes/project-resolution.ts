@@ -2,13 +2,13 @@ import {
   type ProjectResolutionResponse,
   type ProjectTarget,
   type ProjectInspector,
-} from '../../../../common/project-resolution.js';
-import { parseChatId } from '../../../../common/chat-id.js';
+} from '../../../../contract/project-resolution.js';
+import { parseChatId } from '../../../../contract/chat-id.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';
-import { effectiveExecutorId, parseExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId, parseExecutorId } from '../../../../contract/executors.js';
 
 interface ProjectResolutionRouteDeps {
   registry: Pick<IChatRegistry, 'getChat'>;

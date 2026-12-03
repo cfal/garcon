@@ -1,4 +1,4 @@
-//! Ports `common/executors.ts`.
+//! Ports `contract/executors.ts`.
 
 use std::sync::LazyLock;
 

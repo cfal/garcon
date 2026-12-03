@@ -1,4 +1,4 @@
-import { parseAgentRunCommandRequest } from '../../../../common/chat-command-contracts.ts';
+import { parseAgentRunCommandRequest } from '../../../../contract/chat-command-contracts.ts';
 import { agentRunCommandPayload, runOptionsForCommand } from '../../../../legacy/server/controller/agents/agent-run-command-input.ts';
 
 export function agentRunCommandPayloadTrace(overrides: Record<string, unknown>) {

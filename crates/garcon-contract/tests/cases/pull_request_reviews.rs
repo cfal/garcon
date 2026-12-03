@@ -15,7 +15,7 @@ fn pull_request_review_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/pull-request-reviews"
         ),
-        "common/pull-request-reviews.ts",
+        "contract/pull-request-reviews.ts",
         |function, args| {
             let string = |i: usize| {
                 text(function, args.get(i))?.ok_or_else(|| CaseError::unhandled(function))

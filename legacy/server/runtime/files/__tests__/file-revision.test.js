@@ -11,7 +11,7 @@ import {
   readVersionedFile,
   writeVersionedTextFile,
 } from '../file-revision.ts';
-import { isFileRevision } from '../../../../../common/file-contracts.ts';
+import { isFileRevision } from '../../../../../contract/file-contracts.ts';
 
 let directory;
 let filePath;

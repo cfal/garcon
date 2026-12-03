@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { AssistantMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../../contract/chat-types.ts';
 import { createForkedChat } from '../../../../legacy/server/controller/chats/fork-chat.ts';
 import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../../legacy/server/controller/ledger/contracts.ts';

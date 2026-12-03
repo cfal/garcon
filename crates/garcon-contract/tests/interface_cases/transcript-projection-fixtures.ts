@@ -1,4 +1,4 @@
-import { selectPrioritizedProjection } from '../../../../common/transcript-projection.ts';
+import { selectPrioritizedProjection } from '../../../../contract/transcript-projection.ts';
 
 const cost = (text: string) => text.length;
 const entry = (level: number, turn: number, text: string) => ({ level, turn, text });

@@ -8,7 +8,7 @@ import {
   TranscriptNoticeMessage,
   ToolResultMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { renderTranscriptExportMarkdown } from '../markdown.ts';
 
 const AT = '2026-08-23T00:00:00.000Z';

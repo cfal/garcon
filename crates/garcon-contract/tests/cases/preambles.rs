@@ -12,7 +12,7 @@ use crate::helpers::{plain, recorded_cases};
 fn preambles_cases_match() {
     recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/preambles"),
-        "common/preambles.ts",
+        "contract/preambles.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             match function {

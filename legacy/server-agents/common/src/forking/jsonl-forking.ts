@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
-import type { ChatMessage } from '@garcon/common/chat-types';
-import type { JsonObject } from '@garcon/common/json';
-import { retargetNativeSeedReceiptIfPreserved } from '@garcon/common/transcript-seed';
+import type { ChatMessage } from '@garcon/contract/chat-types';
+import type { JsonObject } from '@garcon/contract/json';
+import { retargetNativeSeedReceiptIfPreserved } from '@garcon/contract/transcript-seed';
 import {
   AgentIntegrationError,
   getNativeMessageRevisionSource,

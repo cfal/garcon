@@ -1,7 +1,7 @@
 import type { ExecutionFileTarget, ExecutionFilesService, ExecutionFileRead } from '@garcon/server-agent-interface';
-import { MAX_FILE_VIEW_BYTES } from '../../../../common/file-contracts.js';
+import { MAX_FILE_VIEW_BYTES } from '../../../../contract/file-contracts.js';
 import { DomainError } from '../../common/domain-error.js';
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 
 type Call<Q, R> = { readonly request: Q; readonly result: R };
 type Method<K extends keyof ExecutionFilesService> = Call<Parameters<ExecutionFilesService[K]>[0], Awaited<ReturnType<ExecutionFilesService[K]>>>;

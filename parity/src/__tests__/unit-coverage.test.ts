@@ -59,7 +59,7 @@ test('counts declarations, not words inside titles, strings, regular expressions
 
 test('recognises only unit test files below the four original areas', () => {
   for (const file of [
-    'legacy/cli/__tests__/args.test.ts', 'common/__tests__/json.test.js', 'legacy/server/__tests__/server.test.ts',
+    'legacy/cli/__tests__/args.test.ts', 'contract/__tests__/json.test.js', 'legacy/server/__tests__/server.test.ts',
     'legacy/server/controller/ledger/__tests__/service.test.js', 'legacy/server-agents/codex/src/__tests__/index.test.ts',
     'integration-tests/none/spec.spec.tsx',
   ]) {
@@ -137,26 +137,26 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
   try {
     write('crates/garcon-cli/tests/args.rs', '#[test]\nfn a() {}\n#[test]\nfn b() {}\n');
     write('legacy/cli/__tests__/args.test.ts', "test('a', () => {});\ntest('b', () => {});\n");
-    write('common/__tests__/json.test.js', "test('a', () => {});\n");
-    write('common/__tests__/leftover.test.js', "test('a', () => {});\n");
+    write('contract/__tests__/json.test.js', "test('a', () => {});\n");
+    write('contract/__tests__/leftover.test.js', "test('a', () => {});\n");
     write('crates/garcon-cli/tests/unit-coverage.md', header
       + row('legacy/cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
-      + row('common/__tests__/json.test.js', 1, 'suite', '`json` cases'));
+      + row('contract/__tests__/json.test.js', 1, 'suite', '`json` cases'));
     write('crates/garcon-contract/tests/unit-coverage.md', header
-      + row('common/__tests__/json.test.js', 3, 'unreviewed', '')
-      + row('common/__tests__/retired.test.js', 1, 'not applicable', 'Removed upstream.'));
+      + row('contract/__tests__/json.test.js', 3, 'unreviewed', '')
+      + row('contract/__tests__/retired.test.js', 1, 'not applicable', 'Removed upstream.'));
     write('legacy/server/__tests__/unrowed.test.ts', "test('a', () => {});\n");
     expect(listOriginalTestFiles(fixture)).toEqual([
-      'common/__tests__/json.test.js',
-      'common/__tests__/leftover.test.js',
+      'contract/__tests__/json.test.js',
+      'contract/__tests__/leftover.test.js',
       'legacy/cli/__tests__/args.test.ts',
       'legacy/server/__tests__/unrowed.test.ts',
     ]);
     const review = reviewUnitCoverage(fixture);
     expect(review.problems).toEqual([
-      'crates/garcon-contract/tests/unit-coverage.md:3: "common/__tests__/json.test.js" already has a row in crates/garcon-cli/tests/unit-coverage.md',
-      'crates/garcon-contract/tests/unit-coverage.md:4: "common/__tests__/retired.test.js" does not exist',
-      'no row for common/__tests__/leftover.test.js (1 test)',
+      'crates/garcon-contract/tests/unit-coverage.md:3: "contract/__tests__/json.test.js" already has a row in crates/garcon-cli/tests/unit-coverage.md',
+      'crates/garcon-contract/tests/unit-coverage.md:4: "contract/__tests__/retired.test.js" does not exist',
+      'no row for contract/__tests__/leftover.test.js (1 test)',
       'no row for legacy/server/__tests__/unrowed.test.ts (1 test)',
     ]);
     expect(review.domains).toEqual([
@@ -167,16 +167,16 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
 
     write('crates/garcon-cli/tests/unit-coverage.md', header
       + row('legacy/cli/__tests__/args.test.ts', 1, 'tests', '`args.rs`: `a`')
-      + row('common/__tests__/json.test.js', 1, 'unreviewed', '')
-      + row('common/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
+      + row('contract/__tests__/json.test.js', 1, 'unreviewed', '')
+      + row('contract/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
     write('crates/garcon-contract/tests/unit-coverage.md', header
       + row('legacy/server/__tests__/unrowed.test.ts', 1, 'recording', '`cases/unrowed`: 4 cases'));
     const complete = reviewUnitCoverage(fixture);
     expect(complete.problems).toEqual(['crates/garcon-cli/tests/unit-coverage.md:3: "legacy/cli/__tests__/args.test.ts" declares 2 tests, the row says 1']);
     write('crates/garcon-cli/tests/unit-coverage.md', header
       + row('legacy/cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
-      + row('common/__tests__/json.test.js', 1, 'unreviewed', '')
-      + row('common/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
+      + row('contract/__tests__/json.test.js', 1, 'unreviewed', '')
+      + row('contract/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
     const settled = reviewUnitCoverage(fixture);
     expect(settled.problems).toEqual([]);
     expect(settled.domains).toEqual([

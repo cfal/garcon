@@ -109,7 +109,7 @@ describe('server ownership boundaries', () => {
 
   test('uses executor terminology at the public command and runtime-discovery boundaries', () => {
     expect(readFileSync(join(server, 'main.ts'), 'utf8')).toContain("process.argv[2] === 'executor'");
-    expect(readFileSync(join(root, 'common/cli-runtime-paths.ts'), 'utf8')).toContain("'controller' | 'executor'");
+    expect(readFileSync(join(root, 'contract/cli-runtime-paths.ts'), 'utf8')).toContain("'controller' | 'executor'");
     expect(readFileSync(join(server, 'remote/worker.ts'), 'utf8')).toContain("process.env.GARCON_RUNTIME = 'executor'");
   });
 });

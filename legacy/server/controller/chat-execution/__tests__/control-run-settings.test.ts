@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import { KeyedPromiseLock } from '../../../common/keyed-lock.js';
 import { ChatExecutionCoordinator } from '../chat-execution-coordinator.js';
 import { InMemoryChatExecutionControlRepository } from '../chat-execution-control-repository.js';

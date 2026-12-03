@@ -1,17 +1,17 @@
-import { GIT_REF_RESULT_LIMITS } from '../../../../common/git-refs.js';
+import { GIT_REF_RESULT_LIMITS } from '../../../../contract/git-refs.js';
 import type {
   GitRefKind,
   GitRefOption,
   GitRefsResponse,
   GitRefSort,
-} from '../../../../common/git-refs.js';
+} from '../../../../contract/git-refs.js';
 
 export { GIT_REF_RESULT_LIMITS };
 export type { GitRefKind, GitRefOption, GitRefsResponse, GitRefSort };
 
-import type * as SharedGit from '../../../../common/git.js';
-export * from '../../../../common/git.js';
-import type { GitChangeKind, GitReviewMode, GitStageMode, GitFileReviewCategory, GitDiffLimitReason, GitReviewBodyState, GitReviewLimitReason, DiffStats, ChangeFacet, CompatibleTreeFields, TreeNode, GitTreeStatsState, ChangesTreeResult, GitCommitResult, CommitMessageGenerationResult, GitRenderedDiffRowKind, GitRenderedDiffRow, GitRenderedHunk, GitReviewDocumentLimits, GitReviewCollectionLimit, GitReviewFileSummary, GitReviewDocumentSummary, GitReviewFilePatchBody, GitReviewBodyPurpose, GitReviewDocumentFileBodiesReady, GitReviewDocumentFileBodiesStale, GitReviewDocumentFileBodiesExpired, GitReviewDocumentFileBodiesResponse, GitHistoryCommitListResponse, GitHistoryCommitListItem, GitCommitDetails, GitCommitParentOption, GitCommitFileStatus, GitCommitFileSummary, GitCommitSnapshotReady, GitCommitSnapshotNotFound, GitCommitSnapshotResponse, GitDiffFileRequest, GitComparisonMode, GitComparisonRevisionEndpoint, GitComparisonWorkingTreeEndpoint, GitComparisonFromEndpoint, GitComparisonToEndpoint, GitResolvedComparisonRevision, GitResolvedComparisonWorkingTree, GitResolvedComparisonTo, GitComparisonSnapshotReady, GitComparisonSnapshotNotFound, GitComparisonSnapshotNoMergeBase, GitComparisonSnapshotWorkingTreeChanging, GitComparisonSnapshotResponse, GitComparisonRevisionExpectation, GitComparisonWorkingTreeExpectation, GitComparisonFreshnessToExpectation, GitComparisonFreshnessReady, GitComparisonFreshnessNotFound, GitComparisonFreshnessResponse, GitComparisonFileRequest, GitWorkbenchSnapshotTarget, GitWorkbenchSnapshotReady, GitWorkbenchSnapshotNotRepository, GitWorkbenchSnapshotResponse, GitWorkingTreeFingerprintResponse, GitWorkingTreeFingerprintReady, GitWorkingTreeFingerprintNotRepository, GitWorkingTreeFingerprintUnknown, GitQuickSummaryResponse, GitQuickSummaryReady, GitQuickSummaryNotRepository, GitQuickSummaryUnknown, WorktreeInfo, RepoInfo, TargetCandidate, GitConflictStatus, GitConflictFile, GitConflictContentLimitReason, GitConflictContent, GitConflictDetails, GitStashEntry, GitFileHistoryEntry, GitBlameLine, GitGraphCommit, RemoteInfo } from '../../../../common/git.js';
+import type * as SharedGit from '../../../../contract/git.js';
+export * from '../../../../contract/git.js';
+import type { GitChangeKind, GitReviewMode, GitStageMode, GitFileReviewCategory, GitDiffLimitReason, GitReviewBodyState, GitReviewLimitReason, DiffStats, ChangeFacet, CompatibleTreeFields, TreeNode, GitTreeStatsState, ChangesTreeResult, GitCommitResult, CommitMessageGenerationResult, GitRenderedDiffRowKind, GitRenderedDiffRow, GitRenderedHunk, GitReviewDocumentLimits, GitReviewCollectionLimit, GitReviewFileSummary, GitReviewDocumentSummary, GitReviewFilePatchBody, GitReviewBodyPurpose, GitReviewDocumentFileBodiesReady, GitReviewDocumentFileBodiesStale, GitReviewDocumentFileBodiesExpired, GitReviewDocumentFileBodiesResponse, GitHistoryCommitListResponse, GitHistoryCommitListItem, GitCommitDetails, GitCommitParentOption, GitCommitFileStatus, GitCommitFileSummary, GitCommitSnapshotReady, GitCommitSnapshotNotFound, GitCommitSnapshotResponse, GitDiffFileRequest, GitComparisonMode, GitComparisonRevisionEndpoint, GitComparisonWorkingTreeEndpoint, GitComparisonFromEndpoint, GitComparisonToEndpoint, GitResolvedComparisonRevision, GitResolvedComparisonWorkingTree, GitResolvedComparisonTo, GitComparisonSnapshotReady, GitComparisonSnapshotNotFound, GitComparisonSnapshotNoMergeBase, GitComparisonSnapshotWorkingTreeChanging, GitComparisonSnapshotResponse, GitComparisonRevisionExpectation, GitComparisonWorkingTreeExpectation, GitComparisonFreshnessToExpectation, GitComparisonFreshnessReady, GitComparisonFreshnessNotFound, GitComparisonFreshnessResponse, GitComparisonFileRequest, GitWorkbenchSnapshotTarget, GitWorkbenchSnapshotReady, GitWorkbenchSnapshotNotRepository, GitWorkbenchSnapshotResponse, GitWorkingTreeFingerprintResponse, GitWorkingTreeFingerprintReady, GitWorkingTreeFingerprintNotRepository, GitWorkingTreeFingerprintUnknown, GitQuickSummaryResponse, GitQuickSummaryReady, GitQuickSummaryNotRepository, GitQuickSummaryUnknown, WorktreeInfo, RepoInfo, TargetCandidate, GitConflictStatus, GitConflictFile, GitConflictContentLimitReason, GitConflictContent, GitConflictDetails, GitStashEntry, GitFileHistoryEntry, GitBlameLine, GitGraphCommit, RemoteInfo } from '../../../../contract/git.js';
 
 export interface GitCommandResult {
   stdout: string;
@@ -39,8 +39,8 @@ export interface GitCommandTrace {
   aborted?: boolean;
 }
 
-import type { GitReviewRouteMetrics } from '../../../../common/git-diagnostics.js';
-export type { GitReviewRouteMetrics, GitReviewRoutePhase, GitReviewRoutePhaseName } from '../../../../common/git-diagnostics.js';
+import type { GitReviewRouteMetrics } from '../../../../contract/git-diagnostics.js';
+export type { GitReviewRouteMetrics, GitReviewRoutePhase, GitReviewRoutePhaseName } from '../../../../contract/git-diagnostics.js';
 
 export interface GitProcessError extends Error {
   code?: number;

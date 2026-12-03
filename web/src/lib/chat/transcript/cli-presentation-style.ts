@@ -1,4 +1,4 @@
-import type { CliPresentationStyle } from '@garcon/common/cli-presentation';
+import type { CliPresentationStyle } from '@garcon/contract/cli-presentation';
 import * as m from '$lib/paraglide/messages.js';
 import { chatEventCardSurfaceClass } from './chat-event-card-style';
 

@@ -1,12 +1,12 @@
 import { appendFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatDetailsResponse } from '../../common/chat-details.js';
-import type { TranscriptExportResponse } from '../../common/chat-export-contracts.js';
-import type { AddChatRowRequest, AddChatRowResponse } from '../../common/chat-row-contracts.js';
-import type { ReadTextResponse } from '../../common/file-contracts.js';
-import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../common/terminal.js';
-import type { PrimaryWsServerMessage } from '../../common/ws-protocol.js';
+import type { ChatDetailsResponse } from '../../contract/chat-details.js';
+import type { TranscriptExportResponse } from '../../contract/chat-export-contracts.js';
+import type { AddChatRowRequest, AddChatRowResponse } from '../../contract/chat-row-contracts.js';
+import type { ReadTextResponse } from '../../contract/file-contracts.js';
+import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../contract/terminal.js';
+import type { PrimaryWsServerMessage } from '../../contract/ws-protocol.js';
 import { ExecutionBackendFixture } from '../../integration-tests/support/execution-backend.js';
 import { FakeChatCompletionsModel, chatCompletionsText } from '../../integration-tests/support/fake-chat-completions-model.js';
 import { GarconTestClient } from '../../integration-tests/support/garcon-client.js';

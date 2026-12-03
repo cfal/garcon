@@ -7,8 +7,8 @@ import {
   parseAgentCliUpdateStatus,
   type AgentCliUpdatesResponse,
   type AgentCliUpdateStatus,
-} from '../../../common/agent-cli-update.js';
-import type { HttpErrorResponse } from '../../../common/http-error.js';
+} from '../../../contract/agent-cli-update.js';
+import type { HttpErrorResponse } from '../../../contract/http-error.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import {
   withIntegrationFixture,

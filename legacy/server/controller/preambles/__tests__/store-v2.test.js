@@ -7,7 +7,7 @@ import {
   PREAMBLE_ID_LIFETIME_MAX_COUNT,
   PREAMBLE_MAX_COUNT,
   PREAMBLES_FILE_MAX_BYTES,
-} from '../../../../../common/preambles.js';
+} from '../../../../../contract/preambles.js';
 import { PreambleCatalogCommittedUnknownError, PreambleStore } from '../store.ts';
 
 const createdDirectories = [];

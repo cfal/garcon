@@ -4,7 +4,7 @@ import {
   chatMatchesBoardColumn,
   type ChatBoardColumn,
   type ChatBoardCatalog,
-} from '../../../../common/chat-boards.js';
+} from '../../../../contract/chat-boards.js';
 import type {
   ApplyChatTagDeltaRequest,
   ChatTagTransitionTarget,
@@ -12,9 +12,9 @@ import type {
   RecoverChatTagsResponse,
   ReplaceChatTagsRequest,
   TransitionChatTagsRequest,
-} from '../../../../common/chat-tag-mutations.js';
-import { normalizeTags } from '../../../../common/tags.js';
-import type { SetChatTagsRequest, SetChatTagsResponse } from '../../../../common/chat-tags-contracts.js';
+} from '../../../../contract/chat-tag-mutations.js';
+import { normalizeTags } from '../../../../contract/tags.js';
+import type { SetChatTagsRequest, SetChatTagsResponse } from '../../../../contract/chat-tags-contracts.js';
 import type { ChatBoardService } from '../chat-boards/service.js';
 import { ChatBoardDomainError } from '../chat-boards/errors.js';
 import type { KeyedPromiseLock } from '../../common/keyed-lock.js';

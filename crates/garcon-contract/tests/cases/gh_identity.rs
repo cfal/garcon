@@ -1,4 +1,4 @@
-//! The recorded cases of `common/gh-identity.ts`.
+//! The recorded cases of `contract/gh-identity.ts`.
 
 use garcon_cases::{CaseError, round_tripped, unknown};
 use garcon_contract::gh::GhRepositoryIdentity;
@@ -58,7 +58,7 @@ fn gh_identity_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/gh-identity"
         ),
-        "common/gh-identity.ts",
+        "contract/gh-identity.ts",
         dispatch_gh_identity,
     );
 }

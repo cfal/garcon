@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from '@garcon/common/usage';
+import type { UsageTokenTotals } from '@garcon/contract/usage';
 
 export type UsageSpeed = 'standard' | 'fast' | 'ultrafast' | 'flex' | 'unknown';
 

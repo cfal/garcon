@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { PullRequestSummary } from '../../../../common/gh.js';
+import type { PullRequestSummary } from '../../../../contract/gh.js';
 import {
   PULL_REQUEST_REVIEW_MAX_RUNNING,
   PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES,
@@ -7,9 +7,9 @@ import {
   isActivePullRequestReviewRun,
   parseReviewedCommit,
   renderPullRequestReviewPrompt,
-} from '../../../../common/pull-request-reviews.js';
-import { normalizeTags } from '../../../../common/tags.js';
-import { isStopSatisfied } from '../../../../common/chat-stop.js';
+} from '../../../../contract/pull-request-reviews.js';
+import { normalizeTags } from '../../../../contract/tags.js';
+import { isStopSatisfied } from '../../../../contract/chat-stop.js';
 import { errorMessage } from '../../common/errors.js';
 import { createLogger } from '../../common/log.js';
 import type { ChatIdAllocator } from '../chats/chat-id-allocator.js';

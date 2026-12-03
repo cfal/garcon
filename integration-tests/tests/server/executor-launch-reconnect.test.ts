@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentEndpointSelection } from '../../../common/agent-execution.js';
-import { AssistantMessage } from '../../../common/chat-types.js';
+import type { AgentEndpointSelection } from '../../../contract/agent-execution.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
 import type { AgentRuntimeEvent } from '../../../legacy/server-agents/common/src/execution/runtime-events.js';
 import { resolveAgentEndpoint } from '../../../legacy/server-agents/common/src/execution/resolve-endpoint.js';
 import {

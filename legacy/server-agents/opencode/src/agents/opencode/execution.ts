@@ -1,4 +1,4 @@
-import { receiptForCarriedContext } from '@garcon/common/transcript-seed';
+import { receiptForCarriedContext } from '@garcon/contract/transcript-seed';
 import { createArtificialNativePath } from '@garcon/server-agent-common/chats/artificial-native-path';
 import {
   runtimeOperation,

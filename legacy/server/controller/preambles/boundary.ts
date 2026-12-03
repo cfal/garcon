@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type {
   PendingPreambleBoundary,
   PreambleBoundaryKind,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 
 export interface PreambleBoundaryBinding {
   readonly agentOwnershipEpoch: string;

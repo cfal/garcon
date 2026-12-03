@@ -1,4 +1,4 @@
-import { parseAddChatRowRequest } from '../../../../common/chat-row-contracts.js';
+import { parseAddChatRowRequest } from '../../../../contract/chat-row-contracts.js';
 
 export function parseChatRowJson(text: string) {
   return parseAddChatRowRequest(JSON.parse(text));

@@ -1,4 +1,4 @@
-//! The recorded cases of `common/file-contracts.ts`.
+//! The recorded cases of `contract/file-contracts.ts`.
 
 use garcon_cases::{CaseError, text, unknown};
 use garcon_contract::file_contracts::{
@@ -71,7 +71,7 @@ fn file_contracts_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/file-contracts"
         ),
-        "common/file-contracts.ts",
+        "contract/file-contracts.ts",
         dispatch_file_contracts,
     );
 }

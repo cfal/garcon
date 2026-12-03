@@ -1,5 +1,5 @@
-import type { Ticket, TicketComment, TicketErrorCode } from '../../../../common/tickets.js';
-import { TICKET_LIMITS } from '../../../../common/tickets.js';
+import type { Ticket, TicketComment, TicketErrorCode } from '../../../../contract/tickets.js';
+import { TICKET_LIMITS } from '../../../../contract/tickets.js';
 import type { HttpRouteContext, ServerPrincipal } from '../lib/http-route-types.js';
 import { isDomainError } from '../../common/domain-error.js';
 import { createLogger } from '../../common/log.js';

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { GhStatusResponse } from '../../../common/gh.js';
+import type { GhStatusResponse } from '../../../contract/gh.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 test('mobile opens the global PR inbox despite a cached failed GitHub check', async () => {

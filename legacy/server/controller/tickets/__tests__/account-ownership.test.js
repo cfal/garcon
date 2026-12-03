@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ticketFixture } from './fixture.js';
 import { deriveTicketCaller, ticketFingerprint } from '../contracts.js';
-import { parseTicketMutationPayload } from '../../../../../common/ticket-commands.js';
-import { normalizeStoredTicketRequest } from '../../../../../common/ticket-stored.js';
+import { parseTicketMutationPayload } from '../../../../../contract/ticket-commands.js';
+import { normalizeStoredTicketRequest } from '../../../../../contract/ticket-stored.js';
 
 let fixture;
 afterEach(() => fixture?.cleanup());

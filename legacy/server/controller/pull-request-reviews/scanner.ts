@@ -1,14 +1,14 @@
 import { AgentCallError } from '@garcon/server-agent-interface';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import { ghRepositoryIdentity, sameGhRepository } from '../../../../common/gh-identity.js';
-import { GH_DETAIL_TIMEOUT_MS } from '../../../../common/git-execution.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import { ghRepositoryIdentity, sameGhRepository } from '../../../../contract/gh-identity.js';
+import { GH_DETAIL_TIMEOUT_MS } from '../../../../contract/git-execution.js';
 import {
   PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES,
   type PullRequestAutoReviewStatus,
   type PullRequestReviewRepository,
   type PullRequestReviewScan,
-} from '../../../../common/pull-request-reviews.js';
+} from '../../../../contract/pull-request-reviews.js';
 import { isDomainError } from '../../common/domain-error.js';
 import { errorMessage } from '../../common/errors.js';
 import { createLogger } from '../../common/log.js';

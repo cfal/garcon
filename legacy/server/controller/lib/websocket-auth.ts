@@ -2,7 +2,7 @@ import {
   GARCON_WS_PROTOCOL,
   bearerTokenFromWebSocketProtocolHeader,
   webSocketProtocolHeaderContains,
-} from '../../../../common/ws-auth.ts';
+} from '../../../../contract/ws-auth.ts';
 import { getTokenFromRequest } from '../../common/http-body.js';
 
 export function getWebSocketAuthToken(request: Request): string | null {

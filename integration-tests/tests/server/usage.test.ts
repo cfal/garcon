@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseUsageSummary, type UsageSummary } from '../../../common/usage.js';
+import { parseUsageSummary, type UsageSummary } from '../../../contract/usage.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

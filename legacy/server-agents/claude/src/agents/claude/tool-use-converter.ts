@@ -26,9 +26,9 @@ import {
   UnknownToolUseMessage,
   type AskUserQuestionPrompt,
   type ToolUseChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeTodoItems } from '@garcon/server-agent-common/shared/normalize-util';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 
 function asObject(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};

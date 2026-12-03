@@ -1,20 +1,20 @@
-import type { AsyncQuestionReply } from '@garcon/common/async-user-questions';
-import type { AgentAttachment, AgentEndpointSelection } from '@garcon/common/agent-execution';
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
-import type { ApiProtocol } from '@garcon/common/api-providers';
+import type { AsyncQuestionReply } from '@garcon/contract/async-user-questions';
+import type { AgentAttachment, AgentEndpointSelection } from '@garcon/contract/agent-execution';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
+import type { ApiProtocol } from '@garcon/contract/api-providers';
 import {
   normalizePermissionMode,
   normalizeThinkingMode,
   type PermissionMode,
   type ThinkingMode,
-} from '@garcon/common/chat-modes';
-import type { JsonObject } from '@garcon/common/json';
-import type { NativeSeedReceipt } from '@garcon/common/transcript-seed';
-import type { AgentCommandImage } from '@garcon/common/ws-requests';
+} from '@garcon/contract/chat-modes';
+import type { JsonObject } from '@garcon/contract/json';
+import type { NativeSeedReceipt } from '@garcon/contract/transcript-seed';
+import type { AgentCommandImage } from '@garcon/contract/ws-requests';
 import type { AgentExecutionContextV5, AgentNativeSessionRef, AgentResourceScope } from '@garcon/server-agent-interface';
 import type { CarryOverSegmentRef } from '../chats/registry-contracts.js';
 import type { TurnCommandType } from '../lib/turn-identity.js';
-import type { ChatPreambleSelection, PendingPreambleBoundary } from '@garcon/common/preambles';
+import type { ChatPreambleSelection, PendingPreambleBoundary } from '@garcon/contract/preambles';
 import type { TranscriptViewId } from '../ledger/contracts.js';
 
 export type { AgentCommandImage, PermissionMode, ThinkingMode };

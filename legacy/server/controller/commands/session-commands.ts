@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { AgentCallError } from '@garcon/server-agent-interface';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type {
   AgentInterruptAndSendResponse,
   AgentStopResponse,
@@ -9,15 +9,15 @@ import type {
   ProjectPathPatchResponse,
   AgentHandoffCommandRequest,
   AgentHandoffCommandResponse,
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 import {
   askUserQuestionDecisionValidationError,
   normalizeAskUserQuestionDecisionResponse,
-} from '../../../../common/ask-user-question-response.js';
+} from '../../../../contract/ask-user-question-response.js';
 import type { ChatRegistryEntry } from '../chats/registry-contracts.js';
 import { isDirectDelegatedChild } from '../chats/agent-delegation.js';
 import { applyPostAdmissionChatTags } from '../chats/post-admission-chat-tags.js';
-import { isStopSatisfied, type ChatStopOutcome, type ToolUseChatMessage } from '../../../../common/chat-types.js';
+import { isStopSatisfied, type ChatStopOutcome, type ToolUseChatMessage } from '../../../../contract/chat-types.js';
 import { prepareAgentHandoffCommand, assertAgentHandoffIdle } from '../agents/agent-handoff-command.js';
 import { runOptionsForCommand } from '../agents/agent-run-command-input.js';
 import { runProjectPathUpdateTransaction } from '../agents/project-path-update-transaction.js';

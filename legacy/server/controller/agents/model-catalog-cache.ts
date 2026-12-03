@@ -1,7 +1,7 @@
 import crypto from 'crypto';
-import type { ModelCatalogResponse } from '../../../../common/model-catalog.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import { isRecord } from '../../../../common/json.js';
+import type { ModelCatalogResponse } from '../../../../contract/model-catalog.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import { isRecord } from '../../../../contract/json.js';
 import type { ApiProviderService } from '../api-providers/service.js';
 import type { AgentRegistryServiceContract } from './registry.js';
 

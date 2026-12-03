@@ -1,4 +1,4 @@
-import type { Preamble, PreambleErrorCode } from '../../../../common/preambles.js';
+import type { Preamble, PreambleErrorCode } from '../../../../contract/preambles.js';
 import { preambleCatalogCompositionViolation } from './catalog-budget.js';
 
 export class PreambleDomainError extends Error {

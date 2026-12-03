@@ -1,4 +1,4 @@
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 
 export function parseOpenCodeModel(
   model: string | undefined,

@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.ts';
+import { isRecord } from '../../../../contract/json.ts';
 
 function count(value: unknown): boolean {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

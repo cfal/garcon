@@ -1,4 +1,4 @@
-//! Ports `common/generation-test-contracts.ts`.
+//! Ports `contract/generation-test-contracts.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};

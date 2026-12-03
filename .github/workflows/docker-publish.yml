@@ -6,7 +6,7 @@ on:
       - Dockerfile
       - .dockerignore
       - docker-compose*.yml
-      - common/**
+      - contract/**
       - web/**
       - '**/package.json'
       - bun.lock

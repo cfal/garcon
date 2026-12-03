@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ChatListRefreshRequestedMessage } from '../../../common/ws-events.js';
+import type { ChatListRefreshRequestedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 test('publishes committed model and execution settings to another connected client', async () => {
