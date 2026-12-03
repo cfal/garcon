@@ -7,7 +7,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{process_group::AppServerChild, *};
+use super::{ProcessGroupChild as AppServerChild, *};
 use crate::{
     app_server::{
         operation_routes::codex_operation,

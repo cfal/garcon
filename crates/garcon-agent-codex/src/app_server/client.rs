@@ -15,7 +15,11 @@ use futures::{
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, terminate_gracefully};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
 use garcon_agents_common::spawn_failure::spawn_failure_in;
+#[cfg(unix)]
+use garcon_base::log::Logger;
 use garcon_base::{
     errors::{NamedError, SharedDiagnosticError, error_metadata},
     event_loop::microtask_hop,
@@ -54,8 +58,6 @@ use super::{
     },
 };
 
-#[cfg(unix)]
-mod process_group;
 #[cfg(all(test, unix))]
 mod process_tests;
 
@@ -840,27 +842,25 @@ impl CodexAppServerClient {
             spawn_failure_in(executable, path, error)
         };
         #[cfg(unix)]
-        let mut owned = process_group::AppServerChild::spawn(&mut command).map_err(spawn_error)?;
-        #[cfg(unix)]
-        let child = &mut owned.child;
+        let mut owned = ProcessGroupChild::spawn(&mut command).map_err(spawn_error)?;
         #[cfg(windows)]
         let mut child = command.spawn().map_err(spawn_error)?;
-        let stdin = child.stdin.take().ok_or_else(stdin_unavailable)?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| message("Codex app-server stdout is unavailable"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| message("Codex app-server stderr is unavailable"))?;
+        #[cfg(unix)]
+        let (stdin, stdout, stderr) =
+            (owned.take_stdin(), owned.take_stdout(), owned.take_stderr());
+        #[cfg(windows)]
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let stdin = stdin.ok_or_else(stdin_unavailable)?;
+        let stdout = stdout.ok_or_else(|| message("Codex app-server stdout is unavailable"))?;
+        let stderr = stderr.ok_or_else(|| message("Codex app-server stderr is unavailable"))?;
         let (write_frames, frames) = mpsc::unbounded_channel();
         let (exit, exited) = watch::channel(None);
         #[cfg(windows)]
         let (signals, signal_commands) = mpsc::unbounded_channel();
         let proc = Rc::new(CodexAppServerProcess {
             #[cfg(unix)]
-            pid: owned.pid,
+            pid: owned.pid(),
             stdin: write_frames,
             exited,
             #[cfg(windows)]
@@ -903,7 +903,13 @@ impl CodexAppServerClient {
         let client = self.clone();
         tokio::task::spawn_local(async move {
             #[cfg(unix)]
-            let status = owned.reap().await;
+            let status = owned
+                .reap(|error| {
+                    create_logger(LOG_SCOPE).warn(&format!(
+                        "Could not signal the exited app-server's process group: {error}"
+                    ));
+                })
+                .await;
             #[cfg(windows)]
             let status = wait_child(&mut child, signal_commands).await;
             let code = status.map_or(1, exit_code);
