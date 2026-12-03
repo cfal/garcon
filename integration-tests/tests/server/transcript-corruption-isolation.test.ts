@@ -1,10 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { TranscriptSearchStatusMessage } from '../../../contract/ws-events.js';
 import { userContents } from '../../support/chat-assertions.js';
-import { UnavailableChatHistoryError } from '../../support/garcon-client.js';
+import { type GarconTestClient, UnavailableChatHistoryError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
+
+function waitForIndexedAppend(client: GarconTestClient, afterIndex: number, append: string) {
+  let rebuilding = false;
+  return client.waitForEvent((message): message is TranscriptSearchStatusMessage => {
+    if (message.type !== 'transcript-search-status') return false;
+    const { phase, chats, queuedJobs, resync } = message.status;
+    if (resync !== null || chats.total !== 2 || chats.indexed !== 1 || chats.failed !== 1
+      || chats.pending !== 0 || chats.unindexed !== 0) return false;
+    if (phase === 'rebuilding' && queuedJobs > 0) rebuilding = true;
+    return rebuilding && phase === 'degraded' && queuedJobs === 0;
+  }, `${append} search status (rebuilding then degraded, 0 jobs, 1 indexed and 1 failed)`, { afterIndex });
+}
 
 describe('transcript corruption isolation', () => {
   test('[TLV5-L11.01-SERVER-01] fences only the chat whose SQLite ledger is corrupt', async () => {
@@ -94,16 +107,30 @@ describe('transcript corruption isolation', () => {
         }],
         failedChatsOmittedCount: 0,
       });
+      const content = 'healthy-after-corruption';
+      const reply = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+      const inputCursor = fixture.client.markEvents();
       const healthyTurn = await fixture.client.runDirectChat({
         chatId: healthyChatId,
-        content: 'healthy-after-corruption',
+        content,
         agent: fixture.directAgents.openAi,
       });
-      await fixture.client.waitForTurnTerminal(healthyChatId, healthyTurn.turnId);
+      let replyCursor: number;
+      try {
+        await reply.received;
+        // The reply needs its own search phase edge even if the input indexes slowly.
+        await waitForIndexedAppend(fixture.client, inputCursor, 'healthy input append');
+        replyCursor = fixture.client.markEvents();
+      } finally {
+        reply.releaseEcho();
+      }
+      const terminal = await fixture.client.waitForTurnTerminal(healthyChatId, healthyTurn.turnId);
+      expect(terminal.type).toBe('agent-run-finished');
       expect(userContents((await fixture.client.getMessages(healthyChatId)).messages)).toEqual([
         'healthy-ledger-chat',
-        'healthy-after-corruption',
+        content,
       ]);
+      await waitForIndexedAppend(fixture.client, replyCursor, 'healthy reply append');
     }, { executorReadiness: 'primary-and-bulk' });
   });
 
