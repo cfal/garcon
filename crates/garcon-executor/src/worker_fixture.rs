@@ -95,14 +95,21 @@ impl WorkerFixture {
         })
     }
 
-    pub async fn start_cli_gateway(&self, data_dir: &str) -> ExecutorResult<()> {
+    pub async fn start_cli_gateway(
+        &self,
+        config_dir: &str,
+    ) -> ExecutorResult<garcon_ipc::Endpoint> {
         assert!(
             self.gateway.borrow().is_none(),
             "fixture gateway already started"
         );
+        let root = std::path::Path::new(config_dir);
+        tokio::fs::create_dir_all(root.join("executor")).await?;
+        let endpoint =
+            garcon_ipc::Endpoint::resolve(root, garcon_ipc::RuntimeKind::Executor).await?;
         let worker = Rc::downgrade(&self.worker);
         let gateway = CliGateway::start(
-            data_dir,
+            &endpoint,
             Rc::new(move || {
                 worker.upgrade().and_then(|worker| {
                     worker
@@ -115,7 +122,7 @@ impl WorkerFixture {
         )
         .await?;
         self.gateway.replace(Some(gateway));
-        Ok(())
+        Ok(endpoint)
     }
 
     pub fn journal_size(&self) -> usize {

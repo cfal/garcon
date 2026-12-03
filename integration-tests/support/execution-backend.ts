@@ -1,7 +1,7 @@
 import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { GarconProcess, isolatedEnvironment, pumpLines, type GarconProcessOptions } from './garcon-process.js';
+import { GarconProcess, forceWindowsIpcTeardown, isolatedEnvironment, pumpLines, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
 import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
@@ -61,7 +61,7 @@ function canListen(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
     server.once('error', () => resolve(false));
-    server.listen(port, '0.0.0.0', () => server.close(() => resolve(true)));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
   });
 }
 
@@ -124,8 +124,8 @@ export class ExecutorProcess {
     await mkdir(env.TMPDIR, { recursive: true });
     const child = Bun.spawn({
       cmd: [...launch.command,
-        ...(input.connection.kind === 'listen' ? ['--listen', String(input.connection.port)] : []),
-        ...(input.connection.kind === 'listen' && input.connection.bindAddress ? ['--bind-address', input.connection.bindAddress] : []),
+        ...(input.connection.kind === 'listen'
+          ? ['--listen', String(input.connection.port), '--bind-address', input.connection.bindAddress ?? '127.0.0.1'] : []),
         '--no-tls', '--config-dir', input.directories.config,
         '--project-base-dir', input.directories.project],
       cwd: input.repoRoot, env: { ...env, GARCON_CONTROLLER_URL: input.connection.kind === 'dial' ? input.connection.url : '' },
@@ -155,7 +155,13 @@ export class ExecutorProcess {
   }
   connected(): Promise<void> { return withTimeout(this.#connected.promise, 20_000, () => `Worker did not connect\n${this.logs.join('\n')}`); }
 
-  async stop(): Promise<void> {
+  async stop(mode?: FixtureStop): Promise<void> {
+    if (mode === 'windows-ipc-forced') {
+      this.assertNoUnexpectedExit();
+      await forceWindowsIpcTeardown(this.child, 'executor', this.launch.configDir, () => { this.#stopping = true; });
+      await withTimeout(Promise.allSettled(this.#pumps), 5_000, () => 'Windows executor log pipes remained open after forced teardown');
+      return;
+    }
     if (!this.#stopping && this.child.exitCode === null) {
       this.#stopping = true;
       this.child.kill('SIGTERM');
@@ -213,6 +219,12 @@ export class ExecutionBackendFixture {
       : options.port ?? await reusableListenPort(reservedPorts);
     if (this.backend === 'in-process') {
       const controller = await GarconProcess.start({ ...options, port });
+      try {
+        options.onListenerReady?.(controller.baseUrl);
+      } catch (error) {
+        await controller.stop().catch(() => undefined);
+        throw error;
+      }
       if (controller.pid !== null) this.executionProcessIds.add(controller.pid);
       return controller;
     }
@@ -227,13 +239,14 @@ export class ExecutionBackendFixture {
         const url = await this.#worker.listening();
         this.#workerLaunch = {
           ...this.#workerLaunch,
-          connection: { kind: 'listen', port: Number(new URL(url).port) },
+          connection: { ...connection, port: Number(new URL(url).port) },
         };
       }
     };
     let controller: GarconProcess | null = null;
     try {
       controller = await GarconProcess.start({ ...options, port });
+      options.onListenerReady?.(controller.baseUrl);
       this.#controllerUrl = controller.baseUrl;
       this.#controllerAuthToken = controller.authToken;
       if (this.backend === 'remote-controller-dials') {
@@ -323,11 +336,11 @@ export class ExecutionBackendFixture {
     throw new Error(`Controller did not initialize execution worker (${readiness})\n${this.logs.join('\n')}`);
   }
 
-  async stop(): Promise<void> {
+  async stop(mode?: FixtureStop): Promise<void> {
     const worker = this.#worker;
     this.#worker = null;
     if (worker) {
-      try { await worker.stop(); }
+      try { await worker.stop(mode); }
       finally { this.#completedLogs.push(...worker.logs); }
     }
   }

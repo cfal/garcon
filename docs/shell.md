@@ -225,6 +225,6 @@ garcon-cli start --agent shell --model notes --cwd /path/to/project 'A plain not
 garcon-cli start --agent shell --model notes-markdown --cwd /path/to/project '# A Markdown note'
 ```
 
-The same operations work through an executor's loopback CLI gateway when its
+The same operations work through an executor's private CLI gateway when its
 controller CLI grant is enabled. Observed shell status is retained
 in the transcript; CLI failure uses Garcon's ordinary failed-turn exit behavior.

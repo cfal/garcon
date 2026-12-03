@@ -38,7 +38,7 @@ import {
   strayLine,
   suiteStraySinks,
 } from './fixture-strays.js';
-import { GarconProcess } from './garcon-process.js';
+import { GarconProcess, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
 import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -84,6 +84,8 @@ export interface GarconRestartTimings {
 
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
+  /** Final disposal only, for Windows IPC tests that do not require orderly flushing. */
+  windowsFinalTeardown?: FixtureStop;
   executorReadiness?: ExecutorReadiness;
   /** Attaches before startup readiness for tests that observe startup progress. */
   observeStartupEvents?: boolean;
@@ -243,6 +245,7 @@ export class IntegrationFixture {
   readonly #redactSensitiveDiagnostics: boolean;
   readonly #serverEnvironment: Record<string, string>;
   readonly #workspaceName: string | undefined;
+  readonly #windowsFinalTeardown: FixtureStop | undefined;
   readonly #afterGarconStop?: (directories: IntegrationDirectories) => Promise<void>;
   readonly #extraDiagnostics?: (directories: IntegrationDirectories) => Record<string, unknown>;
   garcon: GarconProcess;
@@ -269,6 +272,7 @@ export class IntegrationFixture {
     redactSensitiveDiagnostics?: boolean;
     serverEnvironment?: Record<string, string>;
     workspaceName?: string;
+    windowsFinalTeardown?: FixtureStop;
     afterGarconStop?: (directories: IntegrationDirectories) => Promise<void>;
     extraDiagnostics?: (directories: IntegrationDirectories) => Record<string, unknown>;
   }) {
@@ -287,6 +291,7 @@ export class IntegrationFixture {
     this.#redactSensitiveDiagnostics = input.redactSensitiveDiagnostics === true;
     this.#serverEnvironment = { ...(input.serverEnvironment ?? {}) };
     this.#workspaceName = input.workspaceName;
+    this.#windowsFinalTeardown = process.platform === 'win32' ? input.windowsFinalTeardown : undefined;
     this.#afterGarconStop = input.afterGarconStop;
     this.#extraDiagnostics = input.extraDiagnostics;
   }
@@ -411,6 +416,7 @@ export class IntegrationFixture {
         serverEnvironment: controllerEnvironment,
         workspaceName: options.namedWorkspace,
         afterGarconStop: options.afterGarconStop ? () => options.afterGarconStop!(executionDirs) : undefined,
+        windowsFinalTeardown: options.windowsFinalTeardown,
         extraDiagnostics: options.extraDiagnostics ? () => options.extraDiagnostics!(executionDirs) : undefined,
       });
     } catch (error) {
@@ -481,6 +487,8 @@ export class IntegrationFixture {
     /** Observes startup events instead of waiting for the search startup barrier on this restart. */
     observeStartupEvents?: boolean;
     onTimings?: (timings: GarconRestartTimings) => void;
+    /** Reports the replacement browser listener before the worker readiness wait. */
+    onListenerReady?: GarconProcessOptions['onListenerReady'];
   } = {}): Promise<void> {
     const closeStarted = performance.now();
     await this.#closeClients();
@@ -493,7 +501,7 @@ export class IntegrationFixture {
     await options.beforeStart?.();
     const seededAt = performance.now();
     await this.#startReplacementGarcon(
-      undefined, options.beforeConnect, options.observeStartupEvents, options.onTimings !== undefined,
+      undefined, options.beforeConnect, options.observeStartupEvents, options.onTimings !== undefined, options.onListenerReady,
     );
     if (options.onTimings) {
       const timing = this.garcon.listenerTiming;
@@ -626,12 +634,12 @@ export class IntegrationFixture {
       errors.push(error);
     }
     try {
-      await this.garcon.stop();
+      await this.garcon.stop(this.#windowsFinalTeardown);
     } catch (error) {
       errors.push(error);
     }
     try {
-      await this.#backend.stop();
+      await this.#backend.stop(this.#windowsFinalTeardown);
     } catch (error) {
       errors.push(error);
     }
@@ -727,6 +735,7 @@ export class IntegrationFixture {
     beforeConnect?: GarconTestClientOptions['beforeConnect'],
     observeStartupEvents = false,
     probeListener = false,
+    onListenerReady?: GarconProcessOptions['onListenerReady'],
   ): Promise<void> {
     const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
@@ -739,6 +748,7 @@ export class IntegrationFixture {
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
       probeListener,
+      onListenerReady,
     }, this.#executorReadiness);
     this.garcon = started;
     this.client = await GarconTestClient.connect(started.baseUrl, {

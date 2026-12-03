@@ -76,6 +76,9 @@ jobs:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
         run: cargo test --locked --release
 
+      - name: Test local CLI IPC with two Linux accounts
+        run: bash scripts/test-unix-ipc-accounts.sh --release
+
       - name: Run the long transcript render comparisons
         shell: bash
         run: |
@@ -119,6 +122,35 @@ jobs:
 
       - name: Build the shipped binaries
         run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
+
+      - name: Build the CLI IPC test probe
+        run: cargo build --locked --profile dist -p garcon-cli --example ipc-restart-probe
+
+      - name: Exercise native CLI discovery over Unix sockets
+        run: bun crates/garcon-cli/tests/oracles/ipc-client.ts target/dist/garcon-cli
+
+      - name: Check private controller IPC and public browser isolation
+        run: |
+          bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/dist/garcon-controller target/dist/garcon-cli
+          bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/dist/garcon-controller target/dist/garcon-cli --configured-origin
+
+      - name: Test independent native CLI restarts in both dial directions
+        env:
+          GARCON_TEST_CONTROLLER: rust
+          GARCON_TEST_WORKER: rust
+          GARCON_TEST_RUST_CONTROLLER_BINARY: ${{ github.workspace }}/target/dist/garcon-controller
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/dist/garcon-executor
+          GARCON_TEST_RUST_CLI_BINARY: ${{ github.workspace }}/target/dist/garcon-cli
+          GARCON_TEST_RUST_CLI_PROBE: ${{ github.workspace }}/target/dist/examples/ipc-restart-probe
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/cli-ipc-restart.log"
+          bun test --max-concurrency=1 integration-tests/tests/server/executor-cli-ipc-restart.test.ts 2>&1 | tee "$log"
+          grep -Eq '^\s*4 pass\s*$' "$log"
+          if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then
+            echo 'No native CLI restart case may be skipped' >&2
+            exit 1
+          fi
 
       - name: Run native smoke suites
         env:

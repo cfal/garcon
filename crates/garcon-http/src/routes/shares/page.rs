@@ -43,7 +43,7 @@ pub fn create_shared_page_routes(
         async move {
             if share
                 .limiter
-                .check(request.headers(), Some(context.peer.ip()))
+                .check(request.headers(), context.peer_ip())
                 .is_err()
             {
                 return Ok(rate_limited().map(RouteBody::Buffered));
@@ -70,7 +70,7 @@ pub fn create_shared_page_routes(
         async move {
             if share
                 .limiter
-                .check(request.headers(), Some(context.peer.ip()))
+                .check(request.headers(), context.peer_ip())
                 .is_err()
             {
                 return Ok(rate_limited().map(RouteBody::Buffered));

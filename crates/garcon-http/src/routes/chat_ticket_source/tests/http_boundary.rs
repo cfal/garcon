@@ -21,7 +21,6 @@ use super::*;
 const PATH: &str = "/api/v1/chats/ticket-source";
 const CHAT: &str = "1000000000000001";
 const VIEW: &str = "11111111-1111-4111-8111-111111111111";
-const CAPABILITY: &str = "synthetic-source-capability";
 
 fn query() -> String {
     format!("chatId={CHAT}&transcriptViewId={VIEW}&ordinal=7")
@@ -61,6 +60,7 @@ struct Fixture {
     router: HttpRouter,
     exists: Rc<Cell<bool>>,
     ledger: Rc<Ledger>,
+    browser_token: String,
 }
 
 impl Fixture {
@@ -76,6 +76,14 @@ impl Fixture {
             Rc::new(BunPasswords),
             clock,
         ));
+        let browser_token = service
+            .register(
+                &json!({"username": "fixture", "password": "synthetic-passphrase"}),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .token;
         let exists = Rc::new(Cell::new(true));
         let known = exists.clone();
         let ledger = Rc::new(Ledger {
@@ -98,13 +106,14 @@ impl Fixture {
                 server_instance_id: None,
                 shutting_down: Rc::new(Cell::new(false)),
             },
-            Rc::new(HttpAuthentication::new(service, CAPABILITY.into())),
+            Rc::new(HttpAuthentication::new(service)),
         );
         Self {
             _root: root,
             router,
             exists,
             ledger,
+            browser_token,
         }
     }
 
@@ -112,7 +121,10 @@ impl Fixture {
         let request =
             Request::get(format!("{PATH}?{query}")).header(http::header::HOST, "localhost");
         let request = if authorized {
-            request.header(http::header::AUTHORIZATION, format!("Bearer {CAPABILITY}"))
+            request.header(
+                http::header::AUTHORIZATION,
+                format!("Bearer {}", self.browser_token),
+            )
         } else {
             request
         };

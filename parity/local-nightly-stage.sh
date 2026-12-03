@@ -16,6 +16,11 @@ fi
 export GARCON_TEST_RUST_CONTROLLER_BINARY="$dist/garcon-server"
 export GARCON_TEST_RUST_EXECUTOR_BINARY="$dist/garcon-executor"
 export GARCON_TEST_RUST_CLI_BINARY="$dist/garcon-cli"
+export GARCON_TEST_RUST_CLI_PROBE="$dist/examples/ipc-restart-probe"
+if [[ ! -x "$GARCON_TEST_RUST_CLI_PROBE" ]]; then
+  echo "Missing GARCON_TEST_RUST_CLI_PROBE at $GARCON_TEST_RUST_CLI_PROBE" >&2
+  exit 2
+fi
 unset GARCON_TEST_RUST_COMBINED_BINARY GARCON_TEST_TRACE_DIR
 
 mkdir -p -m 700 "$out"

@@ -34,6 +34,30 @@ jobs:
       - name: Check native Git for the executor RPC fixture
         run: git --version
 
+      - name: Test local CLI IPC with two Windows accounts
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $account = "garcon_ipc_$PID"
+          $password = [guid]::NewGuid().ToString() + 'gA7!'
+          Write-Output "::add-mask::$password"
+          $user = New-LocalUser -Name $account -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+          try {
+            $users = 'S-1-5-32-545'
+            if (-not (Get-LocalGroupMember -SID $users | Where-Object SID -eq $user.SID)) {
+              Add-LocalGroupMember -SID $users -Member $account
+            }
+            Write-Output "Windows version: $((Get-CimInstance Win32_OperatingSystem).Version)"
+            $env:GARCON_IPC_TEST_ACCOUNT = $account
+            $env:GARCON_IPC_TEST_PASSWORD = $password
+            $env:GARCON_IPC_REQUIRE_SECOND_ACCOUNT = '1'
+            cargo test --locked -p garcon-ipc --lib -- --show-output
+            $result = $LASTEXITCODE
+          } finally {
+            Remove-Item Env:GARCON_IPC_TEST_ACCOUNT, Env:GARCON_IPC_TEST_PASSWORD, Env:GARCON_IPC_REQUIRE_SECOND_ACCOUNT
+            Remove-LocalUser -Name $account
+          }
+          exit $result
+
       - name: Test the controller
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'controller-smoke.log'
@@ -82,10 +106,29 @@ jobs:
           cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
 
-      - name: Build the controller and executor
-        run: cargo build --locked -p garcon-controller -p garcon-executor
+      - name: Build the controller, executor, and CLI
+        run: |
+          cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked -p garcon-cli --example ipc-restart-probe
 
-      - name: Start both binaries and open and close a worker PTY
+      - name: Exercise the shipped CLI endpoints and a PowerShell PTY child
         run: |
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
-          bun scripts/smoke-rust-processes.js target/debug
+          bun scripts/smoke-rust-processes.js target/debug --cli-ipc
+
+      - name: Test shipped CLI dispatch and independent restarts in both dial directions
+        run: |
+          $env:GARCON_TEST_CONTROLLER = 'rust'
+          $env:GARCON_TEST_WORKER = 'rust'
+          $env:GARCON_TEST_RUST_CONTROLLER_BINARY = Join-Path $pwd 'target/debug/garcon-controller.exe'
+          $env:GARCON_TEST_RUST_EXECUTOR_BINARY = Join-Path $pwd 'target/debug/garcon-executor.exe'
+          $env:GARCON_TEST_RUST_CLI_BINARY = Join-Path $pwd 'target/debug/garcon-cli.exe'
+          $env:GARCON_TEST_RUST_CLI_PROBE = Join-Path $pwd 'target/debug/examples/ipc-restart-probe.exe'
+          Get-FileHash -Algorithm SHA256 -LiteralPath $env:GARCON_TEST_RUST_CONTROLLER_BINARY, $env:GARCON_TEST_RUST_EXECUTOR_BINARY, $env:GARCON_TEST_RUST_CLI_BINARY, $env:GARCON_TEST_RUST_CLI_PROBE
+          $log = Join-Path $env:RUNNER_TEMP 'cli-ipc-process-cases.log'
+          bun test --max-concurrency=1 integration-tests/tests/server/executor-cli-ipc-pairing.test.ts integration-tests/tests/server/executor-cli-ipc-restart.test.ts *> $log
+          $result = $LASTEXITCODE
+          Get-Content $log
+          if ($result -ne 0) { exit $result }
+          if (-not (Select-String -Quiet -Path $log -Pattern '^\s*6 pass\s*$')) { throw 'Expected all six CLI process cases to execute and pass' }

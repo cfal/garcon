@@ -743,6 +743,10 @@ export class TranscriptLedgerService {
         if (publication.drafts.length > 0) {
           committed = this.#store.append(chatId, viewId, publication.drafts);
         }
+        if (committed.length > 0) {
+          // A command can append and register its outcome synchronously.
+          this.#notify({ type: 'rows', chatId, viewId, rows: committed });
+        }
         dispatchGarconCommands(publication, {
           ...this.#commandSinks,
           chatId,
@@ -750,9 +754,6 @@ export class TranscriptLedgerService {
           runId: this.#activeRuns.get(chatId) ?? null,
           committedRows: committed,
         });
-        if (committed.length > 0) {
-          this.#notify({ type: 'rows', chatId, viewId, rows: committed });
-        }
         return;
       }
       case 'notice': {

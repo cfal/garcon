@@ -696,17 +696,14 @@ mod tests {
                     server_instance_id: None,
                     shutting_down: closing,
                 },
-                Rc::new(HttpAuthentication::new(
-                    auth.clone(),
-                    "fixture-local-capability".into(),
-                )),
+                Rc::new(HttpAuthentication::new(auth.clone())),
             )
             .with_browser_sockets(sockets.clone());
             if let Some(executor) = executor {
                 router = router.with_executor_sockets(executor);
             }
             let router = Rc::new(router);
-            let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
+            let listener = Listener::bind("127.0.0.1", 0, 1024, 0).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
             let shutdown = CancellationToken::new();
             let listener = tokio::task::spawn_local(listener.serve(

@@ -102,10 +102,10 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                 async |_| Ok(None),
                 ControllerResources::default(),
                 Rc::new(garcon_base::log::create_logger("server")),
-                async move |config, runtime, logger| {
+                async move |config| {
                     entered.send(()).unwrap();
                     release.await.unwrap();
-                    bind_listener(config, runtime, logger).await
+                    bind_listener(config).await
                 },
             ));
             binding.await.unwrap();

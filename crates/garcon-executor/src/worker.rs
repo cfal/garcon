@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::ffi::OsString;
-use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -17,7 +16,7 @@ use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
-use garcon_contract::cli_runtime_paths::{cli_gateway_runtime_file, executor_data_directory};
+use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::git_execution::GitExecutorScope;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
@@ -30,6 +29,7 @@ use garcon_interface::host::AgentResolvedCredential;
 use garcon_interface::integration::{AgentIntegration, AgentIntegrationClass};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_interface::terminals::ExecutionTerminalService;
+use garcon_ipc::{Endpoint, RuntimeKind};
 use garcon_js::{Number, json::Opaque};
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::message_session::SessionError;
@@ -447,7 +447,7 @@ impl Executor {
         options: ExecutorWorkerOptions,
         environment: Vec<(OsString, OsString)>,
         stop: CancellationToken,
-        start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
+        start_gateway: impl AsyncFnOnce(&Endpoint, &Rc<Worker>) -> ExecutorResult<CliGateway>,
         on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
     ) -> ExecutorResult<()> {
         let signal = ShutdownSignal::register()?;
@@ -725,10 +725,10 @@ async fn resolve_credential(
         .flatten())
 }
 
-async fn start_gateway(data_dir: &str, worker: &Rc<Worker>) -> ExecutorResult<CliGateway> {
+async fn start_gateway(endpoint: &Endpoint, worker: &Rc<Worker>) -> ExecutorResult<CliGateway> {
     let worker = Rc::downgrade(worker);
     CliGateway::start(
-        data_dir,
+        endpoint,
         Rc::new(move || {
             worker.upgrade().and_then(|worker| {
                 worker
@@ -748,16 +748,15 @@ async fn serve_leased(
     data_dir: &Path,
     stop: CancellationToken,
     signal: ShutdownSignal,
-    start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
+    start_gateway: impl AsyncFnOnce(&Endpoint, &Rc<Worker>) -> ExecutorResult<CliGateway>,
     on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
 ) -> ExecutorResult<()> {
     let data_dir = data_dir.to_string_lossy();
-    let gateway_file = cli_gateway_runtime_file(&data_dir);
-    match fs::remove_file(gateway_file).await {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-    }
+    let endpoint =
+        match Endpoint::resolve(Path::new(&options.config_dir), RuntimeKind::Executor).await {
+            Err(error @ garcon_ipc::Error::PathTooLong { .. }) => return Err(error.into()),
+            endpoint => endpoint,
+        };
     let secret = match &options.connection {
         WorkerConnection::Dial { secret, .. } => secret.clone(),
         WorkerConnection::Listen { .. } => load_listener_secret(&data_dir).await?,
@@ -792,7 +791,7 @@ async fn serve_leased(
         },
         EventLoopStallOptions::default(),
     );
-    let gateway = match start_gateway(&data_dir, &worker).await {
+    let gateway = match async { start_gateway(&endpoint?, &worker).await }.await {
         Ok(gateway) => Some(gateway),
         Err(error) => {
             warn_frame(

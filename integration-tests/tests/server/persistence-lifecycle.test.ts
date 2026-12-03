@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { parseServerRuntimeProbe } from '../../../contract/server-runtime.js';
 import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   AssistantMessage,
@@ -19,13 +17,6 @@ import { expectedCarriedInput } from '../../support/carried-context.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startAndObserveStartupPreferences, startOpenAiAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
-
-async function getRuntimeInstanceId(baseUrl: string): Promise<string> {
-  const challenge = randomBytes(32).toString('base64url');
-  const response = await fetch(`${baseUrl}/api/v1/runtime?challenge=${challenge}`);
-  expect(response.ok).toBe(true);
-  return parseServerRuntimeProbe(await response.json()).instanceId;
-}
 
 describe('persistence lifecycle', () => {
   test('restores an idle direct chat and provider configuration after graceful restart', async () => {
@@ -241,14 +232,14 @@ describe('persistence lifecycle', () => {
         agent: fixture.directAgents.openAi,
       });
       await held.received;
-      const initialInstanceId = await getRuntimeInstanceId(fixture.garcon.baseUrl);
       await fixture.client.enqueueNew(chatId, 'discard-on-restart');
       const paused = await fixture.client.pauseQueue(chatId);
-      expect(paused.control.serverInstanceId).toBe(initialInstanceId);
       expect(paused.control.queue.entries.map((entry) => entry.content)).toEqual(['discard-on-restart']);
       expect(paused.control.queue.pause?.kind).toBe('manual');
       const initialReconnect = await fixture.client.reconnectState([chatId]);
-      expect(initialReconnect.serverInstanceId).toBe(initialInstanceId);
+      const initialInstanceId = initialReconnect.serverInstanceId;
+      expect(initialInstanceId).not.toBe('');
+      expect(paused.control.serverInstanceId).toBe(initialInstanceId);
       const initialControl = initialReconnect.controlResults[0];
       if (!initialControl || initialControl.outcome !== 'snapshot') {
         throw new Error('Initial reconnect did not return the queue snapshot.');
@@ -264,10 +255,10 @@ describe('persistence lifecycle', () => {
       await activeAborted;
       held.releaseTruncatedStream();
 
-      const restartedInstanceId = await getRuntimeInstanceId(fixture.garcon.baseUrl);
-      expect(restartedInstanceId).not.toBe(initialInstanceId);
       const restarted = await fixture.client.reconnectState([chatId]);
-      expect(restarted.serverInstanceId).toBe(restartedInstanceId);
+      const restartedInstanceId = restarted.serverInstanceId;
+      expect(restartedInstanceId).not.toBe('');
+      expect(restartedInstanceId).not.toBe(initialInstanceId);
       expect(restarted.processing).toEqual({
         outcome: 'snapshot',
         chats: [],

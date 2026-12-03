@@ -32,6 +32,7 @@ garcon-agent-shell = { path = "../garcon-agent-shell" }
 garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
+garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-link.workspace = true
 garcon-runtime = { path = "../garcon-runtime" }
@@ -41,7 +42,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-subtle = "2"
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true

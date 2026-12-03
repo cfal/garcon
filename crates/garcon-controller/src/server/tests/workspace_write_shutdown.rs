@@ -1,18 +1,22 @@
-use std::{net::SocketAddr, path::PathBuf};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use garcon_base::{
     json_file_store::testing::{RenameGate, hold_rename},
     workspace_lease::WORKSPACE_LOCK_NAME,
 };
+use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::TcpStream,
     task::LocalSet,
     time::timeout,
 };
 
-use super::{Controller, SHUTDOWN_TIMEOUT, add_chat, config};
+use super::{Controller, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, add_chat, cli_endpoint, config};
 
 const CHAT: &str = "1787000000000001";
 const PARENT: &str = "1787000000000002";
@@ -21,7 +25,9 @@ const PARENT: &str = "1787000000000002";
 async fn every_workspace_route_has_an_admission_disposition() {
     LocalSet::new()
         .run_until(async {
-            let (_root, _, mut controller) = start_with_http_chats(&[]).await;
+            let (root, _, mut controller) = start_with_http_chats(&[]).await;
+            // Both listeners use the inventoried application routes. The private listener's
+            // own read-only context is not a workspace route and refuses requests at quiesce.
             let inventory = std::mem::take(&mut controller.resources.workspace_route_inventory);
             let observed: std::collections::BTreeSet<_> = inventory
                 .iter()
@@ -38,6 +44,14 @@ async fn every_workspace_route_has_an_admission_disposition() {
                     route
                 })
                 .collect();
+            let endpoint = cli_endpoint(Path::new(&config(root.path()).config_dir)).await;
+            let mut stream = endpoint.connect(None).await.unwrap().stream;
+            controller.shutting_down.set(true);
+            stream.write_all(b"GET /api/v1/cli/context HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+            let mut response = String::new();
+            timeout(TEST_SHUTDOWN_TIMEOUT, stream.read_to_string(&mut response)).await.unwrap().unwrap();
+            assert_shutdown_reply(&response);
+            drop(stream);
             controller.shutdown().await.unwrap();
             let missing = observed.difference(&expected).copied().collect::<Vec<_>>();
             let obsolete = expected.difference(&observed).copied().collect::<Vec<_>>();
@@ -84,72 +98,88 @@ async fn assert_late_body_is_refused(method: &str, path: &str, body: Value) {
 async fn assert_late_body_is_refused_at(method: &str, path: &str, body: Value, dispose: bool) {
     LocalSet::new()
         .run_until(async {
-            let (_root, workspace, mut controller) = start_with_http_chats(&[CHAT, PARENT]).await;
-            let body = body.to_string();
+            let (_root, workspace, controller) = start_with_http_chats(&[CHAT, PARENT]).await;
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let mut client = BufReader::new(TcpStream::connect(address).await.unwrap());
-            client
-                .write_all(
-                    format!(
-                        "{method} /fixture/api/v1{path} HTTP/1.1\r\nHost: localhost\r\n\
-                         Content-Type: application/json\r\nContent-Length: {}\r\n\
-                         Expect: 100-continue\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            // Hyper sends Continue only after the admitted handler polls the body.
-            let mut header = String::new();
-            client.read_line(&mut header).await.unwrap();
-            client.read_line(&mut header).await.unwrap();
-            assert_eq!(header, "HTTP/1.1 100 Continue\r\n\r\n");
-
-            // Keep the listener running for a request admitted before quiesce.
-            let registry = controller.chats().registry();
-            registry.flush().await.unwrap();
-            controller.shutting_down.set(true);
-            let surface = controller.resources.chats.take().unwrap();
-            let quiesced = surface.quiesce_execution();
-            let surface = if dispose {
-                surface.dispose(quiesced).await.unwrap();
-                None
-            } else {
-                Some((surface, quiesced))
-            };
-            let chats_file = workspace.join("chats.json");
-            let settings_file = workspace.join("project-settings.json");
-            let chats_before = tokio::fs::read(&chats_file).await.unwrap();
-            let settings_before = tokio::fs::read(&settings_file).await.ok();
-
-            client.write_all(body.as_bytes()).await.unwrap();
-            let mut response = String::new();
-            client.read_to_string(&mut response).await.unwrap();
-            if let Some((surface, quiesced)) = surface {
-                surface.dispose(quiesced).await.unwrap();
-            }
-            controller.shutdown().await.unwrap();
-
-            assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
-            let (_, body) = response.split_once("\r\n\r\n").unwrap();
-            assert_eq!(
-                garcon_js::json::parse(body).unwrap()["errorCode"],
-                "SERVER_SHUTTING_DOWN"
-            );
-            assert_eq!(tokio::fs::read(chats_file).await.unwrap(), chats_before);
-            assert_eq!(tokio::fs::read(settings_file).await.ok(), settings_before);
-            assert!(
-                registry
-                    .get_chat(CHAT)
-                    .unwrap()
-                    .last_read_at
-                    .as_option()
-                    .is_none()
-            );
-            assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+            let stream = TcpStream::connect(address).await.unwrap();
+            let head = format!("{method} /fixture/api/v1{path} HTTP/1.1\r\nHost: localhost\r\n");
+            assert_late_body_at_listener(controller, workspace, stream, head, body, dispose).await;
         })
         .await;
+}
+
+fn assert_shutdown_reply(response: &str) {
+    assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
+    let (_, body) = response.split_once("\r\n\r\n").unwrap();
+    assert_eq!(
+        garcon_js::json::parse(body).unwrap()["errorCode"],
+        "SERVER_SHUTTING_DOWN"
+    );
+}
+
+async fn assert_late_body_at_listener(
+    mut controller: Controller,
+    workspace: PathBuf,
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    head: String,
+    body: Value,
+    dispose: bool,
+) {
+    let body = body.to_string();
+    let mut client = BufReader::new(stream);
+    client
+        .write_all(
+            format!(
+                "{head}Content-Type: application/json\r\nContent-Length: {}\r\n\
+         Expect: 100-continue\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    // Hyper sends Continue only after the admitted handler polls the body.
+    let mut header = String::new();
+    client.read_line(&mut header).await.unwrap();
+    client.read_line(&mut header).await.unwrap();
+    assert_eq!(header, "HTTP/1.1 100 Continue\r\n\r\n");
+
+    // Keep the listener running for a request admitted before quiesce.
+    let registry = controller.chats().registry();
+    registry.flush().await.unwrap();
+    controller.shutting_down.set(true);
+    let surface = controller.resources.chats.take().unwrap();
+    let quiesced = surface.quiesce_execution();
+    let surface = if dispose {
+        surface.dispose(quiesced).await.unwrap();
+        None
+    } else {
+        Some((surface, quiesced))
+    };
+    let chats_file = workspace.join("chats.json");
+    let settings_file = workspace.join("project-settings.json");
+    let chats_before = tokio::fs::read(&chats_file).await.unwrap();
+    let settings_before = tokio::fs::read(&settings_file).await.ok();
+
+    client.write_all(body.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).await.unwrap();
+    if let Some((surface, quiesced)) = surface {
+        surface.dispose(quiesced).await.unwrap();
+    }
+    controller.shutdown().await.unwrap();
+
+    assert_shutdown_reply(&response);
+    assert_eq!(tokio::fs::read(chats_file).await.unwrap(), chats_before);
+    assert_eq!(tokio::fs::read(settings_file).await.ok(), settings_before);
+    assert!(
+        registry
+            .get_chat(CHAT)
+            .unwrap()
+            .last_read_at
+            .as_option()
+            .is_none()
+    );
+    assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
 }
 
 #[tokio::test]
@@ -281,12 +311,15 @@ async fn disposed_search_rebuild_cannot_delete_the_index() {
 
 #[tokio::test]
 async fn shutdown_refuses_tag_body_released_after_chat_disposal() {
-    assert_late_body_is_refused(
-        "PUT",
-        "/chats/tags",
-        json!({"chatId": CHAT, "tags": ["late"]}),
-    )
-    .await;
+    let body = json!({"chatId": CHAT, "tags": ["late"]});
+    assert_late_body_is_refused("PUT", "/chats/tags", body.clone()).await;
+    LocalSet::new().run_until(async {
+        let (root, workspace, controller) = start_with_http_chats(&[CHAT, PARENT]).await;
+        let endpoint = cli_endpoint(Path::new(&config(root.path()).config_dir)).await;
+        let stream = endpoint.connect(None).await.unwrap().stream;
+        let head = format!("PUT /api/v1/chats/tags HTTP/1.1\r\nHost: localhost\r\n{CLI_SERVER_INSTANCE_HEADER}: {}\r\n", controller.instance_id);
+        timeout(TEST_SHUTDOWN_TIMEOUT, assert_late_body_at_listener(controller, workspace, stream, head, body, true)).await.unwrap();
+    }).await;
 }
 
 #[tokio::test]

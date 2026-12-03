@@ -136,7 +136,7 @@ pub async fn run_ticket_command(
             &request,
             kind,
             &command.connection,
-            &client.default_executor_id,
+            client.default_executor_id(),
         ))
         .map_err(output_error)?;
     if signal.is_some_and(CancellationToken::is_cancelled) {

@@ -21,8 +21,8 @@ enum Role {
 
 fn role(package: &str) -> Option<Role> {
     match package {
-        "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-js"
-        | "garcon-link" | "garcon-outbound" | "garcon-tls" => Some(Role::Shared),
+        "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-ipc"
+        | "garcon-js" | "garcon-link" | "garcon-outbound" | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
         "garcon-controller" | "garcon-stores" | "garcon-ledger" | "garcon-search"
         | "garcon-chats" | "garcon-execution" | "garcon-http" => Some(Role::Controller),
@@ -51,12 +51,13 @@ fn integration_may_depend_on(dependency: &str) -> bool {
 
 /// The shared crates depend on each other in one direction only (ADR-024):
 /// a crate may use the ones before it in this list.
-const SHARED_ORDER: [&str; 8] = [
+const SHARED_ORDER: [&str; 9] = [
     "garcon-js",
     "garcon-cases",
     "garcon-contract",
     "garcon-interface",
     "garcon-base",
+    "garcon-ipc",
     "garcon-tls",
     "garcon-link",
     "garcon-outbound",
@@ -1177,7 +1178,7 @@ fn codex_groups_integration_tests_except_process_isolated_fixtures() {
 /// Integration-test binaries in each workspace crate. Each links its crate and
 /// dev-dependencies once more, so a crate gains or loses one only on purpose,
 /// in the commit that updates this table.
-const TEST_BINARIES: [(&str, usize); 33] = [
+const TEST_BINARIES: [(&str, usize); 34] = [
     ("garcon-agent-amp", 5),
     ("garcon-agent-antigravity", 3),
     ("garcon-agent-claude", 5),
@@ -1202,6 +1203,7 @@ const TEST_BINARIES: [(&str, usize); 33] = [
     ("garcon-executor", 2),
     ("garcon-http", 4),
     ("garcon-interface", 2),
+    ("garcon-ipc", 0),
     ("garcon-js", 3),
     ("garcon-ledger", 3),
     ("garcon-link", 5),
@@ -1614,7 +1616,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
 /// arguments and constants included. Every site is a reviewed internal
 /// invariant; the table changes only on purpose, in the commit that adds or
 /// removes one.
-const PANIC_SITES: [(&str, [usize; 6]); 31] = [
+const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 3, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
@@ -1634,15 +1636,16 @@ const PANIC_SITES: [(&str, [usize; 6]); 31] = [
     ("garcon-agent-pi", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-shell", [0, 0, 1, 0, 0, 0]),
     ("garcon-agents-common", [0, 1, 20, 0, 0, 1]),
-    ("garcon-base", [0, 0, 9, 0, 0, 2]),
+    ("garcon-base", [0, 0, 7, 0, 0, 2]),
     ("garcon-chats", [0, 0, 6, 0, 0, 1]),
-    ("garcon-cli", [0, 0, 3, 0, 0, 0]),
+    ("garcon-cli", [0, 0, 2, 0, 0, 0]),
     ("garcon-contract", [0, 0, 43, 0, 1, 1]),
     ("garcon-controller", [0, 0, 3, 0, 0, 0]),
     ("garcon-execution", [0, 0, 19, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
     ("garcon-http", [0, 0, 21, 0, 0, 2]),
     ("garcon-interface", [0, 0, 0, 0, 0, 0]),
+    ("garcon-ipc", [0, 0, 0, 0, 0, 0]),
     ("garcon-js", [0, 0, 9, 0, 0, 1]),
     ("garcon-ledger", [0, 0, 5, 0, 0, 1]),
     ("garcon-link", [0, 0, 23, 0, 0, 1]),

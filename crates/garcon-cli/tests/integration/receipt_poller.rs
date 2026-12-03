@@ -55,8 +55,7 @@ impl ReceiptPollerDependencies for Time {
 
 struct Client {
     responses: RefCell<VecDeque<Result<AgentTurnReceipt, GarconClientError>>>,
-    verifications: Cell<usize>,
-    restarted: bool,
+    reads: Cell<usize>,
 }
 
 impl Client {
@@ -65,8 +64,7 @@ impl Client {
     ) -> Self {
         Self {
             responses: RefCell::new(responses.into_iter().collect()),
-            verifications: Cell::new(0),
-            restarted: false,
+            reads: Cell::new(0),
         }
     }
 }
@@ -80,18 +78,11 @@ impl ReceiptClient for Client {
         _: Option<&CancellationToken>,
     ) -> Result<AgentTurnReceipt, GarconClientError> {
         assert_eq!((chat_id, turn_id), (CHAT, TURN));
+        self.reads.set(self.reads.get() + 1);
         self.responses
             .borrow_mut()
             .pop_front()
             .expect("unexpected read")
-    }
-
-    async fn verify_runtime(
-        &self,
-        _: Option<&CancellationToken>,
-    ) -> Result<bool, GarconClientError> {
-        self.verifications.set(self.verifications.get() + 1);
-        Ok(!self.restarted)
     }
 }
 
@@ -174,7 +165,7 @@ async fn wait_emits_one_exact_receipt_and_preserves_failed_exit_semantics() {
             result.err().map(|error| error.diagnostic().exit_code),
             exit_code
         );
-        assert_eq!(client.verifications.get(), 0);
+        assert_eq!(client.reads.get(), 1);
         assert!(client.responses.borrow().is_empty());
         if as_json {
             let actual: Value = garcon_js::json::from_slice(&stdout).unwrap();
@@ -208,7 +199,7 @@ async fn wait_missing_receipt_never_invents_a_workspace_or_prints_success() {
             "the accepted turn receipt is unavailable on the verified Garcon instance"
         );
         assert!(stdout.is_empty());
-        assert_eq!(client.verifications.get(), 1);
+        assert_eq!(client.reads.get(), 1);
     }
 }
 
@@ -236,24 +227,22 @@ async fn rejects_a_receipt_for_a_different_turn_or_client_request() {
             "server returned a receipt for a different turn"
         );
         assert!(time.delays.borrow().is_empty());
-        assert_eq!(client.verifications.get(), 0);
+        assert_eq!(client.reads.get(), 1);
     }
 }
 
 #[tokio::test]
-async fn recognizes_authentication_loss_caused_by_a_server_restart() {
-    let mut client = Client::new([Err(http(401, None))]);
-    client.restarted = true;
+async fn distinguishes_an_authentication_denial_from_a_restart() {
+    let client = Client::new([Err(http(401, None))]);
     let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &Time::default())
         .await
         .unwrap_err();
-    assert_eq!(error.diagnostic().phase, CliErrorPhase::TransportRecovery);
-    assert!(error.to_string().contains("restarted"));
-    assert_eq!(client.verifications.get(), 1);
+    assert!(matches!(error, GarconClientError::Http(error) if error.status == 401));
+    assert_eq!(client.reads.get(), 1);
 }
 
 #[tokio::test]
-async fn bounds_a_continuous_outage_even_while_runtime_verification_succeeds() {
+async fn bounds_a_continuous_outage() {
     let client = Client::new((0..8).map(|_| Err(http(503, None))));
     let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &Time::default())
         .await
@@ -271,7 +260,6 @@ fn wait_command(runtime: RuntimeSelection, json: bool) -> WaitCliCommand {
         connection: CliConnectionOptions {
             config_dir: "/synthetic".into(),
             runtime,
-            server_url: None,
         },
         chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
         turn_id: TURN.into(),
@@ -294,13 +282,13 @@ async fn retries_408_and_425_responses_and_honors_retry_after() {
         completed()
     );
     assert_eq!(*time.delays.borrow(), [3_000, 500]);
-    assert_eq!(client.verifications.get(), 2);
+    assert_eq!(client.reads.get(), 3);
 }
 
 #[tokio::test]
 async fn bounds_recovery_by_elapsed_time_as_well_as_failure_count() {
-    for (retry_after, verifications, delays) in [(None, 8, 7), (Some(5_000), 6, 5)] {
-        let client = Client::new((0..verifications).map(|_| Err(http(503, retry_after))));
+    for (retry_after, reads, delays) in [(None, 8, 7), (Some(5_000), 6, 5)] {
+        let client = Client::new((0..reads).map(|_| Err(http(503, retry_after))));
         let time = Time::default();
         let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &time)
             .await
@@ -310,7 +298,7 @@ async fn bounds_recovery_by_elapsed_time_as_well_as_failure_count() {
             error.to_string(),
             "the accepted chat may still be running in Garcon, but its turn result could not be reached"
         );
-        assert_eq!(client.verifications.get(), verifications);
+        assert_eq!(client.reads.get(), reads);
         assert_eq!(time.delays.borrow().len(), delays);
         assert!(time.now.get() < 30_000);
     }
@@ -364,7 +352,7 @@ async fn rejects_changed_receipt_identity_even_after_reattachment() {
 }
 
 #[tokio::test]
-async fn verifies_a_connection_reset_before_polling_again() {
+async fn a_connection_reset_retries_only_the_receipt_read() {
     let client = Client::new([Err(reset()), Ok(completed())]);
     let time = Time::default();
     assert_eq!(
@@ -373,46 +361,42 @@ async fn verifies_a_connection_reset_before_polling_again() {
             .unwrap(),
         completed()
     );
-    assert_eq!(client.verifications.get(), 1);
+    assert_eq!(client.reads.get(), 2);
     assert_eq!(*time.delays.borrow(), [250]);
 }
 
 #[tokio::test]
 async fn distinguishes_restarts_from_missing_and_expired_results() {
-    for (error, restarted, message, checks) in [
+    for (error, restarted, message) in [
         (
-            reset(),
+            GarconClientError::BeforeDispatch(
+                CliError::new(
+                    CliErrorPhase::ReceiptPolling,
+                    "not sent",
+                    CliExitCode::ConnectionFailure,
+                )
+                .with_cause(garcon_ipc::Error::GenerationMismatch),
+            ),
             true,
             "Garcon restarted while the turn was running",
-            1,
         ),
         (
-            http(401, None),
+            http_code(409, None, Some("CLI_CONTROLLER_CHANGED")),
             true,
             "Garcon restarted while the turn was running",
-            1,
-        ),
-        (
-            http_code(404, None, Some("TURN_RECEIPT_NOT_FOUND")),
-            true,
-            "Garcon restarted while the turn was running",
-            1,
         ),
         (
             http_code(404, None, Some("TURN_RECEIPT_NOT_FOUND")),
             false,
             "the accepted turn receipt is unavailable on the verified Garcon instance",
-            1,
         ),
         (
             http_code(410, None, Some("TURN_RESULT_EXPIRED")),
             false,
             "the turn result expired before the CLI could read it; view the complete transcript in Garcon",
-            0,
         ),
     ] {
-        let mut client = Client::new([Err(error)]);
-        client.restarted = restarted;
+        let client = Client::new([Err(error)]);
         let time = Time::default();
         let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &time)
             .await
@@ -427,7 +411,7 @@ async fn distinguishes_restarts_from_missing_and_expired_results() {
                 CliErrorPhase::ReceiptPolling
             }
         );
-        assert_eq!(client.verifications.get(), checks);
+        assert_eq!(client.reads.get(), 1);
         assert!(time.delays.borrow().is_empty());
     }
 }

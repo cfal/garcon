@@ -78,7 +78,6 @@ async fn unread_definitions_fail_before_baseline_reads_or_submission() {
             connection: CliConnectionOptions {
                 config_dir: "/synthetic".into(),
                 runtime: RuntimeSelection::Controller,
-                server_url: None,
             },
             operation,
             reads_definition_from_stdin: true,

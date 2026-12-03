@@ -1302,6 +1302,24 @@
           },
           {
             "chatId": "{{chatId1}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 4,
+            "messages": [
+              {
+                "message": {
+                  "content": "No discovery should occur",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 3
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
             "firstOrdinal": 5,
             "lastOrdinal": 5,
             "messages": [
@@ -1317,24 +1335,6 @@
                   "type": "transcript-notice"
                 },
                 "ordinal": 5
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 3,
-            "lastOrdinal": 4,
-            "messages": [
-              {
-                "message": {
-                  "content": "No discovery should occur",
-                  "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
-                },
-                "ordinal": 3
               }
             ],
             "resendCandidates": [],
@@ -1917,10 +1917,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                5,
-                5,
+                3,
+                4,
                 [
-                  5
+                  3
                 ]
               ]
             },
@@ -1929,10 +1929,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                3,
-                4,
+                5,
+                5,
                 [
-                  3
+                  5
                 ]
               ]
             },
@@ -2049,28 +2049,6 @@
             }
           ]
         }
-      },
-      "transcriptGaps": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                3,
-                4
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                3,
-                5
-              ]
-            }
-          ]
-        }
       }
     },
     "receiveOrder": {
@@ -2105,11 +2083,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2159,19 +2139,20 @@
         ],
         [
           null,
-          "settings-changed"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
-          5,
-          5
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
           "chat-messages",
           3,
           4
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          5,
+          5
         ],
         [
           "{{chatId1}}",
@@ -2201,7 +2182,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          4
         ]
       ]
     },

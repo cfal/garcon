@@ -68,10 +68,7 @@ async fn exhausted_link_listener_returns_an_error_after_worker_cleanup() {
                 "Executor link listener could not recover"
             );
             assert_lease_released(&data).await;
-            let descriptor = garcon_contract::cli_runtime_paths::cli_gateway_runtime_file(
-                data.to_str().unwrap(),
-            );
-            assert!(!fs::try_exists(descriptor).await.unwrap());
+            assert!(!fs::try_exists(data.join("runtime.json")).await.unwrap());
 
             let stop = CancellationToken::new();
             Executor::serve_with_gateway(
@@ -162,7 +159,7 @@ impl HeldWorker {
                 }
             }))
             .unwrap();
-        let url = controller.listen(0, "0.0.0.0", None).await.unwrap();
+        let url = controller.listen(0, "127.0.0.1", None).await.unwrap();
 
         let stop = CancellationToken::new();
         let result = tokio::task::spawn_local(Executor::serve_with_gateway(
@@ -172,9 +169,9 @@ impl HeldWorker {
             },
             Vec::new(),
             stop.clone(),
-            async move |data_dir, worker| {
-                install(worker, data_dir)?;
-                start_gateway(data_dir, worker).await
+            async move |endpoint, worker| {
+                install(worker, &worker.data_dir)?;
+                start_gateway(endpoint, worker).await
             },
             |_, _| unreachable!("the worker dials the controller"),
         ));
@@ -386,70 +383,102 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
 }
 
 #[tokio::test]
-async fn gateway_startup_failure_clears_stale_metadata_and_keeps_children_on_the_unavailable_worker_role()
+async fn gateway_startup_failure_leaves_old_descriptors_inert_and_keeps_children_on_the_worker_role()
  {
-    LocalSet::new().run_until(async {
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("executor");
-        let controller_file = root.path().join("runtime.json");
-        let worker_file = data.join("runtime.json");
-        fs::create_dir(&data).await.unwrap();
-        fs::write(&worker_file, "Synthetic predecessor metadata").await.unwrap();
-        fs::write(&controller_file, "Synthetic controller metadata").await.unwrap();
-        let environment = [
-            ("PATH".into(), std::env::var_os("PATH").unwrap()),
-            ("GARCON_RUNTIME".into(), "controller".into()),
-            ("GARCON_CONFIG_DIR".into(), "synthetic-inherited-root".into()),
-            ("GARCON_CLI_RUNTIME".into(), "controller".into()),
-            // Bun on Windows refuses to start without SystemRoot, which a real worker inherits.
-            #[cfg(windows)]
-            ("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap()),
-        ];
-        let stop = CancellationToken::new();
-        let listened = Cell::new(false);
-        Executor::serve_with_gateway(
-            worker_options(root.path()),
-            environment.to_vec(),
-            stop.clone(),
-            async |data_dir, worker| {
-                assert!(!worker_file.exists());
-                fs::create_dir(&worker_file).await.unwrap();
-                let result = start_gateway(data_dir, worker).await;
-                fs::remove_dir(&worker_file).await.unwrap();
-                assert!(result.is_err());
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let data = root.path().join("executor");
+            let controller_file = root.path().join("runtime.json");
+            let worker_file = data.join("runtime.json");
+            fs::create_dir(&data).await.unwrap();
+            fs::write(&worker_file, "Synthetic predecessor metadata")
+                .await
+                .unwrap();
+            fs::write(&controller_file, "Synthetic controller metadata")
+                .await
+                .unwrap();
+            let environment = [
+                ("PATH".into(), std::env::var_os("PATH").unwrap()),
+                ("GARCON_RUNTIME".into(), "controller".into()),
+                (
+                    "GARCON_CONFIG_DIR".into(),
+                    "synthetic-inherited-root".into(),
+                ),
+                ("GARCON_CLI_RUNTIME".into(), "controller".into()),
+                // Bun on Windows refuses to start without SystemRoot, which a real worker inherits.
+                #[cfg(windows)]
+                ("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap()),
+            ];
+            let stop = CancellationToken::new();
+            let listened = Cell::new(false);
+            Executor::serve_with_gateway(
+                worker_options(root.path()),
+                environment.to_vec(),
+                stop.clone(),
+                async |endpoint, worker| {
+                    assert_eq!(
+                        fs::read_to_string(&worker_file).await.unwrap(),
+                        "Synthetic predecessor metadata"
+                    );
+                    let held = endpoint.listen().await.unwrap();
+                    let result = start_gateway(endpoint, worker).await;
+                    assert!(result.is_err());
+                    held.close().await.unwrap();
+                    assert!(!endpoint.is_present().await.unwrap());
 
-                let child = Command::new("bun")
-                    .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-                    .env_clear()
-                    .envs(worker.child_environment.iter().cloned())
-                    .args(["--eval", r#"
+                    let child = Command::new("bun")
+                        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                        .env_clear()
+                        .envs(worker.child_environment.iter().cloned())
+                        .args([
+                            "--eval",
+                            r#"
                         import assert from 'node:assert/strict';
-                        import { discoverRuntime } from './legacy/cli/discovery.ts';
                         assert.equal(process.env.GARCON_RUNTIME, 'executor');
                         assert.equal(process.env.GARCON_CLI_RUNTIME, undefined);
-                        await assert.rejects(discoverRuntime({
-                            configDir: process.env.GARCON_CONFIG_DIR, runtime: process.env.GARCON_RUNTIME
-                        }), /no executor runtime file/);
-                    "#])
-                    .output().await.unwrap();
-                assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stderr));
-                assert_eq!(fs::read_to_string(&controller_file).await.unwrap(), "Synthetic controller metadata");
-                assert!(matches!(
-                    acquire_workspace_lease(&data, without_retries()).await,
-                    Err(AcquireWorkspaceLeaseError::InUse(_))
-                ));
-                result
-            },
-            |url, _| {
-                assert!(url.port().is_some());
-                listened.set(true);
-                stop.cancel();
-                Ok(())
-            },
-        ).await.unwrap();
-        assert!(listened.get(), "must start the worker listener despite the gateway failure");
-        assert_lease_released(&data).await;
-    }).await;
+                        assert.equal(process.env.GARCON_CONFIG_DIR, process.argv[1]);
+                    "#,
+                        ])
+                        .arg(root.path())
+                        .output()
+                        .await
+                        .unwrap();
+                    assert!(
+                        child.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&child.stderr)
+                    );
+                    assert_eq!(
+                        fs::read_to_string(&controller_file).await.unwrap(),
+                        "Synthetic controller metadata"
+                    );
+                    assert_eq!(
+                        fs::read_to_string(&worker_file).await.unwrap(),
+                        "Synthetic predecessor metadata"
+                    );
+                    assert!(matches!(
+                        acquire_workspace_lease(&data, without_retries()).await,
+                        Err(AcquireWorkspaceLeaseError::InUse(_))
+                    ));
+                    result
+                },
+                |url, _| {
+                    assert!(url.port().is_some());
+                    listened.set(true);
+                    stop.cancel();
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+            assert!(
+                listened.get(),
+                "must start the worker listener despite the gateway failure"
+            );
+            assert_lease_released(&data).await;
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -464,9 +493,9 @@ async fn gateway_cleanup_errors_do_not_skip_listener_shutdown_or_lease_release_o
                 worker_options(root.path()),
                 Vec::new(),
                 CancellationToken::new(),
-                async |data_dir, worker| {
+                async |endpoint, worker| {
                     link.set(Some(Rc::clone(&worker.link)));
-                    let gateway = start_gateway(data_dir, worker).await?;
+                    let gateway = start_gateway(endpoint, worker).await?;
                     gateway.abort_accept_loop();
                     Ok(gateway)
                 },

@@ -23,7 +23,6 @@ GET /api/v1/chats/search/status | Reads index status.
 GET /api/v1/chats/share/status | Reads share index state.
 GET /api/v1/chats/turn-receipt | Reads a turn receipt.
 GET /api/v1/chats/validate-start | Checks whether launch parameters are admissible.
-GET /api/v1/cli/context | Reports CLI discovery context.
 GET /api/v1/commands | Enumerates provider and workspace commands.
 GET /api/v1/executors | Lists executor configuration and availability.
 GET /api/v1/executors/:executorId/connection | Renders existing executor connection details.
@@ -57,7 +56,6 @@ GET /api/v1/pull-request-reviews | Reads review repository and run state.
 GET /api/v1/pull-request-reviews/runs | Lists persisted review runs.
 GET /api/v1/pull-request-reviews/runs/detail | Reads a persisted review.
 GET /api/v1/pull-request-reviews/runs/recovery | Lists recovery candidates without acting on them.
-GET /api/v1/runtime | Reports runtime discovery information.
 GET /api/v1/snippets | Lists stored snippets.
 GET /api/v1/terminals | Lists available terminal sessions.
 GET /api/v1/tickets | Queries ticket records.

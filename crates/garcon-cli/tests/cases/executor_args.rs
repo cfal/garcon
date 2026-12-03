@@ -38,7 +38,6 @@ fn executor_verbs_match_the_original_parser() {
                 CliConnectionOptions {
                     config_dir: "/synthetic/config".into(),
                     runtime: RuntimeSelection::Auto,
-                    server_url: None,
                 },
                 "/synthetic/work",
             )

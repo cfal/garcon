@@ -23,6 +23,8 @@ use tokio::{
 mod browser;
 #[path = "controller_crash/model.rs"]
 mod model;
+#[path = "controller_crash/publication.rs"]
+mod publication;
 #[path = "controller_crash/remote.rs"]
 mod remote;
 
@@ -146,7 +148,7 @@ impl Workspace {
             )
             .arg("--port")
             .arg(port.to_string())
-            .args(["--bind-address", "0.0.0.0", "--disable-auth"])
+            .args(["--bind-address", "127.0.0.1", "--disable-auth"])
             .arg("--config-dir")
             .arg(self.path("config"))
             .arg("--workspace-dir")
