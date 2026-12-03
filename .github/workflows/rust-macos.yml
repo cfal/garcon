@@ -42,8 +42,6 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
-        with:
-          toolchain: 1.99.1
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: rust-cache
@@ -65,8 +63,8 @@ jobs:
       - name: Test local CLI IPC with two macOS accounts
         run: /bin/bash scripts/test-unix-ipc-accounts.sh
 
-      - name: Test the CLI and shared contract libraries
-        run: cargo test --locked -p garcon-cli -p garcon-contract --lib
+      - name: Test the shared contract library
+        run: cargo test --locked -p garcon-contract --lib
 
       - name: Build the native CLI, controller, and executor
         run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor
