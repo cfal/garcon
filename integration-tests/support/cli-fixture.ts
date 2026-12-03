@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliRuntimeFile, type RuntimeKind } from '../../common/cli-runtime-paths.js';
 import { parseCliRuntimeDescriptor } from '../../common/server-runtime.js';
@@ -10,9 +11,20 @@ export type { IntegrationFixture, IntegrationFixtureOptions } from './integratio
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
-export function cliCommand(): string[] {
-  const binary = process.env.GARCON_TEST_RUST_CLI_BINARY;
-  return binary ? [binary] : [process.execPath, fileURLToPath(new URL('../../server/legacy/cli/main.ts', import.meta.url))];
+export function cliImplementation(runtime?: RuntimeKind): 'original' | 'rust' {
+  if (runtime === undefined) return process.env.GARCON_TEST_RUST_CLI_BINARY ? 'rust' : 'original';
+  const implementation = (runtime === 'controller' ? process.env.GARCON_TEST_CONTROLLER : process.env.GARCON_TEST_WORKER) ?? 'original';
+  if (implementation !== 'original' && implementation !== 'rust') throw new Error(`Unknown ${runtime} implementation: ${implementation}`);
+  return implementation;
+}
+
+export function cliCommand(runtime?: RuntimeKind): string[] {
+  if (cliImplementation(runtime) === 'original') {
+    return [process.execPath, fileURLToPath(new URL('../../server/legacy/cli/main.ts', import.meta.url))];
+  }
+  const target = resolve(REPO_ROOT, 'server', process.env.CARGO_TARGET_DIR ?? 'target');
+  const name = process.platform === 'win32' ? 'garcon-cli.exe' : 'garcon-cli';
+  return [process.env.GARCON_TEST_RUST_CLI_BINARY ?? join(target, 'release', name)];
 }
 
 // Every suite spawn of the CLI goes through here, so each launch is suite evidence.
@@ -20,12 +32,11 @@ export function spawnCli<
   const In extends Bun.SpawnOptions.Writable = 'ignore',
   const Out extends Bun.SpawnOptions.Readable = 'pipe',
   const Err extends Bun.SpawnOptions.Readable = 'inherit',
->(arguments_: readonly string[], options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>) {
-  const implementation = process.env.GARCON_TEST_RUST_CLI_BINARY ? 'rust' : 'original';
-  const child = Bun.spawn([...cliCommand(), ...arguments_], options);
+>(arguments_: readonly string[], options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>, runtime?: RuntimeKind) {
+  const child = Bun.spawn([...cliCommand(runtime), ...arguments_], options);
   try {
     // Synchronously, because a test may end as soon as the child exits.
-    recordSuiteLaunchSync('cli', implementation);
+    recordSuiteLaunchSync('cli', cliImplementation(runtime));
   } catch (error) {
     child.kill();
     throw error;
@@ -45,8 +56,18 @@ function cliDirectories(fixture: IntegrationFixture, runtime: RuntimeKind) {
 
 export function cliConnectionArguments(fixture: IntegrationFixture, runtime = cliRuntime(fixture)): string[] {
   const configDir = cliDirectories(fixture, runtime).config;
+  const args = ['--config-dir', configDir, '--runtime', runtime];
+  if (cliImplementation(runtime) === 'rust') return args;
   const descriptor = parseCliRuntimeDescriptor(JSON.parse(readFileSync(cliRuntimeFile(configDir, runtime), 'utf8')));
-  return ['--config-dir', configDir, '--runtime', runtime, '--server', descriptor.baseUrl];
+  return [...args, '--server', descriptor.baseUrl];
+}
+
+export function spawnFixtureCli<
+  const In extends Bun.SpawnOptions.Writable = 'ignore',
+  const Out extends Bun.SpawnOptions.Readable = 'pipe',
+  const Err extends Bun.SpawnOptions.Readable = 'inherit',
+>(fixture: IntegrationFixture, arguments_: readonly string[], options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>, runtime = cliRuntime(fixture)) {
+  return spawnCli([...cliConnectionArguments(fixture, runtime), ...arguments_], options, runtime);
 }
 
 export async function runCli(
@@ -55,13 +76,13 @@ export async function runCli(
   runtime = cliRuntime(fixture),
   environment: Record<string, string> = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = spawnCli([...cliConnectionArguments(fixture, runtime), ...arguments_], {
+  const child = spawnFixtureCli(fixture, arguments_, {
     cwd: REPO_ROOT,
     env: cliEnvironment({ HOME: cliDirectories(fixture, runtime).home, ...environment }),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
-  });
+  }, runtime);
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
