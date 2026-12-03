@@ -2,9 +2,19 @@ import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { selectServerSuites, serverSuiteName, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
+import { STARTUP_PREFERENCES_EXCEPTIONS } from '../../support/startup-preferences-inventory.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const files = [...new Bun.Glob('tests/server/*.test.{ts,js}').scanSync({ cwd: root })];
+
+test('startup preference exceptions are owned by traced server suites', async () => {
+  for (const [key, { suite, reason }] of Object.entries(STARTUP_PREFERENCES_EXCEPTIONS)) {
+    const file = `tests/server/${suite}.test.ts`;
+    expect(files).toContain(file);
+    expect(reason.length).toBeGreaterThan(20);
+    expect(await readFile(`${root}/${file}`, 'utf8')).toContain(`'${key}'`);
+  }
+});
 
 test('server lanes share one inventory and new suites default to runtime parity', () => {
   const local = selectServerSuites(files, 'in-process');
@@ -22,7 +32,7 @@ test('server lanes share one inventory and new suites default to runtime parity'
     }
   }
   expect(remote).toEqual(local.filter(file => !SINGLE_RUN_SUITES[serverSuiteName(file)]));
-  for (const name of ['chat-lifecycle', 'garcon-cli', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
+  for (const name of ['chat-lifecycle', 'delegated-start-progress', 'garcon-cli', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
     'shell-authoring', 'shell-continuity', 'shell-review-regressions']) {
     expect(remote).toContain(`tests/server/${name}.test.ts`);
   }

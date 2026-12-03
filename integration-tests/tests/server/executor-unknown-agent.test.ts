@@ -38,7 +38,7 @@ test('starts on never-connected or unknown executors report executor unavailabil
       expect(await rejectionOf(client.startChat(client.directStartRequest({
         chatId: fixture.newChatId(), agent: directAgents.openAi, projectPath: dirs.project,
         content: 'Synthetic start before the executor connects', executorId,
-      })))).toMatchObject({
+      }), 'unreachableExecutor'))).toMatchObject({
         status: 503, body: { errorCode: 'EXECUTOR_UNAVAILABLE', retryable: true },
       });
     }

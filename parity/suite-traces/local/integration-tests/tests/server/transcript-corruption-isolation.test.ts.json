@@ -1088,6 +1088,26 @@
               "version": 1
             },
             "type": "transcript-search-status"
+          },
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 1,
+                "indexed": 1,
+                "pending": 0,
+                "total": 2,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "degraded",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
           }
         ]
       }
@@ -1604,11 +1624,6 @@
               "type": "transcript-search-status",
               "chat": null,
               "detail": "degraded"
-            },
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "rebuilding"
             }
           ]
         }
@@ -1927,6 +1942,11 @@
           "{{chatId2}}",
           "agent-run-finished",
           "finished"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "degraded"
         ]
       ]
     },

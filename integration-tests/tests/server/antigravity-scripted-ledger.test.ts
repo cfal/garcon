@@ -157,7 +157,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
           const start = scriptedAntigravityStartRequest({
             chatId: rejected, projectPath: rejectedProject, command: 'Synthetic rejected ACP start',
           });
-          expect(await rejectionOf(fixture.client.startChat(start))).toMatchObject({ status: 500 });
+          expect(await rejectionOf(fixture.client.startChat(start, 'refusedAntigravityStart'))).toMatchObject({ status: 500 });
           const failure = await fixture.client.waitForTurnTerminal(rejected, undefined, {
             afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
           });
