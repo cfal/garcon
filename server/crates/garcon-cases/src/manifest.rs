@@ -42,7 +42,14 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn short(digest: &str) -> &str {
-    &digest[..digest.len().min(12)]
+    let mut units = 0;
+    for (index, ch) in digest.char_indices() {
+        units += ch.len_utf16();
+        if units > 12 {
+            return &digest[..index];
+        }
+    }
+    digest
 }
 
 #[expect(
@@ -211,4 +218,37 @@ pub fn read(directory: &Path) -> Result<Recording, String> {
         module,
         cases: parsed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_checksum_mismatch_with_a_unicode_digest() {
+        let directory = tempfile::tempdir().unwrap();
+        let cases = directory.path().join("cases.jsonl");
+        fs::write(&cases, "").unwrap();
+        for (recorded, prefix) in [
+            ("aaaaaaaaaaa\u{96ea}", "aaaaaaaaaaa\u{96ea}"),
+            ("aaaaaaaaaa\u{1f642}b", "aaaaaaaaaa\u{1f642}"),
+            ("aaaaaaaaaaa\u{1f642}b", "aaaaaaaaaaa"),
+        ] {
+            fs::write(
+                directory.path().join("manifest.json"),
+                serde_json::json!({"sha256": recorded}).to_string(),
+            )
+            .unwrap();
+            let error = read(directory.path())
+                .err()
+                .expect("a malformed checksum must be rejected");
+            assert_eq!(
+                error,
+                format!(
+                    "{} is not the recorded file (sha256 e3b0c44298fc, manifest {prefix}). A case file is never edited by hand; record again.",
+                    cases.display()
+                )
+            );
+        }
+    }
 }
