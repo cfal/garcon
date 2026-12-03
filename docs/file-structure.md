@@ -8,13 +8,14 @@ execution-node configuration are neither upgraded nor supported.
 ## Repository
 
 ```text
-Cargo.toml, Cargo.lock     Rust workspace manifest and lock file
-crates/                    Native server, controller, executor and CLI, and their libraries
-parity/                    Record and replay harness: the native build against the reference
-legacy/
-  server/                  TypeScript reference server (bun run server:original)
-  server-agents/           TypeScript reference provider integrations
-  cli/                     TypeScript reference CLI (bun run cli:original)
+server/                    Cargo workspace (manifest, lock file, toolchain and Clippy config)
+  crates/                  Native server, controller, executor and CLI, and their libraries
+  parity/                  Record and replay harness: the native build against the reference
+  legacy/
+    server/                TypeScript reference server (bun run server:original)
+    server-agents/         TypeScript reference provider integrations
+    cli/                   TypeScript reference CLI (bun run cli:original)
+  target/                  Default Cargo build output (not tracked)
 common/                    Browser/server contracts shared by the web app and the reference
 web/                       SvelteKit and Svelte 5 frontend
 integration-tests/         Black-box server, provider and browser workflows
@@ -27,10 +28,10 @@ each original module to its crate.
 
 ## Structure
 
-The TypeScript reference server, under `legacy/`:
+The TypeScript reference server, under `server/legacy/`:
 
 ```text
-legacy/server/
+server/legacy/server/
   main.ts                    Public executable entrypoint and mode selection
   controller/                Application orchestration and controller-owned state
     executors/               Configured targets, admission, references, reverse CLI dispatch
@@ -54,7 +55,7 @@ legacy/server/
   common/                    Shared backend primitives, not application domains
 ```
 
-Agent-specific integrations remain in `legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
+Agent-specific integrations remain in `server/legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
 
 ## Names And Boundaries
 
@@ -84,7 +85,7 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
 
 ## Domain Navigation
 
-Paths are relative to `legacy/server/`.
+Paths are relative to `server/legacy/server/`.
 
 - `controller/chats/carryover/` owns carried-context planning, prepared context,
   segment readers/codecs, and artifact collection. Conversion and rollback stay
