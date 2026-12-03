@@ -37,12 +37,12 @@ export function backendsForTrace<const T extends ExecutionBackend>(choices: read
 
 export function executorLaunch(repoRoot: string): { command: string[] } {
   const worker = process.env.GARCON_TEST_WORKER ?? 'original';
-  if (worker === 'original') return { command: [process.execPath, 'legacy/server/main.ts', 'executor'] };
+  if (worker === 'original') return { command: [process.execPath, 'server/legacy/server/main.ts', 'executor'] };
   if (worker === 'rust') {
     const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
     return combined
       ? { command: [combined, 'executor'] }
-      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'target/release/garcon-executor')] };
+      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'server/target/release/garcon-executor')] };
   }
   throw new Error(`Unknown worker: ${worker}`);
 }
