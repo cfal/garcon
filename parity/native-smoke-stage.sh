@@ -68,7 +68,8 @@ for smoke_suite in "${smoke_suites[@]}"; do
     "$smoke_state" "$smoke_asserts" "$smoke_traces" "$smoke_stale" "$smoke_partial"
 done
 
-echo "native smoke: details (first 40 lines, 240 characters except the first trace difference per title):"
+# 4096 characters preserve scalar values and long paths without dumping large frames.
+echo "native smoke: details (first 40 lines; 4096 characters for the first trace difference per title, otherwise 240):"
 awk '
   /^(DIFFERS|ASSERTION|FAILED BOTH|ERROR|TRACE DIFFERS|MOVED TRACE REGRESSION|STALE TRACE REGRESSION|TRACE STALE GOLDEN|PARTIAL|NO PAIRED LAUNCH|IN-PROCESS) |^Missing golden traces|^error/ {
     full = 0
@@ -78,7 +79,7 @@ awk '
       full = !seen[title]++
     }
     line = "    " $0
-    print full ? line : substr(line, 1, 240)
+    print substr(line, 1, full ? 4096 : 240)
     if (++lines == 40) exit
   }
 ' "$smoke_log"

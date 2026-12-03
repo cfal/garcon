@@ -39,16 +39,20 @@ export async function requestSnapshotChild(
 ) {
   const prompt = 'Start the synthetic investigation.';
   const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
-  const cursor = fixture.client.markEvents();
-  const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
-  const source = await held.received;
-  // Install the hold after the request matches, before its result can start the acknowledgment.
-  const acknowledgment = options.holdAcknowledgment
-    ? fixture.fakeProviders.openAi.holdNext({ model: source.body.model })
-    : undefined;
-  held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
-  if (!accepted.turnId) throw new Error('The snapshot request was accepted without a turn id');
-  return { cursor, turnId: accepted.turnId, acknowledgment };
+  try {
+    const cursor = fixture.client.markEvents();
+    const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
+    if (!accepted.turnId) throw new Error('The snapshot request was accepted without a turn id');
+    const source = await held.received;
+    // Install the hold after the request matches, before its result can start the acknowledgment.
+    const acknowledgment = options.holdAcknowledgment
+      ? fixture.fakeProviders.openAi.holdNext({ model: source.body.model })
+      : undefined;
+    held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
+    return { cursor, turnId: accepted.turnId, acknowledgment };
+  } finally {
+    held.releaseEcho();
+  }
 }
 
 export async function waitForStartOutcome(
