@@ -6,6 +6,7 @@
   "tests/server/fake-claude-model.test.ts": "Fake model behavior.",
   "tests/server/garcon-schedule-pipeline.test.js": "Injected schedule pipeline contract.",
   "tests/server/git-fixture.test.ts": "Git fixture isolation.",
+  "tests/server/ledger-publication-witness.test.ts": "Synthetic ledger and socket histories exercise the witness checker without a server.",
   "tests/server/live-claude-protocol-probe.test.ts": "Pinned CLI probe harness.",
   "tests/server/live-codex-credential-proxy.test.ts": "Credential proxy test harness.",
   "tests/server/live-codex-protocol-probe.test.ts": "Pinned CLI probe harness.",
