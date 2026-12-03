@@ -93,10 +93,11 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       }
       const afterIndex = fixture.client.markEvents();
       expect(await invoke(['delete', id])).toEqual({ id, deleted: true });
+      const cleanupVersion = origin === 'local' ? 3 : 4;
       await Promise.all([
         fixture.client.waitForEvent(
-          (event): event is SettingsChangedMessage => event instanceof SettingsChangedMessage,
-          'executor preference cleanup after deletion', { afterIndex },
+          (event): event is SettingsChangedMessage => event instanceof SettingsChangedMessage && event.settings.version === cleanupVersion,
+          `settings-changed v${cleanupVersion} after deleting the assigned executor`, { afterIndex },
         ),
         fixture.client.waitForEvent(
           (event): event is ApiProvidersInvalidatedMessage => event instanceof ApiProvidersInvalidatedMessage,
