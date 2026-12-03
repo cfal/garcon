@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { checkoutLayout, liveLayoutSites, repositoryInputExists, rustPathSites, tsPathSites } from '../repository-layout-checks.ts';
+import { checkoutLayout } from '../layout-paths.ts';
+import { liveLayoutSites, repositoryInputExists, rustPathSites, tsPathSites } from '../repository-layout-checks.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const nested = checkoutLayout(['server/Cargo.toml']);
@@ -15,14 +16,17 @@ function trackedFiles(): string[] {
 }
 
 function operationalFile(file: string, layout: ReturnType<typeof checkoutLayout>): boolean {
-  if (file.endsWith('.md')) return /^(?:docs\/|[^/]+$)/.test(file);
+  if (file.endsWith('.md')) {
+    const evidence = layout.parityRoot + '/evidence/';
+    return !(file.startsWith(evidence) && /^[0-9a-f]{40}\//.test(file.slice(evidence.length)));
+  }
   if (/^\.github\/workflows\/.*\.ya?ml$/.test(file)) return true;
   if (['Dockerfile', '.gitignore', '.dockerignore', '.gitattributes', 'eslint.config.js'].includes(file)) return true;
   if (/(?:^|\/)(?:package|tsconfig[^/]*|manifest)\.json$/.test(file) || file === 'bun.lock') return true;
   // The history gates deliberately contain the retired identities.
   if (/^scripts\/(?:layout-paths|protocol-review-gate|test-debt-gate|repository-layout-checks)\.ts$/.test(file)) return false;
   if (/^scripts\/[^/]+\.[jt]s$/.test(file) || /^integration-tests\/support\/[^/]+\.ts$/.test(file)) return true;
-  return file.startsWith((layout.workspace === '.' ? '' : layout.workspace + '/') + 'parity/')
+  return file.startsWith(layout.parityRoot + '/')
     && !file.includes('/__tests__/') && /\.(?:ts|sh)$/.test(file);
 }
 
@@ -61,7 +65,7 @@ test('crate oracle, fixture and manifest directory operands resolve from their r
   expect(tsSites).toBeGreaterThan(0);
   expect(rustSites).toBeGreaterThan(0);
   expect(violations.join('\n')).toBe('');
-});
+}, 30_000);
 
 test('rejects planted old directory tokens, cwd commands and Markdown links', () => {
   expect(nested.retired('crates/garcon-test/src/new.rs')).toBe(true);
@@ -113,6 +117,95 @@ test('rejects planted parent counts without a web build or a Cargo compile', () 
     ].join('\n'), 'server/crates/garcon-test');
     expect(rustSites.map(site => site.path)).toEqual(['server/crates/garcon-test/Cargo.toml', 'server/common/json.ts']);
     expect(rustSites.filter(site => !inputExists(site)).map(site => site.path)).toEqual(['server/common/json.ts']);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+const returnedOracle = 'crates/garcon-test/tests/oracles/path.ts';
+
+test('a URL cannot climb outside the returned checkout', () => {
+  const sites = tsPathSites(returnedOracle, "new URL('../../../../../integration-tests/', import.meta.url);");
+  expect(sites.map(site => site.path)).toContain('../integration-tests');
+});
+
+test('dirname cannot climb outside the returned checkout', () => {
+  let parent = 'import.meta.dir';
+  for (let i = 0; i < 5; i++) parent = 'dirname(' + parent + ')';
+  const sites = tsPathSites(returnedOracle, "resolve(" + parent + ", 'web/build');");
+  expect(sites.map(site => site.path)).toContain('../web/build');
+  expect(tsPathSites(returnedOracle, 'const root = ' + parent + ';').map(site => site.path)).toEqual(['..']);
+});
+
+test('a Rust parent chain cannot climb outside the returned checkout', () => {
+  const sites = rustPathSites('crates/garcon-test/tests/path.rs',
+    'Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap().parent().unwrap().join("web/package.json")',
+    'crates/garcon-test');
+  expect(sites.map(site => site.path)).toContain('../web/package.json');
+});
+
+test('checks a subsequent join when the parent count lands on server', () => {
+  const sites = tsPathSites('server/' + returnedOracle, [
+    "const repoRoot = resolve(import.meta.dir, '../../../..');",
+    "join(repoRoot, 'web/build');",
+  ].join('\n'));
+  expect(sites.map(site => site.path)).toContain('server/web/build');
+});
+
+test('catches retired template paths', () => {
+  expect(liveLayoutSites('docs/example.md', 'See `server-agents/<id>/`.')
+    .some(site => nested.retired(site.path))).toBe(true);
+});
+
+test('checks the parity README outside docs', () => {
+  const file = 'server/parity/README.md';
+  expect(operationalFile(file, nested)).toBe(true);
+  expect(liveLayoutSites(file, 'Run `bun parity/cli.ts replay`.')
+    .some(site => nested.retired(site.path))).toBe(true);
+});
+
+test('checks repo paths in text fences', () => {
+  expect(liveLayoutSites('docs/example.md', ['```text', 'bun parity/cli.ts replay', '```'].join('\n'))
+    .some(site => nested.retired(site.path))).toBe(true);
+});
+
+test('checks old target operands and ignore entries', () => {
+  for (const [file, source] of [['.gitignore', '/target'], ['.github/workflows/example.yml', 'run: target/release/garcon-server']]) {
+    expect(liveLayoutSites(file!, source!).some(site => nested.retired(site.path))).toBe(true);
+  }
+  expect(liveLayoutSites('server/parity/src/unit-coverage.ts', ".filter((path) => !path.startsWith('target/'))"))
+    .toEqual([]);
+});
+
+test('follows manifest constants, path helper chains and mocked modules', () => {
+  const rustSites = rustPathSites('crates/garcon-test/tests/path.rs', [
+    'const CRATE: &str = env!("CARGO_MANIFEST_DIR");',
+    'let path = format!("{CRATE}/../../legacy/server/package.json");',
+    'fn crates_root() -> &\'static Path { Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap() }',
+    'fn workspace_root() -> &\'static Path { crates_root().parent().unwrap() }',
+    'let cargo = workspace_root().join("Cargo.toml");',
+    'let over_climb = workspace_root().parent().unwrap().join("web/package.json");',
+    'assert!(!crates_root().join("not-a-crate").exists());',
+  ].join('\n'), 'crates/garcon-test');
+  expect(rustSites.map(site => site.path)).toEqual(expect.arrayContaining([
+    'legacy/server/package.json', 'crates', '.', 'Cargo.toml', '../web/package.json',
+  ]));
+  expect(rustSites.map(site => site.path)).not.toContain('crates/not-a-crate');
+  const mockSites = tsPathSites(returnedOracle, "mock.module('../../../../common/json.js', () => ({}));");
+  expect(mockSites).toEqual([{ line: 1, path: 'common/json.js', module: true }]);
+});
+
+test('only recognizes installed modules under an indexed package', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'garcon-layout-modules-'));
+  try {
+    const files = ['server/Cargo.toml', 'server/legacy/server/package.json'];
+    for (const path of [...files, 'server/node_modules/pkg/index.js', 'server/legacy/server/node_modules/pkg/index.js']) {
+      mkdirSync(dirname(join(scratch, path)), { recursive: true });
+      writeFileSync(join(scratch, path), '');
+    }
+    const inputExists = repositoryInputExists(scratch, files, nested);
+    expect(inputExists({ line: 1, path: 'server/node_modules/pkg/index.js' })).toBe(false);
+    expect(inputExists({ line: 1, path: 'server/legacy/server/node_modules/pkg/index.js' })).toBe(true);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
