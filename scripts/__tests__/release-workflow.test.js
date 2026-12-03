@@ -58,11 +58,11 @@ test('the release job smokes and uploads exactly the Linux Rust release inputs',
   expect(steps.indexOf(cache)).toBeLessThan(steps.findIndex(step => step.run === 'bun run build-exe:compile'));
 });
 
-test('only the final publisher can mutate releases and attestations', () => {
+test('only the publishers can mutate releases, and only the stable publisher can attest', () => {
   const build = workflow('build-exe');
   expect(build.jobs.release.permissions).toEqual({ contents: 'write', 'id-token': 'write', attestations: 'write' });
   for (const [name, job] of Object.entries(build.jobs)) {
-    if (name !== 'release') expect(job.permissions ?? build.permissions).toEqual({ contents: 'read' });
+    if (!['release', 'canary'].includes(name)) expect(job.permissions ?? build.permissions).toEqual({ contents: 'read' });
   }
   const steps = build.jobs.release.steps;
   expect(steps.at(-2).run).toBe('bun scripts/release-github.js draft-guard');
@@ -75,6 +75,66 @@ test('only the final publisher can mutate releases and attestations', () => {
   for (const step of steps.filter(step => step.uses?.startsWith('actions/checkout@'))) {
     expect(step.with['persist-credentials']).toBe(false);
   }
+});
+
+test('canary publication is serialized and limited to a successful canonical main build', () => {
+  const build = workflow('build-exe');
+  const publish = build.jobs.canary;
+  const plan = build.jobs['canary-dry-run'];
+  expect(Object.keys(build.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
+  expect(build.on.push).toEqual({ branches: ['main'], tags: ['v*'] });
+  expect(publish.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'");
+  expect(publish.permissions).toEqual({ contents: 'write' });
+  expect(publish.concurrency).toEqual({ group: 'garcon-canary-publish', 'cancel-in-progress': false });
+  expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary_dry_run && github.repository == 'cfal/garcon'");
+  expect(plan.permissions).toEqual({ contents: 'read' });
+  expect(build.on.workflow_dispatch.inputs.canary_dry_run).toMatchObject({ type: 'boolean', default: false });
+  for (const job of [publish, plan]) {
+    expect(job.needs).toEqual(['version', 'build-exe']);
+    expect(job['continue-on-error']).toBeUndefined();
+    for (const step of job.steps) {
+      expect(step.if).toBeUndefined();
+      expect(step['continue-on-error']).toBeUndefined();
+      expect(step.permissions).toBeUndefined();
+    }
+    expect(job.steps[0].with['persist-credentials']).toBe(false);
+    const inputs = job.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
+    expect(inputs.map(step => step.with)).toEqual([
+      { name: 'garcon-v${{ needs.version.outputs.version }}-linux-x64', path: 'canary-input/bundle' },
+      { name: 'garcon-executor-v${{ needs.version.outputs.version }}-linux-x86_64-musl', path: 'canary-input/executor' },
+    ]);
+  }
+  expect(publish.steps.at(-1).run).toBe('bun scripts/release-canary.js publish canary-input/bundle canary-input/executor');
+  expect(plan.steps.at(-1).run).toBe('bun scripts/release-canary.js dry-run canary-input/bundle canary-input/executor');
+});
+
+test('canary checks main before any mutation and moves the tag only after the assets', () => {
+  const script = readFileSync(resolve(import.meta.dir, '../release-canary.js'), 'utf8');
+  const guard = /const main = await api\('git\/ref\/heads\/main'\);[\s\S]*?if \(main\.object\.sha !== GITHUB_SHA\) \{\s*console\.log\([^\n]+\);\s*return;\s*\}/.exec(script);
+  expect(guard).not.toBeNull();
+  // Bind both REST operations and the CLI uploader, including its invocation sites.
+  const mutations = [...script.matchAll(/api\(\s*([^,\n]+),\s*\{\s*method:\s*'(POST|PATCH|PUT|DELETE)'|run\(\s*\[\s*'gh'\s*,\s*'release'\s*,\s*'([^']+)'|\bupload\(([^)]*)\)/g)];
+  expect(mutations.filter(match => match[2]).length).toBe([...script.matchAll(/method:\s*['"](?:POST|PATCH|PUT|DELETE)['"]/g)].length);
+  expect(mutations.every(match => match.index >= guard.index + guard[0].length)).toBe(true);
+  expect(mutations.map(([, path, method, command, inputs]) =>
+    method ? `${method} ${path}` : command ? `gh release ${command}` : `upload ${inputs}`)).toEqual([
+    "POST 'releases'",
+    'PATCH `releases/${current.id}`',
+    'gh release upload',
+    'upload bundleName, executorName',
+    'upload checksumName',
+    'DELETE `releases/assets/${asset.id}`',
+    "POST 'git/refs'",
+    'PATCH `git/refs/tags/${tag}`',
+    'PATCH `releases/${current.id}`',
+  ]);
+  expect(script.slice(mutations[0].index, mutations[1].index)).toContain('body: pendingNotice, draft: true');
+  expect(script.slice(mutations[1].index, mutations[2].index)).toContain('[pendingNotice, current.body]');
+  expect(script.slice(mutations.at(-1).index)).toContain('draft: false, body: releaseBody(new Date().toISOString())');
+  const inventory = script.indexOf("throw new Error('Canary release is missing an expected asset");
+  expect(inventory).toBeGreaterThan(mutations[5].index);
+  expect(inventory).toBeLessThan(mutations[6].index);
+  expect(script).toContain("prerelease: true,\n      make_latest: 'false'");
 });
 
 test('both workflow version boundaries propagate validator failure before publishing outputs', async () => {

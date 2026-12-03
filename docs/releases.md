@@ -122,3 +122,24 @@ asset uploads are not atomic. Configure a repository tag ruleset blocking `v*`
 updates/deletions and immutable published releases where available. These are
 repository settings, not protections this workflow can enforce. Docker aliases
 are likewise immutable only by workflow policy; use digest-pinned deployments.
+
+## Rolling Canary
+
+The [canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
+publishes the Linux x64 bundle and static musl executor from the current main
+build. It is unsigned and unstable, and it is never GitHub's latest release.
+The tag and download addresses are reused. A publish marks the release as
+incomplete, replaces the binaries, uploads `SHA256SUMS` last, and verifies the
+asset inventory before moving the tag and updating the notes. During a publish
+or after a partial failure, assets may be missing, mixed, or newer than the tag
+and notes. A failed final edit can also leave the tag newer than the notes. The
+warning remains until the next successful publish, which replaces all assets.
+Treat the commit in the notes as authoritative only when no warning is present
+and the **Published at** time is newer than all asset upload times. Verify
+`SHA256SUMS` against your downloads before using them. For a stable install,
+use a versioned release instead.
+
+To rehearse publication, manually run Build Executable with `canary_dry_run`
+enabled. It verifies the two artifacts and prints the plan without changing
+the tag or release. An upstream build failure or a stale main head prevents
+publication from starting; a failure after publication starts is not a rollback.

@@ -80,7 +80,7 @@ function relativeFiles(directory, files) {
 }
 
 // Returns the bundle's files relative to its root after checking them against its SHA256SUMS.
-async function bundleFiles(directory) {
+export async function bundleFiles(directory) {
   const files = relativeFiles(directory, await filesUnder(directory));
   const text = await readFile(join(directory, 'SHA256SUMS'), 'utf8').catch(() => '');
   if (!text.endsWith('\n')) throw new Error('Malformed Rust bundle SHA256SUMS');
@@ -103,7 +103,7 @@ async function bundleFiles(directory) {
   return files;
 }
 
-async function staticExecutorFiles(directory) {
+export async function staticExecutorFiles(directory) {
   const files = relativeFiles(directory, await filesUnder(directory));
   if (!sameNames(files, [staticExecutorName, `${staticExecutorName}.sha256`])) {
     throw new Error('Invalid static executor artifact');
