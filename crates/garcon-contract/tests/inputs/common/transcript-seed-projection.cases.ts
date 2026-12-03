@@ -1,5 +1,5 @@
 import { test } from 'bun:test';
-import { createNativeSeedReceipt } from '../../../../../common/transcript-seed.ts';
+import { createNativeSeedReceipt } from '../../../../../contract/transcript-seed.ts';
 import * as original from './transcript-seed-projection-oracle.ts';
 
 const timestamp = '2026-11-28T00:00:00Z';

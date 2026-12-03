@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type {
   CommandAcceptedResponse,
   PermissionDecisionCommandRequest,
-} from '@garcon/common/chat-command-contracts';
+} from '@garcon/contract/chat-command-contracts';
 import type {
   PermissionAnswerCliCommand,
   PermissionDecisionCliCommand,

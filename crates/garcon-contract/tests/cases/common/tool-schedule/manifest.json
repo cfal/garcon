@@ -1,5 +1,5 @@
 {
-  "module": "common/tool-schedule.ts",
+  "module": "contract/tool-schedule.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/tool-schedule.jsonl",
   "guards": [],

@@ -2,14 +2,14 @@ import crypto from 'crypto';
 import type {
   QueueEntryPlacement,
   SteerDeliveryOutcome,
-} from '../../../../common/chat-command-contracts.ts';
-import type { AutomaticQueuePauseKind, QueueEntry } from '../../../../common/queue-state.ts';
-import type { AgentCommandImage } from '../../../../common/ws-requests.ts';
+} from '../../../../contract/chat-command-contracts.ts';
+import type { AutomaticQueuePauseKind, QueueEntry } from '../../../../contract/queue-state.ts';
+import type { AgentCommandImage } from '../../../../contract/ws-requests.ts';
 import type {
   ChatStopIntent,
   ChatStopOutcome,
   UserMessagePresentation,
-} from '../../../../common/chat-types.ts';
+} from '../../../../contract/chat-types.ts';
 import type {
   AgentSteerResult,
   AgentSteerTarget,

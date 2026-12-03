@@ -2,7 +2,7 @@ import {
   ChatActivityUpdatedMessage,
   ChatProcessingUpdatedMessage,
   ChatSessionStoppedMessage,
-} from '../../../../common/ws-events.ts';
+} from '../../../../contract/ws-events.ts';
 
 const chatId = '1000000000000001';
 console.log(JSON.stringify([

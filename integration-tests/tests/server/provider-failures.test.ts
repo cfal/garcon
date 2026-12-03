@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type {
   AgentRunFailedMessage,
   ChatExecutionControlUpdatedMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { countUserContent, userMessages } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 

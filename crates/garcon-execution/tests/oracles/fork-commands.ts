@@ -1,4 +1,4 @@
-import { parseForkChatCommandRequest, parseForkRunCommandRequest } from '../../../../common/chat-command-contracts.ts';
+import { parseForkChatCommandRequest, parseForkRunCommandRequest } from '../../../../contract/chat-command-contracts.ts';
 import { ForkCommands } from '../../../../legacy/server/controller/commands/fork-commands.ts';
 import type { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
 

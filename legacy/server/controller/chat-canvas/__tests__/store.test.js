@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, symlink, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CanvasStore } from '../store.ts';
-import { CANVAS_MAX_COUNT } from '../../../../../common/chat-canvas.ts';
+import { CANVAS_MAX_COUNT } from '../../../../../contract/chat-canvas.ts';
 
 const directories = [];
 afterEach(async () => { for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true }); });

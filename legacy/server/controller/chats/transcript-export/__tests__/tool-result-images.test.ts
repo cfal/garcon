@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ToolResultMessage } from '@garcon/common/chat-types';
+import { ToolResultMessage } from '@garcon/contract/chat-types';
 import { renderTranscriptExportMarkdown } from '../markdown.js';
 import { renderTranscriptExportXml } from '../xml.js';
 

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
-import { ToolResultMessage } from '@garcon/common/chat-types';
-import { isRecord } from '@garcon/common/json';
-import { plainToolResultTextPart, toolResultTextPart } from '@garcon/common/tool-result-content';
+import { ToolResultMessage } from '@garcon/contract/chat-types';
+import { isRecord } from '@garcon/contract/json';
+import { plainToolResultTextPart, toolResultTextPart } from '@garcon/contract/tool-result-content';
 import { blockText, independentTextIndices, joinedReportText, primaryTextIndices, rawOutputText, textEchoes, uniqueEcho, type TextEcho } from './report-text.js';
 import type { TrackedCall } from './tool-call-snapshot.js';
 

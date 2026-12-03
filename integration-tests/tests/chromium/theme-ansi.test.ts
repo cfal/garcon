@@ -7,10 +7,10 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { setTerminalAppearance } from '../../support/terminal-appearance.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
-import { AmpOracleToolUseMessage, CompactionMessage } from '../../../common/chat-types.js';
-import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../common/chat-row-contracts.js';
-import type { ShareChatResponse } from '../../../common/share-types.js';
-import type { SnippetsSnapshot } from '../../../common/snippets.js';
+import { AmpOracleToolUseMessage, CompactionMessage } from '../../../contract/chat-types.js';
+import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../contract/chat-row-contracts.js';
+import type { ShareChatResponse } from '../../../contract/share-types.js';
+import type { SnippetsSnapshot } from '../../../contract/snippets.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 
 const ARTIFACT_DIRECTORY = join(import.meta.dirname, '../../artifacts/chromium');

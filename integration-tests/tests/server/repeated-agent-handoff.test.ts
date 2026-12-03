@@ -2,11 +2,11 @@ import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentHandoffCommandRequest } from '../../../common/chat-command-contracts.js';
-import type { ChatDetailsResponse } from '../../../common/chat-details.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
-import { isRecord } from '../../../common/json.js';
-import type { ChatSessionCreatedMessage } from '../../../common/ws-events.js';
+import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import { isRecord } from '../../../contract/json.js';
+import type { ChatSessionCreatedMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   userContents,

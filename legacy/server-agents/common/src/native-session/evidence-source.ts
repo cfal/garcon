@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import type {
   AgentChatReference,
   AgentNativeSessionRef,

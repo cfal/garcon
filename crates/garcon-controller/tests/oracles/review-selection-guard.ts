@@ -1,5 +1,5 @@
-import type { PullRequestSummary } from '../../../../common/gh.ts';
-import type { PullRequestReviewSettings } from '../../../../common/pull-request-reviews.ts';
+import type { PullRequestSummary } from '../../../../contract/gh.ts';
+import type { PullRequestReviewSettings } from '../../../../contract/pull-request-reviews.ts';
 
 type Input = {
   settings: PullRequestReviewSettings;

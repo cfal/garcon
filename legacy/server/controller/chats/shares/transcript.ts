@@ -14,14 +14,14 @@ import {
   type ChatMessage,
   type PlanStep,
   type ToolUseChatMessage,
-} from '../../../../../common/chat-types.ts';
-import type { CliPresentationStyle } from '../../../../../common/cli-presentation.ts';
-import type { SharedChatSnapshot } from '../../../../../common/share-types.ts';
-import { describeToolSchedule } from '../../../../../common/tool-schedule.ts';
+} from '../../../../../contract/chat-types.ts';
+import type { CliPresentationStyle } from '../../../../../contract/cli-presentation.ts';
+import type { SharedChatSnapshot } from '../../../../../contract/share-types.ts';
+import { describeToolSchedule } from '../../../../../contract/tool-schedule.ts';
 import {
   isPreambleApplicationNoticeDetail,
   isPreambleSelectionChangedNoticeDetail,
-} from '../../../../../common/transcript-notice-details.ts';
+} from '../../../../../contract/transcript-notice-details.ts';
 
 interface TranscriptEntry {
   role: string;

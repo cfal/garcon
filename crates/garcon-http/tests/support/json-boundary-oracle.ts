@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
-import { UserMessage } from '../../../../common/chat-types.ts';
-import { stableJsonStringify } from '../../../../common/json.ts';
+import { UserMessage } from '../../../../contract/chat-types.ts';
+import { stableJsonStringify } from '../../../../contract/json.ts';
 import { parseJsonBody } from '../../../../legacy/server/common/http-body.ts';
 import { decodeLedgerRow } from '../../../../legacy/server/controller/ledger/codec.ts';
 import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';

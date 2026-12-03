@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
-import { AssistantMessage } from '../../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../../contract/chat-types.ts';
 import { TranscriptSearchService } from '../../../../legacy/server-agents/common/src/search/transcript-search-service.ts';
 import { TranscriptSearchController } from '../../../../legacy/server/controller/chats/search/controller.ts';
 import {

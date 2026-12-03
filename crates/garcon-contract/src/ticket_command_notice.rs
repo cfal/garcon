@@ -1,4 +1,4 @@
-//! Ports `common/ticket-command-notice.ts`.
+//! Ports `contract/ticket-command-notice.ts`.
 
 use garcon_js::json::stringify;
 use serde::Serialize;

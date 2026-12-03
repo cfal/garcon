@@ -12,7 +12,7 @@ import {
   WebFetchToolUseMessage,
   WebSearchToolUseMessage,
   WriteToolUseMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeTodoItems, normalizeToolInput } from '@garcon/server-agent-common/shared/normalize-util';
 
 type FactoryToolUseResult =

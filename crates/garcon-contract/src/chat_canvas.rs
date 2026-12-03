@@ -1,4 +1,4 @@
-//! Ports `common/chat-canvas.ts`.
+//! Ports `contract/chat-canvas.ts`.
 
 use std::collections::HashSet;
 

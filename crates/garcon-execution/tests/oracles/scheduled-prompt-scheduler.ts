@@ -4,7 +4,7 @@ import path from 'node:path';
 import { ScheduledPromptRunLog } from '../../../../legacy/server/controller/scheduled-prompts/run-log.ts';
 import { ScheduledPromptScheduler, type CronRuntime } from '../../../../legacy/server/controller/scheduled-prompts/scheduler.ts';
 import { ScheduledPromptStore } from '../../../../legacy/server/controller/scheduled-prompts/store.ts';
-import type { ScheduledPrompt, ScheduledPromptsInvalidationReason } from '../../../../common/scheduled-prompts.ts';
+import type { ScheduledPrompt, ScheduledPromptsInvalidationReason } from '../../../../contract/scheduled-prompts.ts';
 
 type Step =
   | { operation: 'fire'; at: string; index: number }

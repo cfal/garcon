@@ -8,7 +8,7 @@ import { serverShuttingDownResponse } from '../lib/http-route.js';
 import { LOCAL_SERVER_PRINCIPAL, type ServerPrincipal } from '../lib/http-route-types.js';
 import { getWebSocketAuthToken, webSocketUpgradeHeaders } from '../lib/websocket-auth.js';
 import type { WsConnectionData } from './server-sockets.js';
-import { stripBasePath } from '@garcon/common/base-path';
+import { stripBasePath } from '@garcon/contract/base-path';
 
 export function createWebSocketUpgradeHandler({ executors, executionSockets, wsAdmission, authDisabled, isShuttingDown, basePath = '' }: {
   basePath?: string;

@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { AgentCallError } from '@garcon/server-agent-interface';
-import type { CommandErrorCode } from '../../../../common/chat-command-contracts.ts';
+import type { CommandErrorCode } from '../../../../contract/chat-command-contracts.ts';
 import type {
   AgentExecutionAdmission,
   AgentSteerOptions,

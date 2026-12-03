@@ -1,6 +1,6 @@
-import type { AgentId } from '../../../../common/agents.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import type { ThinkingMode } from '../../../../common/chat-modes.js';
+import type { AgentId } from '../../../../contract/agents.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import type { ThinkingMode } from '../../../../contract/chat-modes.js';
 import type { ProjectOptions } from '../../runtime/git/types.js';
 
 export interface CommitMessageOptions {

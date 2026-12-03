@@ -1,4 +1,4 @@
-//! Ports `common/template-tokens.ts`.
+//! Ports `contract/template-tokens.ts`.
 
 use std::{collections::HashSet, fmt, sync::LazyLock};
 

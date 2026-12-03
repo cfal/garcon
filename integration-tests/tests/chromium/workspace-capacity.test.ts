@@ -10,7 +10,7 @@ import {
   portableSingletonDescriptor,
   type WorkspaceWindowId,
 } from '../../../web/src/lib/workspace/surface-types.js';
-import { parseTerminalStreamServerMessage } from '../../../common/terminal.js';
+import { parseTerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { withTimeout } from '../../support/deferred.js';
 
 declare global {

@@ -1,7 +1,7 @@
 {
-  "module": "common/native-session-lookup.ts",
+  "module": "contract/native-session-lookup.ts",
   "tests": [
-    "common/__tests__/native-session-lookup.test.js"
+    "contract/__tests__/native-session-lookup.test.js"
   ],
   "inputs": null,
   "guards": [],

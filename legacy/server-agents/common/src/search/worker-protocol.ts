@@ -6,7 +6,7 @@ import type {
   ChatSearchResult,
   ChatSearchResultMode,
   TranscriptSearchAllowedChat,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 import {
   CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES,
   CHAT_SEARCH_MAX_OFFSET,
@@ -18,7 +18,7 @@ import {
   CHAT_SEARCH_MAX_TERMS,
   CHAT_SEARCH_MAX_WORDS,
   CHAT_SEARCH_MIN_PREFIX_CHARS,
-} from '@garcon/common/chat-search';
+} from '@garcon/contract/chat-search';
 import type { HistoricalSearchMessageRow } from './rows.js';
 import {
   SEARCH_INGEST_ROW_MAX_BYTES,

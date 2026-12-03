@@ -1,4 +1,4 @@
-import type { AgentCatalogEntry, AgentModelOption } from '../../../../common/agents.js';
+import type { AgentCatalogEntry, AgentModelOption } from '../../../../contract/agents.js';
 import { errorMessage } from '../../common/errors.js';
 import { createLogger } from '../../common/log.js';
 

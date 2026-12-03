@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
-import { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 

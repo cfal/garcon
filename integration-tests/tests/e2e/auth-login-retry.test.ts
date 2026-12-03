@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { AgentAuthLoginHttpStatus, AgentDeviceAuthInfo } from '../../../common/agent-auth.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
+import type { AgentAuthLoginHttpStatus, AgentDeviceAuthInfo } from '../../../contract/agent-auth.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

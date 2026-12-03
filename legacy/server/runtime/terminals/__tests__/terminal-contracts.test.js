@@ -12,13 +12,13 @@ import {
   parseTerminalTerminateResponse,
   terminalIdForMessage,
   TERMINAL_TITLE_MAX_LENGTH,
-} from '../../../../../common/terminal.ts';
+} from '../../../../../contract/terminal.ts';
 import {
   isTerminalStreamClientMessageType,
   parsePrimaryWsClientMessage,
   parsePrimaryWsServerMessage,
   TERMINAL_STREAM_CLIENT_MESSAGE_TYPES,
-} from '../../../../../common/ws-protocol.ts';
+} from '../../../../../contract/ws-protocol.ts';
 
 const metadata = {
   terminalId: 'terminal-1',

@@ -1,7 +1,7 @@
 import { promises as fs, type Dirent } from 'node:fs';
 import path from 'node:path';
 import type { ExecutionFileEntry } from '@garcon/server-agent-interface';
-import type { FileTreeBreadcrumb, FileTreeEntry } from '../../../../common/file-contracts.js';
+import type { FileTreeBreadcrumb, FileTreeEntry } from '../../../../contract/file-contracts.js';
 import { DomainError } from '../../common/domain-error.js';
 import { isProjectBoundaryError, resolveRealWithinCanonicalBase } from '../../common/path-boundary.js';
 import { hasNodeErrorCode } from '../../common/errors.js';

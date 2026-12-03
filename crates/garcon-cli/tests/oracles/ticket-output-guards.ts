@@ -1,4 +1,4 @@
-import { parseHttpTicketMutationRequest } from '../../../../common/ticket-commands.ts';
+import { parseHttpTicketMutationRequest } from '../../../../contract/ticket-commands.ts';
 import { isCliConnectionOptions } from './valid-connection-options.ts';
 
 export function hasTicketRequest(value: unknown): boolean {

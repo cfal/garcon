@@ -17,7 +17,7 @@ fn schedule_duration_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/schedule-duration"
         ),
-        "common/schedule-duration.ts",
+        "contract/schedule-duration.ts",
         |function, args| {
             let token =
                 || text(function, args.first())?.ok_or_else(|| CaseError::unhandled(function));

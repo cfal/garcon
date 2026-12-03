@@ -1,8 +1,8 @@
 import type {
   AskUserQuestionDecisionResponse,
   PermissionDecisionPayload,
-} from '@garcon/common/chat-command-contracts';
-import { isRecord } from '@garcon/common/json';
+} from '@garcon/contract/chat-command-contracts';
+import { isRecord } from '@garcon/contract/json';
 
 interface ClaudePermissionInput {
   toolName?: string;

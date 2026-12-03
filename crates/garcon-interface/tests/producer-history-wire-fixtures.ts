@@ -1,5 +1,5 @@
-import { AssistantMessage, ReadToolUseMessage } from '../../../common/chat-types.ts';
-import { createNativeSeedReceipt } from '../../../common/transcript-seed.ts';
+import { AssistantMessage, ReadToolUseMessage } from '../../../contract/chat-types.ts';
+import { createNativeSeedReceipt } from '../../../contract/transcript-seed.ts';
 import type {
   AgentEstablishedSession,
   AgentPermissionLifecycle,

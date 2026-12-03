@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TranscriptSearchStatusMessage } from '../../../../common/ws-events.ts';
+import { TranscriptSearchStatusMessage } from '../../../../contract/ws-events.ts';
 import { TranscriptSearchService } from '../../../../legacy/server-agents/common/src/search/transcript-search-service.ts';
 import { WebSocketAdmissionController } from '../../../../legacy/server/common/websocket-capacity.ts';
 import { TranscriptSearchController } from '../../../../legacy/server/controller/chats/search/controller.ts';

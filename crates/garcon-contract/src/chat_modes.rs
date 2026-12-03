@@ -1,4 +1,4 @@
-//! Ports `common/chat-modes.ts`.
+//! Ports `contract/chat-modes.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

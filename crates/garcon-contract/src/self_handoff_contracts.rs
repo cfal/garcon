@@ -1,4 +1,4 @@
-//! Ports `common/self-handoff-contracts.ts`.
+//! Ports `contract/self-handoff-contracts.ts`.
 
 use serde::Serialize;
 use serde_json::Value;

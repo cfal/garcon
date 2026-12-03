@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-parent-contracts.ts",
+  "module": "contract/chat-parent-contracts.ts",
   "tests": [
-    "common/__tests__/chat-parent-contracts.test.js"
+    "contract/__tests__/chat-parent-contracts.test.js"
   ],
   "inputs": null,
   "guards": [],

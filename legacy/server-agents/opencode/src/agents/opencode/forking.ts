@@ -5,7 +5,7 @@ import {
   type AgentNativeForkOutcome,
   type AgentNativeForkRequest,
 } from '@garcon/server-agent-interface';
-import { retargetNativeSeedReceiptIfPreserved } from '@garcon/common/transcript-seed';
+import { retargetNativeSeedReceiptIfPreserved } from '@garcon/contract/transcript-seed';
 import { createArtificialNativePath } from '@garcon/server-agent-common/chats/artificial-native-path';
 import type { PathNativeSessionCodec } from '@garcon/server-agent-common/native-session/path-native-session';
 import {

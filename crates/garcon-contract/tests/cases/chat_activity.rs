@@ -11,7 +11,7 @@ fn chat_activity_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-activity"
         ),
-        "common/chat-activity.ts",
+        "contract/chat-activity.ts",
         |function, args| match function {
             "isChatActivityStatus" => Ok(json!(
                 is_chat_activity_status(unknown(function, args.first())?.as_ref()).is_some()

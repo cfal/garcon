@@ -1,4 +1,4 @@
-import { isToolUseMessage, parseChatMessage, type ChatMessage } from '../../../../../common/chat-types.ts';
+import { isToolUseMessage, parseChatMessage, type ChatMessage } from '../../../../../contract/chat-types.ts';
 import {
   boundProjectedMessage as bound,
   createCarryoverTranscript as create,
@@ -12,7 +12,7 @@ import {
   retargetNativeSeedReceiptIfPreserved as retarget,
   sanitizeRecordedCarriedContext as sanitize,
   type NativeSeedReceipt,
-} from '../../../../../common/transcript-seed.ts';
+} from '../../../../../contract/transcript-seed.ts';
 
 // The recorder cannot encode class arguments or callbacks. Construct those
 // on the original side, and inspect returned messages at the JSON boundary.

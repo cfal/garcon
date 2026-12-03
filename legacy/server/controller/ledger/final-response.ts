@@ -1,6 +1,6 @@
 import type { AgentFinalResponse } from '@garcon/server-agent-interface';
-import { AssistantMessage } from '../../../../common/chat-types.js';
-import { extractGarconCommands } from '../../../../common/garcon-commands.js';
+import { AssistantMessage } from '../../../../contract/chat-types.js';
+import { extractGarconCommands } from '../../../../contract/garcon-commands.js';
 
 export function projectFinalResponse(value: unknown): AgentFinalResponse | null {
   // Optional response metadata must never prevent terminal publication.

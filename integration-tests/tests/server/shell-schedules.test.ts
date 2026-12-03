@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import type { ScheduleInPromptResponse, ScheduledPromptsSnapshot } from '../../../common/scheduled-prompts.js';
-import type { ScheduledPromptsInvalidatedMessage } from '../../../common/ws-events.js';
+import type { ScheduleInPromptResponse, ScheduledPromptsSnapshot } from '../../../contract/scheduled-prompts.js';
+import type { ScheduledPromptsInvalidatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

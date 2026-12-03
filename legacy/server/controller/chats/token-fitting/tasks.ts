@@ -1,6 +1,6 @@
-import { parseChatMessage, type ChatMessage } from '../../../../../common/chat-types.js';
-import { isRecord } from '../../../../../common/json.js';
-import type { CarriedContext } from '../../../../../common/transcript-seed.js';
+import { parseChatMessage, type ChatMessage } from '../../../../../contract/chat-types.js';
+import { isRecord } from '../../../../../contract/json.js';
+import type { CarriedContext } from '../../../../../contract/transcript-seed.js';
 import { decodeClonedStoredRows, type StoredLedgerRow } from '../../ledger/codec.js';
 import { foldRowsForExport } from '../../ledger/export-fold.js';
 import type { HandoffArtifactChatMetadata, RenderedHandoffArtifact } from '../handoff-artifact/model.js';

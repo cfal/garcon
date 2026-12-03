@@ -1,5 +1,5 @@
 {
-  "module": "common/ws-auth.ts",
+  "module": "contract/ws-auth.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/ws-auth.jsonl",
   "guards": [],

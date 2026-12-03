@@ -1,5 +1,5 @@
 import type { ForkTranscriptEntryContext } from '@garcon/server-agent-common/forking/fork-jsonl';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import { LegacyCodexProjection } from './legacy-history-projection.js';
 import {
   projectCodexCodeModeCommands,

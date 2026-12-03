@@ -1,5 +1,5 @@
-import { parseChatId } from '../../../../../common/chat-id.ts';
-import { parseChatMessage } from '../../../../../common/chat-types.ts';
+import { parseChatId } from '../../../../../contract/chat-id.ts';
+import { parseChatMessage } from '../../../../../contract/chat-types.ts';
 
 export function nullableChatId(value: unknown): boolean {
   if (value === null) return true;

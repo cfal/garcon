@@ -1,8 +1,8 @@
 import type {
   TranscriptSearchRebuildResponse,
   TranscriptSearchStatusResponse,
-} from '@garcon/common/chat-search';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+} from '@garcon/contract/chat-search';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import type { TranscriptSearchCliCommand } from './args.js';
 import type { CliOutput } from './output.js';
 

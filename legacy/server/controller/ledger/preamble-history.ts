@@ -1,16 +1,16 @@
-import { UserMessage, type ChatMessage } from '../../../../common/chat-types.js';
+import { UserMessage, type ChatMessage } from '../../../../contract/chat-types.js';
 import {
   PREAMBLE_OPEN_PREFIX,
   preamblePrefixSha256,
   parsePreamblePrefixReceipt,
   type PreamblePrefixReceipt,
-} from '../../../../common/preamble-prefix.js';
+} from '../../../../contract/preamble-prefix.js';
 import {
   isPreambleApplicationNoticeDetail,
   type AppliedPreambleReference,
-} from '../../../../common/transcript-notice-details.js';
-import { normalizePendingPreambleBoundary, type PendingPreambleBoundary } from '../../../../common/preambles.js';
-import { isRecord, type JsonObject } from '../../../../common/json.js';
+} from '../../../../contract/transcript-notice-details.js';
+import { normalizePendingPreambleBoundary, type PendingPreambleBoundary } from '../../../../contract/preambles.js';
+import { isRecord, type JsonObject } from '../../../../contract/json.js';
 import type { LedgerRow } from './contracts.js';
 
 export interface PreambleHistoryEvidence {

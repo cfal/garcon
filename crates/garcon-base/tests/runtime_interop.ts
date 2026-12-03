@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { parseCliRuntimeDescriptor } from "../../../common/server-runtime.ts";
+import { parseCliRuntimeDescriptor } from "../../../contract/server-runtime.ts";
 import { publishRuntimeDescriptor, removeServerRuntime } from "../../../legacy/server/common/server-runtime.ts";
 
 const [action, path, instance] = process.argv.slice(2);

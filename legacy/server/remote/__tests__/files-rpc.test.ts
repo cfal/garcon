@@ -12,7 +12,7 @@ import { linkOptions } from './integration-fixture.js';
 import { decodeFileData, decodeFileText, validateFileRpcRequest } from '../transport/file-protocol.js';
 import { RemoteFilesService } from '../client/remote-files.js';
 import type { RemoteSessions } from '../client/executor-client.js';
-import { MAX_FILE_REVISION_LENGTH, MAX_FILE_VIEW_BYTES } from '../../../../common/file-contracts.js';
+import { MAX_FILE_REVISION_LENGTH, MAX_FILE_VIEW_BYTES } from '../../../../contract/file-contracts.js';
 
 test('inline file data rejects malformed encoding and oversized payloads', () => {
   for (const data of ['?', 'eA', null]) expect(() => decodeFileData(data)).toThrow(expect.objectContaining({ code: 'FILE_INVALID_DATA' }));

@@ -18,7 +18,7 @@ fn template_tokens_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/template-tokens"
         ),
-        "common/template-tokens.ts",
+        "contract/template-tokens.ts",
         |function, args| match function {
             "expandTemplate" => {
                 let template =

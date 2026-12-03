@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

@@ -1,8 +1,8 @@
 {
-  "module": "common/garcon-start-agent.ts",
+  "module": "contract/garcon-start-agent.ts",
   "tests": [
-    "common/__tests__/garcon-start-agent.test.js",
-    "common/__tests__/garcon-resume-agent.test.js"
+    "contract/__tests__/garcon-start-agent.test.js",
+    "contract/__tests__/garcon-resume-agent.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-start-agent.jsonl",
   "guards": [],

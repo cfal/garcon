@@ -1,4 +1,4 @@
-import type { CommandErrorCode } from '../../../../common/chat-command-contracts.js';
+import type { CommandErrorCode } from '../../../../contract/chat-command-contracts.js';
 
 const STEER_ERROR_STATUSES: Readonly<Partial<Record<CommandErrorCode, number>>> = {
   VALIDATION_FAILED: 400,

@@ -1,5 +1,5 @@
 {
-  "module": "common/agent-integration.ts",
+  "module": "contract/agent-integration.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/agent-integration.jsonl",
   "guards": [],

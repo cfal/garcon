@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AssistantMessage } from '@garcon/common/chat-types';
+import { AssistantMessage } from '@garcon/contract/chat-types';
 import { terminalBody, terminalLine } from '../terminal-output.js';
 import { formatTextTable } from '../text-table.js';
 import { formatTranscriptMessage } from '../transcript-message-format.js';

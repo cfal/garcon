@@ -1,6 +1,6 @@
-import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
-import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/common/attachments';
-import { CLAUDE_MODELS } from '@garcon/common/models';
+import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
+import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
+import { CLAUDE_MODELS } from '@garcon/contract/models';
 import {
   AgentIntegrationError,
   type AgentChatReference,

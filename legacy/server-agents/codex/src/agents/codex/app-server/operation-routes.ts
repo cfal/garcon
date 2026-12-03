@@ -3,7 +3,7 @@ import {
   PermissionExpiredMessage,
   PermissionRequestMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import {
   runtimeRows,
   type AgentRuntimeEvent,

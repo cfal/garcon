@@ -1,4 +1,4 @@
-import type { AgentCommandImage } from '../../../../common/ws-requests.js';
+import type { AgentCommandImage } from '../../../../contract/ws-requests.js';
 import {
   MAX_CHAT_ATTACHMENT_COUNT,
   MAX_CHAT_ATTACHMENT_NAME_BYTES,
@@ -8,7 +8,7 @@ import {
   chatAttachmentMimeType,
   isValidAttachmentMimeType,
   isVideoAttachmentMimeType,
-} from '../../../../common/attachments.js';
+} from '../../../../contract/attachments.js';
 
 export const MAX_ATTACHMENT_TOTAL_BYTES = MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 export const MAX_ATTACHMENT_FILE_BYTES = MAX_CHAT_ATTACHMENT_FILE_BYTES;

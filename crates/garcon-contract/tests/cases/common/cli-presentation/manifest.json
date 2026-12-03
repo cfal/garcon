@@ -1,7 +1,7 @@
 {
-  "module": "common/cli-presentation.ts",
+  "module": "contract/cli-presentation.ts",
   "tests": [
-    "common/__tests__/cli-presentation.test.js"
+    "contract/__tests__/cli-presentation.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/cli-presentation.jsonl",
   "guards": [],

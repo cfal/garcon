@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { receiptForCarriedContext } from '@garcon/common/transcript-seed';
+import { receiptForCarriedContext } from '@garcon/contract/transcript-seed';
 import { createPathNativeSessionCodec } from '@garcon/server-agent-common/native-session/path-native-session';
 import { createOpenCodeNativeForking } from '../forking.js';
 import { OpenCodeRuntime } from '../opencode.js';

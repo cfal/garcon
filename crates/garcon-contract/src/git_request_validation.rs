@@ -1,4 +1,4 @@
-//! Ports `common/git-request-validation.ts`.
+//! Ports `contract/git-request-validation.ts`.
 
 use std::sync::LazyLock;
 

@@ -1,4 +1,4 @@
-import { createNativeSeedReceipt } from '../../../common/transcript-seed.ts';
+import { createNativeSeedReceipt } from '../../../contract/transcript-seed.ts';
 import type { AgentNativeSessionRef, AgentChatReference } from '../../../legacy/server-agents/interface/src/contracts/transcript.ts';
 import type { ExecutorRpcMethods, IntegrationManifest } from '../../../legacy/server/remote/transport/rpc-protocol.ts';
 

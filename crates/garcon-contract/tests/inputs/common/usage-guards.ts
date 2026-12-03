@@ -1,4 +1,4 @@
-import { parseAgentUsageReport } from '../../../../../common/usage.ts';
+import { parseAgentUsageReport } from '../../../../../contract/usage.ts';
 
 export const sampleBucket = {
   day: '2026-10-26', model: 'synthetic-model',

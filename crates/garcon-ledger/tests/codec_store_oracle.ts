@@ -1,4 +1,4 @@
-import { BashToolUseMessage, UserMessage } from '../../../common/chat-types.ts';
+import { BashToolUseMessage, UserMessage } from '../../../contract/chat-types.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 

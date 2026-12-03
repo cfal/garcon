@@ -1,5 +1,5 @@
-import type { ApiProtocol } from '@garcon/common/api-providers';
-import type { Preamble } from '@garcon/common/preambles';
+import type { ApiProtocol } from '@garcon/contract/api-providers';
+import type { Preamble } from '@garcon/contract/preambles';
 import { formatTextTable } from './text-table.js';
 
 export type CatalogQueryResult =

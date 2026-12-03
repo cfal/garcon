@@ -1,9 +1,9 @@
-import { parseChatId } from '../../../../common/chat-id.js';
+import { parseChatId } from '../../../../contract/chat-id.js';
 import {
   HANDOFF_CONTEXT_WINDOW_MAX_TOKENS,
   HANDOFF_CONTEXT_WINDOW_MIN_TOKENS,
   isHandoffContextWindowTokens,
-} from '../../../../common/handoff-sizing.js';
+} from '../../../../contract/handoff-sizing.js';
 import type { HandoffArtifactService } from '../chats/handoff-artifact/service.js';
 import { ValidationDomainError } from '../../common/domain-error.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';

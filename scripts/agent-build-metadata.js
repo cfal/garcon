@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { isRecord } from '../common/json.js';
+import { isRecord } from '../contract/json.js';
 
 const PROVIDER_PACKAGE_PATTERN = /^@garcon\/server-agent-(?!interface$|common$)[a-z0-9-]+$/;
 

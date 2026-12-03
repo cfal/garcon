@@ -21,8 +21,8 @@ import type {
   AgentScopedStorage,
 } from '@garcon/server-agent-interface';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
-import type { AgentCredentialReference } from '@garcon/common/agent-execution';
-import type { JsonObject } from '@garcon/common/json';
+import type { AgentCredentialReference } from '@garcon/contract/agent-execution';
+import type { JsonObject } from '@garcon/contract/json';
 import { createLogger } from '../../common/log.js';
 import { FileAgentMigrationStore } from './integration-migration-store.js';
 

@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-handoff-artifact-contracts.ts",
+  "module": "contract/chat-handoff-artifact-contracts.ts",
   "tests": [
-    "common/__tests__/chat-handoff-artifact-contracts.test.js"
+    "contract/__tests__/chat-handoff-artifact-contracts.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/chat-handoff-artifact-contracts.jsonl",
   "guards": [],

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../common/pull-request-reviews.js';
+import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../contract/pull-request-reviews.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';

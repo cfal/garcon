@@ -1,4 +1,4 @@
-import type { RefinePromptRequest } from '../../../../common/prompt-refinement.js';
+import type { RefinePromptRequest } from '../../../../contract/prompt-refinement.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteHandler, RouteMap } from '../lib/http-route-types.js';

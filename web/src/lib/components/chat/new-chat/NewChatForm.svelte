@@ -54,7 +54,7 @@
 	import GitWorktreePickerModal from '$lib/components/git/GitWorktreePickerModal.svelte';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import X from '@lucide/svelte/icons/x';
-	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/common/attachments';
+	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
 	import ExecutorSelector from '$lib/components/shared/ExecutorSelector.svelte';
 	import type { ModelSelectorChange } from '$lib/components/model-selector/model-selector-types';
 	import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';

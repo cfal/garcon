@@ -1,5 +1,5 @@
-import type { AgentScheduleOutcome } from '../../../../common/garcon-command-results.js';
-import { garconScheduleActionContent, type GarconScheduleCommand } from '../../../../common/garcon-schedule.js';
+import type { AgentScheduleOutcome } from '../../../../contract/garcon-command-results.js';
+import { garconScheduleActionContent, type GarconScheduleCommand } from '../../../../contract/garcon-schedule.js';
 import type { AgentCommandSource } from '../ledger/garcon-command-publication.js';
 import { ScheduledPromptCreationOutcomeUnknownError, type ScheduledPromptScheduler } from '../scheduled-prompts/scheduler.js';
 import { ScheduledPromptDomainError } from '../scheduled-prompts/store.js';

@@ -1,4 +1,4 @@
-import type { ClaudeThinkingMode, PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
+import type { ClaudeThinkingMode, PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import type { ClaudeActiveTurn } from './active-turn.js';
 import type { ClaudeProcessTransport } from './cli-process-transport.js';

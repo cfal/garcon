@@ -1,4 +1,4 @@
-//! Ports `common/slash-commands.ts`.
+//! Ports `contract/slash-commands.ts`.
 
 use serde::{Deserialize, Serialize};
 

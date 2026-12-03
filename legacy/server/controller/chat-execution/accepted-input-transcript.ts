@@ -1,7 +1,7 @@
 import {
   UserMessage,
   type ChatImage,
-} from '../../../../common/chat-types.ts';
+} from '../../../../contract/chat-types.ts';
 import type { RunAgentTurnOptions } from '../agents/session-types.ts';
 import type {
   UserInputAdmissionOptions,

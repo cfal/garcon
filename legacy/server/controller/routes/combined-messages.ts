@@ -3,8 +3,8 @@ import {
   TranscriptAnchorRequestError,
   type TranscriptAnchorPage,
   type TranscriptAnchorRequest,
-} from '../../../../common/transcript-anchor-page.js';
-import type { ResendCandidate } from '../../../../common/chat-view.js';
+} from '../../../../contract/transcript-anchor-page.js';
+import type { ResendCandidate } from '../../../../contract/chat-view.js';
 import { jsonError } from '../../common/http-error.js';
 import type { TranscriptAnchorPageReader } from '../chats/chat-message-reader.js';
 import type { ChatProcessingActivity } from '../chats/chat-processing-activity.js';

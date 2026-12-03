@@ -11,7 +11,7 @@ import {
   PermissionResolvedMessage,
   TranscriptNoticeMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import { frozenDrafts, importedDrafts } from '../imported-drafts.ts';
 
 const AT = '2026-08-16T00:00:00.000Z';

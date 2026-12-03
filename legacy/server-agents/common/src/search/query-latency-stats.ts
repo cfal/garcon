@@ -1,4 +1,4 @@
-import type { TranscriptSearchQueryStatsV1 } from '@garcon/common/chat-search';
+import type { TranscriptSearchQueryStatsV1 } from '@garcon/contract/chat-search';
 
 const QUERY_STATS_SAMPLE_LIMIT = 512;
 

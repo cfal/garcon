@@ -1,23 +1,23 @@
-import type { AsyncQuestionReply } from '@garcon/common/async-user-questions';
+import type { AsyncQuestionReply } from '@garcon/contract/async-user-questions';
 import type {
   AgentAuthLoginCompleteResult,
   AgentAuthLoginLaunchResult,
   AgentAuthLoginStatus,
-} from '@garcon/common/agent-auth';
+} from '@garcon/contract/agent-auth';
 import type {
   AgentAuthStatus,
   AgentEndpointSelection,
-} from '@garcon/common/agent-execution';
+} from '@garcon/contract/agent-execution';
 import type {
   AgentSettingDescriptor,
   AgentSettingsEnvelope,
-} from '@garcon/common/agent-integration';
-import type { AgentModelOption } from '@garcon/common/agents';
-import type { FileAttachmentMimeTypes } from '@garcon/common/attachments';
-import type { InputFormatByModel } from '@garcon/common/input-format';
-import type { ThinkingMode } from '@garcon/common/chat-modes';
-import type { JsonObject } from '@garcon/common/json';
-import type { SlashCommand } from '@garcon/common/slash-commands';
+} from '@garcon/contract/agent-integration';
+import type { AgentModelOption } from '@garcon/contract/agents';
+import type { FileAttachmentMimeTypes } from '@garcon/contract/attachments';
+import type { InputFormatByModel } from '@garcon/contract/input-format';
+import type { ThinkingMode } from '@garcon/contract/chat-modes';
+import type { JsonObject } from '@garcon/contract/json';
+import type { SlashCommand } from '@garcon/contract/slash-commands';
 import type {
   AgentExecutionHandle,
   AgentResumeRequestV5,

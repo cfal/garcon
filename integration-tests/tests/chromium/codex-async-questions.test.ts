@@ -6,8 +6,8 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
 import { codexFinalAnswerMessage } from '../../support/fake-codex-model.js';
-import { parseServerWsMessage } from '../../../common/ws-events.js';
-import { ASK_USER_QUESTION_TEXT_MAX_BYTES } from '../../../common/ask-user-question-response.js';
+import { parseServerWsMessage } from '../../../contract/ws-events.js';
+import { ASK_USER_QUESTION_TEXT_MAX_BYTES } from '../../../contract/ask-user-question-response.js';
 
 for (const width of [1440, 390]) {
   test(`async answers preserve independent drafts and chat surfaces at ${width}px`, async () => {

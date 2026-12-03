@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { EventEmitter } from 'events';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import {
   normalizeScheduledPromptDefinitionInput,
   scheduledPromptSelectionMatches,
@@ -21,9 +21,9 @@ import {
   type ScheduledPromptsInvalidationReason,
   type ScheduledPromptsSnapshot,
   type UpdateScheduledPromptRequest,
-} from '../../../../common/scheduled-prompts.js';
-import { scheduledPromptLabel } from '../../../../common/garcon-schedule.js';
-import { parseScheduleDuration, scheduleInRunAt, SCHEDULE_IN_MAX_DELAY_MINUTES, type ScheduleDurationError } from '../../../../common/schedule-duration.js';
+} from '../../../../contract/scheduled-prompts.js';
+import { scheduledPromptLabel } from '../../../../contract/garcon-schedule.js';
+import { parseScheduleDuration, scheduleInRunAt, SCHEDULE_IN_MAX_DELAY_MINUTES, type ScheduleDurationError } from '../../../../contract/schedule-duration.js';
 import { AtomicJsonWriteError } from '../../common/json-file-store.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { IChatRegistry } from '../chats/store.js';

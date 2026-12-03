@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ChatSessionDeletedWsMessage } from "../../../common/ws-events.js";
+import type { ChatSessionDeletedWsMessage } from "../../../contract/ws-events.js";
 import { withE2eFixture } from "../../support/e2e-fixture.js";
 import { SpaDriver } from "../../support/spa-driver.js";
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import { CliError } from '../errors.js';
 import { GarconHttpError, GarconTransportError } from '../garcon-client.js';
 import {

@@ -1,4 +1,4 @@
-//! Ports `common/input-format.ts`.
+//! Ports `contract/input-format.ts`.
 
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,7 @@ pub fn literal_input_format(formats: &InputFormatByModel, model: &str) -> Opaque
 
 /// Whether a message is plain literal text: its metadata declares literal
 /// content and not Markdown. `metadata` is the message's optional metadata
-/// (`ChatMessageMetadata` in `common/chat-types.ts`), `None` when the message
+/// (`ChatMessageMetadata` in `contract/chat-types.ts`), `None` when the message
 /// has none.
 pub fn is_plain_text_input(metadata: Option<&Value>) -> bool {
     let content_mode = metadata.and_then(|metadata| metadata.get("contentMode"));

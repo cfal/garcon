@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ExecutionGhService } from '@garcon/server-agent-interface';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import type { PullRequestListResult, PullRequestSummary } from '../../../../common/gh.js';
-import { ghRepositoryIdentity, sameGhRepository } from '../../../../common/gh-identity.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import type { PullRequestListResult, PullRequestSummary } from '../../../../contract/gh.js';
+import { ghRepositoryIdentity, sameGhRepository } from '../../../../contract/gh-identity.js';
 import {
   PULL_REQUEST_REVIEW_RECENT_RUN_LIMIT,
   normalizePullRequestReviewRepositoryInput,
@@ -14,9 +14,9 @@ import {
   type PullRequestReviewRun,
   type PullRequestReviewRunDetail,
   type PullRequestReviewsSnapshot,
-} from '../../../../common/pull-request-reviews.js';
-import { hasLeadingSlashCommand } from '../../../../common/scheduled-prompts.js';
-import { GH_DETAIL_TIMEOUT_MS } from '../../../../common/git-execution.js';
+} from '../../../../contract/pull-request-reviews.js';
+import { hasLeadingSlashCommand } from '../../../../contract/scheduled-prompts.js';
+import { GH_DETAIL_TIMEOUT_MS } from '../../../../contract/git-execution.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { RetainProviderReferences } from '../api-providers/reference-writes.js';
 import type { RetainExecutorReferences } from '../executors/reference-writes.js';

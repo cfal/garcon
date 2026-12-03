@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import type { ChatHandoffArtifactResponse } from '@garcon/common/chat-handoff-artifact-contracts';
+import type { ChatHandoffArtifactResponse } from '@garcon/contract/chat-handoff-artifact-contracts';
 import type { HandoffCliCommand } from './args.js';
 import {
   publishAtomicDocument,

@@ -4,13 +4,13 @@ import type { BrowserContext, Locator, Page } from 'playwright';
 import type {
   AddChatRowResponse,
   ChatRowTargetResponse,
-} from '../../../common/chat-row-contracts.js';
-import type { UserMessagePresentation } from '../../../common/chat-types.js';
+} from '../../../contract/chat-row-contracts.js';
+import type { UserMessagePresentation } from '../../../contract/chat-types.js';
 import type {
   CliBodyDisclosure,
   CliPresentation,
   CliRowFormat,
-} from '../../../common/cli-presentation.js';
+} from '../../../contract/cli-presentation.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import {
   authenticateChromiumContext,

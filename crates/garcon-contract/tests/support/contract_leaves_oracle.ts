@@ -1,13 +1,13 @@
-import type { ChatDetailsResponse } from "../../../../common/chat-details.ts";
-import type { PublicSharedChatSnapshot } from "../../../../common/share-types.ts";
-import type { PersistedWorkspaceLayoutV2 } from "../../../../common/workspace-layout.ts";
-import { AGENT_HANDOFF_HTTP_TIMEOUT_MS, AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS } from "../../../../common/handoff-timeouts.ts";
+import type { ChatDetailsResponse } from "../../../../contract/chat-details.ts";
+import type { PublicSharedChatSnapshot } from "../../../../contract/share-types.ts";
+import type { PersistedWorkspaceLayoutV2 } from "../../../../contract/workspace-layout.ts";
+import { AGENT_HANDOFF_HTTP_TIMEOUT_MS, AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS } from "../../../../contract/handoff-timeouts.ts";
 
-export { parseCommandQuestionReply, parseCommandUserMessagePresentation, rejectQuestionReply } from "../../../../common/chat-input-command-parsing.ts";
-export { generationModelTestConfigurationKey, isGenerationTestTarget } from "../../../../common/generation-test-contracts.ts";
-export { isGenerateGitNameRequest } from "../../../../common/git-name.ts";
-export { nextRunOrSteerRoute } from "../../../../common/run-or-steer.ts";
-export { renderRuntimeShell } from "../../../../common/runtime-shell.ts";
+export { parseCommandQuestionReply, parseCommandUserMessagePresentation, rejectQuestionReply } from "../../../../contract/chat-input-command-parsing.ts";
+export { generationModelTestConfigurationKey, isGenerationTestTarget } from "../../../../contract/generation-test-contracts.ts";
+export { isGenerateGitNameRequest } from "../../../../contract/git-name.ts";
+export { nextRunOrSteerRoute } from "../../../../contract/run-or-steer.ts";
+export { renderRuntimeShell } from "../../../../contract/runtime-shell.ts";
 
 export function handoffTimeouts(): [number, number] {
   return [AGENT_HANDOFF_HTTP_TIMEOUT_MS, AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS];

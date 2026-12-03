@@ -5,7 +5,7 @@ import {
   UserMessage,
   type ChatImage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeToolResultContent } from '@garcon/server-agent-common/shared/normalize-util';
 import { convertPiToolUse } from './tool-use-converter.js';
 import { stripResolvedFileMentionContext } from '@garcon/server-agent-common/shared/file-mention-context';

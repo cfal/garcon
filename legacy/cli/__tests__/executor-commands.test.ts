@@ -2,7 +2,7 @@ import { expect, mock, spyOn, test } from 'bun:test';
 import fs, { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExecutorSnapshot } from '@garcon/common/executors';
+import type { ExecutorSnapshot } from '@garcon/contract/executors';
 import { parseCliArgs } from '../args.js';
 import { applyExecutorConnectionStdin, readExecutorConnectionStdin } from '../executor-args.js';
 import { runExecutorCommand, type ExecutorCommandClient } from '../executor-commands.js';

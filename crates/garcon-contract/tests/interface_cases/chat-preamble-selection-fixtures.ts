@@ -1,4 +1,4 @@
-import { parsePreambleSelectionPreviewRequest } from '../../../../common/chat-preamble-selection-contracts.ts';
+import { parsePreambleSelectionPreviewRequest } from '../../../../contract/chat-preamble-selection-contracts.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

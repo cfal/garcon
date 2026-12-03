@@ -9,7 +9,7 @@ import type {
   SteerDeliveryOutcome,
   SteerCommandRequest,
   SteerCommandResponse,
-} from '../../../../common/chat-command-contracts.ts';
+} from '../../../../contract/chat-command-contracts.ts';
 import { DomainError } from '../../common/domain-error.js';
 import { STEER_NOT_DELIVERED_MESSAGE, SteerDeliveryError, steeringUnsupportedError, steerTurnChangedError } from '../chat-execution/steering-errors.js';
 import { QueueEntrySteerError } from '../chat-execution/queue-steer-error.js';

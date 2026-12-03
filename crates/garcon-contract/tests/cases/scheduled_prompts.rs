@@ -35,7 +35,7 @@ fn scheduled_prompts_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/scheduled-prompts"
         ),
-        "common/scheduled-prompts.ts",
+        "contract/scheduled-prompts.ts",
         |function, args| {
             let value = unknown(function, args.first())?;
             let first_text =

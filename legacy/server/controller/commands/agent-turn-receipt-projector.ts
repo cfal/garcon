@@ -1,6 +1,6 @@
-import type { AgentTurnOutput, AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnOutput, AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type { CommandLedgerRecord } from './command-ledger.js';
-import { isErrorCode } from '../../../../common/error-codes.js';
+import { isErrorCode } from '../../../../contract/error-codes.js';
 
 export type AgentTurnReceiptProjection =
   | { kind: 'found'; receipt: AgentTurnReceipt }

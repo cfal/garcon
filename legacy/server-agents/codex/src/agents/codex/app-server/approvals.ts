@@ -6,9 +6,9 @@ import {
   PermissionRequestMessage,
   RequestPermissionsToolUseMessage,
   WriteStdinToolUseMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import type { AgentLogger } from '@garcon/server-agent-interface';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import { CODEX_USER_INPUT_METHOD, codexUserInputMessage, codexUserInputResponse } from '../user-input.js';
 import { publishPermissionCancelled, type CodexOperation } from './operation-routes.js';
 import type { JsonRpcId, JsonRpcServerRequest } from './protocol.js';

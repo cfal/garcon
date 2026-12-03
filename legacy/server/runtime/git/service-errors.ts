@@ -1,4 +1,4 @@
-import { GitServiceError, isGitServiceErrorCode } from '../../../../common/git-error.js';
+import { GitServiceError, isGitServiceErrorCode } from '../../../../contract/git-error.js';
 import { AgentCallError } from '@garcon/server-agent-interface';
 import { isProjectBoundaryError } from '../../common/path-boundary.js';
 import { GitDomainError } from './git-domain-error.js';

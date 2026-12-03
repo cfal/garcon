@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import {

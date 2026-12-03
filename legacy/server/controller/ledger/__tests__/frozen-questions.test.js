@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { AssistantMessage } from '../../../../../common/chat-types.js';
+import { AssistantMessage } from '../../../../../contract/chat-types.js';
 import { frozenConversationDrafts } from '../projection.js';
 
 it('copies conversational questions as read-only text without mutating the source', () => {

@@ -1,7 +1,7 @@
 {
-  "module": "common/scheduled-prompts.ts",
+  "module": "contract/scheduled-prompts.ts",
   "tests": [
-    "common/__tests__/scheduled-prompts.test.js"
+    "contract/__tests__/scheduled-prompts.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/scheduled-prompts.jsonl",
   "guards": [],

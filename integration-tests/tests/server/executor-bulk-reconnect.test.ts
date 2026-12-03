@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
+import type { ReadTextResponse, SaveTextResponse } from '../../../contract/file-contracts.js';
 import { withTimeout } from '../../support/deferred.js';
 import { BULK_BACKENDS, observePending, waitForBulk, waitForFileText, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';

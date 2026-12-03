@@ -3,7 +3,7 @@ import path from 'node:path';
 import {
   CANVAS_MAX_COUNT, canvasSummary, isCanvasId, parseChatCanvas,
   type CanvasContent, type CanvasListResponse, type ChatCanvas,
-} from '../../../../common/chat-canvas.js';
+} from '../../../../contract/chat-canvas.js';
 import { writeJsonFileAtomic, syncDirectory } from '../../common/json-file-store.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import { hasNodeErrorCode } from '../../common/errors.js';

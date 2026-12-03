@@ -2,12 +2,12 @@
 
 ## Original call sites
 
-- `common/file-contracts.ts:264`, `common/agent-cli-update.ts:78`, and
-  `common/usage.ts:292` validate arbitrary strings with `Date.parse`; successful
+- `contract/file-contracts.ts:264`, `contract/agent-cli-update.ts:78`, and
+  `contract/usage.ts:292` validate arbitrary strings with `Date.parse`; successful
   validation is not a requirement that the string itself be canonical.
-- `common/usage.ts:115-116,166,171-172` supplies explicit UTC midnight.
+- `contract/usage.ts:115-116,166,171-172` supplies explicit UTC midnight.
   The day validator also compares the UTC day on round trip, which rejects
-  normalized invalid dates. `common/preambles.ts:275-278` uses
+  normalized invalid dates. `contract/preambles.ts:275-278` uses
   `new Date(string)` and returns the canonical ISO string.
 
 ## Observed on Bun 1.4.3

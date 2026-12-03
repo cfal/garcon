@@ -1,4 +1,4 @@
-import type { GhStatusResponse } from '../../../../common/gh.js';
+import type { GhStatusResponse } from '../../../../contract/gh.js';
 import { classifyGhError } from './gh-error-classifier.js';
 
 export interface GhAuthAccount {

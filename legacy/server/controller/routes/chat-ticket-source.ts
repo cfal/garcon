@@ -1,5 +1,5 @@
-import { ticketSource, TicketValidationError } from '../../../../common/ticket-validation.js';
-import type { TicketSource } from '../../../../common/tickets.js';
+import { ticketSource, TicketValidationError } from '../../../../contract/ticket-validation.js';
+import type { TicketSource } from '../../../../contract/tickets.js';
 import type { IChatRegistry } from '../chats/store.js';
 import type { TicketSourceReader } from '../chats/chat-message-reader.js';
 import { ValidationDomainError } from '../../common/domain-error.js';

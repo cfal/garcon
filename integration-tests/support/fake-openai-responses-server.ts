@@ -1,4 +1,4 @@
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { HeldOpenAiRequest } from './held-openai-request.js';

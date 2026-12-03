@@ -1,7 +1,7 @@
 import type {
   AgentRunCommandRequest,
   StartChatCommandRequest,
-} from '../../../common/chat-command-contracts.js';
+} from '../../../contract/chat-command-contracts.js';
 import type {
   IntegrationFixture,
   IntegrationFixtureOptions,

@@ -1,4 +1,4 @@
-import { effectiveExecutorId, parseExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId, parseExecutorId } from '../../../../contract/executors.js';
 import type { IChatRegistry } from '../chats/store.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 

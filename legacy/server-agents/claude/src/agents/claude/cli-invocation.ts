@@ -1,9 +1,9 @@
-import { normalizeThinkingMode } from '@garcon/common/chat-modes';
+import { normalizeThinkingMode } from '@garcon/contract/chat-modes';
 import type {
   ClaudeThinkingMode,
   PermissionMode,
   ThinkingMode,
-} from '@garcon/common/chat-modes';
+} from '@garcon/contract/chat-modes';
 import { providerStartupPermissionMode } from '@garcon/server-agent-common/execution/permission-modes';
 import { withSingleQueryControl } from '@garcon/server-agent-common/shared/single-query-control';
 import type { AgentLogger } from '@garcon/server-agent-interface';

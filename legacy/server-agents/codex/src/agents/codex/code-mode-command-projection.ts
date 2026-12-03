@@ -1,4 +1,4 @@
-import { BashToolUseMessage } from '@garcon/common/chat-types';
+import { BashToolUseMessage } from '@garcon/contract/chat-types';
 import {
   projectCodexCodeModeCommands,
   type CodexCodeModeCommandProjection,

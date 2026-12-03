@@ -1,8 +1,8 @@
-import type { PullRequestSummary } from '../../../../common/gh.js';
+import type { PullRequestSummary } from '../../../../contract/gh.js';
 import {
   type PullRequestReviewSettings,
   type PullRequestReviewSkipReason,
-} from '../../../../common/pull-request-reviews.js';
+} from '../../../../contract/pull-request-reviews.js';
 import type { ReviewSelectionHistory } from './store.js';
 
 const TRUSTED_ASSOCIATIONS = new Set(['owner', 'member', 'collaborator']);

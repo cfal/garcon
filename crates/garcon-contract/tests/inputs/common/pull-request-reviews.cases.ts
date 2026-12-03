@@ -4,7 +4,7 @@ import {
   normalizePullRequestReviewRepositoryInput, normalizePullRequestReviewSettings, parseReviewedCommit,
   pullRequestReviewCommentBody, pullRequestReviewMarkerPrefix, pullRequestReviewPromptFits, renderPullRequestReviewPrompt,
   type PullRequestReviewRepositoryInput,
-} from '../../../../../common/pull-request-reviews.ts';
+} from '../../../../../contract/pull-request-reviews.ts';
 
 const sha = 'aB'.repeat(32);
 const target = {

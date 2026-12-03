@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import type { GhRepositoryIdentity, PullRequestSummary } from '../../../../common/gh.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import { ghRepositoryIdentity } from '../../../../common/gh-identity.js';
+import type { GhRepositoryIdentity, PullRequestSummary } from '../../../../contract/gh.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import { ghRepositoryIdentity } from '../../../../contract/gh-identity.js';
 import {
   isActivePullRequestReviewRun,
   PULL_REQUEST_REVIEW_MAX_REPOSITORIES,
@@ -11,7 +11,7 @@ import {
   type PullRequestReviewRun,
   type PullRequestReviewRunState,
   type PullRequestReviewScan,
-} from '../../../../common/pull-request-reviews.js';
+} from '../../../../contract/pull-request-reviews.js';
 import { DomainError } from '../../common/domain-error.js';
 import { diagnosticErrorCode } from '../../common/errors.js';
 import { createLogger } from '../../common/log.js';

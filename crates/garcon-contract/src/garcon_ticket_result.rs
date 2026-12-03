@@ -1,4 +1,4 @@
-//! Ports `common/garcon-ticket-result.ts`.
+//! Ports `contract/garcon-ticket-result.ts`.
 
 mod text_sources;
 

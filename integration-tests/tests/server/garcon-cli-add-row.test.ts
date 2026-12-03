@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { CliBodyDisclosure, CliPresentationStyle } from '../../../common/cli-presentation.js';
-import type { ChatMessage } from '../../../common/chat-types.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { CliBodyDisclosure, CliPresentationStyle } from '../../../contract/cli-presentation.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,

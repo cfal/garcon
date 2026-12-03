@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { AssistantMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../contract/chat-types.ts';
 import { readAnchorBatch, readAnchorPage, type AnchorScanInput } from '../../../legacy/server/controller/ledger/anchor-page.ts';
 import { createSchema } from '../../../legacy/server/controller/ledger/connection-setup.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';

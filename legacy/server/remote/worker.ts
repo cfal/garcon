@@ -11,7 +11,7 @@ import { ExecutionRuntime } from '../runtime/execution-runtime.js';
 import { shouldLogLinkFailure, WebSocketLink, type ExecutorListenerTls } from './transport/websocket-link.js';
 import { TerminalRuntime } from '../runtime/terminals/runtime.js';
 import { startCliGateway } from './server/cli-gateway.js';
-import { cliGatewayRuntimeFile, executorDataDirectory } from '../../../common/cli-runtime-paths.js';
+import { cliGatewayRuntimeFile, executorDataDirectory } from '../../../contract/cli-runtime-paths.js';
 import { acquireWorkspaceLease } from '../common/workspace-lease.js';
 import { loadListenerSecret } from './listener-secret.js';
 import { monitorEventLoopStalls } from '../common/event-loop-stalls.js';

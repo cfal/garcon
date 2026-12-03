@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
-import type { PreamblesSnapshot } from '@garcon/common/preambles';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
+import type { PreamblesSnapshot } from '@garcon/contract/preambles';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import type { ListCliCommand } from '../args.js';
 import { runCatalogQuery, type CatalogQueryClient } from '../catalog-query.js';
 import type { CliOutput } from '../output.js';

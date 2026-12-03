@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { parseChatMessage } from '../../../common/chat-types.js';
+import { parseChatMessage } from '../../../contract/chat-types.js';
 import { buildApprovalMessage, buildApprovalResponse, createPendingApproval } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/approvals.js';
 import { convertCodexAppServerItem } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/converter.js';
 import { parseThreadItemsListResponse, parseThreadTurnsListResponse, type CodexThreadItem } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/protocol.js';

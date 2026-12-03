@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentCatalog } from '../../../common/agents.js';
+import type { AgentCatalog } from '../../../contract/agents.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { preparePiModelDiscoveryFixture } from '../../support/pi-model-discovery-fixture.js';
 import { PI_BINARY } from '../../support/pinned-agent-binaries.js';

@@ -2,7 +2,7 @@
 
 import crypto from 'crypto';
 import type { AgentFinalResponse } from '@garcon/server-agent-interface';
-import { isRecord } from '@garcon/common/json';
+import { isRecord } from '@garcon/contract/json';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import { buildPromptBody, parseOpenCodeModel } from './prompt.js';
 import { parseOpenCodePromptResponse } from './prompt-response.js';
@@ -29,7 +29,7 @@ import {
   type OpenCodeSession,
   type OpenCodeTurnContext,
 } from './turn-events.js';
-import type { CompactionTrigger } from '@garcon/common/chat-types';
+import type { CompactionTrigger } from '@garcon/contract/chat-types';
 import { attachNativeMessageSource } from '@garcon/server-agent-common/shared/native-message-source';
 import {
   runtimeRows,
@@ -37,7 +37,7 @@ import {
   type AgentRuntimeOperation,
 } from '@garcon/server-agent-common/execution/runtime-events';
 import type { OpenCodeConfig } from '../../config.js';
-import { normalizeThinkingMode, type PermissionMode, type ThinkingMode } from '@garcon/common/chat-modes';
+import { normalizeThinkingMode, type PermissionMode, type ThinkingMode } from '@garcon/contract/chat-modes';
 import {
   assertOpenCodeExecutionOpen,
   markOpenCodeExecutionStarted,

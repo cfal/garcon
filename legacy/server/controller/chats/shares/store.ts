@@ -7,7 +7,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { isRecord } from '../../../../../common/json.js';
+import { isRecord } from '../../../../../contract/json.js';
 import { AtomicJsonWriteError, writeFileAtomic, writeJsonFileAtomic } from '../../../common/json-file-store.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { parseStoredJson } from '../../../common/stored-json.js';

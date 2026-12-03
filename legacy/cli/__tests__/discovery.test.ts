@@ -8,7 +8,7 @@ import {
   SERVER_RUNTIME_FILENAME,
   SERVER_RUNTIME_SCHEMA_VERSION,
   runtimeProofPayload,
-} from '@garcon/common/server-runtime';
+} from '@garcon/contract/server-runtime';
 import { discoverRuntime, parseLoopbackServerUrl } from '../discovery.js';
 
 const roots: string[] = [];

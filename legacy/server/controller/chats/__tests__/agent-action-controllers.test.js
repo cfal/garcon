@@ -9,7 +9,7 @@ import { AgentStartCompensatedError } from '../../commands/agent-start-compensat
 import { resolveStartProjectPath } from '../../lib/command-project-path.js';
 import { ScheduledPromptCreationOutcomeUnknownError } from '../../scheduled-prompts/scheduler.js';
 import { ScheduledPromptDomainError } from '../../scheduled-prompts/store.js';
-import { parseGarconCommandResult } from '../../../../../common/garcon-command-results.js';
+import { parseGarconCommandResult } from '../../../../../contract/garcon-command-results.js';
 
 const SOURCE = { chatId: '1111111111111111', viewId: '00000000-0000-4000-8000-000000000001', requestOrdinal: 2, runId: 'run-1', at: '2030-01-01T00:00:00.000Z' };
 const CHILD = '2222222222222222';

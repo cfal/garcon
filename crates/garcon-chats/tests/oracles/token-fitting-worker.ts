@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   AssistantMessage, BashToolUseMessage, TranscriptNoticeMessage, UserMessage,
-} from '../../../../common/chat-types.js';
+} from '../../../../contract/chat-types.js';
 import { TokenFittingWorker } from '../../../../legacy/server/controller/chats/token-fitting/client.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);

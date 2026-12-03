@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ScheduledPromptsMutationResponse } from '../../../common/scheduled-prompts.js';
+import type { ScheduledPromptsMutationResponse } from '../../../contract/scheduled-prompts.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 

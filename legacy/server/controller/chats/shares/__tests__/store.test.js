@@ -9,7 +9,7 @@ import {
   CommandOutputMessage,
   CommandResultMessage,
   UserMessage,
-} from '../../../../../../common/chat-types.ts';
+} from '../../../../../../contract/chat-types.ts';
 import { storedProviderRows } from '../../../ledger/__tests__/stored-rows.ts';
 import { ShareStore } from '../store.js';
 import { SHARE_ARTIFACT_REVISION } from '../snapshot-format.ts';

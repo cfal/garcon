@@ -1,1 +1,1 @@
-export { FILE_CONTEXT_SEPARATOR, stripResolvedFileMentionContext } from '@garcon/common/file-mention-context';
+export { FILE_CONTEXT_SEPARATOR, stripResolvedFileMentionContext } from '@garcon/contract/file-mention-context';

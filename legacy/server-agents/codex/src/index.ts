@@ -1,11 +1,11 @@
 import os from 'node:os';
 import path from 'node:path';
 import { stat } from 'node:fs/promises';
-import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
-import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/common/attachments';
-import { CODEX_MODELS } from '@garcon/common/models';
+import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
+import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
+import { CODEX_MODELS } from '@garcon/contract/models';
 import { CODEX_SPEED_SETTING, codexSpeed } from './agents/codex/service-tier.js';
-import { retargetNativeSeedReceipt } from '@garcon/common/transcript-seed';
+import { retargetNativeSeedReceipt } from '@garcon/contract/transcript-seed';
 import {
   AgentIntegrationError,
   type AgentNativeForkRequest,

@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import type { ChatSearchQueryV1 } from '../../../../common/chat-search.ts';
+import type { ChatSearchQueryV1 } from '../../../../contract/chat-search.ts';
 import { searchTranscriptIndexV1 } from '../../../../legacy/server-agents/common/src/search/query.ts';
 
 const record = (value: unknown): value is Record<string, unknown> =>

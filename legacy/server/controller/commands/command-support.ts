@@ -1,8 +1,8 @@
 import crypto from 'crypto';
-import { asyncQuestionReplyText, parseAsyncQuestionReply, type AsyncQuestionReply } from '../../../../common/async-user-questions.js';
+import { asyncQuestionReplyText, parseAsyncQuestionReply, type AsyncQuestionReply } from '../../../../contract/async-user-questions.js';
 import type { DerivedChatNameInput } from '../chats/chat-title.js';
-import type { ApiProtocol } from '../../../../common/api-providers.js';
-import type { AgentSettingsEnvelope } from '../../../../common/agent-integration.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import type { AgentSettingsEnvelope } from '../../../../contract/agent-integration.js';
 import {
   COMMAND_CORRELATION_ID_MAX_BYTES,
   QUEUE_ENTRY_ID_MAX_BYTES,
@@ -20,19 +20,19 @@ import {
   type PermissionDecisionCommandRequest,
   type ProjectPathPatchRequest,
   type StartChatCommandRequest,
-} from '../../../../common/chat-command-contracts.js';
-import { InvalidChatIdError, parseChatId, type ChatId } from '../../../../common/chat-id.js';
-import type { PermissionMode, ThinkingMode } from '../../../../common/chat-modes.js';
-import type { UserMessagePresentation } from '../../../../common/chat-types.js';
-import type { JsonObject } from '../../../../common/json.js';
-import type { ScheduledPromptExecutionSelection } from '../../../../common/scheduled-prompts.js';
+} from '../../../../contract/chat-command-contracts.js';
+import { InvalidChatIdError, parseChatId, type ChatId } from '../../../../contract/chat-id.js';
+import type { PermissionMode, ThinkingMode } from '../../../../contract/chat-modes.js';
+import type { UserMessagePresentation } from '../../../../contract/chat-types.js';
+import type { JsonObject } from '../../../../contract/json.js';
+import type { ScheduledPromptExecutionSelection } from '../../../../contract/scheduled-prompts.js';
 import {
   PREAMBLE_ERROR_CODES,
   type ChatPreambleSelection,
   type PreambleId,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import type { PreambleService } from '../preambles/service.js';
-import type { ProjectInspector } from '../../../../common/project-resolution.js';
+import type { ProjectInspector } from '../../../../contract/project-resolution.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { ChatStartupPreferences } from '../settings/types.js';
 import type {
@@ -503,7 +503,7 @@ export class CommandSupport {
     }
   }
 
-  async projectCommandChat(chatId: string): Promise<import('../../../../common/chat-list.js').ChatListEntry> {
+  async projectCommandChat(chatId: string): Promise<import('../../../../contract/chat-list.js').ChatListEntry> {
     const chat = await this.projectCommandChatIfPresent(chatId);
     if (chat) return chat;
     throw new CommandValidationError(
@@ -516,13 +516,13 @@ export class CommandSupport {
 
   async projectCommandChatIfPresent(
     chatId: string,
-  ): Promise<import('../../../../common/chat-list.js').ChatListEntry | null> {
+  ): Promise<import('../../../../contract/chat-list.js').ChatListEntry | null> {
     return this.deps.chatListProjector.buildOne(chatId);
   }
 
   async projectReplayedStartChat(
     chatId: string,
-  ): Promise<import('../../../../common/chat-list.js').ChatListEntry | null> {
+  ): Promise<import('../../../../contract/chat-list.js').ChatListEntry | null> {
     if (!this.deps.chats.getChat(chatId)) return null;
     return this.projectCommandChat(chatId);
   }

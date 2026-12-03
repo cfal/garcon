@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../common/pull-request-reviews.js';
-import type { PreambleSelectionPreviewResponse } from '../../../common/chat-preamble-selection-contracts.js';
+import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../contract/pull-request-reviews.js';
+import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 
 const remoteOptions = { executionBackend: 'remote-controller-dials', projectRoots: 'separate' } as const;
 

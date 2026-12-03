@@ -1,8 +1,8 @@
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import {
   isCanvasId, isCanvasRevision, parseCanvasContent,
   type CanvasContent, type DeleteCanvasResponse,
-} from '../../../../common/chat-canvas.js';
+} from '../../../../contract/chat-canvas.js';
 import { CanvasError, type CanvasStore } from '../chat-canvas/store.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';

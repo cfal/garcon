@@ -7,7 +7,7 @@ import {
   parseChatSearchResponse,
   type ChatSearchRequest,
   type ChatSearchResponse,
-} from '../../../common/chat-search.js';
+} from '../../../contract/chat-search.js';
 import type { ChatSessionRecord } from '../../../web/src/lib/chat/sessions/chat-session-types.js';
 import type { createSidebarSearchStore } from '../../../web/src/lib/sidebar/search/sidebar-search-store.svelte.js';
 import {

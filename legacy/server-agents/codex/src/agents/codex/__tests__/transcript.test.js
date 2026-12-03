@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { UserMessage } from '@garcon/common/chat-types';
+import { UserMessage } from '@garcon/contract/chat-types';
 import { createPathNativeSessionCodec } from '@garcon/server-agent-common/native-session/path-native-session';
 import { createCodexNativeEvidence } from '../transcript.ts';
 

@@ -9,14 +9,14 @@
 
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
   StartChatCommandRequest,
-} from '../../common/chat-command-contracts.js';
-import type { PermissionMode } from '../../common/chat-modes.js';
-import type { RemoteSettingsSnapshot } from '../../common/settings.js';
-import type { SettingsChangedMessage } from '../../common/ws-events.js';
+} from '../../contract/chat-command-contracts.js';
+import type { PermissionMode } from '../../contract/chat-modes.js';
+import type { RemoteSettingsSnapshot } from '../../contract/settings.js';
+import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import { FakeGeminiModel, FAKE_GEMINI_API_KEY } from './fake-gemini-model.js';
 import type { GarconTestClient } from './garcon-client.js';
 import type { IntegrationDirectories } from './integration-fixture.js';

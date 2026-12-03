@@ -3,7 +3,7 @@ import {
   type ChatOrderIdComparator,
   type ChatOrderSortKey,
   type ChatOrderTimestamps,
-} from '../../../../common/chat-order-sort.js';
+} from '../../../../contract/chat-order-sort.js';
 import type { ChatMetadata } from './metadata-store.js';
 
 /** Reads from a caller-owned metadata snapshot that remains stable while sorting. */

@@ -2,18 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import { appendFile, chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../common/chat-snapshot.js';
-import type { ForkRunCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
-import { AssistantMessage } from '../../../common/chat-types.js';
+import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../contract/chat-snapshot.js';
+import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
 import type {
   GetSharedChatResponse,
   ShareChatResponse,
-} from '../../../common/share-types.js';
+} from '../../../contract/share-types.js';
 import type {
   ChatOperationalNoticeMessage,
   ChatReloadProgressMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../legacy/server/controller/ledger/native-activity.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import {

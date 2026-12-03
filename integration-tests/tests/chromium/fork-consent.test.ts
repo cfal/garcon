@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Response } from 'playwright';
 import { expect as browserExpect } from 'playwright/test';
-import type { ForkChatCommandRequest, ForkChatResponse } from '../../../common/chat-command-contracts.js';
+import type { ForkChatCommandRequest, ForkChatResponse } from '../../../contract/chat-command-contracts.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';

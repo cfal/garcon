@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
+import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { observeCurrentLedger, type ObservedLedgerRow } from '../../support/ledger-observations.js';

@@ -1,5 +1,5 @@
 import { test } from 'bun:test';
-import type { ChatSearchQueryV1, ChatSearchTokenV1 } from '../../../../common/chat-search.ts';
+import type { ChatSearchQueryV1, ChatSearchTokenV1 } from '../../../../contract/chat-search.ts';
 import { validateSearchQuery } from './query-compiler-oracle.ts';
 
 const token = (text: string, normalized = text.toLowerCase(), match: ChatSearchTokenV1['match'] = 'exact') =>

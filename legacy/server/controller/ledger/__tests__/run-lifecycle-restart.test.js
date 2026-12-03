@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { UserMessage } from '../../../../../common/chat-types.ts';
+import { UserMessage } from '../../../../../contract/chat-types.ts';
 import { transcriptViewId } from '../contracts.ts';
 import { TranscriptLedgerService } from '../service.ts';
 import { TranscriptLedgerStore } from '../store.ts';

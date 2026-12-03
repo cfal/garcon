@@ -5,7 +5,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { createTicketSource } from '../../support/ticket-source-fixture.js';
-import type { TicketSource } from '../../../common/tickets.js';
+import type { TicketSource } from '../../../contract/tickets.js';
 
 async function openActivity(page: Page, ticketId: string) {
   await clickWorkspaceWindowAddAction(page, 'Open Tickets');

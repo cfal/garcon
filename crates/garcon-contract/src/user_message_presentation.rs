@@ -1,4 +1,4 @@
-//! Ports `common/user-message-presentation.ts`.
+//! Ports `contract/user-message-presentation.ts`.
 
 use garcon_js::array_index;
 use serde::{Serialize, Serializer};

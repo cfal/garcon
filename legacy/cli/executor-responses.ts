@@ -1,6 +1,6 @@
-import { isRecord } from '@garcon/common/json';
-import { isApiProviderId } from '@garcon/common/api-providers';
-import { isExecutorId, parseExecutors, type ExecutorSnapshot } from '@garcon/common/executors';
+import { isRecord } from '@garcon/contract/json';
+import { isApiProviderId } from '@garcon/contract/api-providers';
+import { isExecutorId, parseExecutors, type ExecutorSnapshot } from '@garcon/contract/executors';
 import { CliError } from './errors.js';
 
 export interface ExecutorProvider {

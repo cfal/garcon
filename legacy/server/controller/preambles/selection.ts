@@ -1,5 +1,5 @@
-import { renderPreamblePrefix } from '../../../../common/preamble-prefix.js';
-import { TEMPLATE_VALIDATION_VALUES } from '../../../../common/template-tokens.js';
+import { renderPreamblePrefix } from '../../../../contract/preamble-prefix.js';
+import { TEMPLATE_VALIDATION_VALUES } from '../../../../contract/template-tokens.js';
 import {
   PREAMBLE_COMBINED_MAX_LENGTH,
   PREAMBLE_FILE_CONTEXT_SEPARATOR,
@@ -10,7 +10,7 @@ import {
   type PreambleSelectionProjection,
   type PreamblesSnapshot,
   type UnavailablePreambleSelectionReference,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 import { DomainError } from '../../common/domain-error.js';
 import {
   preambleMatchesNewChatDefaults,

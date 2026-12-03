@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AgentSwitchMessage, AssistantMessage, UserMessage } from '../../../../common/chat-types.js';
+import { AgentSwitchMessage, AssistantMessage, UserMessage } from '../../../../contract/chat-types.js';
 import { CarryOverTranscriptStore } from '../../../../legacy/server/controller/chats/carryover/transcript-store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ExecutorCallOptions } from '@garcon/server-agent-interface';
-import { GIT_OPERATION_TIMEOUT_MS } from '../../../../common/git-execution.js';
-import { GitServiceError } from '../../../../common/git-error.js';
+import { GIT_OPERATION_TIMEOUT_MS } from '../../../../contract/git-execution.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
 import { resolveRealWithinBase } from '../../common/path-boundary.js';
 import { GitDomainError } from './git-domain-error.js';
 import type { GitCommandOptions } from './types.js';

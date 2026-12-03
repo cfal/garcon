@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { GENERATION_UI_SETTING_KEYS, normalizeRemoteSettingsSnapshot, type RemoteSettingsSnapshot } from '../../../common/settings.js';
-import { SettingsChangedMessage } from '../../../common/ws-events.js';
+import { GENERATION_UI_SETTING_KEYS, normalizeRemoteSettingsSnapshot, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

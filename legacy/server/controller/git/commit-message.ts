@@ -1,5 +1,5 @@
 import { GitDomainError } from '../../runtime/git/git-domain-error.js';
-import type { AgentId } from '../../../../common/agents.ts';
+import type { AgentId } from '../../../../contract/agents.ts';
 import type { CommitMessageOptions, RunSingleQueryOptions } from './commit-generation-types.js';
 import { createLogger } from '../../common/log.js';
 import { GENERATION_PROVIDER_TIMEOUT_MS } from '../settings/generation-limits.js';
@@ -8,7 +8,7 @@ import {
   COMMIT_MESSAGE_DIFF_TOKEN,
   COMMIT_MESSAGE_FILES_TOKEN,
   DEFAULT_COMMIT_MESSAGE_PROMPT,
-} from '../../../../common/generation-prompts.js';
+} from '../../../../contract/generation-prompts.js';
 
 const logger = createLogger('git:commit-message');
 

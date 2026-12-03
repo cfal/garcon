@@ -1,4 +1,4 @@
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 
 export function droppedTranscriptSinkWarnings(
   lines: readonly string[],

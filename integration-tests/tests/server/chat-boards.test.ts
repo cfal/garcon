@@ -4,12 +4,12 @@ import type {
   ChatBoardCatalog,
   ChatBoardMutationResponse,
   CreateChatBoardResponse,
-} from "../../../common/chat-boards.js";
-import type { ChatTagsMutationResponse } from "../../../common/chat-tag-mutations.js";
+} from "../../../contract/chat-boards.js";
+import type { ChatTagsMutationResponse } from "../../../contract/chat-tag-mutations.js";
 import type {
   ChatBoardsInvalidatedMessage,
   ChatListRefreshRequestedMessage,
-} from "../../../common/ws-events.js";
+} from "../../../contract/ws-events.js";
 import { GarconApiError } from "../../support/garcon-client.js";
 import { withIntegrationFixture } from "../../support/integration-fixture.js";
 

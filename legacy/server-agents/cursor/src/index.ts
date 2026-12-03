@@ -1,4 +1,4 @@
-import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
+import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
 import {
   type AgentChatReference,
   type AgentHost,

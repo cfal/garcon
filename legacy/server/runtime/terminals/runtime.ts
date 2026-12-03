@@ -1,7 +1,7 @@
 import type { ExecutionTerminalService, TerminalAuthority, TerminalPeer, ExecutorCallOptions } from '@garcon/server-agent-interface';
-import type { TerminalCreateRequest, TerminalStreamClientMessage } from '../../../../common/terminal.js';
-import { parseTerminalReference } from '../../../../common/terminal-identity.js';
-import { TerminalError } from '../../../../common/terminal-error.js';
+import type { TerminalCreateRequest, TerminalStreamClientMessage } from '../../../../contract/terminal.js';
+import { parseTerminalReference } from '../../../../contract/terminal-identity.js';
+import { TerminalError } from '../../../../contract/terminal-error.js';
 import { TerminalManager, type TerminalManagerOptions } from './terminal-manager.js';
 
 interface Subscription {

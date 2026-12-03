@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentCallError } from '@garcon/server-agent-interface';
-import { BashToolUseMessage } from '../../../../../common/chat-types.js';
+import { BashToolUseMessage } from '../../../../../contract/chat-types.js';
 import { ChatTransientFeedStore } from '../../chats/chat-transient-feed.js';
 import { projectChatActivityStatus } from '../../chats/chat-activity-status.js';
 import { ChatRegistry } from '../../chats/store.js';

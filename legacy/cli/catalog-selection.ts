@@ -1,14 +1,14 @@
-import { normalizeAgentSettings } from '@garcon/common/agent-settings';
-import type { AgentCatalogEntry, AgentModelOption } from '@garcon/common/agents';
-import type { ApiProviderCatalogEntry } from '@garcon/common/api-providers';
-import type { PermissionMode, ThinkingMode } from '@garcon/common/chat-modes';
-import type { AgentHandoffTarget } from '@garcon/common/chat-command-contracts';
+import { normalizeAgentSettings } from '@garcon/contract/agent-settings';
+import type { AgentCatalogEntry, AgentModelOption } from '@garcon/contract/agents';
+import type { ApiProviderCatalogEntry } from '@garcon/contract/api-providers';
+import type { PermissionMode, ThinkingMode } from '@garcon/contract/chat-modes';
+import type { AgentHandoffTarget } from '@garcon/contract/chat-command-contracts';
 import {
   executionDefaultsForAgent,
   normalizeSupportedThinkingMode,
-} from '@garcon/common/execution-defaults';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+} from '@garcon/contract/execution-defaults';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import {
   StartSelectionError,
   requireCatalogAgent as requireSharedCatalogAgent,
@@ -22,7 +22,7 @@ import {
   type RequestedStartSelection,
   type ResolvedModelSelection,
   type ResolvedStartSelection,
-} from '@garcon/common/start-selection';
+} from '@garcon/contract/start-selection';
 import { CliError } from './errors.js';
 
 export type {

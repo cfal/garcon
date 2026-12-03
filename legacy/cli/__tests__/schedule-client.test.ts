@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'bun:test';
 import { GarconClient } from '../garcon-client.js';
 import { main } from '../main.js';
-import { CLI_SERVER_INSTANCE_HEADER } from '@garcon/common/server-runtime';
+import { CLI_SERVER_INSTANCE_HEADER } from '@garcon/contract/server-runtime';
 import { scheduleId, scheduleChatId, scheduleDefinition, newChatDefinition, schedulePrompt, scheduleSnapshot } from './schedule-fixtures.js';
 
 const connection = { baseUrl: 'http://127.0.0.1:1', instanceId: 'synthetic-controller', endpointInstanceId: 'synthetic-endpoint',

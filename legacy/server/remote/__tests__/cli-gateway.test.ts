@@ -17,12 +17,12 @@ import { jsonErrorFromUnknown } from '../../common/http-error.js';
 import { createChatParentRoutes } from '../../controller/routes/chat-parent.js';
 import { commandHttpError } from '../../controller/lib/command-http-error.js';
 import { CLI_ENVELOPE_BYTES, cliRequestBytes, cliRoute } from '../transport/cli-protocol.js';
-import { parseAgentRunCommandRequest, parseSteerCommandRequest } from '../../../../common/chat-command-contracts.js';
-import { asyncQuestionReplyText } from '../../../../common/async-user-questions.js';
+import { parseAgentRunCommandRequest, parseSteerCommandRequest } from '../../../../contract/chat-command-contracts.js';
+import { asyncQuestionReplyText } from '../../../../contract/async-user-questions.js';
 import {
   ASK_USER_QUESTION_TEXT_MAX_BYTES,
   normalizeAskUserQuestionDecisionResponse,
-} from '../../../../common/ask-user-question-response.js';
+} from '../../../../contract/ask-user-question-response.js';
 
 const cleanups: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });

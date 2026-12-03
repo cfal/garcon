@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createConnection, type Socket } from 'node:net';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { limitNextBackpressureConnection } from '../../support/websocket-backpressure-lane.js';
 

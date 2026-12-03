@@ -1,6 +1,6 @@
-import { CommandOutputMessage, CommandResultMessage, UserMessage } from '@garcon/common/chat-types';
-import type { CommandOutcome } from '@garcon/common/command-output';
-import { literalInputFormat, type InputFormat } from '@garcon/common/input-format';
+import { CommandOutputMessage, CommandResultMessage, UserMessage } from '@garcon/contract/chat-types';
+import type { CommandOutcome } from '@garcon/contract/command-output';
+import { literalInputFormat, type InputFormat } from '@garcon/contract/input-format';
 import {
   AgentCallError, AgentIntegrationError, createAgentResourceRef, type AgentExecutionHandle, type AgentHost,
   type AgentIntegration, type AgentProducerNotification, type AgentProducerBinding,

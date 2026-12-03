@@ -1,4 +1,4 @@
-import { GIT_NAME_LIMIT, isGenerateGitNameRequest, type GenerateGitNameResponse } from '../../../../common/git-name.js';
+import { GIT_NAME_LIMIT, isGenerateGitNameRequest, type GenerateGitNameResponse } from '../../../../contract/git-name.js';
 import { jsonError } from '../../common/http-error.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { withJsonBody } from '../lib/json-route.js';

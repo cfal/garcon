@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import type { ApiProviderCatalogEntry } from '../../../common/api-providers.js';
+import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from '../../support/anthropic-test-contract.js';
 import {
   assistantContents,

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatDetailsResponse } from '../../../common/chat-details.js';
+import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 

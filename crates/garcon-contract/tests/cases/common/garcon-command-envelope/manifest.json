@@ -1,8 +1,8 @@
 {
-  "module": "common/garcon-command-envelope.ts",
+  "module": "contract/garcon-command-envelope.ts",
   "tests": [
     "crates/garcon-contract/tests/inputs/common/garcon-command-envelope.cases.ts",
-    "common/__tests__/garcon-ticket-command.test.js"
+    "contract/__tests__/garcon-ticket-command.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-command-envelope.jsonl",
   "guards": [

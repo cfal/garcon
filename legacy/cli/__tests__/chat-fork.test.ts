@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type {
   ForkChatCommandRequest,
   ForkRunCommandRequest,
   ForkRunCommandResponse,
-} from '@garcon/common/chat-command-contracts';
-import type { ChatListEntry } from '@garcon/common/chat-list';
+} from '@garcon/contract/chat-command-contracts';
+import type { ChatListEntry } from '@garcon/contract/chat-list';
 import type { ForkCliCommand } from '../args.js';
 import {
   createFork,

@@ -4,7 +4,7 @@ import type {
   PullRequestReviewRunsResponse,
   PullRequestReviewRunDetailResponse,
   PullRequestReviewRecoveryResponse,
-} from '../../../../common/pull-request-reviews.js';
+} from '../../../../contract/pull-request-reviews.js';
 import { jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { RouteMap } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';

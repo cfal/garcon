@@ -5,11 +5,11 @@ import {
   type ChatMessagesRequest,
   type CompleteChatHistoryResponse,
   type TranscriptMessage,
-} from '@garcon/common/chat-view';
+} from '@garcon/contract/chat-view';
 import {
   transcriptEntryCategoryForMessage,
   type TranscriptEntryOptionalCategory,
-} from '@garcon/common/transcript-entry-categories';
+} from '@garcon/contract/transcript-entry-categories';
 import type { ReadCliCommand } from './args.js';
 import { CliError } from './errors.js';
 import { GarconHttpError } from './garcon-client.js';

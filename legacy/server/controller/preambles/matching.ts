@@ -1,10 +1,10 @@
-import { isWithinExecutorPath } from '../../../../common/executor-path.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { isWithinExecutorPath } from '../../../../contract/executor-path.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type {
   Preamble,
   PreambleProjectPathRule,
-} from '../../../../common/preambles.js';
-import type { AgentId } from '../../../../common/agents.js';
+} from '../../../../contract/preambles.js';
+import type { AgentId } from '../../../../contract/agents.js';
 
 export interface NewChatPreambleContext {
   readonly executorId?: string | null;

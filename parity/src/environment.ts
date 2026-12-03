@@ -1,7 +1,7 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { parseChatId } from '../../common/chat-id.js';
+import { parseChatId } from '../../contract/chat-id.js';
 import { Deferred, withTimeout } from '../../integration-tests/support/deferred.js';
 import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletionsTurn } from '../../integration-tests/support/fake-chat-completions-model.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../integration-tests/support/fixture-auth.js';

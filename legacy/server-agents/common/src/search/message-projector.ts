@@ -1,7 +1,7 @@
-import type { ChatMessage, ToolResultMessage } from '@garcon/common/chat-types';
-import { isCleanCommandSuccess } from '@garcon/common/command-output';
-import { isEmptyToolResult, toolResultTextPart } from '@garcon/common/tool-result-content';
-import type { ChatSearchSnippetRole } from '@garcon/common/chat-search';
+import type { ChatMessage, ToolResultMessage } from '@garcon/contract/chat-types';
+import { isCleanCommandSuccess } from '@garcon/contract/command-output';
+import { isEmptyToolResult, toolResultTextPart } from '@garcon/contract/tool-result-content';
+import type { ChatSearchSnippetRole } from '@garcon/contract/chat-search';
 import type { SearchMessageRowInput } from './rows.js';
 import { SEARCH_TIMESTAMP_MAX_BYTES } from './schema.js';
 

@@ -1,4 +1,4 @@
-import { AssistantMessage, UserMessage } from '../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../contract/chat-types.ts';
 import { encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { filterTranscriptExportEntries, foldRowsForExport } from '../../../legacy/server/controller/ledger/export-fold.ts';

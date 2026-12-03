@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-execution-control.ts",
+  "module": "contract/chat-execution-control.ts",
   "tests": [
-    "common/__tests__/chat-execution-control.test.js"
+    "contract/__tests__/chat-execution-control.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/chat-execution-control.jsonl",
   "guards": [],

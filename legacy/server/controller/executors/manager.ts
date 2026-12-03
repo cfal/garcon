@@ -5,7 +5,7 @@ import {
 import {
   effectiveExecutorId, LOCAL_EXECUTOR_ID, LOCAL_EXECUTOR_LABEL, type AgentExecutionTarget,
   type CreateExecutorRequest, type ExecutorSnapshot, type ExecutorSnapshotAvailability, type UpdateExecutorRequest,
-} from '../../../../common/executors.js';
+} from '../../../../contract/executors.js';
 import { IntegrationRegistry } from '../../runtime/agents/integration-registry.js';
 import { DomainError } from '../../common/domain-error.js';
 import { createLogger, type Logger } from '../../common/log.js';

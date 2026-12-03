@@ -1,5 +1,5 @@
 {
-  "module": "common/ticket-validation.ts",
+  "module": "contract/ticket-validation.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/ticket-validation.jsonl",
   "guards": [],

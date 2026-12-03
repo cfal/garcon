@@ -1,4 +1,4 @@
-import type { AgentSettingDescriptor, AgentSettingsEnvelope } from '@garcon/common/agent-integration';
+import type { AgentSettingDescriptor, AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 
 const SPEED_OPTION_BY_TIER = {

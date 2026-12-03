@@ -29,7 +29,7 @@ export function dayName(offset: number): string {
 }
 
 // A day placeholder names a calendar day, in UTC, as `YYYY-MM-DD`: the form
-// `GET /api/v1/usage` takes (common/usage.ts). Returns null for any other name.
+// `GET /api/v1/usage` takes (contract/usage.ts). Returns null for any other name.
 export function dayOf(name: string, now: Date): string | null {
   const match = DAY_NAME.exec(name);
   if (!match) return null;

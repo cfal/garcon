@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { AssistantMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import {
   createNativeSeedReceipt,
   renderCarriedContext,
-} from '../../../../../common/transcript-seed.ts';
-import { createPreamblePrefix } from '../../../../../common/preamble-prefix.ts';
+} from '../../../../../contract/transcript-seed.ts';
+import { createPreamblePrefix } from '../../../../../contract/preamble-prefix.ts';
 import { importNativeHistoryDrafts } from '../native-history-seed.ts';
 
 const AT = '2026-08-15T00:00:00.000Z';

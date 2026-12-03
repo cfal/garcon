@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { once } from 'node:events';
 import { open, readFile, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentAuthStatus } from '../../../common/agent-execution.js';
-import { CATALOG_INSTANCE_HEADER, type ModelCatalogResponse } from '../../../common/model-catalog.js';
-import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import type { AgentAuthStatus } from '../../../contract/agent-execution.js';
+import { CATALOG_INSTANCE_HEADER, type ModelCatalogResponse } from '../../../contract/model-catalog.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import {

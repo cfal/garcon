@@ -1,9 +1,9 @@
-import type { ChatMessage } from '../../../../../common/chat-types.js';
+import type { ChatMessage } from '../../../../../contract/chat-types.js';
 import {
   SMALL_HISTORY_NO_COMPACTION_MAX_ESTIMATED_TOKENS,
   usableHandoffTokenBudget,
-} from '../../../../../common/handoff-sizing.js';
-import type { CarriedContext, CostedCarriedContext } from '../../../../../common/transcript-seed.js';
+} from '../../../../../contract/handoff-sizing.js';
+import type { CarriedContext, CostedCarriedContext } from '../../../../../contract/transcript-seed.js';
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
   RECENT_TURNS_VERBATIM,
@@ -11,7 +11,7 @@ import {
   createCarryoverTranscriptWithinCost,
   isProjectableMessage,
   isPublicationGapMessage,
-} from '../../../../../common/transcript-seed.js';
+} from '../../../../../contract/transcript-seed.js';
 import { estimateHandoffTokens, fitEstimatedTokenDocument } from './budget.js';
 
 export interface CompactionDestination {

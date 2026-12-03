@@ -8,7 +8,7 @@ import {
   attachNativeMessageSource,
   getNativeMessageRevisionSource,
 } from '@garcon/server-agent-common/shared/native-message-source';
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { parseFirstJsonlValue } from '@garcon/server-agent-common/lib/jsonl';
 import { LegacyCodexProjection } from './legacy-history-projection.js';

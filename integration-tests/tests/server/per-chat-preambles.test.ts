@@ -3,9 +3,9 @@ import type {
   ChatPreambleSelectionTargetResponse,
   PreambleSelectionPreviewResponse,
   UpdateChatPreambleSelectionResponse,
-} from '../../../common/chat-preamble-selection-contracts.js';
-import type { PreambleDefinitionInput, PreamblesSnapshot } from '../../../common/preambles.js';
-import type { ChatPreamblesInvalidatedMessage } from '../../../common/ws-events.js';
+} from '../../../contract/chat-preamble-selection-contracts.js';
+import type { PreambleDefinitionInput, PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { ChatPreamblesInvalidatedMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import { GarconApiError } from '../../support/garcon-client.js';

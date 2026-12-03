@@ -1,7 +1,7 @@
 import {
   normalizeThinkingMode,
   type ThinkingMode,
-} from '@garcon/common/chat-modes';
+} from '@garcon/contract/chat-modes';
 
 export type DirectExplicitEffort = Exclude<ThinkingMode, 'none'>;
 

@@ -1,4 +1,4 @@
-//! Ports common/generation-prompts.ts.
+//! Ports contract/generation-prompts.ts.
 
 pub const GENERATION_PROMPT_TEMPLATE_MAX_LENGTH: usize = 32_000;
 

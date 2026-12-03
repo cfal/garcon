@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { AssistantMessage, BashToolUseMessage } from '@garcon/common/chat-types';
+import { AssistantMessage, BashToolUseMessage } from '@garcon/contract/chat-types';
 import type { AgentPermissionResponseRef } from '@garcon/server-agent-interface';
 import { outgoingFault, remoteFixture, requestFor } from './integration-fixture.js';
 

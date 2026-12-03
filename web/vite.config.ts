@@ -27,7 +27,7 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			$lib: path.resolve(import.meta.dirname, 'src/lib'),
-			$shared: path.resolve(import.meta.dirname, '../common'),
+			$shared: path.resolve(import.meta.dirname, '../contract'),
 		},
 		// CodeMirror extensions rely on instanceof checks from @codemirror/state.
 		dedupe: [...CODEMIRROR_PACKAGES],

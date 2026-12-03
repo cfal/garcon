@@ -9,8 +9,8 @@ import type {
   TranscriptSearchAllowedChat,
   TranscriptSearchQueryStatsV1,
   TranscriptSearchStatusV1,
-} from '@garcon/common/chat-search';
-import type { JsonObject } from '@garcon/common/json';
+} from '@garcon/contract/chat-search';
+import type { JsonObject } from '@garcon/contract/json';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { resolveWorkerEntrypoint } from '../build/standalone-entrypoint.js';
 import { searchFrames } from './query-frames.js';

@@ -4,7 +4,7 @@ import type { AcpTransport } from '@garcon/server-agent-common/acp/transport';
 import { asObject } from '@garcon/server-agent-common/acp/event-converter';
 import { runAcpSingleQuery } from '@garcon/server-agent-common/acp/single-query';
 import { configureCursorAcpSessionOptions } from './cursor-acp-model-config.js';
-import { normalizeThinkingMode } from '@garcon/common/chat-modes';
+import { normalizeThinkingMode } from '@garcon/contract/chat-modes';
 import {
   AGENT_UNSUPPORTED_SINGLE_QUERY_THINKING_MODE,
   AgentIntegrationError,

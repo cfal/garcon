@@ -1,4 +1,4 @@
-//! Ports `common/git-diagnostics.ts`.
+//! Ports `contract/git-diagnostics.ts`.
 
 use garcon_js::Number;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};

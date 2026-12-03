@@ -8,7 +8,7 @@ import {
   BashToolUseMessage,
   ToolResultMessage,
   UserMessage,
-} from '../../../../../common/chat-types.ts';
+} from '../../../../../contract/chat-types.ts';
 import { transcriptViewId } from '../contracts.ts';
 import { LedgerFencedError, PermissionNotActionableError } from '../errors.ts';
 import { TranscriptLedgerService } from '../service.ts';

@@ -1,5 +1,5 @@
-import { ErrorMessage, PermissionExpiredMessage, type ChatMessage } from '@garcon/common/chat-types';
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
+import { ErrorMessage, PermissionExpiredMessage, type ChatMessage } from '@garcon/contract/chat-types';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import {
   publishFailed,
   publishFinished,
@@ -28,7 +28,7 @@ import {
   type CodexStartRequest,
   type CodexThreadConfiguration,
 } from '../runtime-types.js';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import {
   addPendingApproval,
   buildApprovalMessage,

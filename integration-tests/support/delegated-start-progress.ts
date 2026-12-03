@@ -1,6 +1,6 @@
-import type { ApiProviderCatalogEntry } from '../../common/api-providers.js';
-import type { AgentStartOutcomeNoticeDetail } from '../../common/garcon-agent-result.js';
-import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../common/ws-events.js';
+import type { ApiProviderCatalogEntry } from '../../contract/api-providers.js';
+import type { AgentStartOutcomeNoticeDetail } from '../../contract/garcon-agent-result.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../contract/ws-events.js';
 import { messagesOfType } from './chat-assertions.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';

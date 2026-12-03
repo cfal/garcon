@@ -4,12 +4,12 @@ import type { GuardRpcReply } from '../../../remote/transport/rpc.js';
 import { CLI_REPLY_BYTES, CLI_OPERATIONS, cliPolicy, cliRoute, parseControllerCliRequest, type CliOperation, type ControllerCliRequest } from '../../../remote/transport/cli-protocol.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { cliPair, CLI_EXECUTOR_ID } from '../../../remote/__tests__/cli-fixture.js';
-import type { JsonValue } from '../../../../../common/json.js';
+import type { JsonValue } from '../../../../../contract/json.js';
 import type { RouteMap } from '../../lib/http-route-types.js';
 import { CliAdmission } from '../../../remote/transport/cli-admission.js';
 import { CommandLedger } from '../../commands/command-ledger.js';
 import { createAgentTurnReceiptRoutes } from '../../routes/agent-turn-receipt.js';
-import { parseAgentTurnReceipt } from '../../../../../common/agent-turn-receipt.js';
+import { parseAgentTurnReceipt } from '../../../../../contract/agent-turn-receipt.js';
 
 test('bulk short admission preserves per-executor and global primary reservations', () => {
   const admission = new CliAdmission();

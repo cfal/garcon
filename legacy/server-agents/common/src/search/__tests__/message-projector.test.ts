@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { AntigravityEnterPlanModeToolUseMessage, AntigravityExitPlanModeToolUseMessage, ScheduleToolUseMessage } from '@garcon/common/chat-types';
-import { AgentMessageToolUseMessage, BackgroundTaskToolUseMessage, ToolResultMessage } from '@garcon/common/chat-types';
-import { ClaudeMonitorToolUseMessage, ClaudeToolSearchToolUseMessage, CommandOutputMessage, CommandResultMessage, PiToolSearchToolUseMessage, UserMessage } from '@garcon/common/chat-types';
+import { AntigravityEnterPlanModeToolUseMessage, AntigravityExitPlanModeToolUseMessage, ScheduleToolUseMessage } from '@garcon/contract/chat-types';
+import { AgentMessageToolUseMessage, BackgroundTaskToolUseMessage, ToolResultMessage } from '@garcon/contract/chat-types';
+import { ClaudeMonitorToolUseMessage, ClaudeToolSearchToolUseMessage, CommandOutputMessage, CommandResultMessage, PiToolSearchToolUseMessage, UserMessage } from '@garcon/contract/chat-types';
 import { projectSearchMessage } from '../message-projector.js';
 import { SEARCH_TIMESTAMP_MAX_BYTES } from '../schema.js';
-import type { CommandOutcome } from '@garcon/common/command-output';
+import type { CommandOutcome } from '@garcon/contract/command-output';
 
 const complete: CommandOutcome = {
   outcome: 'finished', exitCode: 0, signal: null, capture: 'complete',

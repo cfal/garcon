@@ -3,8 +3,8 @@
 
 import type { GitDiffPatchFile } from './pull-request-diff.js';
 import type { GitReviewFilePatchBody, GitReviewFileSummary } from '../git/types.js';
-import { PULL_REQUEST_AUTHOR_ASSOCIATIONS } from '../../../../common/gh.js';
-import { ghRepositoryIdentity, isGhActorIdentity } from '../../../../common/gh-identity.js';
+import { PULL_REQUEST_AUTHOR_ASSOCIATIONS } from '../../../../contract/gh.js';
+import { ghRepositoryIdentity, isGhActorIdentity } from '../../../../contract/gh-identity.js';
 import type {
   PullRequestAuthorAssociation,
   PullRequestMarkedComment,

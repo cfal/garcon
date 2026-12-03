@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DirectoryEntry, ReadTextResponse, SaveTextResponse, FileIdentityResponse } from '../../../common/file-contracts.js';
-import { MAX_FILE_VIEW_BYTES } from '../../../common/file-contracts.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
+import type { DirectoryEntry, ReadTextResponse, SaveTextResponse, FileIdentityResponse } from '../../../contract/file-contracts.js';
+import { MAX_FILE_VIEW_BYTES } from '../../../contract/file-contracts.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { descriptorPathsDirectory } from '../../../legacy/server/runtime/files/directory-creation.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

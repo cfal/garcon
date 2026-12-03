@@ -1,5 +1,5 @@
 import type { AgentLogger } from '@garcon/server-agent-interface';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import { GARCON_OPERATION_PART_METADATA_KEY } from './prompt.js';
 import type { SSEEvent } from './sse-events.js';
 import type { OpenCodeTurnContext } from './turn-events.js';

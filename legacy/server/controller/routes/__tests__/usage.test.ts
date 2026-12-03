@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseUsageSummary, type UsageReadRequest, type UsageSummary } from '../../../../../common/usage.js';
+import { parseUsageSummary, type UsageReadRequest, type UsageSummary } from '../../../../../contract/usage.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { createUsageRoutes } from '../usage.js';
 import type { UsageReadOptions, UsageService } from '../../usage/usage-service.js';

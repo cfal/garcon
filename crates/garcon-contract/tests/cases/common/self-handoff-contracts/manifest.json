@@ -1,7 +1,7 @@
 {
-  "module": "common/self-handoff-contracts.ts",
+  "module": "contract/self-handoff-contracts.ts",
   "tests": [
-    "common/__tests__/async-user-questions.test.js"
+    "contract/__tests__/async-user-questions.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/self-handoff-contracts.jsonl",
   "guards": [],

@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentTurnReceipt } from '@garcon/common/agent-turn-receipt';
+import type { AgentTurnReceipt } from '@garcon/contract/agent-turn-receipt';
 import type {
   AgentRunCommandRequest,
   StartChatCommandResponse,
   StartChatCommandRequest,
-} from '@garcon/common/chat-command-contracts';
-import type { ChatSnapshotResponse } from '@garcon/common/chat-snapshot';
-import type { UpdateChatTitleRequest } from '@garcon/common/chat-title-contracts';
-import type { ModelCatalogResponse } from '@garcon/common/model-catalog';
-import type { RemoteSettingsSnapshot } from '@garcon/common/settings';
+} from '@garcon/contract/chat-command-contracts';
+import type { ChatSnapshotResponse } from '@garcon/contract/chat-snapshot';
+import type { UpdateChatTitleRequest } from '@garcon/contract/chat-title-contracts';
+import type { ModelCatalogResponse } from '@garcon/contract/model-catalog';
+import type { RemoteSettingsSnapshot } from '@garcon/contract/settings';
 import type { CliInvocation, StartAsyncCliInvocation } from '../args.js';
 import {
   runConsultation,

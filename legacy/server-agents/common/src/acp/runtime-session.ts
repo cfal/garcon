@@ -1,5 +1,5 @@
-import type { PermissionDecisionPayload } from '@garcon/common/chat-command-contracts';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import type { AgentRuntimeOperation } from '../execution/runtime-events.js';
 import type { AcpClient } from './client.js';
 import type { AcpJsonRpcId, AcpSessionConfigOption, AcpSessionModelState } from './protocol.js';

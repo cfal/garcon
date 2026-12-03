@@ -1,4 +1,4 @@
-import { parseTerminalStreamServerMessage, terminalIdForMessage, type TerminalOutputChunk } from '../../common/terminal.js';
+import { parseTerminalStreamServerMessage, terminalIdForMessage, type TerminalOutputChunk } from '../../contract/terminal.js';
 import type { TraceRecord } from './trace-sink.js';
 import { fixtureAliasReplacer } from './trace-literals.js';
 import { isTraceStringDigest } from './trace-string-digest.js';

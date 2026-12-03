@@ -1,7 +1,7 @@
 {
-  "module": "common/preambles.ts",
+  "module": "contract/preambles.ts",
   "tests": [
-    "common/__tests__/preambles.test.js"
+    "contract/__tests__/preambles.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/preambles.jsonl",
   "guards": [],

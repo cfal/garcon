@@ -2,10 +2,10 @@ import {
   matchesChatFilter,
   parseChatFilterQuery,
   type ChatFilterSpec,
-} from '@garcon/common/chat-filter-query';
-import type { ChatListEntry, ChatListResponse } from '@garcon/common/chat-list';
-import { chatActivityTimeMs } from '@garcon/common/chat-order-sort';
-import { effectiveExecutorId } from '@garcon/common/executors';
+} from '@garcon/contract/chat-filter-query';
+import type { ChatListEntry, ChatListResponse } from '@garcon/contract/chat-list';
+import { chatActivityTimeMs } from '@garcon/contract/chat-order-sort';
+import { effectiveExecutorId } from '@garcon/contract/executors';
 import type { ChatsCliCommand } from './args.js';
 import { CliError } from './errors.js';
 import type { CliOutput } from './output.js';

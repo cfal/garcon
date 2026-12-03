@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@garcon/common/chat-types';
+import type { ChatMessage } from '@garcon/contract/chat-types';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { EventLoopSteps } from '@garcon/server-agent-common/shared/event-loop';
 import {

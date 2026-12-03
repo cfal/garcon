@@ -1,7 +1,7 @@
 {
-  "module": "common/chat-tags-contracts.ts",
+  "module": "contract/chat-tags-contracts.ts",
   "tests": [
-    "common/__tests__/chat-metadata-contracts.test.js"
+    "contract/__tests__/chat-metadata-contracts.test.js"
   ],
   "inputs": null,
   "guards": [],

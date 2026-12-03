@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite';
-import type { TicketMutationPayload } from '../../../../common/ticket-commands.js';
-import { TICKET_FIELDS } from '../../../../common/ticket-records.js';
-import { formatTicketId } from '../../../../common/ticket-validation.js';
-import { ticketOwnerKey, type Ticket, type TicketComment, type TicketFieldChange } from '../../../../common/tickets.js';
+import type { TicketMutationPayload } from '../../../../contract/ticket-commands.js';
+import { TICKET_FIELDS } from '../../../../contract/ticket-records.js';
+import { formatTicketId } from '../../../../contract/ticket-validation.js';
+import { ticketOwnerKey, type Ticket, type TicketComment, type TicketFieldChange } from '../../../../contract/tickets.js';
 import { ticketAuthorityKey, type TicketMutationContext } from './contracts.js';
 import { TicketDomainError } from '../../common/ticket-error.js';
 import { nextTicketCounter } from './errors.js';

@@ -1,4 +1,4 @@
-//! Ports `common/transcript-notice-details.ts`.
+//! Ports `contract/transcript-notice-details.ts`.
 
 use std::collections::HashSet;
 

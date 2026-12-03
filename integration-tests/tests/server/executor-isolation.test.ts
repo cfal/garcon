@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { parseExecutors } from '../../../common/executors.js';
+import { parseExecutors } from '../../../contract/executors.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

@@ -1,8 +1,8 @@
 import type { ExecutionProjectService } from '@garcon/server-agent-interface';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import type { TicketProjectDefault } from '../../../../common/tickets.js';
-import { parseTicketProjectDefault } from '../../../../common/ticket-responses.js';
-import { ticketString } from '../../../../common/ticket-validation.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import type { TicketProjectDefault } from '../../../../contract/tickets.js';
+import { parseTicketProjectDefault } from '../../../../contract/ticket-responses.js';
+import { ticketString } from '../../../../contract/ticket-validation.js';
 import { TicketDomainError, validateTicketInput } from '../../common/ticket-error.js';
 
 export type TicketProjectResolver = (

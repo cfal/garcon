@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { isRecord } from '../../../common/json.js';
+import { isRecord } from '../../../contract/json.js';
 import { readJsonStateFile, writeJsonFileAtomic } from '../common/json-file-store.js';
 import { assertPrivateFile } from '../common/private-file.js';
 import { createExecutorSecret, isExecutorSecret } from './transport/connection-url.js';

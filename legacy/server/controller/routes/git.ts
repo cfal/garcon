@@ -2,8 +2,8 @@ import { createGitRouteService, type GitServiceResolver } from './git-executor-s
 import { createGitGenerationRoute } from './git-generation.js';
 import { createGitNameRoute } from './git-name.js';
 import { gitJsonBody, gitQuery, validContextLines, validPositiveLimit } from './git-request-fields.js';
-import { isGitDocumentRef, validateGitRequest } from '../../../../common/git-request-validation.js';
-import { GIT_OPERATION_TIMEOUT_MS } from '../../../../common/git-execution.js';
+import { isGitDocumentRef, validateGitRequest } from '../../../../contract/git-request-validation.js';
+import { GIT_OPERATION_TIMEOUT_MS } from '../../../../contract/git-execution.js';
 import {
   GIT_DIFF_LIMITS,
   GIT_REF_RESULT_LIMITS,
@@ -15,8 +15,8 @@ import {
 import type { RouteMap } from '../lib/http-route-types.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { SettingsStore } from '../settings/store.js';
-import { isRecord } from '../../../../common/json.js';
-import { isGitRefKind, parseGitRefSort } from '../../../../common/git-refs.js';
+import { isRecord } from '../../../../contract/json.js';
+import { isGitRefKind, parseGitRefSort } from '../../../../contract/git-refs.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import { asJsonBody, type JsonBody } from './route-helpers.js';
 import { createGitComparisonRoutes } from './git-comparisons.js';

@@ -1,4 +1,4 @@
-import type { SnippetErrorCode } from '../../../../common/snippets.js';
+import type { SnippetErrorCode } from '../../../../contract/snippets.js';
 
 export type SnippetDomainErrorCode = SnippetErrorCode;
 

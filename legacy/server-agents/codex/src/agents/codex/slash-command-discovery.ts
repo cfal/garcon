@@ -1,4 +1,4 @@
-import type { SlashCommand } from '@garcon/common/slash-commands';
+import type { SlashCommand } from '@garcon/contract/slash-commands';
 import type { AgentLogger } from '@garcon/server-agent-interface';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import { CodexAppServerClient } from './app-server/client.js';

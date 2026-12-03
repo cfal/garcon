@@ -1,7 +1,7 @@
 {
-  "module": "common/command-output.ts",
+  "module": "contract/command-output.ts",
   "tests": [
-    "common/__tests__/command-output.test.js"
+    "contract/__tests__/command-output.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/command-output.jsonl",
   "guards": [

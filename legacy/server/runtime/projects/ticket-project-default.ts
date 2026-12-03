@@ -1,9 +1,9 @@
 import { basename, isAbsolute, resolve } from 'node:path';
-import type { TicketProjectDefault } from '../../../../common/tickets.js';
-import { ticketProject, ticketString } from '../../../../common/ticket-validation.js';
+import type { TicketProjectDefault } from '../../../../contract/tickets.js';
+import { ticketProject, ticketString } from '../../../../contract/ticket-validation.js';
 import { readOnlyGitOptions, runGit } from '../git/run.js';
 import type { GitProcessError } from '../git/types.js';
-import type { ProjectResolution } from '../../../../common/project-resolution.js';
+import type { ProjectResolution } from '../../../../contract/project-resolution.js';
 import { TicketDomainError, validateTicketInput } from '../../common/ticket-error.js';
 
 interface TicketProjectResolverOptions {

@@ -7,7 +7,7 @@ import { descriptorPathsDirectory } from '../directory-creation.js';
 import type { ExecutionFilesService } from '@garcon/server-agent-interface';
 import { ExecutionRuntime } from '../../execution-runtime.js';
 import { runtimeAdapter, RUNTIME_BACKENDS } from '../../../remote/__tests__/runtime-adapter.js';
-import { MAX_FILE_REVISION_LENGTH, MAX_FILE_SAVE_BYTES } from '../../../../../common/file-contracts.js';
+import { MAX_FILE_REVISION_LENGTH, MAX_FILE_SAVE_BYTES } from '../../../../../contract/file-contracts.js';
 
 for (const backend of RUNTIME_BACKENDS) describe(`executor files service (${backend})`, () => {
 let directory: string;

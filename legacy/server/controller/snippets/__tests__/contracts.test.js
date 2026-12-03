@@ -12,7 +12,7 @@ import {
   hasSameSnippetTemplateTokenSignature,
   snippetTemplateTokenSignature,
   snippetTemplateUsesArguments,
-} from '../../../../../common/snippets.ts';
+} from '../../../../../contract/snippets.ts';
 
 function snippet(overrides = {}) {
   return {

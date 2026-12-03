@@ -1,4 +1,4 @@
-//! Ports `common/chat-search.ts`.
+//! Ports `contract/chat-search.ts`.
 
 use std::collections::{HashSet, VecDeque};
 

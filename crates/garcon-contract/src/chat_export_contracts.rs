@@ -1,4 +1,4 @@
-//! Ports `common/chat-export-contracts.ts`.
+//! Ports `contract/chat-export-contracts.ts`.
 
 use garcon_js::{clock::to_iso_string, date_parse::date_parse, is_safe_integer, json::as_number};
 use serde::{Deserialize, Serialize};

@@ -1,16 +1,16 @@
-import type { ApiProtocol } from '../../../../common/api-providers.js';
+import type { ApiProtocol } from '../../../../contract/api-providers.js';
 import type {
   PermissionMode,
   ThinkingMode,
-} from '../../../../common/chat-modes.js';
-import type { AgentSettingsEnvelope } from '../../../../common/agent-integration.js';
+} from '../../../../contract/chat-modes.js';
+import type { AgentSettingsEnvelope } from '../../../../contract/agent-integration.js';
 import type {
   PersistedChatOrderGroup,
   ReorderChatErrorCode,
   ReorderChatResponse,
   SetChatOrderStateResponse,
-} from '../../../../common/chat-order-contracts.js';
-import type { ChatOrderIdComparator } from '../../../../common/chat-order-sort.js';
+} from '../../../../contract/chat-order-contracts.js';
+import type { ChatOrderIdComparator } from '../../../../contract/chat-order-sort.js';
 import type {
   AppIdentityUiSettings,
   AgentCommandsFeatureSettings,
@@ -20,8 +20,8 @@ import type {
   TicketChatUiSettings,
   TranscriptSearchFeatureSettings,
   AgentSwitchCompactionUiSettings,
-} from '../../../../common/settings.js';
-import type { HiddenBashCommandPattern } from '../../../../common/hidden-bash-command-patterns.js';
+} from '../../../../contract/settings.js';
+import type { HiddenBashCommandPattern } from '../../../../contract/hidden-bash-command-patterns.js';
 
 export interface UiSettings {
   pinnedInsertPosition?: 'top' | 'bottom';

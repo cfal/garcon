@@ -1,6 +1,6 @@
 import { resolveFileMentionsInCommand } from "../../../runtime/projects/file-mentions.ts";
 import { describe, expect, it, mock, spyOn } from 'bun:test';
-import { UserMessage } from '../../../../../common/chat-types.js';
+import { UserMessage } from '../../../../../contract/chat-types.js';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { AgentRuntimeRouter } from '../runtime-router.ts';
 import { createRuntimeTranscriptFixture } from './runtime-router-test-fixture.js';

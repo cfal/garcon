@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseAgentCliUpdateStatus, type AgentCliUpdateStatus } from '@garcon/common/agent-cli-update';
+import { parseAgentCliUpdateStatus, type AgentCliUpdateStatus } from '@garcon/contract/agent-cli-update';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
 import { CliUpdateService, type CliUpdateServiceOptions } from '../cli-update-service.js';
 import { createCliUpdateFixture, type CliUpdateFixture, type NpmCli } from './cli-update-fixture.js';

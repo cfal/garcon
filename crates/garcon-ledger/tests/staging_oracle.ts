@@ -1,4 +1,4 @@
-import { UserMessage } from '../../../common/chat-types.ts';
+import { UserMessage } from '../../../contract/chat-types.ts';
 import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
 import { inputDetail } from '../../../legacy/server/controller/ledger/input-submission.ts';
 import { encodeDrafts, materializeRows } from '../../../legacy/server/controller/ledger/staging-views.ts';

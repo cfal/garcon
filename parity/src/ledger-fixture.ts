@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AssistantMessage } from '../../common/chat-types.js';
-import { CHAT_MESSAGES_MAX_LIMIT } from '../../common/chat-view.js';
+import { AssistantMessage } from '../../contract/chat-types.js';
+import { CHAT_MESSAGES_MAX_LIMIT } from '../../contract/chat-view.js';
 import type { ParityDirectories } from './environment.js';
 
 export async function seedReplayPages({ workspaceDir }: ParityDirectories): Promise<void> {

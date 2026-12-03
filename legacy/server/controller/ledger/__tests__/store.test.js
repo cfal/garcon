@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn, setSystemTime } from 'bun:test';
-import { preamblePrefixSha256 } from '../../../../../common/preamble-prefix.js';
+import { preamblePrefixSha256 } from '../../../../../contract/preamble-prefix.js';
 import { Database } from 'bun:sqlite';
-import { AssistantMessage, BashToolUseMessage, UserMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage, BashToolUseMessage, UserMessage } from '../../../../../contract/chat-types.ts';
 import { randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { promises as fs } from 'node:fs';

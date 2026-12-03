@@ -1,6 +1,6 @@
-import type { GitOperationDiagnostics } from '../../../../common/git-diagnostics.ts';
-import type { GitRefsResponse } from '../../../../common/git-refs.ts';
-import type { SlashCommandsResponse } from '../../../../common/slash-commands.ts';
+import type { GitOperationDiagnostics } from '../../../../contract/git-diagnostics.ts';
+import type { GitRefsResponse } from '../../../../contract/git-refs.ts';
+import type { SlashCommandsResponse } from '../../../../contract/slash-commands.ts';
 
 const diagnostics: GitOperationDiagnostics = {
   phases: [{ name: 'summary-git', durationMs: 1.25 }, { name: 'body-cache', durationMs: 0 }],

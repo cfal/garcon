@@ -5,7 +5,7 @@ import type {
   AgentAuthLoginLaunchResult,
   AgentAuthLoginStatus,
   AgentDeviceAuthInfo,
-} from '@garcon/common/agent-auth';
+} from '@garcon/contract/agent-auth';
 import {
   AgentIntegrationError,
   type AgentLogger,

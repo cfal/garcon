@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type {
   ChatMessagesMessage,
   ChatSessionStoppedMessage,
-} from '../../../common/ws-events.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+} from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   assistantContents,
   messagesOfType,

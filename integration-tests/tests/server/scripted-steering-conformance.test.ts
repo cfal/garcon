@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../common/ws-events.js';
+import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../contract/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';

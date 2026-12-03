@@ -6,8 +6,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatLineage } from '../../../common/chat-parentage.js';
-import type { ForkRunCommandResponse } from '../../../common/chat-command-contracts.js';
+import type { ChatLineage } from '../../../contract/chat-parentage.js';
+import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../../legacy/server/controller/migrations/index.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';

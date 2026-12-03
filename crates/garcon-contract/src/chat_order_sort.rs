@@ -1,4 +1,4 @@
-//! Ports `common/chat-order-sort.ts`.
+//! Ports `contract/chat-order-sort.ts`.
 
 use garcon_js::date_parse::date_parse;
 use serde::{Deserialize, Serialize};

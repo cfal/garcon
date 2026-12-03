@@ -1,6 +1,6 @@
-import { parseChatRowContent, parseChatRowTitle } from '../../../../common/chat-row-contracts.js';
-import type { JsonObject } from '../../../../common/json.js';
-import type { TranscriptNoticeDetail } from '../../../../common/transcript-notice-details.js';
+import { parseChatRowContent, parseChatRowTitle } from '../../../../contract/chat-row-contracts.js';
+import type { JsonObject } from '../../../../contract/json.js';
+import type { TranscriptNoticeDetail } from '../../../../contract/transcript-notice-details.js';
 
 export interface TranscriptNoticeInput {
   readonly title?: string;

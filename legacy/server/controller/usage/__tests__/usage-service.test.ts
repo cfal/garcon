@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { AgentIntegrationError, type AgentUsageHistory, type AgentUsageReadRequest } from '@garcon/server-agent-interface';
-import type { AgentUsageReport } from '../../../../../common/usage.js';
+import type { AgentUsageReport } from '../../../../../contract/usage.js';
 import { DomainError } from '../../../common/domain-error.js';
 import { UsageService, type UsageExecutors } from '../usage-service.js';
 

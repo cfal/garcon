@@ -1,8 +1,8 @@
 import type { ExecutionGhService } from '@garcon/server-agent-interface';
-import { GH_DETAIL_TIMEOUT_MS, ghOperationTimeoutMs } from '../../../../common/git-execution.js';
-import { validateGhRequest } from '../../../../common/git-request-validation.js';
-import { GitServiceError } from '../../../../common/git-error.js';
-import type { GhRepositoryIdentity } from '../../../../common/gh.js';
+import { GH_DETAIL_TIMEOUT_MS, ghOperationTimeoutMs } from '../../../../contract/git-execution.js';
+import { validateGhRequest } from '../../../../contract/git-request-validation.js';
+import { GitServiceError } from '../../../../contract/git-error.js';
+import type { GhRepositoryIdentity } from '../../../../contract/gh.js';
 import type { RouteHandler, RouteMap } from '../lib/http-route-types.js';
 import { executorIdFromValue } from './executor-target.js';
 import { gitRouteFailure } from './git-executor-service.js';

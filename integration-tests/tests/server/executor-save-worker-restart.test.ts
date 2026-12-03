@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
-import type { FileRevision, ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
-import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import type { FileRevision, ReadTextResponse, SaveTextResponse } from '../../../contract/file-contracts.js';
+import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { createExecutorSecret, executorConnectionUrl, parseConnectionUrl } from '../../../legacy/server/remote/transport/connection-url.js';
 import { getFileRevision } from '../../../legacy/server/runtime/files/file-revision.js';

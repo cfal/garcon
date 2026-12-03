@@ -1,6 +1,6 @@
 import type { TranscriptExportDocumentModel } from './model.js';
-import { isPlainTextInput } from '../../../../../common/input-format.js';
-import { projectCommandOutput } from '../../../../../common/command-output-projection.js';
+import { isPlainTextInput } from '../../../../../contract/input-format.js';
+import { projectCommandOutput } from '../../../../../contract/command-output-projection.js';
 import type { TranscriptExportEntry } from '../../ledger/export-fold.js';
 import type { TranscriptExportField } from './values.js';
 import {

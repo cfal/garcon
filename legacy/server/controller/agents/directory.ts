@@ -1,6 +1,6 @@
 import type { AgentIntegration } from '@garcon/server-agent-interface';
 import type { IntegrationRegistry } from '../../runtime/agents/integration-registry.js';
-import { effectiveExecutorId, type AgentExecutionTarget } from '../../../../common/executors.js';
+import { effectiveExecutorId, type AgentExecutionTarget } from '../../../../contract/executors.js';
 import { DomainError } from '../../common/domain-error.js';
 
 export interface ExecutionIntegrationDirectory {

@@ -1,8 +1,8 @@
 import { parseHttpTicketMutationRequest, parseTicketMutationPayload, type HttpTicketMutationRequest,
-  type TicketMutationPayload } from '../../../../common/ticket-commands.js';
-import { parseTicketCommentsQuery, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery } from '../../../../common/ticket-query.js';
-import { ticketInteger, ticketRecord, ticketString } from '../../../../common/ticket-validation.js';
-import type { TicketBootstrap, TicketOwner, TicketWriteResult } from '../../../../common/tickets.js';
+  type TicketMutationPayload } from '../../../../contract/ticket-commands.js';
+import { parseTicketCommentsQuery, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery } from '../../../../contract/ticket-query.js';
+import { ticketInteger, ticketRecord, ticketString } from '../../../../contract/ticket-validation.js';
+import type { TicketBootstrap, TicketOwner, TicketWriteResult } from '../../../../contract/tickets.js';
 import { createLogger } from '../../common/log.js';
 import { ticketAuthorityKey, ticketFingerprint, validateTicketCaller, type TicketAuthority, type TicketCaller, type TicketMutationContext } from './contracts.js';
 import { TicketDomainError, validateTicketInput } from '../../common/ticket-error.js';

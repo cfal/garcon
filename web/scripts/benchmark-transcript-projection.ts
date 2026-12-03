@@ -1,4 +1,4 @@
-import { AssistantMessage, ReadToolUseMessage, ToolResultMessage, type ChatMessage } from '../../common/chat-types.js';
+import { AssistantMessage, ReadToolUseMessage, ToolResultMessage, type ChatMessage } from '../../contract/chat-types.js';
 import { ConversationFeedProjectionState, type ConversationFeedProjectionInput } from '../src/lib/components/chat/transcript/ConversationFeedProjectionState.svelte.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';

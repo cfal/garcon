@@ -1,8 +1,8 @@
 import type {
   TranscriptExportCategory,
   TranscriptExportFormat,
-} from '../../../../../common/chat-export-contracts.js';
-import type { ChatSnapshotChat } from '../../../../../common/chat-snapshot.js';
+} from '../../../../../contract/chat-export-contracts.js';
+import type { ChatSnapshotChat } from '../../../../../contract/chat-snapshot.js';
 import type { TranscriptViewReader } from '../../ledger/view-reader.js';
 import { DomainError } from '../../../common/domain-error.js';
 import type { TranscriptRendering } from '../transcript-rendering/client.js';

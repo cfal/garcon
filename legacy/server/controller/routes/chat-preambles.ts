@@ -1,5 +1,5 @@
-import { InvalidChatIdError, parseChatId } from '../../../../common/chat-id.js';
-import { CommandRequestValidationError } from '../../../../common/command-request-validation.js';
+import { InvalidChatIdError, parseChatId } from '../../../../contract/chat-id.js';
+import { CommandRequestValidationError } from '../../../../contract/command-request-validation.js';
 import {
   CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES,
   parsePreambleSelectionPreviewRequest,
@@ -7,7 +7,7 @@ import {
   type PreambleSelectionPreviewResponse,
   type UpdateChatPreambleSelectionRequest,
   type UpdateChatPreambleSelectionResponse,
-} from '../../../../common/chat-preamble-selection-contracts.js';
+} from '../../../../contract/chat-preamble-selection-contracts.js';
 import {
   defaultOrderedPreambleIds,
   projectPreambleSelection,

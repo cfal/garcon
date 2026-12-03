@@ -1,7 +1,7 @@
 import {
   parseAgentHandoffCommandRequest, parseAgentRunCommandRequest, parseForkChatCommandRequest,
   parsePermissionDecisionCommandRequest, parseQueueEntryMoveCommandRequest, parseStartChatCommandRequest,
-} from '../../../../common/chat-command-contracts.ts';
+} from '../../../../contract/chat-command-contracts.ts';
 import type { ExecutorRpcMethods } from '../../../../legacy/server/remote/transport/rpc-protocol.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`expected Bun 1.4.3, got ${Bun.version}`);

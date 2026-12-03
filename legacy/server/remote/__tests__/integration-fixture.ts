@@ -11,8 +11,8 @@ import {
   type AgentUsageReadRequest,
   type AgentCliUpdateStatusRequest,
 } from '@garcon/server-agent-interface';
-import type { AgentUsageReport } from '@garcon/common/usage';
-import { IDLE_AGENT_CLI_UPDATE_RUN, type AgentCliUpdateStatus } from '@garcon/common/agent-cli-update';
+import type { AgentUsageReport } from '@garcon/contract/usage';
+import { IDLE_AGENT_CLI_UPDATE_RUN, type AgentCliUpdateStatus } from '@garcon/contract/agent-cli-update';
 import { createVersionedSettings } from '@garcon/server-agent-common/settings/versioned-settings';
 import { createVersion1RecordMigration } from '@garcon/server-agent-common/migration/version-1-record-migration';
 import { createAgentProducerAdapter } from '@garcon/server-agent-common/execution/producer-adapter';

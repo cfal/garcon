@@ -4,7 +4,7 @@
 // the generated summary. Both the live transport and the history loader fold
 // these into a single CompactionMessage.
 
-import type { CompactionTrigger } from '@garcon/common/chat-types';
+import type { CompactionTrigger } from '@garcon/contract/chat-types';
 
 // Opening text of the synthetic user message that carries a post-compaction summary.
 export const COMPACT_SUMMARY_PREAMBLE = 'This session is being continued from a previous conversation';

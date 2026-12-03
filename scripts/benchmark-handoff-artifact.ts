@@ -1,4 +1,4 @@
-import { AssistantMessage, UserMessage } from '../common/chat-types.js';
+import { AssistantMessage, UserMessage } from '../contract/chat-types.js';
 import {
   estimateHandoffTokens,
 } from '../legacy/server/controller/chats/token-fitting/budget.js';

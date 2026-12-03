@@ -3,7 +3,7 @@
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
-import type { AgentAttachment } from '@garcon/common/agent-execution';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
 import { normalizeToolResultContent }  from '@garcon/server-agent-common/shared/normalize-util';
 import {
   runtimeRows,
@@ -15,7 +15,7 @@ import {
   ToolResultMessage,
   UserMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { convertAmpMessageToChatMessages, getAssistantContent, getUserText, type AmpCliMessage } from './amp-message.js';
 import { IdleSessionPurger } from '@garcon/server-agent-common/shared/idle-session-purger';
 import { ProcessExitFence, type TerminationTimings } from '@garcon/server-agent-common/lifecycle/process-exit-fence';

@@ -1,4 +1,4 @@
-import type { ChatActivityUpdatedMessage, ChatTranscriptReplacedMessage } from '../../common/ws-events.js';
+import type { ChatActivityUpdatedMessage, ChatTranscriptReplacedMessage } from '../../contract/ws-events.js';
 import type { GarconTestClient } from './garcon-client.js';
 
 export async function waitForReloadIdleActivity(client: GarconTestClient, chatId: string, reloadCursor: number): Promise<void> {

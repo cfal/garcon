@@ -1,4 +1,4 @@
-import { normalizeThinkingMode } from '@garcon/common/chat-modes';
+import { normalizeThinkingMode } from '@garcon/contract/chat-modes';
 import { garconInitializeParams } from '@garcon/server-agent-common/acp/protocol';
 import {
   AGENT_UNSUPPORTED_SINGLE_QUERY_THINKING_MODE,

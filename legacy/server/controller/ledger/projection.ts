@@ -2,8 +2,8 @@ import {
   isCarryoverMigrationQuarantineNoticeDetail,
   isPreambleApplicationNoticeDetail,
   isPublicationGapNoticeDetail,
-} from '../../../../common/transcript-notice-details.js';
-import { AssistantMessage, type ChatMessage } from '../../../../common/chat-types.js';
+} from '../../../../contract/transcript-notice-details.js';
+import { AssistantMessage, type ChatMessage } from '../../../../contract/chat-types.js';
 import type { LedgerConversationRow, LedgerRow, LedgerRowDraft } from './contracts.js';
 import { isConversationalLedgerRow, isPresentationOnlyProviderRow } from './contracts.js';
 

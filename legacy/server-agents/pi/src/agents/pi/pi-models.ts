@@ -1,6 +1,6 @@
 import { win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { SharedModelOption } from '@garcon/common/models';
+import type { SharedModelOption } from '@garcon/contract/models';
 import { errorMessage, hasNodeErrorCode } from '@garcon/server-agent-common/lib/errors';
 import { waitUnlessAborted } from '@garcon/server-agent-common/shared/shared-probe';
 import type { PiConfig } from '../../config.js';

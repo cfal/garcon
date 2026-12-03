@@ -1,7 +1,7 @@
-import type { AgentChildRejectionReason, AgentChildAdmissionOutcome, AgentStartOutcomeNoticeDetail } from '../../../../common/garcon-agent-result.js';
-import type { GarconStartAgentCommand } from '../../../../common/garcon-start-agent.js';
-import { StartSelectionError } from '../../../../common/start-selection.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import type { AgentChildRejectionReason, AgentChildAdmissionOutcome, AgentStartOutcomeNoticeDetail } from '../../../../contract/garcon-agent-result.js';
+import type { GarconStartAgentCommand } from '../../../../contract/garcon-start-agent.js';
+import { StartSelectionError } from '../../../../contract/start-selection.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type { AgentStartSelectionService } from '../agents/agent-start-selection-service.js';
 import type { ChatCommandService } from '../commands/chat-command-service.js';
 import { AgentStartCompensatedError } from '../commands/agent-start-compensated-error.js';

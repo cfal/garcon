@@ -1,5 +1,5 @@
 import type { AgentHistoryImport, AgentIntegration } from '@garcon/server-agent-interface';
-import { AgentSwitchMessage, AssistantMessage, UserMessage } from '../../../common/chat-types.ts';
+import { AgentSwitchMessage, AssistantMessage, UserMessage } from '../../../contract/chat-types.ts';
 import { ChatRegistry } from '../../../legacy/server/controller/chats/store.ts';
 import { TranscriptAdoptionService } from '../../../legacy/server/controller/ledger/adoption.ts';
 import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';

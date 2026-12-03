@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { AntigravityEnterPlanModeToolUseMessage, AntigravityExitPlanModeToolUseMessage, ScheduleToolUseMessage } from '../../../../../../common/chat-types.ts';
-import { AgentMessageToolUseMessage, BackgroundTaskToolUseMessage, UpdatePlanToolUseMessage } from '../../../../../../common/chat-types.ts';
-import { projectToolUseSummary } from '../../../../../../common/transcript-seed.ts';
+import { AntigravityEnterPlanModeToolUseMessage, AntigravityExitPlanModeToolUseMessage, ScheduleToolUseMessage } from '../../../../../../contract/chat-types.ts';
+import { AgentMessageToolUseMessage, BackgroundTaskToolUseMessage, UpdatePlanToolUseMessage } from '../../../../../../contract/chat-types.ts';
+import { projectToolUseSummary } from '../../../../../../contract/transcript-seed.ts';
 import { renderSharedChatText } from '../transcript.ts';
 
 test('shares and bounded handoffs distinguish reported plans and schedule requests from approvals', () => {

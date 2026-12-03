@@ -1,8 +1,8 @@
 import { AgentCallError, type ExecutionRuntimeApi, type ExecutionTerminalService, type TerminalAuthority, type TerminalPeer } from '@garcon/server-agent-interface';
-import type { TerminalCreateRequest, TerminalStreamClientMessage } from '../../../../common/terminal.js';
-import { TerminalError } from '../../../../common/terminal-error.js';
-import { parseTerminalReference } from '../../../../common/terminal-identity.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import type { TerminalCreateRequest, TerminalStreamClientMessage } from '../../../../contract/terminal.js';
+import { TerminalError } from '../../../../contract/terminal-error.js';
+import { parseTerminalReference } from '../../../../contract/terminal-identity.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import type { ServerPrincipal } from '../lib/http-route-types.js';
 
 function delegatedAuthority(principal: ServerPrincipal): TerminalAuthority {

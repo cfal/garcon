@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExecutors, type ExecutorConnection } from '../../../common/executors.js';
-import { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import { parseExecutors, type ExecutorConnection } from '../../../contract/executors.js';
+import { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withIntegrationFixture, type IntegrationDirectories } from '../../support/integration-fixture.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { userContents } from '../../support/chat-assertions.js';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));

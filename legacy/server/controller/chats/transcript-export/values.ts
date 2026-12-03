@@ -2,8 +2,8 @@ import type {
   ChatImage,
   ChatMessage,
   UserMessagePresentation,
-} from '../../../../../common/chat-types.js';
-import { isRecord } from '../../../../../common/json.js';
+} from '../../../../../contract/chat-types.js';
+import { isRecord } from '../../../../../contract/json.js';
 import { redactDataUrl } from './data-url-redaction.js';
 export { redactDataUrl } from './data-url-redaction.js';
 import type { TranscriptExportEntry } from '../../ledger/export-fold.js';
@@ -11,7 +11,7 @@ import {
   isPreambleApplicationNoticeDetail,
   isPreambleSelectionChangedNoticeDetail,
   type AppliedPreambleReference,
-} from '../../../../../common/transcript-notice-details.js';
+} from '../../../../../contract/transcript-notice-details.js';
 
 export interface TranscriptExportField {
   readonly name: string;

@@ -1,13 +1,13 @@
 import { parentExecutorPath } from '../../common/portable-path.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import { renderPreamblePrefix } from '../../../../common/preamble-prefix.js';
-import { TEMPLATE_VALIDATION_VALUES } from '../../../../common/template-tokens.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import { renderPreamblePrefix } from '../../../../contract/preamble-prefix.js';
+import { TEMPLATE_VALIDATION_VALUES } from '../../../../contract/template-tokens.js';
 import {
   PREAMBLE_COMBINED_MAX_LENGTH,
   PREAMBLE_FILE_CONTEXT_SEPARATOR,
   renderPreambleContent,
   type Preamble,
-} from '../../../../common/preambles.js';
+} from '../../../../contract/preambles.js';
 
 interface RenderedPreamble {
   readonly bit: bigint;

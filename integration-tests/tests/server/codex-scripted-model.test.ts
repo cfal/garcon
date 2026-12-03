@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { isRecord } from '../../../common/json.js';
+import { isRecord } from '../../../contract/json.js';
 import {
   assistantContents,
   messagesOfType,

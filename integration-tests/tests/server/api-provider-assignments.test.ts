@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ApiProviderCatalogEntry, ApiProviderCreateResult, ApiProviderManagement, ApiProviderUpdateResult } from '../../../common/api-providers.js';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
-import { ApiProvidersInvalidatedMessage } from '../../../common/ws-events.js';
+import type { ApiProviderCatalogEntry, ApiProviderCreateResult, ApiProviderManagement, ApiProviderUpdateResult } from '../../../contract/api-providers.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import { ApiProvidersInvalidatedMessage } from '../../../contract/ws-events.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

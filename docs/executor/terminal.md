@@ -60,7 +60,7 @@ The executor contract then advertised `terminals: false`, and `getTerminalServic
 
 There is one browser WebSocket endpoint, `/ws`. [PrimaryWsHandler](../../legacy/server/controller/ws/primary.ts) multiplexes terminal messages alongside Chat; terminals do not currently open a separate browser socket.
 
-[HTTP routes](../../legacy/server/controller/routes/terminals.ts) provide list/create/rename/terminate at `/api/v1/terminals`. [Shared contracts](../../common/terminal.ts) define the stream messages:
+[HTTP routes](../../legacy/server/controller/routes/terminals.ts) provide list/create/rename/terminate at `/api/v1/terminals`. [Shared contracts](../../contract/terminal.ts) define the stream messages:
 
 ```text
 Browser -> controller: attach, input, resize

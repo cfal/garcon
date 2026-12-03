@@ -2,7 +2,7 @@ import {
   AgentCallError, AgentIntegrationError, isAgentIntegrationErrorCode,
   type AgentIntegrationErrorCode, type AgentDeliveryOutcome, type ExecutorCallOptions,
 } from '@garcon/server-agent-interface';
-import type { JsonObject } from '@garcon/common/json';
+import type { JsonObject } from '@garcon/contract/json';
 import {
   rpcContinuity,
   SESSION_INSTALLATION_METHODS,
@@ -16,10 +16,10 @@ import { ExecutorSessionLostError, reconnectTimedOut } from '../../common/execut
 import { withActivity } from '../../common/event-loop-stalls.js';
 import { createLogger } from '../../common/log.js';
 import { failureReason, MALFORMED_DATA } from './failure-reason.js';
-import { isErrorCode, type ErrorCode } from '../../../../common/error-codes.js';
-import { TerminalError } from '../../../../common/terminal-error.js';
-import { GitServiceError, isGitServiceErrorCode, type GitServiceErrorCode } from '../../../../common/git-error.js';
-import { parseTerminalStreamServerMessage, type TerminalErrorCode } from '../../../../common/terminal.js';
+import { isErrorCode, type ErrorCode } from '../../../../contract/error-codes.js';
+import { TerminalError } from '../../../../contract/terminal-error.js';
+import { GitServiceError, isGitServiceErrorCode, type GitServiceErrorCode } from '../../../../contract/git-error.js';
+import { parseTerminalStreamServerMessage, type TerminalErrorCode } from '../../../../contract/terminal.js';
 import { parseTerminalNotification, type TerminalNotification } from './terminal-protocol.js';
 import { RpcAdmission, type RpcAdmissionBudgets } from './rpc-admission.js';
 import { parseBulkControl, type BulkConnectionControl } from './rpc-lane.js';

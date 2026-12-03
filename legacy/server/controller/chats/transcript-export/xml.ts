@@ -1,4 +1,4 @@
-import { TRANSCRIPT_EXPORT_CATEGORIES } from '../../../../../common/chat-export-contracts.js';
+import { TRANSCRIPT_EXPORT_CATEGORIES } from '../../../../../contract/chat-export-contracts.js';
 import type { TranscriptExportEntry } from '../../ledger/export-fold.js';
 import type { TranscriptExportDocumentModel } from './model.js';
 import {

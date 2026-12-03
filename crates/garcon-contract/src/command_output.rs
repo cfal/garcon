@@ -1,4 +1,4 @@
-//! Ports `common/command-output.ts`.
+//! Ports `contract/command-output.ts`.
 
 use garcon_js::{is_safe_integer, utf16};
 use serde::{Deserialize, Serialize};

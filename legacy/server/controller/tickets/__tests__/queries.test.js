@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { ticketFixture, caller } from './fixture.js';
-import { ticketBytes } from '../../../../../common/ticket-validation.js';
+import { ticketBytes } from '../../../../../contract/ticket-validation.js';
 import { HTTP_TICKET_BUDGET } from '../queries.js';
 
 let fixture;

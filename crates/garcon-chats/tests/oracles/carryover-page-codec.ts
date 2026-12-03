@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
-import { AssistantMessage, UnknownToolUseMessage, UserMessage } from '../../../../common/chat-types.js';
+import { AssistantMessage, UnknownToolUseMessage, UserMessage } from '../../../../contract/chat-types.js';
 import {
   decodeCarryOverPage, encodeCarryOverPages, writeEncodedCarryOverPage,
 } from '../../../../legacy/server/controller/chats/carryover/page-codec.ts';

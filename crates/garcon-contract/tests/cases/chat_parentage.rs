@@ -11,7 +11,7 @@ fn chat_parentage_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/chat-parentage"
         ),
-        "common/chat-parentage.ts",
+        "contract/chat-parentage.ts",
         |function, args| match function {
             "parseChatLineage" => Ok(plain(parse_chat_lineage(
                 unknown(function, args.first())?.as_ref(),

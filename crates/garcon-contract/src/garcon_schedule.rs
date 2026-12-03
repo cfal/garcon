@@ -1,4 +1,4 @@
-//! Ports `common/garcon-schedule.ts`.
+//! Ports `contract/garcon-schedule.ts`.
 
 use std::sync::LazyLock;
 

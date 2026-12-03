@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { TranscriptSearchStatusResponse } from '@garcon/common/chat-search';
+import type { TranscriptSearchStatusResponse } from '@garcon/contract/chat-search';
 import {
   DEFAULT_REMOTE_FEATURE_SETTINGS,
   type RemoteSettingsSnapshot,
-} from '@garcon/common/settings';
+} from '@garcon/contract/settings';
 import type { TranscriptSearchCliCommand } from '../args.js';
 import type { CliOutput } from '../output.js';
 import {

@@ -1,4 +1,4 @@
-import { parseChatMessage } from '../../../../common/chat-types.ts';
+import { parseChatMessage } from '../../../../contract/chat-types.ts';
 import { projectSearchMessage as project } from '../../../../legacy/server-agents/common/src/search/message-projector.ts';
 import { QueryLatencyStats } from '../../../../legacy/server-agents/common/src/search/query-latency-stats.ts';
 

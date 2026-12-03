@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { AssistantMessage } from '../../../../../common/chat-types.ts';
+import { AssistantMessage } from '../../../../../contract/chat-types.ts';
 import { createTranscriptEventFanout } from '../event-fanout.ts';
 import { transcriptViewId } from '../contracts.ts';
 

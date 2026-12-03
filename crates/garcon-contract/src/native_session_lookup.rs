@@ -1,4 +1,4 @@
-//! Ports `common/native-session-lookup.ts`.
+//! Ports `contract/native-session-lookup.ts`.
 
 use garcon_js::trim;
 use serde::Serialize;

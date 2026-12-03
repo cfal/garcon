@@ -1,7 +1,7 @@
 {
-  "module": "common/git-refs.ts",
+  "module": "contract/git-refs.ts",
   "tests": [
-    "common/__tests__/git-refs.test.js"
+    "contract/__tests__/git-refs.test.js"
   ],
   "inputs": null,
   "guards": [],

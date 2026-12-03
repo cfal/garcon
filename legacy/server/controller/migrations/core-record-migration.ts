@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { AgentSettingsEnvelope } from '@garcon/common/agent-integration';
+import type { AgentSettingsEnvelope } from '@garcon/contract/agent-integration';
 import type { AgentIntegration, AgentLegacySettingsScope } from '@garcon/server-agent-interface';
-import { isRecord, type JsonObject, type JsonValue } from '@garcon/common/json';
+import { isRecord, type JsonObject, type JsonValue } from '@garcon/contract/json';
 import type { IntegrationRegistry } from '../../runtime/agents/integration-registry.js';
-import { normalizeSupportedThinkingMode } from '../../../../common/execution-defaults.js';
-import { GENERATION_UI_SETTING_KEYS } from '../../../../common/settings.js';
+import { normalizeSupportedThinkingMode } from '../../../../contract/execution-defaults.js';
+import { GENERATION_UI_SETTING_KEYS } from '../../../../contract/settings.js';
 import { createLogger } from '../../common/log.js';
 import { parseStoredJson } from '../../common/stored-json.js';
 

@@ -1,4 +1,4 @@
-import { isRecord } from '../../../../common/json.js';
+import { isRecord } from '../../../../contract/json.js';
 import { createLogger } from '../../common/log.js';
 import { resolveGenerationContextForSelection, type GenerationDiscoveryAgents } from './generation-config-source.js';
 import { resolveEffectiveGenerationConfig, type EffectiveGenerationConfig } from './generation-effective.js';

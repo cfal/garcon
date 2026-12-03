@@ -10,7 +10,7 @@ import {
   ErrorMessage,
   CompactionMessage,
   type ChatMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { convertClaudeToolUse } from './tool-use-converter.js';
 import { claudeToolResultContent } from './tool-result-converter.js';
 import { extractCompactionSummary, parseCompactMetadata, type CompactionInfo } from './compaction.js';

@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { cliRuntimeFile, type RuntimeKind } from '@garcon/common/cli-runtime-paths';
-import { runtimeProofPayload, type CliRuntimeDescriptor } from '@garcon/common/server-runtime';
+import { cliRuntimeFile, type RuntimeKind } from '@garcon/contract/cli-runtime-paths';
+import { runtimeProofPayload, type CliRuntimeDescriptor } from '@garcon/contract/server-runtime';
 import { parseCliArgs } from '../args.js';
 import { discoverRuntime } from '../discovery.js';
 

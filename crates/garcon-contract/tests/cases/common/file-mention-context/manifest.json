@@ -1,5 +1,5 @@
 {
-  "module": "common/file-mention-context.ts",
+  "module": "contract/file-mention-context.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/file-mention-context.jsonl",
   "guards": [],

@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
-} from '../../../common/agents.js';
+} from '../../../contract/agents.js';
 import {
   AssistantMessage,
   type ChatMessage,
   UserMessage,
-} from '../../../common/chat-types.js';
+} from '../../../contract/chat-types.js';
 import { encodeCarryOverPages } from '../../../legacy/server/controller/chats/carryover/page-codec.js';
 import { rollbackLegacyCarryOverMigration } from '../../../legacy/server/controller/migrations/carryover/chat-carryover-rollback.js';
 import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';

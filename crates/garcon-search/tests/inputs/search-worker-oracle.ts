@@ -1,4 +1,4 @@
-import { compileChatSearchQuery, type ChatSearchResultMode, type TranscriptSearchAllowedChat } from '../../../../common/chat-search.ts';
+import { compileChatSearchQuery, type ChatSearchResultMode, type TranscriptSearchAllowedChat } from '../../../../contract/chat-search.ts';
 import { searchFrames } from '../../../../legacy/server-agents/common/src/search/query-frames.ts';
 import type { HistoricalSearchMessageRow } from '../../../../legacy/server-agents/common/src/search/rows.ts';
 import { isIndexerRequest, isReaderRequest, type TranscriptSearchOrder } from '../../../../legacy/server-agents/common/src/search/worker-protocol.ts';

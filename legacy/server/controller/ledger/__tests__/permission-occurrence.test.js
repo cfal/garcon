@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { BashToolUseMessage } from '../../../../../common/chat-types.ts';
+import { BashToolUseMessage } from '../../../../../contract/chat-types.ts';
 import { transcriptViewId } from '../contracts.ts';
 import { PermissionNotActionableError } from '../errors.ts';
 import { TranscriptLedgerService } from '../service.ts';

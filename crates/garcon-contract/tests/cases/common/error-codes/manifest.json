@@ -1,5 +1,5 @@
 {
-  "module": "common/error-codes.ts",
+  "module": "contract/error-codes.ts",
   "tests": [],
   "inputs": "crates/garcon-contract/tests/inputs/common/error-codes.jsonl",
   "guards": [],

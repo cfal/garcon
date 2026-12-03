@@ -10,7 +10,7 @@ import {
 } from '../chat-execution/types.ts';
 import { DomainError } from '../../common/domain-error.ts';
 import { publicDispatchFailure } from '../agents/runtime-router-errors.js';
-import type { SteerDeliveryOutcome } from '../../../../common/chat-command-contracts.ts';
+import type { SteerDeliveryOutcome } from '../../../../contract/chat-command-contracts.ts';
 
 export class ChatCommandSettlement implements CommandSettlementPort {
   constructor(private readonly ledger: CommandLedger) {}

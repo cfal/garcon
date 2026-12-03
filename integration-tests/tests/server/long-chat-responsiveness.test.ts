@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { appendFile, readFile } from 'node:fs/promises';
-import type { ChatDetailsResponse } from '../../../common/chat-details.js';
-import type { ChatHandoffArtifactResponse } from '../../../common/chat-handoff-artifact-contracts.js';
-import type { AddChatRowRequest, AddChatRowResponse } from '../../../common/chat-row-contracts.js';
-import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse, type TranscriptAnchorRequest } from '../../../common/transcript-anchor-page.js';
+import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
+import type { ChatHandoffArtifactResponse } from '../../../contract/chat-handoff-artifact-contracts.js';
+import type { AddChatRowRequest, AddChatRowResponse } from '../../../contract/chat-row-contracts.js';
+import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse, type TranscriptAnchorRequest } from '../../../contract/transcript-anchor-page.js';
 import {
   type IntegrationFixture,
   withIntegrationFixture,

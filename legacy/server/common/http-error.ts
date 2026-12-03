@@ -1,5 +1,5 @@
 import { AgentCallError, AgentIntegrationError } from '@garcon/server-agent-interface';
-import type { HttpErrorResponse } from '../../../common/http-error.ts';
+import type { HttpErrorResponse } from '../../../contract/http-error.ts';
 import { isDomainError, transcriptUnavailableMessage } from './domain-error.js';
 import { createLogger } from './log.js';
 

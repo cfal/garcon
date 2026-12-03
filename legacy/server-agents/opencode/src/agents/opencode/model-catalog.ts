@@ -1,5 +1,5 @@
-import { isRecord } from '@garcon/common/json';
-import type { ThinkingMode } from '@garcon/common/chat-modes';
+import { isRecord } from '@garcon/contract/json';
+import type { ThinkingMode } from '@garcon/contract/chat-modes';
 import { thinkingModesFromVariants } from './thinking-variant.js';
 
 export interface OpenCodeModelOption {

@@ -1,14 +1,14 @@
 {
-  "module": "common/garcon-ticket-result.ts",
+  "module": "contract/garcon-ticket-result.ts",
   "tests": [
-    "common/__tests__/garcon-ticket-result.test.js"
+    "contract/__tests__/garcon-ticket-result.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/garcon-ticket-result.jsonl",
   "guards": [
     {
       "fn": "ticketMutationReceipt",
       "argument": 0,
-      "guard": "common/ticket-records.ts#parseTicketWriteResult",
+      "guard": "contract/ticket-records.ts#parseTicketWriteResult",
       "dropped": 261,
       "kept": 60
     }

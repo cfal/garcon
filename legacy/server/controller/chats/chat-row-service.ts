@@ -3,7 +3,7 @@ import type {
   AddChatRowRequest,
   AddChatRowResponse,
   ChatRowTargetResponse,
-} from '../../../../common/chat-row-contracts.js';
+} from '../../../../contract/chat-row-contracts.js';
 import type { AgentOwnershipJournal } from './agent-ownership-journal.js';
 import type { IChatRegistry } from './store.js';
 import { ownershipTransferPendingError } from '../agents/ownership-transfer-fence.js';

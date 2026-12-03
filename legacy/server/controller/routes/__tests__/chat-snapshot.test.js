@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
-import { parseChatSnapshotResponse } from '../../../../../common/chat-snapshot.js';
+import { parseChatSnapshotResponse } from '../../../../../contract/chat-snapshot.js';
 import {
   TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE,
 } from '../../../common/domain-error.js';

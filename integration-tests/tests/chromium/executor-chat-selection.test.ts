@@ -3,7 +3,7 @@ import { expect as browserExpect } from 'playwright/test';
 import type { Locator, Page, Request } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { effectiveExecutorId } from '../../../common/executors.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { Deferred } from '../../support/deferred.js';

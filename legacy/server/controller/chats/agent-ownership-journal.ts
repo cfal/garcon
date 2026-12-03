@@ -5,7 +5,7 @@ import type { AgentChatReference } from '@garcon/server-agent-interface';
 import type { TranscriptWatermark } from '../ledger/contracts.js';
 import type { ResolvedAgentHandoffTarget } from '../agents/agent-handoff-types.js';
 import type { AgentDirectory } from '../agents/directory.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
 import { toAgentChatReference } from '../agents/integration-chat-reference.js';
 import {
   emptyOwnershipJournalV5,

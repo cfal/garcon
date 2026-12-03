@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type {
   SetChatArchivedRequest,
   SetChatPinnedRequest,
-} from '@garcon/common/chat-order-contracts';
+} from '@garcon/contract/chat-order-contracts';
 import type { CliConnectionOptions } from '../args.js';
 import {
   runChatOrderMutation,

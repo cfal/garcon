@@ -1,7 +1,7 @@
 {
-  "module": "common/transcript-projection.ts",
+  "module": "contract/transcript-projection.ts",
   "tests": [
-    "common/__tests__/transcript-projection.test.js"
+    "contract/__tests__/transcript-projection.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/transcript-projection.jsonl",
   "guards": [],
@@ -12,7 +12,7 @@
       "path": "$.args[0].entries[0].refit",
       "type": "a function",
       "where": "args",
-      "at": "common/__tests__/transcript-projection.test.js:27:20",
+      "at": "contract/__tests__/transcript-projection.test.js:27:20",
       "fn": "selectPrioritizedProjection",
       "count": 1
     },
@@ -20,7 +20,7 @@
       "path": "$.args[0].entries[0].refit",
       "type": "a function",
       "where": "args",
-      "at": "common/__tests__/transcript-projection.test.js:44:20",
+      "at": "contract/__tests__/transcript-projection.test.js:44:20",
       "fn": "selectPrioritizedProjection",
       "count": 1
     },
@@ -28,7 +28,7 @@
       "path": "$.args[0].entries[0].refit",
       "type": "a function",
       "where": "args",
-      "at": "common/__tests__/transcript-projection.test.js:63:20",
+      "at": "contract/__tests__/transcript-projection.test.js:63:20",
       "fn": "selectPrioritizedProjection",
       "count": 1
     },
@@ -36,7 +36,7 @@
       "path": "$.args[0].entries[0].refit",
       "type": "a function",
       "where": "args",
-      "at": "common/__tests__/transcript-projection.test.js:77:20",
+      "at": "contract/__tests__/transcript-projection.test.js:77:20",
       "fn": "selectPrioritizedProjection",
       "count": 1
     }

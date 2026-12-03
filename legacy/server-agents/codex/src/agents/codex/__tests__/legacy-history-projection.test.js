@@ -3,7 +3,7 @@ import {
   BashToolUseMessage,
   ExecToolUseMessage,
   ToolResultMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { LegacyCodexProjection } from '../legacy-history-projection.js';
 
 const TS = '2026-07-21T12:00:00.000Z';

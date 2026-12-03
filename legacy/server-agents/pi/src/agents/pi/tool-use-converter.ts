@@ -10,7 +10,7 @@ import {
   ReadToolUseMessage,
   UnknownToolUseMessage,
   WriteToolUseMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import { normalizeToolInput } from '@garcon/server-agent-common/shared/normalize-util';
 
 type PiToolUseResult =

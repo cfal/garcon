@@ -1,4 +1,4 @@
-//! Ports `common/handoff-timeouts.ts`.
+//! Ports `contract/handoff-timeouts.ts`.
 
 pub const AGENT_HANDOFF_HTTP_TIMEOUT_MS: u64 = 33 * 60 * 1_000;
 // Zero disables the Bun request idle timer while the client bounds the handoff.

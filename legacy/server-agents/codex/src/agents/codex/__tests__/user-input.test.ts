@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ASK_USER_QUESTION_ID_MAX_BYTES } from '@garcon/common/ask-user-question-response';
+import { ASK_USER_QUESTION_ID_MAX_BYTES } from '@garcon/contract/ask-user-question-response';
 import {
   codexUserInputMessage,
   codexUserInputResponse,

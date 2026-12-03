@@ -10,7 +10,7 @@ import {
   OPENCODE_PERMISSION_KEYS,
 } from '../permissions.js';
 import { convertOpencodePermissionTool } from '../permission-tool-converter.js';
-import { EnterPlanModeToolUseMessage, RequestPermissionsToolUseMessage, UnknownToolUseMessage } from '@garcon/common/chat-types';
+import { EnterPlanModeToolUseMessage, RequestPermissionsToolUseMessage, UnknownToolUseMessage } from '@garcon/contract/chat-types';
 
 function collectOperation(runId) {
   const events = [];

@@ -3,7 +3,7 @@ import {
   AGENT_CLI_UPDATE_MESSAGE_MAX_CHARS,
   type AgentCliUpdateStatus,
   type AgentCliUpdatesResponse,
-} from '../../../../common/agent-cli-update.js';
+} from '../../../../contract/agent-cli-update.js';
 import { waitAbortably } from '../../common/abortable-wait.js';
 import { DomainError } from '../../common/domain-error.js';
 import { errorMessage } from '../../common/errors.js';

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
-import { QUEUE_ENTRY_ID_MAX_BYTES } from '../../../../../common/chat-command-contracts.ts';
-import { AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS } from '../../../../../common/handoff-timeouts.ts';
+import { QUEUE_ENTRY_ID_MAX_BYTES } from '../../../../../contract/chat-command-contracts.ts';
+import { AGENT_HANDOFF_REQUEST_TIMEOUT_SECONDS } from '../../../../../contract/handoff-timeouts.ts';
 import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';

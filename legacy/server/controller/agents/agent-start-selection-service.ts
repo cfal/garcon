@@ -1,9 +1,9 @@
-import { normalizeAgentSettings } from '../../../../common/agent-settings.js';
-import { effectiveExecutorId } from '../../../../common/executors.js';
-import type { GarconStartAgentCommand } from '../../../../common/garcon-start-agent.js';
-import type { ModelCatalogResponse } from '../../../../common/model-catalog.js';
-import type { RemoteExecutionDefaults } from '../../../../common/settings.js';
-import { requireCatalogAgent, resolveStartSelection, StartSelectionError } from '../../../../common/start-selection.js';
+import { normalizeAgentSettings } from '../../../../contract/agent-settings.js';
+import { effectiveExecutorId } from '../../../../contract/executors.js';
+import type { GarconStartAgentCommand } from '../../../../contract/garcon-start-agent.js';
+import type { ModelCatalogResponse } from '../../../../contract/model-catalog.js';
+import type { RemoteExecutionDefaults } from '../../../../contract/settings.js';
+import { requireCatalogAgent, resolveStartSelection, StartSelectionError } from '../../../../contract/start-selection.js';
 import type { ApiProviderService } from '../api-providers/service.js';
 import type { ChatRegistryEntry } from '../chats/registry-contracts.js';
 import type { AgentRegistryServiceContract } from './registry.js';

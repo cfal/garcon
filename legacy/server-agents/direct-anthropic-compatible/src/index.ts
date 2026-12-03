@@ -1,13 +1,13 @@
-import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
+import { PERMISSION_MODE_VALUES, THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
 import {
   DOCUMENT_FILE_ATTACHMENT_MIME_TYPES,
   MAX_INLINE_TEXT_ATTACHMENT_BYTES,
   TEXT_FILE_ATTACHMENT_MIME_TYPES,
-} from '@garcon/common/attachments';
+} from '@garcon/contract/attachments';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_LABEL,
-} from '@garcon/common/agents';
+} from '@garcon/contract/agents';
 import {
   AgentIntegrationError,
   type AgentHost,

@@ -4,8 +4,8 @@ import {
   parseQueueEntryMoveCommandRequest, parseQueueEntryReplaceCommandRequest,
   parseQueueEntrySteerCommandRequest,
   parseSteerCommandRequest,
-} from '../../../../common/chat-command-contracts.ts';
-import { parseChatId } from '../../../../common/chat-id.ts';
+} from '../../../../contract/chat-command-contracts.ts';
+import { parseChatId } from '../../../../contract/chat-id.ts';
 import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
 import { ChatExecutionCoordinator } from '../../../../legacy/server/controller/chat-execution/chat-execution-coordinator.ts';
 import { InMemoryChatExecutionControlRepository } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-repository.ts';

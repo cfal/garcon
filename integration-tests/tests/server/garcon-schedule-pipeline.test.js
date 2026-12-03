@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
-import { AssistantMessage } from '../../../common/chat-types.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
 import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
 import { ChatRegistry } from '../../../legacy/server/controller/chats/store.js';

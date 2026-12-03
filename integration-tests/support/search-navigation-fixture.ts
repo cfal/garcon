@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import type { AddChatRowRequest } from '../../common/chat-row-contracts.js';
+import type { AddChatRowRequest } from '../../contract/chat-row-contracts.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export async function createSearchNavigationTarget(

@@ -89,7 +89,7 @@ fn command_request_validation_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/common/command-request-validation"
         ),
-        "common/command-request-validation.ts",
+        "contract/command-request-validation.ts",
         dispatch,
     );
 }

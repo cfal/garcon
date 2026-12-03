@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   parseDeleteChatCommandRequest, parseForkChatCommandRequest, parseHandoffForkConsent,
-} from '../../../../../common/chat-fork-command-parsing.ts';
+} from '../../../../../contract/chat-fork-command-parsing.ts';
 
 const chatId = '1783725900000000';
 const sourceChatId = '1783725900000001';

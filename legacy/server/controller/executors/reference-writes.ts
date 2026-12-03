@@ -1,4 +1,4 @@
-import { effectiveExecutorId, LOCAL_EXECUTOR_ID } from '../../../../common/executors.js';
+import { effectiveExecutorId, LOCAL_EXECUTOR_ID } from '../../../../contract/executors.js';
 import { DomainError } from '../../common/domain-error.js';
 
 type ExecutorIds = readonly (string | null | undefined)[];

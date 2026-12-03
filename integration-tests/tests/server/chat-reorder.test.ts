@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { PersistedChatOrderGroup } from '../../../common/chat-order-contracts.js';
-import type { ChatListEntry } from '../../../common/chat-list.js';
+import type { PersistedChatOrderGroup } from '../../../contract/chat-order-contracts.js';
+import type { ChatListEntry } from '../../../contract/chat-list.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { createSidebarDelegationFixture } from '../../support/sidebar-delegation-fixture.js';
 

@@ -3,8 +3,8 @@ import {
   ASK_USER_QUESTION_ID_MAX_BYTES,
   ASK_USER_QUESTION_MAX_ANSWERS,
   ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
-} from '@garcon/common/chat-command-contracts';
-import { PREAMBLE_MAX_COUNT } from '@garcon/common/preambles';
+} from '@garcon/contract/chat-command-contracts';
+import { PREAMBLE_MAX_COUNT } from '@garcon/contract/preambles';
 import { CLI_HELP, parseCliArgs as parseOriginalCliArgs, type CliEnvironment } from '../args.js';
 import { CliError } from '../errors.js';
 

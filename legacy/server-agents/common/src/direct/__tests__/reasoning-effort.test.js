@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { THINKING_MODE_VALUES } from '@garcon/common/chat-modes';
+import { THINKING_MODE_VALUES } from '@garcon/contract/chat-modes';
 import { resolveDirectExplicitEffort } from '../reasoning-effort.ts';
 
 describe('resolveDirectExplicitEffort', () => {

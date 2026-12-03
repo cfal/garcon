@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ClearChatRequest, ClearChatResponse } from '../../../common/chat-clear.js';
-import type { ChatDetailsResponse } from '../../../common/chat-details.js';
-import type { ChatActivityUpdatedMessage, ChatTranscriptReplacedMessage, SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../common/ws-events.js';
+import type { ClearChatRequest, ClearChatResponse } from '../../../contract/chat-clear.js';
+import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
+import type { ChatActivityUpdatedMessage, ChatTranscriptReplacedMessage, SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

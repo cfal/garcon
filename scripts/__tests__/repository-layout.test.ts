@@ -35,8 +35,14 @@ test('the index and live repository references stay on the active layout', () =>
   const layout = checkoutLayout(files);
   const violations = files.filter(layout.retired).map(file => file + ': tracked at a retired path');
   for (const file of files.filter(file => operationalFile(file, layout))) {
-    for (const { path, line } of liveLayoutSites(file, readFileSync(join(root, file), 'utf8'))) {
+    const source = readFileSync(join(root, file), 'utf8');
+    for (const { path, line } of liveLayoutSites(file, source)) {
       if (layout.retired(path)) violations.push(file + ':' + line + ': retired reference to ' + path);
+    }
+    if (!file.endsWith('.md')) {
+      for (const name of new Set(source.match(/@garcon\/[\w-]+/g))) {
+        if (layout.retiredPackage(name)) violations.push(file + ': retired package ' + name);
+      }
     }
   }
   expect(violations.join('\n')).toBe('');
@@ -118,6 +124,15 @@ test('rejects planted old directory tokens, cwd commands and Markdown links', ()
   expect(targets.filter(site => returned.retired(site.path)).map(site => site.path)).toEqual([
     'server', 'server/parity/README.md',
   ]);
+});
+
+test('rejects the former shared directory and package without retiring local common directories', () => {
+  const renamed = checkoutLayout(['Cargo.toml', 'contract/package.json']);
+  expect(renamed.retired('common/chat-types.ts')).toBe(true);
+  expect(renamed.retired('legacy/server/common/path.ts')).toBe(false);
+  expect(renamed.retiredPackage('@garcon/common')).toBe(true);
+  expect(renamed.retiredPackage('@garcon/contract')).toBe(false);
+  expect(renamed.retiredPackage('@garcon/server-agent-common')).toBe(false);
 });
 
 test('rejects planted parent counts without a web build or a Cargo compile', () => {

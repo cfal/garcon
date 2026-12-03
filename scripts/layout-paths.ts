@@ -7,8 +7,10 @@ const layouts = [
   ['cli', 'legacy/cli', 'server/legacy/cli'],
   parityLayouts,
 ] as const satisfies readonly (readonly [original: string, ...later: string[]])[];
+const sharedLayouts = ['common', 'contract'] as const;
+const identities = [...layouts, sharedLayouts];
 
-export const layoutRootPaths: readonly string[] = layouts.flat()
+export const layoutRootPaths: readonly string[] = identities.flat()
   .sort((left, right) => right.length - left.length);
 
 const workspaces = [{ directory: '.', generation: 1 }, { directory: 'server', generation: 2 }] as const;
@@ -33,7 +35,8 @@ export function checkoutLayout(files: readonly string[]) {
   const matched = workspaces.filter(workspace => files.includes(workspacePath(workspace.directory, 'Cargo.toml')));
   if (matched.length !== 1) throw new Error('Expected exactly one Cargo workspace layout');
   const { directory, generation } = matched[0]!;
-  const active = new Set<string>(layouts.map(layout => layout[generation]));
+  const shared = files.includes(`${sharedLayouts[1]}/package.json`) ? sharedLayouts[1] : sharedLayouts[0];
+  const active = new Set<string>([...layouts.map(layout => layout[generation]), shared]);
   const activeDirectories = new Set([...active].map(topDirectory));
   const artifacts = workspaces.flatMap(workspace => workspaceFiles.map(path => ({
     path: workspacePath(workspace.directory, path),
@@ -48,7 +51,8 @@ export function checkoutLayout(files: readonly string[]) {
     const top = topDirectory(path);
     return layoutDirectories.has(top) && !activeDirectories.has(top);
   }
-  return { retired, crateRoot: crateLayouts[generation], parityRoot: parityLayouts[generation] };
+  const retiredPackage = (name: string) => sharedLayouts.some(root => root !== shared && name === `@garcon/${root}`);
+  return { retired, retiredPackage, crateRoot: crateLayouts[generation], parityRoot: parityLayouts[generation] };
 }
 
 /** The root of a file or glob in the layout it names. */
@@ -64,21 +68,21 @@ export function canonicalPath(path: string): string {
   const prefix = path.startsWith('./') ? './' : '';
   const root = layoutRoot(path);
   if (!root) return path;
-  const [original] = layouts.find(layout => (layout as readonly string[]).includes(root))!;
+  const [original] = identities.find(layout => (layout as readonly string[]).includes(root))!;
   return `${prefix}${original}${path.slice(prefix.length + root.length)}`;
 }
 
 /** Every path a file with this canonical path can have, in reverse declaration order. */
 export function layoutPaths(canonical: string): string[] {
   const root = layoutRoot(canonical);
-  const layout = layouts.find(([original]) => original === root);
+  const layout = identities.find(([original]) => original === root);
   return layout ? [...layout].reverse().map(root => `${root}${canonical.slice(layout[0].length)}`) : [canonical];
 }
 
 /** Layouts that coexist for one logical tree. */
 export function layoutConflicts(present: readonly string[]): string[] {
   const roots = new Set(present);
-  return layouts.map(layout => layout.filter(root => roots.has(root)))
+  return identities.map(layout => layout.filter(root => roots.has(root)))
     .filter(matches => matches.length > 1).map(matches => matches.join(' and '));
 }
 

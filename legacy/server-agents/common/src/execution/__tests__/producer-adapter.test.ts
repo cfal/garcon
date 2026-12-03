@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from 'bun:test';
 import {
   AssistantMessage,
   BashToolUseMessage,
-} from '@garcon/common/chat-types';
+} from '@garcon/contract/chat-types';
 import type {
   AgentLogger,
   AgentProducerEvent,

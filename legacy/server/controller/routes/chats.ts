@@ -3,8 +3,8 @@
 import { AgentCallError, type ExecutionProjectService } from '@garcon/server-agent-interface';
 import {
   parseDeleteChatCommandRequest
-} from '../../../../common/chat-command-contracts.js';
-import type { ChatDetailsResponse } from '../../../../common/chat-details.js';
+} from '../../../../contract/chat-command-contracts.js';
+import type { ChatDetailsResponse } from '../../../../contract/chat-details.js';
 import type {
   ChatListEntry,
   ChatListResponse,
@@ -13,7 +13,7 @@ import type {
   MarkChatsReadResponse,
   SetLastSelectedChatRequest,
   SetLastSelectedChatResponse,
-} from '../../../../common/chat-list.js';
+} from '../../../../contract/chat-list.js';
 import {
   parseReorderChatRequest,
   parseSetChatArchivedRequest,
@@ -22,16 +22,16 @@ import {
   type ReorderChatRequest,
   type ReorderChatResponse,
   type SortChatOrderResponse,
-} from '../../../../common/chat-order-contracts.js';
-import type { ChatOrderIdComparator } from '../../../../common/chat-order-sort.js';
+} from '../../../../contract/chat-order-contracts.js';
+import type { ChatOrderIdComparator } from '../../../../contract/chat-order-sort.js';
 import type {
   GenerateChatTitleRequest,
   GenerateChatTitleResponse,
-} from '../../../../common/chat-title-contracts.js';
+} from '../../../../contract/chat-title-contracts.js';
 import type {
   CompleteChatHistoryResponse,
   TranscriptReadPurpose,
-} from '../../../../common/chat-view.js';
+} from '../../../../contract/chat-view.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { KeyedPromiseLock } from '../../common/keyed-lock.js';
@@ -60,7 +60,7 @@ import { commandHttpError, parseCommandRequest } from '../lib/command-http-error
 import { composeRoutes } from '../lib/compose-routes.js';
 import type { RouteMap } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';
-import { CHAT_MESSAGES_MAX_LIMIT } from '../../../../common/chat-view.js';
+import { CHAT_MESSAGES_MAX_LIMIT } from '../../../../contract/chat-view.js';
 import type {
   ChatOrderComparatorOverrides,
   ChatOrderStateMutationResult,

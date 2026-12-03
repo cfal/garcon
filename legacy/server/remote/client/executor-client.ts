@@ -27,8 +27,8 @@ import { MODEL_DISCOVERY_TIMEOUT_MS } from '../../common/provider-discovery.js';
 import { RemoteFilesService } from './remote-files.js';
 import { RemoteGitServices } from './remote-git.js';
 import { RemoteTerminalService } from './remote-terminals.js';
-import { parseTicketProjectDefault } from '../../../../common/ticket-responses.js';
-import type { ExecutorBulkStatus } from '../../../../common/executors.js';
+import { parseTicketProjectDefault } from '../../../../contract/ticket-responses.js';
+import type { ExecutorBulkStatus } from '../../../../contract/executors.js';
 
 export interface RemoteSessionBacking {
   readonly rpc: ExecutorRpc;

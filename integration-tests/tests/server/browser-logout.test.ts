@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { AuthSessionResponse } from '../../../common/auth.js';
-import type { TerminalCreateResponse, TerminalListResponse } from '../../../common/terminal.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import type { AuthSessionResponse } from '../../../contract/auth.js';
+import type { TerminalCreateResponse, TerminalListResponse } from '../../../contract/terminal.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 

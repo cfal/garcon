@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { TranscriptSearchAllowedChat } from '../../common/chat-search.js';
+import type { TranscriptSearchAllowedChat } from '../../contract/chat-search.js';
 import {
   closeSearchDatabase,
   finishChatSync,

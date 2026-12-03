@@ -1,4 +1,4 @@
-//! Ports `common/__tests__/command-output-projection.test.js`.
+//! Ports `contract/__tests__/command-output-projection.test.js`.
 
 use garcon_contract::chat_types::{
     ChatMessage, CommandOutputChannel, CommandOutputFormat, CommandOutputMessage,

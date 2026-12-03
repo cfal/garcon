@@ -1,4 +1,4 @@
-//! Ports `common/snippets.ts`.
+//! Ports `contract/snippets.ts`.
 
 use std::{cmp::Ordering, collections::HashSet, fmt, sync::LazyLock};
 

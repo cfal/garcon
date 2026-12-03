@@ -7,7 +7,7 @@ import {
   type BrowserContext,
   type Page,
 } from 'puppeteer-core';
-import type { ServerWsMessage } from '../../common/ws-events.js';
+import type { ServerWsMessage } from '../../contract/ws-events.js';
 import {
   createIntegrationFixture,
   type IntegrationFixture,

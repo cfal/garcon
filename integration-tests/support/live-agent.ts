@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
-import type { TranscriptMessage } from '../../common/chat-view.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../common/ws-protocol.js';
+import type { TranscriptMessage } from '../../contract/chat-view.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
 import { assistantContents } from './chat-assertions.js';
 import { GarconWsRequestError, type GarconTestClient } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';

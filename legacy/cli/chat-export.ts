@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { TranscriptExportResponse } from '@garcon/common/chat-export-contracts';
+import type { TranscriptExportResponse } from '@garcon/contract/chat-export-contracts';
 import type { ExportCliCommand } from './args.js';
 import {
   publishAtomicDocument,

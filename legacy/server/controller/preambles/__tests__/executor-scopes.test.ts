@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { normalizePreambleDefinitionInput, PREAMBLE_COMBINED_MAX_LENGTH, type Preamble } from '../../../../../common/preambles.js';
+import { normalizePreambleDefinitionInput, PREAMBLE_COMBINED_MAX_LENGTH, type Preamble } from '../../../../../contract/preambles.js';
 import { preambleScopeMatches } from '../matching.js';
 import { preambleCatalogCompositionViolation } from '../catalog-budget.js';
 import { PreambleProjectPathService } from '../project-path-service.js';

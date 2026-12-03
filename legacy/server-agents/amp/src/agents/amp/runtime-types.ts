@@ -1,5 +1,5 @@
-import type { AgentAttachment } from '@garcon/common/agent-execution';
-import type { PermissionMode } from '@garcon/common/chat-modes';
+import type { AgentAttachment } from '@garcon/contract/agent-execution';
+import type { PermissionMode } from '@garcon/contract/chat-modes';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
 
 export interface AmpExecutionAdmission {

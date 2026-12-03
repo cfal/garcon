@@ -1,18 +1,18 @@
 import crypto from 'crypto';
 import { AgentIntegrationError } from '@garcon/server-agent-interface';
-import { parseChatRowTitle } from '../../../../common/chat-row-contracts.js';
-import { normalizeScheduledChatTitle } from '../../../../common/scheduled-prompts.js';
+import { parseChatRowTitle } from '../../../../contract/chat-row-contracts.js';
+import { normalizeScheduledChatTitle } from '../../../../contract/scheduled-prompts.js';
 import {
   recordsStartupPreferences,
   type StartChatCommandResponse,
-} from '../../../../common/chat-command-contracts.js';
+} from '../../../../contract/chat-command-contracts.js';
 
 import { maybeGenerateChatTitle } from '../chats/title-generator.js';
 import { AgentStartCompensatedError } from './agent-start-compensated-error.js';
 import { AgentStartProgress } from '../chats/agent-start-progress.js';
 import type { AcceptedDirectInput } from '../chat-execution/types.js';
 import { resolveStartProjectPath } from '../lib/command-project-path.js';
-import { effectiveExecutorId, parseExecutorId } from '../../../../common/executors.js';
+import { effectiveExecutorId, parseExecutorId } from '../../../../contract/executors.js';
 import { createLogger } from '../../common/log.js';
 import { readBefore } from '../../common/interactive-deadline.js';
 import { createPreambleBoundaryBinding } from '../preambles/boundary.js';

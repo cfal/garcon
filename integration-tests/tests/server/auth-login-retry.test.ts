@@ -5,9 +5,9 @@ import type {
   AgentAuthLoginCompleteResult,
   AgentAuthLoginLaunchResult,
   AgentAuthLoginHttpStatus,
-} from '../../../common/agent-auth.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
-import type { HttpErrorResponse } from '../../../common/http-error.js';
+} from '../../../contract/agent-auth.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
+import type { HttpErrorResponse } from '../../../contract/http-error.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import {
   withIntegrationFixture,

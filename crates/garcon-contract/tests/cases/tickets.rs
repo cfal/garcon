@@ -8,7 +8,7 @@ use crate::helpers::recorded_cases;
 fn ticket_cases_match() {
     recorded_cases(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/tickets"),
-        "common/tickets.ts",
+        "contract/tickets.ts",
         |function, args| {
             let value = unknown(function, args.first())?.into_owned();
             match function {

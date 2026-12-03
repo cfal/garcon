@@ -1,8 +1,8 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isApiProviderId, type ApiProviderAssignments } from '../../../../common/api-providers.js';
-import { isExecutorId } from '../../../../common/executors.js';
-import { isRecord } from '../../../../common/json.js';
+import { isApiProviderId, type ApiProviderAssignments } from '../../../../contract/api-providers.js';
+import { isExecutorId } from '../../../../contract/executors.js';
+import { isRecord } from '../../../../contract/json.js';
 import { DomainError, ValidationDomainError } from '../../common/domain-error.js';
 import { AtomicJsonWriteError, readJsonStateFile, syncDirectory, writeJsonFileAtomic } from '../../common/json-file-store.js';
 import { KeyedPromiseLock } from '../../common/keyed-lock.js';

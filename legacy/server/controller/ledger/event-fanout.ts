@@ -1,9 +1,9 @@
 import {
   ChatMessagesMessage,
   ChatTranscriptReplacedMessage,
-} from '../../../../common/ws-events.js';
-import type { ChatMessage } from '../../../../common/chat-types.js';
-import type { ResendCandidate } from '../../../../common/chat-view.js';
+} from '../../../../contract/ws-events.js';
+import type { ChatMessage } from '../../../../contract/chat-types.js';
+import type { ResendCandidate } from '../../../../contract/chat-view.js';
 import type { TranscriptCommitEvent } from './service.js';
 import { isConversationalLedgerRow } from './contracts.js';
 import {

@@ -15,7 +15,7 @@ import {
   isLedgerPreambleSelectionChangedNoticeRow,
   isPresentationOnlyProviderRow,
 } from '../../../legacy/server/controller/ledger/contracts.ts';
-import type { JsonObject } from '../../../common/json.ts';
+import type { JsonObject } from '../../../contract/json.ts';
 
 export {
   parseLedgerCliRowNoticeDetail,

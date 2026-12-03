@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs/promises';
 import { watch } from 'node:fs';
 import path from 'node:path';
-import { GH_DETAIL_TIMEOUT_MS, GIT_OPERATION_TIMEOUT_MS } from '../../../../common/git-execution.js';
+import { GH_DETAIL_TIMEOUT_MS, GIT_OPERATION_TIMEOUT_MS } from '../../../../contract/git-execution.js';
 import * as gitOperation from '../../runtime/git/operation-context.js';
 import { gitRpcFixture } from './git-rpc-fixture.js';
 

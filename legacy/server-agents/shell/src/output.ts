@@ -1,4 +1,4 @@
-import { CommandOutputMessage } from '@garcon/common/chat-types';
+import { CommandOutputMessage } from '@garcon/contract/chat-types';
 
 export const COMMAND_OUTPUT_BYTES = 64 * 1024;
 

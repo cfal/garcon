@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../../../common/pull-request-reviews.js';
-import type { PullRequestSummary } from '../../../../../common/gh.js';
+import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../../../contract/pull-request-reviews.js';
+import type { PullRequestSummary } from '../../../../../contract/gh.js';
 import { decideAutoReview } from '../selection.js';
 import type { ReviewSelectionHistory } from '../store.js';
 

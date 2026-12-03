@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import type {
   AgentRunFailedMessage,
   ChatMessagesMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 function fakeClaudeSource(): string {

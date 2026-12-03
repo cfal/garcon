@@ -2,15 +2,15 @@ import type {
   SetChatArchivedRequest,
   SetChatOrderStateResponse,
   SetChatPinnedRequest,
-} from '@garcon/common/chat-order-contracts';
+} from '@garcon/contract/chat-order-contracts';
 import type {
   SetChatTagsRequest,
   SetChatTagsResponse,
-} from '@garcon/common/chat-tags-contracts';
+} from '@garcon/contract/chat-tags-contracts';
 import type {
   UpdateChatTitleRequest,
   UpdateChatTitleResponse,
-} from '@garcon/common/chat-title-contracts';
+} from '@garcon/contract/chat-title-contracts';
 import type {
   ChatOrderMutationCliCommand,
   RenameCliCommand,
@@ -18,7 +18,7 @@ import type {
   SetParentCliCommand,
 } from './args.js';
 import type { CliOutput } from './output.js';
-import type { SetChatParentRequest, SetChatParentResponse } from '@garcon/common/chat-parent-contracts';
+import type { SetChatParentRequest, SetChatParentResponse } from '@garcon/contract/chat-parent-contracts';
 import { terminalLine } from './terminal-output.js';
 
 export interface ChatMetadataClient {
