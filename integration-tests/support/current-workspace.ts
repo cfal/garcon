@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { CURRENT_WORKSPACE_VERSION } from '../../legacy/server/controller/migrations/index.js';
+import { CURRENT_WORKSPACE_VERSION } from '../../server/legacy/server/controller/migrations/index.js';
 import type { ApiProviderAssignments } from '../../common/api-providers.js';
 
 export async function seedCurrentWorkspace(workspace: string): Promise<void> {
