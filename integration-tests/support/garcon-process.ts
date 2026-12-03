@@ -23,6 +23,7 @@ export interface GarconProcessOptions {
   authentication?: 'existing';
   port?: number;
   probeListener?: boolean;
+  onListenerReady?: (baseUrl: string) => void;
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;

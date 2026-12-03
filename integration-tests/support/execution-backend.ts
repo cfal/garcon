@@ -219,6 +219,12 @@ export class ExecutionBackendFixture {
       : options.port ?? await reusableListenPort(reservedPorts);
     if (this.backend === 'in-process') {
       const controller = await GarconProcess.start({ ...options, port });
+      try {
+        options.onListenerReady?.(controller.baseUrl);
+      } catch (error) {
+        await controller.stop().catch(() => undefined);
+        throw error;
+      }
       if (controller.pid !== null) this.executionProcessIds.add(controller.pid);
       return controller;
     }
@@ -240,6 +246,7 @@ export class ExecutionBackendFixture {
     let controller: GarconProcess | null = null;
     try {
       controller = await GarconProcess.start({ ...options, port });
+      options.onListenerReady?.(controller.baseUrl);
       this.#controllerUrl = controller.baseUrl;
       this.#controllerAuthToken = controller.authToken;
       if (this.backend === 'remote-controller-dials') {
