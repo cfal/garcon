@@ -92,6 +92,17 @@ async fn effective_settings(
     effective_settings_from_context(ui, &contexts)
 }
 
+async fn read_effective_generation_settings(
+    settings: &SettingsStore,
+    discovery: &dyn SettingsGenerationDiscovery,
+) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+    let snapshot = settings.snapshot();
+    Ok(EffectiveGenerationSettingsWireResponse {
+        settings_version: snapshot.remote_settings_version,
+        effective: effective_settings(snapshot.ui.as_value(), discovery).await?,
+    })
+}
+
 fn effective_settings_from_context(
     ui: &Value,
     contexts: &[GenerationContext; GENERATION_UI_SETTING_KEYS.len()],
@@ -130,11 +141,7 @@ impl AppSettingsHost for WorkspaceSettings {
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
-        let snapshot = self.settings.snapshot();
-        Ok(EffectiveGenerationSettingsWireResponse {
-            settings_version: snapshot.remote_settings_version,
-            effective: effective_settings(snapshot.ui.as_value(), self.discovery.as_ref()).await?,
-        })
+        read_effective_generation_settings(&self.settings, self.discovery.as_ref()).await
     }
 
     async fn assert_thinking_modes_supported(

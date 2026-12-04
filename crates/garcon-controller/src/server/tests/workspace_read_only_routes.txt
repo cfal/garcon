@@ -8,6 +8,7 @@ GET /api/v1/agents/readiness | Reads integration readiness.
 GET /api/v1/api-provider-assignments | Reads configured assignments.
 GET /api/v1/api-providers | Lists provider profiles without updating them.
 GET /api/v1/app/folders | Lists folders from settings.
+GET /api/v1/app/generation/effective | Reads effective generation settings without mutating the workspace.
 GET /api/v1/app/saved-searches | Lists saved searches from settings.
 GET /api/v1/app/settings | Projects a settings snapshot.
 GET /api/v1/auth/status | Reads the account snapshot.

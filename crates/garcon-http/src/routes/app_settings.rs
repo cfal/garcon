@@ -9,7 +9,7 @@ use garcon_contract::settings::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
-use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -88,7 +88,10 @@ pub fn create_app_settings_routes(
     });
     let effective = Route::new(
         RouteMetadata {
-            no_store: true,
+            response_headers: HeaderMap::from_iter([(
+                CACHE_CONTROL,
+                HeaderValue::from_static("no-store"),
+            )]),
             ..Default::default()
         },
         {
@@ -96,14 +99,10 @@ pub fn create_app_settings_routes(
             move |_, _, _| {
                 let host = host.clone();
                 async move {
-                    let mut response = match host.effective_generation_settings().await {
-                        Ok(response) => json_response(StatusCode::OK, &response)?,
-                        Err(error) => unknown_error_response(error.as_ref())?,
-                    };
-                    response
-                        .headers_mut()
-                        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-                    Ok(response)
+                    match host.effective_generation_settings().await {
+                        Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
+                        Err(error) => unknown_error_response(error.as_ref()),
+                    }
                 }
             }
         },
