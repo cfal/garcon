@@ -33,6 +33,7 @@ export interface RecordedCompletionRequest {
 
 export interface RequestMatcher {
   lastUserText?: string;
+  matchesLastUserText?: (text: string) => boolean;
   model?: string;
 }
 
@@ -150,6 +151,7 @@ function lastUserText(messages: FakeOpenAiMessage[]): string {
 
 function matches(request: RecordedCompletionRequest, matcher: RequestMatcher): boolean {
   return (matcher.lastUserText === undefined || request.lastUserText === matcher.lastUserText)
+    && (matcher.matchesLastUserText?.(request.lastUserText) ?? true)
     && (matcher.model === undefined || request.body.model === matcher.model);
 }
 
