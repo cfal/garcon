@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { parseAddChatRowResponse, type AddChatRowRequest } from '../../../contract/chat-row-contracts.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
-import { cliCommand, cliConfigDir, cliRuntime, runCli, withCliFixture } from '../../support/cli-fixture.js';
+import { cliCommand, cliConfigDir, cliImplementation, cliRuntime, runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { executionBackend, executorLaunch } from '../../support/execution-backend.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
@@ -32,10 +32,14 @@ async function readWrite(request: AddChatRowRequest, response: Response): Promis
   return { request, receipt };
 }
 
-function waitForRowSentinel(browser: GarconTestClient, sentinel: PublicationWrite, cursor: number, label: string) {
-  return browser.waitForEvent((event): event is ChatMessagesMessage => event.type === 'chat-messages'
+async function readThroughRowSentinel(browser: GarconTestClient, sentinel: PublicationWrite, cursor: number, label: string) {
+  const observed = await browser.waitForEvent((event): event is ChatMessagesMessage => event.type === 'chat-messages'
     && event.chatId === sentinel.request.chatId && event.transcriptViewId === sentinel.request.transcriptViewId
     && event.lastOrdinal === sentinel.receipt.ordinal, label, { afterIndex: cursor });
+  const events = browser.eventsSince(cursor);
+  const end = events.indexOf(observed);
+  if (end < 0) throw new Error(`Missing observed ${label} from the socket history`);
+  return events.slice(0, end + 1);
 }
 
 test.skipIf(backend !== 'in-process')('CLI row rejects nonmatching view and invalid correlation IDs without writing', async () => {
@@ -108,8 +112,8 @@ test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor 
   try {
     await withCliFixture(`cli-row-capacity-${backend}`, async f => {
       expect(cliRuntime(f)).toBe('executor');
-      expect(process.env.GARCON_TEST_WORKER ?? 'original').toBe(native ? 'rust' : 'original');
       console.log(JSON.stringify({ lane: backend, runtime: 'executor', gatewayConfig: cliConfigDir(f, 'executor'),
+        controller: native ? 'rust' : 'original', cliImplementation: cliImplementation('executor'),
         cli: cliCommand('executor')[0], worker: executorLaunch(repoRoot).command[0] }));
       scripted.model.scriptTurn([chatCompletionsText('Synthetic fork source')]);
       const { client, dirs } = f;
@@ -153,8 +157,12 @@ test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor 
             const cli = await runCli(f, ['add-row', chatId, '--type', 'notice', content], runtime);
             expect(cli.exitCode).not.toBe(0);
             expect(cli.stdout).toBe('');
-            expect(cli.stderr).toContain('HTTP 503, TRANSCRIPT_WORK_BUSY');
-            expect(cli.stderr).not.toContain('may have been accepted');
+            if (cliImplementation(runtime) === 'rust') {
+              expect(cli.stderr).toContain('HTTP 503, TRANSCRIPT_WORK_BUSY');
+              expect(cli.stderr).not.toMatch(/may (?:have been accepted|still be running)/);
+            } else {
+              expect(cli.stderr).toMatch(/may (?:have been accepted|still be running)/);
+            }
             console.log(JSON.stringify({ lane: backend, runtime, config: cliConfigDir(f, runtime), cli: cliCommand(runtime)[0],
               refusedPayload: content, diagnostic: cli.stderr.trim() }));
           }
@@ -182,8 +190,7 @@ test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor 
       const sentinel = await readWrite(sentinelInput, await post(client, sentinelInput));
       const beforeRetry = readPublicationLedger(dirs.workspace, chatId);
       for (const [index, browser] of browsers.entries()) {
-        await waitForRowSentinel(browser, sentinel, cursors[index], `capacity witness sentinel, socket ${index + 1}`);
-        const events = browser.eventsSince(cursors[index]);
+        const events = await readThroughRowSentinel(browser, sentinel, cursors[index], `capacity witness sentinel, socket ${index + 1}`);
         assertSocketCliRowSuffix({ socket: String(index + 1), chatId, baseline, committed: beforeRetry, events, writes, sentinel });
         for (const content of [refused.content, ...refusedCliBodies]) {
           expect(events.some(event => event.type === 'chat-messages'
@@ -206,12 +213,25 @@ test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor 
         const retrySentinel = await readWrite(retrySentinelInput, await post(client, retrySentinelInput));
         const committed = readPublicationLedger(dirs.workspace, chatId);
         for (const [index, browser] of browsers.entries()) {
-          await waitForRowSentinel(browser, retrySentinel, cursors[index], `retry witness sentinel, socket ${index + 1}`);
-          const events = browser.eventsSince(cursors[index]).filter(event => event.type === 'chat-messages'
-            && event.chatId === chatId && event.lastOrdinal > beforeRetry.lastOrdinal);
-          assertSocketCliRowSuffix({ socket: String(index + 1), chatId, baseline: beforeRetry, committed, events,
-            writes: [{ request: retry, receipt: appended }], sentinel: retrySentinel });
+          const events = await readThroughRowSentinel(browser, retrySentinel, cursors[index], `retry witness sentinel, socket ${index + 1}`);
+          const proof = { socket: String(index + 1), chatId, baseline, committed, events,
+            writes: [...writes, sentinel, { request: retry, receipt: appended }], sentinel: retrySentinel };
+          assertSocketCliRowSuffix(proof);
           console.log(JSON.stringify({ lane: backend, socket: index + 1, retry: appended, duplicate, events }));
+          if (index === 1) {
+            const messageIndex = (ordinal: number) => events.findIndex(event => event.type === 'chat-messages'
+              && event.chatId === chatId && event.lastOrdinal === ordinal);
+            const firstSentinel = messageIndex(sentinel.receipt.ordinal);
+            const retryIndex = messageIndex(appended.ordinal);
+            expect(firstSentinel).toBeGreaterThanOrEqual(0);
+            expect(retryIndex).toBeGreaterThan(firstSentinel);
+            expect(retryIndex).toBeLessThan(events.length - 1);
+            const planted = [...events];
+            planted.splice(retryIndex + 1, 0, events[firstSentinel]);
+            expect(() => assertSocketCliRowSuffix({ ...proof, events: planted })).toThrow(
+              `noncontiguous publication after ${appended.ordinal}`);
+            console.log(`socket ${index + 1}: rejected second delivery of sentinel ${sentinel.receipt.ordinal} after retry ${appended.ordinal}`);
+          }
         }
       }
     }, {

@@ -60,6 +60,7 @@ fi
     }),
     run('Run native smoke suites', 'bash parity/native-smoke-stage.sh', { env: { GARCON_SMOKE_RELEASE_DIR: `${workspace}/${binaries}` } }),
     run('Verify native CLI row overload through both worker gateways', String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
 for lane in remote-controller-dials remote-executor-dials; do
   log="$RUNNER_TEMP/cli-row-capacity-$lane.log"
   GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \

@@ -15,6 +15,7 @@ use super::{transcript_publication::Browser, *};
 
 const OTHER: &str = "2222222222222222";
 const STOP: &str = "stop-queued-behind-owner";
+const RUN_REQUEST: &str = "provider-run";
 
 async fn hold_workflow(f: &Fixture) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let (entered, holding) = oneshot::channel();
@@ -180,13 +181,71 @@ impl SocketHistory {
     }
 }
 
+fn check_idle_history(frames: &[Value], end: usize) -> Result<(), &'static str> {
+    let mut frontier = 0;
+    let mut idle = false;
+    let mut idle_edges = 0;
+    for frame in frames.iter().filter(|frame| frame["chatId"] == CHAT) {
+        match frame["type"].as_str().unwrap() {
+            "chat-messages" => frontier = frame["lastOrdinal"].as_u64().unwrap() as usize,
+            "chat-processing-updated" => {
+                let phase = frame.get("phase").ok_or("processing frame missing phase")?;
+                if phase.is_null() {
+                    if frontier < end {
+                        return Err("idle before the committed terminal row");
+                    }
+                    // A null phase has no cause or turn identity; identical
+                    // republications do not constitute another transition.
+                    idle_edges += usize::from(!idle);
+                    idle = true;
+                } else {
+                    idle = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !idle || idle_edges != 1 {
+        return Err("expected one transition from processing to idle before the sentinel");
+    }
+    Ok(())
+}
+
+fn reject_early_idle(frames: &[Value], end: usize) {
+    let mut planted = frames.to_vec();
+    let idle_index = planted
+        .iter()
+        .position(|frame| {
+            frame["chatId"] == CHAT
+                && frame["type"] == "chat-processing-updated"
+                && frame["phase"].is_null()
+        })
+        .expect("original history must contain an idle frame");
+    let idle = planted.remove(idle_index);
+    let terminal_index = planted
+        .iter()
+        .position(|frame| {
+            frame["chatId"] == CHAT
+                && frame["type"] == "chat-messages"
+                && frame["firstOrdinal"].as_u64().unwrap() as usize <= end
+                && frame["lastOrdinal"].as_u64().unwrap() as usize >= end
+        })
+        .expect("original history must contain the durable terminal range");
+    planted.insert(terminal_index, idle);
+    assert_eq!(
+        check_idle_history(&planted, end),
+        Err("idle before the committed terminal row")
+    );
+    eprintln!("rejected a planted idle before terminal ordinal {end}");
+}
+
 async fn check_socket(
     browser: &mut SocketHistory,
     view: &TranscriptViewId,
     start: usize,
     durable: &[StoredLedgerRow],
     turn: &str,
-) {
+) -> usize {
     let mut frontier = start;
     let mut terminal = None;
     let mut stopped = 0;
@@ -227,6 +286,12 @@ async fn check_socket(
                 );
                 let next = frame["lastOrdinal"].as_u64().unwrap() as usize;
                 assert!(next > frontier && next <= durable.len());
+                if frontier < end && end <= next {
+                    assert_eq!(
+                        frame["turnId"], turn,
+                        "terminal row range belongs to another turn"
+                    );
+                }
                 assert_eq!(
                     frame["messages"],
                     serde_json::to_value(ledger_rows_to_transcript_messages(
@@ -241,6 +306,7 @@ async fn check_socket(
                 assert!(frontier >= end, "terminal before its committed row");
                 assert!(terminal.replace(frontier).is_none(), "duplicate terminal");
                 assert_eq!(frame["turnId"], turn);
+                assert_eq!(frame["clientRequestId"], RUN_REQUEST);
                 assert_eq!(frame["outcome"], "interrupted");
             }
             "chat-session-stopped" => {
@@ -255,6 +321,8 @@ async fn check_socket(
         "terminal was missing before the ordered sentinel"
     );
     assert_eq!(stopped, 1);
+    check_idle_history(&browser.frames, end).unwrap();
+    end
 }
 
 #[tokio::test]
@@ -307,7 +375,7 @@ async fn run_order(f: &Fixture, producer_first: bool) {
     let (hold, held) = oneshot::channel();
     f.provider.held_terminal.set(Some(hold));
     let (status, _, started) = f.http("POST", "run", json!({ "chatId":CHAT, "transcriptViewId":f.view.as_str(),
-        "clientRequestId":"provider-run", "clientMessageId":"provider-input", "command":"Synthetic provider input" })).await;
+        "clientRequestId":RUN_REQUEST, "clientMessageId":"provider-input", "command":"Synthetic provider input" })).await;
     assert_eq!(status, 202, "{started}");
     let run = held.await.unwrap();
     let baseline = disk_rows(&f.db).len();
@@ -466,8 +534,8 @@ async fn run_order(f: &Fixture, producer_first: bool) {
     for (input, receipt) in replies.into_iter().chain([(sentinel, receipt)]) {
         check_receipt(&input, &receipt, &durable);
     }
-    for browser in [&mut a, &mut b] {
-        check_socket(
+    for (index, browser) in [&mut a, &mut b].into_iter().enumerate() {
+        let end = check_socket(
             browser,
             &f.view,
             first_seen,
@@ -475,6 +543,9 @@ async fn run_order(f: &Fixture, producer_first: bool) {
             started["turnId"].as_str().unwrap(),
         )
         .await;
+        if producer_first && index == 1 {
+            reject_early_idle(&browser.frames, end);
+        }
     }
     let other_sentinel = input(OTHER, &other_view, "other-sentinel");
     let receipt = owner.add_row(other_sentinel.clone(), &token).await.unwrap();
@@ -488,7 +559,7 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         );
     }
     for (index, browser) in [&a, &b].into_iter().enumerate() {
-        eprintln!(
+        println!(
             "owner socket history producer_first={producer_first} socket={}: {}",
             index + 1,
             json!(browser.frames)
