@@ -1,0 +1,764 @@
+use std::pin::pin;
+
+use futures::poll;
+use garcon_chats::chat_row_service::ChatRowAdmission;
+use garcon_contract::chat_command_contracts::AgentStopCommandRequest;
+use garcon_contract::chat_row_contracts::{
+    AddChatRowRequest, AddChatRowResponse, AddChatRowStatus, ChatRowCommandType,
+    parse_add_chat_row_request,
+};
+use garcon_ledger::codec::{StoredLedgerRow, decode_ledger_row};
+use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+use garcon_ledger::sqlite_operations::read_stored_row;
+
+use super::{transcript_publication::Browser, *};
+
+const OTHER: &str = "2222222222222222";
+const STOP: &str = "stop-queued-behind-owner";
+const RUN_REQUEST: &str = "provider-run";
+
+async fn hold_workflow(f: &Fixture) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
+    let (entered, holding) = oneshot::channel();
+    let (release, hold_lock) = oneshot::channel();
+    let lock = f
+        .controller
+        .chats()
+        .execution
+        .session_commands
+        .support
+        .chat_mutation_lock
+        .clone();
+    let holder = tokio::task::spawn_local(async move {
+        lock.run_exclusive(
+            &format!("chat:{CHAT}"),
+            || async {
+                entered.send(()).unwrap();
+                let _ = hold_lock.await;
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    });
+    holding.await.unwrap();
+    (release, holder)
+}
+
+fn input(chat: &str, view: &TranscriptViewId, id: &str) -> AddChatRowRequest {
+    parse_add_chat_row_request(&json!({
+        "chatId": chat, "transcriptViewId": view.as_str(),
+        "clientRequestId": format!("request-{id}"), "clientMessageId": format!("message-{id}"),
+        "presentation": {"style":"notice"}, "format":"plain", "disclosure":"expanded",
+        "content": format!("Synthetic {id}"), "title": format!("Title {id}"),
+    }))
+    .unwrap()
+}
+
+fn disk_rows(path: &std::path::Path) -> Vec<StoredLedgerRow> {
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    db.prepare("SELECT view_id, ordinal, kind, at, client_message_id, payload_json FROM transcript_rows ORDER BY ordinal")
+        .unwrap().query_map([], read_stored_row).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+fn check_receipt(
+    request: &AddChatRowRequest,
+    receipt: &AddChatRowResponse,
+    durable: &[StoredLedgerRow],
+) {
+    let mut matches = durable
+        .iter()
+        .filter(|row| row.client_message_id.as_deref() == Some(&request.client_message_id));
+    let matching = matches.next().expect("request's durable row is missing");
+    assert!(matches.next().is_none(), "request committed more than once");
+    let row = decode_ledger_row(matching).unwrap();
+    assert!(receipt.success);
+    assert_eq!(receipt.status, AddChatRowStatus::Appended);
+    assert_eq!(receipt.command_type, ChatRowCommandType::ChatRowAdd);
+    assert_eq!(
+        receipt.client_request_id, request.client_request_id,
+        "receipt request identity"
+    );
+    assert_eq!(
+        receipt.client_message_id, request.client_message_id,
+        "receipt message identity"
+    );
+    assert_eq!(receipt.chat_id, request.chat_id.as_str());
+    assert_eq!(receipt.transcript_view_id, request.transcript_view_id);
+    assert_eq!(row.view_id.as_str(), request.transcript_view_id);
+    assert_eq!(receipt.presentation, request.presentation);
+    assert_eq!(receipt.format, request.format);
+    assert_eq!(receipt.disclosure, request.disclosure);
+    assert_eq!(receipt.ordinal, row.ordinal);
+    assert_eq!(receipt.timestamp, row.at);
+    let LedgerRowData::Notice {
+        message,
+        detail: garcon_ledger::contracts::LedgerNoticeDetail::CliRow(detail),
+    } = row.data
+    else {
+        panic!("request was not stored as a CLI row");
+    };
+    assert_eq!(message, request.content);
+    assert_eq!(detail.client_message_id, request.client_message_id);
+    assert_eq!(detail.title, request.title);
+    assert_eq!(detail.format, request.format);
+    assert_eq!(detail.disclosure, request.disclosure);
+    assert_eq!(
+        detail.presentation.as_value(),
+        &serde_json::to_value(&request.presentation).unwrap()
+    );
+}
+
+async fn subscribe(browser: &mut Browser, chat: &str, view: &TranscriptViewId, ordinal: usize) {
+    browser
+        .send(
+            json!({ "type":"chat-subscribe", "clientRequestId":format!("subscribe-{chat}"),
+        "chatId":chat, "transcriptViewId":view.as_str(), "afterOrdinal":ordinal }),
+        )
+        .await;
+    let reply = browser
+        .next_matching(&["chat-subscribed", "client-request-error"])
+        .await;
+    assert_eq!(reply["type"], "chat-subscribed", "{reply}");
+    assert_eq!(reply["chatId"], chat);
+}
+
+async fn first_frame(browser: &mut Browser, view: &TranscriptViewId, row: &StoredLedgerRow) {
+    let frame = browser.next_matching(&["chat-messages"]).await;
+    check_frame(&frame, view, row);
+}
+
+fn check_frame(frame: &Value, view: &TranscriptViewId, row: &StoredLedgerRow) {
+    let row = decode_ledger_row(row).unwrap();
+    assert_eq!(frame["chatId"], CHAT);
+    assert_eq!(frame["transcriptViewId"], view.as_str());
+    assert_eq!(frame["firstOrdinal"], row.ordinal);
+    assert_eq!(frame["lastOrdinal"], row.ordinal);
+    assert_eq!(
+        frame["messages"],
+        serde_json::to_value(ledger_rows_to_transcript_messages(CHAT, &[row])).unwrap()
+    );
+}
+
+struct SocketHistory {
+    browser: Browser,
+    frames: Vec<Value>,
+}
+
+impl SocketHistory {
+    fn new(browser: Browser) -> Self {
+        Self {
+            browser,
+            frames: Vec::new(),
+        }
+    }
+
+    async fn next_matching(&mut self, types: &[&str]) -> Value {
+        loop {
+            let frame = self.browser.receive().await;
+            self.frames.push(frame.clone());
+            if types.contains(&frame["type"].as_str().unwrap()) {
+                return frame;
+            }
+        }
+    }
+
+    async fn row_before_stop(&mut self) -> Value {
+        let frame = self
+            .next_matching(&[
+                "chat-messages",
+                "agent-run-finished",
+                "agent-run-failed",
+                "chat-session-stopped",
+            ])
+            .await;
+        assert_eq!(
+            frame["type"], "chat-messages",
+            "terminal before the expected row: {frame}"
+        );
+        frame
+    }
+}
+
+fn check_idle_history(frames: &[Value], end: usize) -> Result<(), &'static str> {
+    let mut frontier = 0;
+    let mut idle = false;
+    let mut idle_edges = 0;
+    for frame in frames.iter().filter(|frame| frame["chatId"] == CHAT) {
+        match frame["type"].as_str().unwrap() {
+            "chat-messages" => frontier = frame["lastOrdinal"].as_u64().unwrap() as usize,
+            "chat-processing-updated" => {
+                let phase = frame.get("phase").ok_or("processing frame missing phase")?;
+                if phase.is_null() {
+                    if frontier < end {
+                        return Err("idle before the committed terminal row");
+                    }
+                    // A null phase has no cause or turn identity; identical
+                    // republications do not constitute another transition.
+                    idle_edges += usize::from(!idle);
+                    idle = true;
+                } else {
+                    idle = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !idle || idle_edges != 1 {
+        return Err("expected one transition from processing to idle before the sentinel");
+    }
+    Ok(())
+}
+
+fn reject_early_idle(frames: &[Value], end: usize) {
+    let mut planted = frames.to_vec();
+    let idle_index = planted
+        .iter()
+        .position(|frame| {
+            frame["chatId"] == CHAT
+                && frame["type"] == "chat-processing-updated"
+                && frame["phase"].is_null()
+        })
+        .expect("original history must contain an idle frame");
+    let idle = planted.remove(idle_index);
+    let terminal_index = planted
+        .iter()
+        .position(|frame| {
+            frame["chatId"] == CHAT
+                && frame["type"] == "chat-messages"
+                && frame["firstOrdinal"].as_u64().unwrap() as usize <= end
+                && frame["lastOrdinal"].as_u64().unwrap() as usize >= end
+        })
+        .expect("original history must contain the durable terminal range");
+    planted.insert(terminal_index, idle);
+    assert_eq!(
+        check_idle_history(&planted, end),
+        Err("idle before the committed terminal row")
+    );
+    eprintln!("rejected a planted idle before terminal ordinal {end}");
+}
+
+async fn check_socket(
+    browser: &mut SocketHistory,
+    view: &TranscriptViewId,
+    start: usize,
+    durable: &[StoredLedgerRow],
+    turn: &str,
+) -> usize {
+    let mut frontier = start;
+    let mut terminal = None;
+    let mut stopped = 0;
+    let decoded = durable
+        .iter()
+        .map(|row| decode_ledger_row(row).unwrap())
+        .collect::<Vec<_>>();
+    for (index, row) in decoded.iter().enumerate() {
+        assert_eq!(row.ordinal as usize, index + 1, "sparse SQLite history");
+    }
+    let end = decoded
+        .iter()
+        .find(|row| {
+            row.ordinal as usize > start && matches!(&row.data, LedgerRowData::RunEnded { .. })
+        })
+        .unwrap()
+        .ordinal as usize;
+    while frontier < durable.len() {
+        let frame = browser
+            .next_matching(&[
+                "chat-messages",
+                "agent-run-finished",
+                "agent-run-failed",
+                "chat-session-stopped",
+            ])
+            .await;
+        assert_eq!(
+            frame["chatId"], CHAT,
+            "unexpected frame for another chat: {frame}"
+        );
+        match frame["type"].as_str().unwrap() {
+            "chat-messages" => {
+                assert_eq!(frame["transcriptViewId"], view.as_str());
+                assert_eq!(
+                    frame["firstOrdinal"],
+                    frontier + 1,
+                    "noncontiguous publication after {frontier}"
+                );
+                let next = frame["lastOrdinal"].as_u64().unwrap() as usize;
+                assert!(next > frontier && next <= durable.len());
+                if frontier < end && end <= next {
+                    assert_eq!(
+                        frame["turnId"], turn,
+                        "terminal row range belongs to another turn"
+                    );
+                }
+                assert_eq!(
+                    frame["messages"],
+                    serde_json::to_value(ledger_rows_to_transcript_messages(
+                        CHAT,
+                        &decoded[frontier..next]
+                    ))
+                    .unwrap()
+                );
+                frontier = next;
+            }
+            "agent-run-finished" => {
+                assert!(frontier >= end, "terminal before its committed row");
+                assert!(terminal.replace(frontier).is_none(), "duplicate terminal");
+                assert_eq!(frame["turnId"], turn);
+                assert_eq!(frame["clientRequestId"], RUN_REQUEST);
+                assert_eq!(frame["outcome"], "interrupted");
+            }
+            "chat-session-stopped" => {
+                assert!(frontier >= end, "Stop publication before its committed row");
+                stopped += 1;
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert!(
+        terminal.is_some(),
+        "terminal was missing before the ordered sentinel"
+    );
+    assert_eq!(stopped, 1);
+    check_idle_history(&browser.frames, end).unwrap();
+    end
+}
+
+#[tokio::test]
+async fn cli_row_owner_shares_publication_and_the_real_workflow_lock_with_producer_and_stop() {
+    LocalSet::new()
+        .run_until(async {
+            for producer_first in [true, false] {
+                let f = Fixture::open(true).await;
+                timeout(WAIT, run_order(&f, producer_first))
+                    .await
+                    .expect("owner/producer socket witness did not settle");
+                f.close().await;
+            }
+        })
+        .await;
+}
+
+async fn run_order(f: &Fixture, producer_first: bool) {
+    let surface = f.controller.chats();
+    let owner = surface.chat_owners_for_test();
+    let token = CancellationToken::new();
+    let other = ChatId::parse_str(OTHER).unwrap();
+    let chat = ChatId::parse_str(CHAT).unwrap();
+    surface
+        .registry()
+        .add_chat(NewChatRegistryEntry::new(
+            other,
+            AGENT.into(),
+            MODEL.into(),
+            f._root.path().to_string_lossy().into_owned(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        ))
+        .unwrap();
+    let other_view = f
+        .store
+        .initialize_current_view(
+            OTHER,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap()
+        .view_id;
+
+    let (hold, held) = oneshot::channel();
+    f.provider.held_terminal.set(Some(hold));
+    let (status, _, started) = f.http("POST", "run", json!({ "chatId":CHAT, "transcriptViewId":f.view.as_str(),
+        "clientRequestId":RUN_REQUEST, "clientMessageId":"provider-input", "command":"Synthetic provider input" })).await;
+    assert_eq!(status, 202, "{started}");
+    let run = held.await.unwrap();
+    let baseline = disk_rows(&f.db).len();
+    let mut a = Browser::connect(&f.controller).await;
+    let mut b = Browser::connect(&f.controller).await;
+    subscribe(&mut a, CHAT, &f.view, baseline).await;
+    subscribe(&mut b, CHAT, &f.view, baseline).await;
+    subscribe(&mut a, OTHER, &other_view, 0).await;
+    subscribe(&mut b, OTHER, &other_view, 0).await;
+    let mut a = SocketHistory::new(a);
+    let mut b = SocketHistory::new(b);
+
+    let (release, holder) = hold_workflow(f).await;
+    let lock = &surface
+        .execution
+        .session_commands
+        .support
+        .chat_mutation_lock;
+    let key = format!("chat:{CHAT}");
+    assert_eq!(lock.contenders_for_test(&key), 1);
+    let first = input(CHAT, &f.view, "first-row");
+    let mut first_pending = pin!(owner.add_row(first.clone(), &token));
+    assert!(poll!(first_pending.as_mut()).is_pending());
+    while lock.contenders_for_test(&key) != 2 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(owner.pending_for_test(&chat), Some((0, 1)));
+
+    let mut waiting = (0..7)
+        .map(|i| input(CHAT, &f.view, &format!("mailbox-{i}")))
+        .map(|input| {
+            let pending = owner.add_row(input.clone(), &token);
+            (input, pending)
+        })
+        .collect::<Vec<_>>();
+    for (_, pending) in &mut waiting {
+        assert!(poll!(pending).is_pending());
+    }
+    assert_eq!(owner.pending_for_test(&chat), Some((7, 1)));
+    let mut stop = pin!(surface.execution.session_commands.submit_stop(
+        AgentStopCommandRequest {
+            chat_id: chat,
+            client_request_id: STOP.into(),
+            agent_id: Some(AGENT.into()),
+        },
+        &|_| {}
+    ));
+    let publish = || {
+        run.publish_rows(vec![AgentProducedRow {
+            message: message("assistant-message", AT, "Synthetic producer row"),
+            provider_meta: None,
+        }])
+        .unwrap()
+    };
+    if producer_first {
+        publish();
+        let db = f.db.clone();
+        let first_id = first.client_message_id.clone();
+        let second_id = waiting[0].0.client_message_id.clone();
+        f.provider.before_abort.set(Some(Box::new(move || {
+            let rows = disk_rows(&db);
+            assert!(
+                rows.iter()
+                    .any(|row| row.client_message_id.as_deref() == Some(&first_id)),
+                "Stop overtook the first row"
+            );
+            assert!(
+                !rows
+                    .iter()
+                    .any(|row| row.client_message_id.as_deref() == Some(&second_id)),
+                "second mailbox row overtook Stop"
+            );
+        })));
+        assert!(poll!(stop.as_mut()).is_pending());
+        assert_eq!(
+            lock.contenders_for_test(&key),
+            3,
+            "Stop did not queue at the held key"
+        );
+    }
+    if producer_first {
+        let rows = disk_rows(&f.db);
+        assert_eq!(rows.len(), baseline + 1);
+        assert!(
+            rows[baseline]
+                .payload_json
+                .contains("Synthetic producer row")
+        );
+        for browser in [&mut a, &mut b] {
+            check_frame(&browser.row_before_stop().await, &f.view, &rows[baseline]);
+        }
+    }
+    let unrelated = input(OTHER, &other_view, "other-progress");
+    let other_receipt = owner.add_row(unrelated.clone(), &token).await.unwrap();
+    for browser in [&mut a, &mut b] {
+        let delivered = browser.row_before_stop().await;
+        assert_eq!(delivered["chatId"], OTHER);
+        assert_eq!(delivered["firstOrdinal"], other_receipt.ordinal);
+        assert_eq!(
+            delivered["messages"][0]["message"]["content"],
+            unrelated.content
+        );
+    }
+    let other_db =
+        f.db.parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(OTHER)
+            .join("ledger.sqlite");
+    check_receipt(&unrelated, &other_receipt, &disk_rows(&other_db));
+    let before_release = disk_rows(&f.db);
+    assert!(
+        !before_release
+            .iter()
+            .any(|row| row.client_message_id.as_deref() == Some(&first.client_message_id))
+    );
+    assert_eq!(
+        lock.contenders_for_test(&key),
+        if producer_first { 3 } else { 2 }
+    );
+    let first_seen = baseline + 1;
+    release.send(()).unwrap();
+    holder.await.unwrap();
+    let first_reply = first_pending.await.unwrap();
+    if !producer_first {
+        let rows = disk_rows(&f.db);
+        assert_eq!(first_reply.ordinal as usize, first_seen);
+        for browser in [&mut a, &mut b] {
+            check_frame(&browser.row_before_stop().await, &f.view, &rows[baseline]);
+        }
+        publish();
+    }
+    let stopped = stop.await.unwrap();
+    let stopped = serde_json::to_value(stopped).unwrap();
+    assert_eq!(stopped["clientRequestId"], STOP);
+    assert_eq!(stopped["outcome"], "interrupt-requested");
+    assert_eq!(f.provider.abort_count.get(), 1);
+    assert!(f.provider.before_abort.take().is_none());
+    run.finish().unwrap();
+    let mut replies = vec![(first, first_reply)];
+    for (request, pending) in waiting {
+        replies.push((request, pending.await.unwrap()));
+    }
+    let sentinel = input(CHAT, &f.view, "ordered-sentinel");
+    let receipt = owner.add_row(sentinel.clone(), &token).await.unwrap();
+    let durable = disk_rows(&f.db);
+    assert_eq!(durable.len(), receipt.ordinal as usize);
+    let provider_ordinal = durable
+        .iter()
+        .find(|row| row.payload_json.contains("Synthetic producer row"))
+        .unwrap()
+        .ordinal
+        .0 as u64;
+    assert_eq!(provider_ordinal < replies[0].1.ordinal, producer_first);
+    for (input, receipt) in replies.into_iter().chain([(sentinel, receipt)]) {
+        check_receipt(&input, &receipt, &durable);
+    }
+    for (index, browser) in [&mut a, &mut b].into_iter().enumerate() {
+        let end = check_socket(
+            browser,
+            &f.view,
+            first_seen,
+            &durable,
+            started["turnId"].as_str().unwrap(),
+        )
+        .await;
+        if producer_first && index == 1 {
+            reject_early_idle(&browser.frames, end);
+        }
+    }
+    let other_sentinel = input(OTHER, &other_view, "other-sentinel");
+    let receipt = owner.add_row(other_sentinel.clone(), &token).await.unwrap();
+    for browser in [&mut a, &mut b] {
+        let frame = browser.next_matching(&["chat-messages"]).await;
+        assert_eq!(frame["chatId"], OTHER);
+        assert_eq!(frame["firstOrdinal"], receipt.ordinal);
+        assert_eq!(
+            frame["messages"][0]["message"]["content"],
+            other_sentinel.content
+        );
+    }
+    for (index, browser) in [&a, &b].into_iter().enumerate() {
+        println!(
+            "owner socket history producer_first={producer_first} socket={}: {}",
+            index + 1,
+            json!(browser.frames)
+        );
+    }
+}
+
+#[tokio::test]
+async fn detached_row_owner_publishes_to_both_sockets_despite_an_observer_error() {
+    LocalSet::new()
+        .run_until(async {
+            for drop_before_commit in [true, false] {
+                let f = Fixture::open(false).await;
+                timeout(WAIT, check_detached_row(&f, drop_before_commit))
+                    .await
+                    .expect("detached row or sentinel did not reach both sockets");
+                f.close().await;
+            }
+        })
+        .await;
+}
+
+async fn check_detached_row(f: &Fixture, drop_before_commit: bool) {
+    let chat = ChatId::parse_str(CHAT).unwrap();
+    let owner = f.controller.chats().chat_owners_for_test();
+    let mut a = Browser::connect(&f.controller).await;
+    let mut b = Browser::connect(&f.controller).await;
+    subscribe(&mut a, CHAT, &f.view, 0).await;
+    subscribe(&mut b, CHAT, &f.view, 0).await;
+    let (release, holder) = hold_workflow(f).await;
+    let request = input(CHAT, &f.view, "detached");
+    let signal = CancellationToken::new();
+    let mut pending = owner.add_row(request.clone(), &signal);
+    assert!(poll!(&mut pending).is_pending());
+    while owner.pending_for_test(&chat) != Some((0, 1)) {
+        tokio::task::yield_now().await;
+    }
+    let mut pending = Some(pending);
+    if drop_before_commit {
+        drop(pending.take());
+        signal.cancel();
+    }
+    let seen = Rc::new(Cell::new(0));
+    let _listener = f.ledger.subscribe(Rc::new({
+        let seen = seen.clone();
+        let id = request.client_message_id.clone();
+        move |event| {
+            if let TranscriptCommitEvent::Rows { rows, .. } = event.as_ref()
+                && rows.iter().any(|row| {
+                    matches!(&row.data, LedgerRowData::Notice {
+                            detail: garcon_ledger::contracts::LedgerNoticeDetail::CliRow(detail), ..
+                        } if detail.client_message_id == id)
+                })
+            {
+                seen.set(seen.get() + 1);
+                return TranscriptCommitWork::Complete(Err(std::io::Error::other(
+                    "fixture observer error",
+                )
+                .into()));
+            }
+            TranscriptCommitWork::Complete(Ok(()))
+        }
+    }));
+    assert_eq!(disk_rows(&f.db).len(), 0);
+    release.send(()).unwrap();
+    holder.await.unwrap();
+    let committed = a.next_matching(&["chat-messages"]).await;
+    let before_retry = disk_rows(&f.db);
+    assert_eq!(before_retry.len(), 1);
+    check_frame(&committed, &f.view, &before_retry[0]);
+    assert_eq!(
+        before_retry[0].client_message_id.as_deref(),
+        Some(request.client_message_id.as_str())
+    );
+    let row = decode_ledger_row(&before_retry[0]).unwrap();
+    drop(pending.take());
+    signal.cancel();
+    let mut retry = request;
+    retry.client_request_id = "explicit-detached-retry".into();
+    let duplicate = owner
+        .add_row(retry, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status, AddChatRowStatus::Duplicate);
+    assert_eq!(duplicate.ordinal, row.ordinal);
+    assert_eq!(duplicate.timestamp, row.at);
+    let sentinel = input(CHAT, &f.view, "detached-sentinel");
+    let receipt = owner
+        .add_row(sentinel.clone(), &CancellationToken::new())
+        .await
+        .unwrap();
+    let durable = disk_rows(&f.db);
+    assert_eq!(durable.len(), 2);
+    check_receipt(&sentinel, &receipt, &durable);
+    first_frame(&mut a, &f.view, &durable[1]).await;
+    first_frame(&mut b, &f.view, &durable[0]).await;
+    first_frame(&mut b, &f.view, &durable[1]).await;
+    assert_eq!(seen.get(), 1);
+}
+
+#[tokio::test]
+async fn sealed_surface_drains_registered_row_publication_before_closing_the_ledger() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                mut controller,
+                ledger,
+                store,
+                view,
+                db,
+                _root,
+                ..
+            } = Fixture::open(false).await;
+            timeout(WAIT, async {
+                let chat = ChatId::parse_str(CHAT).unwrap();
+                let surface = controller.resources.chats.take().unwrap();
+                let wiring = surface.wiring_for_test().clone();
+                let mut a = Browser::connect(&controller).await;
+                let mut b = Browser::connect(&controller).await;
+                subscribe(&mut a, CHAT, &view, 0).await;
+                subscribe(&mut b, CHAT, &view, 0).await;
+                let (entered, holding) = oneshot::channel();
+                let (release, held) = oneshot::channel();
+                wiring.schedule_chat_task_for_test(CHAT, async move {
+                    entered.send(()).unwrap();
+                    held.await.unwrap();
+                    Ok(())
+                });
+                holding.await.unwrap();
+
+                let request = input(CHAT, &view, "committed-before-seal");
+                let receipt = surface
+                    .chat_owners_for_test()
+                    .add_row(request.clone(), &CancellationToken::new())
+                    .await
+                    .unwrap();
+                let durable = disk_rows(&db);
+                check_receipt(&request, &receipt, &durable);
+                ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+                let mut fanout = wiring.capture_commit_fanout(CHAT);
+                assert!(
+                    poll!(&mut fanout).is_pending(),
+                    "registered row had already published"
+                );
+                const SENTINEL: u64 = 741;
+                wiring.notify_chat_preambles_invalidated(&chat, SENTINEL);
+                let (checked, published_while_open) = oneshot::channel();
+                wiring.schedule_chat_task_for_test(CHAT, {
+                    let store = store.clone();
+                    async move {
+                        assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, receipt.ordinal);
+                        checked.send(()).unwrap();
+                        Ok(())
+                    }
+                });
+
+                let quiesced = surface.quiesce_execution();
+                let mut dispose = Box::pin(surface.dispose(quiesced));
+                assert!(
+                    poll!(&mut dispose).is_pending(),
+                    "surface closed with a pending fanout"
+                );
+                assert!(
+                    poll!(&mut fanout).is_pending(),
+                    "seal lost the pending fanout"
+                );
+                release.send(()).unwrap();
+                let (result, ()) = tokio::join!(dispose, async {
+                    for browser in [&mut a, &mut b] {
+                        let types = ["chat-messages", "chat-preambles-invalidated"];
+                        let row = browser.next_matching(&types).await;
+                        assert_eq!(
+                            row["type"], "chat-messages",
+                            "missing committed row before seal sentinel"
+                        );
+                        check_frame(&row, &view, &durable[0]);
+                        let frame = browser.next_matching(&types).await;
+                        assert_eq!(
+                            frame["type"], "chat-preambles-invalidated",
+                            "duplicate row before seal sentinel"
+                        );
+                        assert_eq!(frame["chatId"], CHAT);
+                        assert_eq!(frame["revision"], SENTINEL);
+                    }
+                    fanout.await;
+                    published_while_open.await.unwrap();
+                });
+                result.unwrap();
+                assert!(
+                    store.high_watermark(CHAT).is_err(),
+                    "the ledger did not seal"
+                );
+                assert_eq!(disk_rows(&db).len(), 1);
+            })
+            .await
+            .expect(
+                "surface shutdown did not drain the held known commit through the ordered sentinel",
+            );
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}

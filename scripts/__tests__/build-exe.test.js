@@ -59,6 +59,24 @@ fi
       },
     }),
     run('Run native smoke suites', 'bash parity/native-smoke-stage.sh', { env: { GARCON_SMOKE_RELEASE_DIR: `${workspace}/${binaries}` } }),
+    run('Verify native CLI row overload through both worker gateways', String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+for lane in remote-controller-dials remote-executor-dials; do
+  log="$RUNNER_TEMP/cli-row-capacity-$lane.log"
+  bun test --max-concurrency=1 tests/server/cli-row-admission-policy.test.ts \
+    -t "executor CLI preserves the add-row admission policy.*$lane" 2>&1 | tee "$log"
+  grep -Eq '^\s*1 pass\s*$' "$log"
+  if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+done
+`, {
+      'working-directory': 'integration-tests',
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+        GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
+      },
+    }),
     run('Install the x86-64 musl toolchain', [
       'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
       'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
@@ -218,6 +236,7 @@ describe('Rust packaging', () => {
   test.each([
     'Check private controller IPC and public browser isolation',
     'Test independent native CLI restarts in both dial directions',
+    'Verify native CLI row overload through both worker gateways',
     'Upload the static Linux executor',
     'Check the committed native replay report',
   ])('rejects a reusable dist workflow without %s', async (removed) => {

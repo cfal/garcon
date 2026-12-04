@@ -482,7 +482,7 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
     ] {
         assert!(
             store
-                .append_chat_row(
+                .append_chat_row_for_test(
                     CHAT,
                     AppendChatRowRequest {
                         view_id: &view,

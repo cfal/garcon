@@ -5,6 +5,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',
   'cli-ipc-grants': 'Exercises the delegated CLI grant and revocation in both remote dial directions.',
+  'cli-row-admission-policy': 'Owns controller-only capacity cases and CLI forwarding through both worker gateways.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',

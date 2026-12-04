@@ -188,7 +188,12 @@ impl GarconClient {
             route: "/api/v1/chats/rows",
             timeout: Some(REQUEST_TIMEOUT),
             description: format!("the add-row command for chat {}", request.chat_id),
-            ambiguous: is_ambiguous_submission_error,
+            ambiguous: |error| {
+                !matches!(error, GarconClientError::Http(error)
+                    if error.status == 503 && matches!(error.error_code.as_deref(),
+                        Some("TRANSCRIPT_WORK_BUSY" | "SERVER_SHUTTING_DOWN")))
+                    && is_ambiguous_submission_error(error)
+            },
         };
         self.submit_correlated(submit, request, signal, |value| {
             let response = parse_add_chat_row_response(value)

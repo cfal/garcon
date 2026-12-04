@@ -178,18 +178,24 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                         "chat:rows",
                         || async {
                             let first = service
-                                .append_chat_row("rows", append_input(&first_view, &presentation))
+                                .append_chat_row_for_test(
+                                    "rows",
+                                    append_input(&first_view, &presentation),
+                                )
                                 .unwrap();
                             assert!(first.inserted);
                             assert_eq!(store.high_watermark("rows").unwrap().ordinal, 1);
                             clock.advance(1000);
                             let retry = service
-                                .append_chat_row("rows", append_input(&first_view, &presentation))
+                                .append_chat_row_for_test(
+                                    "rows",
+                                    append_input(&first_view, &presentation),
+                                )
                                 .unwrap();
                             assert!(!retry.inserted);
                             assert_eq!(first.row, retry.row);
                             let conflict = service
-                                .append_chat_row(
+                                .append_chat_row_for_test(
                                     "rows",
                                     AppendChatRowInput {
                                         content: "changed",
@@ -215,7 +221,10 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
                                 .unwrap();
                             assert_eq!(replaced.view_id, next);
                             let stale = service
-                                .append_chat_row("replace", append_input(&old, &presentation))
+                                .append_chat_row_for_test(
+                                    "replace",
+                                    append_input(&old, &presentation),
+                                )
                                 .unwrap_err();
                             assert!(matches!(
                                 stale.downcast_ref(),
@@ -436,7 +445,7 @@ async fn a_failing_listener_does_not_block_commit_delivery_or_pending_work() {
             let view = transcript_view_id(ROW_VIEW).unwrap();
             let presentation = cli_presentation();
             service
-                .append_chat_row("rows", append_input(&view, &presentation))
+                .append_chat_row_for_test("rows", append_input(&view, &presentation))
                 .unwrap();
             drop(remove);
             let (delivered, mut delivery) = mpsc::unbounded_channel();

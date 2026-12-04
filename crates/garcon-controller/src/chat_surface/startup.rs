@@ -151,6 +151,7 @@ pub(crate) struct StartedChatSurface {
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
+    chat_owners: Rc<garcon_execution::chat_owner::ChatSupervisor>,
     agent_commands: Rc<AgentCommandRuntime>,
     agent_command_subscriptions: Option<[Subscription; 2]>,
     clear: Rc<TranscriptClearService>,
@@ -631,6 +632,7 @@ pub(crate) async fn start_chat_surface(
         chats,
         ownership: opened.ownership,
         ledger,
+        chat_owners: surface.chat_owners,
         agent_commands,
         agent_command_subscriptions: None,
         clear,
@@ -868,6 +870,7 @@ impl StartedChatSurface {
         self.execution.start_commands.cancel_title_generation();
         self.agent_commands.shutdown();
         self.http_workspace_writes.close();
+        self.chat_owners.seal();
         self.startup_tasks.close();
         self.carryover.quiesce();
         let metadata = self.metadata.clone();
@@ -884,6 +887,16 @@ impl StartedChatSurface {
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn chat_owners_for_test(&self) -> &garcon_execution::chat_owner::ChatSupervisor {
+        &self.chat_owners
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wiring_for_test(&self) -> &Rc<ServerEventWiring> {
+        &self.wiring
     }
 
     #[cfg(test)]
@@ -987,6 +1000,7 @@ impl StartedChatSurface {
         timeout: std::time::Duration,
     ) -> ExecutorResult<()> {
         let metadata_closed = quiesced.metadata_closed;
+        self.chat_owners.seal_and_drain().await;
         let mut error = None;
         let drained = BackgroundDrain {
             commands: Box::pin(self.drain_command_producers()),

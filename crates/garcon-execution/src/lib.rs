@@ -18,6 +18,7 @@ pub mod chat_execution_control_operations;
 pub mod chat_execution_control_repository;
 pub mod chat_execution_control_transitions;
 pub mod chat_execution_coordinator;
+pub mod chat_owner;
 pub mod chat_selection_service;
 pub mod cli_update_service;
 pub mod command_chat_projection;

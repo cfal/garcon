@@ -377,6 +377,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steer_outcome_unknown: Cell<bool>,
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
+    pub(super) before_abort: Cell<Option<Box<dyn FnOnce()>>>,
     pub(super) project_path_updates: Cell<bool>,
     pub(super) project_path_refusal: Cell<bool>,
     pub(super) prepared_project_paths: RefCell<Vec<AgentPrepareProjectPathUpdateRequest>>,
@@ -425,6 +426,17 @@ pub(super) struct HeldRun {
 }
 
 impl HeldRun {
+    pub(super) fn publish_rows(
+        &self,
+        rows: Vec<garcon_interface::producer::AgentProducedRow>,
+    ) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { rows }),
+        )
+    }
+
     pub(super) fn steerable(&self) -> ExecutorResult<()> {
         publish(
             &self.listeners,
@@ -682,6 +694,9 @@ impl AgentExecutionV5 for Provider {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<bool> {
         self.abort_count.set(self.abort_count.get() + 1);
+        if let Some(observe) = self.before_abort.take() {
+            observe();
+        }
         Ok(true)
     }
 
