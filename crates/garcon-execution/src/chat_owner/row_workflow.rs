@@ -1,4 +1,8 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -59,12 +63,13 @@ impl DataBudget {
 
 #[derive(Default)]
 struct CliRowBudgets {
-    chats: HashMap<ChatIncarnation, DataBudget>,
+    chats: HashMap<ChatIncarnation, Rc<Cell<DataBudget>>>,
     workspace: DataBudget,
 }
 
 pub(super) struct RowCredit {
     budgets: Rc<RefCell<CliRowBudgets>>,
+    chat: Rc<Cell<DataBudget>>,
     incarnation: ChatIncarnation,
     bytes: usize,
 }
@@ -78,11 +83,9 @@ impl RowCredit {
 impl Drop for RowCredit {
     fn drop(&mut self) {
         let mut budgets = self.budgets.borrow_mut();
-        let chat = budgets
-            .chats
-            .get_mut(&self.incarnation)
-            .expect("row credit has a budget");
+        let mut chat = self.chat.get();
         chat.release(self.bytes);
+        self.chat.set(chat);
         if chat.items == 0 {
             budgets.chats.remove(&self.incarnation);
         }
@@ -142,13 +145,17 @@ impl ChatRowWorkflow {
         let bytes = input.content.len() + input.title.as_ref().map_or(0, String::len);
         let mut budgets = self.budgets.borrow_mut();
         let workspace = budgets.workspace.reserve(bytes, WORKSPACE_LIMIT)?;
-        let chat = budgets.chats.get(&incarnation).copied().unwrap_or_default();
-        budgets
+        let current = budgets
             .chats
-            .insert(incarnation, chat.reserve(bytes, CHAT_LIMIT)?);
+            .get(&incarnation)
+            .map_or_else(DataBudget::default, |chat| chat.get());
+        let next = current.reserve(bytes, CHAT_LIMIT)?;
+        let chat = budgets.chats.entry(incarnation).or_default().clone();
+        chat.set(next);
         budgets.workspace = workspace;
         Ok(RowCredit {
             budgets: self.budgets.clone(),
+            chat,
             incarnation,
             bytes,
         })
@@ -161,7 +168,13 @@ impl ChatRowWorkflow {
             .incarnations
             .borrow()
             .get(chat)
-            .and_then(|incarnation| self.budgets.borrow().chats.get(incarnation).copied())
+            .and_then(|incarnation| {
+                self.budgets
+                    .borrow()
+                    .chats
+                    .get(incarnation)
+                    .map(|chat| chat.get())
+            })
             .map_or(0, |usage| usage.items);
         let admitted = state
             .slots
@@ -252,7 +265,10 @@ impl ChatRowWorkflow {
     pub(super) fn budget_for_test(&self, incarnation: Option<ChatIncarnation>) -> (usize, usize) {
         let budgets = self.budgets.borrow();
         let usage = match incarnation {
-            Some(incarnation) => budgets.chats.get(&incarnation).copied().unwrap_or_default(),
+            Some(incarnation) => budgets
+                .chats
+                .get(&incarnation)
+                .map_or_else(DataBudget::default, |chat| chat.get()),
             None => budgets.workspace,
         };
         (usage.items, usage.bytes)
