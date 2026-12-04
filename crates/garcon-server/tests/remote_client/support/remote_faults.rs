@@ -653,6 +653,7 @@ impl Frames {
     }
 }
 
+#[derive(Clone)]
 pub struct Frame {
     pub session: Rc<SessionTransport>,
     pub body: Value,

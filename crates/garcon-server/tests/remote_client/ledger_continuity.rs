@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_agents_common::execution::runtime_events::{
@@ -12,15 +12,19 @@ use garcon_interface::{
     },
     resources::ExecutorResult,
 };
-use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
-use serde_json::json;
+use garcon_ledger::{
+    contracts::{LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome},
+    service::{TranscriptCommitEvent, TranscriptCommitWork},
+};
+use serde_json::{Value, json};
+use tokio::{sync::Notify, task::LocalSet};
 
 use crate::{
     remote_fault_test,
     support::remote_faults::{
-        FixtureLimits, NativeProvider, assistant_row, in_both_directions_with_limits,
+        FixtureLimits, Frames, NativeProvider, assistant_row, in_both_directions_with_limits,
         in_both_directions_with_provider,
-        turns::{Turns, start_options},
+        turns::{CHAT, Turns, start_options},
     },
 };
 
@@ -40,6 +44,396 @@ fn text(row: &LedgerRowData) -> Option<&str> {
         } => Some(&message.content),
         _ => None,
     }
+}
+
+fn wire_seq(value: &Value) -> u64 {
+    value.as_f64().unwrap() as u64
+}
+
+async fn acknowledgements_through(
+    acks: &mut Frames,
+    binding: &Value,
+    target: u64,
+) -> Vec<(Value, u64)> {
+    let mut seen = Vec::new();
+    loop {
+        let frame = acks.recv().await.unwrap();
+        let mut reached = false;
+        for entry in frame.body["acknowledgements"].as_array().unwrap() {
+            let id = &entry["bindingId"];
+            let seq = wire_seq(&entry["seq"]);
+            if id == binding {
+                assert!(
+                    seq <= target,
+                    "ACK {seq} crossed the expected frontier {target}"
+                );
+                reached |= seq == target;
+            }
+            seen.push((id.clone(), seq));
+        }
+        if reached {
+            return seen;
+        }
+    }
+}
+
+fn assert_ack_stays_at(seen: &[(Value, u64)], binding: &Value, ceiling: u64) {
+    assert!(
+        seen.iter()
+            .all(|(id, seq)| id != binding || *seq <= ceiling),
+        "ACK crossed the held owner frontier: {seen:?}"
+    );
+}
+
+remote_fault_test! {
+async fn real_owner_overload_disposes_only_the_binding_after_its_charged_prefix() {
+    const PEER: &str = "1783725900000001";
+    const OTHER: &str = "Synthetic output on the healthy binding";
+    const RECOVERY: &str = "The turn was stopped because the controller could not keep up with its output. Reload from native history to recover any output the provider recorded.";
+    const BODY_BYTES: usize = 9 * 1024 * 1024;
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let turns = Turns::new(fixture).await;
+        let owner_tasks = LocalSet::new();
+        let lease = {
+            let _entered = owner_tasks.enter();
+            turns.lease(CHAT)
+        };
+        turns.start(start_options()).await.unwrap();
+        turns.add_chat(fixture, PEER);
+        turns.start_chat(PEER, start_options()).await.unwrap();
+        let healthy_lease = turns.lease(PEER);
+        let published = Rc::new(RefCell::new(Vec::new()));
+        let _publication = turns.ledger().subscribe(Rc::new({
+            let published = published.clone();
+            move |event| {
+                match event.as_ref() {
+                    TranscriptCommitEvent::Rows { chat_id, rows, .. } if chat_id == CHAT => {
+                        published.borrow_mut().extend(
+                            rows.iter().filter_map(|row| text(&row.data))
+                                .map(|body| body.split(':').next().unwrap().to_owned()),
+                        );
+                    }
+                    TranscriptCommitEvent::RunEnded { chat_id, .. } if chat_id == CHAT => {
+                        published.borrow_mut().push("terminal".into());
+                    }
+                    _ => {}
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }
+        }));
+        fixture.round_trip().await;
+        let session = fixture.controller.current().unwrap();
+        let mut closes = fixture.from_controller.observe("request", "producers.close");
+        let mut close_replies = fixture.from_worker.observe("result", "producers.close");
+        let mut frames = fixture.from_worker.observe("producer", "rows");
+        let mut acks = fixture.from_controller.observe("producer-ack", "");
+        let mut charged = turns.owners().remote_credit_bytes_for_test();
+        let mut binding = None;
+        for marker in ["accepted-1", "accepted-2", "accepted-3"] {
+            output(&native, 0, &format!("{marker}:{}", "x".repeat(BODY_BYTES)));
+            let frame = frames.recv().await.unwrap();
+            let id = &frame.body["notification"]["binding"]["id"];
+            assert_eq!(&*binding.get_or_insert_with(|| id.clone()), id);
+            drop(frame);
+            fixture.round_trip().await;
+            let next = turns.owners().remote_credit_bytes_for_test();
+            assert!(next - charged > BODY_BYTES);
+            charged = next;
+        }
+        let binding = binding.unwrap();
+        assert!(charged < 32 * 1024 * 1024);
+        output(&native, 0, &format!("refused:{}", "x".repeat(BODY_BYTES)));
+        let refused = frames.recv().await.unwrap();
+        assert_eq!(refused.body["notification"]["binding"]["id"], binding);
+        drop(refused);
+        let close = closes.recv().await.unwrap();
+        assert_eq!(close.body["request"]["id"], binding);
+        assert_eq!(close.session.id, session.id);
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), charged);
+        assert!(!lease.closed(), "the admitted prefix still owns the lease");
+        assert!(turns.rows().iter().filter_map(text).next().is_none());
+        assert!(turns.ends().is_empty());
+
+        output(&native, 1, OTHER);
+        let peer = frames.recv().await.unwrap();
+        let peer_binding = &peer.body["notification"]["binding"]["id"];
+        assert_ne!(peer_binding, &binding);
+        let observed = acknowledgements_through(&mut acks, peer_binding, wire_seq(&peer.body["seq"])).await;
+        assert_ack_stays_at(&observed, &binding, 0);
+        fixture.round_trip().await;
+        fixture.controller.test_ping().unwrap().await.unwrap();
+        assert_eq!(fixture.controller.current().unwrap().id, session.id);
+        assert_eq!(turns.rows_for(PEER).iter().filter_map(text).collect::<Vec<_>>(), [OTHER]);
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), charged);
+        assert!(turns.ends().is_empty());
+
+        owner_tasks.run_until(turns.wait_for_ends(1)).await;
+        owner_tasks.run_until(turns.ledger().drain_commit_notifications()).await;
+        let durable = turns.rows();
+        let retained = durable.iter().filter_map(text).map(|text| {
+            let (marker, body) = text.split_once(':').unwrap();
+            (marker, body.len())
+        }).collect::<Vec<_>>();
+        assert_eq!(retained, [
+            ("accepted-1", BODY_BYTES),
+            ("accepted-2", BODY_BYTES),
+            ("accepted-3", BODY_BYTES),
+        ]);
+        assert!(matches!(
+            durable.last(),
+            Some(LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error: Some(error), .. })
+                if error.code == "OUTCOME_UNKNOWN"
+                    && error.message.as_deref() == Some(RECOVERY)
+        ));
+        assert_eq!(turns.ends().len(), 1);
+        let reply = close_replies.recv().await.unwrap();
+        assert_eq!(reply.body["id"], close.body["id"]);
+        assert_eq!(reply.session.id, session.id);
+        output(&native, 0, "Synthetic output after intake close");
+        fixture.round_trip().await;
+        assert!(lease.closed());
+        assert!(!healthy_lease.closed());
+        assert_eq!(
+            (native.aborts.get(), native.last_aborted_session.borrow().as_deref()),
+            (1, Some("synthetic-session-0")),
+            "only the saturated binding's native operation must abort exactly once"
+        );
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        assert_eq!(*published.borrow(), ["accepted-1", "accepted-2", "accepted-3", "terminal"]);
+        assert!(frames.try_recv().is_err(), "the closed worker binding must not emit again");
+        assert!(closes.try_recv().is_err());
+        owner_tasks.run_until(turns.owners().seal_and_drain()).await;
+    })
+    .await;
+}
+}
+
+remote_fault_test! {
+async fn the_real_owners_pending_suffix_survives_reconnect_without_early_ack_or_double_charge() {
+    const PEER: &str = "1783725900000001";
+    const BASELINE: &str = "Synthetic settled prefix";
+    const FIRST: &str = "Synthetic pending first";
+    const SECOND: &str = "Synthetic pending second";
+    const OTHER: &str = "Synthetic independent ACK";
+    const RECONNECTED: &str = "Synthetic independent ACK after reconnect";
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let turns = Turns::new(fixture).await;
+        let owner_tasks = LocalSet::new();
+        {
+            let _entered = owner_tasks.enter();
+            turns.lease(CHAT);
+        }
+        turns.start(start_options()).await.unwrap();
+        turns.add_chat(fixture, PEER);
+        turns.start_chat(PEER, start_options()).await.unwrap();
+
+        let mut frames = fixture.from_worker.observe("producer", "rows");
+        let mut acks = fixture.from_controller.observe("producer-ack", "");
+        output(&native, 0, BASELINE);
+        let frame = frames.recv().await.unwrap();
+        let binding = frame.body["notification"]["binding"]["id"].clone();
+        let baseline = wire_seq(&frame.body["seq"]);
+        owner_tasks.run_until(acknowledgements_through(&mut acks, &binding, baseline)).await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE]);
+
+        output(&native, 0, FIRST);
+        let first = frames.recv().await.unwrap();
+        assert_eq!(wire_seq(&first.body["seq"]), baseline + 1);
+        fixture.round_trip().await;
+        let first_credit = turns.owners().remote_credit_bytes_for_test();
+        assert!(first_credit > 0);
+        let original = first.session.clone();
+        first.clone().replay_on(&original);
+        fixture.round_trip().await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), first_credit);
+        output(&native, 0, SECOND);
+        let second = frames.recv().await.unwrap();
+        assert_eq!(wire_seq(&second.body["seq"]), baseline + 2);
+        fixture.round_trip().await;
+        let held = turns.owners().remote_credit_bytes_for_test();
+        assert!(held > first_credit);
+
+        output(&native, 1, OTHER);
+        let peer = frames.recv().await.unwrap();
+        let peer_binding = peer.body["notification"]["binding"]["id"].clone();
+        let observed = acknowledgements_through(&mut acks, &peer_binding, wire_seq(&peer.body["seq"])).await;
+        assert_ack_stays_at(&observed, &binding, baseline);
+        assert_eq!(turns.rows_for(PEER).iter().filter_map(text).collect::<Vec<_>>(), [OTHER]);
+        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE]);
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), held);
+
+        let mut resumes = fixture.from_controller.observe("request", "producers.resume");
+        let mut replay = fixture.from_worker.hold("producer", "rows");
+        let mut replies = fixture.from_worker.hold("result", "producers.resume");
+        let (old, description) = fixture.hold_primary_replacement().await;
+        description.release();
+        let resume = resumes.recv().await.unwrap();
+        let entries = resume.body["request"]["bindings"].as_array().unwrap();
+        let requested = entries.iter().find(|entry| entry["binding"]["id"] == binding)
+            .expect("resume request for the exact A binding");
+        assert_eq!(wire_seq(&requested["acknowledgedSeq"]), baseline, "resume crossed the held owner frontier");
+
+        for expected in [baseline + 1, baseline + 2] {
+            let frame = replay.recv().await.unwrap();
+            assert_ne!(frame.session.id, original.id);
+            assert_eq!(frame.body["notification"]["binding"]["id"], binding);
+            assert_eq!(wire_seq(&frame.body["seq"]), expected);
+            frame.release();
+        }
+        let reply = replies.recv().await.unwrap();
+        let reports = reply.body["value"]["resumed"].as_array().unwrap();
+        let report = reports.iter().find(|entry| entry["bindingId"] == binding).unwrap();
+        assert_eq!(wire_seq(&report["replayThroughSeq"]), baseline + 2);
+        reply.release();
+        fixture.ready_after(Some(&old)).await;
+        fixture.round_trip().await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), held);
+        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE]);
+
+        drop(replay);
+        let mut peer_frames = fixture.from_worker.observe("producer", "rows");
+        output(&native, 1, RECONNECTED);
+        let peer = peer_frames.recv().await.unwrap();
+        assert_eq!(peer.body["notification"]["binding"]["id"], peer_binding);
+        let observed = acknowledgements_through(&mut acks, &peer_binding, wire_seq(&peer.body["seq"])).await;
+        assert_ack_stays_at(&observed, &binding, baseline);
+        assert_eq!(turns.rows_for(PEER).iter().filter_map(text).collect::<Vec<_>>(), [OTHER, RECONNECTED]);
+
+        owner_tasks.run_until(acknowledgements_through(&mut acks, &binding, baseline + 2)).await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE, FIRST, SECOND]);
+        first.replay_on(&fixture.worker_link.current().unwrap());
+        fixture.round_trip().await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        owner_tasks.run_until(turns.owners().seal_and_drain()).await;
+    })
+    .await;
+}
+}
+
+remote_fault_test! {
+async fn a_frame_refused_after_seal_cannot_revoke_the_owners_admitted_prefix() {
+    const PREFIX: &str = "Synthetic admitted before seal";
+    const LATE: &str = "Synthetic offered after seal";
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let turns = Turns::new(fixture).await;
+        let owner_tasks = LocalSet::new();
+        let lease = {
+            let _entered = owner_tasks.enter();
+            turns.lease(CHAT)
+        };
+        let committed = Rc::new(Notify::new());
+        let registered = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = turns.ledger().subscribe(Rc::new({
+            let (committed, registered) = (committed.clone(), registered.clone());
+            move |event| {
+                if let TranscriptCommitEvent::Rows { chat_id, rows, .. } = event.as_ref()
+                    && chat_id == CHAT
+                {
+                    for body in rows.iter().filter_map(|row| text(&row.data)) {
+                        registered.borrow_mut().push(body.to_owned());
+                        if body == PREFIX {
+                            committed.notify_one();
+                        }
+                    }
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }
+        }));
+        turns.start(start_options()).await.unwrap();
+        fixture.round_trip().await;
+        let before = turns.owners().remote_credit_bytes_for_test();
+        let mut rows = fixture.from_worker.hold("producer", "rows");
+        let mut closes = fixture.from_controller.observe("request", "producers.close");
+        output(&native, 0, PREFIX);
+        let first = rows.recv().await.unwrap();
+        let binding = first.body["notification"]["binding"].clone();
+        first.release();
+        fixture.round_trip().await;
+        let admitted = turns.owners().remote_credit_bytes_for_test();
+        assert!(admitted > before, "the real owner must have charged the prefix");
+        assert!(turns.rows().iter().filter_map(text).next().is_none());
+
+        turns.owners().queue_producer_seal_for_test();
+        output(&native, 0, LATE);
+        let late = rows.recv().await.unwrap();
+        assert_eq!(late.body["notification"]["binding"], binding);
+        late.release();
+        fixture.round_trip().await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), admitted);
+        assert!(!lease.closed());
+        assert!(closes.try_recv().is_err(), "refusal must not send a close");
+
+        owner_tasks.run_until(committed.notified()).await;
+        assert!(lease.closed());
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        assert_eq!(closes.recv().await.unwrap().body["request"], binding);
+        owner_tasks.run_until(turns.owners().seal_and_drain()).await;
+        turns.ledger().drain_commit_notifications().await;
+        assert_eq!(*registered.borrow(), [PREFIX]);
+        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [PREFIX]);
+        assert!(closes.try_recv().is_err());
+    })
+    .await;
+}
+}
+
+remote_fault_test! {
+async fn remote_terminal_and_stop_each_win_only_when_first_at_the_owner() {
+    for terminal_first in [true, false] {
+        in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+            let turns = Turns::new(fixture).await;
+            let owner_tasks = LocalSet::new();
+            {
+                let _entered = owner_tasks.enter();
+                turns.lease(CHAT);
+            }
+            turns.start(start_options()).await.unwrap();
+            let run = turns.run_id();
+            let mut terminals = fixture.from_worker.hold("producer", "run-ended");
+            let mut aborts = fixture.from_controller.observe("request", "execution.abort");
+            output(&native, 0, "Synthetic prior row");
+            fixture.round_trip().await;
+            let paid = turns.owners().remote_credit_bytes_for_test();
+            assert!(paid > 0);
+            native.end(0, run.clone());
+            let terminal = terminals.recv().await.unwrap();
+            assert_eq!(terminal.body["notification"]["event"]["runId"], run);
+            let mut withheld = Some(terminal);
+            if terminal_first {
+                withheld.take().unwrap().release();
+                fixture.round_trip().await;
+                assert!(turns.owners().remote_credit_bytes_for_test() > paid);
+            }
+            assert!(turns.ends().is_empty());
+            assert!(turns.rows().iter().filter_map(text).next().is_none());
+
+            assert_eq!(turns.stop_result(CHAT).await, !terminal_first);
+            if let Some(terminal) = withheld {
+                aborts.recv().await.unwrap();
+                terminal.release();
+                fixture.round_trip().await;
+            }
+            owner_tasks.run_until(turns.owners().seal_and_drain()).await;
+            owner_tasks.run_until(turns.ledger().drain_commit_notifications()).await;
+            let rows = turns.rows();
+            assert_eq!(rows.iter().filter_map(text).collect::<Vec<_>>(), ["Synthetic prior row"]);
+            assert!(matches!(rows.last(), Some(LedgerRowData::RunEnded { .. })));
+            let expected = if terminal_first {
+                (RunOutcome::Finished, RunOrigin::Provider, None)
+            } else {
+                (RunOutcome::Interrupted, RunOrigin::Core, None)
+            };
+            assert_eq!(turns.ends(), [expected]);
+            assert!(aborts.try_recv().is_err());
+            if terminal_first {
+                assert_eq!(native.aborts.get(), 0);
+            }
+        })
+        .await;
+    }
+}
 }
 
 const OCCURRENCE: &str = "11111111-1111-4111-8111-111111111111";

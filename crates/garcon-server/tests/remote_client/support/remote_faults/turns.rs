@@ -297,13 +297,15 @@ impl Turns {
     }
 
     pub async fn stop_chat(&self, chat: &str) {
-        assert!(
-            self.registry
-                .runtime_sessions()
-                .abort_session(chat)
-                .await
-                .unwrap()
-        );
+        assert!(self.stop_result(chat).await);
+    }
+
+    pub async fn stop_result(&self, chat: &str) -> bool {
+        self.registry
+            .runtime_sessions()
+            .abort_session(chat)
+            .await
+            .unwrap()
     }
 
     pub async fn drain_commits(&self) {
