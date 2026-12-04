@@ -1,6 +1,6 @@
 use std::{
-    cell::{OnceCell, RefCell},
-    collections::HashMap,
+    cell::{Cell, OnceCell, RefCell},
+    collections::{BTreeMap, HashMap},
     rc::Rc,
 };
 
@@ -38,7 +38,9 @@ use garcon_execution::{
     listener_dispatch::ListenerWork,
     turn_finalization_tracker::QueuedTurnFinalizationOutcome,
     turn_identity::{TurnCommandType, TurnIdentity},
-    turn_terminal_settlement::{AgentTurnSettlementOutcome, WorkingDirectorySettlement},
+    turn_terminal_settlement::{
+        AgentTurnSettlementOutcome, TerminalProjection, WorkingDirectorySettlement,
+    },
 };
 use garcon_js::{Clock, Number, to_iso_string};
 use serde_json::Value;
@@ -54,7 +56,68 @@ const TURN_FAILURE_DEDUPE_MS: i64 = 30_000;
 pub(super) struct LifecycleState {
     commands: OnceCell<Rc<CommandLedger>>,
     recent_turn_failures: RefCell<HashMap<String, i64>>,
-    inline_terminal_releases: RefCell<HashMap<ChatId, TerminalPhaseSource>>,
+    direct_processing: Rc<DirectProcessing>,
+}
+
+#[derive(Default)]
+struct DirectProcessing {
+    next: Cell<u64>,
+    pending: RefCell<HashMap<ChatId, BTreeMap<u64, bool>>>,
+}
+
+impl DirectProcessing {
+    fn reserve(self: &Rc<Self>, chat: &ChatId) -> DirectProcessingReceipt {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        self.pending
+            .borrow_mut()
+            .entry(chat.clone())
+            .or_default()
+            .insert(id, false);
+        DirectProcessingReceipt {
+            owner: self.clone(),
+            chat: chat.clone(),
+            id,
+        }
+    }
+
+    fn cover_since(&self, chat: &ChatId, start: u64) {
+        if let Some(pending) = self.pending.borrow_mut().get_mut(chat) {
+            for (_, covered) in pending.range_mut(start..) {
+                *covered = true;
+            }
+        }
+    }
+}
+
+struct DirectProcessingReceipt {
+    owner: Rc<DirectProcessing>,
+    chat: ChatId,
+    id: u64,
+}
+
+impl DirectProcessingReceipt {
+    fn is_covered(&self) -> bool {
+        self.owner
+            .pending
+            .borrow()
+            .get(&self.chat)
+            .and_then(|pending| pending.get(&self.id))
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
+impl Drop for DirectProcessingReceipt {
+    fn drop(&mut self) {
+        let mut by_chat = self.owner.pending.borrow_mut();
+        if let Some(pending) = by_chat.get_mut(&self.chat) {
+            pending.remove(&self.id);
+            if pending.is_empty() {
+                by_chat.remove(&self.chat);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,23 +238,16 @@ impl ServerEventWiring {
         subscriptions.push(coordinator.on_processing_invalidated(move |chat, cause| {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
-                let inline = wiring
-                    .lifecycle
-                    .inline_terminal_releases
-                    .borrow()
-                    .get(&id)
-                    .copied();
-                // A live terminal projection includes successor reservations, but
-                // neither projection replaces separate Stop or drain notifications.
-                let already_projected = match cause {
-                    ProcessingInvalidation::TerminalReleased => inline.is_some(),
-                    ProcessingInvalidation::DirectTurnReserved => {
-                        inline == Some(TerminalPhaseSource::Live)
+                match cause {
+                    ProcessingInvalidation::DirectTurnReserved => wiring
+                        .schedule_processing_with_receipt(
+                            &id,
+                            Some(wiring.lifecycle.direct_processing.reserve(&id)),
+                        ),
+                    ProcessingInvalidation::TerminalReleased
+                    | ProcessingInvalidation::StateChanged => {
+                        wiring.schedule_processing(&id);
                     }
-                    ProcessingInvalidation::StateChanged => false,
-                };
-                if !already_projected {
-                    wiring.schedule_processing(&id);
                 }
             }
             Ok(())
@@ -463,6 +519,14 @@ impl ServerEventWiring {
     }
 
     fn schedule_processing(self: &Rc<Self>, chat_id: &ChatId) {
+        self.schedule_processing_with_receipt(chat_id, None);
+    }
+
+    fn schedule_processing_with_receipt(
+        self: &Rc<Self>,
+        chat_id: &ChatId,
+        direct: Option<DirectProcessingReceipt>,
+    ) {
         if !self.deps.registry.has_chat(chat_id) {
             return;
         }
@@ -471,7 +535,9 @@ impl ServerEventWiring {
         let wiring = self.clone();
         drop(
             self.schedule_after_prior_commits(chat_id, "processing broadcast", async move {
-                if wiring.deps.registry.has_chat(&id) {
+                if direct.as_ref().is_none_or(|receipt| !receipt.is_covered())
+                    && wiring.deps.registry.has_chat(&id)
+                {
                     wiring.publish_processing(&id, phase)?;
                 }
                 Ok(())
@@ -594,7 +660,6 @@ impl ServerEventWiring {
             .deps
             .metadata
             .capture_failure_attempt(&chat_id, turn.and_then(|turn| turn.turn_id.as_deref()));
-        let turn = turn.cloned();
         let wiring = self.clone();
         // Keep an already-idle interrupted turn separate from a successor's activation.
         let phase_source = if matches!(
@@ -606,16 +671,19 @@ impl ServerEventWiring {
         } else {
             TerminalPhaseSource::Live
         };
+        let projection = TerminalProjection::new(chat_id, turn.cloned());
         let deferred_terminal = Rc::new(RefCell::new(None));
         let deferred = deferred_terminal.clone();
         let task = self
             .queue
             .schedule(chat, "agent turn terminal", async move {
+                let chat_id = projection.chat_id();
+                let turn = projection.turn();
                 let mut released = false;
                 let was_finished = matches!(terminal, Terminal::Finished(..));
                 let result = async {
-                    if compensated_start(turn.as_ref())
-                        || !wiring.deps.registry.has_chat(&chat_id)
+                    if compensated_start(turn)
+                        || !wiring.deps.registry.has_chat(chat_id)
                         || (match queued_finalization {
                             Some(finalization) => {
                                 finalization.wait().await
@@ -623,7 +691,7 @@ impl ServerEventWiring {
                             }
                             None => false,
                         })
-                        || compensated_start(turn.as_ref())
+                        || compensated_start(turn)
                     {
                         return Ok(());
                     }
@@ -632,15 +700,9 @@ impl ServerEventWiring {
                         Terminal::Failed { .. } => AgentTurnSettlementOutcome::Failed,
                     };
                     let settlement = wiring
-                        .release_ownership(
-                            &coordinator,
-                            &chat_id,
-                            turn.as_ref(),
-                            outcome,
-                            phase_source,
-                        )
+                        .release_ownership(&coordinator, &projection, outcome, phase_source)
                         .await;
-                    if compensated_start(turn.as_ref()) {
+                    if compensated_start(turn) {
                         return Ok(());
                     }
                     let settlement = settlement?;
@@ -661,7 +723,7 @@ impl ServerEventWiring {
                                 chat_id.clone(),
                                 message,
                                 code,
-                                turn.clone(),
+                                turn.cloned(),
                                 failed_attempt.take(),
                                 clock.clone(),
                             ));
@@ -671,7 +733,7 @@ impl ServerEventWiring {
                             WorkingDirectorySettlement::Settled,
                         ) => {
                             wiring
-                                .handle_finish(&chat_id, *exit_code, *outcome, turn.as_ref())
+                                .handle_finish(chat_id, *exit_code, *outcome, turn)
                                 .await?;
                         }
                         (
@@ -680,10 +742,10 @@ impl ServerEventWiring {
                         ) => {
                             wiring
                                 .handle_failure(
-                                    &chat_id,
+                                    chat_id,
                                     message,
                                     Some(code),
-                                    turn.as_ref(),
+                                    turn,
                                     failed_attempt.as_ref(),
                                     clock.as_ref(),
                                     false,
@@ -694,17 +756,16 @@ impl ServerEventWiring {
                     Ok(())
                 }
                 .await;
-                if !released && !compensated_start(turn.as_ref()) {
+                if !released && !compensated_start(turn) {
                     let settlement = wiring
                         .release_ownership(
                             &coordinator,
-                            &chat_id,
-                            turn.as_ref(),
+                            &projection,
                             AgentTurnSettlementOutcome::Failed,
                             phase_source,
                         )
                         .await;
-                    if !compensated_start(turn.as_ref())
+                    if !compensated_start(turn)
                         && let WorkingDirectorySettlement::Failed { message } = settlement?
                         && was_finished
                     {
@@ -712,17 +773,19 @@ impl ServerEventWiring {
                             chat_id.clone(),
                             message,
                             ErrorCode::PROJECT_PATH_DESTINATION_REJECTED.as_str().into(),
-                            turn.clone(),
+                            turn.cloned(),
                             failed_attempt,
                             clock.clone(),
                         ));
                     }
                 }
-                if compensated_start(turn.as_ref()) {
+                if compensated_start(turn) {
                     if !released {
                         // Deletion may be queued behind this task. Publish after it
                         // without waiting on our own tail.
                         let terminal_wiring = wiring.clone();
+                        let chat_id = chat_id.clone();
+                        let turn = turn.cloned();
                         *deferred.borrow_mut() = Some(wiring.queue.schedule(
                             &chat_id.clone(),
                             "compensated start terminal",
@@ -740,6 +803,7 @@ impl ServerEventWiring {
                     }
                     return result;
                 }
+                let chat_id = chat_id.clone();
                 tokio::task::spawn_local(async move {
                     if let Err(error) = coordinator.check_chat_idle(&chat_id).await {
                         create_logger("server")
@@ -788,27 +852,25 @@ impl ServerEventWiring {
     async fn release_ownership(
         self: &Rc<Self>,
         coordinator: &ChatExecutionCoordinator,
-        chat_id: &ChatId,
-        turn: Option<&TurnEventMetadata>,
+        projection: &TerminalProjection,
         outcome: AgentTurnSettlementOutcome,
         phase_source: TerminalPhaseSource,
     ) -> ExecutorResult<WorkingDirectorySettlement> {
-        self.lifecycle
-            .inline_terminal_releases
-            .borrow_mut()
-            .insert(chat_id.clone(), phase_source);
+        let chat_id = projection.chat_id();
+        let direct = &self.lifecycle.direct_processing;
+        let start = direct.next.get();
         let result = coordinator
-            .on_agent_turn_terminal(chat_id, turn, outcome)
+            .settle_projected_terminal(projection, outcome)
             .await;
         // The original awaits terminal settlement before projecting the phase,
         // allowing a control turn waiting on retirement to reserve first.
         microtask_hop().await;
-        self.lifecycle
-            .inline_terminal_releases
-            .borrow_mut()
-            .remove(chat_id);
         let result = result?;
-        if !compensated_start(turn) && self.deps.registry.has_chat(chat_id) {
+        if !compensated_start(projection.turn()) && self.deps.registry.has_chat(chat_id) {
+            // A live terminal covers receipts only when it takes over phase publication.
+            if phase_source == TerminalPhaseSource::Live {
+                direct.cover_since(chat_id, start);
+            }
             if matches!(result, WorkingDirectorySettlement::Failed { .. }) {
                 self.schedule_processing(chat_id);
             } else {
