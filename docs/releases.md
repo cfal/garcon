@@ -125,12 +125,12 @@ are likewise immutable only by workflow policy; use digest-pinned deployments.
 
 ## Rolling Canary
 
-The [canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
-publishes three role archives from main. It is unsigned and unstable, and is
-never GitHub's latest release. All canary binaries are statically linked for
-Linux x86-64 with musl and use mimalloc. Their performance can differ from
-glibc builds. Each archive includes `LICENSE`, `canary-manifest.json`, and
-`bin/garcon-cli`.
+The [Canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
+publishes three role archives built from main at most once a day. It is
+unsigned and unstable, and is never GitHub's latest release. All canary
+binaries are statically linked for Linux x86-64 with musl and use mimalloc.
+Their performance can differ from glibc builds. Each archive includes
+`LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`.
 
 - `garcon-server-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-server`, with an
   in-process Local executor, and `web/build/`.
@@ -152,22 +152,31 @@ per route. These loopback results measure server responses, not browser renders.
 
 The tag stays `canary`, but the archive addresses change with the commit. The
 [stable checksum URL](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
-lists the current three names and their hashes. Check the release for an update
-warning, download the archive for your role, and verify its hash against
-`SHA256SUMS` before extracting it. For a stable install, use a versioned release.
+lists the current three names and their hashes. Download the archive for your
+role and verify its hash against `SHA256SUMS` before extracting it. For a stable
+install, use a versioned release.
 
-Publication marks the release incomplete, uploads the new archives before
-replacing `SHA256SUMS`, and checks their inventory before deleting old files.
-It then moves the tag and updates the notes. An interrupted update can leave
-old and new archives together, or leave the tag or notes behind the new
-downloads. A retry for the same commit can replace files in place. The warning
-remains until the next successful publish. Treat the notes as authoritative
-only when no warning is present and their **Published at** time is newer than
-all asset upload times. An upstream build failure or stale main head prevents
-publication from starting; a failed publication is not a rollback.
+A scheduled Build Executable run at 06:17 UTC builds main's head and publishes
+it unless the canary already has that commit. A manual run with `canary` set to
+`publish` does the same out of cycle. Pull requests build and verify the
+archives without publishing them; pushes to main do not build the canary. The
+notes give the built commit and the actual publication time, which can be later
+than the schedule.
 
-To rehearse publication, manually run Build Executable with `canary_dry_run`
-enabled. A read-only job packs and extracts each archive on its own, runs the
+Each publication creates a draft release for the built commit, uploads and
+verifies its assets, deletes the previous release, moves the tag, and publishes
+the draft. The release date and target therefore match the build, and a
+published canary never changes. Between the deletion and the publication,
+normally a few seconds, no canary is published and downloads by tag fail; retry
+them. An interrupted publication leaves either the previous canary or none,
+never a partial one, and the next run publishes again because a missing release
+or tag never counts as current. A run refuses to move the tag to a commit that
+does not descend from the current canary. Every publication has a new release
+ID, so link to the release by tag; watchers subscribed to releases are notified
+of each one.
+
+To rehearse publication, manually run Build Executable with `canary` set to
+`dry-run`. A read-only job packs and extracts each archive on its own, runs the
 role's smoke checks, and prints the plan without changing the tag or release.
-On main the publisher rechecks the verified artifact's inventory and hashes
-without extracting or executing it.
+The publisher rechecks the verified artifact's inventory and hashes without
+extracting or executing it.

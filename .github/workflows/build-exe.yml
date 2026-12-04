@@ -7,18 +7,28 @@ on:
     tags:
       - 'v*'
   pull_request:
+  schedule:
+    # Off the hour: scheduled runs starting at :00 are the most likely to be delayed or dropped.
+    - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
-      canary_dry_run:
-        description: Build and verify Linux musl canary archives and print the publication plan without changes
-        type: boolean
-        default: false
+      canary:
+        description: >-
+          none validates a release; dry-run builds and verifies the Linux musl canary archives and prints the
+          publication plan; publish also publishes them unless the canary already has this commit (main only)
+        type: choice
+        options:
+          - none
+          - dry-run
+          - publish
+        default: none
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-exe-${{ github.ref }}
+  # Publishing runs queue apart from pushes, which would otherwise replace a pending scheduled run.
+  group: build-exe-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && '-canary' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -42,8 +52,32 @@ jobs:
           version="$(bun scripts/release-version.js "${args[@]}")"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+  canary-gate:
+    name: Decide the canary build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      canary: ${{ steps.decide.outputs.canary }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - name: Skip a publication the canary already has
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANARY_MODE: ${{ inputs.canary }}
+        run: bun scripts/release-canary.js gate
+
   build-exe:
-    needs: version
+    needs: [version, canary-gate]
+    if: needs.canary-gate.outputs.build == 'true'
     runs-on: ubuntu-latest
     env:
       PACKAGE_VERSION: ${{ needs.version.outputs.version }}
@@ -165,7 +199,7 @@ jobs:
 
   native:
     needs: version
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.canary_dry_run)
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.canary == 'none')
     permissions:
       contents: read
     uses: ./.github/workflows/native-app.yml
@@ -244,10 +278,8 @@ jobs:
 
   canary-musl:
     name: Build canary musl binaries
-    if: >-
-      github.repository == 'cfal/garcon' && (github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))
+    needs: canary-gate
+    if: needs.canary-gate.outputs.canary != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -282,11 +314,8 @@ jobs:
 
   canary-verify:
     name: Verify canary archives
-    needs: [version, build-exe, canary-musl]
-    if: >-
-      github.repository == 'cfal/garcon' && (github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))
+    needs: [version, build-exe, canary-gate, canary-musl]
+    if: needs.canary-gate.outputs.canary != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -311,12 +340,12 @@ jobs:
       - name: Package and smoke-test canary archives
         run: bun scripts/prepare-canary.ts canary-input/bundle canary-input/musl canary-assets
       - name: Print the publication plan
-        if: github.event_name == 'workflow_dispatch' && inputs.canary_dry_run
+        if: github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release-canary.js dry-run canary-assets
       - name: Upload verified canary archives
-        if: github.event_name != 'pull_request'
+        if: needs.canary-gate.outputs.canary == 'publish'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: canary-verified-assets
@@ -326,8 +355,8 @@ jobs:
 
   canary:
     name: Publish canary
-    needs: canary-verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
+    needs: [canary-gate, canary-verify]
+    if: needs.canary-gate.outputs.canary == 'publish' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
