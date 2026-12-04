@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import { parseRemovalSpec, type RemovalSpec } from './check-recording-field-removal.js';
 import { committedBlobs, recordingRoots, withGitBlobs } from './git-blobs.js';
+import { hasEffectiveSettings, headLengthKey, settingsHeadResponse } from './settings-head-lengths.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { traceCaptureOutcomes, type OriginalOnlyTest } from './suite-outcomes.js';
 import { scopedOriginalOnlyTraceTitles } from './suite-trace-check.js';
@@ -261,15 +262,56 @@ export async function auditLane(repo: string, head: string, raw: string, report:
   return { suites, frames, rawFrames, responses, withoutGolden, skippedOriginalOnly, problems };
 }
 
-async function auditScenarioHttp(repo: string, head: string, path: string, spec: RemovalSpec) {
-  const captures = new Map<string, Json>();
+function auditHeadLength(expected: Json | undefined, actual: Json, evidence: Json | undefined): string | undefined {
+  const head = settingsHeadResponse(expected);
+  const response = settingsHeadResponse(actual);
+  if (!head || !response) return '$.expected: not an identity HEAD 200 with an empty body and decimal length';
+  const request = firstDifference(head.request, response.request, '$.expected.request');
+  if (request) return `${request.path}: replay HEAD request differs`;
+  const compareHeaders = (headers: Json | undefined, path: string) => {
+    if (!isObject(headers)) return path;
+    for (const key of new Set([...Object.keys(head.headers), ...Object.keys(headers)])) {
+      if (!Object.hasOwn(headers, key) || !Object.hasOwn(head.headers, key) || head.headers[key] !== headers[key]) return childPath(path, key);
+    }
+  };
+  const recorded = compareHeaders(response.headers, '$.expected.headers');
+  if (recorded) return `${recorded}: replay HEAD header differs`;
+  if (!isObject(evidence)) return '$.headLengthEvidence: missing wire capture';
+  for (const kind of ['head', 'identityHead'] as const) {
+    const wire = evidence[kind];
+    const path = `$.headLengthEvidence.${kind}`;
+    if (!isObject(wire) || wire.status !== 200 || wire.bodyBytes !== 0) return `${path}: expected HEAD 200 and zero wire body bytes`;
+    const header = compareHeaders(wire.headers, `${path}.headers`);
+    if (header) return `${header}: wire HEAD header differs`;
+  }
+  const get = evidence.identityGet;
+  const path = '$.headLengthEvidence.identityGet';
+  if (!isObject(get) || get.status !== 200 || !isObject(get.headers) || Object.hasOwn(get.headers, 'content-encoding')
+    || typeof get.bodyBase64 !== 'string') return `${path}: expected identity GET 200 with wire representation bytes`;
+  const bytes = Buffer.from(get.bodyBase64, 'base64');
+  if (bytes.toString('base64') !== get.bodyBase64 || String(bytes.length) !== head.length
+    || (Object.hasOwn(get.headers, 'content-length') && get.headers['content-length'] !== head.length)) {
+    return `${path}.bodyBase64: GET wire length ${bytes.length} differs from predicted HEAD length ${head.length}`;
+  }
+  try {
+    const body: Json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!isObject(body) || hasEffectiveSettings(body)) return `${path}.body.uiEffective: GET wire body is not a settings object without uiEffective`;
+  } catch {
+    return `${path}.bodyBase64: GET wire bytes are not UTF-8 JSON`;
+  }
+}
+
+export async function auditScenarioHttp(repo: string, head: string, path: string, spec: RemovalSpec) {
+  const captures = new Map<string, { value: Json; evidence: Json | undefined }>();
   const problems: string[] = [];
   for (const row of lines(await readFile(path, 'utf8'))) {
     if (!isObject(row) || typeof row.scenario !== 'string' || typeof row.case !== 'string') throw new Error('invalid HTTP capture row');
-    const key = JSON.stringify([row.scenario, row.case]);
+    const key = headLengthKey(row.scenario, row.case);
     if (!Object.hasOwn(row, 'value') || captures.has(key)) throw new Error(`missing or duplicate HTTP capture at ${key}`);
-    captures.set(key, row.value!);
+    captures.set(key, { value: row.value!, evidence: row.headLengthEvidence });
   }
+  const pins = new Map(spec.headLengths?.cases.map(pin => [headLengthKey(pin.scenario, pin.case), pin]));
+  let headLengths = 0;
   let responses = 0;
   const goldens = committedBlobs(repo, head, [recordingRoots.goldens]);
   await withGitBlobs(repo, async read => {
@@ -279,9 +321,17 @@ async function auditScenarioHttp(repo: string, head: string, path: string, spec:
       for (const row of document.cases) {
         if (!isObject(row)) throw new Error(`invalid case: ${file}`);
         const wanted = auditHttpPayload(row.expected, spec);
-        const key = JSON.stringify([document.scenario, row.name]);
-        const got = captures.get(key);
+        const key = headLengthKey(document.scenario, row.name);
+        const captured = captures.get(key);
         captures.delete(key);
+        if (pins.delete(key)) {
+          const problem = captured ? auditHeadLength(row.expected, captured.value, captured.evidence) : '$.expected: missing HEAD capture';
+          if (problem) problems.push(`${file} :: ${row.name} at ${problem}`);
+          else headLengths++;
+        } else if (captured?.evidence !== undefined) {
+          problems.push(`${file} :: ${row.name} at $.headLengthEvidence: evidence outside pinned HEAD cases`);
+        }
+        const got = captured?.value;
         if (got === undefined) {
           if (wanted.selected) problems.push(`${file} :: ${row.name} at $.expected: missing HTTP capture`);
           continue;
@@ -295,11 +345,14 @@ async function auditScenarioHttp(repo: string, head: string, path: string, spec:
       }
     }
   });
-  for (const [key, capture] of captures) {
-    if (auditHttpPayload(capture, spec).selected) problems.push(`${key} at $: selected HTTP capture has no committed case`);
+  for (const pin of pins.values()) {
+    problems.push(`${recordingRoots.goldens}${pin.scenario}.json :: ${pin.case} at $.expected: pinned HEAD case has no committed recording`);
+  }
+  for (const [key, { value, evidence }] of captures) {
+    if (evidence !== undefined || auditHttpPayload(value, spec).selected) problems.push(`${key} at $: selected HTTP capture has no committed case`);
   }
   if (!responses) problems.push('No selected HTTP scenario responses checked');
-  return { responses, problems };
+  return { responses, headLengths, problems };
 }
 
 if (import.meta.main) {

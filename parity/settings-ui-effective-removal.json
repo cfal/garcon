@@ -1,0 +1,35 @@
+{
+  "frames": [{ "chat": null, "type": "settings-changed", "field": ["settings", "uiEffective"] }],
+  "responses": [
+    { "method": "GET", "path": "/api/v1/app/settings", "status": 200, "field": ["uiEffective"] },
+    { "method": "GET", "path": "/api/v1/app/settings/../settings", "status": 200, "field": ["uiEffective"] },
+    { "method": "GET", "path": "//api/v1/app/settings", "status": 200, "field": ["uiEffective"] },
+    { "method": "PUT", "path": "/api/v1/app/settings", "status": 200, "field": ["settings", "uiEffective"] },
+    { "method": "DELETE", "path": "/api/v1/app/telegram/recipient", "status": 200, "field": ["settings", "uiEffective"] },
+    { "method": "DELETE", "path": "/api/v1/app/telegram/token", "status": 200, "field": ["settings", "uiEffective"] },
+    { "method": "POST", "path": "/api/v1/app/telegram/recipient/link", "status": 200, "field": ["settings", "uiEffective"] },
+    { "method": "PUT", "path": "/api/v1/app/telegram/token", "status": 200, "field": ["settings", "uiEffective"], "unrecorded": true },
+    { "method": "POST", "path": "/api/v1/app/telegram/recipient/resolve", "status": 200, "field": ["settings", "uiEffective"], "unrecorded": true }
+  ],
+  "headLengths": {
+    "method": "HEAD",
+    "path": "/api/v1/app/settings",
+    "status": 200,
+    "encoding": "identity",
+    "body": "empty",
+    "cases": [
+      { "scenario": "workspace", "case": "settings-default~head", "oldLength": "2319" },
+      { "scenario": "workspace", "case": "settings-after-ui-write~head", "oldLength": "2319" },
+      { "scenario": "workspace", "case": "settings-after-paths-write~head", "oldLength": "2319" },
+      { "scenario": "workspace", "case": "settings-after-features-write~head", "oldLength": "2319" },
+      { "scenario": "workspace", "case": "settings-after-generation-write~head", "oldLength": "2319" },
+      { "scenario": "api-session", "case": "app-settings~head", "oldLength": "1483" },
+      { "scenario": "telegram", "case": "settings-before~head", "oldLength": "1529" },
+      { "scenario": "telegram", "case": "settings-after~head", "oldLength": "1529" },
+      { "scenario": "telegram-seeded", "case": "settings-seeded~head", "oldLength": "1529" },
+      { "scenario": "telegram-seeded", "case": "settings-after-clear-recipient~head", "oldLength": "1529" },
+      { "scenario": "telegram-seeded", "case": "settings-with-pending-link~head", "oldLength": "1529" },
+      { "scenario": "telegram-seeded", "case": "settings-after-clear-token~head", "oldLength": "1529" }
+    ]
+  }
+}

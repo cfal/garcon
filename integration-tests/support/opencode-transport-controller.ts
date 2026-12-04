@@ -6,7 +6,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationFixture } from './integration-fixture.js';
-import { openCodePaths } from './scripted-opencode.js';
+import { openCodePaths, openCodeStateOwner } from './scripted-opencode.js';
 import { readJsonFile, writeJsonAtomic, type OpenCodeRequestObservation } from './opencode-process-supervisor.js';
 
 interface TransportDirective {
@@ -66,10 +66,11 @@ export class OpenCodeTransportController {
     this.#observationsPath = join(proxyDir, 'observations.json');
   }
 
-  static forFixture(fixture: IntegrationFixture): OpenCodeTransportController {
-    const pid = [...fixture.executionProcessIds].at(-1);
-    if (pid === undefined) throw new Error('Execution runtime has not started.');
-    return new OpenCodeTransportController(join(openCodePaths(fixture.executionDirs).proxy, String(pid)));
+  static forFixture(fixture: IntegrationFixture, executorId = fixture.client.executorId): OpenCodeTransportController {
+    const owner = openCodeStateOwner(fixture, executorId);
+    const pid = owner === 'remote-controller' ? fixture.garcon.pid : [...fixture.executionProcessIds].at(-1);
+    if (pid == null) throw new Error('Execution runtime has not started.');
+    return new OpenCodeTransportController(join(openCodePaths(fixture.executionDirs, owner).proxy, String(pid)));
   }
 
   // Resolves once the proxy has applied the hold, so the next global stream is held

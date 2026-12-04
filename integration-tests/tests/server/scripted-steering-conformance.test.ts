@@ -10,6 +10,7 @@ import { geminiText } from '../../support/fake-gemini-model.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import {
   type IntegrationDirectories,
+  type IntegrationFixtureOptions,
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
 import {
@@ -57,6 +58,7 @@ interface SteeringContractDriver {
     directories: IntegrationDirectories,
   ) => Record<string, string>;
   readonly prepareWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
+  readonly prepareRemoteController?: IntegrationFixtureOptions['prepareRemoteController'];
   readonly afterGarconStop?: (directories: IntegrationDirectories) => Promise<void>;
   readonly extraDiagnostics?: (
     directories: IntegrationDirectories,
@@ -210,6 +212,7 @@ function defineSteeringConformance(
           serverEnvironment: driver.serverEnvironment,
           resolveServerEnvironment: driver.resolveServerEnvironment,
           prepareWorkspace: driver.prepareWorkspace,
+          prepareRemoteController: driver.prepareRemoteController,
           afterGarconStop: driver.afterGarconStop,
           extraDiagnostics: driver.extraDiagnostics,
         });
@@ -339,6 +342,7 @@ function defineSteeringConformance(
           serverEnvironment: driver.serverEnvironment,
           resolveServerEnvironment: driver.resolveServerEnvironment,
           prepareWorkspace: driver.prepareWorkspace,
+          prepareRemoteController: driver.prepareRemoteController,
           afterGarconStop: driver.afterGarconStop,
           extraDiagnostics: driver.extraDiagnostics,
         });
@@ -397,11 +401,8 @@ if (process.platform === 'linux') {
     const environment = startScriptedOpenCodeTestEnvironment({ proxy: true, captureTransport: true });
     return {
       driver: {
+        ...environment,
         id: 'opencode',
-        resolveServerEnvironment: environment.resolveServerEnvironment,
-        prepareWorkspace: environment.prepareWorkspace,
-        afterGarconStop: environment.afterGarconStop,
-        extraDiagnostics: environment.extraDiagnostics,
         emitsTurnTerminalOnStop: false,
         startChat: (client, input) => client.startChat(scriptedOpenCodeStartRequest(input)),
         runRequest: scriptedOpenCodeRunRequest,
