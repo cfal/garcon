@@ -178,6 +178,11 @@ function recordFromSteerTombstone(tombstone: SteerCommandTombstone): CommandLedg
   return { ...tombstone, payload: {} };
 }
 
+interface ChatDeletionReceipts {
+  marker: symbol;
+  keys: readonly string[];
+}
+
 export class CommandLedger {
   readonly #records = new Map<string, CommandLedgerRecord>();
   readonly #steerTombstones = new Map<string, SteerCommandTombstone>();
@@ -187,6 +192,7 @@ export class CommandLedger {
   readonly #turnOwnerIndex = new Map<string, string>();
   readonly #terminalWaiters = new Map<string, Set<(record: CommandLedgerRecord | null) => void>>();
   readonly #pendingChatDeletions = new Set<string>();
+  readonly #capturedChatDeletionReceipts = new Map<string, symbol>();
   readonly #recordLimit: number;
   readonly #turnResultByteLimit: number;
   readonly #totalTurnResultByteLimit: number;
@@ -289,13 +295,22 @@ export class CommandLedger {
     return this.markPublicTerminal(chatId, turnId, reason);
   }
 
-  async markPublicTerminal(
+  markPublicTerminal(
     chatId: string,
     turnId: string,
     interruptionReason?: 'user-stop' | 'chat-deleted',
   ): Promise<CommandLedgerRecord | null> {
     const record = this.#recordForTurn(chatId, turnId);
-    if (!record) return null;
+    if (!record) return Promise.resolve(null);
+    return this.#publishTerminal(record, interruptionReason,
+      this.#pendingChatDeletions.has(chatId) || this.#capturedChatDeletionReceipts.has(record.key));
+  }
+
+  async #publishTerminal(
+    record: CommandLedgerRecord,
+    interruptionReason: CommandLedgerRecord['interruptionReason'],
+    deferPublication: boolean,
+  ): Promise<CommandLedgerRecord> {
     if (record.publicTerminalAt || record.retainedPrivateTerminal) return cloneRecord(record);
     if (interruptionReason) {
       record.interruptionReason = interruptionReason;
@@ -303,7 +318,7 @@ export class CommandLedger {
     }
     this.#clearUnsuccessfulResult(record);
     record.turnResult ??= { availability: 'unavailable', reason: 'no-final-response' };
-    if (this.#pendingChatDeletions.has(chatId)) return cloneRecord(record);
+    if (deferPublication) return cloneRecord(record);
     const now = new Date().toISOString();
     record.publicTerminalAt = now;
     record.updatedAt = now;
@@ -322,7 +337,8 @@ export class CommandLedger {
   async cancelChatDeletion(chatId: string): Promise<void> {
     if (!this.#pendingChatDeletions.delete(chatId)) return;
     for (const record of this.#records.values()) {
-      if (record.chatId !== chatId || !record.turnId || record.publicTerminalAt) continue;
+      if (record.chatId !== chatId || !record.turnId || record.publicTerminalAt
+        || this.#capturedChatDeletionReceipts.has(record.key)) continue;
       if (record.interruptionReason === 'chat-deleted') {
         record.interruptionReason = 'user-stop';
       }
@@ -336,14 +352,28 @@ export class CommandLedger {
     }
   }
 
-  async markChatInterrupted(
-    chatId: string,
-    reason: 'chat-deleted',
-  ): Promise<void> {
+  captureChatDeletion(chatId: string): ChatDeletionReceipts {
+    // The registry removal still holds the chat key. Transfer its fence to the
+    // old receipts so a recreated chat is independent before publication catches up.
     this.#pendingChatDeletions.delete(chatId);
+    const marker = Symbol();
+    const keys: string[] = [];
     for (const record of this.#records.values()) {
-      if (record.chatId !== chatId || !record.turnId || record.publicTerminalAt) continue;
-      await this.markPublicTerminal(chatId, record.turnId, reason);
+      if (record.chatId !== chatId || !record.turnId || record.publicTerminalAt || record.retainedPrivateTerminal
+        || this.#recordForTurn(chatId, record.turnId) !== record
+        || this.#capturedChatDeletionReceipts.has(record.key)) continue;
+      this.#capturedChatDeletionReceipts.set(record.key, marker);
+      keys.push(record.key);
+    }
+    return { marker, keys };
+  }
+
+  async settleChatDeletion({ marker, keys }: ChatDeletionReceipts): Promise<void> {
+    for (const key of keys) {
+      if (this.#capturedChatDeletionReceipts.get(key) !== marker) continue;
+      this.#capturedChatDeletionReceipts.delete(key);
+      const record = this.#records.get(key);
+      if (record) await this.#publishTerminal(record, 'chat-deleted', false);
     }
   }
 
@@ -422,6 +452,7 @@ export class CommandLedger {
           retainedPrivateTerminal: undefined,
           terminalRetentionOrdinal: undefined,
         };
+        this.#capturedChatDeletionReceipts.delete(key);
         this.#records.set(key, record);
         this.#indexTurn(record);
         return { kind: 'accepted', record: cloneRecord(record) };
@@ -487,7 +518,7 @@ export class CommandLedger {
     const next = { ...existing, ...patch, updatedAt: new Date().toISOString() };
     this.#clearUnsuccessfulResult(next);
     this.#assignTerminalRetentionOrdinal(next);
-    this.#records.set(key, next);
+    this.#replaceRecord(existing, next);
     this.#notifyTerminalWaiters(next);
     this.#trimRecords();
     return cloneRecord(next);
@@ -526,7 +557,7 @@ export class CommandLedger {
     };
     this.#clearUnsuccessfulResult(record);
     this.#assignTerminalRetentionOrdinal(record);
-    this.#records.set(key, record);
+    this.#replaceRecord(existing, record);
     this.#notifyTerminalWaiters(record);
     this.#trimRecords();
     return { kind: 'applied', record: cloneRecord(record) };
@@ -621,7 +652,16 @@ export class CommandLedger {
     if (!record) return;
     this.#removeTurnIndex(record);
     this.#discardResult(record);
+    this.#capturedChatDeletionReceipts.delete(key);
     this.#records.delete(key);
+  }
+
+  #replaceRecord(previous: CommandLedgerRecord, next: CommandLedgerRecord): void {
+    if (previous.turnId !== next.turnId || previous.chatId !== next.chatId
+      || previous.commandType !== next.commandType) {
+      this.#capturedChatDeletionReceipts.delete(next.key);
+    }
+    this.#records.set(next.key, next);
   }
 
   #assignTerminalRetentionOrdinal(record: CommandLedgerRecord): void {

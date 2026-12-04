@@ -4212,7 +4212,7 @@ describe('ChatCommandService', () => {
 
     await expect(service.submitRun(input)).rejects.toThrow('append failed');
     await service.deleteChat({ chatId: SOURCE_CHAT_ID });
-    await ledger.markChatInterrupted(SOURCE_CHAT_ID, 'chat-deleted');
+    await ledger.settleChatDeletion(ledger.captureChatDeletion(SOURCE_CHAT_ID));
 
     await expect(service.submitRun(input)).rejects.toMatchObject({
       code: 'SESSION_NOT_FOUND',

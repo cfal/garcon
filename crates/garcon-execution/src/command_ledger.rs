@@ -463,6 +463,11 @@ fn empty_payload() -> Opaque {
 type LiveRecord = Rc<RefCell<CommandLedgerRecord>>;
 type RequestIdentity = (String, String);
 
+pub struct ChatDeletionReceipts {
+    marker: Rc<()>,
+    keys: Vec<String>,
+}
+
 struct Waiter {
     signal: CancellationToken,
     done: oneshot::Sender<Option<CommandLedgerRecord>>,
@@ -479,6 +484,7 @@ struct LedgerState {
     terminal_waiters: IndexMap<String, IndexMap<u64, Waiter>>,
     next_waiter: u64,
     pending_chat_deletions: IndexSet<String>,
+    captured_chat_deletion_receipts: IndexMap<String, Rc<()>>,
     result_bytes: f64,
     next_terminal_retention_ordinal: u64,
 }
@@ -711,12 +717,27 @@ impl CommandLedger {
         let Some(live) = state.record_for_turn(chat_id, turn_id) else {
             return Ok(None);
         };
+        let defer_publication = state.pending_chat_deletions.contains(chat_id)
+            || state
+                .captured_chat_deletion_receipts
+                .contains_key(&live.borrow().key);
+        self.publish_terminal(&mut state, &live, interruption_reason, defer_publication)
+            .map(Some)
+    }
+
+    fn publish_terminal(
+        &self,
+        state: &mut LedgerState,
+        live: &LiveRecord,
+        interruption_reason: Option<InterruptionReason>,
+        defer_publication: bool,
+    ) -> Result<CommandLedgerRecord, CommandLedgerError> {
         {
             let mut record = live.borrow_mut();
             if record.public_terminal_at().is_some_and(|at| !at.is_empty())
                 || record.retained_private_terminal() == Some(&true)
             {
-                return Ok(Some(record.clone()));
+                return Ok(record.clone());
             }
             if let Some(reason) = interruption_reason {
                 record.set_detail(CommandLedgerDetail::InterruptionReason(Some(reason)));
@@ -728,8 +749,8 @@ impl CommandLedger {
                     CommandTurnResult::unavailable(UnavailableTurnResultReason::NoFinalResponse),
                 )));
             }
-            if state.pending_chat_deletions.contains(chat_id) {
-                return Ok(Some(record.clone()));
+            if defer_publication {
+                return Ok(record.clone());
             }
             let now = self.now()?;
             record.set_detail(CommandLedgerDetail::PublicTerminalAt(Some(now.clone())));
@@ -740,7 +761,7 @@ impl CommandLedger {
         }
         state.expire_terminal_results(0, self.total_turn_result_byte_limit);
         state.trim_records(self.record_limit);
-        Ok(Some(live.borrow().clone()))
+        Ok(live.borrow().clone())
     }
 
     pub fn begin_chat_deletion(&self, chat_id: &str) {
@@ -767,6 +788,14 @@ impl CommandLedger {
             };
             let (turn_id, reason) = {
                 let mut record = live.borrow_mut();
+                if self
+                    .state
+                    .borrow()
+                    .captured_chat_deletion_receipts
+                    .contains_key(&record.key)
+                {
+                    continue;
+                }
                 let Some(turn_id) = unpublished_turn(&record, chat_id).map(str::to_owned) else {
                     continue;
                 };
@@ -786,23 +815,61 @@ impl CommandLedger {
         }
     }
 
-    pub async fn mark_chat_interrupted(&self, chat_id: &str) -> Result<(), CommandLedgerError> {
-        self.state
-            .borrow_mut()
-            .pending_chat_deletions
-            .shift_remove(chat_id);
-        let mut cursor = 0;
-        loop {
-            let live = self.state.borrow().next_record(&mut cursor);
-            let Some(live) = live else {
-                return Ok(());
-            };
-            let turn_id = unpublished_turn(&live.borrow(), chat_id).map(str::to_owned);
-            if let Some(turn_id) = turn_id {
-                self.mark_public_terminal(chat_id, &turn_id, Some(InterruptionReason::ChatDeleted))
-                    .await?;
+    pub fn capture_chat_deletion(&self, chat_id: &str) -> ChatDeletionReceipts {
+        let mut state = self.state.borrow_mut();
+        // The registry removal still holds the chat key. Transfer its fence to the
+        // old receipts so a recreated chat is independent before publication catches up.
+        state.pending_chat_deletions.shift_remove(chat_id);
+        let keys: Vec<_> = state
+            .records
+            .values()
+            .filter_map(|(_, live)| {
+                let record = live.borrow();
+                let turn_id = unpublished_turn(&record, chat_id)?;
+                (record.retained_private_terminal() != Some(&true)
+                    && state
+                        .turn_owner_index
+                        .get(&turn_index_key(chat_id, turn_id))
+                        == Some(&record.key)
+                    && !state
+                        .captured_chat_deletion_receipts
+                        .contains_key(&record.key))
+                .then(|| record.key.clone())
+            })
+            .collect();
+        let marker = Rc::new(());
+        for key in &keys {
+            state
+                .captured_chat_deletion_receipts
+                .insert(key.clone(), marker.clone());
+        }
+        ChatDeletionReceipts { marker, keys }
+    }
+
+    pub fn settle_chat_deletion(
+        &self,
+        receipts: ChatDeletionReceipts,
+    ) -> Result<(), CommandLedgerError> {
+        let mut state = self.state.borrow_mut();
+        for key in receipts.keys {
+            if !state
+                .captured_chat_deletion_receipts
+                .get(&key)
+                .is_some_and(|marker| Rc::ptr_eq(marker, &receipts.marker))
+            {
+                continue;
+            }
+            state.captured_chat_deletion_receipts.shift_remove(&key);
+            if let Some(live) = state.live_record(&key) {
+                self.publish_terminal(
+                    &mut state,
+                    &live,
+                    Some(InterruptionReason::ChatDeleted),
+                    false,
+                )?;
             }
         }
+        Ok(())
     }
 
     pub fn unsettled_queue_receipt_keys(&self, chat_id: &str) -> IndexSet<String> {
@@ -870,6 +937,7 @@ impl CommandLedger {
                 state.remove_turn_index(&record);
                 state.discard_result(&mut existing.borrow_mut());
                 let now = self.now()?;
+                state.captured_chat_deletion_receipts.shift_remove(&key);
                 record.payload = payload;
                 record.status = CommandLedgerStatus::Accepted;
                 record.accepted_at = now.clone();
@@ -1051,6 +1119,15 @@ impl LedgerState {
     fn set_record(&mut self, key: &str, record: CommandLedgerRecord) -> LiveRecord {
         let live = Rc::new(RefCell::new(record));
         if let Some((_, slot)) = self.records.get_mut(key) {
+            let same_turn = {
+                let (previous, next) = (slot.borrow(), live.borrow());
+                previous.turn_id == next.turn_id
+                    && previous.chat_id == next.chat_id
+                    && previous.command_type == next.command_type
+            };
+            if !same_turn {
+                self.captured_chat_deletion_receipts.shift_remove(key);
+            }
             *slot = Rc::clone(&live);
         } else {
             self.next_insertion += 1;
@@ -1214,6 +1291,7 @@ impl LedgerState {
             }
             remaining -= 1;
             if let Some((_, live)) = self.records.shift_remove(&key) {
+                self.captured_chat_deletion_receipts.shift_remove(&key);
                 let mut record = live.borrow_mut();
                 if record.command_type == "steer" {
                     self.steer_tombstones
