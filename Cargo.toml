@@ -64,6 +64,7 @@ async-trait = "0.1"
 bytes = "1"
 futures = "0.3"
 indexmap = { version = "2", features = ["serde"] }
+mimalloc = { version = "=0.1.52", default-features = false }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
