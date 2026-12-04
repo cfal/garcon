@@ -82,7 +82,7 @@ test.skipIf(!ANTIGRAVITY_BINARY)('publishes a remote start revision while a Loca
   const entered = new Deferred<void>();
   const release = new Deferred<void>();
   const gate = Bun.serve({
-    hostname: '0.0.0.0',
+    hostname: '127.0.0.1',
     port: 0,
     async fetch() {
       entered.resolve();
