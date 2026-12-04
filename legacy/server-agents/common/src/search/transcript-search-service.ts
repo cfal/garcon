@@ -190,13 +190,13 @@ export class TranscriptSearchService {
         this.#indexRecreated = event.recreated;
       },
       afterRestart: async () => {
-        this.#logRestart('SEARCH_INDEXER_RESTARTED');
         if (this.#indexRecreated) this.#retireReadersForRecreatedIndex();
+        this.#logRestart('SEARCH_INDEXER_RESTARTED');
         await this.#resyncHandler?.();
       },
       onAdmitted: () => {
         this.#clearCountsRetry();
-        if (this.#countsDirty) void this.#statusWorker();
+        if (this.#countsDirty && !this.#indexRecreated) void this.#statusWorker();
       },
       onEvent: () => {},
       onCrash: () => this.#noteStatusMaybeChanged(),
@@ -229,7 +229,7 @@ export class TranscriptSearchService {
         afterRestart: async () => this.#logRestart('SEARCH_READER_RESTARTED'),
         onAdmitted: () => this.#onReaderAdmitted(slot),
         onEvent: () => {},
-        onCrash: () => this.#noteStatusMaybeChanged(),
+        onCrash: () => slot.state !== 'quarantined' ? this.#noteStatusMaybeChanged() : undefined,
       });
     slot = { supervisor, state: 'idle' };
     return slot;
@@ -484,7 +484,7 @@ export class TranscriptSearchService {
       slot.state = 'quarantined';
       slot.supervisor.crash();
     }
-    this.#noteStatusMaybeChanged();
+    this.#noteDurableProgress();
   }
 
   async disableAndDelete(signal: AbortSignal): Promise<void> {

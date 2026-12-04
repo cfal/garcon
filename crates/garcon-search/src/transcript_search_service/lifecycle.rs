@@ -254,14 +254,15 @@ impl TranscriptSearchService {
                         "Transcript search worker restarted.",
                         Some(&Self::log_fields(role.restart_code(), [])),
                     );
-                    service.note_status();
-                    if matches!(role, Role::Indexer) {
-                        if recreated {
-                            for index in 0..service.readers.slots.len() {
-                                service.quarantine_reader(index);
-                            }
-                            service.note_durable();
+                    if matches!(role, Role::Indexer) && recreated {
+                        for index in 0..service.readers.slots.len() {
+                            service.retire_reader(index);
                         }
+                        service.note_durable();
+                    } else {
+                        service.note_status();
+                    }
+                    if matches!(role, Role::Indexer) {
                         let handler = service.resync_handler.borrow().clone();
                         if let Some(handler) = handler {
                             let result = match contain_sync("search.resync", &*handler) {
