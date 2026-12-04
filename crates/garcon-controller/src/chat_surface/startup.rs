@@ -36,7 +36,7 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    chat_owner::{ChatRowWorkflow, ChatSupervisor},
+    chat_owner::ChatRowWorkflow,
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
@@ -348,44 +348,34 @@ pub(crate) async fn start_chat_surface(
     let store = opened.storage.transcript.store.clone();
     let order_tasks = TaskTracker::new();
     let cancel_order_lock_waits = CancellationToken::new();
-    let chat_rows = ledger.take_ledger_writer().map(|writer| {
-        Rc::new(ChatRowWorkflow::new(
-            Rc::new(ChatSupervisor::new(
-                chats.clone(),
-                opened.ownership.clone(),
-                writer,
-            )),
-            execution.adoption.clone(),
-            opened.chat_mutation_lock.clone(),
-        ))
-    });
-    let surface = chat_rows
-        .ok_or_else(|| "chat ledger writer already assigned".into())
-        .and_then(|chat_rows| {
-            ChatReadStartup {
-                artifacts: artifacts.clone(),
-                fitting: opened.carryover.fitting.clone(),
-                registry: chats.clone(),
-                settings: settings.clone(),
-                transcript: opened.storage.transcript,
-                adoption: execution.adoption.clone(),
-                metadata: opened.metadata.clone(),
-                metadata_source: opened.metadata_source,
-                chat_rows,
-                server_instance_id: instance_id,
-                clock: clock.clone(),
-                logger: logger.clone(),
-                ports: ChatReadPorts {
-                    agents: execution.registry.clone(),
-                    directory: execution.directory.clone(),
-                    archived_logical_count,
-                    execution: execution.queries.clone(),
-                    executors: execution.manager.clone(),
-                    notify_operational_notice,
-                },
-            }
-            .compose()
-        });
+    let chat_rows = Rc::new(ChatRowWorkflow::new(
+        execution.chat_owners.clone(),
+        execution.adoption.clone(),
+        opened.chat_mutation_lock.clone(),
+    ));
+    let surface = ChatReadStartup {
+        artifacts: artifacts.clone(),
+        fitting: opened.carryover.fitting.clone(),
+        registry: chats.clone(),
+        settings: settings.clone(),
+        transcript: opened.storage.transcript,
+        adoption: execution.adoption.clone(),
+        metadata: opened.metadata.clone(),
+        metadata_source: opened.metadata_source,
+        chat_rows,
+        server_instance_id: instance_id,
+        clock: clock.clone(),
+        logger: logger.clone(),
+        ports: ChatReadPorts {
+            agents: execution.registry.clone(),
+            directory: execution.directory.clone(),
+            archived_logical_count,
+            execution: execution.queries.clone(),
+            executors: execution.manager.clone(),
+            notify_operational_notice,
+        },
+    }
+    .compose();
     let terminals = TerminalController::new(execution.manager.clone());
     let bound = async {
         let surface = surface?;

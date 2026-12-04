@@ -33,6 +33,7 @@ use garcon_execution::{
         ChatExecutionCoordinator, ChatExecutionCoordinatorHost, ChatExecutionCoordinatorOptions,
         ChatExecutionDispatchDeps, ChatExecutionStartup,
     },
+    chat_owner::ChatSupervisor,
     command_ledger::{CommandLedger, CommandLedgerOptions},
     control_state::StoredControlInputEntry,
     directory::AgentDirectory,
@@ -125,6 +126,7 @@ pub struct ExecutionRuntimeHandles {
     pub adoption: Rc<ExecutionAdoption>,
     pub retain_executor_references: RetainReferences,
     pub coordinator: Rc<ChatExecutionCoordinator>,
+    pub(crate) chat_owners: Rc<ChatSupervisor>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
     pub title_generator: Rc<TitleGenerator>,
@@ -229,6 +231,15 @@ impl ExecutionFoundation {
         stores: ExecutionStores,
         runtime: ExecutionRuntimeBindings,
     ) -> ExecutionOperationResult<ExecutionRuntimeHandles> {
+        let writer = stores
+            .ledger
+            .take_ledger_writer()
+            .ok_or("chat ledger writer already assigned")?;
+        let chat_owners = Rc::new(ChatSupervisor::new(
+            stores.chats.clone(),
+            stores.ownership.clone(),
+            writer,
+        ));
         let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
             runtime: AgentRuntimeRouterOptions {
                 registry: Rc::new(RouterChats(stores.chats.clone())),
@@ -407,6 +418,7 @@ impl ExecutionFoundation {
             retain_executor_references: self.retain_executor_references.clone(),
             command_ledger,
             coordinator,
+            chat_owners,
             turn_runner,
             title_generator,
             session_settings,
