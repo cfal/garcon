@@ -383,6 +383,55 @@ describe('GET /api/app/settings', () => {
   });
 });
 
+describe('GET /api/v1/app/generation/effective', () => {
+  const url = new URL('http://localhost/api/v1/app/generation/effective');
+  const principal = { mode: 'authenticated', key: 'synthetic', username: 'synthetic',
+    expiresAtMs: 1, credentialRevision: 1, sessionId: 'synthetic' };
+
+  it('reports the version and stored selections captured before discovery', async () => {
+    const entered = Promise.withResolvers();
+    const discovery = Promise.withResolvers();
+    const before = {
+      chatTitle: { enabled: false, agentId: 'codex', model: 'synthetic', thinkingMode: 'medium' },
+      commitMessage: { executorId: '22222222-2222-4222-8222-222222222222', agentId: 'codex', model: 'remote-model' },
+      promptRefinement: { executorId: 'malformed', agentId: 'codex', model: 'synthetic' },
+    };
+    ctx.settings.getRemoteSettingsVersion.mockReturnValue(6);
+    ctx.settings.getUiSettings.mockReturnValue(before);
+    ctx.agents.localGenerationInventory.mockReturnValue(new Map([
+      ['claude', { priority: 10, model: 'haiku' }],
+    ]));
+    ctx.agents.getAgentAuthStatusMap.mockImplementation(() => {
+      entered.resolve();
+      return discovery.promise;
+    });
+    const pending = appRoutes[url.pathname].GET(new Request(url), url, undefined, { principal });
+    try {
+      await Promise.race([entered.promise, pending.then(() => {
+        throw new Error('Effective generation returned without starting the expected Auto auth probe');
+      })]);
+      expect(ctx.agents.getAgentAuthStatusMap).toHaveBeenCalledWith(undefined, new Set(['claude']));
+      ctx.settings.getRemoteSettingsVersion.mockReturnValue(7);
+      ctx.settings.getUiSettings.mockReturnValue({ ...before, chatTitle: { enabled: false } });
+    } finally {
+      discovery.resolve({ claude: { authenticated: true } });
+    }
+    const response = await pending;
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      settingsVersion: 6,
+      effective: {
+        chatTitle: before.chatTitle,
+        commitMessage: before.commitMessage,
+        agentSwitchCompaction: { agentId: 'claude', model: 'haiku', enabled: false },
+      },
+    });
+    expect(body.effective).not.toHaveProperty('promptRefinement');
+    expect(ctx.agents.getAgentCatalogEntry).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /api/app/generation/test', () => {
   let handler;
   beforeEach(() => { handler = appRoutes['/api/v1/app/generation/test'].POST; });

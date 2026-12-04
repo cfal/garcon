@@ -43,4 +43,6 @@ test('the reverse CLI allowlist accounts for every client HTTP operation and not
     await Reflect.apply(client[name as Operation], client, parameters).catch(() => {});
   }
   expect([...operations].sort()).toEqual(Object.keys(CLI_OPERATIONS).sort());
+  expect(() => cliRoute('GET', '/api/v1/app/generation/effective'))
+    .toThrow('This operation is not available through the CLI gateway');
 });

@@ -11,7 +11,7 @@ type Outcome = { kind: 'success' } | { kind: 'beforeDispatch'; generationMismatc
 type ProbeEvent = Pinned | { event: 'result'; outcome: Outcome };
 
 type SharedOperation = 'handoff' | 'export' | 'receipt' | 'stop' | 'fork' | 'ticket-bootstrap' | 'ticket-mutate'
-  | 'stale-schedule-delete' | 'malformed-ticket' | 'unlisted-password-change';
+  | 'stale-schedule-delete' | 'malformed-ticket' | 'unlisted-password-change' | 'unlisted-effective-generation';
 
 export async function invokeCliProbe<T>(configDir: string, role: Role, operation: SharedOperation, input: unknown): Promise<T> {
   if (!probeBinary) throw new Error('Build ipc-restart-probe and set GARCON_TEST_RUST_CLI_PROBE');

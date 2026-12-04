@@ -7,6 +7,7 @@ import {
   type PullRequestReviewRun,
   type PullRequestReviewsSnapshot,
 } from '../../../contract/pull-request-reviews.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 
@@ -26,6 +27,12 @@ async function latestRun(fixture: IntegrationFixture, until: (run: PullRequestRe
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`reviews a pull request in a chat and posts it once through the executor's gh (${executionBackend})`, async () => {
     await withIntegrationFixture(`pull-request-reviews-${executionBackend}`, async fixture => {
+      const { setupSettingsVersion } = fixture;
+      await fixture.client.waitForEvent(
+        (event): event is SettingsChangedMessage => event.type === 'settings-changed'
+          && event.settings.version === setupSettingsVersion,
+        `PR review setup settings revision ${setupSettingsVersion}`,
+      );
       const executorId = fixture.client.executorId;
       const project = fixture.executionDirs.project;
       await initializeFixtureRepository(project);
