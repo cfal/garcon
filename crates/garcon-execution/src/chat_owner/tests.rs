@@ -401,6 +401,99 @@ async fn stop_keeps_the_committed_abort_intent_when_a_terminal_hook_errors() {
 }
 
 #[tokio::test]
+async fn stop_at_full_capacity_positions_its_terminal_before_a_younger_admitted_row() {
+    use garcon_ledger::{
+        contracts::{RunOrigin, RunOutcome},
+        service::{TranscriptCommitEvent, TranscriptCommitWork},
+    };
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor
+                .begin_producer_run(CHAT, "synthetic-run")
+                .unwrap();
+            let owner = f.supervisor.clone();
+            let workflow = f.workflow.clone();
+            let incarnation = owner.state.capture_incarnation(&input().chat_id).unwrap();
+            let positioned = Rc::new(Cell::new(None));
+            let younger = Rc::new(RefCell::new(None));
+            let published = Rc::new(RefCell::new(Vec::new()));
+            let _observe = f.ledger.subscribe(Rc::new({
+                let published = published.clone();
+                move |event| {
+                    let ordinal = match event.as_ref() {
+                        TranscriptCommitEvent::Rows { rows, .. } => rows[0].ordinal,
+                        TranscriptCommitEvent::Session { row, .. }
+                        | TranscriptCommitEvent::RunEnded { row, .. } => row.ordinal,
+                        _ => panic!("unexpected commit"),
+                    };
+                    published.borrow_mut().push(ordinal);
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            let _hook = f.ledger.subscribe_session_committed(Rc::new({
+                let (positioned, younger) = (positioned.clone(), younger.clone());
+                let store = f.store.clone();
+                move |_| {
+                    for i in 0..CHAT_LIMIT.items {
+                        let mut row = input();
+                        row.client_request_id = format!("full-request-{i}");
+                        row.client_message_id = format!("full-message-{i}");
+                        let credit = workflow.reserve_for_test(&row, incarnation).unwrap();
+                        drop(owner.offer(row, credit).unwrap());
+                    }
+                    assert!(matches!(
+                        workflow.reserve_for_test(&input(), incarnation),
+                        Err(RowRefusal::Full)
+                    ));
+                    let reply = owner.stop_producer_run(
+                        CHAT,
+                        Box::new({
+                            let (positioned, younger) = (positioned.clone(), younger.clone());
+                            let (owner, workflow, store) =
+                                (owner.clone(), workflow.clone(), store.clone());
+                            move || {
+                                positioned.set(Some(store.high_watermark(CHAT).unwrap().ordinal));
+                                let row = input();
+                                let credit = workflow.reserve_for_test(&row, incarnation).unwrap();
+                                younger.replace(Some(owner.offer(row, credit).unwrap()));
+                            }
+                        }),
+                    );
+                    drop(reply);
+                    Ok(())
+                }
+            }));
+
+            lease.sink().publish(session("start")).unwrap();
+            let stop_at = u64::try_from(CHAT_LIMIT.items).unwrap() + 2;
+            assert_eq!(
+                positioned.get(),
+                Some(stop_at),
+                "Stop did not position itself at its committed prefix"
+            );
+            let rows = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(rows.len() as u64, stop_at + 1);
+            assert!(matches!(
+                &rows[stop_at as usize - 1].data,
+                garcon_ledger::contracts::LedgerRowData::RunEnded {
+                    outcome: RunOutcome::Interrupted,
+                    origin: RunOrigin::Core,
+                    ..
+                }
+            ));
+            let younger = younger.take().unwrap().await.unwrap().unwrap();
+            assert_eq!(younger.ordinal, stop_at + 1);
+            f.ledger.drain_commit_notifications().await;
+            assert!(published.borrow().iter().copied().eq(1..=stop_at + 1));
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn binding_failure_closes_only_its_lease_after_the_admitted_prefix() {
     tokio::task::LocalSet::new()
         .run_until(async {
