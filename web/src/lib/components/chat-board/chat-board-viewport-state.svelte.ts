@@ -17,13 +17,11 @@ interface ViewportOptions {
 }
 
 export class ChatBoardViewportState {
-	#pendingLaneScrollWrites = new Map<string, number>();
 	#pendingHostScrollRestore: ReadonlyMap<string, number> | null;
 	#hostFocusTarget = $state<ChatBoardFocusTarget | null>(null);
 	#remountFocusTarget = $state<ChatBoardFocusTarget | null>(null);
 	#hostFocusRestorePending: boolean;
 	#hostFocusRestoreCanceled = false;
-	#laneScrollWriteFrame: number | null = null;
 	#laneRemountGeneration = 0;
 	#hostRestoreGeneration = 0;
 	#pendingLaneScrollRestore: {
@@ -92,7 +90,6 @@ export class ChatBoardViewportState {
 				document.removeEventListener('focusin', rememberFocus, true);
 				document.removeEventListener('pointerdown', cancelFocusRestore, true);
 				document.removeEventListener('keydown', cancelFocusRestore, true);
-				this.#discardPendingLaneScrollWrites();
 			};
 		});
 
@@ -158,35 +155,14 @@ export class ChatBoardViewportState {
 		if (this.#pendingHostScrollRestore?.has(key)) return;
 		if (this.#pendingLaneScrollRestore?.targets.has(key)) return;
 		if (!this.#validLaneScrollKeys.has(key)) return;
-		this.#pendingLaneScrollWrites.set(key, scrollTop);
-		if (this.#laneScrollWriteFrame !== null) return;
-		this.#laneScrollWriteFrame = requestAnimationFrame(() => this.#flushPendingLaneScrollWrites());
+		const offsets = this.options.memory.laneScrollOffsets;
+		if (offsets.get(key) === scrollTop) return;
+		// Checks the band with the scroll sample, before a resize can invalidate it.
+		if (this.#isPresentationChangePending()) return;
+		offsets.set(key, scrollTop);
 	};
 
-	#flushPendingLaneScrollWrites(): void {
-		if (this.#laneScrollWriteFrame !== null) cancelAnimationFrame(this.#laneScrollWriteFrame);
-		this.#laneScrollWriteFrame = null;
-		if (this.#isPresentationChangePending()) {
-			this.#pendingLaneScrollWrites.clear();
-			return;
-		}
-		for (const [key, scrollTop] of this.#pendingLaneScrollWrites) {
-			if (this.#pendingHostScrollRestore?.has(key)) continue;
-			if (this.#pendingLaneScrollRestore?.targets.has(key)) continue;
-			if (this.#validLaneScrollKeys.has(key))
-				this.options.memory.laneScrollOffsets.set(key, scrollTop);
-		}
-		this.#pendingLaneScrollWrites.clear();
-	}
-
-	#discardPendingLaneScrollWrites(): void {
-		if (this.#laneScrollWriteFrame !== null) cancelAnimationFrame(this.#laneScrollWriteFrame);
-		this.#laneScrollWriteFrame = null;
-		this.#pendingLaneScrollWrites.clear();
-	}
-
 	#beginLaneRemount(): number {
-		this.#discardPendingLaneScrollWrites();
 		const generation = ++this.#laneRemountGeneration;
 		this.#pendingLaneScrollRestore = {
 			generation,
