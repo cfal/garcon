@@ -16,6 +16,7 @@ use garcon_ledger::{
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::GarconCommandDispatch,
     presentation::ledger_rows_to_messages,
+    producer_lease::{ProducerLease, ProducerWrite},
     projection::message_for_conversation_row,
     service::{
         PermissionActionability, TranscriptCommitEvent, TranscriptCommitWork,
@@ -39,7 +40,7 @@ const SCHEDULE: &str = "<garcon-schedule every=\"5m\" />";
 
 struct Fixture {
     service: Rc<TranscriptLedgerService>,
-    sink: Rc<dyn AgentProducerSink>,
+    sink: Rc<ProducerLease>,
     store: Rc<TranscriptLedgerStore>,
     root: tempfile::TempDir,
 }
@@ -62,7 +63,7 @@ impl Fixture {
         };
         configure(&store, &mut options);
         let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
-        let sink = service.open_producer(CHAT, OWNER).unwrap().sink();
+        let sink = service.open_producer(CHAT, OWNER).unwrap();
         Self {
             service,
             sink,
@@ -727,6 +728,42 @@ async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_r
             assert!(matches!(&visible[0].message, ChatMessage::Assistant(message) if message.content == "Retained"));
             fixture.store.close_chat(CHAT).unwrap();
             assert_eq!(fixture.store.current_rows(CHAT).unwrap(), committed);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_registered_rows_even_when_their_command_dispatch_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let settled = Rc::new(Cell::new(false));
+            let observed = settled.clone();
+            let fixture = Fixture::with_options(|_, options| {
+                options.command_sink = Some(Rc::new(move |_| {
+                    assert!(observed.get());
+                    Err("synthetic command dispatch failure".into())
+                }));
+            });
+            let published = Rc::new(RefCell::new(Vec::new()));
+            let observed = published.clone();
+            let _subscription = fixture.service.subscribe(Rc::new(move |event| {
+                if let TranscriptCommitEvent::Rows { rows, .. } = event.as_ref() {
+                    observed.borrow_mut().extend(rows.iter().cloned());
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            let error = fixture
+                .sink
+                .publish_with_disposition(rows(&format!("Retained\n{START}")), &mut |result| {
+                    assert!(matches!(result, ProducerWrite::Registered));
+                    assert!(!settled.replace(true));
+                })
+                .unwrap_err();
+            assert_eq!(error.to_string(), "synthetic command dispatch failure");
+            fixture.service.drain_commit_notifications().await;
+            let committed = fixture.store.current_rows(CHAT).unwrap();
+            assert_eq!(committed.len(), 2);
+            assert_eq!(*published.borrow(), committed);
         })
         .await;
 }

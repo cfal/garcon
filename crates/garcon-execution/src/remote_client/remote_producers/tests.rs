@@ -87,6 +87,25 @@ impl Connected {
 }
 
 #[tokio::test]
+async fn the_next_owner_can_install_a_consumer_after_the_first_registration_drops() {
+    let producers = RemoteProducers::new(
+        "fixture".into(),
+        Rc::new(RemoteSessions::default()),
+        Rc::new(create_logger("fixture")),
+    );
+    let consumer = || Rc::new(FixtureConsumer(Rc::new(create_logger("fixture"))));
+    let off = producers.install_remote_consumer(consumer()).unwrap();
+    assert!(producers.consumer.borrow().is_some());
+    off();
+    assert!(producers.consumer.borrow().is_none());
+    let second = producers.install_remote_consumer(consumer()).unwrap();
+    off();
+    assert!(producers.consumer.borrow().is_some());
+    second();
+    assert!(producers.consumer.borrow().is_none());
+}
+
+#[tokio::test]
 async fn lost_launch_stop_claims_a_reconnect_waiter_before_the_replacement_session() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -104,11 +123,14 @@ async fn lost_launch_stop_claims_a_reconnect_waiter_before_the_replacement_sessi
                     id: "binding".into(),
                 },
                 backing: RefCell::new(current.backing.clone()),
-                received: Cell::new(0),
+                frontier: RefCell::default(),
+                lifetime: CancellationToken::new(),
+                ingress: Cell::new(BindingIngress::Open),
+                close_requested: Cell::new(false),
                 acknowledged: Cell::new(0),
                 unsettled: RefCell::default(),
                 resume: RefCell::default(),
-                gap_reported: Cell::new(false),
+                test_gap_reported: Cell::new(false),
             };
             sessions.set_backing(RpcLane::Primary, Some(current.backing.clone()));
             sessions.set_availability(ExecutorAvailability::Ready);
