@@ -2,7 +2,6 @@
 //! The ledger owns the lease; reconnect does not reopen it or retarget it to another worker.
 
 use std::{
-    cell::Cell,
     cell::RefCell,
     collections::{HashMap, hash_map::Entry},
     error::Error,
@@ -26,8 +25,7 @@ use garcon_interface::{
         AgentLaunchOutcome, AgentProducerBindRequest, AgentProducerControlEvent,
         AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,
         AgentProducerSink, AgentProducers, AgentRunFailureDetail, RemoteProducerConsumer,
-        RemoteProducerDisposition, RemoteProducerFrame, RemoteProducerOfferRefusal,
-        RemoteProducerReceipt, RemoteProducerSettlement,
+        RemoteProducerFrame, RemoteProducerOfferRefusal, RemoteProducerReceipt,
     },
     resources::{
         AgentProducerBinding, AgentProducerBindingKind, AgentResourceScope, ExecutorCallOptions,
@@ -35,12 +33,11 @@ use garcon_interface::{
     },
 };
 use garcon_js::performance_now_ms;
-use garcon_ledger::producer_lease::{ProducerLease, ProducerWrite};
+use garcon_ledger::producer_lease::ProducerLease;
 use tokio::sync::watch;
 
 use crate::{
-    remote_client::{decode_remote_event, finished_launch},
-    remote_producer_budget::RemoteProducerBudget,
+    chat_owner::{ChatSupervisor, ProducerHook},
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     turn_terminal_settlement::ProducerLeaseState,
     types::LocalExecutionFuture,
@@ -49,15 +46,6 @@ use crate::{
 pub trait TranscriptProducerLease: ProducerLeaseState + AgentProducerSink {
     fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>);
     fn close(&self) -> ExecutorResult<()>;
-    fn publish_with_disposition(
-        &self,
-        event: AgentProducerEvent,
-        settled: &mut dyn FnMut(ProducerWrite),
-    ) -> ExecutorResult<()> {
-        self.publish(event)?;
-        settled(ProducerWrite::Registered);
-        Ok(())
-    }
 }
 
 impl ProducerLeaseState for ProducerLease {
@@ -85,14 +73,6 @@ impl TranscriptProducerLease for ProducerLease {
 
     fn close(&self) -> ExecutorResult<()> {
         ProducerLease::close(self)
-    }
-
-    fn publish_with_disposition(
-        &self,
-        event: AgentProducerEvent,
-        settled: &mut dyn FnMut(ProducerWrite),
-    ) -> ExecutorResult<()> {
-        ProducerLease::publish_with_disposition(self, event, settled)
     }
 }
 
@@ -124,7 +104,18 @@ pub struct LaunchSettledEvent {
 }
 
 pub trait ProducerBindingEvents {
+    fn owner_supervisor(&self) -> Option<Rc<ChatSupervisor>> {
+        None
+    }
     fn on_error(&self, error: &(dyn Error + 'static));
+    fn capture_publication_abort(
+        &self,
+        _: &str,
+        _: &Rc<dyn TranscriptProducerLease>,
+        _: &str,
+    ) -> Option<Box<dyn FnOnce()>> {
+        None
+    }
     fn on_publication_failed(
         &self,
         chat_id: &str,
@@ -157,6 +148,32 @@ pub trait ProducerBindingEvents {
         lease: &Rc<dyn TranscriptProducerLease>,
         run_id: &str,
     ) -> ExecutorResult<()>;
+    fn on_started(
+        &self,
+        _: &str,
+        _: &Rc<dyn TranscriptProducerLease>,
+        _: &str,
+        started: ProducerHook,
+    ) -> ExecutorResult<()> {
+        started(true)
+    }
+    fn on_remote_steerable(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        run: &str,
+    ) -> ExecutorResult<()> {
+        self.on_steerable(chat, lease, run)
+    }
+    fn on_remote_launch_settled(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        agent: &str,
+        event: LaunchSettledEvent,
+    ) -> ExecutorResult<()> {
+        self.on_launch_settled(chat, lease, agent, event)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -200,7 +217,6 @@ struct Route {
     chat_id: String,
     lease: Rc<dyn TranscriptProducerLease>,
     binding: AgentProducerBinding,
-    gap_reported: Cell<bool>,
 }
 
 enum RunProgress {
@@ -217,7 +233,6 @@ pub struct ProducerBindings {
     progress: RefCell<HashMap<String, RunProgress>>,
     events: Rc<dyn ProducerBindingEvents>,
     new_id: Box<dyn Fn() -> String>,
-    remote_budget: Rc<RemoteProducerBudget>,
 }
 
 impl ProducerBindings {
@@ -232,7 +247,6 @@ impl ProducerBindings {
             progress: RefCell::default(),
             events,
             new_id: Box::new(new_id),
-            remote_budget: Rc::default(),
         }
     }
 
@@ -375,7 +389,6 @@ impl ProducerBindings {
                 chat_id: chat_id.into(),
                 lease: lease.clone(),
                 binding: binding.clone(),
-                gap_reported: Cell::new(false),
             }),
         );
         let captured = binding.clone();
@@ -442,9 +455,9 @@ impl ProducerBindings {
         }
     }
 
-    fn on_notification(&self, agent_id: &str, notification: AgentProducerNotification) {
+    fn on_notification(self: &Rc<Self>, agent_id: &str, notification: AgentProducerNotification) {
         if let Some(route) = self.route(&notification.binding)
-            && let Err(error) = self.apply(agent_id, &route, notification.event, &mut |_| {})
+            && let Err(error) = self.apply(agent_id, &route, notification.event)
         {
             self.events.on_error(error.as_ref());
         }
@@ -470,11 +483,10 @@ impl ProducerBindings {
     }
 
     fn apply(
-        &self,
+        self: &Rc<Self>,
         agent_id: &str,
         route: &Route,
         event: AgentProducerNotificationEvent,
-        settled: &mut dyn FnMut(ProducerWrite),
     ) -> ExecutorResult<()> {
         let Route { chat_id, lease, .. } = route;
         use AgentProducerNotificationEvent::{Control, Provider};
@@ -500,16 +512,27 @@ impl ProducerBindings {
                 self.events.on_steerable(chat_id, lease, &run_id)?;
             }
             Control(AgentProducerControlEvent::Started { run_id }) => {
-                self.started(run_id);
+                let owner = self.clone();
+                let started_run = run_id.clone();
+                self.events.on_started(
+                    chat_id,
+                    lease,
+                    &run_id,
+                    Box::new(move |current| {
+                        if current {
+                            owner.started(started_run);
+                        }
+                        Ok(())
+                    }),
+                )?;
             }
             Provider(event) => {
                 if let AgentProducerEvent::RunEnded { run_id, .. } = &event {
                     self.forget_run(run_id);
                 }
-                return lease.publish_with_disposition(event, settled);
+                return lease.publish(event);
             }
         }
-        settled(ProducerWrite::NoOp);
         Ok(())
     }
 
@@ -554,6 +577,62 @@ struct BindingConsumer {
     agent_id: String,
 }
 
+impl BindingConsumer {
+    fn retire_binding(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail) {
+        if let Some(owner) = self.owner.upgrade()
+            && let Some(route) = owner.route(&binding)
+            && let Err(error) = owner
+                .events
+                .on_binding_lost(&route.chat_id, &route.lease, &error)
+        {
+            owner.events.on_error(error.as_ref());
+        }
+    }
+}
+
+pub(crate) struct RemoteRoute {
+    owner: Rc<ProducerBindings>,
+    route: Rc<Route>,
+    agent_id: String,
+}
+
+impl RemoteRoute {
+    pub(crate) fn report(&self, error: &(dyn Error + 'static)) {
+        self.owner.events.on_error(error);
+    }
+
+    pub(crate) fn finished(&self, run: &str) {
+        self.owner.forget_run(run);
+    }
+
+    pub(crate) fn capture_publication_abort(&self, run: &str) -> Option<Box<dyn FnOnce()>> {
+        self.owner
+            .events
+            .capture_publication_abort(&self.route.chat_id, &self.route.lease, run)
+    }
+
+    pub(crate) fn control(&self, event: AgentProducerControlEvent) -> ExecutorResult<()> {
+        let Route { chat_id, lease, .. } = self.route.as_ref();
+        match event {
+            AgentProducerControlEvent::Started { run_id } => self.owner.started(run_id),
+            AgentProducerControlEvent::Steerable { run_id } => self
+                .owner
+                .events
+                .on_remote_steerable(chat_id, lease, &run_id)?,
+            AgentProducerControlEvent::LaunchSettled { run_id, outcome } => {
+                self.owner.events.on_remote_launch_settled(
+                    chat_id,
+                    lease,
+                    &self.agent_id,
+                    LaunchSettledEvent { run_id, outcome },
+                )?
+            }
+            _ => return Err("Unexpected producer publication control".into()),
+        }
+        Ok(())
+    }
+}
+
 impl RemoteProducerConsumer for BindingConsumer {
     fn try_offer(
         &self,
@@ -569,109 +648,49 @@ impl RemoteProducerConsumer for BindingConsumer {
         let Some(route) = owner.route(&frame.binding) else {
             return Err((RemoteProducerOfferRefusal::Closed, receipt));
         };
-        let Some(credit) = owner
-            .remote_budget
-            .reserve(&route.chat_id, frame.wire_bytes)
-        else {
-            return Err((RemoteProducerOfferRefusal::Overloaded, receipt));
-        };
-        let mut credit = Some(credit);
-        let mut settlement = RemoteProducerSettlement {
-            disposition: RemoteProducerDisposition::Failed,
-            preceding_gap_registered: false,
-            finished_launch: None,
-            failure: None,
-        };
-        let work = contain_sync(
-            "execution.producer.remote.settle",
-            || -> ExecutorResult<()> {
-                use AgentProducerControlEvent::{PublicationFailed, PublicationGap};
-                use AgentProducerNotificationEvent::Control;
-                if frame.missing_before.is_some() {
-                    owner.register_gap(&route)?;
-                    settlement.preceding_gap_registered = true;
+        if let Some(supervisor) = owner.events.owner_supervisor() {
+            return supervisor.offer_remote(&route.chat_id, &route.lease, frame, receipt, || {
+                RemoteRoute {
+                    owner,
+                    route: route.clone(),
+                    agent_id: self.agent_id.clone(),
                 }
-                let event = decode_remote_event(&frame, &create_logger("producer-bindings"));
-                drop(frame);
-                match event {
-                    Control(PublicationFailed { error }) => {
-                        settlement.failure = Some(error);
-                    }
-                    Control(PublicationGap) => {
-                        owner.register_gap(&route)?;
-                        settlement.disposition = RemoteProducerDisposition::Gap;
-                    }
-                    event => {
-                        route.gap_reported.set(false);
-                        let mut launch = finished_launch(&event);
-                        owner.apply(&self.agent_id, &route, event, &mut |result| {
-                            settlement.finished_launch = launch.take();
-                            settlement.disposition = match result {
-                                ProducerWrite::Registered => RemoteProducerDisposition::Registered,
-                                ProducerWrite::NoOp => RemoteProducerDisposition::NoOp,
-                            };
-                            drop(credit.take());
-                        })?;
-                    }
-                }
-                Ok(())
-            },
-        );
-        drop(credit);
-        // Launch reconciliation must not overtake this frame's inline effects.
-        receipt.settle(settlement);
-        match work {
-            Ok(Err(error)) => owner.events.on_error(error.as_ref()),
-            Err(panic) => log_contained_panic(&panic),
-            Ok(Ok(())) => {}
+            });
         }
-        Ok(())
+        Err((RemoteProducerOfferRefusal::Closed, receipt))
     }
 
     fn binding_failed(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail) {
-        self.notify(AgentProducerNotification {
-            binding,
-            event: AgentProducerNotificationEvent::Control(
-                AgentProducerControlEvent::PublicationFailed { error },
-            ),
-        });
+        self.retire_binding(binding, error);
     }
 
-    fn binding_lost(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail) {
-        if let Some(owner) = self.owner.upgrade()
-            && let Some(route) = owner.route(&binding)
-        {
-            if let Err(error) = owner
-                .events
-                .on_binding_lost(&route.chat_id, &route.lease, &error)
-            {
-                owner.events.on_error(error.as_ref());
-            }
-            if let Err(error) = route.lease.close() {
-                owner.events.on_error(error.as_ref());
-            }
-        }
+    fn binding_lost(&self, binding: AgentProducerBinding, mut error: AgentRunFailureDetail) {
+        error.message = Some(
+            "Agent output exceeded the controller's intake. The turn may still be running on the executor. Reload from native history after it finishes to recover missing output."
+                .into(),
+        );
+        self.retire_binding(binding, error);
     }
 
     fn notify(&self, notification: AgentProducerNotification) {
-        if let Some(owner) = self.owner.upgrade() {
-            owner.on_notification(&self.agent_id, notification);
+        let AgentProducerNotificationEvent::Control(AgentProducerControlEvent::LaunchSettled {
+            run_id,
+            outcome,
+        }) = notification.event
+        else {
+            return;
+        };
+        if let Some(owner) = self.owner.upgrade()
+            && let Some(route) = owner.route(&notification.binding)
+            && let Err(error) = owner.events.on_launch_settled(
+                &route.chat_id,
+                &route.lease,
+                &self.agent_id,
+                LaunchSettledEvent { run_id, outcome },
+            )
+        {
+            owner.events.on_error(error.as_ref());
         }
-    }
-}
-
-impl ProducerBindings {
-    fn register_gap(&self, route: &Route) -> ExecutorResult<()> {
-        if !route.gap_reported.get() {
-            if !self
-                .events
-                .on_publication_gap(&route.chat_id, &route.lease)?
-            {
-                return Err("Remote producer gap could not be registered".into());
-            }
-            route.gap_reported.set(true);
-        }
-        Ok(())
     }
 }
 

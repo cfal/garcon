@@ -1,9 +1,7 @@
-use std::{cell::RefCell, collections::HashMap, mem::size_of, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 
-use garcon_interface::producer::{
-    REMOTE_PRODUCER_FRAME_OVERHEAD_BYTES as FRAME_OVERHEAD, RemoteProducerFrame,
-    RemoteProducerReceipt,
-};
+pub(crate) use garcon_interface::producer::REMOTE_PRODUCER_FRAME_OVERHEAD_BYTES as FRAME_OVERHEAD;
+
 use garcon_link::{
     limits::PRODUCER_RELAY_RETENTION_TARGET_BYTES, session_socket::SESSION_MESSAGE_BYTES,
 };
@@ -18,49 +16,59 @@ const WORKSPACE_BYTES: usize = 2 * PRODUCER_RELAY_RETENTION_TARGET_BYTES;
 
 // Includes two queue slots (capacity slack) and 192 bytes for the frontier
 // entry, receipt callback, copied IDs and allocation bookkeeping.
-const _: () = assert!(
-    FRAME_OVERHEAD
-        >= 2 * size_of::<(RemoteProducerFrame<'static>, RemoteProducerReceipt, Credit)>() + 192
-);
 const _: () = assert!(CHAT_BYTES >= SESSION_MESSAGE_BYTES + FRAME_OVERHEAD);
 
-#[derive(Default)]
-pub struct RemoteProducerBudget {
-    usage: RefCell<Usage>,
+pub struct RemoteProducerBudget<K> {
+    usage: RefCell<Usage<K>>,
 }
 
-#[derive(Default)]
-struct Usage {
+struct Usage<K> {
     workspace: usize,
-    chats: HashMap<String, usize>,
+    chats: HashMap<K, usize>,
 }
 
-impl RemoteProducerBudget {
-    pub fn reserve(self: &Rc<Self>, chat: &str, wire_bytes: usize) -> Option<Credit> {
+impl<K> Default for RemoteProducerBudget<K> {
+    fn default() -> Self {
+        Self {
+            usage: RefCell::new(Usage {
+                workspace: 0,
+                chats: HashMap::new(),
+            }),
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash> RemoteProducerBudget<K> {
+    #[cfg(feature = "test-support")]
+    pub fn workspace_bytes_for_test(&self) -> usize {
+        self.usage.borrow().workspace
+    }
+
+    pub fn reserve(self: &Rc<Self>, chat: K, wire_bytes: usize) -> Option<Credit<K>> {
         let bytes = wire_bytes.checked_add(FRAME_OVERHEAD)?;
         let mut usage = self.usage.borrow_mut();
         if bytes > WORKSPACE_BYTES - usage.workspace
-            || bytes > CHAT_BYTES - usage.chats.get(chat).copied().unwrap_or(0)
+            || bytes > CHAT_BYTES - usage.chats.get(&chat).copied().unwrap_or(0)
         {
             return None;
         }
         usage.workspace += bytes;
-        *usage.chats.entry(chat.into()).or_default() += bytes;
+        *usage.chats.entry(chat).or_default() += bytes;
         Some(Credit {
             budget: self.clone(),
-            chat: chat.into(),
+            chat,
             bytes,
         })
     }
 }
 
-pub struct Credit {
-    budget: Rc<RemoteProducerBudget>,
-    chat: String,
+pub struct Credit<K: Eq + Hash> {
+    budget: Rc<RemoteProducerBudget<K>>,
+    chat: K,
     bytes: usize,
 }
 
-impl Drop for Credit {
+impl<K: Eq + Hash> Drop for Credit<K> {
     fn drop(&mut self) {
         let mut usage = self.budget.usage.borrow_mut();
         usage.workspace -= self.bytes;

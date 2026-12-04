@@ -50,8 +50,8 @@ use garcon_execution::{
     registered_working_directory::RegisteredWorkingDirectory,
     remote_client::RemoteExecutorClientFactory,
     runtime_router::{
-        AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
-        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
+        AgentRuntimeRouterOptions, LaunchContext, OwnerRuntimeLedger, RegisteredTurnRunner,
+        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats,
     },
     session_settings_service::{
         AgentSessionSettingsService, AgentSessionSettingsServiceOptions, SettingsCommitCallback,
@@ -244,7 +244,10 @@ impl ExecutionFoundation {
             runtime: AgentRuntimeRouterOptions {
                 registry: Rc::new(RouterChats(stores.chats.clone())),
                 directory: self.directory.clone(),
-                ledger: Rc::new(RuntimeTranscriptLedger(stores.ledger.clone())),
+                ledger: Rc::new(OwnerRuntimeLedger::new(
+                    stores.ledger.clone(),
+                    chat_owners.clone(),
+                )),
                 unhandled_rejections: unhandled_rejections.clone(),
             },
             directory: self.directory.clone(),
@@ -279,7 +282,7 @@ impl ExecutionFoundation {
         }));
         let unsubscribe_transcript =
             registry.bind_transcript_commits(&stores.ledger, command_ledger.clone());
-        let startup = ChatExecutionStartup::new(
+        let startup = ChatExecutionStartup::with_chat_owners(
             Rc::new(InMemoryChatExecutionControlRepository::new(
                 server_instance_id,
             )),
@@ -288,6 +291,7 @@ impl ExecutionFoundation {
                 move |chat_id| ledger.is_run_active(chat_id, None)
             },
             || uuid::Uuid::new_v4().to_string(),
+            chat_owners.clone(),
         );
         let queries = startup.queries();
         self.manager.set_guards(executor_config_guards(

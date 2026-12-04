@@ -12,49 +12,33 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
-    executor_disconnect::as_agent_call_error,
-    interactive_deadline::interactive_deadline,
-    log::create_logger,
+    executor_disconnect::as_agent_call_error, interactive_deadline::interactive_deadline,
     subscription::Subscription,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_chats::chat_transient_feed::{ChatTransientFeedStore, PermissionControl};
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
     chat_transient_feed::ChatTransientControlAction, chat_types::ChatMessage,
-    error_codes::ErrorCode, executors::AgentExecutionTarget,
+    transcript_notice_details::is_publication_gap_notice_detail,
 };
-use garcon_execution::{
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
-    execution_aborts::ExecutionAborts,
-    executor_manager_ports::ManagedRemoteExecutor,
-    runtime_router::{
-        AgentRuntimeRouter, AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats,
-        RuntimeTranscriptLedger, session_lifecycle::RuntimeSessions,
-    },
-    session_types::PersistedChatExecutionConfig,
-};
+use garcon_execution::session_commands::PermissionCommandRouter;
 use garcon_interface::{
-    errors::AgentIntegrationErrorCode,
+    errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorAvailability,
-    integration::AgentIntegration,
     producer::{
         AgentPermissionRespondRequest, AgentProducerControlEvent, AgentProducerEvent,
-        AgentProducerNotificationEvent, AgentProducerPermission, AgentProducerSink,
-        AgentProviderPermissionLifecycle, AgentRequestedPermission, AgentTerminalPermission,
+        AgentProducerNotificationEvent, AgentProducerPermission, AgentProviderPermissionLifecycle,
+        AgentRequestedPermission, AgentTerminalPermission,
     },
     resources::ExecutorResult,
 };
-use garcon_js::OptionalNullable;
 use garcon_ledger::{
-    contracts::{LedgerRowData, RunOutcome},
+    contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome},
     errors::LedgerError,
-    service::{TranscriptCommitWork, TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    service::{TranscriptCommitWork, TranscriptLedgerServiceOptions},
 };
 use remote_faults::{
-    AGENT, Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
+    Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
     context_for_chat, in_both_directions_with_grace, in_both_directions_with_provider,
     in_both_directions_with_restarts, mark, start,
 };
@@ -69,58 +53,6 @@ const CHAT: &str = "1783725900000000";
 const RUN: &str = "synthetic-run";
 const OCCURRENCE: &str = "11111111-1111-4111-8111-111111111111";
 const SERVER: &str = "synthetic-server";
-
-struct Ports {
-    integration: Rc<AgentIntegration>,
-    client: Rc<dyn ManagedRemoteExecutor>,
-    project: String,
-}
-
-impl RuntimeRouterChats for Ports {
-    fn get_chat(&self, chat_id: &str) -> Option<RoutingChat> {
-        (chat_id == CHAT).then(|| RoutingChat {
-            agent_id: AGENT.into(),
-            agent_session_id: None,
-            native_session: None,
-            execution: PersistedChatExecutionConfig {
-                executor_id: OptionalNullable::some(self.client.id().into()),
-                project_path: Some(self.project.clone()),
-                model: Some("fixture".into()),
-                ..Default::default()
-            },
-        })
-    }
-}
-
-impl ExecutionIntegrationDirectory for Ports {
-    fn require_integration(
-        &self,
-        target: &AgentExecutionTarget,
-    ) -> ExecutorResult<Rc<AgentIntegration>> {
-        if self.is_ready(&target.executor_id) {
-            Ok(self.known_integration(target).unwrap())
-        } else {
-            Err(DomainError::new(
-                ErrorCode::EXECUTOR_UNAVAILABLE,
-                "Executor is unavailable",
-                503,
-                true,
-            )
-            .into())
-        }
-    }
-    fn known_integration(&self, target: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
-        (target.executor_id == self.client.id() && target.agent_id == AGENT)
-            .then(|| self.integration.clone())
-    }
-    fn integrations_for(&self, executor_id: &str) -> ExecutorResult<Vec<Rc<AgentIntegration>>> {
-        assert_eq!(executor_id, self.client.id());
-        Ok(vec![self.integration.clone()])
-    }
-    fn is_ready(&self, executor_id: &str) -> bool {
-        executor_id == self.client.id() && self.client.availability() == ExecutorAvailability::Ready
-    }
-}
 
 #[derive(Default)]
 struct Decision {
@@ -221,9 +153,8 @@ async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice(
 }
 
 struct Permission {
-    router: AgentRuntimeRouter,
-    ledger: Rc<TranscriptLedgerService>,
-    store: Rc<TranscriptLedgerStore>,
+    turns: Rc<turns::Turns>,
+    changes: Rc<Notify>,
     feed: Rc<ChatTransientFeedStore>,
     decision: Rc<Decision>,
     control: ChatTransientControlAction,
@@ -234,27 +165,15 @@ struct Permission {
 impl Permission {
     async fn pending(fixture: &Fixture, native: &NativeProvider, uncertain: bool) -> Self {
         let integration = fixture.integration().await;
-        let store = Rc::new(
-            TranscriptLedgerStore::new(&format!("{}/ledger", fixture.project), Default::default())
-                .unwrap(),
-        );
-        store
-            .initialize_current_view(
-                CHAT,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &[],
-                },
-            )
-            .unwrap();
-        let ledger = Rc::new(TranscriptLedgerService::new(
-            store.clone(),
+        let turns = turns::Turns::with_ledger_options(
+            fixture,
             TranscriptLedgerServiceOptions {
                 server_instance_id: Some(SERVER.into()),
                 ..Default::default()
             },
-        ));
+        )
+        .await;
+        let ledger = turns.ledger();
         let feed = Rc::new(ChatTransientFeedStore::new(SERVER.into()).unwrap());
         let changes = Rc::new(Notify::new());
         let mut subscriptions = vec![
@@ -267,7 +186,7 @@ impl Permission {
                 }
             })),
             ledger.subscribe_permission_retired(Rc::new({
-                let feed = feed.clone();
+                let (feed, changes) = (feed.clone(), changes.clone());
                 move |control| {
                     feed.retire_permission(&PermissionControl {
                         chat_id: &control.chat_id,
@@ -275,65 +194,28 @@ impl Permission {
                         run_id: &control.run_id,
                         occurrence_id: &control.permission_occurrence_id,
                     });
+                    changes.notify_one();
                     Ok(())
                 }
             })),
         ];
-        let ports = Rc::new(Ports {
-            integration: integration.clone(),
-            client: fixture.client.clone(),
-            project: fixture.project.clone(),
-        });
-        let directory = Rc::new(AgentDirectory::new(ports.clone()));
-        let logger = Rc::new(create_logger("permission-reconnect-test"));
-        let ledger_port = Rc::new(RuntimeTranscriptLedger(ledger.clone()));
-        let router = AgentRuntimeRouter::new(AgentRuntimeRouterOptions {
-            registry: ports.clone(),
-            directory: directory.clone(),
-            ledger: ledger_port.clone(),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
-        });
-        let sessions = Rc::new(RuntimeSessions::new(
-            ports,
-            ledger_port,
-            Rc::new(ExecutionAborts::new(directory)),
-            Rc::new(|_| false),
-            logger,
-        ));
-        let lease = sessions.producer(CHAT).unwrap();
-        ledger.begin_run(CHAT, Some(RUN)).unwrap();
-        subscriptions.push(Subscription::new(fixture.client.on_availability_changed(
-            Rc::new({
-                let executor = fixture.client.id().to_owned();
-                move |availability| match availability {
-                    ExecutorAvailability::Offline => sessions.execution_session_lost(&executor),
-                    ExecutorAvailability::Ready => sessions.execution_session_resumed(&executor),
-                    _ => {}
-                }
-            }),
-        )));
-        let ctx = context(&integration, &fixture.project, RUN).await;
-        let binding = ctx.producer_binding.clone();
         let gaps = Rc::new(RefCell::new(Vec::new()));
         subscriptions.push(Subscription::new(integration.producers.subscribe(Rc::new(
             {
                 let gaps = gaps.clone();
                 move |notification| {
-                    assert_eq!(notification.binding, binding);
-                    match notification.event {
-                        AgentProducerNotificationEvent::Provider(event) => lease.publish(event),
-                        AgentProducerNotificationEvent::Control(
-                            gap @ AgentProducerControlEvent::PublicationGap,
-                        ) => {
-                            gaps.borrow_mut().push(gap);
-                            Ok(())
-                        }
-                        _ => Ok(()),
+                    if let AgentProducerNotificationEvent::Control(
+                        gap @ AgentProducerControlEvent::PublicationGap,
+                    ) = notification.event
+                    {
+                        gaps.borrow_mut().push(gap);
                     }
+                    Ok(())
                 }
             },
         ))));
-        integration.execution.start(start(ctx), None).await.unwrap();
+        turns.start(turns::start_options()).await.unwrap();
+        let run_id = turns.run_id();
         let requested = serde_json::from_value::<AgentRequestedPermission>(json!({
             "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
             "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",
@@ -348,7 +230,7 @@ impl Permission {
         native.publish(
             0,
             AgentRuntimeEvent::Permission {
-                run_id: RUN.into(),
+                run_id: run_id.clone(),
                 lifecycle: AgentProviderPermissionLifecycle::Requested(requested),
                 decision: Some(decision.clone()),
             },
@@ -356,16 +238,15 @@ impl Permission {
         let control = ChatTransientControlAction {
             server_instance_id: SERVER.into(),
             chat_id: CHAT.into(),
-            run_id: RUN.into(),
+            run_id,
             permission_occurrence_id: OCCURRENCE.into(),
         };
         while feed.validate_action(&control).is_err() {
             changes.notified().await;
         }
         Self {
-            router,
-            ledger,
-            store,
+            turns,
+            changes,
             feed,
             decision,
             control,
@@ -375,7 +256,12 @@ impl Permission {
     }
 
     async fn answer(&self) -> ExecutorResult<()> {
-        self.router
+        self.answer_by(interactive_deadline()).await
+    }
+
+    async fn answer_by(&self, deadline: f64) -> ExecutorResult<()> {
+        self.turns
+            .registry()
             .resolve_permission(
                 CHAT,
                 OCCURRENCE,
@@ -385,18 +271,19 @@ impl Permission {
                     response: None,
                 },
                 &self.control,
-                interactive_deadline(),
+                deadline,
             )
             .await
     }
 
     fn rows(&self) -> Vec<LedgerRowData> {
-        self.store
-            .current_rows(CHAT)
-            .unwrap()
-            .into_iter()
-            .map(|row| row.data)
-            .collect()
+        self.turns.rows()
+    }
+
+    fn is_active(&self) -> bool {
+        self.turns
+            .ledger()
+            .is_run_active(CHAT, Some(&self.control.run_id))
     }
 
     fn permissions(&self) -> Vec<&'static str> {
@@ -425,20 +312,17 @@ async fn an_uncertain_response_retires_permission_actionability_without_recordin
             "Synthetic uncertain permission response"
         );
         assert_eq!(fixture.controller.current().unwrap().id, old);
-        assert!(permission.ledger.is_run_active(CHAT, Some(RUN)));
-        assert!(
-            permission
-                .feed
-                .validate_action(&permission.control)
-                .is_err()
-        );
+        assert!(permission.is_active());
         permission.assert_retired(permission.answer().await.unwrap_err().as_ref());
+        while permission.feed.validate_action(&permission.control).is_ok() {
+            permission.changes.notified().await;
+        }
         assert_eq!(permission.decision.calls.borrow().as_slice(), [true]);
         assert_eq!(permission.permissions(), ["permission-requested"]);
         native.publish(
             0,
             AgentRuntimeEvent::Permission {
-                run_id: RUN.into(),
+                run_id: permission.control.run_id.clone(),
                 lifecycle: AgentProviderPermissionLifecycle::Terminal(
                     AgentTerminalPermission::Cancelled {
                         permission_occurrence_id: OCCURRENCE.into(),
@@ -449,6 +333,9 @@ async fn an_uncertain_response_retires_permission_actionability_without_recordin
             },
         );
         fixture.round_trip().await;
+        while permission.permissions().len() < 2 {
+            permission.changes.notified().await;
+        }
         assert_eq!(
             permission.permissions(),
             ["permission-requested", "permission-cancelled"]
@@ -466,15 +353,15 @@ async fn a_short_disconnect_keeps_permission_pending_and_delivers_the_later_answ
         let old = fixture.controller.current().unwrap();
         old.close(None);
         let setup = hold.recv().await.unwrap();
-        let unavailable = permission.answer().await.unwrap_err();
-        assert_eq!(
-            as_domain_error(unavailable.as_ref()).unwrap().code,
-            ErrorCode::EXECUTOR_UNAVAILABLE
-        );
+        let unavailable = permission.answer_by(garcon_js::performance_now_ms()).await.unwrap_err();
+        let error = as_agent_call_error(unavailable.as_ref()).unwrap();
+        assert_eq!(error.code, AgentIntegrationErrorCode::UNAVAILABLE);
+        assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
+        assert!(permission.decision.calls.borrow().is_empty());
         assert!(permission.feed.validate_action(&permission.control).is_ok());
         setup.release();
         fixture.ready_after(Some(&old.id)).await;
-        assert!(permission.ledger.is_run_active(CHAT, Some(RUN)));
+        assert!(permission.is_active());
         permission.answer().await.unwrap();
         assert_eq!(
             permission.permissions(),
@@ -520,22 +407,40 @@ async fn replay_output(corrupt_rows: usize) {
         replay.recv().await.unwrap().release();
         fixture.ready_after(Some(&old.id)).await;
         fixture.round_trip().await;
+        let rows = loop {
+            let rows = permission.rows();
+            if rows.iter().any(|row| {
+                matches!(row, LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(message),
+            } if message.content == "Synthetic output after reconnect")
+            }) {
+                break rows;
+            }
+            permission.changes.notified().await;
+        };
         assert_eq!(fixture.controller.current().unwrap().id, replacement);
         assert_eq!(
             permission.gaps.borrow().len(),
             usize::from(corrupt_rows > 0)
         );
-        let messages: Vec<_> = permission
-            .rows()
+        let messages: Vec<_> = rows
             .into_iter()
             .filter_map(|row| match row {
                 LedgerRowData::ProviderRow {
                     message: ChatMessage::Assistant(message),
                 } => Some(message.content),
+                LedgerRowData::Notice {
+                    detail: LedgerNoticeDetail::Other(detail),
+                    ..
+                } if is_publication_gap_notice_detail(detail.as_value()) => Some("gap".into()),
                 _ => None,
             })
             .collect();
-        assert_eq!(messages, ["Synthetic output after reconnect"]);
+        if corrupt_rows == 0 {
+            assert_eq!(messages, ["Synthetic output after reconnect"]);
+        } else {
+            assert_eq!(messages, ["gap", "Synthetic output after reconnect"]);
+        }
     })
     .await;
 }
@@ -628,6 +533,7 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
         old.close(None);
         permission.decision.done.notified().await;
         offline.notified().await;
+        permission.turns.wait_for_ends(1).await;
         assert_eq!(permission.decision.calls.borrow().as_slice(), [false]);
         let setup = hold.recv().await.unwrap();
         drop(hold);
@@ -642,7 +548,7 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
         native.publish(0, AgentRuntimeEvent::Rows {
             rows: vec![assistant_row("Synthetic output from an expired binding")],
         });
-        native.end(0, RUN.into());
+        native.end(0, permission.control.run_id.clone());
         fixture.round_trip().await;
         assert_eq!(permission.rows(), fenced);
     }).await;
@@ -692,7 +598,7 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
             tokio::task::spawn_local(async {}).await.unwrap();
             assert!(fixture.controller.current().is_none());
             assert_eq!(fixture.client.availability(), ExecutorAvailability::Reconnecting);
-            assert!(permission.ledger.is_run_active(CHAT, Some(RUN)));
+            assert!(permission.is_active());
             assert!(permission.feed.validate_action(&permission.control).is_ok());
             assert!(permission.decision.calls.borrow().is_empty());
             assert_eq!(permission.rows(), initial);
@@ -700,11 +606,12 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
             advance(Duration::from_secs(2)).await;
             mark("waiting for production grace expiry on controller and worker");
             tokio::join!(offline.notified(), permission.decision.done.notified());
+            permission.turns.wait_for_ends(1).await;
             assert_eq!(fixture.client.availability(), ExecutorAvailability::Offline);
             assert_eq!(fixture.relay_binding_count(), 0);
             assert_eq!(permission.decision.calls.borrow().as_slice(), [false]);
             assert_eq!(permission.permissions(), ["permission-requested"]);
-            assert!(!permission.ledger.is_run_active(CHAT, Some(RUN)));
+            assert!(!permission.is_active());
             let rows = permission.rows();
             assert!(rows.starts_with(&initial));
             assert!(matches!(&rows[initial.len()..], [LedgerRowData::RunEnded {
@@ -719,7 +626,7 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
         native.publish(0, AgentRuntimeEvent::Rows {
             rows: vec![assistant_row("Synthetic output after production grace expired")],
         });
-        native.end(0, RUN.into());
+        native.end(0, permission.control.run_id.clone());
         fixture.round_trip().await;
         assert_eq!(permission.rows(), fenced);
     }).await;

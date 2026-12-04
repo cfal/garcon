@@ -16,6 +16,7 @@ use garcon_ledger::producer_lease::ProducerLease;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::{
+    chat_owner::ProducerFailureSource,
     execution_aborts::ExecutionAborts,
     producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
     runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
@@ -47,13 +48,32 @@ pub struct RuntimeSessions {
     ownership_transfer_pending: Rc<OwnershipTransferPending>,
     logger: Rc<dyn Logger>,
     producers: RefCell<IndexMap<String, ExecutorProducer>>,
-    executions: RefCell<IndexMap<String, NativeExecution>>,
+    executions: Rc<RefCell<IndexMap<String, NativeExecution>>>,
     setting_up: RefCell<IndexMap<String, String>>,
     publications: RefCell<IndexMap<RunKey, Rc<ProducerBindings>>>,
     pending_aborts: RefCell<IndexSet<RunKey>>,
 }
 
 impl RuntimeSessions {
+    pub(super) fn chat_supervisor(&self) -> Option<Rc<crate::chat_owner::ChatSupervisor>> {
+        self.ledger.chat_supervisor()
+    }
+
+    pub(super) fn producer_session_lost(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        error: AgentRunFailureDetail,
+    ) -> ExecutionOperationResult<()> {
+        let Some(lease) = self.current_producer(chat, lease) else {
+            return Ok(());
+        };
+        let failure = self.ledger.active_run_id(chat).map(|run| (run, error));
+        if let Some(owner) = self.chat_supervisor() {
+            return owner.enqueue_binding_failure(chat, &lease, failure);
+        }
+        self.retire_lost_producer(chat, &lease, failure)
+    }
     pub fn new(
         chats: Rc<dyn RuntimeRouterChats>,
         ledger: Rc<dyn RuntimeRouterLedger>,
@@ -68,7 +88,7 @@ impl RuntimeSessions {
             ownership_transfer_pending,
             logger,
             producers: RefCell::default(),
-            executions: RefCell::default(),
+            executions: Rc::default(),
             setting_up: RefCell::default(),
             publications: RefCell::default(),
             pending_aborts: RefCell::default(),
@@ -143,10 +163,46 @@ impl RuntimeSessions {
         chat_id: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
     ) -> bool {
-        self.producers.borrow().get(chat_id).is_some_and(|current| {
+        self.current_producer(chat_id, lease).is_some()
+    }
+
+    fn current_producer(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+    ) -> Option<Rc<ProducerLease>> {
+        self.producers.borrow().get(chat).and_then(|current| {
             let owned: Rc<dyn TranscriptProducerLease> = current.lease.clone();
-            Rc::ptr_eq(&owned, lease)
+            (Rc::ptr_eq(&owned, lease) && !owned.closed()).then(|| current.lease.clone())
         })
+    }
+
+    pub(super) fn publish_producer_gap(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(owned) = self.current_producer(chat, lease) {
+            self.ledger.publish_producer_gap(chat, &owned)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn publish_run_hook(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        run: &str,
+        kind: crate::chat_owner::ProducerHookKind,
+        callback: crate::chat_owner::ProducerHook,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(owned) = self.current_producer(chat, lease) {
+            self.ledger
+                .publish_run_hook(chat, &owned, run, kind, callback)?;
+        } else {
+            callback(false)?;
+        }
+        Ok(())
     }
 
     pub(super) fn fail_definite_dispatch(
@@ -161,8 +217,12 @@ impl RuntimeSessions {
             .shift_remove(&run_key(chat, run));
         if !is_lost_launch_reply(error) {
             self.forget_publication(chat, run);
-            self.ledger
-                .fail_run(chat, run, dispatch_failure_detail(error))?;
+            self.ledger.fail_run(
+                chat,
+                run,
+                ProducerFailureSource::Run,
+                dispatch_failure_detail(error),
+            )?;
         }
         Ok(())
     }
@@ -194,11 +254,16 @@ impl RuntimeSessions {
             }
             AgentLaunchOutcome::Failed { error } if active => {
                 self.forget_publication(chat, &run_id);
-                self.ledger.fail_run(chat, &run_id, error)?;
+                self.ledger
+                    .fail_run(chat, &run_id, ProducerFailureSource::LostLaunch, error)?;
             }
             AgentLaunchOutcome::Failed { .. } => {}
         }
         Ok(())
+    }
+
+    pub(super) fn abort_lost_handle(&self, chat: &str, agent: &str, handle: &AgentExecutionHandle) {
+        self.aborts.request(chat, agent, handle, "lost launch");
     }
 
     pub fn retain_or_abort_handle(
@@ -229,18 +294,43 @@ impl RuntimeSessions {
         }
     }
 
-    pub fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
-        let Some(run_id) = self.ledger.active_run_id(chat_id) else {
-            return Ok(false);
-        };
+    pub async fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
+        self.abort_session_at_marker(chat_id, Box::new(|| {})).await
+    }
+
+    pub async fn abort_session_at_marker(
+        &self,
+        chat_id: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<bool> {
+        let run_before_marker = self.ledger.active_run_id(chat_id);
         let active = self
             .executions
             .borrow()
             .get(chat_id)
-            .filter(|active| active.run_id == run_id)
+            .filter(|active| Some(active.run_id.as_str()) == run_before_marker.as_deref())
             .cloned();
-        self.ledger.interrupt_run(chat_id)?;
-        if let Some(active) = active {
+        let observed = Rc::new(RefCell::new(active));
+        let position =
+            {
+                let executions = self.executions.clone();
+                let observed = observed.clone();
+                let chat = chat_id.to_owned();
+                Box::new(move || {
+                    // An older admitted launch receipt can install its handle just before this marker.
+                    if let Some(active) = executions.borrow().get(&chat).filter(|active| {
+                        Some(active.run_id.as_str()) == run_before_marker.as_deref()
+                    }) {
+                        observed.replace(Some(active.clone()));
+                    }
+                    marker();
+                })
+            };
+        let stopped = self.ledger.interrupt_run(chat_id, position).await?;
+        let Some(run_id) = stopped.run_id else {
+            return Ok(stopped.interrupted);
+        };
+        if let Some(active) = observed.take().filter(|active| active.run_id == run_id) {
             self.take_execution(chat_id, &run_id);
             self.aborts.request(
                 chat_id,
@@ -272,6 +362,74 @@ impl RuntimeSessions {
         self.forget_publication(chat_id, run_id);
     }
 
+    pub(super) fn capture_publication_abort(
+        &self,
+        chat: &str,
+        run: &str,
+    ) -> Option<Box<dyn FnOnce()>> {
+        if self.ledger.active_run_id(chat).as_deref() != Some(run) {
+            return None;
+        }
+        let active = self
+            .executions
+            .borrow()
+            .get(chat)
+            .filter(|active| active.run_id == run)
+            .cloned();
+        if let Some(active) = active {
+            let chat = chat.to_owned();
+            let aborts = self.aborts.clone();
+            return Some(Box::new(move || {
+                tokio::task::spawn_local(async move {
+                    aborts.request(
+                        &chat,
+                        &active.agent_id,
+                        &active.handle,
+                        "publication failure",
+                    );
+                });
+            }));
+        }
+        self.pending_aborts.borrow_mut().insert(run_key(chat, run));
+        None
+    }
+
+    pub(super) fn fail_publication(
+        &self,
+        chat: &str,
+        run: &str,
+        error: AgentRunFailureDetail,
+    ) -> ExecutionOperationResult<()> {
+        let active = self
+            .executions
+            .borrow()
+            .get(chat)
+            .filter(|active| active.run_id == run)
+            .cloned();
+        let result = self
+            .ledger
+            .fail_run(chat, run, ProducerFailureSource::Run, error);
+        if !self
+            .ledger
+            .active_run_id(chat)
+            .is_some_and(|current| current == run)
+        {
+            // The terminal callback can retire the handle before settlement returns.
+            if let Some(active) = active {
+                self.aborts.request(
+                    chat,
+                    &active.agent_id,
+                    &active.handle,
+                    "publication failure",
+                );
+            } else {
+                self.abort_publication(chat, run);
+            }
+        }
+        result?;
+        Ok(())
+    }
+
     pub fn run_terminal_committed(&self, chat_id: &str, run_id: &str) {
         self.forget_publication(chat_id, run_id);
         self.take_execution(chat_id, run_id);
@@ -300,7 +458,7 @@ impl RuntimeSessions {
                 Some((chat_id, run))
             })
             .collect();
-        let leases: Vec<_> = self
+        let mut leases: IndexMap<_, _> = self
             .producers
             .borrow()
             .iter()
@@ -311,64 +469,59 @@ impl RuntimeSessions {
             .borrow_mut()
             .retain(|_, active| active.handle.scope.executor_id != executor_id);
         for (chat_id, run_id) in runs {
-            if let Err(error) = self.fail_lost_run(&chat_id, &run_id) {
+            self.pending_aborts
+                .borrow_mut()
+                .shift_remove(&run_key(&chat_id, &run_id));
+            self.forget_publication(&chat_id, &run_id);
+            let setting_up = self.setting_up.borrow().get(&chat_id) == Some(&run_id);
+            let (code, message) = if setting_up {
+                (
+                    EXECUTOR_DISCONNECTED_BEFORE_START.code,
+                    EXECUTOR_DISCONNECTED_BEFORE_START.message,
+                )
+            } else {
+                ("OUTCOME_UNKNOWN", EXECUTOR_DISCONNECTED_MID_TURN)
+            };
+            let error = AgentRunFailureDetail {
+                code: code.into(),
+                message: Some(message.into()),
+            };
+            let result = match leases.shift_remove(&chat_id) {
+                Some(lease) => self.retire_lost_producer(&chat_id, &lease, Some((run_id, error))),
+                None => self
+                    .ledger
+                    .fail_run(&chat_id, &run_id, ProducerFailureSource::Run, error),
+            };
+            if let Err(error) = result {
                 self.logger.warn(&format!(
                     "Unable to record executor loss ({executor_id}, {chat_id}): {error}"
                 ));
             }
         }
-        // A lease close clears its active run, so the terminal commit must come first.
         for (chat_id, lease) in leases {
-            if let Err(error) = lease.close() {
+            if let Err(error) = self.retire_lost_producer(&chat_id, &lease, None) {
                 self.logger.warn(&format!(
                     "Unable to close lost-executor producer ({executor_id}, {chat_id}): {error}"
                 ));
             }
-            let mut producers = self.producers.borrow_mut();
-            if producers
-                .get(&chat_id)
-                .is_some_and(|current| Rc::ptr_eq(&current.lease, &lease))
-            {
-                producers.shift_remove(&chat_id);
-            }
         }
     }
 
-    pub(super) fn producer_session_lost(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        if let Some(run_id) = self.ledger.active_run_id(chat_id) {
-            self.take_execution(chat_id, &run_id);
-            self.fail_lost_run(chat_id, &run_id)?;
+    fn retire_lost_producer(
+        &self,
+        chat: &str,
+        lease: &Rc<ProducerLease>,
+        failure: Option<(String, AgentRunFailureDetail)>,
+    ) -> ExecutionOperationResult<()> {
+        let result = self.ledger.fail_producer_binding(chat, lease, failure);
+        let mut producers = self.producers.borrow_mut();
+        if producers
+            .get(chat)
+            .is_some_and(|current| Rc::ptr_eq(&current.lease, lease))
+        {
+            producers.shift_remove(chat);
         }
-        Ok(())
-    }
-
-    fn fail_lost_run(&self, chat_id: &str, run_id: &str) -> ExecutionOperationResult<()> {
-        self.pending_aborts
-            .borrow_mut()
-            .shift_remove(&run_key(chat_id, run_id));
-        self.forget_publication(chat_id, run_id);
-        let setting_up = self
-            .setting_up
-            .borrow()
-            .get(chat_id)
-            .is_some_and(|run| run == run_id);
-        let (code, message) = if setting_up {
-            (
-                EXECUTOR_DISCONNECTED_BEFORE_START.code,
-                EXECUTOR_DISCONNECTED_BEFORE_START.message,
-            )
-        } else {
-            ("OUTCOME_UNKNOWN", EXECUTOR_DISCONNECTED_MID_TURN)
-        };
-        self.ledger.fail_run(
-            chat_id,
-            run_id,
-            AgentRunFailureDetail {
-                code: code.into(),
-                message: Some(message.into()),
-            },
-        )?;
-        Ok(())
+        result
     }
 
     fn take_execution(&self, chat_id: &str, run_id: &str) -> Option<NativeExecution> {

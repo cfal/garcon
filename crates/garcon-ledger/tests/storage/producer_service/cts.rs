@@ -16,7 +16,7 @@ use garcon_ledger::{
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::GarconCommandDispatch,
     presentation::ledger_rows_to_messages,
-    producer_lease::{ProducerLease, ProducerWrite},
+    producer_lease::ProducerLease,
     projection::message_for_conversation_row,
     service::{
         PermissionActionability, TranscriptCommitEvent, TranscriptCommitWork,
@@ -792,14 +792,22 @@ async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_r
 async fn reports_registered_rows_even_when_their_command_dispatch_fails() {
     LocalSet::new()
         .run_until(async {
-            let settled = Rc::new(Cell::new(false));
-            let observed = settled.clone();
+            let service = Rc::new(RefCell::new(std::rc::Weak::<TranscriptLedgerService>::new()));
+            let for_hook = service.clone();
             let fixture = Fixture::with_options(|_, options| {
                 options.command_sink = Some(Rc::new(move |_| {
-                    assert!(observed.get());
+                    use futures::FutureExt;
+                    let service = for_hook.borrow().upgrade().unwrap();
+                    assert!(
+                        service
+                            .capture_after_commit_dispatch(CHAT, || ())
+                            .now_or_never()
+                            .is_none()
+                    );
                     Err("synthetic command dispatch failure".into())
                 }));
             });
+            service.replace(Rc::downgrade(&fixture.service));
             let published = Rc::new(RefCell::new(Vec::new()));
             let observed = published.clone();
             let _subscription = fixture.service.subscribe(Rc::new(move |event| {
@@ -810,10 +818,7 @@ async fn reports_registered_rows_even_when_their_command_dispatch_fails() {
             }));
             let error = fixture
                 .sink
-                .publish_with_disposition(rows(&format!("Retained\n{START}")), &mut |result| {
-                    assert!(matches!(result, ProducerWrite::Registered));
-                    assert!(!settled.replace(true));
-                })
+                .publish(rows(&format!("Retained\n{START}")))
                 .unwrap_err();
             assert_eq!(error.to_string(), "synthetic command dispatch failure");
             fixture.service.drain_commit_notifications().await;

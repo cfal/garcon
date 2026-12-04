@@ -1016,19 +1016,34 @@ impl StartedChatSurface {
         }
         .wait(timeout, &mut error, self.logger.as_ref())
         .await;
+        self.execution.runtime.chat_owners.seal_producer_ingress();
+        self.execution.runtime.coordinator.retire_for_shutdown();
         self.chat_rows.seal_and_drain().await;
-        for persistence in self.persistence() {
-            persistence.seal();
-        }
+        self.ledger.drain_commit_notifications().await;
         if drained.is_err() {
             self.cancel_order_lock_waits.cancel();
             self.artifacts.close_without_draining();
         }
+        // Owner drain may register additional effects even after the timed
+        // background phases expire. Give those effects a bounded fanout drain.
         record_error(
             &mut error,
             drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
+        record_error(
+            &mut error,
+            tokio::time::timeout(timeout, self.wiring.wait_for_idle())
+                .await
+                .map_err(|_| -> Box<dyn std::error::Error> {
+                    "server: shutdown publication drain timed out".into()
+                })
+                .and_then(|result| result),
+            self.logger.as_ref(),
+        );
+        for persistence in self.persistence() {
+            persistence.seal();
+        }
         drop(self.surface_observers);
         drop(self.event_subscriptions);
         drop(self.settings_changes);

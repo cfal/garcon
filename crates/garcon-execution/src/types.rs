@@ -385,6 +385,15 @@ pub trait AgentTurnRunnerPort {
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult>;
     async fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool>;
+    async fn abort_session_at_marker(
+        &self,
+        chat_id: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<bool> {
+        let result = self.abort_session(chat_id).await;
+        drop(marker);
+        result
+    }
     fn is_chat_running(&self, chat_id: &str) -> bool;
 }
 

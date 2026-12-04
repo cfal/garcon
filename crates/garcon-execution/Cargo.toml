@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-test-support = ["garcon-interface/test-support"]
+test-support = ["garcon-interface/test-support", "garcon-ledger/test-support"]
 
 [dependencies]
 async-trait.workspace = true
@@ -38,6 +38,7 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }

@@ -11,11 +11,7 @@ use async_trait::async_trait;
 use futures::{StreamExt, poll, stream};
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
 use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
-use garcon_contract::chat_types::ChatMessage;
-use garcon_execution::producer_bindings::{
-    LaunchSettledEvent, ProducerBindingEvents, ProducerBindingTarget, ProducerBindings,
-    TranscriptProducerLease,
-};
+use garcon_contract::{chat_modes::ThinkingMode, chat_types::ChatMessage};
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorAvailability,
@@ -24,96 +20,27 @@ use garcon_interface::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentImportedTranscriptRow,
     },
-    producer::{AgentProducerControlEvent, AgentProducerNotificationEvent, AgentRunFailureDetail},
+    producer::{AgentProducerControlEvent, AgentProducerNotificationEvent},
     resources::{AgentInstanceCallOptions, ExecutorResult},
     services::{AgentSingleQuery, AgentSingleQueryRequest},
 };
-use garcon_ledger::producer_lease::ProducerLease;
 use garcon_link::session_socket::SESSION_MESSAGE_BYTES;
 use remote_faults::{
-    AGENT, NativeProvider, StartPause, assert_unknown, assistant_row, chat, context,
-    in_both_directions_with_provider, start, unbound_context,
+    NativeProvider, StartPause, assert_unknown, assistant_row, chat, context,
+    in_both_directions_with_provider, start,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-#[derive(Default)]
-struct Publications {
-    failed: RefCell<Vec<String>>,
-    errors: RefCell<Vec<String>>,
-}
-
-impl ProducerBindingEvents for Publications {
-    fn on_error(&self, error: &(dyn std::error::Error + 'static)) {
-        self.errors.borrow_mut().push(error.to_string());
-    }
-    fn on_publication_failed(
-        &self,
-        chat_id: &str,
-        _: &Rc<dyn TranscriptProducerLease>,
-        _: &AgentRunFailureDetail,
-    ) -> ExecutorResult<()> {
-        self.failed.borrow_mut().push(chat_id.into());
-        Ok(())
-    }
-    fn on_publication_gap(
-        &self,
-        _: &str,
-        _: &Rc<dyn TranscriptProducerLease>,
-    ) -> ExecutorResult<bool> {
-        Ok(false)
-    }
-    fn on_launch_settled(
-        &self,
-        _: &str,
-        _: &Rc<dyn TranscriptProducerLease>,
-        _: &str,
-        _: LaunchSettledEvent,
-    ) -> ExecutorResult<()> {
-        Ok(())
-    }
-    fn on_steerable(
-        &self,
-        _: &str,
-        _: &Rc<dyn TranscriptProducerLease>,
-        _: &str,
-    ) -> ExecutorResult<()> {
-        Ok(())
-    }
-}
-
-fn producer_target(integration: &AgentIntegration) -> ProducerBindingTarget {
-    ProducerBindingTarget {
-        agent_id: AGENT.into(),
-        producers: integration.producers.clone(),
-        read_scope: Rc::new({
-            let producers = integration.producers.clone();
-            move || producers.scope()
-        }),
-    }
-}
-
 remote_fault_test! {
 async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
-        let integration = fixture.integration().await;
         let old = fixture.controller.current().unwrap();
-        let events = Rc::new(Publications::default());
-        let bindings = Rc::new(ProducerBindings::new(events.clone(), || {
-            uuid::Uuid::new_v4().to_string()
-        }));
-        let lease = ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
-        let healthy_lease = ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
-        let mut ctx = unbound_context(&integration, &fixture.project, &chat(&fixture.project).chat_id, "oversized-publication");
-        ctx.producer_binding = bindings
-            .bind(
-                producer_target(&integration),
-                &ctx.chat_id,
-                lease.clone(),
-                Default::default(),
-            )
-            .await
-            .unwrap();
+        let turns = remote_faults::turns::Turns::new(fixture).await;
+        let lease = turns.lease(remote_faults::turns::CHAT);
+        const HEALTHY: &str = "1783725911000000";
+        turns.add_chat(fixture, HEALTHY);
+        let healthy_lease = turns.lease(HEALTHY);
         let (entered, entry) = oneshot::channel();
         let (release, release_start) = oneshot::channel();
         native.start_pause.set(Some(StartPause {
@@ -122,30 +49,9 @@ async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
             release: release_start,
         }));
         native.ignore_start_cancellation.set(true);
-        let chat_id = ctx.chat_id.clone();
-        let mut launch = Box::pin(integration.execution.start(start(ctx), None));
-        assert!(poll!(&mut launch).is_pending());
+        let launch = turns.spawn_start(remote_faults::turns::start_options());
         entry.await.unwrap();
-        let mut healthy = unbound_context(
-            &integration,
-            &fixture.project,
-            "1783725911000000",
-            "healthy",
-        );
-        healthy.producer_binding = bindings
-            .bind(
-                producer_target(&integration),
-                &healthy.chat_id,
-                healthy_lease.clone(),
-                Default::default(),
-            )
-            .await
-            .unwrap();
-        let healthy = integration
-            .execution
-            .start(start(healthy), None)
-            .await
-            .unwrap();
+        turns.start_chat(HEALTHY, remote_faults::turns::start_options()).await.unwrap();
         let mut closed = fixture.from_worker.observe("result", "producers.close");
         native.publish(
             0,
@@ -155,19 +61,22 @@ async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
         );
         closed.recv().await.unwrap();
         assert!(lease.closed());
-        assert_eq!(*events.failed.borrow(), [chat_id]);
+        let terminals = turns.ends();
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(terminals[0].0, garcon_ledger::contracts::RunOutcome::Failed);
         assert_eq!(native.aborts.get(), 0);
         release.send(()).unwrap();
-        let error = launch.await.unwrap_err();
+        let error = launch.await.unwrap().unwrap_err();
         assert_eq!(
             as_agent_call_error(error.as_ref()).unwrap().code,
             AgentIntegrationErrorCode::STALE_RESOURCE
         );
         assert_eq!(native.aborts.get(), 1);
         assert!(!healthy_lease.closed());
-        assert!(integration.execution.abort(healthy, None).await.unwrap());
+        let mut healthy_abort = fixture.from_worker.observe("result", "execution.abort");
+        turns.stop_chat(HEALTHY).await;
+        healthy_abort.recv().await.unwrap();
         assert_eq!(native.aborts.get(), 2);
-        assert!(events.errors.borrow().is_empty());
         assert_eq!(fixture.controller.current().unwrap().id, old.id);
         assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
     })
@@ -488,20 +397,19 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
             NativeProvider::install(scope, integration)
         },
         async |fixture, native| {
+            use remote_faults::turns::{Turns, start_options};
+
+            let turns = Turns::new(fixture).await;
+            turns.start(start_options()).await.unwrap();
+            let run = turns.run_id();
             let integration = fixture.integration().await;
-            let ctx =
-                context(&integration, &fixture.project, "oversized-query-and-output").await;
-            let binding = ctx.producer_binding.clone();
-            integration
-                .execution
-                .start(start(ctx.clone()), None)
-                .await
-                .unwrap();
             let (send, mut received) = mpsc::unbounded_channel();
             let _subscription =
                 Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
-                    if note.binding == binding {
-                        send.send(note.event).unwrap();
+                    if let AgentProducerNotificationEvent::Control(
+                        AgentProducerControlEvent::PublicationFailed { error },
+                    ) = note.event {
+                        send.send(error).unwrap();
                     }
                     Ok(())
                 })));
@@ -512,9 +420,9 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
                 .unwrap()
                 .run(AgentSingleQueryRequest {
                     prompt: "synthetic".into(),
-                    model: ctx.model,
-                    thinking_mode: ctx.thinking_mode,
-                    settings: ctx.settings,
+                    model: "fixture".into(),
+                    thinking_mode: ThinkingMode::None,
+                    settings: integration.settings.defaults().unwrap(),
                     endpoint: None,
                     signal: Default::default(),
                     timeout_ms: None,
@@ -528,19 +436,18 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
                     rows: vec![assistant_row(&"x".repeat(SESSION_MESSAGE_BYTES + 1024))],
                 },
             );
+            let failure = received.recv().await.unwrap();
+            turns.wait_for_ends(1).await;
             assert!(matches!(
-                received.recv().await.unwrap(),
-                AgentProducerNotificationEvent::Control(
-                    AgentProducerControlEvent::PublicationFailed { .. }
-                )
+                turns.ends().as_slice(),
+                [(garcon_ledger::contracts::RunOutcome::Failed, _, Some(error))] if error == &failure
             ));
-            native.end(0, ctx.run_id);
-            let next = context(&integration, &fixture.project, "unrelated").await;
-            integration
-                .execution
-                .start(start(next), None)
-                .await
-                .unwrap();
+            native.end(0, run);
+            const HEALTHY: &str = "1783725911000000";
+            turns.add_chat(fixture, HEALTHY);
+            turns.start_chat(HEALTHY, start_options()).await.unwrap();
+            fixture.round_trip().await;
+            assert_eq!(turns.ends().len(), 1);
             assert!(received.try_recv().is_err());
             assert_eq!(fixture.controller.current().unwrap().id, old.id);
             assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);

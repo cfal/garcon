@@ -121,6 +121,22 @@ pub trait WorkingDirectorySettlementPort {
 #[async_trait(?Send)]
 pub trait InterruptAgentTurnHost {
     async fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool>;
+    async fn abort_at_marker(
+        &self,
+        chat_id: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<bool> {
+        drop(marker);
+        self.abort_session(chat_id).await
+    }
+    async fn position_idle_stop(
+        &self,
+        _chat: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<()> {
+        drop(marker);
+        Ok(())
+    }
     fn retire(
         &self,
         chat_id: &str,
@@ -178,26 +194,36 @@ pub async fn interrupt_agent_turn(
     host: &dyn InterruptAgentTurnHost,
     chat_id: &str,
 ) -> ExecutionOperationResult<ChatStopOutcome> {
+    interrupt_agent_turn_at_marker(ownership, host, chat_id, Box::new(|| {})).await
+}
+
+pub(crate) async fn interrupt_agent_turn_at_marker(
+    ownership: &ExecutionOwnership,
+    host: &dyn InterruptAgentTurnHost,
+    chat_id: &str,
+    marker: Box<dyn FnOnce()>,
+) -> ExecutionOperationResult<ChatStopOutcome> {
     let attempt = ownership.attempt(chat_id);
-    if attempt
+    let already_terminal = attempt
         .as_ref()
-        .is_some_and(|attempt| attempt.has_terminal_commit())
-    {
+        .is_some_and(|attempt| attempt.has_terminal_commit());
+    if already_terminal {
+        host.position_idle_stop(chat_id, marker).await?;
         return Ok(ChatStopOutcome::AlreadyIdle);
     }
     let interruption: AdmissionAbortReason = Rc::new(Box::new(std::io::Error::other(
         "Turn interrupted by the user",
     )));
-    if attempt.is_some() {
-        ownership.abort_admission(chat_id, &interruption);
-    }
-    let acknowledged = host.abort_session(chat_id).await?;
+    let acknowledged = host.abort_at_marker(chat_id, marker).await?;
     if !acknowledged && attempt.is_none() {
         return Ok(ChatStopOutcome::AlreadyIdle);
     }
     if let Some(attempt) = attempt
         && ownership.is_current_attempt(chat_id, &attempt)
     {
+        if attempt.has_terminal_commit() && !acknowledged {
+            return Ok(ChatStopOutcome::AlreadyIdle);
+        }
         host.retire(chat_id, &attempt, &interruption)?;
     }
     Ok(ChatStopOutcome::InterruptRequested)
@@ -208,6 +234,16 @@ pub async fn settle_agent_turn(
     chat_id: &str,
     turn: Option<&TurnEventMetadata>,
     outcome: AgentTurnSettlementOutcome,
+) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+    settle_agent_turn_with_return(deps, chat_id, turn, outcome, None).await
+}
+
+pub(crate) async fn settle_agent_turn_with_return(
+    deps: TerminalSettlementDependencies<'_>,
+    chat_id: &str,
+    turn: Option<&TurnEventMetadata>,
+    outcome: AgentTurnSettlementOutcome,
+    continuation: Option<crate::chat_owner::TerminalReturn>,
 ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
     let identity = turn.map(TurnEventMetadata::identity);
     let Some(attempt) = deps
@@ -263,6 +299,9 @@ pub async fn settle_agent_turn(
         }
     }
     if is_current() {
+        if let Some(continuation) = continuation {
+            continuation.complete()?;
+        }
         deps.host.retire(chat_id, &attempt)?;
     }
     Ok(settlement)

@@ -10,7 +10,10 @@ use std::{
 
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome};
 use garcon_base::{log::Logger, subscription::Subscription};
-use garcon_contract::{chat_types::ChatMessage, command_output::CommandWorkingDirectory};
+use garcon_contract::{
+    chat_types::ChatMessage, command_output::CommandWorkingDirectory,
+    transcript_notice_details::is_publication_gap_notice_detail,
+};
 use garcon_execution::{TestRemoteProducerBudget, TestRemoteProducerCredit};
 use garcon_interface::{
     execution_runtime::ExecutorAvailability,
@@ -25,9 +28,11 @@ use garcon_interface::{
     },
     resources::AgentProducerBinding,
 };
+use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
 use remote_faults::{
     Fixture, NativeProvider, assistant_row, context, context_for_chat,
     in_both_directions_with_logger, in_both_directions_with_provider, start,
+    turns::{Turns, start_options},
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
@@ -93,6 +98,21 @@ fn deliveries(events: &[Notification]) -> Vec<String> {
             }
             ControlEvent(Control::PublicationGap) => Some("gap".into()),
             ControlEvent(Control::PublicationFailed { .. }) => Some("failed".into()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn durable_deliveries(rows: &[LedgerRowData]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| match row {
+            LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(message),
+            } => Some(format!("rows:{}", message.content)),
+            LedgerRowData::Notice {
+                detail: LedgerNoticeDetail::Other(detail),
+                ..
+            } if is_publication_gap_notice_detail(detail.as_value()) => Some("gap".into()),
             _ => None,
         })
         .collect()
@@ -629,7 +649,9 @@ async fn completion_preserves_the_executors_windows_cwd() {
 remote_fault_test! {
 async fn malformed_and_inherited_message_types_remain_publication_gaps() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
-        let integration = running(fixture).await;
+        let turns = Turns::new(fixture).await;
+        turns.start(start_options()).await.unwrap();
+        let integration = fixture.integration().await;
         let (events, _sub) = collect(&integration);
         let mut held = fixture.from_worker.hold("producer", "rows");
         let mut expected = Vec::new();
@@ -645,17 +667,22 @@ async fn malformed_and_inherited_message_types_remain_publication_gaps() {
         .into_iter()
         .enumerate()
         {
-            row(&native, "synthetic malformed row");
-            held.recv().await.unwrap().release_edited(|frame| {
-                frame["notification"]["event"]["rows"][0]["message"] = message;
-            });
+            for _ in 0..2 {
+                row(&native, "synthetic malformed row");
+                held.recv().await.unwrap().release_edited(|frame| {
+                    frame["notification"]["event"]["rows"][0]["message"] = message.clone();
+                });
+            }
             let content = format!("valid-{index}");
             row(&native, &content);
             held.recv().await.unwrap().release();
             expected.extend(["gap".to_owned(), format!("rows:{content}")]);
         }
+        native.end(0, turns.run_id());
+        turns.wait_for_ends(1).await;
         fixture.round_trip().await;
         assert_eq!(deliveries(&events.borrow()), expected);
+        assert_eq!(durable_deliveries(&turns.rows()), expected);
         assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
     })
     .await;
@@ -722,6 +749,7 @@ async fn unreadable_row_batches_deliver_one_gap_per_streak_and_keep_the_session(
 remote_fault_test! {
 async fn an_unreadable_control_fails_only_its_binding_as_unknown() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let turns = Turns::new(fixture).await;
         let integration = fixture.integration().await;
         let (sessions, _sessions) = watch_sessions(fixture);
         for unreadable in [
@@ -733,15 +761,16 @@ async fn an_unreadable_control_fails_only_its_binding_as_unknown() {
             json!({"type":"launch-settled", "runId":42}),
         ] {
             let index = native.publishers.borrow().len();
-            let ctx = context(&integration, &fixture.project, &format!("unreadable-{index}")).await;
-            let binding = ctx.producer_binding.clone();
-            integration.execution.start(start(ctx), None).await.unwrap();
+            let chat = format!("178372590000001{index}");
+            turns.add_chat(fixture, &chat);
+            turns.start_chat(&chat, start_options()).await.unwrap();
             let (events, _sub) = collect(&integration);
             let mut held = fixture.from_worker.hold("producer", "rows");
             native.publish(index, AgentRuntimeEvent::Rows { rows: vec![assistant_row("malformed")] });
             held.recv().await.unwrap().release_edited(|frame| frame["notification"]["event"] = unreadable);
             native.publish(index, AgentRuntimeEvent::Rows { rows: vec![assistant_row("after failure")] });
             held.recv().await.unwrap().release();
+            turns.wait_for_ends_for(&chat, 1).await;
             fixture.round_trip().await;
             assert_eq!(deliveries(&events.borrow()), ["failed"]);
             {
@@ -753,7 +782,15 @@ async fn an_unreadable_control_fails_only_its_binding_as_unknown() {
                 assert_eq!(error.code, "OUTCOME_UNKNOWN");
                 assert_eq!(error.message.as_deref(), Some("An event from the executor could not be read, so this turn's outcome is unknown. Native history may contain additional output."));
             }
-            integration.producers.close(binding, None).await.unwrap();
+            let rows = turns.rows_for(&chat);
+            assert!(durable_deliveries(&rows).is_empty());
+            let errors: Vec<_> = rows.iter().filter_map(|row| match row {
+                LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error, .. } => error.as_ref(),
+                _ => None,
+            }).collect();
+            let [error] = errors.as_slice() else { panic!("expected one durable failure: {rows:?}"); };
+            assert_eq!(error.code, "OUTCOME_UNKNOWN");
+            assert_eq!(error.message.as_deref(), Some("An event from the executor could not be read, so this turn's outcome is unknown. Native history may contain additional output."));
         }
         assert_eq!(sessions.get(), 1);
         assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);

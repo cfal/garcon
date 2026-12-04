@@ -14,7 +14,6 @@ use indexmap::IndexMap;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::execution_attempt::QueueExecutionAttempt;
 use crate::turn_finalization_tracker::{
     FinalizationAlreadyExists, QueuedTurnFinalization, QueuedTurnFinalizationHandle,
     QueuedTurnFinalizationTracker,
@@ -23,6 +22,10 @@ use crate::turn_identity::TurnIdentity;
 use crate::types::{
     DirectTurnReservation, DrainSuppressionReason, SnapshotReleaseGuard,
     TranscriptSnapshotReservation, execution_turn_identity,
+};
+use crate::{
+    chat_owner::{ChatSupervisor, TerminalReturn},
+    execution_attempt::QueueExecutionAttempt,
 };
 
 #[derive(Default)]
@@ -151,15 +154,24 @@ pub struct ExecutionOwnership {
     owners_changed: watch::Sender<u64>,
     turn_finalizations: QueuedTurnFinalizationTracker,
     new_id: Box<dyn Fn() -> String>,
+    settlement: Option<Rc<ChatSupervisor>>,
 }
 
 impl ExecutionOwnership {
     pub fn new(new_id: impl Fn() -> String + 'static) -> Self {
+        Self::with_settlement(new_id, None)
+    }
+
+    pub(crate) fn with_settlement(
+        new_id: impl Fn() -> String + 'static,
+        settlement: Option<Rc<ChatSupervisor>>,
+    ) -> Self {
         Self {
             chats: RefCell::new(IndexMap::new()),
             owners_changed: watch::Sender::new(0),
             turn_finalizations: QueuedTurnFinalizationTracker::new(),
             new_id: Box::new(new_id),
+            settlement,
         }
     }
 
@@ -170,15 +182,22 @@ impl ExecutionOwnership {
         }
     }
 
-    pub fn begin_shutdown(&self, reason: &AdmissionAbortReason) -> Vec<String> {
+    pub fn begin_shutdown(&self, _reason: &AdmissionAbortReason) -> Vec<String> {
         let mut owners = Vec::new();
         for (chat_id, state) in self.chats.borrow().iter() {
-            state.abort_admission(reason);
             if state.owns_execution() {
                 owners.push(chat_id.clone());
             }
         }
         owners
+    }
+
+    pub(crate) fn revoke_for_shutdown(&self, reason: &AdmissionAbortReason) {
+        let chats: Vec<_> = self.chats.borrow().keys().cloned().collect();
+        for chat in chats {
+            self.clear_chat(&chat, reason);
+            self.end_drain(&chat);
+        }
     }
 
     pub fn abort_admission(&self, chat_id: &str, reason: &AdmissionAbortReason) {
@@ -360,13 +379,16 @@ impl ExecutionOwnership {
             turn_id: Some((self.new_id)()),
             client_request_id: None,
         });
+        let attempt = Rc::new(QueueExecutionAttempt::new(identity, None));
+        if let Some(settlement) = &self.settlement {
+            settlement
+                .reserve_preparing(chat_id, &attempt)
+                .map_err(|_| ExecutionOwnershipError::DirectAlreadyOwned)?;
+        }
         state.owner = ChatOwner::Direct {
             reservation_id: reservation.reservation_id.clone(),
         };
-        state.turn = Some(OwnedTurn {
-            attempt: Rc::new(QueueExecutionAttempt::new(identity, None)),
-            admission,
-        });
+        state.turn = Some(OwnedTurn { attempt, admission });
         Ok(reservation)
     }
 
@@ -474,6 +496,11 @@ impl ExecutionOwnership {
         if state.turn.is_some() {
             return Err(ExecutionOwnershipError::AttemptAlreadyOwned);
         }
+        if let Some(settlement) = &self.settlement {
+            settlement
+                .reserve_preparing(chat_id, &attempt)
+                .map_err(|_| ExecutionOwnershipError::AttemptAlreadyOwned)?;
+        }
         let admission = Rc::new(ExecutionAdmission::default());
         state.turn = Some(OwnedTurn {
             attempt,
@@ -505,6 +532,7 @@ impl ExecutionOwnership {
                 state.owner = state.owner_after_reservation();
             }
         }
+        self.retire_producer_attempt(chat_id, attempt);
         self.gc(chat_id);
         true
     }
@@ -537,8 +565,21 @@ impl ExecutionOwnership {
                 _ => {}
             }
         }
+        self.retire_producer_attempt(chat_id, attempt);
         self.gc(chat_id);
         true
+    }
+
+    fn retire_producer_attempt(&self, chat_id: &str, attempt: &QueueExecutionAttempt) {
+        if let Some(settlement) = &self.settlement
+            && let Some(run) = attempt.identity().turn_id.as_deref()
+        {
+            settlement.retire_producer_attempt(chat_id, run);
+        }
+    }
+
+    pub(crate) fn capture_terminal_return(&self, chat: &str, run: &str) -> Option<TerminalReturn> {
+        self.settlement.as_ref()?.take_terminal_return(chat, run)
     }
 
     pub fn request_drain(&self, chat_id: &str) {

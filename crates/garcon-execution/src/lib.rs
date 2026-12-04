@@ -73,9 +73,9 @@ pub mod registered_working_directory;
 pub mod remote_client;
 mod remote_producer_budget;
 #[cfg(feature = "test-support")]
-pub use remote_producer_budget::{
-    Credit as TestRemoteProducerCredit, RemoteProducerBudget as TestRemoteProducerBudget,
-};
+pub type TestRemoteProducerCredit = remote_producer_budget::Credit<&'static str>;
+#[cfg(feature = "test-support")]
+pub type TestRemoteProducerBudget = remote_producer_budget::RemoteProducerBudget<&'static str>;
 pub mod runtime_router;
 pub mod runtime_router_errors;
 pub mod scheduled_prompts;

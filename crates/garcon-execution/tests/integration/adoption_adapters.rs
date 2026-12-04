@@ -473,14 +473,47 @@ impl RuntimeRouterLedger for IdleFacets {
     fn begin_run(&self, _: &str, _: &str) -> ExecutorResult<String> {
         unused()
     }
-    fn interrupt_run(&self, _: &str) -> ExecutorResult<()> {
+    fn publish_run_hook(
+        &self,
+        _: &str,
+        _: &garcon_ledger::producer_lease::ProducerLease,
+        _: &str,
+        _: garcon_execution::chat_owner::ProducerHookKind,
+        _: garcon_execution::chat_owner::ProducerHook,
+    ) -> ExecutorResult<()> {
         unused()
+    }
+    fn publish_producer_gap(
+        &self,
+        _: &str,
+        _: &garcon_ledger::producer_lease::ProducerLease,
+    ) -> ExecutorResult<()> {
+        unused()
+    }
+    fn interrupt_run(
+        &self,
+        _: &str,
+        _: Box<dyn FnOnce()>,
+    ) -> garcon_execution::types::LocalExecutionFuture<
+        'static,
+        garcon_execution::chat_owner::OwnerStop,
+    > {
+        Box::pin(async { unused() })
     }
     fn fail_run(
         &self,
         _: &str,
         _: &str,
+        _: garcon_execution::chat_owner::ProducerFailureSource,
         _: garcon_interface::producer::AgentRunFailureDetail,
+    ) -> ExecutorResult<()> {
+        unused()
+    }
+    fn fail_producer_binding(
+        &self,
+        _: &str,
+        _: &garcon_ledger::producer_lease::ProducerLease,
+        _: Option<(String, garcon_interface::producer::AgentRunFailureDetail)>,
     ) -> ExecutorResult<()> {
         unused()
     }

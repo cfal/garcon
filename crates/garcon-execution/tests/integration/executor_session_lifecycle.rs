@@ -387,7 +387,7 @@ async fn resumption_retries_an_interrupted_runs_captured_executor_and_handle() {
                 },
             };
             sessions.retain_or_abort_handle(TARGET, "test", &run, handle.clone());
-            assert!(sessions.abort_session(TARGET).unwrap());
+            assert!(sessions.abort_session(TARGET).await.unwrap());
             assert!(!ledger.is_run_active(TARGET, None));
             assert_eq!(port.attempts.borrow().len(), 1);
             port.available.set(true);

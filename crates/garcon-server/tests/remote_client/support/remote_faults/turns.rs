@@ -9,6 +9,9 @@ use garcon_base::{
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_chats::{
+    agent_ownership_journal::{
+        AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
+    },
     carryover::{
         context::CreateCarriedContextInput,
         outcome::{CarryOverNotice, CarryOverOutcome},
@@ -21,13 +24,14 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
+    chat_owner::ChatSupervisor,
     command_ledger::CommandLedger,
     directory::{AgentDirectory, ExecutionIntegrationDirectory},
     executor_manager_ports::ManagedRemoteExecutor,
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
-        AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
-        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
+        AgentRuntimeRouterOptions, LaunchContext, OwnerRuntimeLedger, RegisteredTurnRunner,
+        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats,
     },
     session_types::{PersistedChatExecutionConfig, StartSessionOptions},
     types::ExecutionOperationResult,
@@ -42,7 +46,7 @@ use garcon_interface::{
 use garcon_js::{OptionalNullable, SystemClock};
 use garcon_ledger::{
     contracts::{LedgerRowData, RunOrigin, RunOutcome, TranscriptView, TranscriptViewId},
-    service::{TranscriptCommitWork, TranscriptLedgerService},
+    service::{TranscriptCommitWork, TranscriptLedgerService, TranscriptLedgerServiceOptions},
     sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
@@ -81,8 +85,10 @@ pub fn start_options() -> StartSessionOptions {
 
 pub struct Turns {
     runner: RegisteredTurnRunner,
+    chats: Rc<ChatRegistry>,
     registry: Rc<AgentRegistry>,
     ledger: Rc<TranscriptLedgerService>,
+    owners: Rc<ChatSupervisor>,
     store: Rc<TranscriptLedgerStore>,
     changed: Rc<Notify>,
     _subscriptions: Vec<Subscription>,
@@ -90,6 +96,13 @@ pub struct Turns {
 
 impl Turns {
     pub async fn new(fixture: &Fixture) -> Rc<Self> {
+        Self::with_ledger_options(fixture, Default::default()).await
+    }
+
+    pub async fn with_ledger_options(
+        fixture: &Fixture,
+        ledger_options: TranscriptLedgerServiceOptions,
+    ) -> Rc<Self> {
         mark("opening the chat registry");
         let root = Path::new(&fixture.project);
         let chats = ChatRegistry::open(root).await.unwrap();
@@ -120,10 +133,7 @@ impl Turns {
                 },
             )
             .unwrap();
-        let ledger = Rc::new(TranscriptLedgerService::new(
-            store.clone(),
-            Default::default(),
-        ));
+        let ledger = Rc::new(TranscriptLedgerService::new(store.clone(), ledger_options));
         let ports = Rc::new(Ports {
             chats: chats.clone(),
             integration: fixture.integration().await,
@@ -131,11 +141,12 @@ impl Turns {
         });
         let directory = Rc::new(AgentDirectory::new(ports.clone()));
         let logger = Rc::new(create_logger("remote-turn-test"));
+        let owners = new_supervisor(root, &chats, &ledger).await;
         let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
             runtime: AgentRuntimeRouterOptions {
                 registry: ports,
                 directory: directory.clone(),
-                ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
+                ledger: Rc::new(OwnerRuntimeLedger::new(ledger.clone(), owners.clone())),
                 unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
             },
             directory: directory.clone(),
@@ -160,7 +171,7 @@ impl Turns {
             Rc::new(|_, _| vec![]),
         ));
         let runner = RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
-            chats,
+            chats: chats.clone(),
             directory,
             file_mentions: Rc::new(EmptyInputs),
             registry: registry.clone(),
@@ -181,7 +192,17 @@ impl Turns {
             ),
             ledger.subscribe(Rc::new({
                 let changed = changed.clone();
-                move |_| {
+                let owners = owners.clone();
+                move |event| {
+                    if let garcon_ledger::service::TranscriptCommitEvent::RunEnded {
+                        chat_id,
+                        run_id,
+                        ..
+                    } = event.as_ref()
+                    {
+                        // This fixture exercises link and owner settlement, not browser fanout.
+                        owners.complete_terminal_for_test(chat_id, run_id).unwrap();
+                    }
                     changed.notify_one();
                     TranscriptCommitWork::Complete(Ok(()))
                 }
@@ -197,19 +218,70 @@ impl Turns {
         ];
         Rc::new(Self {
             runner,
+            chats,
             registry,
             ledger,
+            owners,
             store,
             changed,
             _subscriptions: subscriptions,
         })
     }
 
+    pub fn registry(&self) -> &AgentRegistry {
+        &self.registry
+    }
+
+    pub fn ledger(&self) -> &TranscriptLedgerService {
+        &self.ledger
+    }
+
+    pub fn owners(&self) -> &ChatSupervisor {
+        &self.owners
+    }
+
     pub async fn start(&self, options: StartSessionOptions) -> ExecutionOperationResult<()> {
+        self.start_chat(CHAT, options).await
+    }
+
+    pub async fn start_chat(
+        &self,
+        chat: &str,
+        options: StartSessionOptions,
+    ) -> ExecutionOperationResult<()> {
         mark("starting the turn through the controller");
         self.runner
-            .start_session(CHAT, "Synthetic input", options)
+            .start_session(chat, "Synthetic input", options)
             .await
+    }
+
+    pub fn add_chat(&self, fixture: &Fixture, chat: &str) {
+        let mut entry = NewChatRegistryEntry::new(
+            ChatId::parse_str(chat).unwrap(),
+            AGENT.into(),
+            "fixture".into(),
+            fixture.project.clone(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        );
+        entry.entry.executor_id = OptionalNullable::some(fixture.client.id().into());
+        assert!(self.chats.add_chat(entry).unwrap());
+        self.store
+            .initialize_current_view(
+                chat,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    }
+
+    pub fn lease(&self, chat: &str) -> Rc<garcon_ledger::producer_lease::ProducerLease> {
+        self.registry.runtime_sessions().producer(chat).unwrap()
     }
 
     pub fn spawn_start(
@@ -220,11 +292,16 @@ impl Turns {
         tokio::task::spawn_local(async move { turns.start(options).await })
     }
 
-    pub fn stop(&self) {
+    pub async fn stop(&self) {
+        self.stop_chat(CHAT).await;
+    }
+
+    pub async fn stop_chat(&self, chat: &str) {
         assert!(
             self.registry
                 .runtime_sessions()
-                .abort_session(CHAT)
+                .abort_session(chat)
+                .await
                 .unwrap()
         );
     }
@@ -244,8 +321,12 @@ impl Turns {
     }
 
     pub fn rows(&self) -> Vec<LedgerRowData> {
+        self.rows_for(CHAT)
+    }
+
+    pub fn rows_for(&self, chat: &str) -> Vec<LedgerRowData> {
         self.store
-            .current_rows(CHAT)
+            .current_rows(chat)
             .unwrap()
             .into_iter()
             .map(|row| row.data)
@@ -274,9 +355,17 @@ impl Turns {
     }
 
     pub async fn wait_for_ends(&self, count: usize) {
+        self.wait_for_ends_for(CHAT, count).await;
+    }
+
+    pub async fn wait_for_ends_for(&self, chat: &str, count: usize) {
         mark(format!("waiting for {count} run-ended ledger rows"));
         loop {
-            let ended = self.ends().len();
+            let ended = self
+                .rows_for(chat)
+                .iter()
+                .filter(|row| matches!(row, LedgerRowData::RunEnded { .. }))
+                .count();
             if ended >= count {
                 assert_eq!(ended, count);
                 return;
@@ -284,6 +373,27 @@ impl Turns {
             self.changed.notified().await;
         }
     }
+}
+
+pub async fn new_supervisor(
+    root: &Path,
+    chats: &Rc<ChatRegistry>,
+    ledger: &Rc<TranscriptLedgerService>,
+) -> Rc<ChatSupervisor> {
+    Rc::new(ChatSupervisor::new(
+        chats.clone(),
+        AgentOwnershipJournal::open(
+            root,
+            chats.clone(),
+            Rc::new(EmptyInputs),
+            Rc::new(EmptyInputs),
+            Rc::new(|_| true),
+            Default::default(),
+        )
+        .await
+        .unwrap(),
+        ledger.take_ledger_writer().unwrap(),
+    ))
 }
 
 struct Ports {
@@ -363,6 +473,19 @@ impl TranscriptViewAdoption for CurrentView {
 }
 
 struct EmptyInputs;
+
+impl OwnershipAgentDirectory for EmptyInputs {
+    fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+        None
+    }
+}
+
+#[async_trait(?Send)]
+impl OwnershipLedger for EmptyInputs {
+    async fn delete_chat(&self, _: &str) -> ExecutorResult<()> {
+        Err("unexpected ownership deletion in a remote turn fixture".into())
+    }
+}
 
 #[async_trait(?Send)]
 impl ResolveFileMentions for EmptyInputs {

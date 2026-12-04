@@ -470,6 +470,65 @@ fn tlv5_l12_01_transcript_core_does_not_select_providers_or_parse_native_formats
 }
 
 #[test]
+fn remote_transcript_ingress_has_one_serving_consumer() {
+    #[derive(Default)]
+    struct Consumers(Vec<String>);
+
+    impl<'ast> Visit<'ast> for Consumers {
+        fn visit_item(&mut self, item: &'ast syn::Item) {
+            if !item_attrs(item).iter().any(compiled_only_for_tests) {
+                syn::visit::visit_item(self, item);
+            }
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            // The method also identifies implementations using a renamed trait import.
+            if item.trait_.is_some()
+                && item.items.iter().any(|member| {
+                    matches!(member, syn::ImplItem::Fn(method)
+                        if method.sig.ident == "try_offer")
+                })
+            {
+                let syn::Type::Path(ty) = item.self_ty.as_ref() else {
+                    panic!("Unexpected producer consumer type");
+                };
+                self.0
+                    .push(ty.path.segments.last().unwrap().ident.to_string());
+            }
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
+
+    let mut consumers = Vec::new();
+    for (_, path) in crate_sources() {
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(!source.contains("publish_with_disposition"), "{path:?}");
+        if !source.contains("try_offer") {
+            continue;
+        }
+        let file = syn::parse_file(&source).unwrap();
+        if file.attrs.iter().any(compiled_only_for_tests) {
+            continue;
+        }
+        let mut found = Consumers::default();
+        found.visit_file(&file);
+        consumers.extend(
+            found
+                .0
+                .into_iter()
+                .map(|name| (path.strip_prefix(crates_root()).unwrap().to_owned(), name)),
+        );
+    }
+    assert_eq!(
+        consumers,
+        [(
+            PathBuf::from("garcon-execution/src/producer_bindings.rs"),
+            "BindingConsumer".into()
+        )]
+    );
+}
+
+#[test]
 fn routes_transcript_events_through_concrete_operation_publishers() {
     let shared = crates_root().join("garcon-agents-common/src");
     assert!(!shared.join("execution/run_tracker.rs").exists());
@@ -1666,7 +1725,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
     ("garcon-contract", [0, 0, 43, 0, 1, 1]),
     ("garcon-controller", [0, 0, 3, 0, 0, 0]),
-    ("garcon-execution", [0, 0, 21, 0, 0, 2]),
+    ("garcon-execution", [0, 0, 22, 0, 0, 2]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
     ("garcon-http", [0, 0, 21, 0, 0, 2]),
     ("garcon-interface", [0, 0, 0, 0, 0, 0]),

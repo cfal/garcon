@@ -1407,6 +1407,7 @@ dependencies = [
  "garcon-cases",
  "garcon-chats",
  "garcon-contract",
+ "garcon-execution",
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",

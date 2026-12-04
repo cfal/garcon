@@ -14,7 +14,9 @@ use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
 use garcon_base::{
     executor_disconnect::as_agent_call_error, log::Logger, subscription::Subscription,
 };
-use garcon_contract::chat_types::ChatMessage;
+use garcon_contract::{
+    chat_types::ChatMessage, transcript_notice_details::is_publication_gap_notice_detail,
+};
 use garcon_executor::testing::WorkerFixtureRelayOptions;
 use garcon_interface::{
     errors::{
@@ -33,10 +35,12 @@ use garcon_interface::{
     services::AgentLifecycle,
 };
 use garcon_js::json::parse;
+use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
 use remote_faults::{
     Fixture, FixtureLimits, NativeProvider, StartPause, assert_unknown, assistant_row, cancelled,
     chat, context, in_both_directions, in_both_directions_with_limits,
     in_both_directions_with_logger, in_both_directions_with_provider, start,
+    turns::{Turns, start_options},
 };
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
@@ -64,6 +68,25 @@ fn watch(
     (receive, subscription)
 }
 
+fn durable_output(rows: &[LedgerRowData]) -> Vec<&str> {
+    rows.iter()
+        .filter_map(|row| match row {
+            LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(message),
+            } => Some(message.content.as_str()),
+            LedgerRowData::Notice {
+                detail: LedgerNoticeDetail::Other(detail),
+                ..
+            } if is_publication_gap_notice_detail(detail.as_value()) => Some("gap"),
+            LedgerRowData::RunEnded {
+                outcome: RunOutcome::Finished,
+                ..
+            } => Some("ended"),
+            _ => None,
+        })
+        .collect()
+}
+
 async fn start_turn(fixture: &Fixture) -> Rc<AgentIntegration> {
     let integration = fixture.integration().await;
     let ctx = context(&integration, &fixture.project, RUN).await;
@@ -74,7 +97,10 @@ async fn start_turn(fixture: &Fixture) -> Rc<AgentIntegration> {
 remote_fault_test! {
 async fn a_short_disconnect_resumes_one_binding_and_delivers_gap_output_once() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
-        let integration = start_turn(fixture).await;
+        let turns = Turns::new(fixture).await;
+        turns.start(start_options()).await.unwrap();
+        let run = turns.run_id();
+        let integration = fixture.integration().await;
         let (mut notes, _subscription) = watch(&integration);
         let changes = Rc::new(RefCell::new(Vec::new()));
         let observed = changes.clone();
@@ -105,8 +131,9 @@ async fn a_short_disconnect_resumes_one_binding_and_delivers_gap_output_once() {
         description.release();
         fixture.ready_after(Some(&old.id)).await;
         publish("after");
-        native.end(0, RUN.into());
+        native.end(0, run.clone());
         fixture.round_trip().await;
+        turns.wait_for_ends(1).await;
         assert_eq!(
             *changes.borrow(),
             [
@@ -126,13 +153,14 @@ async fn a_short_disconnect_resumes_one_binding_and_delivers_gap_output_once() {
                     }
                 }
                 ProviderEvent(AgentProducerEvent::RunEnded { run_id, .. }) => {
-                    assert_eq!(run_id, RUN);
+                    assert_eq!(run_id, run);
                     items.push("ended".into());
                 }
                 note => panic!("unexpected event {note:?}"),
             }
         }
         assert_eq!(items, ["before", "during", "after", "ended"]);
+        assert_eq!(durable_output(&turns.rows()), ["before", "during", "after", "ended"]);
         assert_eq!(native.publishers.borrow().len(), 1);
         assert_eq!(native.aborts.get(), 0);
     })
@@ -808,7 +836,15 @@ async fn replay_backlog(bounded_retention: bool) {
         ..Default::default()
     };
     in_both_directions_with_limits(limits, NativeProvider::install, async |fixture, native| {
-        let integration = start_turn(fixture).await;
+        let (integration, turns, run) = if bounded_retention {
+            let turns = Turns::new(fixture).await;
+            turns.start(start_options()).await.unwrap();
+            let run = turns.run_id();
+            (fixture.integration().await, Some(turns), run)
+        } else {
+            // The large burst stresses session queue and relay replay, not SQLite throughput.
+            (start_turn(fixture).await, None, RUN.into())
+        };
         let old = fixture.controller.current().unwrap();
         let worker = fixture.worker_link.current().unwrap();
         let (mut notes, _subscription) = watch(&integration);
@@ -847,7 +883,7 @@ async fn replay_backlog(bounded_retention: bool) {
                 },
             );
         }
-        native.end(0, RUN.into());
+        native.end(0, run.clone());
         let started = std::time::Instant::now();
         let replay = async {
             remote_faults::mark("waiting for the first replacement primary session");
@@ -875,7 +911,7 @@ async fn replay_backlog(bounded_retention: bool) {
                         ControlEvent(Control::PublicationGap)
                     ));
                 }
-                replayed_indices(&mut notes).await
+                replayed_indices(&mut notes, &run).await
             };
             let indices = tokio::select! {
                 biased;
@@ -899,6 +935,17 @@ async fn replay_backlog(bounded_retention: bool) {
             assert_eq!(indices.len(), count);
         }
         assert!(indices.iter().copied().eq(count - indices.len()..count));
+        if let Some(turns) = turns {
+            turns.wait_for_ends(1).await;
+            let rows = turns.rows();
+            let output = durable_output(&rows);
+            let ["gap", bodies @ .., "ended"] = output.as_slice() else {
+                panic!("expected a durable gap, retained rows, then terminal");
+            };
+            assert!(bodies.iter().copied().eq(indices.iter().map(|index| {
+                format!("{index}:{padding}")
+            })));
+        }
         assert_eq!(fixture.controller.current().unwrap().id, replacement);
         assert!(replacements.try_recv().is_err());
         assert!(notes.try_recv().is_err());
@@ -908,12 +955,13 @@ async fn replay_backlog(bounded_retention: bool) {
 
 async fn replayed_indices(
     notes: &mut mpsc::UnboundedReceiver<AgentProducerNotification>,
+    expected_run: &str,
 ) -> Vec<usize> {
     let mut indices = Vec::new();
     loop {
         match notes.recv().await.unwrap().event {
             ProviderEvent(AgentProducerEvent::RunEnded { run_id, .. }) => {
-                assert_eq!(run_id, RUN);
+                assert_eq!(run_id, expected_run);
                 return indices;
             }
             ProviderEvent(AgentProducerEvent::Rows { rows }) => {

@@ -16,6 +16,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
@@ -80,8 +81,8 @@ use crate::{
     turn_terminal_settlement::{
         AgentTurnSettlementOutcome, InterruptAgentTurnHost, TerminalProjection,
         TerminalSettlementDependencies, TerminalSettlementHost, TurnEventMetadata,
-        WorkingDirectorySettlement, WorkingDirectorySettlementPort, interrupt_agent_turn,
-        settle_agent_turn,
+        WorkingDirectorySettlement, WorkingDirectorySettlementPort, interrupt_agent_turn_at_marker,
+        settle_agent_turn_with_return,
     },
     types::*,
 };
@@ -176,6 +177,12 @@ enum CoordinatorEvent<'a> {
         ChatStopIntent,
         Option<&'a TurnIdentity>,
     ),
+    StopAtMarker(
+        &'a str,
+        ChatStopIntent,
+        Option<&'a TurnIdentity>,
+        &'a StopPublication,
+    ),
     ChatIdle(&'a str),
     ProjectUnavailable(&'a str, &'a DomainError),
     TurnFailed(&'a str, &'a str, &'a RunAgentTurnOptions),
@@ -184,6 +191,8 @@ enum CoordinatorEvent<'a> {
     InputAccepted(&'a str, Option<&'a str>),
     TurnStarted(&'a str, &'a str),
 }
+
+pub type StopPublication = Shared<LocalBoxFuture<'static, ChatStopOutcome>>;
 
 type Listener = dyn for<'a> Fn(CoordinatorEvent<'a>) -> ExecutionOperationResult<()>;
 
@@ -291,7 +300,7 @@ impl DiagnosticError for SharedCoordinatorError {
     }
 }
 
-fn shared_error(error: AdmissionAbortReason) -> Box<dyn Error> {
+pub(crate) fn shared_error(error: AdmissionAbortReason) -> Box<dyn Error> {
     Rc::try_unwrap(error).unwrap_or_else(|shared| Box::new(SharedCoordinatorError(shared)))
 }
 
@@ -349,11 +358,32 @@ impl ChatExecutionStartup {
         is_chat_running: impl Fn(&str) -> bool + 'static,
         new_id: impl Fn() -> String + 'static,
     ) -> Self {
+        Self::with_settlement(repository, is_chat_running, new_id, None)
+    }
+
+    pub fn with_chat_owners(
+        repository: Rc<dyn ChatExecutionControlRepository>,
+        is_chat_running: impl Fn(&str) -> bool + 'static,
+        new_id: impl Fn() -> String + 'static,
+        chat_owners: Rc<crate::chat_owner::ChatSupervisor>,
+    ) -> Self {
+        Self::with_settlement(repository, is_chat_running, new_id, Some(chat_owners))
+    }
+
+    fn with_settlement(
+        repository: Rc<dyn ChatExecutionControlRepository>,
+        is_chat_running: impl Fn(&str) -> bool + 'static,
+        new_id: impl Fn() -> String + 'static,
+        settlement: Option<Rc<crate::chat_owner::ChatSupervisor>>,
+    ) -> Self {
         let new_id: Rc<dyn Fn() -> String> = Rc::new(new_id);
-        let ownership = Rc::new(ExecutionOwnership::new({
-            let new_id = new_id.clone();
-            move || new_id()
-        }));
+        let ownership = Rc::new(ExecutionOwnership::with_settlement(
+            {
+                let new_id = new_id.clone();
+                move || new_id()
+            },
+            settlement,
+        ));
         Self(Rc::new(ExecutionReadState {
             locks: Rc::new(KeyedLock::new()),
             ownership,
@@ -602,6 +632,25 @@ impl ChatExecutionCoordinator {
         })
     }
 
+    pub fn on_stop_at_marker(
+        &self,
+        callback: impl Fn(
+            &str,
+            ChatStopIntent,
+            Option<&TurnIdentity>,
+            StopPublication,
+        ) -> ExecutionOperationResult<()>
+        + 'static,
+    ) -> Subscription {
+        self.listen(move |event| {
+            if let CoordinatorEvent::StopAtMarker(chat, intent, turn, pending) = event {
+                callback(chat, intent, turn, pending.clone())
+            } else {
+                Ok(())
+            }
+        })
+    }
+
     pub fn on_chat_idle(
         &self,
         callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static,
@@ -794,7 +843,6 @@ impl ChatExecutionCoordinator {
     }
 
     pub async fn abort_for_shutdown(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
-        self.ownership.abort_admission(chat_id, &shutdown_reason());
         Ok(is_stop_satisfied(
             self.request_stop(chat_id, ChatStopIntent::Stop)
                 .wait()
@@ -804,6 +852,10 @@ impl ChatExecutionCoordinator {
 
     pub async fn wait_for_execution_owners(&self) {
         self.ownership.wait_for_owners().await;
+    }
+
+    pub fn retire_for_shutdown(&self) {
+        self.ownership.revoke_for_shutdown(&shutdown_reason());
     }
 
     pub async fn wait_for_dispatches(&self) -> ExecutionOperationResult<()> {
@@ -822,7 +874,8 @@ impl ChatExecutionCoordinator {
         turn: Option<&TurnEventMetadata>,
         outcome: AgentTurnSettlementOutcome,
     ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
-        self.settle_terminal(chat_id, turn, outcome, None).await
+        self.settle_terminal(chat_id, turn, outcome, None, None)
+            .await
     }
 
     pub async fn settle_projected_terminal(
@@ -830,13 +883,32 @@ impl ChatExecutionCoordinator {
         projection: &TerminalProjection,
         outcome: AgentTurnSettlementOutcome,
     ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        self.settle_projected_terminal_with_return(projection, outcome, None)
+            .await
+    }
+
+    pub async fn settle_projected_terminal_with_return(
+        &self,
+        projection: &TerminalProjection,
+        outcome: AgentTurnSettlementOutcome,
+        continuation: Option<crate::chat_owner::TerminalReturn>,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
         self.settle_terminal(
             projection.chat_id(),
             projection.turn(),
             outcome,
             Some(projection),
+            continuation,
         )
         .await
+    }
+
+    pub fn capture_terminal_return(
+        &self,
+        projection: &TerminalProjection,
+    ) -> Option<crate::chat_owner::TerminalReturn> {
+        self.ownership
+            .capture_terminal_return(projection.chat_id(), projection.turn()?.turn_id.as_deref()?)
     }
 
     async fn settle_terminal(
@@ -845,6 +917,7 @@ impl ChatExecutionCoordinator {
         turn: Option<&TurnEventMetadata>,
         outcome: AgentTurnSettlementOutcome,
         projection: Option<&TerminalProjection>,
+        continuation: Option<crate::chat_owner::TerminalReturn>,
     ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
         if !self.options.host.chat_exists(chat_id) {
             let identity = turn.map(TurnEventMetadata::identity);
@@ -855,7 +928,7 @@ impl ChatExecutionCoordinator {
             }
             return Ok(WorkingDirectorySettlement::Settled);
         }
-        settle_agent_turn(
+        settle_agent_turn_with_return(
             TerminalSettlementDependencies {
                 ownership: &self.ownership,
                 control: self.controls.as_ref(),
@@ -868,6 +941,7 @@ impl ChatExecutionCoordinator {
             chat_id,
             turn,
             outcome,
+            continuation,
         )
         .await
     }
@@ -1667,6 +1741,11 @@ impl ChatExecutionCoordinator {
         let owner = self.owned();
         let chat = chat_id.to_owned();
         let running = task.clone();
+        let (project, projection) = oneshot::channel();
+        let projection = async move { projection.await.unwrap_or(ChatStopOutcome::Failed) }
+            .boxed_local()
+            .shared();
+        let positioned = Rc::new(Cell::new(false));
         let mut guard = TrackedTaskGuard::new(running.clone(), {
             let owner = owner.clone();
             let chat = chat.clone();
@@ -1683,7 +1762,30 @@ impl ChatExecutionCoordinator {
         let mut interrupt = Box::pin(contain_future("execution.stop.interrupt", {
             let owner = owner.clone();
             let chat = chat.clone();
-            async move { interrupt_agent_turn(&owner.ownership, owner.as_ref(), &chat).await }
+            let position = {
+                let owner = owner.clone();
+                let chat = chat.clone();
+                let turn = interrupted.clone();
+                let positioned = positioned.clone();
+                Box::new(move || {
+                    positioned.set(true);
+                    if let Err(error) = owner.emit(CoordinatorEvent::StopAtMarker(
+                        &chat,
+                        intent,
+                        turn.as_ref(),
+                        &projection,
+                    )) {
+                        owner
+                            .options
+                            .unhandled_rejections
+                            .report(execution_error_input(error.as_ref()));
+                    }
+                })
+            };
+            async move {
+                interrupt_agent_turn_at_marker(&owner.ownership, owner.as_ref(), &chat, position)
+                    .await
+            }
         }));
         let first = poll_once(interrupt.as_mut());
         tokio::task::spawn_local(async move {
@@ -1714,12 +1816,17 @@ impl ChatExecutionCoordinator {
                         ChatStopOutcome::Failed
                     }
                 };
-                let result = owner.emit(CoordinatorEvent::SessionStopped(
-                    &chat,
-                    outcome,
-                    intent,
-                    interrupted.as_ref(),
-                ));
+                let result = if positioned.get() {
+                    let _ = project.send(outcome);
+                    Ok(())
+                } else {
+                    owner.emit(CoordinatorEvent::SessionStopped(
+                        &chat,
+                        outcome,
+                        intent,
+                        interrupted.as_ref(),
+                    ))
+                };
                 if outcome == ChatStopOutcome::InterruptRequested
                     && let Some(run) = interrupted
                         .as_ref()
@@ -2035,6 +2142,32 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
             microtask_hop().await;
         }
         Ok(acknowledged)
+    }
+
+    async fn abort_at_marker(
+        &self,
+        chat: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<bool> {
+        let acknowledged = self
+            .turn_runner
+            .abort_session_at_marker(chat, marker)
+            .await?;
+        if self.shutting_down.get() {
+            microtask_hop().await;
+        }
+        Ok(acknowledged)
+    }
+
+    async fn position_idle_stop(
+        &self,
+        chat: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<()> {
+        self.turn_runner
+            .abort_session_at_marker(chat, marker)
+            .await
+            .map(|_| ())
     }
 
     fn retire(

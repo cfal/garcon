@@ -26,8 +26,8 @@ use garcon_execution::{
     directory::{AgentDirectory, ExecutionIntegrationDirectory},
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
-        AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
-        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
+        AgentRuntimeRouterOptions, LaunchContext, OwnerRuntimeLedger, RegisteredTurnRunner,
+        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats,
     },
     session_types::{CompactSessionOptions, PersistedChatExecutionConfig},
     types::ExecutionOperationResult,
@@ -56,7 +56,7 @@ use garcon_ledger::{
         TranscriptFrozenHistory,
     },
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptViewId},
-    service::TranscriptLedgerService,
+    service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     sqlite_operations::LedgerResult,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
@@ -68,12 +68,14 @@ use garcon_stores::api_providers::{
     endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
 };
 use serde_json::json;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     remote_fault_test,
     support::remote_faults::{
         AGENT, Fixture, Provider, assistant_row, in_both_directions_with_provider,
+        turns::new_supervisor,
     },
 };
 
@@ -339,11 +341,26 @@ async fn check_sources(
             on_adopted: None,
         }));
         let logger = Rc::new(create_logger("test"));
+        let owners = new_supervisor(root, &chats, &ledger).await;
+        let ended = Rc::new(Notify::new());
+        let _terminal = ledger.subscribe(Rc::new({
+            let (owners, ended) = (owners.clone(), ended.clone());
+            move |event| {
+                if let TranscriptCommitEvent::RunEnded {
+                    chat_id, run_id, ..
+                } = event.as_ref()
+                {
+                    owners.complete_terminal_for_test(chat_id, run_id).unwrap();
+                    ended.notify_one();
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }
+        }));
         let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
             runtime: AgentRuntimeRouterOptions {
                 registry: Rc::new(RouterChats(chats.clone())),
                 directory: directory.clone(),
-                ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
+                ledger: Rc::new(OwnerRuntimeLedger::new(ledger.clone(), owners)),
                 unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
             },
             directory: directory.clone(),
@@ -432,6 +449,7 @@ async fn check_sources(
         if let Some(remote) = remote {
             remote.round_trip().await;
         }
+        ended.notified().await;
         assert!(ledger.active_run_id(CHAT).is_none());
         let reopened = TranscriptLedgerStore::new(ledger_path, Default::default()).unwrap();
         assert!(matches!(

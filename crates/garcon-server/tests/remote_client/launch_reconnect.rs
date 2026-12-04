@@ -27,7 +27,7 @@ use garcon_interface::{
         AgentProducerNotification, AgentProducerNotificationEvent,
         AgentProviderPermissionLifecycle,
     },
-    resources::{ExecutorCallOptions, ExecutorResult},
+    resources::{AgentProducerBinding, ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::{json::parse, performance_now_ms};
 use garcon_ledger::contracts::{LedgerRowData, RunOrigin, RunOutcome};
@@ -110,7 +110,7 @@ async fn stop_cancels_a_turn_held_for_a_reconnecting_executor_without_starting_i
         }));
         assert_start_waits_for_reconnect(&turns, launch.as_mut()).await;
         admission.0.cancel();
-        turns.stop();
+        turns.stop().await;
         launch.await.unwrap_err();
         description.release();
         fixture.ready_after(Some(&old)).await;
@@ -361,7 +361,7 @@ async fn a_stop_on_a_live_link_whose_start_reply_is_then_lost_stops_the_turn_onc
         });
         let signal = entry.await.unwrap();
         admission.0.cancel();
-        turns.stop();
+        turns.stop().await;
         let _ = launch.await.unwrap();
         signal.cancelled().await;
         let mut lost = fixture
@@ -397,7 +397,7 @@ async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it
         fixture.ready_after(Some(&old)).await;
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
         finish_start.send(()).unwrap();
-        turns.stop();
+        turns.stop().await;
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
         assert_eq!(fixture.provider.launches.get(), 1);
@@ -426,7 +426,7 @@ async fn stop_after_lost_reply(during_gap: bool) {
         drop(setup);
         assert!(turns.running());
         if during_gap {
-            turns.stop();
+            turns.stop().await;
             assert_eq!(fixture.provider.aborts.get(), 0);
             description.release();
             fixture.ready_after(Some(&old.session.id)).await;
@@ -434,7 +434,7 @@ async fn stop_after_lost_reply(during_gap: bool) {
             description.release();
             fixture.ready_after(Some(&old.session.id)).await;
             assert!(turns.running());
-            turns.stop();
+            turns.stop().await;
         }
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
@@ -482,7 +482,7 @@ async fn a_start_whose_reply_the_worker_could_not_deliver_keeps_running_and_stop
         assert!(refused.get());
         assert_eq!(fixture.worker_link.current().unwrap().id, old.id);
         assert!(turns.running());
-        turns.stop();
+        turns.stop().await;
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
         assert_eq!(fixture.provider.launches.get(), 1);
@@ -530,7 +530,7 @@ async fn a_start_lost_as_it_is_sent_runs_once_after_the_executor_reconnects_and_
         let second = sent.recv().await.unwrap();
         assert_eq!(first.body["request"], second.body["request"]);
         assert_ne!(first.session.id, second.session.id);
-        turns.stop();
+        turns.stop().await;
         abort.recv().await.unwrap();
         fixture.round_trip().await;
         assert_eq!(fixture.provider.launches.get(), 1);
@@ -628,7 +628,7 @@ async fn stop_while_native_admission_is_unsettled(after_reconnect: bool) {
             fixture.ready_after(Some(&old)).await;
         }
         admission.0.cancel();
-        turns.stop();
+        turns.stop().await;
         if let Some(description) = description {
             description.release();
             fixture.ready_after(Some(&old)).await;
@@ -678,7 +678,7 @@ async fn a_new_turn_cancels_an_earlier_start_still_in_admission_whose_call_was_l
         old.close(None);
         first.await.unwrap().unwrap();
         fixture.ready_after(Some(&old.id)).await;
-        turns.stop();
+        turns.stop().await;
         assert!(
             !first_admission.is_cancelled(),
             "Stop cannot name a lost start made without an admission signal"
@@ -734,7 +734,7 @@ async fn stop_during_the_gap_suppresses_the_relaunch_of_a_start_the_worker_never
         let description = setup.recv().await.unwrap();
         drop(setup);
         admission.0.cancel();
-        turns.stop();
+        turns.stop().await;
         description.release();
         fixture.ready_after(Some(&old.session.id)).await;
         fixture.round_trip().await;
@@ -895,7 +895,7 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
         description.release();
         fixture.primary_ready_after(&old).await;
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
-        turns.stop();
+        turns.stop().await;
         aborted.recv().await.unwrap();
         turns.drain_commits().await;
         let (entered, entry) = oneshot::channel();
@@ -927,7 +927,7 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
         assert!(!second.is_finished());
         release.send(()).unwrap();
         second.await.unwrap().unwrap();
-        turns.stop();
+        turns.stop().await;
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
         assert_eq!(native.aborts.get(), 2);
@@ -1200,9 +1200,15 @@ async fn stop_cancels_a_lost_start_still_in_native_admission() {
 remote_fault_test! {
 async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twice() {
     in_both_directions(async |fixture| {
+        let turns = Turns::new(fixture).await;
         let integration = fixture.integration().await;
-        let ctx = context(&integration, &fixture.project, "lost-success").await;
-        let binding = ctx.producer_binding.clone();
+        let mut start_request = fixture.from_controller.hold("request", "execution.start");
+        let launch = turns.spawn_start(start_options());
+        let request = start_request.recv().await.unwrap();
+        let binding: AgentProducerBinding = serde_json::from_value(request.body["request"]["producerBinding"].clone()).unwrap();
+        let notice_count = || turns.rows().iter().filter(|row| matches!(row,
+            LedgerRowData::Notice { message, .. } if message == "Synthetic retained row"
+        )).count();
         let notices = Rc::new(Cell::new(0));
         let (publish, mut notifications) = mpsc::unbounded_channel();
         let _listen = Subscription::new(integration.producers.subscribe(Rc::new({
@@ -1223,21 +1229,22 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         fixture.provider.publish(AgentProducerNotification {
             binding: binding.clone(),
             event: AgentProducerNotificationEvent::Provider(AgentProducerEvent::Notice {
-                run_id: ctx.run_id.clone(),
+                run_id: turns.run_id(),
                 title: None,
                 content: "Synthetic retained row".into(),
             }),
         });
         let old_notice = held.recv().await.unwrap();
         assert_eq!(notices.get(), 0);
+        assert_eq!(notice_count(), 0);
         drop(held);
         let mut lost_reply = fixture
             .from_worker
             .disconnect_once("result", "execution.start");
-        let mut launch = Box::pin(integration.execution.start(start(ctx), None));
-        assert!(poll!(&mut launch).is_pending());
+        request.release();
         let lost = lost_reply.recv().await.unwrap();
-        assert_unknown(launch.await.unwrap_err().as_ref());
+        launch.await.unwrap().unwrap();
+        assert!(turns.running());
         fixture.ready_after(Some(&lost.session.id)).await;
         let AgentProducerNotificationEvent::Control(AgentProducerControlEvent::LaunchSettled {
             outcome: AgentLaunchOutcome::Started { handle },
@@ -1251,6 +1258,7 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
             1,
             "launch settled before the retained notice replayed"
         );
+        assert_eq!(notice_count(), 1);
         assert_eq!(serde_json::to_value(&handle).unwrap(), lost.body["value"]);
         old_notice.replay_on(&fixture.worker_link.current().unwrap());
         fixture.round_trip().await;
@@ -1259,7 +1267,13 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
             1,
             "a stale sequence published a duplicate notice"
         );
-        assert!(integration.execution.abort(handle, None).await.unwrap());
+        assert_eq!(notice_count(), 1);
+        let mut abort = fixture.from_worker.observe("result", "execution.abort");
+        turns.stop().await;
+        abort.recv().await.unwrap();
+        assert_interrupted(&turns);
+        assert_eq!(notice_count(), 1);
+        assert_eq!(notices.get(), 1);
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
         assert!(notifications.try_recv().is_err());

@@ -770,3 +770,154 @@ async fn sealed_surface_drains_registered_row_publication_before_closing_the_led
         })
         .await;
 }
+
+#[tokio::test]
+async fn timed_out_background_drain_retires_terminal_and_flushes_the_registered_prefix() {
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::open(true).await;
+            let (hold_run, run_ready) = oneshot::channel();
+            f.provider.held_terminal.set(Some(hold_run));
+            let (status, _, started) = f
+                .http(
+                    "POST",
+                    "run",
+                    json!({
+                        "chatId": CHAT, "transcriptViewId": f.view.as_str(),
+                        "clientRequestId": RUN_REQUEST, "clientMessageId": "provider-input",
+                        "command": "Synthetic provider input",
+                    }),
+                )
+                .await;
+            assert_eq!(status, 202, "{started}");
+            let run = timeout(WAIT, run_ready).await.unwrap().unwrap();
+
+            let after = disk_rows(&f.db).len();
+            let mut a = Browser::connect(&f.controller).await;
+            let mut b = Browser::connect(&f.controller).await;
+            subscribe(&mut a, CHAT, &f.view, after).await;
+            subscribe(&mut b, CHAT, &f.view, after).await;
+            let surface = f.controller.resources.chats.take().unwrap();
+            let wiring = surface.wiring_for_test().clone();
+            let coordinator = surface.execution.runtime.coordinator.clone();
+            let owners = surface.execution.runtime.chat_owners.clone();
+            let (entered, holding) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            wiring.schedule_chat_task_for_test(CHAT, async move {
+                entered.send(()).unwrap();
+                held.await.unwrap();
+                Ok(())
+            });
+            timeout(WAIT, holding).await.unwrap().unwrap();
+
+            run.finish().unwrap();
+            let row = input(CHAT, &f.view, "row-after-terminal-before-seal");
+            let receipt = surface
+                .chat_rows_for_test()
+                .add_row(row.clone(), &CancellationToken::new())
+                .await
+                .unwrap();
+            let durable = disk_rows(&f.db);
+            check_receipt(&row, &receipt, &durable);
+            assert_eq!(durable.len(), after + 2);
+            let terminal_row = decode_ledger_row(&durable[after]).unwrap();
+            let terminal_ordinal = terminal_row.ordinal;
+            assert!(matches!(terminal_row.data, LedgerRowData::RunEnded { .. }));
+            f.ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+            let mut fanout = wiring.capture_commit_fanout(CHAT);
+            assert!(poll!(&mut fanout).is_pending());
+            assert!(coordinator.owns_execution(CHAT));
+            assert_eq!(owners.active_slots_for_test(), 1);
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            const SENTINEL: u64 = 742;
+            wiring.notify_chat_preambles_invalidated(&chat, SENTINEL);
+
+            let quiesced = surface.quiesce_execution();
+            let mut flushes = Vec::new();
+            let mut dispose = Box::pin(surface.dispose_with_flushes(quiesced, &mut flushes, WAIT));
+            tokio::time::pause();
+            assert!(poll!(&mut dispose).is_pending());
+            tokio::time::advance(WAIT + std::time::Duration::from_millis(1)).await;
+            assert!(poll!(&mut dispose).is_pending());
+            tokio::time::resume();
+            timeout(WAIT, async {
+                while owners.active_slots_for_test() != 0 {
+                    assert!(poll!(&mut dispose).is_pending());
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("owner drain waited for the held terminal continuation");
+            assert!(!coordinator.owns_execution(CHAT));
+            assert!(f.store.high_watermark(CHAT).is_ok());
+            assert!(poll!(&mut fanout).is_pending());
+            release.send(()).unwrap();
+
+            let (result, ()) = timeout(WAIT, async {
+                tokio::join!(dispose, async {
+                    for (index, browser) in [a, b].into_iter().enumerate() {
+                        let mut history = SocketHistory::new(browser);
+                        loop {
+                            let frame =
+                                history.next_matching(&["chat-preambles-invalidated"]).await;
+                            if frame["chatId"] == CHAT && frame["revision"] == SENTINEL {
+                                break;
+                            }
+                        }
+                        let rows = history
+                            .frames
+                            .iter()
+                            .filter(|frame| {
+                                frame["type"] == "chat-messages" && frame["chatId"] == CHAT
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(rows.len(), 2, "{:?}", history.frames);
+                        check_frame(rows[0], &f.view, &durable[after]);
+                        check_frame(rows[1], &f.view, &durable[after + 1]);
+                        let mut prior = None;
+                        let mut finishes = 0;
+                        for frame in history
+                            .frames
+                            .iter()
+                            .filter(|frame| frame["chatId"] == CHAT)
+                        {
+                            match frame["type"].as_str().unwrap() {
+                                "chat-messages" if frame["lastOrdinal"] == terminal_ordinal => {
+                                    prior = frame["turnId"].as_str();
+                                }
+                                "agent-run-finished" => {
+                                    assert!(prior.is_some(), "finish preceded the terminal row");
+                                    assert_eq!(frame["turnId"].as_str(), prior);
+                                    assert_eq!(frame["clientRequestId"], RUN_REQUEST);
+                                    finishes += 1;
+                                }
+                                "agent-run-failed" => panic!("unexpected failure frame: {frame}"),
+                                _ => {}
+                            }
+                        }
+                        assert_eq!(finishes, 1, "timed drain lost or repeated the terminal");
+                        check_idle_history(&history.frames, terminal_ordinal as usize).unwrap();
+                        eprintln!(
+                            "timed shutdown socket {}: {}",
+                            index + 1,
+                            json!(history.frames)
+                        );
+                    }
+                    fanout.await;
+                })
+            })
+            .await
+            .expect("owner drain or registered publication did not finish");
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "server: shutdown background phases timed out"
+            );
+            assert!(f.store.high_watermark(CHAT).is_err());
+            assert_eq!(disk_rows(&f.db).len(), durable.len());
+            for flush in flushes {
+                flush.await.unwrap().unwrap();
+            }
+            f.controller.shutdown().await.unwrap();
+        })
+        .await;
+}

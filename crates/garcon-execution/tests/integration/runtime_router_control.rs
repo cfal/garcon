@@ -292,16 +292,49 @@ impl RuntimeRouterLedger for Ports {
     fn begin_run(&self, _: &str, _: &str) -> ExecutionOperationResult<String> {
         Err("unexpected run".into())
     }
-    fn interrupt_run(&self, _: &str) -> ExecutionOperationResult<()> {
-        Err("unexpected interruption".into())
+    fn publish_run_hook(
+        &self,
+        _: &str,
+        _: &garcon_ledger::producer_lease::ProducerLease,
+        _: &str,
+        _: garcon_execution::chat_owner::ProducerHookKind,
+        _: garcon_execution::chat_owner::ProducerHook,
+    ) -> ExecutionOperationResult<()> {
+        Err("unexpected producer run hook".into())
+    }
+    fn publish_producer_gap(
+        &self,
+        _: &str,
+        _: &garcon_ledger::producer_lease::ProducerLease,
+    ) -> ExecutionOperationResult<()> {
+        Err("unexpected producer gap".into())
+    }
+    fn interrupt_run(
+        &self,
+        _: &str,
+        _: Box<dyn FnOnce()>,
+    ) -> garcon_execution::types::LocalExecutionFuture<
+        'static,
+        garcon_execution::chat_owner::OwnerStop,
+    > {
+        Box::pin(async { Err("unexpected interruption".into()) })
     }
     fn fail_run(
         &self,
         _: &str,
         _: &str,
+        _: garcon_execution::chat_owner::ProducerFailureSource,
         _: garcon_interface::producer::AgentRunFailureDetail,
     ) -> ExecutionOperationResult<()> {
         Err("unexpected run failure".into())
+    }
+    fn fail_producer_binding(
+        &self,
+        _: &str,
+        _: &garcon_ledger::producer_lease::ProducerLease,
+        _: Option<(String, garcon_interface::producer::AgentRunFailureDetail)>,
+    ) -> ExecutionOperationResult<()> {
+        Err("unexpected producer binding failure".into())
     }
     fn claim_permission_resolution(
         &self,

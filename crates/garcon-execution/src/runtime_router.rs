@@ -8,14 +8,12 @@ pub mod session_lifecycle;
 mod single_query;
 pub use fork::ScopedForkSessions;
 pub use launch::{LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions};
+pub use ledger::OwnerRuntimeLedger;
+#[cfg(any(test, feature = "test-support"))]
 pub use ledger::RuntimeTranscriptLedger;
 pub use single_query::{SingleQueryOptions, SingleQueryService};
 
-use std::{
-    future::Future,
-    rc::Rc,
-    task::{Context, Poll, Waker},
-};
+use std::rc::Rc;
 
 use garcon_base::{
     executor_disconnect::as_agent_call_error, unhandled_rejection_policy::UnhandledRejectionPolicy,
@@ -38,7 +36,6 @@ use garcon_interface::{
 use garcon_ledger::producer_lease::ProducerLease;
 use indexmap::IndexMap;
 use serde::Serialize;
-use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -47,7 +44,7 @@ use crate::{
         AgentSteerOptions, PersistedChatExecutionConfig, require_chat_execution_config,
     },
     steering_errors::steering_unsupported_error,
-    types::{ExecutionOperationResult, PrepareSteerDelivery, execution_error_input},
+    types::{ExecutionOperationResult, LocalExecutionFuture, PrepareSteerDelivery},
 };
 
 /// The router's projection of the chat registry, not a second chat store.
@@ -129,6 +126,9 @@ pub trait RouterPermissionClaim {
 }
 
 pub trait RuntimeRouterLedger {
+    fn chat_supervisor(&self) -> Option<Rc<crate::chat_owner::ChatSupervisor>> {
+        None
+    }
     fn active_chat_ids(&self) -> Vec<String>;
     fn is_run_active(&self, chat_id: &str) -> bool;
     fn active_run_id(&self, chat_id: &str) -> Option<String>;
@@ -137,13 +137,37 @@ pub trait RuntimeRouterLedger {
         chat_id: &str,
         agent_id: &str,
     ) -> ExecutionOperationResult<Rc<ProducerLease>>;
+    fn publish_producer_gap(
+        &self,
+        chat_id: &str,
+        lease: &ProducerLease,
+    ) -> ExecutionOperationResult<()>;
     fn begin_run(&self, chat_id: &str, turn_id: &str) -> ExecutionOperationResult<String>;
-    fn interrupt_run(&self, chat_id: &str) -> ExecutionOperationResult<()>;
+    fn publish_run_hook(
+        &self,
+        chat: &str,
+        lease: &ProducerLease,
+        run: &str,
+        kind: crate::chat_owner::ProducerHookKind,
+        callback: crate::chat_owner::ProducerHook,
+    ) -> ExecutionOperationResult<()>;
+    fn interrupt_run(
+        &self,
+        chat_id: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> LocalExecutionFuture<'static, crate::chat_owner::OwnerStop>;
     fn fail_run(
         &self,
         chat_id: &str,
         run_id: &str,
+        source: crate::chat_owner::ProducerFailureSource,
         error: AgentRunFailureDetail,
+    ) -> ExecutionOperationResult<()>;
+    fn fail_producer_binding(
+        &self,
+        chat: &str,
+        lease: &ProducerLease,
+        failure: Option<(String, AgentRunFailureDetail)>,
     ) -> ExecutionOperationResult<()>;
     fn claim_permission_resolution(
         &self,
@@ -336,43 +360,26 @@ impl AgentRuntimeRouter {
             )
             .into());
         }
-        let mut operation = Box::pin(async move {
-            let result = permissions
-                .respond(
-                    AgentPermissionRespondRequest {
-                        response,
-                        decision: decision.clone(),
-                    },
-                    Some(dispatch_options(Some(deadline))),
-                )
-                .await;
-            if let Err(error) = result {
-                if as_agent_call_error(error.as_ref())
-                    .is_some_and(|error| error.outcome == AgentDeliveryOutcome::NotDispatched)
-                {
-                    claim.abandon()?;
-                } else {
-                    claim.retire()?;
-                }
-                return Err(error);
+        let result = permissions
+            .respond(
+                AgentPermissionRespondRequest {
+                    response,
+                    decision: decision.clone(),
+                },
+                Some(dispatch_options(Some(deadline))),
+            )
+            .await;
+        if let Err(error) = result {
+            if as_agent_call_error(error.as_ref())
+                .is_some_and(|error| error.outcome == AgentDeliveryOutcome::NotDispatched)
+            {
+                claim.abandon()?;
+            } else {
+                claim.retire()?;
             }
-            claim.complete(decision)
-        });
-        if let Poll::Ready(result) = operation
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            return result;
+            return Err(error);
         }
-        // A dropped requester cannot strand the claim or change the delivery outcome.
-        let policy = self.options.unhandled_rejections.clone();
-        let (done, result) = oneshot::channel();
-        tokio::task::spawn_local(async move {
-            if let Err(Err(error)) = done.send(operation.await) {
-                policy.report(execution_error_input(error.as_ref()));
-            }
-        });
-        result.await?
+        claim.complete(decision)
     }
 
     pub async fn discover_slash_commands(

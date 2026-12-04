@@ -180,7 +180,7 @@ impl ChatRowWorkflow {
             .slots
             .borrow()
             .get(chat)
-            .map_or(0, |slot| slot.data.borrow().len());
+            .map_or(0, |slot| slot.order.borrow().pending_rows());
         (charged, admitted)
     }
 }

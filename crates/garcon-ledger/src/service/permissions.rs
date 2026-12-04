@@ -22,7 +22,9 @@ use crate::{
     sqlite_operations::LedgerResult,
 };
 
-use super::{TranscriptCommitEvent, TranscriptLedgerService, producer::LedgerSyncListener};
+use super::{
+    LedgerWriter, TranscriptCommitEvent, TranscriptLedgerService, producer::LedgerSyncListener,
+};
 
 #[derive(Debug, Clone)]
 pub struct PermissionResolutionClaim {
@@ -32,6 +34,31 @@ pub struct PermissionResolutionClaim {
     pub permission_occurrence_id: String,
     pub claim_id: String,
     pub decision: AgentPermissionResponseCapability,
+}
+
+impl LedgerWriter {
+    pub fn claim_permission(
+        &self,
+        action: &ChatTransientControlAction,
+    ) -> LedgerResult<Rc<PermissionResolutionClaim>> {
+        self.service.claim_permission_inner(action)
+    }
+
+    pub fn complete_permission(
+        &self,
+        claim: &Rc<PermissionResolutionClaim>,
+        decision: PermissionDecisionPayload,
+    ) -> LedgerResult<LedgerRow> {
+        self.service.complete_permission_inner(claim, decision)
+    }
+
+    pub fn abandon_permission(&self, claim: &Rc<PermissionResolutionClaim>) -> LedgerResult<()> {
+        self.service.abandon_permission_inner(claim)
+    }
+
+    pub fn retire_permission(&self, claim: &Rc<PermissionResolutionClaim>) {
+        self.service.retire_permission_inner(claim);
+    }
 }
 
 impl PermissionResolutionClaim {
@@ -375,7 +402,15 @@ impl TranscriptLedgerService {
         self.producers.actionability.subscribe_unique(listener)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn claim_permission_resolution(
+        &self,
+        action: &ChatTransientControlAction,
+    ) -> LedgerResult<Rc<PermissionResolutionClaim>> {
+        self.claim_permission_inner(action)
+    }
+
+    fn claim_permission_inner(
         &self,
         action: &ChatTransientControlAction,
     ) -> LedgerResult<Rc<PermissionResolutionClaim>> {
@@ -391,7 +426,16 @@ impl TranscriptLedgerService {
         Ok(claim)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn complete_permission_resolution(
+        &self,
+        claim: &Rc<PermissionResolutionClaim>,
+        decision: PermissionDecisionPayload,
+    ) -> LedgerResult<LedgerRow> {
+        self.complete_permission_inner(claim, decision)
+    }
+
+    fn complete_permission_inner(
         &self,
         claim: &Rc<PermissionResolutionClaim>,
         decision: PermissionDecisionPayload,
@@ -427,10 +471,15 @@ impl TranscriptLedgerService {
         Ok(row)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn abandon_permission_resolution(
         &self,
         claim: &Rc<PermissionResolutionClaim>,
     ) -> LedgerResult<()> {
+        self.abandon_permission_inner(claim)
+    }
+
+    fn abandon_permission_inner(&self, claim: &Rc<PermissionResolutionClaim>) -> LedgerResult<()> {
         let active_run = self.active_run_id(&claim.chat_id);
         let restored = self.producers.permissions.borrow_mut().abandon(
             claim,
@@ -443,7 +492,12 @@ impl TranscriptLedgerService {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn retire_permission_resolution(&self, claim: &Rc<PermissionResolutionClaim>) {
+        self.retire_permission_inner(claim);
+    }
+
+    fn retire_permission_inner(&self, claim: &Rc<PermissionResolutionClaim>) {
         if self.producers.permissions.borrow_mut().retire(claim) {
             let control = claim.control();
             let retired = self.producers.retired.clone();

@@ -1373,7 +1373,13 @@ async fn trace(scenario: &str) -> Value {
             peer.launch_entered.notified().await;
             assert_eq!(registry.get_running_chat_ids_snapshot(), [CHAT]);
             assert_eq!(registry.get_running_session_count(), 1);
-            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+            assert!(
+                registry
+                    .runtime_sessions()
+                    .abort_session(CHAT)
+                    .await
+                    .unwrap()
+            );
             peer.release_launch.notify_one();
         });
         tokio::task::yield_now().await;
@@ -1667,7 +1673,13 @@ async fn trace(scenario: &str) -> Value {
             .map(|row| row[3].as_str().unwrap_or("local").to_owned())
             .collect();
         assert_eq!(expansions, ["local", OTHER_EXECUTOR, REMOTE]);
-        assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+        assert!(
+            registry
+                .runtime_sessions()
+                .abort_session(CHAT)
+                .await
+                .unwrap()
+        );
         assert!(!registry.is_chat_running(CHAT));
         assert!(registry.is_chat_running(LOCAL_CHAT) && registry.is_chat_running(OTHER_CHAT));
         assert_eq!(operations(&peer, "abort"), 1);
@@ -1708,7 +1720,13 @@ async fn trace(scenario: &str) -> Value {
         assert!(result.is_ok());
         let lease = registry.runtime_sessions().producer(CHAT).unwrap();
         if stopped {
-            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+            assert!(
+                registry
+                    .runtime_sessions()
+                    .abort_session(CHAT)
+                    .await
+                    .unwrap()
+            );
         }
         let gap = || {
             peer.emit(AgentProducerNotificationEvent::Control(
@@ -1842,7 +1860,13 @@ async fn trace(scenario: &str) -> Value {
         assert!(registry.is_chat_running(CHAT));
         let stopped_first = scenario == "launch-lost-stopped";
         if stopped_first {
-            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+            assert!(
+                registry
+                    .runtime_sessions()
+                    .abort_session(CHAT)
+                    .await
+                    .unwrap()
+            );
         }
         let handle = create_agent_resource_ref(peer.scope(), AgentExecutionKind::Execution, || {
             "recovered-handle".into()
@@ -1857,7 +1881,13 @@ async fn trace(scenario: &str) -> Value {
         if !stopped_first {
             assert!(registry.is_chat_running(CHAT));
             assert!(effects.borrow().iter().all(|effect| effect[0] != "abort"));
-            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+            assert!(
+                registry
+                    .runtime_sessions()
+                    .abort_session(CHAT)
+                    .await
+                    .unwrap()
+            );
         }
         assert!(!registry.is_chat_running(CHAT));
         let effects = effects.borrow();

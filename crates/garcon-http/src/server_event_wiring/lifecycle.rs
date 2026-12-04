@@ -28,7 +28,9 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::AgentRegistry,
-    chat_execution_coordinator::{ChatExecutionCoordinator, ProcessingInvalidation},
+    chat_execution_coordinator::{
+        ChatExecutionCoordinator, ProcessingInvalidation, StopPublication,
+    },
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerDetail, CommandTerminalStatus,
         InterruptionReason, command_ledger_key,
@@ -286,6 +288,15 @@ impl ServerEventWiring {
             coordinator.on_session_stopped(move |chat, outcome, intent, turn| {
                 if let Some(wiring) = wiring.upgrade() {
                     wiring.session_stopped(chat_id(chat)?, outcome, intent, turn);
+                }
+                Ok(())
+            }),
+        );
+        let wiring = Rc::downgrade(self);
+        subscriptions.push(
+            coordinator.on_stop_at_marker(move |chat, intent, turn, pending| {
+                if let Some(wiring) = wiring.upgrade() {
+                    wiring.position_stop(chat_id(chat)?, intent, turn, pending);
                 }
                 Ok(())
             }),
@@ -579,31 +590,75 @@ impl ServerEventWiring {
         drop(self.schedule_after_prior_commits(
             &chat_id,
             "session-stopped broadcast",
-            async move {
-                if outcome == ChatStopOutcome::InterruptRequested
-                    && let Some(turn_id) = turn_id
-                {
-                    let reason = if intent == ChatStopIntent::ChatDeletion {
-                        InterruptionReason::ChatDeleted
-                    } else {
-                        InterruptionReason::UserStop
-                    };
-                    wiring
-                        .command_ledger()?
-                        .mark_interrupted_without_run_terminal(&id, &turn_id, reason)
-                        .await?;
-                }
-                if wiring.deps.registry.has_chat(&id) {
-                    (wiring.deps.publish)(ServerWsMessage::ChatSessionStopped(
-                        ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
-                    ))?;
-                }
-                Ok(())
-            },
+            async move { wiring.publish_stopped(&id, outcome, intent, turn_id).await },
         ));
         if !already_idle {
             self.schedule_processing(&chat_id);
         }
+    }
+
+    fn position_stop(
+        self: &Rc<Self>,
+        chat_id: ChatId,
+        intent: ChatStopIntent,
+        turn: Option<&TurnIdentity>,
+        pending: StopPublication,
+    ) {
+        let turn_id = turn
+            .and_then(|turn| turn.turn_id.clone())
+            .filter(|id| !id.is_empty());
+        let id = chat_id.clone();
+        let wiring = self.clone();
+        drop(self.schedule_after_prior_commits(
+            &chat_id,
+            "session-stopped broadcast",
+            async move {
+                let outcome = pending.await;
+                let publish_processing = || {
+                    if wiring.deps.registry.has_chat(&id) {
+                        wiring.publish_processing(&id, wiring.deps.processing.phase(&id))?;
+                    }
+                    Ok::<(), Box<dyn std::error::Error>>(())
+                };
+                if outcome == ChatStopOutcome::AlreadyIdle {
+                    publish_processing()?;
+                }
+                wiring
+                    .publish_stopped(&id, outcome, intent, turn_id)
+                    .await?;
+                if outcome != ChatStopOutcome::AlreadyIdle {
+                    publish_processing()?;
+                }
+                Ok(())
+            },
+        ));
+    }
+
+    async fn publish_stopped(
+        &self,
+        id: &ChatId,
+        outcome: ChatStopOutcome,
+        intent: ChatStopIntent,
+        turn_id: Option<String>,
+    ) -> ExecutorResult<()> {
+        if outcome == ChatStopOutcome::InterruptRequested
+            && let Some(turn_id) = turn_id
+        {
+            let reason = if intent == ChatStopIntent::ChatDeletion {
+                InterruptionReason::ChatDeleted
+            } else {
+                InterruptionReason::UserStop
+            };
+            self.command_ledger()?
+                .mark_interrupted_without_run_terminal(id, &turn_id, reason)
+                .await?;
+        }
+        if self.deps.registry.has_chat(id) {
+            (self.deps.publish)(ServerWsMessage::ChatSessionStopped(
+                ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
+            ))?;
+        }
+        Ok(())
     }
 
     fn queue_failure(
@@ -672,6 +727,7 @@ impl ServerEventWiring {
             TerminalPhaseSource::Live
         };
         let projection = TerminalProjection::new(chat_id, turn.cloned());
+        let continuation = coordinator.capture_terminal_return(&projection);
         let deferred_terminal = Rc::new(RefCell::new(None));
         let deferred = deferred_terminal.clone();
         let task = self
@@ -680,6 +736,7 @@ impl ServerEventWiring {
                 let chat_id = projection.chat_id();
                 let turn = projection.turn();
                 let mut released = false;
+                let mut continuation = continuation;
                 let was_finished = matches!(terminal, Terminal::Finished(..));
                 let result = async {
                     if compensated_start(turn)
@@ -700,7 +757,13 @@ impl ServerEventWiring {
                         Terminal::Failed { .. } => AgentTurnSettlementOutcome::Failed,
                     };
                     let settlement = wiring
-                        .release_ownership(&coordinator, &projection, outcome, phase_source)
+                        .release_ownership(
+                            &coordinator,
+                            &projection,
+                            outcome,
+                            phase_source,
+                            continuation.take(),
+                        )
                         .await;
                     if compensated_start(turn) {
                         return Ok(());
@@ -763,6 +826,7 @@ impl ServerEventWiring {
                             &projection,
                             AgentTurnSettlementOutcome::Failed,
                             phase_source,
+                            continuation.take(),
                         )
                         .await;
                     if !compensated_start(turn)
@@ -855,12 +919,13 @@ impl ServerEventWiring {
         projection: &TerminalProjection,
         outcome: AgentTurnSettlementOutcome,
         phase_source: TerminalPhaseSource,
+        continuation: Option<garcon_execution::chat_owner::TerminalReturn>,
     ) -> ExecutorResult<WorkingDirectorySettlement> {
         let chat_id = projection.chat_id();
         let direct = &self.lifecycle.direct_processing;
         let start = direct.next.get();
         let result = coordinator
-            .settle_projected_terminal(projection, outcome)
+            .settle_projected_terminal_with_return(projection, outcome, continuation)
             .await;
         // The original awaits terminal settlement before projecting the phase,
         // allowing a control turn waiting on retirement to reserve first.

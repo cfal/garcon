@@ -461,6 +461,7 @@ pub async fn context_for_chat(
     chat_id: &str,
     run: &str,
 ) -> AgentExecutionContextV5 {
+    // Direct transport cases stop at the consumer port. Transcript cases bind through Turns.
     integration.producers.install_fixture_consumer();
     let context = unbound_context(integration, project, chat_id, run);
     integration

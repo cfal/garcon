@@ -5,6 +5,7 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     command_output::CommandWorkingDirectory,
     garcon_commands::extract_garcon_commands,
+    transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerEvent, AgentRunFailureDetail, AgentRunOutcome,
@@ -23,13 +24,13 @@ use crate::{
         dispatch_garcon_commands,
     },
     garcon_command_request::notice,
-    producer_lease::{ProducerLease, ProducerWrite},
+    producer_lease::ProducerLease,
     sqlite_operations::LedgerResult,
 };
 
 use super::{
-    TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
-    TranscriptLedgerServiceOptions,
+    LedgerWriter, TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
+    TranscriptLedgerServiceOptions, TranscriptNoticeInput,
     permissions::{
         PermissionActionabilityChange, PermissionState, RetiredPermissionControl,
         provider_permission,
@@ -106,9 +107,126 @@ struct TerminalFact {
     working_directory: Option<CommandWorkingDirectory>,
 }
 
-enum ProducerSettlement {
+pub enum ProducerSettlement {
     NoOp,
-    Registered(AfterProducerCommit),
+    Registered(RegisteredProducer),
+}
+
+impl ProducerSettlement {
+    fn registered(after: AfterProducerCommit) -> Self {
+        Self::Registered(RegisteredProducer(after))
+    }
+}
+
+pub struct RegisteredProducer(AfterProducerCommit);
+
+impl RegisteredProducer {
+    pub fn terminal_run(&self) -> Option<&str> {
+        match &self.0 {
+            AfterProducerCommit::RunEnded(run) => Some(&run.run_id),
+            _ => None,
+        }
+    }
+}
+
+pub struct LedgerProducerTarget {
+    chat_id: String,
+    view_id: TranscriptViewId,
+    owner_agent_id: String,
+}
+
+impl LedgerProducerTarget {
+    pub fn view_id(&self) -> &TranscriptViewId {
+        &self.view_id
+    }
+}
+
+impl LedgerWriter {
+    pub fn producer_target(
+        &self,
+        chat_id: &str,
+        owner_agent_id: &str,
+    ) -> LedgerResult<LedgerProducerTarget> {
+        self.service.producer_target(chat_id, owner_agent_id)
+    }
+
+    pub fn attach_producer(&self, target: &LedgerProducerTarget, lease: Rc<ProducerLease>) {
+        self.service
+            .producers
+            .leases
+            .borrow_mut()
+            .insert(target.chat_id.clone(), lease);
+    }
+
+    pub fn detach_producer(&self, target: &LedgerProducerTarget, lease: &ProducerLease) {
+        self.service.detach_producer(&target.chat_id, lease);
+    }
+
+    pub fn register_producer_event(
+        &self,
+        target: &LedgerProducerTarget,
+        event: AgentProducerEvent,
+    ) -> LedgerResult<ProducerSettlement> {
+        self.service.register_producer_event(
+            &target.chat_id,
+            &target.view_id,
+            &target.owner_agent_id,
+            event,
+        )
+    }
+
+    pub fn after_producer_commit(&self, registered: RegisteredProducer) -> LedgerResult<()> {
+        self.service.after_producer_commit(registered.0)
+    }
+
+    pub fn register_producer_gap(
+        &self,
+        target: &LedgerProducerTarget,
+    ) -> LedgerResult<ProducerSettlement> {
+        self.service
+            .register_producer_gap(&target.chat_id, &target.view_id)?;
+        Ok(ProducerSettlement::registered(AfterProducerCommit::None))
+    }
+
+    pub fn begin_producer_run(&self, chat_id: &str, run_id: &str) -> LedgerResult<String> {
+        self.service.begin_run_inner(chat_id, Some(run_id))
+    }
+
+    pub fn register_core_terminal(
+        &self,
+        target: &LedgerProducerTarget,
+        run_id: &str,
+        outcome: RunOutcome,
+        error: Option<AgentRunFailureDetail>,
+    ) -> LedgerResult<ProducerSettlement> {
+        if !self.service.is_run_active(&target.chat_id, Some(run_id)) {
+            return Ok(ProducerSettlement::NoOp);
+        }
+        let (_, run) = self.service.register_run_end(
+            &target.chat_id,
+            &target.view_id,
+            run_id,
+            TerminalFact::core(outcome, error),
+        )?;
+        Ok(ProducerSettlement::registered(
+            AfterProducerCommit::RunEnded(run),
+        ))
+    }
+
+    pub fn discard_producer_run(&self, chat_id: &str, run_id: &str) {
+        if self.service.is_run_active(chat_id, Some(run_id)) {
+            self.service
+                .producers
+                .active_runs
+                .borrow_mut()
+                .shift_remove(chat_id);
+            self.service
+                .producers
+                .permissions
+                .borrow_mut()
+                .clear_run(chat_id, run_id);
+        }
+    }
 }
 
 enum AfterProducerCommit {
@@ -141,6 +259,23 @@ impl TerminalFact {
 }
 
 impl TranscriptLedgerService {
+    fn register_producer_gap(&self, chat_id: &str, view_id: &TranscriptViewId) -> LedgerResult<()> {
+        self.append_notice(chat_id, view_id, TranscriptNoticeInput {
+            title: Some("Output not delivered"),
+            content: "Some agent output could not be delivered from the executor. Reload from native history after this turn finishes to recover it.",
+            detail: Some(&TranscriptNoticeDetail::PublicationGap),
+            at: None,
+        })?;
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn publish_producer_gap_for_test(&self, chat_id: &str) -> LedgerResult<()> {
+        if let Some(view) = self.store.current_view(chat_id)? {
+            self.register_producer_gap(chat_id, &view.view_id)?;
+        }
+        Ok(())
+    }
     pub fn subscribe_session_committed(&self, listener: Rc<SessionCommitListener>) -> Subscription {
         self.producers.session_listeners.subscribe_unique(listener)
     }
@@ -156,11 +291,56 @@ impl TranscriptLedgerService {
         self.producers.run_abandoned.subscribe_unique(listener)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn open_producer(
         self: &Rc<Self>,
         chat_id: &str,
         owner_agent_id: &str,
     ) -> LedgerResult<Rc<ProducerLease>> {
+        let target = self.producer_target(chat_id, owner_agent_id)?;
+        let weak = Rc::downgrade(self);
+        let closing_service = weak.clone();
+        let closing_chat = target.chat_id.clone();
+        let lease = ProducerLease::new(
+            move |lease, event| {
+                let service = weak.upgrade().ok_or(TranscriptSinkClosedError)?;
+                if !service.current_producer(&target.chat_id, lease) {
+                    return Err(TranscriptSinkClosedError.into());
+                }
+                match service.publish(
+                    &target.chat_id,
+                    &target.view_id,
+                    &target.owner_agent_id,
+                    event,
+                ) {
+                    Err(error) if is_fenced(error.as_ref()) => {
+                        if let Some(run_id) = service.active_run_id(&target.chat_id) {
+                            service.abandon_run(&target.chat_id, &run_id)?;
+                        }
+                        Err(error)
+                    }
+                    result => result,
+                }
+            },
+            move |lease| {
+                if let Some(service) = closing_service.upgrade() {
+                    service.detach_producer(&closing_chat, lease);
+                }
+                Ok(())
+            },
+        );
+        self.producers
+            .leases
+            .borrow_mut()
+            .insert(chat_id.into(), lease.clone());
+        Ok(lease)
+    }
+
+    fn producer_target(
+        &self,
+        chat_id: &str,
+        owner_agent_id: &str,
+    ) -> LedgerResult<LedgerProducerTarget> {
         if owner_agent_id.is_empty() {
             return Err(type_error("Producer owner agent ID is required"));
         }
@@ -180,55 +360,22 @@ impl TranscriptLedgerService {
                 "Transcript producer sink is already open for {chat_id}"
             )));
         }
-        let owner = owner_agent_id.to_owned();
-        let chat = chat_id.to_owned();
-        let closing_chat = chat.clone();
-        let weak = Rc::downgrade(self);
-        let closing_service = weak.clone();
-        let lease = ProducerLease::with_disposition(
-            move |lease, event, settled| {
-                let service = weak.upgrade().ok_or(TranscriptSinkClosedError)?;
-                if !service.current_producer(&chat, lease) {
-                    return Err(TranscriptSinkClosedError.into());
-                }
-                match service.publish(&chat, &view_id, &owner, event, settled) {
-                    Err(error) if is_fenced(error.as_ref()) => {
-                        if let Some(run_id) = service.active_run_id(&chat) {
-                            service.abandon_run(&chat, &run_id)?;
-                        }
-                        Err(error)
-                    }
-                    result => result,
-                }
-            },
-            move |lease| {
-                if let Some(service) = closing_service.upgrade() {
-                    if service.current_producer(&closing_chat, lease) {
-                        service
-                            .producers
-                            .leases
-                            .borrow_mut()
-                            .shift_remove(&closing_chat);
-                    }
-                    service
-                        .producers
-                        .active_runs
-                        .borrow_mut()
-                        .shift_remove(&closing_chat);
-                    service
-                        .producers
-                        .permissions
-                        .borrow_mut()
-                        .clear_chat(&closing_chat);
-                }
-                Ok(())
-            },
-        );
-        self.producers
-            .leases
-            .borrow_mut()
-            .insert(chat_id.into(), lease.clone());
-        Ok(lease)
+        Ok(LedgerProducerTarget {
+            chat_id: chat_id.into(),
+            view_id,
+            owner_agent_id: owner_agent_id.into(),
+        })
+    }
+
+    fn detach_producer(&self, chat_id: &str, lease: &ProducerLease) {
+        if self.current_producer(chat_id, lease) {
+            self.producers.leases.borrow_mut().shift_remove(chat_id);
+            self.producers
+                .active_runs
+                .borrow_mut()
+                .shift_remove(chat_id);
+            self.producers.permissions.borrow_mut().clear_chat(chat_id);
+        }
     }
 
     pub fn close_producer(&self, chat_id: &str) -> LedgerResult<()> {
@@ -236,7 +383,12 @@ impl TranscriptLedgerService {
         lease.map_or(Ok(()), |lease| lease.close())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_run(&self, chat_id: &str, run_id: Option<&str>) -> LedgerResult<String> {
+        self.begin_run_inner(chat_id, run_id)
+    }
+
+    fn begin_run_inner(&self, chat_id: &str, run_id: Option<&str>) -> LedgerResult<String> {
         let run_id = run_id.map_or_else(|| (self.producers.create_run_id)(), str::to_owned);
         if run_id.is_empty() {
             return Err(type_error("Run ID is required"));
@@ -276,12 +428,9 @@ impl TranscriptLedgerService {
             .collect()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn interrupt_run(&self, chat_id: &str) -> LedgerResult<Option<LedgerRow>> {
-        let run_id = self
-            .producers
-            .active_runs
-            .borrow_mut()
-            .shift_remove(chat_id);
+        let run_id = self.active_run_id(chat_id);
         run_id
             .map(|run_id| {
                 self.append_run_end(
@@ -293,6 +442,7 @@ impl TranscriptLedgerService {
             .transpose()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fail_run(
         &self,
         chat_id: &str,
@@ -302,10 +452,6 @@ impl TranscriptLedgerService {
         if !self.is_run_active(chat_id, Some(run_id)) {
             return Ok(None);
         }
-        self.producers
-            .active_runs
-            .borrow_mut()
-            .shift_remove(chat_id);
         self.append_run_end(
             chat_id,
             run_id,
@@ -322,23 +468,17 @@ impl TranscriptLedgerService {
             .is_some_and(|current| std::ptr::eq(current.as_ref(), lease))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn publish(
         &self,
         chat_id: &str,
         view_id: &TranscriptViewId,
         owner_agent_id: &str,
         event: AgentProducerEvent,
-        settled: &mut dyn FnMut(ProducerWrite),
     ) -> LedgerResult<()> {
         match self.register_producer_event(chat_id, view_id, owner_agent_id, event)? {
-            ProducerSettlement::NoOp => {
-                settled(ProducerWrite::NoOp);
-                Ok(())
-            }
-            ProducerSettlement::Registered(after) => {
-                settled(ProducerWrite::Registered);
-                self.after_producer_commit(after)
-            }
+            ProducerSettlement::NoOp => Ok(()),
+            ProducerSettlement::Registered(after) => self.after_producer_commit(after.0),
         }
     }
 
@@ -368,12 +508,12 @@ impl TranscriptLedgerService {
                 };
                 if publication.commands.is_empty() && publication.rejections.is_empty() {
                     notify_rows(rows);
-                    return Ok(ProducerSettlement::Registered(AfterProducerCommit::None));
+                    return Ok(ProducerSettlement::registered(AfterProducerCommit::None));
                 }
                 let run_id = self.active_run_id(chat_id);
                 // A command can append and register its outcome synchronously.
                 notify_rows(rows.clone());
-                return Ok(ProducerSettlement::Registered(
+                return Ok(ProducerSettlement::registered(
                     AfterProducerCommit::Commands {
                         chat_id: chat_id.into(),
                         view_id: view_id.clone(),
@@ -420,7 +560,7 @@ impl TranscriptLedgerService {
                     view_id: view_id.clone(),
                     row: Box::new(row.clone()),
                 });
-                return Ok(ProducerSettlement::Registered(
+                return Ok(ProducerSettlement::registered(
                     AfterProducerCommit::Session {
                         chat_id: chat_id.into(),
                         view_id: view_id.clone(),
@@ -454,10 +594,6 @@ impl TranscriptLedgerService {
                 if !self.is_run_active(chat_id, Some(&run_id)) {
                     return Ok(ProducerSettlement::NoOp);
                 }
-                self.producers
-                    .active_runs
-                    .borrow_mut()
-                    .shift_remove(chat_id);
                 let (outcome, error, final_response) = match outcome {
                     AgentRunOutcome::Finished { final_response } => (
                         RunOutcome::Finished,
@@ -469,6 +605,7 @@ impl TranscriptLedgerService {
                 };
                 let (_, run) = self.register_run_end(
                     chat_id,
+                    view_id,
                     &run_id,
                     TerminalFact {
                         origin: RunOrigin::Provider,
@@ -478,13 +615,13 @@ impl TranscriptLedgerService {
                         working_directory,
                     },
                 )?;
-                return Ok(ProducerSettlement::Registered(
+                return Ok(ProducerSettlement::registered(
                     AfterProducerCommit::RunEnded(run),
                 ));
             }
         };
         self.notifications.notify(commit);
-        Ok(ProducerSettlement::Registered(AfterProducerCommit::None))
+        Ok(ProducerSettlement::registered(AfterProducerCommit::None))
     }
 
     fn after_producer_commit(&self, after: AfterProducerCommit) -> LedgerResult<()> {
@@ -547,13 +684,17 @@ impl TranscriptLedgerService {
             .ok_or_else(|| LedgerError::Ledger("Committed transcript row is missing".into()).into())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn append_run_end(
         &self,
         chat_id: &str,
         run_id: &str,
         fact: TerminalFact,
     ) -> LedgerResult<LedgerRow> {
-        let (row, run) = self.register_run_end(chat_id, run_id, fact)?;
+        let view = self.store.current_view(chat_id)?.ok_or_else(|| {
+            type_error(format!("Transcript view is not initialized for {chat_id}"))
+        })?;
+        let (row, run) = self.register_run_end(chat_id, &view.view_id, run_id, fact)?;
         self.after_producer_commit(AfterProducerCommit::RunEnded(run))?;
         Ok(row)
     }
@@ -561,29 +702,20 @@ impl TranscriptLedgerService {
     fn register_run_end(
         &self,
         chat_id: &str,
+        view_id: &TranscriptViewId,
         run_id: &str,
         fact: TerminalFact,
     ) -> LedgerResult<(LedgerRow, TranscriptRunRef)> {
-        let commit = || -> LedgerResult<_> {
-            let view_id = self
-                .store
-                .current_view(chat_id)?
-                .ok_or_else(|| {
-                    type_error(format!("Transcript view is not initialized for {chat_id}"))
-                })?
-                .view_id;
-            let row = self.append_one(
-                chat_id,
-                &view_id,
-                LedgerRowData::RunEnded {
-                    origin: fact.origin,
-                    outcome: fact.outcome,
-                    error: fact.error,
-                },
-            )?;
-            Ok((view_id, row))
-        };
-        let (view_id, row) = match commit() {
+        let committed = self.append_one(
+            chat_id,
+            view_id,
+            LedgerRowData::RunEnded {
+                origin: fact.origin,
+                outcome: fact.outcome,
+                error: fact.error,
+            },
+        );
+        let row = match committed {
             Ok(result) => result,
             Err(failure) => {
                 if is_fenced(failure.as_ref()) {
@@ -592,6 +724,10 @@ impl TranscriptLedgerService {
                 return Err(failure);
             }
         };
+        self.producers
+            .active_runs
+            .borrow_mut()
+            .shift_remove(chat_id);
         self.producers
             .permissions
             .borrow_mut()
@@ -602,7 +738,7 @@ impl TranscriptLedgerService {
         };
         self.notifications.notify(TranscriptCommitEvent::RunEnded {
             chat_id: run.chat_id.clone(),
-            view_id,
+            view_id: view_id.clone(),
             run_id: run.run_id.clone(),
             row: Box::new(row.clone()),
             final_response: fact.final_response,

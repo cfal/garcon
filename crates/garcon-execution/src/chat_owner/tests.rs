@@ -30,6 +30,481 @@ use super::row_workflow::{CHAT_LIMIT, CLI_ROW_VIEW_ID_MAX_BYTES, WORKSPACE_LIMIT
 
 const CHAT: &str = "1000000000000001";
 
+fn session(id: &str) -> garcon_interface::producer::AgentProducerEvent {
+    use garcon_interface::producer::{AgentEstablishedSession, AgentProducerEvent};
+    AgentProducerEvent::Session {
+        session: AgentEstablishedSession {
+            agent_session_id: id.into(),
+            native_session: None,
+            native_seed_receipt: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn remote_credit_allows_a_maximum_frame_after_same_id_recreation() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_chats::store::ChatRemovalReason;
+            use garcon_link::{
+                limits::PRODUCER_RELAY_RETENTION_TARGET_BYTES,
+                session_socket::SESSION_MESSAGE_BYTES,
+            };
+            let f = OwnerFixture::open().await;
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let budget = &f.supervisor.state.remote_budget;
+            eprintln!(
+                "remote producer entry: queue slot {}, owned frame {}, fixed charge {} bytes",
+                transition::ready_entry_size::<OwnerPayloads>(),
+                std::mem::size_of::<RemoteFrame>(),
+                crate::remote_producer_budget::FRAME_OVERHEAD,
+            );
+            let original = f.supervisor.state.capture_incarnation(&chat).unwrap();
+            let full = PRODUCER_RELAY_RETENTION_TARGET_BYTES
+                - crate::remote_producer_budget::FRAME_OVERHEAD;
+            let held = budget.reserve(original, full).unwrap();
+            assert!(budget.reserve(original, 0).is_none());
+            f.supervisor
+                .state
+                .registry
+                .remove_chat(&chat, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            f.add_chat(&chat);
+            let successor = f.supervisor.state.capture_incarnation(&chat).unwrap();
+            assert_ne!(original, successor);
+            let legal = budget
+                .reserve(successor, SESSION_MESSAGE_BYTES)
+                .expect("older incarnation consumed the successor's budget");
+            assert!(budget.reserve(successor, SESSION_MESSAGE_BYTES).is_none());
+            drop(held);
+            drop(legal);
+            assert!(budget.reserve(successor, full).is_some());
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn inline_session_and_an_unpolled_cli_row_use_the_same_settlement_order() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for row_first in [true, false] {
+                let f = OwnerFixture::open().await;
+                let chat = ChatId::parse_str(CHAT).unwrap();
+                let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+                let sink = lease.sink();
+                let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
+                let seen = Rc::new(RefCell::new(Vec::new()));
+                let observed = seen.clone();
+                let _listener = f.ledger.subscribe(Rc::new(move |event| {
+                    use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+                    let address = match event.as_ref() {
+                        TranscriptCommitEvent::Rows { rows, .. } => (rows[0].ordinal, "notice"),
+                        TranscriptCommitEvent::Session { row, .. } => (row.ordinal, "session"),
+                        _ => panic!("unexpected commit"),
+                    };
+                    observed.borrow_mut().push(address);
+                    TranscriptCommitWork::Complete(Ok(()))
+                }));
+                if !row_first {
+                    sink.publish(session("session")).unwrap();
+                }
+                let row = f.offer(input(), incarnation).unwrap();
+                if row_first {
+                    assert!(
+                        f.stored(&chat, "stable").is_none(),
+                        "row was already polled"
+                    );
+                    sink.publish(session("session")).unwrap();
+                    assert_eq!(f.stored(&chat, "stable").unwrap().0, 1);
+                }
+                let row = row.await.unwrap().unwrap();
+                assert_eq!(row.ordinal, if row_first { 1 } else { 2 });
+                f.ledger.drain_commit_notifications().await;
+                let durable = f.store.current_rows(CHAT).unwrap();
+                let order: Vec<_> = durable
+                    .iter()
+                    .map(|row| (row.ordinal, row.data.kind()))
+                    .collect();
+                let expected = if row_first {
+                    [(1, "notice"), (2, "session")]
+                } else {
+                    [(1, "session"), (2, "notice")]
+                };
+                assert_eq!(order, expected);
+                assert_eq!(*seen.borrow(), expected);
+                f.workflow.seal_and_drain().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn session_callback_reenters_after_registration_while_fanout_is_pending() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+            let f = OwnerFixture::open().await;
+            let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            let sink = lease.sink();
+            let (release, held) = oneshot::channel();
+            let held = RefCell::new(Some(held));
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let _commits = f.ledger.subscribe(Rc::new({
+                let seen = seen.clone();
+                move |evt| {
+                    let ordinal = match evt.as_ref() {
+                        TranscriptCommitEvent::Session { row, .. } => row.ordinal,
+                        TranscriptCommitEvent::Rows { rows, .. } => rows[0].ordinal,
+                        _ => panic!("unexpected commit"),
+                    };
+                    seen.borrow_mut().push(ordinal);
+                    match held.take() {
+                        Some(held) => TranscriptCommitWork::Pending(
+                            async move {
+                                held.await.unwrap();
+                                Ok(())
+                            }
+                            .boxed_local(),
+                        ),
+                        None => TranscriptCommitWork::Complete(Ok(())),
+                    }
+                }
+            }));
+            let nested = Rc::new(RefCell::new(None));
+            let _hook = f.ledger.subscribe_session_committed(Rc::new({
+                let nested = nested.clone();
+                let ledger = f.ledger.clone();
+                let supervisor = f.supervisor.clone();
+                let workflow = f.workflow.clone();
+                let store = f.store.clone();
+                let chat = ChatId::parse_str(CHAT).unwrap();
+                let incarnation = supervisor.state.capture_incarnation(&chat).unwrap();
+                move |event| {
+                    if event.row.ordinal == 1 {
+                        let registered = ledger
+                            .capture_after_commit_dispatch(CHAT, || true)
+                            .now_or_never()
+                            .is_none();
+                        let row = input();
+                        let credit = workflow.reserve_for_test(&row, incarnation).unwrap();
+                        let reply = supervisor.offer(row, credit).unwrap();
+                        let deferred = store.high_watermark(CHAT).unwrap().ordinal == 1;
+                        nested.replace(Some((registered, deferred, reply)));
+                    }
+                    Ok(())
+                }
+            }));
+            sink.publish(session("outer")).unwrap();
+            let (registered, deferred, reply) = nested.take().expect("session hook did not run");
+            assert!(registered, "post-commit hook ran before Q1 registration");
+            assert!(deferred, "callback started a recursive settlement pump");
+            let receipt = reply
+                .now_or_never()
+                .expect("same-poll offer did not settle")
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.ordinal, 2);
+            let stored = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(
+                stored.iter().map(|row| row.data.kind()).collect::<Vec<_>>(),
+                ["session", "notice"]
+            );
+            assert!(
+                seen.borrow().is_empty(),
+                "Q1 fanout was unexpectedly polled inline"
+            );
+            f.ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+            assert_eq!(*seen.borrow(), [1, 2]);
+            release.send(()).unwrap();
+            f.ledger.drain_commit_notifications().await;
+            assert_eq!(*seen.borrow(), [1, 2]);
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn run_hooks_drain_older_work_and_never_reopen_a_stopped_run() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
+            let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor.begin_producer_run(CHAT, "old").unwrap();
+            let pending = f.offer(input(), incarnation).unwrap();
+            let store = f.store.clone();
+            let start_after = Rc::new(Cell::new(None));
+            let observed_start = start_after.clone();
+            f.supervisor
+                .publish_run_hook(
+                    CHAT,
+                    &lease,
+                    "old",
+                    ProducerHookKind::Started,
+                    Box::new(move |current| {
+                        assert!(current);
+                        observed_start.set(Some(store.high_watermark(CHAT)?.ordinal));
+                        Ok(())
+                    }),
+                )
+                .unwrap();
+            assert_eq!(start_after.get(), Some(1));
+            assert_eq!(pending.now_or_never().unwrap().unwrap().unwrap().ordinal, 1);
+
+            let stopped = f
+                .supervisor
+                .stop_producer_run(CHAT, Box::new(|| {}))
+                .await
+                .unwrap();
+            assert!(stopped.interrupted);
+            assert_eq!(stopped.run_id.as_deref(), Some("old"));
+            f.supervisor.begin_producer_run(CHAT, "successor").unwrap();
+            let observed = Rc::new(Cell::new(0));
+            for run in ["old", "successor"] {
+                let observed = observed.clone();
+                f.supervisor
+                    .publish_run_hook(
+                        CHAT,
+                        &lease,
+                        run,
+                        ProducerHookKind::Steerable,
+                        Box::new(move |current| {
+                            observed.set(observed.get() + usize::from(current));
+                            Ok(())
+                        }),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(observed.get(), 1);
+            assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some("successor"));
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn terminal_callback_error_preserves_the_commit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+            use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+            let f = OwnerFixture::open().await;
+            let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            let sink = lease.sink();
+            f.supervisor.begin_producer_run(CHAT, "run").unwrap();
+            let published = Rc::new(Cell::new(0));
+            let _observe = f.ledger.subscribe(Rc::new({
+                let published = published.clone();
+                move |event| {
+                    assert!(matches!(
+                        event.as_ref(),
+                        TranscriptCommitEvent::RunEnded { .. }
+                    ));
+                    published.set(published.get() + 1);
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            let _listener = f.ledger.subscribe_run_ended_committed(Rc::new(|_| {
+                Err("fixture terminal hook error".into())
+            }));
+            let terminal = || AgentProducerEvent::RunEnded {
+                run_id: "run".into(),
+                working_directory: None,
+                outcome: AgentRunOutcome::Finished {
+                    final_response: None,
+                },
+            };
+            assert_eq!(
+                sink.publish(terminal()).unwrap_err().to_string(),
+                "fixture terminal hook error"
+            );
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 1);
+            assert!(f.ledger.active_run_id(CHAT).is_none());
+            sink.publish(terminal()).unwrap();
+            f.ledger.drain_commit_notifications().await;
+            assert_eq!(published.get(), 1);
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 1);
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_terminal_sql_error_fences_the_lease_without_publishing_success() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+            use garcon_ledger::service::TranscriptCommitWork;
+            let f = OwnerFixture::open().await;
+            let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor.begin_producer_run(CHAT, "run").unwrap();
+            let published = Rc::new(Cell::new(0));
+            let _listener = f.ledger.subscribe(Rc::new({
+                let published = published.clone();
+                move |_| {
+                    published.set(published.get() + 1);
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            let db = rusqlite::Connection::open(f._directory.path().join("transcript-ledgers").join(CHAT).join("ledger.sqlite")).unwrap();
+            db.execute_batch("CREATE TRIGGER reject_terminal BEFORE INSERT ON transcript_rows WHEN NEW.kind = 'run-ended' BEGIN SELECT RAISE(ABORT, 'fixture terminal SQL rejection'); END").unwrap();
+            let error = lease.sink().publish(AgentProducerEvent::RunEnded {
+                run_id: "run".into(),
+                working_directory: None,
+                outcome: AgentRunOutcome::Finished { final_response: None },
+            }).unwrap_err();
+            assert!(matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })), "{error}");
+            assert!(lease.closed());
+            assert!(f.ledger.active_run_id(CHAT).is_none());
+            let durable: i64 = db
+                .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(durable, 0);
+            f.ledger.drain_commit_notifications().await;
+            assert_eq!(published.get(), 0);
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stop_keeps_the_committed_abort_intent_when_a_terminal_hook_errors() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor.begin_producer_run(CHAT, "old").unwrap();
+            let _listener = f.ledger.subscribe_run_ended_committed(Rc::new(|_| {
+                Err("fixture Stop terminal hook error".into())
+            }));
+            let positions = Rc::new(Cell::new(0));
+            let result = f
+                .supervisor
+                .stop_producer_run(
+                    CHAT,
+                    Box::new({
+                        let positions = positions.clone();
+                        move || positions.set(positions.get() + 1)
+                    }),
+                )
+                .await
+                .unwrap();
+            assert_eq!(positions.get(), 1);
+            assert!(result.interrupted);
+            assert_eq!(result.run_id.as_deref(), Some("old"));
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 1);
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn binding_failure_closes_only_its_lease_after_the_admitted_prefix() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_interface::producer::AgentRunFailureDetail;
+            use garcon_ledger::contracts::RunOutcome;
+            let f = OwnerFixture::open().await;
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
+            let old = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor.begin_producer_run(CHAT, "old").unwrap();
+            let row = f.offer(input(), incarnation).unwrap();
+            let failure = || Some(("old".into(), AgentRunFailureDetail {
+                code: "OUTCOME_UNKNOWN".into(),
+                message: Some("Synthetic lost binding".into()),
+            }));
+            f.supervisor.fail_producer_binding(CHAT, &old, failure()).unwrap();
+            assert!(old.closed());
+            assert_eq!(row.now_or_never().unwrap().unwrap().unwrap().ordinal, 1);
+            let stored = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(stored.len(), 2);
+            assert!(matches!(&stored[1].data, LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error: Some(error), .. } if error.code == "OUTCOME_UNKNOWN"));
+            let successor = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor.begin_producer_run(CHAT, "successor").unwrap();
+            f.supervisor.fail_producer_binding(CHAT, &old, failure()).unwrap();
+            assert!(!successor.closed());
+            assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some("successor"));
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 2);
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn final_owner_seal_cancels_no_admitted_row_and_retires_every_attempt_phase() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for phase in ["unbound", "preparing", "running", "terminal"] {
+                let f = OwnerFixture::open().await;
+                let lease = (phase != "unbound")
+                    .then(|| f.supervisor.open_producer(CHAT, "shell").unwrap());
+                let sink = lease.as_ref().map(|lease| lease.sink());
+                let chat = ChatId::parse_str(CHAT).unwrap();
+                let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
+                let attempt = Rc::new(crate::execution_attempt::QueueExecutionAttempt::new(
+                    crate::turn_identity::TurnIdentity {
+                        turn_id: Some("run".into()),
+                        client_request_id: None,
+                    },
+                    None,
+                ));
+                f.supervisor.reserve_preparing(CHAT, &attempt).unwrap();
+                if matches!(phase, "running" | "terminal") {
+                    f.supervisor.begin_producer_run(CHAT, "run").unwrap();
+                }
+                if phase == "terminal" {
+                    sink.as_ref()
+                        .unwrap()
+                        .publish(garcon_interface::producer::AgentProducerEvent::RunEnded {
+                            run_id: "run".into(),
+                            working_directory: None,
+                            outcome: garcon_interface::producer::AgentRunOutcome::Finished {
+                                final_response: None,
+                            },
+                        })
+                        .unwrap();
+                }
+                let slot = f.supervisor.state.slots.borrow()[&chat].clone();
+                let mut return_token = None;
+                if phase == "running" {
+                    let epoch = slot.producer.borrow().as_ref().unwrap().epoch;
+                    let turn = slot.attempt.borrow().as_ref().unwrap().generation;
+                    return_token = Some(
+                        slot.order
+                            .borrow_mut()
+                            .reserve_permission(incarnation, turn, epoch)
+                            .unwrap(),
+                    );
+                }
+                let row = f.offer(input(), incarnation).unwrap();
+                f.supervisor.seal_producer_ingress();
+                if let Some(sink) = sink {
+                    assert!(sink.publish(session("past fence")).is_err());
+                }
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    f.supervisor.seal_and_drain(),
+                )
+                .await
+                .unwrap();
+                assert!(row.await.unwrap().unwrap().success);
+                if let Some(lease) = lease {
+                    assert!(lease.closed());
+                }
+                assert!(f.supervisor.state.slots.borrow().is_empty());
+                assert!(slot.order.borrow().can_retire(slot.identity));
+                assert!(slot.attempt.borrow().is_none());
+                if let Some(token) = return_token {
+                    assert!(!slot.order.borrow_mut().release_reservation(token));
+                }
+            }
+        })
+        .await;
+}
+
 struct ExistingFixtureView(TranscriptView);
 
 impl TranscriptViewAdoption for ExistingFixtureView {
@@ -303,52 +778,29 @@ async fn duplicate_rows_reuse_the_durable_ordinal_and_stale_or_conflicting_write
 
 #[tokio::test]
 async fn an_empty_nonretirable_slot_survives_owner_exit() {
-    let fixture = OwnerFixture::open().await;
-    let supervisor = &fixture.supervisor;
-    let state = &supervisor.state;
-    let chat_id = ChatId::parse_str(CHAT).unwrap();
-    let incarnation = state.capture_incarnation(&chat_id).unwrap();
-    let slot = Rc::new(ChatSlot {
-        id: SlotId(allocate_id(&state.next_slot_id)),
-        data: RefCell::default(),
-        phase: Cell::new(SlotPhase::Sealed),
-    });
-    state
-        .slots
-        .borrow_mut()
-        .insert(chat_id.clone(), slot.clone());
-    assert!(!slot.can_retire());
-    ChatOwner {
-        chat_id: chat_id.clone(),
-        supervisor: state.clone(),
-        slot: slot.clone(),
-    }
-    .run()
-    .await;
-    assert!(
-        state
-            .slots
-            .borrow()
-            .get(&chat_id)
-            .is_some_and(|current| Rc::ptr_eq(current, &slot))
-    );
-    let Err(refusal) = fixture.offer(input(), incarnation) else {
-        panic!("sealed slot admitted a row");
-    };
-    let error = refusal.error();
-    assert_eq!(
-        as_domain_error(error.as_ref()).unwrap().code,
-        ErrorCode::SESSION_NOT_FOUND
-    );
-    fixture.workflow.seal_and_drain().await;
-    let Err(refusal) = fixture.offer(input(), incarnation) else {
-        panic!("sealed supervisor admitted a row");
-    };
-    let error = refusal.error();
-    assert_eq!(
-        as_domain_error(error.as_ref()).unwrap().code,
-        ErrorCode::SERVER_SHUTTING_DOWN
-    );
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let fixture = OwnerFixture::open().await;
+            let state = &fixture.supervisor.state;
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let incarnation = state.capture_incarnation(&chat).unwrap();
+            let lease = fixture.supervisor.open_producer(CHAT, "shell").unwrap();
+            let slot = state.slots.borrow()[&chat].clone();
+            tokio::task::yield_now().await;
+            assert_eq!(
+                slot.order.borrow().idle_decision(slot.identity),
+                IdleDecision::Park
+            );
+            assert!(Rc::ptr_eq(&state.slots.borrow()[&chat], &slot));
+            lease.close().unwrap();
+            fixture.workflow.seal_and_drain().await;
+            assert!(state.slots.borrow().is_empty());
+            assert!(matches!(
+                fixture.offer(input(), incarnation),
+                Err(RowRefusal::ShuttingDown)
+            ));
+        })
+        .await;
 }
 
 async fn hold_lock(
@@ -407,7 +859,10 @@ async fn a_dropped_waiter_does_not_free_capacity_or_discard_an_admitted_row() {
             let mut pending = f.workflow.add_row(first.clone(), &signal);
             assert!(futures::poll!(&mut pending).is_pending());
             assert_eq!(
-                f.supervisor.state.slots.borrow()[&chat].data.borrow().len(),
+                f.supervisor.state.slots.borrow()[&chat]
+                    .order
+                    .borrow()
+                    .pending_rows(),
                 1
             );
             drop(pending);
@@ -588,7 +1043,7 @@ async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
                 &f.supervisor.state.slots.borrow()[&chat],
                 &successor_slot
             ));
-            assert_eq!(old_slot.data.borrow().len(), 1);
+            assert_eq!(old_slot.order.borrow().pending_rows(), 1);
             let error = pending.await.unwrap().unwrap_err();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,

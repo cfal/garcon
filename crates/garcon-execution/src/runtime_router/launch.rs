@@ -21,16 +21,13 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, ChatRegistryPatch},
 };
-use garcon_contract::{
-    error_codes::ErrorCode, executors::effective_executor_id,
-    transcript_notice_details::TranscriptNoticeDetail,
-};
+use garcon_contract::{error_codes::ErrorCode, executors::effective_executor_id};
 use garcon_interface::{
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentResumeRequestV5, AgentStartRequestV5,
     },
     integration::AgentIntegration,
-    producer::AgentRunFailureDetail,
+    producer::{AgentLaunchOutcome, AgentRunFailureDetail},
     resources::{AgentProducerBinding, ExecutorCallOptions},
     services::{AgentSteerResult, AgentSteerTarget, AgentSteerTargetRequest},
 };
@@ -48,6 +45,7 @@ use garcon_stores::api_providers::endpoint_resolver::{
 
 use crate::{
     agent_registry::AgentRegistry,
+    chat_owner::{ProducerHook, ProducerHookKind},
     directory::AgentDirectory,
     file_mentions_port::ResolveFileMentions,
     producer_bindings::{
@@ -60,7 +58,6 @@ use crate::{
         StartSessionOptions, assert_execution_admission_open,
     },
     steering_errors::steering_unsupported_error,
-    transcript_notice_writer::TranscriptNoticeInput,
     turn_identity::TurnCommandType,
     turn_operation::{TurnOperationIds, operation_identity, operation_metadata},
     turn_terminal_settlement::TurnExecutionSnapshot,
@@ -71,8 +68,6 @@ use super::preparation::{
     LaunchTranscript, execution_configuration, require_chat_for_launch,
     resolve_execution_selection, validate_endpoint,
 };
-
-const EXECUTOR_OUTPUT_GAP_NOTICE: &str = "Some agent output could not be delivered from the executor. Reload from native history after this turn finishes to recover it.";
 
 #[async_trait(?Send)]
 pub trait LaunchContext {
@@ -120,7 +115,6 @@ impl RegisteredTurnRunner {
         let events = BindingEvents {
             registry: Rc::downgrade(&options.registry),
             ledger: options.ledger.clone(),
-            store: options.store.clone(),
             logger: options.logger.clone(),
         };
         let new_id = options.new_id.clone();
@@ -400,6 +394,7 @@ impl RegisteredTurnRunner {
             sessions.producer(chat)?
         };
         let admission = options.execution_admission.clone();
+        Self::assert_admission(options)?;
         let run_id =
             sessions.begin_run(chat, &operation.turn_id, self.bindings.clone(), move || {
                 admission
@@ -622,7 +617,23 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
     }
 
     async fn abort_session(&self, chat: &str) -> ExecutionOperationResult<bool> {
-        self.options.registry.runtime_sessions().abort_session(chat)
+        self.options
+            .registry
+            .runtime_sessions()
+            .abort_session(chat)
+            .await
+    }
+
+    async fn abort_session_at_marker(
+        &self,
+        chat: &str,
+        marker: Box<dyn FnOnce()>,
+    ) -> ExecutionOperationResult<bool> {
+        self.options
+            .registry
+            .runtime_sessions()
+            .abort_session_at_marker(chat, marker)
+            .await
     }
 
     fn is_chat_running(&self, chat: &str) -> bool {
@@ -633,7 +644,6 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
 struct BindingEvents {
     registry: Weak<AgentRegistry>,
     ledger: Rc<TranscriptLedgerService>,
-    store: Rc<TranscriptLedgerStore>,
     logger: Rc<dyn Logger>,
 }
 
@@ -650,9 +660,46 @@ impl BindingEvents {
 }
 
 impl ProducerBindingEvents for BindingEvents {
+    fn owner_supervisor(&self) -> Option<Rc<crate::chat_owner::ChatSupervisor>> {
+        self.registry
+            .upgrade()?
+            .runtime_sessions()
+            .chat_supervisor()
+    }
+
+    fn on_remote_steerable(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        run: &str,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(owner) = self.owner(chat, lease)
+            && self.ledger.is_run_active(chat, Some(run))
+        {
+            let chat = chat.to_owned();
+            spawn_started_contained(
+                "execution.producer.steerable",
+                self.logger.clone(),
+                async move { owner.events().publish_run_steerable(&chat).await },
+            );
+        }
+        Ok(())
+    }
     fn on_error(&self, error: &(dyn Error + 'static)) {
         self.logger
             .warn(&format!("Producer binding failed: {error}"));
+    }
+
+    fn capture_publication_abort(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        run: &str,
+    ) -> Option<Box<dyn FnOnce()>> {
+        let owner = self.owner(chat, lease)?;
+        owner
+            .runtime_sessions()
+            .capture_publication_abort(chat, run)
     }
 
     fn on_publication_failed(
@@ -663,8 +710,9 @@ impl ProducerBindingEvents for BindingEvents {
     ) -> ExecutionOperationResult<()> {
         if let (Some(owner), Some(run)) = (self.owner(chat, lease), self.ledger.active_run_id(chat))
         {
-            owner.runtime_sessions().abort_publication(chat, &run);
-            self.ledger.fail_run(chat, &run, Some(error.clone()))?;
+            owner
+                .runtime_sessions()
+                .fail_publication(chat, &run, error.clone())?;
         }
         Ok(())
     }
@@ -674,38 +722,74 @@ impl ProducerBindingEvents for BindingEvents {
         chat: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
     ) -> ExecutionOperationResult<bool> {
-        if self.owner(chat, lease).is_some()
-            && !lease.closed()
-            && let Some(view) = self.store.current_view(chat)?
-        {
-            self.ledger.append_notice(
-                chat,
-                &view.view_id,
-                TranscriptNoticeInput {
-                    title: Some("Output not delivered"),
-                    content: EXECUTOR_OUTPUT_GAP_NOTICE,
-                    detail: Some(&TranscriptNoticeDetail::PublicationGap),
-                    at: None,
-                },
-            )?;
-            return Ok(true);
+        if let Some(owner) = self.owner(chat, lease) {
+            owner.runtime_sessions().publish_producer_gap(chat, lease)?;
+            Ok(true)
+        } else {
+            Ok(false)
         }
-        Ok(false)
     }
 
     fn on_binding_lost(
         &self,
         chat: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
-        _error: &AgentRunFailureDetail,
+        error: &AgentRunFailureDetail,
     ) -> ExecutionOperationResult<()> {
         if let Some(owner) = self.owner(chat, lease) {
-            owner.runtime_sessions().producer_session_lost(chat)?;
+            owner
+                .runtime_sessions()
+                .producer_session_lost(chat, lease, error.clone())?;
         }
         Ok(())
     }
 
     fn on_launch_settled(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        agent: &str,
+        event: LaunchSettledEvent,
+    ) -> ExecutionOperationResult<()> {
+        let Some(owner) = self.registry.upgrade() else {
+            return Ok(());
+        };
+        if let AgentLaunchOutcome::Started { ref handle } = event.outcome {
+            let run = event.run_id.clone();
+            let handle = handle.clone();
+            let target = chat.to_owned();
+            let agent = agent.to_owned();
+            let registry = owner.clone();
+            return owner.runtime_sessions().publish_run_hook(
+                chat,
+                lease,
+                &run,
+                ProducerHookKind::LaunchSettled,
+                Box::new(move |current| {
+                    if current {
+                        registry
+                            .runtime_sessions()
+                            .settle_lost_launch(&target, &agent, event)
+                    } else {
+                        tokio::task::spawn_local(async move {
+                            registry
+                                .runtime_sessions()
+                                .abort_lost_handle(&target, &agent, &handle);
+                        });
+                        Ok(())
+                    }
+                }),
+            );
+        }
+        if owner.runtime_sessions().is_current_producer(chat, lease) {
+            owner
+                .runtime_sessions()
+                .settle_lost_launch(chat, agent, event)?;
+        }
+        Ok(())
+    }
+
+    fn on_remote_launch_settled(
         &self,
         chat: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
@@ -726,15 +810,45 @@ impl ProducerBindingEvents for BindingEvents {
         lease: &Rc<dyn TranscriptProducerLease>,
         run: &str,
     ) -> ExecutionOperationResult<()> {
-        if let Some(owner) = self.owner(chat, lease)
-            && self.ledger.is_run_active(chat, Some(run))
-        {
-            let chat = chat.to_owned();
-            spawn_started_contained(
-                "execution.producer.steerable",
-                self.logger.clone(),
-                async move { owner.events().publish_run_steerable(&chat).await },
-            );
+        if let Some(owner) = self.owner(chat, lease) {
+            let target = chat.to_owned();
+            let registry = owner.clone();
+            let logger = self.logger.clone();
+            owner.runtime_sessions().publish_run_hook(
+                chat,
+                lease,
+                run,
+                ProducerHookKind::Steerable,
+                Box::new(move |current| {
+                    if current {
+                        spawn_started_contained(
+                            "execution.producer.steerable",
+                            logger,
+                            async move { registry.events().publish_run_steerable(&target).await },
+                        );
+                    }
+                    Ok(())
+                }),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn on_started(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        run: &str,
+        started: ProducerHook,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(owner) = self.owner(chat, lease) {
+            owner.runtime_sessions().publish_run_hook(
+                chat,
+                lease,
+                run,
+                ProducerHookKind::Started,
+                started,
+            )?;
         }
         Ok(())
     }

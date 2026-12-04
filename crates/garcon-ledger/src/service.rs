@@ -41,8 +41,9 @@ pub use permissions::{
 };
 use producer::ProducerState;
 pub use producer::{
-    GarconCommandSink, LedgerSyncListener, RunAbandonedListener, SessionCommitListener,
-    TranscriptRunRef, TranscriptSessionCommitEvent,
+    GarconCommandSink, LedgerProducerTarget, LedgerSyncListener, ProducerSettlement,
+    RegisteredProducer, RunAbandonedListener, SessionCommitListener, TranscriptRunRef,
+    TranscriptSessionCommitEvent,
 };
 
 #[derive(Debug, Clone, PartialEq)]
