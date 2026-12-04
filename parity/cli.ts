@@ -3,7 +3,7 @@
 // and replays it against the original or native build, following rust-anything's record/replay
 // model. See docs/rust/README.md.
 
-import { writeFile } from 'node:fs/promises';
+import { open, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bunCheck, pinnedBunVersion } from './src/bun-version.js';
@@ -16,12 +16,13 @@ import { loadScenarios } from './src/scenario.js';
 import { suitesCli, SUITES_USAGE } from './src/suites-cli.js';
 import { unitCli, UNIT_USAGE } from './src/unit/cli.js';
 import { tracesCli, TRACES_USAGE } from './src/traces-cli.js';
+import { isObject } from './src/wildcard.js';
 
 const repoRoot = resolve(import.meta.dir, '..');
 
 const usage = `Usage:
   bun parity/cli.ts record [--scenario <name>] [--any-bun]
-  bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>]
+  bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>] [--http-jsonl <path>]
   bun parity/cli.ts unit record <module.ts> --tests <test file>... [--inputs <file.jsonl>] [--guard <function>:<argument index>=<guard>]... [--json <function>:<argument index>]... [--instances] [--any-bun] --out <dir>
   bun parity/cli.ts unit replay <dir>
 
@@ -55,7 +56,8 @@ async function record(scenarioName: string | undefined): Promise<void> {
   }
 }
 
-async function replay(build: ServerBuild, scenarioName: string | undefined, reportPath: string | undefined): Promise<boolean> {
+async function replay(build: ServerBuild, scenarioName: string | undefined, reportPath: string | undefined,
+  httpPath: string | undefined): Promise<boolean> {
   const results: ScenarioResult[] = [];
   const known = build.label === 'native'
     ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), build.label) : [];
@@ -65,10 +67,19 @@ async function replay(build: ServerBuild, scenarioName: string | undefined, repo
     const stale = known.find((entry) => !names.has(entry.name));
     if (stale) throw new Error(`Stale known difference for unknown scenario ${stale.name}`);
   }
-  for (const scenario of scenarios) {
-    const golden = await readGolden(repoRoot, scenario.name);
-    const runs = golden ? await runScenario(repoRoot, build, scenario) : [];
-    results.push(compareScenario(golden, runs, scenario.name, known));
+  const http = httpPath ? await open(resolve(repoRoot, httpPath), 'wx', 0o600) : undefined;
+  try {
+    for (const scenario of scenarios) {
+      const golden = await readGolden(repoRoot, scenario.name);
+      const runs = golden ? await runScenario(repoRoot, build, scenario) : [];
+      if (http) {
+        const rows = runs.filter(({ capture }) => isObject(capture) && isObject(capture.request) && Object.hasOwn(capture, 'body'));
+        await http.writeFile(rows.map(({ name, capture }) => JSON.stringify({ scenario: scenario.name, case: name, value: capture }) + '\n').join(''));
+      }
+      results.push(compareScenario(golden, runs, scenario.name, known));
+    }
+  } finally {
+    await http?.close();
   }
   const report = renderReport(build.label, results);
   if (reportPath) await writeFile(resolve(repoRoot, reportPath), report);
@@ -88,6 +99,7 @@ const { positionals, values } = parseArgs({
     scenario: { type: 'string' },
     build: { type: 'string' },
     report: { type: 'string' },
+    'http-jsonl': { type: 'string' },
     // Records on another Bun than the pinned one.
     'any-bun': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
@@ -110,6 +122,6 @@ if (command === 'record') {
   await record(values.scenario);
 } else {
   const build = values.build === undefined ? originalBuild() : commandBuild(values.build);
-  const passed = await replay(build, values.scenario, values.report);
+  const passed = await replay(build, values.scenario, values.report, values['http-jsonl']);
   process.exit(passed ? 0 : 1);
 }

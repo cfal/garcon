@@ -16,7 +16,7 @@ import { originalTraceEvidence } from './suite-evidence-census.js';
 import { formatSearchRebuildProgress } from './search-rebuild-progress.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { assertSuiteShell, suitePath } from './suite-shell.js';
-import { capturedOriginalController, compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { capturedOriginalController, compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, traceCaptureOutcomes, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
 import { PROJECTION_VERSION } from './chat-order.js';
 import { formatLateOriginalFailure, formatReceiveOrderObservation, retainRawCapture, readTraces, type ExcludedFrames } from './traces.js';
@@ -255,8 +255,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             await rm(traceDir, { recursive: true, force: true });
             await mkdir(traceDir);
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
+            const proof = traceCaptureOutcomes(result, originalSide && side !== originalSide ? tests : undefined);
             const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side],
-              result.error ?? (result.failures?.length ? 'Suite assertions failed' : undefined));
+              proof.rejection, { allowEmpty: proof.allOriginalOnly });
             if (kept) details.push(`TRACE CAPTURE KEPT ${location} (${side}): ${kept}`);
             const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
             const controller = stack[0] === 'original' && capturedOriginalController(result.launches) ? 'original' : 'rust';
