@@ -10,7 +10,6 @@ const PROBE_WATCHDOG_MS = 8_000;
 
 interface SettingsProbe {
   hold(cursor: number): Promise<void>;
-  release(): Promise<void>;
   assertHeld(): void;
   stop(): Promise<void>;
 }
@@ -26,7 +25,6 @@ async function withSettingsProbe(
     const armedPath = join(root, 'probe-armed');
     const returnedPath = join(root, 'probe-returned');
     const releasePath = join(root, 'probe-release');
-    const release = () => writeFile(releasePath, '');
     const assertHeld = () => {
       if (existsSync(releasePath) || existsSync(returnedPath)) {
         throw new Error('Effective generation probe was not held through the shutdown checkpoint');
@@ -64,10 +62,6 @@ async function withSettingsProbe(
             watcher.close();
           }
         },
-        release() {
-          assertHeld();
-          return release();
-        },
         assertHeld,
         stop() {
           if (!stopping) {
@@ -79,7 +73,7 @@ async function withSettingsProbe(
       });
       await fixture.client.close();
     } finally {
-      await release();
+      await writeFile(releasePath, '');
       await stopping?.catch(() => undefined);
       await request?.catch(() => undefined);
     }
@@ -92,23 +86,20 @@ async function withSettingsProbe(
       serverEnvironment.AMP_BINARY = binary;
       // Auto generation consults Amp auth, but a signed-out result leaves the settings projection unchanged.
       await writeFile(binary, `#!${process.execPath}
-import { existsSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, watch, writeFileSync } from 'node:fs';
 const marker = name => new URL('probe-' + name, import.meta.url);
 if (process.argv[2] === 'usage' && existsSync(marker('armed'))) {
-  try {
-    await new Promise(resolve => {
-      const released = () => {
-        if (!existsSync(marker('release'))) return;
-        watcher.close();
-        resolve();
-      };
-      const watcher = watch(new URL('.', import.meta.url), released);
-      writeFileSync(marker('entered'), '', { flag: 'wx' });
-      released();
-    });
-  } finally {
-    writeFileSync(marker('returned'), '');
-  }
+  await new Promise(resolve => {
+    const released = () => {
+      if (!existsSync(marker('release'))) return;
+      watcher.close();
+      resolve();
+    };
+    const watcher = watch(new URL('.', import.meta.url), released);
+    appendFileSync(marker('entered'), process.pid + '\\n');
+    released();
+  });
+  writeFileSync(marker('returned'), '');
 }
 process.exit(1);
 `, { mode: 0o700 });
@@ -130,7 +121,8 @@ test.skipIf(process.platform === 'win32')('shutdown aborts an active turn while 
     await probe.hold(cursor);
     const abort = withTimeout(held.expectAbort(), PROBE_WATCHDOG_MS,
       () => 'Shutdown did not abort the active turn while the Local generation GET was held');
-    await Promise.all([abort.then(() => probe.release()), probe.stop()]);
+    await Promise.all([abort, probe.stop()]);
+    probe.assertHeld();
   });
 }, 30_000);
 
