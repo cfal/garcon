@@ -105,6 +105,7 @@ async fn verify(
     native: &Native,
     project: &str,
 ) {
+    producers.install_fixture_consumer();
     let binding = AgentResourceRef {
         scope: producers.scope().unwrap(),
         kind: AgentProducerBindingKind::Producer,

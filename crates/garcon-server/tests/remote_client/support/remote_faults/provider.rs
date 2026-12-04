@@ -461,22 +461,33 @@ pub async fn context_for_chat(
     chat_id: &str,
     run: &str,
 ) -> AgentExecutionContextV5 {
-    let producer_binding = AgentResourceRef {
-        scope: integration.producers.scope().unwrap(),
-        kind: AgentProducerBindingKind::Producer,
-        id: format!("binding-{run}"),
-    };
+    integration.producers.install_fixture_consumer();
+    let context = unbound_context(integration, project, chat_id, run);
     integration
         .producers
         .bind(
             AgentProducerBindRequest {
-                binding: producer_binding.clone(),
+                binding: context.producer_binding.clone(),
                 chat_id: chat_id.into(),
             },
             None,
         )
         .await
         .unwrap();
+    context
+}
+
+pub fn unbound_context(
+    integration: &AgentIntegration,
+    project: &str,
+    chat_id: &str,
+    run: &str,
+) -> AgentExecutionContextV5 {
+    let producer_binding = AgentResourceRef {
+        scope: integration.producers.scope().unwrap(),
+        kind: AgentProducerBindingKind::Producer,
+        id: format!("binding-{run}"),
+    };
     AgentExecutionContextV5 {
         chat_id: chat_id.into(),
         project_path: project.into(),

@@ -22,7 +22,7 @@ use crate::{
         GarconCommandDispatch, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
     },
     garcon_command_request::notice,
-    producer_lease::ProducerLease,
+    producer_lease::{ProducerLease, ProducerWrite},
     sqlite_operations::LedgerResult,
 };
 
@@ -162,13 +162,13 @@ impl TranscriptLedgerService {
         let closing_chat = chat.clone();
         let weak = Rc::downgrade(self);
         let closing_service = weak.clone();
-        let lease = ProducerLease::new(
-            move |lease, event| {
+        let lease = ProducerLease::with_disposition(
+            move |lease, event, settled| {
                 let service = weak.upgrade().ok_or(TranscriptSinkClosedError)?;
                 if !service.current_producer(&chat, lease) {
                     return Err(TranscriptSinkClosedError.into());
                 }
-                match service.publish(&chat, &view_id, &owner, event) {
+                match service.publish(&chat, &view_id, &owner, event, settled) {
                     Err(error) if is_fenced(error.as_ref()) => {
                         if let Some(run_id) = service.active_run_id(&chat) {
                             service.abandon_run(&chat, &run_id)?;
@@ -305,11 +305,17 @@ impl TranscriptLedgerService {
         view_id: &TranscriptViewId,
         owner_agent_id: &str,
         event: AgentProducerEvent,
+        settled: &mut dyn FnMut(ProducerWrite),
     ) -> LedgerResult<()> {
         let commit = match event {
             AgentProducerEvent::Rows { rows } => {
                 let publication = canonicalize_garcon_producer_rows(rows)?;
                 let rows = self.store.append(chat_id, view_id, &publication.drafts)?;
+                let disposition = if rows.is_empty() {
+                    ProducerWrite::NoOp
+                } else {
+                    ProducerWrite::Registered
+                };
                 let notify_rows = |rows: Vec<LedgerRow>| {
                     if !rows.is_empty() {
                         self.notifications.notify(TranscriptCommitEvent::Rows {
@@ -322,11 +328,13 @@ impl TranscriptLedgerService {
                 };
                 if publication.commands.is_empty() && publication.rejections.is_empty() {
                     notify_rows(rows);
+                    settled(disposition);
                     return Ok(());
                 }
                 let run = self.active_run_id(chat_id);
                 // A command can append and register its outcome synchronously.
                 notify_rows(rows.clone());
+                settled(disposition);
                 return dispatch_garcon_commands(
                     &publication,
                     chat_id,
@@ -342,6 +350,7 @@ impl TranscriptLedgerService {
                 title,
             } => {
                 if !self.is_run_active(chat_id, Some(&run_id)) || trim(&content).is_empty() {
+                    settled(ProducerWrite::NoOp);
                     return Ok(());
                 }
                 let at = to_iso_string(self.clock.now_ms())?;
@@ -407,6 +416,7 @@ impl TranscriptLedgerService {
                 working_directory,
             } => {
                 if !self.is_run_active(chat_id, Some(&run_id)) {
+                    settled(ProducerWrite::NoOp);
                     return Ok(());
                 }
                 self.producers
@@ -433,10 +443,12 @@ impl TranscriptLedgerService {
                         working_directory,
                     },
                 )?;
+                settled(ProducerWrite::Registered);
                 return Ok(());
             }
         };
         self.notifications.notify(commit);
+        settled(ProducerWrite::Registered);
         Ok(())
     }
 

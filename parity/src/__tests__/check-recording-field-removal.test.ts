@@ -393,7 +393,11 @@ test('lane audit reconciles the traced-run manifest and checks retained fields i
     git('init', '-q');
     await write(framing, serializeTraceTests({ named: { broadcasts: { [group]: { '1': [frame] } } } }));
     await write('parity/suite-original-only.json', '[]\n');
-    await write('parity/trace-unstable.json', '[]\n');
+    await write('parity/trace-unstable.json', JSON.stringify([
+      { lane: 'local', suite: unrecorded, test: 'named', path: '$.broadcasts', reason: 'fixture order' },
+      { lane: 'worker-dials', suite: 'integration-tests/tests/server/other-lane.test.ts', test: 'named',
+        path: '$.broadcasts', reason: 'other lane fixture order' },
+    ]));
     git('add', 'parity');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'golden');
     const header = 'Stacks (controller, worker, CLI): left=original,original,original; right=rust,rust,rust. Bun test.\n';
@@ -410,12 +414,16 @@ test('lane audit reconciles the traced-run manifest and checks retained fields i
     expect((await run(header + known + unknown)).problems[0]).toContain('selected field is still present on the wire');
     await rm(join(root, 'raw/local', unrecorded), { recursive: true });
     expect((await run(header + known + unknown)).problems[0]).toContain(`${unrecorded}: retained trace capture is missing`);
+    expect((await run(header + known)).problems).toEqual([
+      `local :: ${unrecorded}: not listed in the traced-run manifest`,
+      `local :: ${unrecorded}: retained trace capture is missing`,
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test('lane audit uses recorded aliases, path exclusions and original-only titles without folding settings frames', async () => {
+test.each(['local', 'controller-dials'] as const)('lane audit checks aliases, omissions and original-only launch evidence on %s', async (lane) => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-frame-audit-'));
   const write = async (path: string, value: string) => {
     const file = join(root, path);
@@ -425,7 +433,8 @@ test('lane audit uses recorded aliases, path exclusions and original-only titles
   };
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   const full = framing.slice('parity/suite-traces/local/'.length, -5);
-  const path = `raw/local/${full}/rust-compare-right`;
+  const path = `raw/${lane}/${full}/rust-compare-right`;
+  const nativeLaunches = lane === 'local' ? 'controller:rust\n' : 'controller:rust\nworker:rust\n';
   const setting = (id: string, recent: string) => ({
     type: 'snapshot', settings: { version: 2, recentAgentSettings: [{ apiProviderId: id }],
       paths: { recentProjectPaths: [recent] } }, snapshot: { saved: true },
@@ -439,10 +448,10 @@ test('lane audit uses recorded aliases, path exclusions and original-only titles
       broadcasts: broadcast(setting('provider_{{token1}}', '/first')),
       tokenAnchors: [{ path: ['broadcasts', group, '1', 0, 'settings', 'recentAgentSettings', 0, 'apiProviderId'], slot: 0, kind: 'hex:6/lower' }],
     };
-    await write(framing, serializeTraceTests({ [title]: golden, 'suite > old': golden }));
+    await write(framing.replace('/local/', `/${lane}/`), serializeTraceTests({ [title]: golden, 'suite > old': golden }));
     await write('parity/suite-original-only.json', JSON.stringify([{ file: full.slice('integration-tests/'.length), classname: 'suite',
       name: 'old', reason: 'reference fixture', nativeCounterpart: 'counterpart' }]));
-    await write('parity/trace-unstable.json', JSON.stringify([{ lane: 'local', suite: full, test: title,
+    await write('parity/trace-unstable.json', JSON.stringify([{ lane, suite: full, test: title,
       path: `$.broadcasts[${JSON.stringify(group)}]["1"][0].settings.paths.recentProjectPaths[0]`, reason: 'fixture order' }]));
     git('add', 'parity');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'golden');
@@ -450,8 +459,8 @@ test('lane audit uses recorded aliases, path exclusions and original-only titles
       <testcase file="${full.slice('integration-tests/'.length)}" name="old" classname="suite"><failure /></testcase>
       <testcase file="${full.slice('integration-tests/'.length)}" name="named" classname="suite" />
       </testsuite></testsuites>\n`);
-    await write(`${path}/right.xml.launches`, 'controller:rust\n');
-    const capture = async (frames: Json[]) => {
+    const capture = async (frames: Json[], launches = nativeLaunches) => {
+      await write(`${path}/right.xml.launches`, launches);
       await write(`${path}/trace/${full}.jsonl`, frames.map((value, order) =>
         JSON.stringify({ test: title, stream: 'broadcasts', group, socket: 1, order, value })).join('\n') + '\n');
       const proof = await readRawCaptureEvidence(join(root, path, 'trace'), junit);
@@ -459,8 +468,8 @@ test('lane audit uses recorded aliases, path exclusions and original-only titles
     };
     await capture([raw]);
     const report = 'Stacks (controller, worker, CLI): left=original,original,original; right=rust,rust,rust. Bun test.\n'
-      + `TRACE CAPTURE KEPT local ${full} (right): ${join(root, path)}\n`;
-    const run = () => auditLane(root, 'HEAD', join(root, 'raw'), report, 'local', 'rust', spec);
+      + `TRACE CAPTURE KEPT ${lane} ${full} (right): ${join(root, path)}\n`;
+    const run = () => auditLane(root, 'HEAD', join(root, 'raw'), report, lane, 'rust', spec);
     expect(await run()).toMatchObject({ problems: [], frames: 1,
       skippedOriginalOnly: [{ suite: full, titles: ['suite > old'], nativeNotExercised: false }],
     });
@@ -468,6 +477,10 @@ test('lane audit uses recorded aliases, path exclusions and original-only titles
     expect((await run()).problems[0]).toContain('.length: expected 1, got 2');
     await capture([{ ...raw, settings: { ...raw.settings, version: 3 } }]);
     expect((await run()).problems[0]).toContain('.settings.version: ordered revision differs');
+    for (const role of ['controller', 'worker', 'cli']) {
+      await capture([raw], nativeLaunches + `${role}:original\n`);
+      expect((await run()).problems[0]).toContain('launch evidence does not match the lane and stack');
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

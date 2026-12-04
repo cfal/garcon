@@ -104,7 +104,7 @@ impl ProducerBindingEvents for Fixture {
         &self,
         _: &str,
         _: &Rc<dyn TranscriptProducerLease>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<bool> {
         Err("unexpected producer gap".into())
     }
     fn on_launch_settled(

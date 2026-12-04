@@ -20,7 +20,7 @@ use garcon_interface::producer::{
 };
 use garcon_interface::resources::{AgentProducerBinding, ExecutorResult};
 use garcon_link::failure_reason::{MALFORMED_DATA, is_parse_error};
-use garcon_link::limits::EXECUTOR_RECONNECT_GRACE_MS;
+use garcon_link::limits::{EXECUTOR_RECONNECT_GRACE_MS, PRODUCER_RELAY_RETENTION_TARGET_BYTES};
 use garcon_link::rpc::ObserveUndeliveredReply;
 use garcon_link::rpc_protocol::{
     AgentProducerFrame, ProducerAcknowledgement, ProducerResumeLaunch, ProducerResumeState,
@@ -32,7 +32,6 @@ use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 const SUPERSEDED_GRACE: Duration = Duration::from_secs(5 * 60);
-const RETAINED_BYTES: usize = 32 * 1024 * 1024;
 const PUMP_RETRY: Duration = Duration::from_millis(10);
 const RECEIVED_LAUNCHES: usize = 8;
 
@@ -71,7 +70,7 @@ impl Default for ProducerRelayOptions {
         Self {
             grace: Duration::from_millis(EXECUTOR_RECONNECT_GRACE_MS),
             superseded_grace: SUPERSEDED_GRACE,
-            retained_bytes: RETAINED_BYTES,
+            retained_bytes: PRODUCER_RELAY_RETENTION_TARGET_BYTES,
         }
     }
 }
