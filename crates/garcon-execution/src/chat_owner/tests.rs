@@ -729,6 +729,80 @@ async fn old_permission_dispositions_cannot_admit_against_a_live_successor_claim
 }
 
 #[tokio::test]
+async fn stopped_binding_facts_stay_historical_alongside_a_live_successor() {
+    use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+    use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            let owners = &f.supervisor;
+            let lease = owners.open_producer(CHAT, "shell").unwrap();
+            let sink = lease.sink();
+            owners.begin_producer_run(CHAT, "old").unwrap();
+            let stop = owners
+                .stop_producer_run(CHAT, StopPosition::only_publish(Box::new(|| {})))
+                .await
+                .unwrap();
+            assert_eq!(stop.run_id.as_deref(), Some("old"));
+            owners.begin_producer_run(CHAT, "successor").unwrap();
+
+            let permissions = Rc::new(RefCell::new(Vec::new()));
+            let _observe = f.ledger.subscribe(Rc::new({
+                let permissions = permissions.clone();
+                move |commit| {
+                    if let TranscriptCommitEvent::Permission { run_id, row, .. } = commit.as_ref() {
+                        permissions.borrow_mut().push((row.ordinal, run_id.clone()));
+                    }
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            let late_rows = serde_json::from_value(json!({
+                "type":"rows","rows":[{"message":{"type":"assistant-message",
+                    "timestamp":"2026-01-01T00:00:00.000Z","content":"Synthetic late row"}}]
+            })).unwrap();
+            sink.publish(late_rows).unwrap();
+            let late_session = serde_json::from_value(json!({
+                "type":"session","session":{
+                    "agentSessionId":"synthetic-late-session",
+                    "nativeSession":{"ownerId":"shell","schemaVersion":1,"value":{"id":"late-native"}},
+                    "nativeSeedReceipt":null
+                }
+            })).unwrap();
+            sink.publish(late_session).unwrap();
+            let historical = request_permission(&lease, "old", "late-permission");
+            sink.publish(AgentProducerEvent::RunEnded {
+                run_id: "old".into(),
+                outcome: AgentRunOutcome::Finished { final_response: None },
+                working_directory: None,
+            }).unwrap();
+            sink.publish(AgentProducerEvent::Notice {
+                run_id: "old".into(),
+                content: "Synthetic stale notice".into(),
+                title: None,
+            }).unwrap();
+            assert!(owners.claim_permission(&historical).is_err());
+            let current = request_permission(&lease, "successor", "late-permission");
+            owners.claim_permission(&current).unwrap().abandon().unwrap();
+            assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some("successor"));
+            let durable = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(durable.iter().map(|row| (row.ordinal, row.data.kind())).collect::<Vec<_>>(), [
+                (1, "run-ended"), (2, "provider-row"), (3, "session"),
+                (4, "permission-requested"), (5, "permission-requested"),
+            ]);
+            assert!(matches!(&durable[2].data,
+                garcon_ledger::contracts::LedgerRowData::Session { detail }
+                if detail.agent_session_id == "synthetic-late-session"
+                    && detail.native_session.as_ref().is_some_and(|native| native.value.as_value() == &json!({"id":"late-native"}))
+            ));
+            f.ledger.drain_commit_notifications().await;
+            assert_eq!(*permissions.borrow(), [(4, None), (5, Some("successor".into()))]);
+            owners.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn binding_failure_closes_only_its_lease_after_the_admitted_prefix() {
     tokio::task::LocalSet::new()
         .run_until(async {
