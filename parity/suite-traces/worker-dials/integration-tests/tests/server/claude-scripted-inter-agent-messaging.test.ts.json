@@ -433,9 +433,19 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_CLAUDE_INTER_AGENT_SOURCE_REPLY_{{marker}}",
+                  "content": "SCRIPTED_CLAUDE_INTER_AGENT_MESSAGE_BODY_{{marker}}",
+                  "detail": {
+                    "results": [
+                      {
+                        "chatId": "{{chatId1}}",
+                        "status": "delivered"
+                      }
+                    ],
+                    "type": "inter-agent-message-outcome"
+                  },
                   "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
+                  "title": "Inter-agent message",
+                  "type": "transcript-notice"
                 },
                 "ordinal": 4
               }
@@ -451,19 +461,9 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_CLAUDE_INTER_AGENT_MESSAGE_BODY_{{marker}}",
-                  "detail": {
-                    "results": [
-                      {
-                        "chatId": "{{chatId1}}",
-                        "status": "delivered"
-                      }
-                    ],
-                    "type": "inter-agent-message-outcome"
-                  },
+                  "content": "SCRIPTED_CLAUDE_INTER_AGENT_SOURCE_REPLY_{{marker}}",
                   "timestamp": "{{timestamp}}",
-                  "title": "Inter-agent message",
-                  "type": "transcript-notice"
+                  "type": "assistant-message"
                 },
                 "ordinal": 5
               }
@@ -1404,7 +1404,7 @@
                 [
                   [
                     "turn",
-                    4
+                    3
                   ]
                 ]
               ]
@@ -1675,16 +1675,16 @@
           3
         ],
         [
-          "{{chatId2}}",
-          "chat-messages",
-          4,
-          4
-        ],
-        [
           "{{chatId1}}",
           "chat-messages",
           5,
           5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          4,
+          4
         ],
         [
           "{{chatId2}}",
