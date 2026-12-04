@@ -5,7 +5,11 @@ use crate::{
     support::remote_faults::{self, turns},
 };
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use garcon_agents_common::execution::runtime_events::{
@@ -45,7 +49,7 @@ use remote_faults::{
 use serde_json::json;
 use tokio::{
     sync::{Notify, mpsc, oneshot},
-    time::{Instant, advance, sleep_until},
+    time::{Instant, advance, sleep_until, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -60,6 +64,7 @@ struct Decision {
     occurrence: Option<String>,
     calls: RefCell<Vec<bool>>,
     done: Notify,
+    return_wait: Cell<Option<oneshot::Receiver<()>>>,
 }
 
 #[async_trait(?Send)]
@@ -70,12 +75,33 @@ impl RuntimePermissionResponse for Decision {
     async fn respond(&self, decision: PermissionDecisionPayload) -> ExecutorResult<()> {
         self.calls.borrow_mut().push(decision.allow);
         self.done.notify_one();
+        if let Some(release) = self.return_wait.take() {
+            release.await.unwrap();
+        }
         if self.uncertain {
             Err("Synthetic uncertain permission response".into())
         } else {
             Ok(())
         }
     }
+}
+
+fn publish_request(native: &NativeProvider, index: usize, run: &str, decision: Rc<Decision>) {
+    let requested = serde_json::from_value::<AgentRequestedPermission>(json!({
+        "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
+        "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",
+            "toolId":"synthetic-tool","command":"pwd"},
+        "options":[]
+    }))
+    .unwrap();
+    native.publish(
+        index,
+        AgentRuntimeEvent::Permission {
+            run_id: run.into(),
+            lifecycle: AgentProviderPermissionLifecycle::Requested(requested),
+            decision: Some(decision),
+        },
+    );
 }
 
 // Mirrors legacy/server/remote/__tests__/resource-lifecycle.test.ts.
@@ -216,25 +242,11 @@ impl Permission {
         ))));
         turns.start(turns::start_options()).await.unwrap();
         let run_id = turns.run_id();
-        let requested = serde_json::from_value::<AgentRequestedPermission>(json!({
-            "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
-            "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",
-                "toolId":"synthetic-tool","command":"pwd"},
-            "options":[]
-        }))
-        .unwrap();
         let decision = Rc::new(Decision {
             uncertain,
             ..Default::default()
         });
-        native.publish(
-            0,
-            AgentRuntimeEvent::Permission {
-                run_id: run_id.clone(),
-                lifecycle: AgentProviderPermissionLifecycle::Requested(requested),
-                decision: Some(decision.clone()),
-            },
-        );
+        publish_request(native, 0, &run_id, decision.clone());
         let control = ChatTransientControlAction {
             server_instance_id: SERVER.into(),
             chat_id: CHAT.into(),
@@ -260,7 +272,15 @@ impl Permission {
     }
 
     async fn answer_by(&self, deadline: f64) -> ExecutorResult<()> {
-        self.turns
+        Self::answer_control(&self.turns, &self.control, deadline).await
+    }
+
+    async fn answer_control(
+        turns: &turns::Turns,
+        control: &ChatTransientControlAction,
+        deadline: f64,
+    ) -> ExecutorResult<()> {
+        turns
             .registry()
             .resolve_permission(
                 CHAT,
@@ -270,7 +290,7 @@ impl Permission {
                     always_allow: None,
                     response: None,
                 },
-                &self.control,
+                control,
                 deadline,
             )
             .await
@@ -300,6 +320,55 @@ impl Permission {
             Some(LedgerError::PermissionNotActionable)
         ));
     }
+}
+
+remote_fault_test! {
+async fn a_reserved_permission_return_cannot_settle_its_successors_reused_occurrence() {
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let permission = Permission::pending(fixture, &native, false).await;
+        let (release, held) = oneshot::channel();
+        permission.decision.return_wait.set(Some(held));
+        let mut old = Box::pin(permission.answer());
+        assert!(futures::poll!(&mut old).is_pending());
+        permission.decision.done.notified().await;
+        assert_eq!(*permission.decision.calls.borrow(), [true]);
+        let competitor = timeout(Duration::from_secs(2), permission.answer()).await
+            .expect("a competing answer must not wait or dispatch")
+            .unwrap_err();
+        permission.assert_retired(competitor.as_ref());
+        assert_eq!(*permission.decision.calls.borrow(), [true]);
+
+        let mut aborted = fixture.from_worker.observe("result", "execution.abort");
+        permission.turns.stop().await;
+        aborted.recv().await.unwrap();
+        permission.turns.drain_commits().await;
+        permission.turns.reopen_producer();
+        permission.turns.start(turns::start_options()).await.unwrap();
+        let run = permission.turns.run_id();
+        assert_ne!(run, permission.control.run_id);
+        let successor = ChatTransientControlAction {
+            run_id: run.clone(),
+            ..permission.control.clone()
+        };
+        let next = Rc::new(Decision::default());
+        publish_request(&native, 1, &run, next.clone());
+        while permission.feed.validate_action(&successor).is_err() {
+            permission.changes.notified().await;
+        }
+        release.send(()).unwrap();
+        permission.assert_retired(old.await.unwrap_err().as_ref());
+        assert!(permission.feed.validate_action(&successor).is_ok());
+        assert!(next.calls.borrow().is_empty());
+        assert_eq!(*permission.decision.calls.borrow(), [true]);
+        assert_eq!(permission.permissions(), ["permission-requested", "permission-requested"]);
+        Permission::answer_control(&permission.turns, &successor, interactive_deadline()).await.unwrap();
+        assert_eq!(*next.calls.borrow(), [true]);
+        assert_eq!(permission.permissions(), [
+            "permission-requested", "permission-requested", "permission-resolved",
+        ]);
+    })
+    .await;
+}
 }
 
 remote_fault_test! {
