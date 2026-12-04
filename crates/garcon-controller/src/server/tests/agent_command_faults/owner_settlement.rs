@@ -418,10 +418,17 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         }])
         .unwrap()
     };
+    let waiting_inputs = (0..7)
+        .map(|i| input(CHAT, &f.view, &format!("mailbox-{i}")))
+        .collect::<Vec<_>>();
     if producer_first {
         publish();
         let db = f.db.clone();
         let first_id = first.client_message_id.clone();
+        let waiting_ids = waiting_inputs
+            .iter()
+            .map(|input| input.client_message_id.clone())
+            .collect::<Vec<_>>();
         f.provider.before_abort.set(Some(Box::new(move || {
             let rows = disk_rows(&db);
             assert!(
@@ -429,12 +436,14 @@ async fn run_order(f: &Fixture, producer_first: bool) {
                     .any(|row| row.client_message_id.as_deref() == Some(&first_id)),
                 "Stop overtook the first row"
             );
-            assert!(
-                !rows
-                    .iter()
-                    .any(|row| row.client_message_id.as_deref() == Some("mailbox-0")),
-                "second row workflow overtook Stop"
-            );
+            for id in &waiting_ids {
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|row| row.client_message_id.as_deref() == Some(id)),
+                    "waiting row {id} overtook Stop"
+                );
+            }
         })));
         assert!(poll!(stop.as_mut()).is_pending());
         assert_eq!(
@@ -443,8 +452,8 @@ async fn run_order(f: &Fixture, producer_first: bool) {
             "Stop did not queue at the held key"
         );
     }
-    let mut waiting = (0..7)
-        .map(|i| input(CHAT, &f.view, &format!("mailbox-{i}")))
+    let mut waiting = waiting_inputs
+        .into_iter()
         .map(|input| {
             let pending = workflow.add_row(input.clone(), &token);
             (input, pending)
