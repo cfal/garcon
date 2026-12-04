@@ -389,13 +389,20 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                     return dispatch_cli(&captured, &rpc, &call, signal, &guard_reply).await;
                 }
                 let (manager, entry) = captured.current().ok_or_else(credential_denied)?;
+                let primary = entry.link.borrow().as_ref().and_then(|link| link.current());
                 if call.method != method::CREDENTIALS_RESOLVE
-                    || !manager
-                        .local_integrations
-                        .contains_key(&call.integration_id)
+                    || !rpc.is_some_and(|rpc| {
+                        primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
+                    })
                 {
                     return Err(credential_denied());
                 }
+                let integration = entry
+                    .integrations
+                    .borrow()
+                    .as_ref()
+                    .and_then(|integrations| integrations.get(&call.integration_id).cloned())
+                    .ok_or_else(credential_denied)?;
                 #[derive(Deserialize)]
                 struct CredentialRequest {
                     reference: AgentCredentialReference,
@@ -404,7 +411,7 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                     decode(Some(&call.request)).map_err(SessionError::from)?;
                 let resolved = (manager.resolve_credential)(
                     entry.id.clone(),
-                    call.integration_id.clone(),
+                    integration.descriptor.supported_endpoint_protocols.clone(),
                     AgentResolveCredentialRequest { reference, signal },
                 )
                 .await

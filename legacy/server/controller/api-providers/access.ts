@@ -1,6 +1,6 @@
 import type { AgentCredentialReference } from '../../../../contract/agent-execution.js';
 import { AgentCallError, type AgentIntegrationErrorCode } from '@garcon/server-agent-interface';
-import { isApiProviderId } from '../../../../contract/api-providers.js';
+import { isApiProviderId, type ApiProtocol } from '../../../../contract/api-providers.js';
 import { isExecutorId } from '../../../../contract/executors.js';
 import { isRecord } from '../../../../contract/json.js';
 import { DomainError } from '../../common/domain-error.js';
@@ -43,7 +43,7 @@ export class ApiProviderAccess {
     return { apiProvider: profile, endpoint };
   }
 
-  resolveCredential(executorId: string, reference: AgentCredentialReference) {
+  resolveCredential(executorId: string, reference: AgentCredentialReference, supportedProtocols?: readonly ApiProtocol[]) {
     try {
       if (!isRecord(reference) || reference.kind !== 'api-provider-endpoint'
         || !isApiProviderId(reference.apiProviderId) || !isApiProviderId(reference.endpointId)
@@ -51,6 +51,9 @@ export class ApiProviderAccess {
         throw new DomainError('VALIDATION_FAILED', 'Invalid provider credential reference', 400);
       }
       const { endpoint } = this.require(executorId, reference.apiProviderId, reference.endpointId, reference.revision);
+      if (supportedProtocols && !supportedProtocols.includes(endpoint.protocol)) {
+        throw new AgentCallError('rejected', 'This integration does not support the provider endpoint protocol.', 'INVALID_ENDPOINT');
+      }
       return { kind: 'api-key', value: endpoint.apiKey };
     } catch (error) {
       if (!(error instanceof DomainError)) throw error;
