@@ -67,6 +67,7 @@ const REQUEST: &str = "request-1";
 
 #[derive(Default)]
 struct IdleExecution {
+    registry: Option<Rc<ChatRegistry>>,
     abort_commits_terminal: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
     abort_return: RefCell<Option<oneshot::Receiver<()>>>,
     rejected_launch: Option<(Rc<TranscriptLedgerService>, Rc<Notify>)>,
@@ -219,7 +220,9 @@ impl ChatExecutionCoordinatorHost for IdleExecution {
     }
 
     fn chat_exists(&self, chat: &str) -> bool {
-        chat == CHAT
+        self.registry
+            .as_ref()
+            .map_or(chat == CHAT, |registry| registry.has_chat(chat))
     }
     fn can_dispatch(&self, _: &str) -> bool {
         self.rejected_queue_launch.is_some()
@@ -326,8 +329,10 @@ fn coordinator(
     ports: FixturePorts,
     agents: &Rc<AgentRegistry>,
     ledger: &Rc<TranscriptLedgerService>,
+    registry: &Rc<ChatRegistry>,
 ) -> Rc<ChatExecutionCoordinator> {
     let idle = Rc::new(IdleExecution {
+        registry: ports.track_registry.then(|| registry.clone()),
         abort_commits_terminal: ports
             .abort_commits_terminal
             .then(|| (agents.clone(), ledger.clone())),
@@ -459,6 +464,7 @@ struct Fixture {
 
 #[derive(Default)]
 struct FixturePorts {
+    track_registry: bool,
     abort_commits_terminal: bool,
     abort_return: Option<oneshot::Receiver<()>>,
     reject_launch: Option<Rc<Notify>>,
@@ -545,7 +551,7 @@ impl Fixture {
         let command_clock = ports.command_clock.take();
         let resend_candidates = ports.resend_candidates.take();
         let launch_rejection_activity = ports.reject_launch.clone();
-        let coordinator = coordinator(clock.clone(), ports, &agents, &ledger);
+        let coordinator = coordinator(clock.clone(), ports, &agents, &ledger, &registry);
         let processing = Rc::new(Processing::default());
         let reservations = reservations(&coordinator, &processing);
         let events = Rc::new(RefCell::new(Vec::new()));

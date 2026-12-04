@@ -32,7 +32,7 @@ use garcon_ledger::producer_lease::ProducerLease;
 use garcon_link::session_socket::SESSION_MESSAGE_BYTES;
 use remote_faults::{
     AGENT, NativeProvider, StartPause, assert_unknown, assistant_row, chat, context,
-    context_for_chat, in_both_directions_with_provider, start,
+    in_both_directions_with_provider, start, unbound_context,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -60,8 +60,8 @@ impl ProducerBindingEvents for Publications {
         &self,
         _: &str,
         _: &Rc<dyn TranscriptProducerLease>,
-    ) -> ExecutorResult<()> {
-        Ok(())
+    ) -> ExecutorResult<bool> {
+        Ok(false)
     }
     fn on_launch_settled(
         &self,
@@ -104,7 +104,7 @@ async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
         }));
         let lease = ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
         let healthy_lease = ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
-        let mut ctx = context(&integration, &fixture.project, "oversized-publication").await;
+        let mut ctx = unbound_context(&integration, &fixture.project, &chat(&fixture.project).chat_id, "oversized-publication");
         ctx.producer_binding = bindings
             .bind(
                 producer_target(&integration),
@@ -126,13 +126,12 @@ async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
         let mut launch = Box::pin(integration.execution.start(start(ctx), None));
         assert!(poll!(&mut launch).is_pending());
         entry.await.unwrap();
-        let mut healthy = context_for_chat(
+        let mut healthy = unbound_context(
             &integration,
             &fixture.project,
             "1783725911000000",
             "healthy",
-        )
-        .await;
+        );
         healthy.producer_binding = bindings
             .bind(
                 producer_target(&integration),

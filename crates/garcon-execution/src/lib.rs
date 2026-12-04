@@ -71,6 +71,11 @@ pub mod registered_execution_commands;
 pub mod registered_input;
 pub mod registered_working_directory;
 pub mod remote_client;
+mod remote_producer_budget;
+#[cfg(feature = "test-support")]
+pub use remote_producer_budget::{
+    Credit as TestRemoteProducerCredit, RemoteProducerBudget as TestRemoteProducerBudget,
+};
 pub mod runtime_router;
 pub mod runtime_router_errors;
 pub mod scheduled_prompts;

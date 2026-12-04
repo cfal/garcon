@@ -105,6 +105,74 @@ pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
     deserialize(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH)
 }
 
+/// Supplies a raw-token parser with JSON whose lone-surrogate escapes have
+/// been normalized, without changing byte offsets into the original text.
+pub fn with_raw_transcript_envelope<T>(
+    text: &str,
+    parse: impl FnOnce(&str) -> Result<T, serde_json::Error>,
+) -> Result<T, serde_json::Error> {
+    let bytes = replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\uFFFD"));
+    let normalized =
+        std::str::from_utf8(&bytes).map_err(<serde_json::Error as serde::de::Error>::custom)?;
+    parse(normalized)
+}
+
+/// Validates a raw body like the ordinary JSON parser, including numeric
+/// range, without allocating a value tree. RawValue alone skips that check.
+pub fn validate_transcript_envelope(text: &str) -> Result<(), serde_json::Error> {
+    deserialize::<Discard>(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH).map(|_| ())
+}
+
+struct Discard;
+
+impl<'de> Deserialize<'de> for Discard {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        decoder.deserialize_any(Discard)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Discard {
+    type Value = Self;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut keys: A) -> Result<Self, A::Error> {
+        while keys.next_entry::<Self, Self>()?.is_some() {}
+        Ok(self)
+    }
+}
+
 fn deserialize<'de, T: Deserialize<'de>>(
     bytes: &'de [u8],
     limit: usize,

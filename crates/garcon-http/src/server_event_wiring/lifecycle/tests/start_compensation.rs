@@ -113,6 +113,119 @@ async fn compensation_during_terminal_settlement_publishes_deletion_before_idle_
 }
 
 #[tokio::test]
+async fn compensation_during_settlement_leaves_the_replacement_reservation_to_publish() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(WAIT, async {
+                let workspace = tempfile::tempdir().unwrap();
+                let (entered, settling) = oneshot::channel();
+                let (release, held) = oneshot::channel();
+                let fixture = Fixture::build(
+                    workspace.path(),
+                    |_, _| FixturePorts {
+                        track_registry: true,
+                        working_directory_settlement: Some(Rc::new(HeldSettlement(Cell::new(
+                            Some((entered, held)),
+                        )))),
+                        ..Default::default()
+                    },
+                    |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+                )
+                .await;
+                fixture.initialize_empty_view();
+                let _committed = fixture
+                    .coordinator
+                    .subscribe_run_ended_committed(fixture.ledger.as_ref());
+                let reserve = |turn: &str| {
+                    fixture
+                        .coordinator
+                        .reserve_direct_turn(
+                            CHAT,
+                            &TurnIdentity {
+                                turn_id: Some(turn.into()),
+                                client_request_id: None,
+                            },
+                        )
+                        .unwrap()
+                };
+                let original = reserve(TURN);
+                fixture.wiring.wait_for_idle().await.unwrap();
+
+                commit_refusal(&fixture);
+                settling.await.unwrap();
+                let chat = chat_id(CHAT).unwrap();
+                fixture
+                    .wiring
+                    .remove_failed_start(chat.clone())
+                    .await
+                    .unwrap();
+                fixture
+                    .coordinator
+                    .fail_direct_turn(&original)
+                    .await
+                    .unwrap();
+                let registry = &fixture.wiring.deps.registry;
+                assert!(!registry.has_chat(CHAT));
+                assert!(
+                    registry
+                        .add_chat(NewChatRegistryEntry::new(
+                            chat,
+                            "shell".into(),
+                            "replacement".into(),
+                            "/replacement".into(),
+                            garcon_contract::preambles::ChatPreambleSelection {
+                                revision: 0,
+                                ordered_preamble_ids: vec![],
+                            },
+                        ))
+                        .unwrap()
+                );
+                // ChatAdded must not supply the Running frame this test is looking for.
+                assert_eq!(fixture.wiring.deps.processing.phase(CHAT), None);
+                let _replacement = reserve("replacement-turn");
+                assert_eq!(
+                    fixture.wiring.deps.processing.phase(CHAT),
+                    Some(ChatProcessingPhase::Running)
+                );
+                let cursor = fixture.events.borrow().len();
+
+                release.send(()).unwrap();
+                fixture.ledger.drain_commit_notifications().await;
+                fixture.wiring.wait_for_idle().await.unwrap();
+                let events = fixture.events.borrow();
+                let order: Vec<_> = events[cursor..]
+                    .iter()
+                    .filter_map(|event| match event {
+                        ServerWsMessage::ChatSessionDeleted(deleted) if deleted.chat_id == CHAT => {
+                            Some("deleted")
+                        }
+                        ServerWsMessage::ChatProcessingUpdated(update)
+                            if update.chat_id == CHAT =>
+                        {
+                            assert_eq!(update.phase, Some(ChatProcessingPhase::Running));
+                            Some("replacement running")
+                        }
+                        ServerWsMessage::AgentRunFailed(failed)
+                            if failed.chat_id == CHAT
+                                && failed.turn_id.as_deref() == Some(TURN) =>
+                        {
+                            Some("compensated terminal")
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    order,
+                    ["deleted", "replacement running", "compensated terminal"]
+                );
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_compensated_terminal_leaves_same_id_replacement_processing_alone() {
     LocalSet::new()
         .run_until(async {

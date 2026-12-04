@@ -78,9 +78,10 @@ use crate::{
     turn_finalization_tracker::QueuedTurnFinalization,
     turn_identity::{TurnCommandType, TurnIdentity},
     turn_terminal_settlement::{
-        AgentTurnSettlementOutcome, InterruptAgentTurnHost, TerminalSettlementDependencies,
-        TerminalSettlementHost, TurnEventMetadata, WorkingDirectorySettlement,
-        WorkingDirectorySettlementPort, interrupt_agent_turn, settle_agent_turn,
+        AgentTurnSettlementOutcome, InterruptAgentTurnHost, TerminalProjection,
+        TerminalSettlementDependencies, TerminalSettlementHost, TurnEventMetadata,
+        WorkingDirectorySettlement, WorkingDirectorySettlementPort, interrupt_agent_turn,
+        settle_agent_turn,
     },
     types::*,
 };
@@ -821,6 +822,30 @@ impl ChatExecutionCoordinator {
         turn: Option<&TurnEventMetadata>,
         outcome: AgentTurnSettlementOutcome,
     ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        self.settle_terminal(chat_id, turn, outcome, None).await
+    }
+
+    pub async fn settle_projected_terminal(
+        &self,
+        projection: &TerminalProjection,
+        outcome: AgentTurnSettlementOutcome,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        self.settle_terminal(
+            projection.chat_id(),
+            projection.turn(),
+            outcome,
+            Some(projection),
+        )
+        .await
+    }
+
+    async fn settle_terminal(
+        &self,
+        chat_id: &str,
+        turn: Option<&TurnEventMetadata>,
+        outcome: AgentTurnSettlementOutcome,
+        projection: Option<&TerminalProjection>,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
         if !self.options.host.chat_exists(chat_id) {
             let identity = turn.map(TurnEventMetadata::identity);
             if let Some(attempt) = self.ownership.attempt(chat_id)
@@ -835,7 +860,10 @@ impl ChatExecutionCoordinator {
                 ownership: &self.ownership,
                 control: self.controls.as_ref(),
                 working_directory: self.options.working_directory_settlement.as_deref(),
-                host: self,
+                host: &TerminalSettlement {
+                    coordinator: self,
+                    projection,
+                },
             },
             chat_id,
             turn,
@@ -1963,10 +1991,15 @@ fn check_admission(reservation: &DirectTurnReservation) -> ExecutionOperationRes
     Ok(())
 }
 
+struct TerminalSettlement<'a> {
+    coordinator: &'a ChatExecutionCoordinator,
+    projection: Option<&'a TerminalProjection>,
+}
+
 #[async_trait(?Send)]
-impl TerminalSettlementHost for ChatExecutionCoordinator {
+impl TerminalSettlementHost for TerminalSettlement<'_> {
     fn execution_policy(&self, chat: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
-        self.options.host.execution_policy(chat)
+        self.coordinator.options.host.execution_policy(chat)
     }
 
     fn retire(
@@ -1974,15 +2007,22 @@ impl TerminalSettlementHost for ChatExecutionCoordinator {
         chat: &str,
         attempt: &Rc<QueueExecutionAttempt>,
     ) -> ExecutionOperationResult<()> {
-        self.retire_attempt(chat, attempt, None)?;
-        self.emit(CoordinatorEvent::ProcessingInvalidated(
-            chat,
-            ProcessingInvalidation::TerminalReleased,
-        ))
+        self.coordinator.retire_attempt(chat, attempt, None)?;
+        if self
+            .projection
+            .is_some_and(|projection| projection.owns_retirement(chat, attempt))
+        {
+            return Ok(());
+        }
+        self.coordinator
+            .emit(CoordinatorEvent::ProcessingInvalidated(
+                chat,
+                ProcessingInvalidation::TerminalReleased,
+            ))
     }
 
     async fn check_idle(&self, chat: &str) -> ExecutionOperationResult<()> {
-        self.check_chat_idle(chat).await
+        self.coordinator.check_chat_idle(chat).await
     }
 }
 

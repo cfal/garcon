@@ -311,27 +311,7 @@ impl RuntimeSessions {
             .borrow_mut()
             .retain(|_, active| active.handle.scope.executor_id != executor_id);
         for (chat_id, run_id) in runs {
-            self.pending_aborts
-                .borrow_mut()
-                .shift_remove(&run_key(&chat_id, &run_id));
-            self.forget_publication(&chat_id, &run_id);
-            let setting_up = self.setting_up.borrow().get(&chat_id) == Some(&run_id);
-            let (code, message) = if setting_up {
-                (
-                    EXECUTOR_DISCONNECTED_BEFORE_START.code,
-                    EXECUTOR_DISCONNECTED_BEFORE_START.message,
-                )
-            } else {
-                ("OUTCOME_UNKNOWN", EXECUTOR_DISCONNECTED_MID_TURN)
-            };
-            if let Err(error) = self.ledger.fail_run(
-                &chat_id,
-                &run_id,
-                AgentRunFailureDetail {
-                    code: code.into(),
-                    message: Some(message.into()),
-                },
-            ) {
+            if let Err(error) = self.fail_lost_run(&chat_id, &run_id) {
                 self.logger.warn(&format!(
                     "Unable to record executor loss ({executor_id}, {chat_id}): {error}"
                 ));
@@ -352,6 +332,43 @@ impl RuntimeSessions {
                 producers.shift_remove(&chat_id);
             }
         }
+    }
+
+    pub(super) fn producer_session_lost(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        if let Some(run_id) = self.ledger.active_run_id(chat_id) {
+            self.take_execution(chat_id, &run_id);
+            self.fail_lost_run(chat_id, &run_id)?;
+        }
+        Ok(())
+    }
+
+    fn fail_lost_run(&self, chat_id: &str, run_id: &str) -> ExecutionOperationResult<()> {
+        self.pending_aborts
+            .borrow_mut()
+            .shift_remove(&run_key(chat_id, run_id));
+        self.forget_publication(chat_id, run_id);
+        let setting_up = self
+            .setting_up
+            .borrow()
+            .get(chat_id)
+            .is_some_and(|run| run == run_id);
+        let (code, message) = if setting_up {
+            (
+                EXECUTOR_DISCONNECTED_BEFORE_START.code,
+                EXECUTOR_DISCONNECTED_BEFORE_START.message,
+            )
+        } else {
+            ("OUTCOME_UNKNOWN", EXECUTOR_DISCONNECTED_MID_TURN)
+        };
+        self.ledger.fail_run(
+            chat_id,
+            run_id,
+            AgentRunFailureDetail {
+                code: code.into(),
+                message: Some(message.into()),
+            },
+        )?;
+        Ok(())
     }
 
     fn take_execution(&self, chat_id: &str, run_id: &str) -> Option<NativeExecution> {

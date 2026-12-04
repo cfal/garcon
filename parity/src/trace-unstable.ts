@@ -32,7 +32,10 @@ export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceEx
 }
 
 export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise<TraceExclusion[]> {
-  const entries = JSON.parse(await readFile(join(repoRoot, 'parity/trace-unstable.json'), 'utf8')) as Json;
+  return parseTraceExclusions(JSON.parse(await readFile(join(repoRoot, 'parity/trace-unstable.json'), 'utf8')), lane);
+}
+
+export function parseTraceExclusions(entries: Json, lane: Lane): TraceExclusion[] {
   if (!Array.isArray(entries)) throw new Error('Trace exclusions must be an array');
   return entries.map((entry, index) => {
     if (isObject(entry) && typeof entry.suite === 'string' && entry.suite && typeof entry.reason === 'string' && entry.reason.trim()) {

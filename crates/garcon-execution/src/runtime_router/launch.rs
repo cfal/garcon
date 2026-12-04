@@ -673,7 +673,7 @@ impl ProducerBindingEvents for BindingEvents {
         &self,
         chat: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<bool> {
         if self.owner(chat, lease).is_some()
             && !lease.closed()
             && let Some(view) = self.store.current_view(chat)?
@@ -688,6 +688,19 @@ impl ProducerBindingEvents for BindingEvents {
                     at: None,
                 },
             )?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn on_binding_lost(
+        &self,
+        chat: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+        _error: &AgentRunFailureDetail,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(owner) = self.owner(chat, lease) {
+            owner.runtime_sessions().producer_session_lost(chat)?;
         }
         Ok(())
     }

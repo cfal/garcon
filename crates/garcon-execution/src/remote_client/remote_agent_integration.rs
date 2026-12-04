@@ -44,7 +44,9 @@ use garcon_interface::{
 use garcon_js::{is_safe_integer, json::Opaque};
 use garcon_link::rpc_protocol::method;
 use garcon_link::{
-    message_session::SessionError, rpc::RpcCallOptions, rpc_lane::RpcLane,
+    message_session::SessionError,
+    rpc::{RawProducerFrame, RpcCallOptions},
+    rpc_lane::RpcLane,
     rpc_protocol::IntegrationManifest,
 };
 use indexmap::IndexMap;
@@ -202,11 +204,10 @@ impl RemoteAgentIntegration {
 
     pub fn receive(
         &self,
-        value: Opaque,
-        seq: u64,
+        frame: RawProducerFrame<'_>,
         backing: &Rc<RemoteSessionBacking>,
     ) -> Result<(), SessionError> {
-        self.state.producers.receive(value, seq, backing)
+        self.state.producers.receive(frame, backing)
     }
 }
 
