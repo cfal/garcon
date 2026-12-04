@@ -18,6 +18,9 @@ import {
 
 test('serves the effective generation projection only to the browser', async () => {
   const path = '/api/v1/app/generation/effective';
+  const savedRemote = {
+    executorId: '22222222-2222-4222-8222-222222222222', agentId: 'codex', model: 'remote-model',
+  };
   await withIntegrationFixture('effective-generation-browser-only', async (fixture) => {
     const unauthenticated = await fetch(fixture.garcon.baseUrl + path);
     expect(unauthenticated.status).toBe(401);
@@ -31,6 +34,8 @@ test('serves the effective generation projection only to the browser', async () 
     expect(payload).toEqual({ settingsVersion: snapshot.version, effective: snapshot.uiEffective });
     const parsed = normalizeEffectiveGenerationSettingsResponse(payload);
     expect(parsed?.effective.chatTitle?.executorId).toBe('local');
+    expect(parsed?.effective.commitMessage).toMatchObject(savedRemote);
+    expect(payload.effective).not.toHaveProperty('promptRefinement');
 
     await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
     for (const role of ['controller', 'executor'] as const) {
@@ -54,7 +59,17 @@ test('serves the effective generation projection only to the browser', async () 
         expect(body).toMatchObject({ errorCode: 'CLI_ACCESS_DENIED' });
       }
     }
-  }, { executionBackend: 'remote-executor-dials' });
+  }, {
+    executionBackend: 'remote-executor-dials',
+    async prepareControllerWorkspace(dirs) {
+      await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
+        ui: {
+          commitMessage: savedRemote,
+          promptRefinement: { ...savedRemote, executorId: 'malformed' },
+        },
+      }));
+    },
+  });
 }, 40_000);
 
 test.skipIf(!ANTIGRAVITY_BINARY)('publishes a remote start revision while a Local model picker is still listing Antigravity models', async () => {
