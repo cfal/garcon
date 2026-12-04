@@ -3,6 +3,14 @@
 mod row_workflow;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "producer cutover wiring follows the transition core"
+    )
+)]
+mod transition;
 
 pub use row_workflow::ChatRowWorkflow;
 use std::{
