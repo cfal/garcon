@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { AgentCatalogEntry } from '../../../../contract/agents.ts';
-import type { GenerationDiscoveryAgents } from '../../../../legacy/server/controller/settings/generation-config-source.ts';
-import { resolveTitleModelQuery, type TitleModelUse } from '../../../../legacy/server/controller/settings/title-model.ts';
+import type { GenerationDiscoveryAgents, SettingsGenerationDiscovery } from '../../../../legacy/server/controller/settings/generation-config-source.ts';
+import {
+  resolveAutomaticTitleModelQuery, resolveOnDemandTitleModelQuery, type TitleModelUse,
+} from '../../../../legacy/server/controller/settings/title-model.ts';
 
 const catalog: AgentCatalogEntry[] = JSON.parse(readFileSync(
   new URL('../fixtures/generation-discovery-catalog.json', import.meta.url),
@@ -13,12 +15,17 @@ export async function titleModelQueryTrace(input: {
   readonly use: TitleModelUse;
   readonly ready: boolean;
 }) {
-  const source: GenerationDiscoveryAgents = {
+  const entries = input.ready ? catalog : [];
+  const source = {
     getAgentAuthStatusMap: async () => ({}),
     getAgentReadinessMap: async () => ({ synthetic: { ready: input.ready } }),
-    getAgentCatalogEntries: async () => input.ready ? catalog : [],
-  };
-  const query = await resolveTitleModelQuery(source, input.persisted, input.use);
+    getAgentCatalogEntries: async () => entries,
+    localGenerationInventory: () => new Map(entries.map(({ id, generation }) => [id, generation])),
+    getAgentCatalogEntry: async (id: string) => entries.find(entry => entry.id === id) ?? null,
+  } satisfies GenerationDiscoveryAgents & SettingsGenerationDiscovery;
+  const query = input.use === 'automatic'
+    ? await resolveAutomaticTitleModelQuery(source, input.persisted)
+    : await resolveOnDemandTitleModelQuery(source, input.persisted);
   if (!query) return null;
   const { signal, ...projection } = query;
   return { ...projection, aborted: signal.aborted };

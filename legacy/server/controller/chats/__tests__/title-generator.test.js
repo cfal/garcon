@@ -9,12 +9,16 @@ const getAgentAuthStatusMapMock = mock(() => Promise.resolve({
 }));
 const getAgentReadinessMapMock = mock(() => Promise.resolve({}));
 const getAgentCatalogEntriesMock = mock(() => Promise.resolve([]));
+const localGenerationInventoryMock = mock(() => new Map());
+const getAgentCatalogEntryMock = mock(() => Promise.resolve(null));
 const getModelsMock = mock(() => Promise.resolve([]));
 const mockAgents = {
   runSingleQuery: runSingleQueryMock,
   getAgentAuthStatusMap: getAgentAuthStatusMapMock,
   getAgentReadinessMap: getAgentReadinessMapMock,
   getAgentCatalogEntries: getAgentCatalogEntriesMock,
+  localGenerationInventory: localGenerationInventoryMock,
+  getAgentCatalogEntry: getAgentCatalogEntryMock,
   getModels: getModelsMock,
 };
 
@@ -38,6 +42,7 @@ const allMocks = [
   runSingleQueryMock, setSessionNameMock, setSessionNameIfAbsentMock,
   getChatNameMock, getUiSettingsMock, getAgentAuthStatusMapMock,
   getAgentReadinessMapMock, getAgentCatalogEntriesMock, getModelsMock,
+  localGenerationInventoryMock, getAgentCatalogEntryMock,
 ];
 
 describe('maybeGenerateChatTitle', () => {
@@ -53,6 +58,8 @@ describe('maybeGenerateChatTitle', () => {
     }));
     getAgentReadinessMapMock.mockImplementation(() => Promise.resolve({}));
     getAgentCatalogEntriesMock.mockImplementation(() => Promise.resolve([]));
+    localGenerationInventoryMock.mockImplementation(() => new Map());
+    getAgentCatalogEntryMock.mockImplementation(() => Promise.resolve(null));
     getModelsMock.mockImplementation(() => Promise.resolve([]));
     runSingleQueryMock.mockImplementation(() => Promise.resolve('Test Chat Title'));
     getChatNameMock.mockImplementation(() => null);
@@ -135,7 +142,7 @@ describe('maybeGenerateChatTitle', () => {
     expect(history?.groups?.source).toHaveLength(32_000);
   });
 
-  it('does nothing when auto-title is disabled', async () => {
+  it('does not discover or generate when auto-title is disabled', async () => {
     getUiSettingsMock.mockImplementation(() => Promise.resolve({
       chatTitle: { enabled: false },
     }));
@@ -150,6 +157,11 @@ describe('maybeGenerateChatTitle', () => {
 
     expect(runSingleQueryMock).not.toHaveBeenCalled();
     expect(setSessionNameMock).not.toHaveBeenCalled();
+    expect(localGenerationInventoryMock).not.toHaveBeenCalled();
+    expect(getAgentAuthStatusMapMock).not.toHaveBeenCalled();
+    expect(getAgentReadinessMapMock).not.toHaveBeenCalled();
+    expect(getAgentCatalogEntriesMock).not.toHaveBeenCalled();
+    expect(getAgentCatalogEntryMock).not.toHaveBeenCalled();
   });
 
   it('does nothing when chatTitle config is absent', async () => {
@@ -166,16 +178,22 @@ describe('maybeGenerateChatTitle', () => {
     expect(runSingleQueryMock).not.toHaveBeenCalled();
   });
 
-  it('auto-enables the highest-priority ready catalog generation target', async () => {
+  it('checks only Auto generation candidates and uses the highest-priority ready target', async () => {
     getUiSettingsMock.mockImplementation(() => Promise.resolve({}));
-    getAgentAuthStatusMapMock.mockImplementation(() => Promise.resolve({
-      claude: { authenticated: false },
-      codex: { authenticated: true },
-      opencode: { authenticated: true },
-    }));
-    getAgentCatalogEntriesMock.mockImplementation(() => Promise.resolve([
-      { id: 'codex', models: [], generation: { priority: 10, model: 'gpt-5.5' } },
-      { id: 'opencode', models: [], generation: { priority: 20, model: 'openai/gpt-5' } },
+    getAgentAuthStatusMapMock.mockImplementation(async (_executorId, include) => Object.fromEntries(
+      Object.entries({
+        claude: { authenticated: false },
+        codex: { authenticated: true },
+        opencode: { authenticated: true },
+      }).filter(([id]) => include?.has(id) ?? true),
+    ));
+    localGenerationInventoryMock.mockImplementation(() => new Map([
+      ['claude', { priority: 5, model: 'haiku' }],
+      ['codex', { priority: 10, model: 'gpt-5.5' }],
+      ['amp', { priority: 15, model: 'medium' }],
+      ['factory', { priority: 20, model: 'droid' }],
+      ['opencode', { priority: 60, model: '' }],
+      ['antigravity', null],
     ]));
 
     await maybeGenerateChatTitle({
@@ -191,6 +209,14 @@ describe('maybeGenerateChatTitle', () => {
     expect(opts.agentId).toBe('codex');
     expect(opts.model).toBe('gpt-5.5');
     expect(opts.thinkingMode).toBe('none');
+    const candidates = new Set(['claude', 'codex', 'amp', 'factory']);
+    expect(getAgentAuthStatusMapMock.mock.calls).toEqual([[undefined, candidates]]);
+    expect(getAgentReadinessMapMock.mock.calls).toEqual([[
+      { claude: { authenticated: false }, codex: { authenticated: true } },
+      undefined, candidates,
+    ]]);
+    expect(getAgentCatalogEntriesMock).not.toHaveBeenCalled();
+    expect(getAgentCatalogEntryMock).not.toHaveBeenCalled();
   });
 
   it('uses the integration-owned generation model from the catalog', async () => {
@@ -200,18 +226,8 @@ describe('maybeGenerateChatTitle', () => {
       codex: { authenticated: false },
       opencode: { authenticated: true },
     }));
-    getAgentCatalogEntriesMock.mockImplementation(() => Promise.resolve([
-      {
-        id: 'opencode',
-        executionPolicy: 'conversation',
-        selectionLabel: 'Model', inputFormatByModel: {},
-        kind: 'agent',
-        models: [
-          { value: 'deepseek-r1', label: 'DeepSeek R1' },
-          { value: 'deepseek-v3', label: 'DeepSeek V3' },
-        ],
-        generation: { priority: 20, model: 'deepseek-v3' },
-      },
+    localGenerationInventoryMock.mockImplementation(() => new Map([
+      ['opencode', { priority: 20, model: 'deepseek-v3' }],
     ]));
 
     await maybeGenerateChatTitle({
@@ -235,8 +251,9 @@ describe('maybeGenerateChatTitle', () => {
       codex: { authenticated: false },
       opencode: { authenticated: true },
     }));
-    getAgentCatalogEntriesMock.mockImplementation(() => Promise.resolve([
-      { id: 'opencode', executionPolicy: 'conversation', selectionLabel: 'Model', inputFormatByModel: {}, kind: 'agent', models: [] },
+    localGenerationInventoryMock.mockImplementation(() => new Map([
+      ['amp', { priority: 15, model: 'medium' }],
+      ['opencode', { priority: 60, model: '' }],
     ]));
 
     await maybeGenerateChatTitle({
@@ -248,6 +265,7 @@ describe('maybeGenerateChatTitle', () => {
     });
 
     expect(runSingleQueryMock).not.toHaveBeenCalled();
+    expect(getAgentCatalogEntryMock).not.toHaveBeenCalled();
   });
 
   it('does nothing when firstPrompt is empty', async () => {

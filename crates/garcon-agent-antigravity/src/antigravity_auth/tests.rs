@@ -128,7 +128,7 @@ async fn defers_listing_eviction_after_an_immediate_cli_refusal() {
         );
         fs::remove_file(&peer.executable).await.unwrap();
 
-        let refresh = probes.refresh_listing(&key);
+        let refresh = probes.refresh_listing(&key, MODELS_TIMEOUT);
         assert!(
             probes.listings.borrow().contains_key(&key),
             "a rejected CLI future must not evict the listing inline"
@@ -144,7 +144,7 @@ async fn defers_listing_eviction_after_an_immediate_cli_refusal() {
 }
 
 #[tokio::test]
-async fn runs_agy_again_after_a_failed_listing_so_sign_in_changes_surface() {
+async fn retries_a_failed_listing_after_a_short_cooldown_so_external_sign_in_surfaces() {
     bounded(async {
         let peer = Peer::new();
         let probes = peer.probes("oauth-personal");
@@ -153,6 +153,58 @@ async fn runs_agy_again_after_a_failed_listing_so_sign_in_changes_surface() {
         fs::remove_file(peer.root.path().join("fail-models"))
             .await
             .unwrap();
+        assert_eq!(probes.list_models().await.unwrap().exit_code, Some(1));
+        assert_eq!(
+            probes
+                .run_models(&CancellationToken::new())
+                .await
+                .unwrap()
+                .exit_code,
+            Some(1)
+        );
+        assert_eq!(peer.calls().await, ["models"]);
+        probes
+            .listings
+            .borrow_mut()
+            .values_mut()
+            .for_each(|listing| listing.listed_at -= MODEL_LISTING_FAILURE_COOLDOWN);
+        assert_eq!(
+            probes.list_models().await.unwrap().stdout,
+            "model-a\tModel\n"
+        );
+        assert_eq!(peer.calls().await, ["models", "models"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reuses_a_post_spawn_timeout_until_the_failure_cooldown_expires() {
+    bounded(async {
+        let peer = Peer::new();
+        let probes = peer.probes("oauth-personal");
+        peer.set("hold", "").await;
+        let error = probes
+            .refresh_listing(&probes.models_key().unwrap(), Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .source()
+                .is_some_and(|source| source.is::<AntigravityModelsTimeout>())
+        );
+        fs::remove_file(peer.root.path().join("hold"))
+            .await
+            .unwrap();
+
+        let cached = probes.list_models().await.unwrap_err();
+        assert!(cached.is::<AntigravityModelsTimeout>());
+        assert_eq!(cached.to_string(), error.to_string());
+        assert_eq!(peer.calls().await, ["models"]);
+        probes
+            .listings
+            .borrow_mut()
+            .values_mut()
+            .for_each(|listing| listing.listed_at -= MODEL_LISTING_FAILURE_COOLDOWN);
         assert_eq!(
             probes.list_models().await.unwrap().stdout,
             "model-a\tModel\n"
@@ -170,7 +222,7 @@ async fn reports_a_sign_out_within_the_reuse_window_after_at_most_one_stale_stat
         assert_eq!(status(&probes, false, false).await["authenticated"], true);
         peer.set("fail-models", "").await;
         assert_eq!(status(&probes, false, false).await["authenticated"], true);
-        while !probes.listings.borrow().is_empty() {
+        while probes.listings.borrow().values().any(Listing::successful) {
             sleep(Duration::from_millis(2)).await;
         }
         assert_eq!(status(&probes, false, false).await["authenticated"], false);

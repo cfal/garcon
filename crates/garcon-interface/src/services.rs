@@ -95,6 +95,11 @@ pub struct AgentCatalogSnapshot {
 
 #[async_trait(?Send)]
 pub trait AgentCatalog {
+    /// Returns Local generation metadata without running model discovery.
+    fn generation(&self) -> Option<&AgentGenerationModel> {
+        None
+    }
+
     async fn snapshot(&self, request: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot>;
 }
 

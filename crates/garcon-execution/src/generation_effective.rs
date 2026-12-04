@@ -2,7 +2,7 @@
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{
-    agents::is_agent_id,
+    agents::{AgentGeneration, is_agent_id},
     api_providers::ApiProtocol,
     chat_modes::{DEFAULT_THINKING_MODE, ThinkingMode, normalize_thinking_mode},
     executors::parse_executor_id,
@@ -40,8 +40,7 @@ fn pick_auto_agent(context: &GenerationContext) -> Option<&str> {
         .generation_by_agent
         .iter()
         .filter(|(id, generation)| {
-            generation.priority.0.is_finite()
-                && !generation.model.is_empty()
+            is_auto_candidate(generation)
                 && (context.auth_by_agent.get(*id) == Some(&true)
                     || context.readiness_by_agent.get(*id) == Some(&true))
         })
@@ -55,6 +54,42 @@ fn pick_auto_agent(context: &GenerationContext) -> Option<&str> {
             }
         })
         .map(|(id, _)| id.as_str())
+}
+
+pub(crate) fn is_auto_candidate(generation: &AgentGeneration) -> bool {
+    generation.priority.0.is_finite() && !generation.model.is_empty()
+}
+
+fn saved_agent(persisted: &Value) -> Option<&str> {
+    persisted["agentId"]
+        .as_str()
+        .filter(|_| is_agent_id(&persisted["agentId"]))
+}
+
+fn saved_model(persisted: &Value) -> Option<&str> {
+    persisted["model"]
+        .as_str()
+        .filter(|model| !trim(model).is_empty())
+}
+
+pub(crate) fn needs_generation_availability(persisted: &Value, uses_enabled: bool) -> bool {
+    saved_agent(persisted).is_none() || uses_enabled && !persisted["enabled"].is_boolean()
+}
+
+pub(crate) fn generation_catalog_needed(
+    persisted: &Value,
+    selected_agent: &str,
+    context: &GenerationContext,
+) -> bool {
+    let generation_default = context
+        .generation_by_agent
+        .get(selected_agent)
+        .map(|entry| entry.model.as_str())
+        .filter(|model| !model.is_empty());
+    match saved_model(persisted) {
+        Some(model) => generation_default != Some(model),
+        None => generation_default.is_none(),
+    }
 }
 
 fn pick_default_model(context: &GenerationContext, agent_id: &str) -> String {
@@ -92,12 +127,8 @@ pub fn resolve_effective_generation_config(
     context: &GenerationContext,
 ) -> Result<EffectiveGenerationConfig, DomainError> {
     let persisted_enabled = persisted["enabled"].as_bool();
-    let persisted_agent = persisted["agentId"]
-        .as_str()
-        .filter(|_| is_agent_id(&persisted["agentId"]));
-    let persisted_model = persisted["model"]
-        .as_str()
-        .filter(|model| !trim(model).is_empty());
+    let persisted_agent = saved_agent(persisted);
+    let persisted_model = saved_model(persisted);
     if let Some(error) = generation_selection_executor_error(persisted) {
         return Err(DomainError::new_validation(error));
     }

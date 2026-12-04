@@ -8,6 +8,7 @@ import type { CliLoginCommand } from '@garcon/server-agent-common/auth/cli-login
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import { antigravityChildEnvironment, authMethodOrNull, classifyAntigravityLaunchError, type AntigravityConfig } from '../../config.js';
 import {
+  AntigravityModelsTimeout,
   antigravityCliFailure,
   runAntigravityModels,
   type AntigravityCliResult,
@@ -16,6 +17,24 @@ import { sharedProbe, waitUnlessAborted } from '@garcon/server-agent-common/shar
 
 const AUTHENTICATE_PROBE_TIMEOUT_MS = 10_000;
 export const MODEL_LISTING_REUSE_MS = 5 * 60_000;
+const MODEL_LISTING_FAILURE_COOLDOWN_MS = 15_000;
+
+type Listing = { readonly listedAt: number } & (
+  | { readonly result: AntigravityCliResult }
+  | { readonly error: AntigravityModelsTimeout }
+);
+
+function successfulListing(listing: Listing): boolean {
+  return 'result' in listing && listing.result.exitCode === 0;
+}
+
+function recentListing(listing: Listing): boolean {
+  return Date.now() - listing.listedAt < (successfulListing(listing) ? MODEL_LISTING_REUSE_MS : MODEL_LISTING_FAILURE_COOLDOWN_MS);
+}
+
+function listingResult(listing: Listing): Promise<AntigravityCliResult> {
+  return 'result' in listing ? Promise.resolve(listing.result) : Promise.reject(listing.error);
+}
 
 interface AntigravityProbes {
   readonly runModels: () => Promise<AntigravityCliResult>;
@@ -29,20 +48,20 @@ export function createAntigravityProbes(
 ): AntigravityProbes & { readonly listModels: () => Promise<AntigravityCliResult>; lastProbed: AgentAuthStatus | null } {
   const authentication = new Map<string, Promise<boolean>>();
   const models = new Map<string, Promise<AntigravityCliResult>>();
-  const listings = new Map<string, { readonly result: AntigravityCliResult; readonly listedAt: number }>();
+  const listings = new Map<string, Listing>();
   const modelsKey = () => JSON.stringify([config.binary(), config.authMethod(), config.apiKey()]);
   const refreshListing = (key: string) => sharedProbe(models, key, async () => {
     try {
       const result = await runModelsCli(config);
-      if (result.exitCode === 0) listings.set(key, { result, listedAt: Date.now() });
+      if (result.exitCode !== null) listings.set(key, { result, listedAt: Date.now() });
       else listings.delete(key);
       return result;
     } catch (error) {
-      listings.delete(key);
+      if (error instanceof AntigravityModelsTimeout) listings.set(key, { error, listedAt: Date.now() });
+      else listings.delete(key);
       throw error;
     }
   });
-  const isRecent = (listing: { readonly listedAt: number }) => Date.now() - listing.listedAt < MODEL_LISTING_REUSE_MS;
   return {
     lastProbed: null,
     authenticate: () => sharedProbe(authentication, JSON.stringify([config.binary(), config.authMethod()]),
@@ -50,17 +69,21 @@ export function createAntigravityProbes(
     runModels: () => {
       const key = modelsKey();
       const listing = listings.get(key);
+      if (listing && !successfulListing(listing) && recentListing(listing)) return listingResult(listing);
       const refreshed = refreshListing(key);
-      if (!listing || !isRecent(listing)) return refreshed;
+      if (!listing || !recentListing(listing)) return refreshed;
       refreshed.catch(() => {});
-      return Promise.resolve(listing.result);
+      return listingResult(listing);
     },
     listModels: () => {
       const key = modelsKey();
       const listing = listings.get(key);
       if (!listing) return refreshListing(key);
-      if (!isRecent(listing)) refreshListing(key).catch(() => {});
-      return Promise.resolve(listing.result);
+      if (!recentListing(listing)) {
+        if (!successfulListing(listing)) return refreshListing(key);
+        refreshListing(key).catch(() => {});
+      }
+      return listingResult(listing);
     },
   };
 }

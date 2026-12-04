@@ -15,6 +15,7 @@ export interface ModelCatalogOptions {
 
 export function createModelCatalog(options: ModelCatalogOptions): AgentCatalog {
   return {
+    generation: options.generation,
     async snapshot(request) {
       request.signal.throwIfAborted();
       let discovered: readonly AgentModelOption[] = [];

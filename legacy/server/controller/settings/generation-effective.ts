@@ -33,6 +33,14 @@ export interface EffectiveGenerationConfig {
 
 type EffectiveGenerationUiConfig = Record<string, unknown> & EffectiveGenerationConfig;
 
+function isAutoCandidate(generation: GenerationMetadataMap[string]): boolean {
+  return Number.isFinite(generation.priority) && Boolean(generation.model);
+}
+
+export function generationAvailabilityAgents(generationByAgent: GenerationMetadataMap): ReadonlySet<string> {
+  return new Set(Object.entries(generationByAgent).flatMap(([agentId, generation]) => isAutoCandidate(generation) ? [agentId] : []));
+}
+
 function pickAutoAgent(
   authByAgent: GenerationAuthMap,
   readinessByAgent: GenerationReadinessMap,
@@ -40,12 +48,31 @@ function pickAutoAgent(
 ): string | null {
   return Object.entries(generationByAgent)
     .filter(([agentId, generation]) => (
-      Number.isFinite(generation.priority)
-      && Boolean(generation.model)
+      isAutoCandidate(generation)
       && (authByAgent[agentId]?.authenticated || readinessByAgent[agentId]?.ready)
     ))
     .sort((left, right) => left[1].priority - right[1].priority || left[0].localeCompare(right[0]))
     [0]?.[0] ?? null;
+}
+
+function savedAgent(cfg: Record<string, unknown>): string | null {
+  return isAgentId(cfg.agentId) ? cfg.agentId : null;
+}
+
+function savedModel(cfg: Record<string, unknown>): string {
+  return typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model : '';
+}
+
+export function needsGenerationAvailability(persisted: unknown, usesEnabled: boolean): boolean {
+  const cfg = isRecord(persisted) ? persisted : {};
+  return !savedAgent(cfg) || (usesEnabled && typeof cfg.enabled !== 'boolean');
+}
+
+export function generationCatalogNeeded(persisted: unknown, selectedAgent: string, generationByAgent: GenerationMetadataMap): boolean {
+  const cfg = isRecord(persisted) ? persisted : {};
+  const model = savedModel(cfg);
+  const generationDefault = generationByAgent[selectedAgent]?.model;
+  return model ? model !== generationDefault : !generationDefault;
 }
 
 function pickDefaultModel(
@@ -77,8 +104,8 @@ export function resolveEffectiveGenerationConfig({
 }: EffectiveGenerationInput): EffectiveGenerationConfig {
   const cfg = isRecord(persisted) ? persisted : {};
   const persistedEnabled = typeof cfg.enabled === 'boolean' ? cfg.enabled : null;
-  const persistedAgent = isAgentId(cfg.agentId) ? cfg.agentId : null;
-  const persistedModel = typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model : '';
+  const persistedAgent = savedAgent(cfg);
+  const persistedModel = savedModel(cfg);
   const executorError = generationSelectionExecutorError(cfg);
   if (executorError) throw new ValidationDomainError(executorError);
   const executorId = parseExecutorId(cfg.executorId)!;

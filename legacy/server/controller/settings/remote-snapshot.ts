@@ -8,9 +8,8 @@ import {
   type RemoteSettingsSnapshot,
   type RemoteUiEffectiveSettings,
 } from '../../../../contract/settings.js';
-import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { TelegramPublicStatus, TelegramSettingsStore } from '../notifications/telegram-settings-store.js';
-import { resolveGenerationContextsForSelections } from './generation-config-source.ts';
+import { resolveSettingsGenerationContexts, type SettingsGenerationDiscovery } from './generation-config-source.ts';
 import { resolveEffectiveGenerationUiConfig, resolveGenerationUiSnapshot } from './generation-effective.js';
 import { normalizeUiSettings } from './settings-shared.js';
 import { sortedPinnedProjectPaths } from './startup-recents.js';
@@ -50,7 +49,7 @@ export async function buildRemoteSettingsSnapshot({
   projectBasePath,
 }: {
   settings: SettingsStore;
-  agents: Pick<AgentRegistryServiceContract, 'getAgentAuthStatusMap' | 'getAgentReadinessMap' | 'getAgentCatalogEntries'>;
+  agents: SettingsGenerationDiscovery;
   telegramSettings?: TelegramSettingsStore | null;
   projectBasePath: string;
 }): Promise<RemoteSettingsSnapshot> {
@@ -63,10 +62,7 @@ export async function buildRemoteSettingsSnapshot({
   const recentAgentSettings = settingsSource.recentAgentSettings;
   const executionDefaults = settingsSource.executionDefaults;
   const [chatTitleContext, compactionContext, commitMessageContext, promptRefinementContext] =
-    await resolveGenerationContextsForSelections(
-      agents,
-      [ui?.chatTitle, ui?.agentSwitchCompaction, ui?.commitMessage, ui?.promptRefinement],
-    );
+    await resolveSettingsGenerationContexts(agents, ui);
 
   const persistedCompaction = asPlainObject(ui?.agentSwitchCompaction);
   const effectiveCompaction = resolveGenerationUiSnapshot({

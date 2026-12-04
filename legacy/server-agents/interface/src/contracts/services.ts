@@ -39,6 +39,8 @@ export interface AgentReadiness {
 }
 
 export interface AgentCatalog {
+  // Local catalog metadata is available without running model discovery.
+  readonly generation?: { readonly priority: number; readonly model: string } | null;
   snapshot(request: {
     readonly strict: boolean;
     // A usable fallback can start a turn but cannot confirm that native discovery succeeded.

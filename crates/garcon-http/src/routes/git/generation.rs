@@ -32,7 +32,7 @@ use garcon_execution::{
     generation_effective::resolve_effective_generation_config,
     generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal},
     runtime_router::{SingleQueryOptions, SingleQueryService},
-    title_model::{TitleModelUse, resolve_title_model_query},
+    title_model::resolve_on_demand_title_model_query,
     types::ExecutionOperationResult,
 };
 use garcon_interface::{
@@ -447,13 +447,9 @@ async fn generate_name(
         .map(Some));
     }
     let ui = settings.ui_settings();
-    let Some(query) = resolve_title_model_query(
-        discovery,
-        &ui.as_value()["chatTitle"],
-        TitleModelUse::OnDemand,
-        Some(signal),
-    )
-    .await?
+    let Some(query) =
+        resolve_on_demand_title_model_query(discovery, &ui.as_value()["chatTitle"], Some(signal))
+            .await?
     else {
         return Ok(json_error(
             "No title generation model is configured or ready.",
