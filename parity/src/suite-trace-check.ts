@@ -35,11 +35,11 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     }
     keys.add(key);
   }
-  // The allowance edits chatOrder and receiveOrder, so it needs a strict golden even on a lane with none.
+  // A declaration identifies a particular span in a strict golden.
   const rebuildProgress = await readSearchRebuildProgress(repoRoot, lane);
   for (const entry of rebuildProgress) {
     if (!isStrictGolden(goldens.get(entry.suite)?.[entry.test])) {
-      throw new Error(`Search rebuild progress allowance without a strict golden: ${entry.suite} > ${entry.test}`);
+      throw new Error(`Search rebuild progress declaration without a strict golden: ${entry.suite} > ${entry.test}`);
     }
   }
   if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
