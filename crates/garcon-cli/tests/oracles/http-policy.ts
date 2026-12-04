@@ -235,6 +235,9 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
     case '/api/v1/chats/search/status':
       return Response.json(mode === 'search-bad-status' ? { ...searchStatus, queryStats: {} } : searchStatus);
     case '/api/v1/chats/search/rebuild':
+      if (mode === 'search-rebuild-row-busy-code') {
+        return Response.json({ error: 'Synthetic capacity', errorCode: 'TRANSCRIPT_WORK_BUSY', retryable: true }, { status: 503 });
+      }
       return Response.json({ success: true, status: { ...searchStatus, phase: mode === 'search-bad-rebuild' ? 'nonsense' : 'rebuilding' } });
     case '/api/v1/chats/lookup-native-session':
       if (mode === 'lookup-ambiguous') return Response.json({ error: 'Synthetic ambiguous', errorCode: 'NATIVE_SESSION_AMBIGUOUS' }, { status: 409 });
@@ -265,10 +268,21 @@ async function handlePolicyRequest(request: Request, ipc?: { role: 'controller' 
       const submitted = JSON.parse(body);
       submissionCount++;
       if (mode === 'metadata-row-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
-      if (mode === 'metadata-row-recover' && submissionCount === 1) submittedBody = body;
+      const uncertainFirst = ['metadata-row-recover', 'metadata-row-busy-during-recovery', 'metadata-row-shutdown-during-recovery'].includes(mode) && submissionCount === 1;
+      if (submissionCount === 1) submittedBody = body;
       if (submittedBody !== undefined && submittedBody !== body) throw new Error('Row retry changed its wire body');
+      const busyStatus = mode === 'metadata-row-busy-first' && submissionCount === 1 ? 503
+        : mode === 'metadata-row-busy-during-recovery' && submissionCount === 2 ? 503
+        : mode === 'metadata-row-busy-wrong-status' && submissionCount === 1 ? 502 : undefined;
+      if (busyStatus !== undefined) {
+        return Response.json({ error: 'Synthetic capacity', errorCode: 'TRANSCRIPT_WORK_BUSY', retryable: true }, { status: busyStatus });
+      }
+      if (mode === 'metadata-row-shutdown-first' && submissionCount === 1
+        || mode === 'metadata-row-shutdown-during-recovery' && submissionCount === 2) {
+        return Response.json({ error: 'Synthetic shutdown', errorCode: 'SERVER_SHUTTING_DOWN', retryable: true }, { status: 503 });
+      }
       return Response.json({ success: true, commandType: 'chat-row-add', chatId, clientRequestId: submitted.clientRequestId,
-        clientMessageId: mode === 'metadata-row-recover' && submissionCount === 1 ? 'other-message' : submitted.clientMessageId,
+        clientMessageId: uncertainFirst ? 'other-message' : submitted.clientMessageId,
         transcriptViewId: 'view-1', ordinal: 4, presentation: submitted.presentation, format: submitted.format, title: submitted.title,
         disclosure: submitted.disclosure, status: 'appended', timestamp: startedAt });
     }
@@ -1719,6 +1733,30 @@ try {
       if (!sameApplication(actual, original)) {
         throw new Error(`Chat operation mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
+    }
+  }
+  if (rust) {
+    const row = [...rust, 'add-row', chatId, '--type', 'notice', 'Synthetic row'];
+    for (const [name, posts, refusal, uncertain] of [
+      ['metadata-row-busy-first', 1, 'TRANSCRIPT_WORK_BUSY', false],
+      ['metadata-row-busy-during-recovery', 2, 'TRANSCRIPT_WORK_BUSY', true],
+      ['metadata-row-busy-wrong-status', 2, null, false],
+      ['metadata-row-shutdown-first', 1, 'SERVER_SHUTTING_DOWN', false],
+      ['metadata-row-shutdown-during-recovery', 2, 'SERVER_SHUTTING_DOWN', true],
+    ] as const) {
+      mode = name;
+      const result = await run(row);
+      const sent = result.targetRequests.filter(({ path, method }) => path === '/api/v1/chats/rows' && method === 'POST');
+      if (sent.length !== posts || (result.status === 0) !== (refusal === null)
+        || (refusal && !result.stderr.includes(`HTTP 503, ${refusal}`))
+        || result.stderr.includes('may have been accepted; recovery stopped') !== uncertain) {
+        throw new Error(`Wrong add-row capacity disposition: ${JSON.stringify(result)}`);
+      }
+    }
+    mode = 'search-rebuild-row-busy-code';
+    const result = await run([...rust, 'transcript-search', 'rebuild']);
+    if (result.status === 0 || !result.stderr.includes('mutation outcome is unknown')) {
+      throw new Error(`Add-row refusal changed unrelated mutation recovery: ${JSON.stringify(result)}`);
     }
   }
   for (const [role, categories] of [['user', ''], ['assistant', 'reasoning'], ['tool', 'tools,permissions'], ['system', 'handoffs']]) {

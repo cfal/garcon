@@ -796,7 +796,7 @@ async fn queues_processing_and_stop_after_the_committed_prefix_but_before_later_
                 let append = |client_message_id| {
                     fixture
                         .ledger
-                        .append_chat_row(
+                        .append_chat_row_for_test(
                             CHAT,
                             AppendChatRowInput {
                                 view_id: &view,
@@ -1035,7 +1035,7 @@ async fn reload_captures_its_replacement_without_waiting_for_rows_behind_its_rep
                     .order_reload_reply(CHAT.into(), replacement.view_id.clone(), reply);
             fixture
                 .ledger
-                .append_chat_row(
+                .append_chat_row_for_test(
                     CHAT,
                     AppendChatRowInput {
                         view_id: &replacement.view_id,

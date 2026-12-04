@@ -16,6 +16,7 @@ import {
 } from '@garcon/server-agent-interface';
 import type { RuntimeSteerRequest as AgentSteerRequest, RuntimeSteerTarget as AgentSteerTarget } from '@garcon/server-agent-common/execution/runtime-events';
 import { CodexHistoryService } from '../history-source.js';
+import { classifyCodexForkRpcError } from '../codex-forking.js';
 import { resolveCodexNativePath } from '../native-path.js';
 import {
   assertCodexExecutionOpen,
@@ -487,7 +488,9 @@ export class CodexAppServerRuntime {
         codexConfig: args.codexConfig,
         lastTurnId: args.lastTurnId,
         modelProvider: args.modelProvider,
-      }));
+      })).catch((error: unknown) => {
+        throw classifyCodexForkRpcError(error, sourceThreadId, !!args.lastTurnId);
+      });
       await this.#unsubscribeBestEffort(client, forked.thread.id);
       try {
         assertEffectiveTier(codexServiceTier(args.speed), forked.serviceTier, forked.model);

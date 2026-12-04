@@ -198,6 +198,18 @@ impl ServerEventWiring {
         self.queue.wait_for_idle().await
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn schedule_chat_task_for_test(
+        self: &Rc<Self>,
+        chat_id: &str,
+        task: impl Future<Output = ExecutorResult<()>> + 'static,
+    ) {
+        drop(
+            self.queue
+                .schedule(chat_id, "fixture publication task", task),
+        );
+    }
+
     pub fn capture_commit_fanout(&self, chat_id: &str) -> LocalBoxFuture<'static, ()> {
         // In Bun, ledger/service.ts queues the commit microtask before
         // accepted-input-handler.ts #prepareDirect awaits admitInput and
