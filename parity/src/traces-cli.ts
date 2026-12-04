@@ -13,7 +13,7 @@ import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { assertSuiteShell } from './suite-shell.js';
 import { originalTraceCensus } from './suite-evidence-census.js';
 import { capturedOriginalController, originalLaunchRejection } from './suite-outcomes.js';
-import { readSearchRebuildProgress } from './search-rebuild-progress.js';
+import { formatSearchRebuildProgress, readSearchRebuildProgress } from './search-rebuild-progress.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { suitesThatRan, traceCoverageGaps } from './trace-coverage.js';
@@ -332,7 +332,7 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     for (const count of comparison.freeFrameCounts) console.log(`${count.group} on socket ${count.socket}: expected ${count.expected} frames, got ${count.actual}`);
     for (const count of comparison.republications) console.log(`TRACE RE-PUBLICATION ${count.path}, expected ${count.expected}, got ${count.actual}`);
     for (const count of comparison.acceptedRebuildProgress) {
-      console.log(`TRACE SEARCH PROGRESS accepted ${count.accepted} intermediate rebuilding snapshot(s) on socket ${count.socket}`);
+      console.log(formatSearchRebuildProgress(count));
     }
     const problem = comparison.problems[0];
     if (!problem) { console.log(`Matched ${suite} > ${name}.`); return 0; }
@@ -408,7 +408,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
         console.log(`TRACE RE-PUBLICATION ${count.suite} :: ${count.test}: ${count.path}, expected ${count.expected}, got ${count.actual}`);
       }
       for (const count of acceptedRebuildProgress) {
-        console.log(`TRACE SEARCH PROGRESS ${count.suite} :: ${count.test}: accepted ${count.accepted} intermediate rebuilding snapshot(s) on socket ${count.socket}`);
+        console.log(formatSearchRebuildProgress(count));
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;

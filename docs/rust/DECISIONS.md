@@ -815,6 +815,16 @@ payload, distinct transitions, and final state still match. This can hide
 a missed wake when two mutations would produce the same pulse, so pulse
 count alone does not establish an index wake.
 
+Separately, two histories may differ in the samples inside a matching,
+complete, healthy fixed-catalog resync. Validate both histories and all
+three status projections before removing any sample from a comparison
+view; keep the recording and raw evidence intact. Entering and settled
+payloads, partial tails, ordinary append pulses and observed checkpoints
+stay strict. A span is eligible only on one observed socket without a
+replacement, or under a named declaration identifying a separate observer
+outside that span. Other sockets stay compared; ambiguous lifetimes and
+recipients are not inferred. Publisher cadence is tested separately.
+
 **Non-turn notice placement.** A contiguous notice-only batch without a turn
 may cross an independent row. Both sides must deliver the same notices in the
 same relative order, with no ordinal gaps, duplicates, or reversals. Turn
