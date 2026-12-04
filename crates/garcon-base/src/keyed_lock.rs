@@ -45,7 +45,8 @@ impl KeyedLock {
         self.run_exclusive_until(key, work, signal, None).await
     }
 
-    pub(crate) async fn run_exclusive_until<T, F, Fut>(
+    /// Cancels acquisition only; once work begins, neither signal releases the key.
+    pub async fn run_exclusive_until<T, F, Fut>(
         &self,
         key: &str,
         work: F,
