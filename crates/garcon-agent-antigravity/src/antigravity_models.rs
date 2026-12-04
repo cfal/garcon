@@ -22,6 +22,17 @@ use crate::config::{AntigravityConfig, child_environment, classify_launch_error}
 
 pub const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AntigravityModelsTimeout(Duration);
+
+impl std::fmt::Display for AntigravityModelsTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "agy models timed out after {} ms", self.0.as_millis())
+    }
+}
+
+impl std::error::Error for AntigravityModelsTimeout {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AntigravityCliResult {
     pub stdout: String,
@@ -71,7 +82,7 @@ pub async fn run_antigravity_models(
                     std::io::Result::Ok(status)
                 })
                 .await
-                .map_err(|_| format!("agy models timed out after {} ms", deadline.as_millis()))??,
+                .map_err(|_| AntigravityModelsTimeout(deadline))??,
             )
         },
         signal.as_ref(),

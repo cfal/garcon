@@ -7,6 +7,12 @@ import { waitUnlessAborted } from '@garcon/server-agent-common/shared/shared-pro
 
 const MODELS_TIMEOUT_MS = 10_000;
 
+export class AntigravityModelsTimeout extends Error {
+  constructor(timeoutMs: number) {
+    super(`agy models timed out after ${timeoutMs} ms`);
+  }
+}
+
 export interface AntigravityCliResult {
   readonly stdout: string;
   readonly stderr: string;
@@ -28,7 +34,7 @@ export async function runAntigravityModels(config: AntigravityConfig, timeoutMs 
   const stderr = pipeText(proc.stderr);
   // A descendant can keep the pipes open after agy exits, so the deadline covers reads as well as exit.
   const timeout = Promise.withResolvers<never>();
-  const timer = setTimeout(() => timeout.reject(new Error(`agy models timed out after ${timeoutMs} ms`)), timeoutMs);
+  const timer = setTimeout(() => timeout.reject(new AntigravityModelsTimeout(timeoutMs)), timeoutMs);
   try {
     const [stdoutText, stderrText, exitCode] = await Promise.race([
       Promise.all([stdout.text, stderr.text, proc.exited.catch(() => null)]),

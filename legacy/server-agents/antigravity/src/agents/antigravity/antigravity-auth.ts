@@ -8,6 +8,7 @@ import type { CliLoginCommand } from '@garcon/server-agent-common/auth/cli-login
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import { antigravityChildEnvironment, authMethodOrNull, classifyAntigravityLaunchError, type AntigravityConfig } from '../../config.js';
 import {
+  AntigravityModelsTimeout,
   antigravityCliFailure,
   runAntigravityModels,
   type AntigravityCliResult,
@@ -20,7 +21,7 @@ const MODEL_LISTING_FAILURE_COOLDOWN_MS = 15_000;
 
 type Listing = { readonly listedAt: number } & (
   | { readonly result: AntigravityCliResult }
-  | { readonly error: unknown }
+  | { readonly error: AntigravityModelsTimeout }
 );
 
 function successfulListing(listing: Listing): boolean {
@@ -52,15 +53,12 @@ export function createAntigravityProbes(
   const refreshListing = (key: string) => sharedProbe(models, key, async () => {
     try {
       const result = await runModelsCli(config);
-      listings.set(key, { result, listedAt: Date.now() });
+      if (result.exitCode !== null) listings.set(key, { result, listedAt: Date.now() });
+      else listings.delete(key);
       return result;
     } catch (error) {
-      if (error instanceof AgentIntegrationError && (error.code === 'BINARY_NOT_FOUND' || error.code === 'INVALID_SETTINGS')
-        || error instanceof Error && error.name === 'AbortError') {
-        listings.delete(key);
-      } else {
-        listings.set(key, { error, listedAt: Date.now() });
-      }
+      if (error instanceof AntigravityModelsTimeout) listings.set(key, { error, listedAt: Date.now() });
+      else listings.delete(key);
       throw error;
     }
   });
