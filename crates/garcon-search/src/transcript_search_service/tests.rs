@@ -90,7 +90,7 @@ pub(super) async fn eventually(check: impl Fn() -> bool) {
     .expect("condition did not settle");
 }
 
-fn row(ordinal: u64, body: &str) -> HistoricalSearchMessageRow {
+pub(super) fn row(ordinal: u64, body: &str) -> HistoricalSearchMessageRow {
     HistoricalSearchMessageRow {
         ordinal,
         row: SearchMessageRowInput {
@@ -110,7 +110,7 @@ impl SearchFrameSource for Frames {
     }
 }
 
-fn sync_request(
+pub(super) fn sync_request(
     chat_id: &str,
     target_through: u64,
     frames: Vec<TranscriptSearchSyncFrame>,

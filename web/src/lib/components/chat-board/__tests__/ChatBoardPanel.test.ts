@@ -431,12 +431,20 @@ describe('ChatBoardPanel', () => {
 		review.scrollTop = 83;
 		await fireEvent.scroll(ready);
 		await fireEvent.scroll(review);
+		await nextAnimationFrame();
+		bounds.mockClear();
+		await fireEvent.scroll(ready);
+		await fireEvent.scroll(review);
 		expect(bounds).not.toHaveBeenCalled();
 		await nextAnimationFrame();
 
+		review.scrollTop = 61;
+		review.dispatchEvent(new Event('scroll'));
 		panelWidth = 420;
 		ready.scrollTop = 0;
+		review.scrollTop = 0;
 		await fireEvent.scroll(ready);
+		await fireEvent.scroll(review);
 		await nextAnimationFrame();
 		TestResizeObserver.emit(panelWidth);
 		await waitFor(() =>
@@ -444,14 +452,14 @@ describe('ChatBoardPanel', () => {
 		);
 		await fireEvent.click(screen.getByRole('tab', { name: 'Review 0' }));
 		await waitFor(() =>
-			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(83),
+			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(61),
 		);
 
 		panelWidth = 700;
 		TestResizeObserver.emit(panelWidth);
 		await waitFor(() => {
 			expect(container.querySelector<HTMLElement>(readySelector)?.scrollTop).toBe(37);
-			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(83);
+			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(61);
 		});
 	});
 

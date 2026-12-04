@@ -128,8 +128,9 @@ are likewise immutable only by workflow policy; use digest-pinned deployments.
 The [canary prerelease](https://github.com/cfal/garcon/releases/tag/canary)
 publishes three role archives from main. It is unsigned and unstable, and is
 never GitHub's latest release. All canary binaries are statically linked for
-Linux x86-64 with musl; their performance can differ from glibc builds. Each
-archive includes `LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`.
+Linux x86-64 with musl and use mimalloc. Their performance can differ from
+glibc builds. Each archive includes `LICENSE`, `canary-manifest.json`, and
+`bin/garcon-cli`.
 
 - `garcon-server-linux_x86_64-<hash8>-musl.tar.gz`: `bin/garcon-server`, with an
   in-process Local executor, and `web/build/`.
@@ -140,14 +141,14 @@ archive includes `LICENSE`, `canary-manifest.json`, and `bin/garcon-cli`.
   its checksum sidecar. Use it on a remote executor host. The included CLI can
   access the controller through the worker's local gateway when enabled.
 
-In a same-commit loopback benchmark with four concurrent clients, the musl
-server served the 1,000-chat list at 119 requests/s (45.44 ms p99) versus 312
-(19.63 ms) on glibc. The newest 100 transcript rows ran at 788 requests/s
-(6.64 ms p99) versus 2,049 (2.52 ms). In a separate modeled single-user run
+In a same-source loopback benchmark with four concurrent clients, the musl
+server with mimalloc served the 1,000-chat list at 192 requests/s (27.94 ms p99)
+versus 336 (16.93 ms) on glibc. The newest 100 transcript rows ran at 1,818
+requests/s (3.57 ms p99) versus 2,066 (2.96 ms). In the modeled single-user run
 (four tabs, eight reads per second total, four paced streaming turns), the
-runtime thread used 5.2% of one core on musl versus 2.5% on glibc. List p99
-was 56.34 vs 25.24 ms and page p99 was 8.39 vs 3.01 ms, from 80 reads per
-route. These loopback results measure server responses, not browser renders.
+runtime thread used 4.1% of one core on musl with mimalloc versus 2.5% on glibc.
+List p99 was 39.38 vs 25.24 ms and page p99 was 5.91 vs 3.01 ms, from 80 reads
+per route. These loopback results measure server responses, not browser renders.
 
 The tag stays `canary`, but the archive addresses change with the commit. The
 [stable checksum URL](https://github.com/cfal/garcon/releases/download/canary/SHA256SUMS)
