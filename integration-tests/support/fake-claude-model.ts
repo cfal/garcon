@@ -25,11 +25,15 @@ export type ClaudeScriptedFault =
   | { readonly kind: 'stream-error'; readonly message: string }
   | { readonly kind: 'truncated-stream' };
 
-interface QueuedClaudeTurn {
+interface ClaudeStreamHolds {
+  readonly holdEndUntil?: Promise<void>;
+  readonly holdBlock?: { readonly index: number; readonly until: Promise<void> };
+}
+
+interface QueuedClaudeTurn extends ClaudeStreamHolds {
   readonly kind: 'turn';
   readonly turn: ClaudeScriptedTurn;
   readonly inputTokens: number;
-  readonly holdEndUntil?: Promise<void>;
 }
 
 export interface HeldClaudeTurn {
@@ -201,12 +205,15 @@ function turnEvents(
   ];
 }
 
-function sseResponse(events: SseEvent[], holdEndUntil?: Promise<void>): Response {
+function sseResponse(events: SseEvent[], { holdEndUntil, holdBlock }: ClaudeStreamHolds = {}): Response {
   const encoder = new TextEncoder();
   let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
     async start(controller) {
       for (const event of events) {
+        if (holdBlock && event.event === 'content_block_start' && event.data.index === holdBlock.index) {
+          await holdBlock.until;
+        }
         // Claude publishes closed content blocks before the final usage and stop events.
         if (holdEndUntil && event.event === 'message_delta') await holdEndUntil;
         if (cancelled) return;
@@ -262,9 +269,9 @@ export class FakeClaudeModel {
 
   scriptTurn(
     turn: ClaudeScriptedTurn,
-    { inputTokens = 42, holdEndUntil }: { inputTokens?: number; holdEndUntil?: Promise<void> } = {},
+    { inputTokens = 42, ...holds }: ClaudeStreamHolds & { inputTokens?: number } = {},
   ): void {
-    this.#turns.push({ kind: 'turn', turn, inputTokens, holdEndUntil });
+    this.#turns.push({ kind: 'turn', turn, inputTokens, ...holds });
   }
 
   // Holds the response before its first SSE event. The CLI enforces request timeouts, so
@@ -414,6 +421,6 @@ export class FakeClaudeModel {
     const blocks = typeof queuedTurn.turn === 'function'
       ? await queuedTurn.turn(recorded)
       : queuedTurn.turn;
-    return sseResponse(turnEvents(blocks, recorded, queuedTurn.inputTokens), queuedTurn.holdEndUntil);
+    return sseResponse(turnEvents(blocks, recorded, queuedTurn.inputTokens), queuedTurn);
   }
 }
