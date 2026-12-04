@@ -1442,20 +1442,6 @@
   },
   {
     "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
-    "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
-    "path": "$.broadcasts",
-    "reason": "Bun 1.4.3 on socket 1 places the parent agent-start-outcome notice (accepted) at ordinal 9 in runs 1 and 4, and ordinal 7 in runs 2 and 3. The schedule outcome stays at ordinal 6. Ordered original table (runs 1/2/3/4): accepted notice 9/7/7/9; no single strict golden spans both positions."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
-    "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
-    "path": "$.chatOrder.viewNotices[\"1\"][\"{{chatId1}}\"][0].detail[1][0][1]",
-    "reason": "Accepted non-turn notice placement (known-differences.md#accepted-interleaving). On parent socket 1, the rehearsal originals put the standalone accepted agent-start-outcome at ordinal 9 (left) or 7 (right), after request ordinal 3 and its terminal row 5 in both. The schedule notice stays at 6. Both originals match the strict golden with only this fixed-anchor ordinal excluded; the notice kind, payload, trigger, and other tracks remain checked."
-  },
-  {
-    "lane": "controller-dials",
     "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
     "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
     "path": "$.broadcasts",

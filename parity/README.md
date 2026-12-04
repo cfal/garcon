@@ -196,6 +196,11 @@ contract tracks remain literal, including existing wildcards and digests.
 No receive-order position may move, even if live replay would classify it as
 advisory. Legacy receive tuple encodings stay exact. The dry run reports
 affected file, case and frame counts by lane and scenario responses by route.
+For the effective-generation migration, use
+`parity/settings-ui-effective-removal.json`. It also pins twelve identity
+settings HEAD traps. The checker reports their lengths separately: the old
+literal header minus the compact UTF-8 contribution of the removed member,
+which both same-state GET trap siblings must agree on. No other header changes.
 There are no exemptions.
 
 Pin the full base SHA after the independently reviewed shutdown repairs,
@@ -208,10 +213,10 @@ removal inventory with the proof for the pinned pair.
 
 Emit mode creates a new directory containing just affected artifacts at their
 repository paths, with all other bytes preserved, including advisory receive
-order. The companion inventory stores the removed fragments and their
-locations. The reverse check inserts those fragments into the installed Git
-blobs, independently verifies each fragment is confined to a declared
-property, and requires byte-for-byte recovery of the complete base inventory.
+order. The companion inventory stores the removed fragments and HEAD length
+strings with their locations. The reverse check restores those bytes into the
+installed Git blobs, verifies each edit is confined to a declared property
+or length, and requires byte-for-byte recovery of the complete base inventory.
 
 Use the same passing full-suite run as the strict comparison, retaining raw
 evidence with `GARCON_PARITY_RAW_TRACES`. For each lane and each of the
@@ -233,9 +238,17 @@ exclusions, never its republication fold. Native captures retain evidence
 when the only assertion failures are in existing original-only titles;
 those titles are listed separately, and any raw frames they produced are
 still checked for field absence.
-For both full scenario replays, pass `--http-jsonl FILE` to
-`bun parity/cli.ts replay`, then check the captured HTTP JSON separately:
+For both full scenario replays, pass `--http-jsonl FILE --http-shape removal.json`
+to `bun parity/cli.ts replay`, then check the captured HTTP JSON separately:
 
 ```sh
 bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --http FILE
 ```
+
+For each pinned trap, the replay keeps its regular HEAD request and sends a
+read-only HEAD/GET pair with `Accept-Encoding: identity` before advancing to
+the next step. The audit checks both HEAD header sets against the transformed
+golden, verifies the closing connections carried zero wire body bytes, and
+checks the GET length against the retained identity JSON bytes, not normalized
+JSON or compressed transfer length. For shapes without HEAD pins, use
+`--http-jsonl FILE` alone.
