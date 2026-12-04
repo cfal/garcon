@@ -920,484 +920,184 @@
         "1": [
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
+              "version": 1,
               "phase": "opening",
+              "chats": {
+                "total": 0,
+                "indexed": 0,
+                "pending": 0,
+                "failed": 0,
+                "unindexed": 0
+              },
               "queuedJobs": 0,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
+              "version": 1,
               "phase": "degraded",
+              "chats": {
+                "total": 0,
+                "indexed": 0,
+                "pending": 0,
+                "failed": 0,
+                "unindexed": 0
+              },
               "queuedJobs": 0,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
+              "version": 1,
+              "phase": "rebuilding",
               "chats": {
-                "failed": 0,
+                "total": 0,
                 "indexed": 0,
                 "pending": 0,
-                "total": 0,
+                "failed": 0,
                 "unindexed": 0
               },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
               "queuedJobs": 0,
               "resync": {
                 "completedChats": 0,
                 "totalChats": 0
               },
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
+              "version": 1,
+              "phase": "ready",
               "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
                 "total": 0,
+                "indexed": 0,
+                "pending": 0,
+                "failed": 0,
                 "unindexed": 0
               },
-              "lastErrorCode": null,
-              "phase": "ready",
               "queuedJobs": 0,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 1
-              },
-              "lastErrorCode": null,
+              "version": 1,
               "phase": "degraded",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
               "chats": {
-                "failed": 0,
+                "total": 1,
                 "indexed": 0,
                 "pending": 0,
-                "total": 1,
+                "failed": 0,
                 "unindexed": 1
               },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "ready",
               "queuedJobs": 0,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
+              "version": 1,
               "phase": "rebuilding",
+              "chats": {
+                "total": 1,
+                "indexed": 0,
+                "pending": 0,
+                "failed": 0,
+                "unindexed": 1
+              },
               "queuedJobs": 1,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
+              "version": 1,
+              "phase": "ready",
               "chats": {
-                "failed": 0,
+                "total": 1,
                 "indexed": 1,
                 "pending": 0,
-                "total": 1,
+                "failed": 0,
                 "unindexed": 0
               },
-              "lastErrorCode": null,
-              "phase": "ready",
               "queuedJobs": 0,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
+              "version": 1,
+              "phase": "rebuilding",
               "chats": {
-                "failed": 0,
+                "total": 1,
                 "indexed": 1,
                 "pending": 0,
-                "total": 1,
+                "failed": 0,
                 "unindexed": 0
               },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
               "queuedJobs": 1,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "backlogRows": 0,
+              "activeChat": null,
+              "lastErrorCode": null,
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           },
           {
             "status": {
-              "activeChat": null,
-              "backlogRows": 0,
+              "version": 1,
+              "phase": "ready",
               "chats": {
-                "failed": 0,
+                "total": 1,
                 "indexed": 1,
                 "pending": 0,
-                "total": 1,
+                "failed": 0,
                 "unindexed": 0
               },
-              "lastErrorCode": null,
-              "phase": "ready",
               "queuedJobs": 0,
               "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
               "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
               "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
               "lastErrorCode": null,
-              "phase": "ready",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "ready",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "ready",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "ready",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "ready",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "ready",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          },
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 1,
-                "pending": 0,
-                "total": 1,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "rebuilding",
-              "queuedJobs": 1,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
+              "updatedAt": "{{timestamp}}"
             },
             "type": "transcript-search-status"
           }
@@ -1464,11 +1164,6 @@
               "type": "transcript-search-status",
               "chat": null,
               "detail": "ready"
-            },
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "rebuilding"
             }
           ]
         }
@@ -2141,13 +1836,13 @@
         ],
         [
           null,
-          "settings-changed",
-          3
+          "transcript-search-status",
+          "ready"
         ],
         [
           null,
-          "transcript-search-status",
-          "ready"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -2338,6 +2033,11 @@
           "finished"
         ],
         [
+          null,
+          "transcript-search-status",
+          "ready"
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -2352,6 +2052,11 @@
           "chat-messages",
           12,
           12
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "rebuilding"
         ],
         [
           "{{chatId1}}",
@@ -2409,6 +2114,11 @@
           "{{chatId1}}",
           "agent-run-finished",
           "finished"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "ready"
         ]
       ],
       "2": [

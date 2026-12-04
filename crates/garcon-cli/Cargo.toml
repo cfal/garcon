@@ -37,6 +37,9 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 garcon-cases.workspace = true
 hyper = { version = "1", features = ["server"] }

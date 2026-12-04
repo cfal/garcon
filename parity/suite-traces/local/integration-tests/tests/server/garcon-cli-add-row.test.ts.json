@@ -1339,6 +1339,66 @@
               "version": 1
             },
             "type": "transcript-search-status"
+          },
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 1,
+                "pending": 0,
+                "total": 1,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "ready",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          },
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 1,
+                "pending": 0,
+                "total": 1,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "rebuilding",
+              "queuedJobs": 1,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          },
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 1,
+                "pending": 0,
+                "total": 1,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "ready",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
           }
         ]
       }
@@ -1381,11 +1441,6 @@
               "type": "transcript-search-status",
               "chat": null,
               "detail": "ready"
-            },
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "rebuilding"
             }
           ]
         }
@@ -2100,6 +2155,11 @@
           "finished"
         ],
         [
+          null,
+          "transcript-search-status",
+          "ready"
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -2108,11 +2168,6 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
-        ],
-        [
-          null,
-          "transcript-search-status",
-          "ready"
         ],
         [
           "{{chatId1}}",
@@ -2251,6 +2306,11 @@
           "finished"
         ],
         [
+          null,
+          "transcript-search-status",
+          "ready"
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -2265,6 +2325,11 @@
           "chat-messages",
           12,
           12
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "rebuilding"
         ],
         [
           "{{chatId1}}",
@@ -2322,6 +2387,11 @@
           "{{chatId1}}",
           "agent-run-finished",
           "finished"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "ready"
         ]
       ],
       "2": [

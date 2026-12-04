@@ -11,7 +11,8 @@ owner_uid=$(id -u "$owner")
 other_uid=$(id -u "$other")
 [[ $owner_uid != 0 && $other_uid != 0 && $owner_uid != "$other_uid" ]]
 
-binary=$(cargo test --locked -p garcon-ipc --lib --no-run --message-format=json "$@" | bun -e '
+# Bash 3.2 treats an empty "$@" as unset under nounset.
+binary=$(cargo test --locked -p garcon-ipc --lib --no-run --message-format=json ${1+"$@"} | bun -e '
   const matches = (await Bun.stdin.text()).trim().split("\n").map(JSON.parse)
     .filter(row => row.reason === "compiler-artifact" && row.target.name === "garcon_ipc"
       && row.profile.test && row.executable);
