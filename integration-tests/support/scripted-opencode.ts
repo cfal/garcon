@@ -456,16 +456,10 @@ export function startScriptedOpenCodeTestEnvironment(options: {
     agentModel,
     resolveServerEnvironment: directories => providerEnvironment(directories, openCodePaths(directories)),
     prepareWorkspace: directories => prepare(directories, openCodePaths(directories)),
-    async prepareRemoteController(directories, executionEnvironment) {
+    async prepareRemoteController(directories) {
       const paths = openCodePaths(directories, 'remote-controller');
-      const controller = providerEnvironment(directories, paths);
-      for (const key of ['OPENCODE_DB', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) {
-        if (!executionEnvironment[key] || controller[key] === executionEnvironment[key]) {
-          throw new Error(`Scripted OpenCode requires distinct controller and worker ${key} paths.`);
-        }
-      }
       await prepare(directories, paths);
-      return controller;
+      return providerEnvironment(directories, paths);
     },
     async afterGarconStop(directories) {
       const states = [openCodePaths(directories), openCodePaths(directories, 'remote-controller')];
@@ -535,7 +529,12 @@ export async function writeOpenCodeSupervisorShim(binDir: string): Promise<void>
 export async function terminateOrphanedOpenCodeSupervisors(
   directories: IntegrationDirectories,
 ): Promise<void> {
-  await terminateOpenCodeSupervisors(openCodePaths(directories));
+  const results = await Promise.allSettled([
+    terminateOpenCodeSupervisors(openCodePaths(directories)),
+    terminateOpenCodeSupervisors(openCodePaths(directories, 'remote-controller')),
+  ]);
+  const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+  if (errors.length) throw new AggregateError(errors, 'Failed to clean up OpenCode state.');
 }
 
 async function terminateOpenCodeSupervisors(paths: OpenCodePaths): Promise<void> {

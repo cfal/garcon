@@ -611,7 +611,7 @@ function withScriptedOpenCode(): IntegrationFixtureOptions {
 }
 
 function nativeSessionCount(fixture: IntegrationFixture): number {
-  const databasePath = openCodePaths(fixture.dirs).database;
+  const databasePath = openCodePaths(fixture.executionDirs).database;
   return existsSync(databasePath) ? readOpenCodeSessionCount(databasePath) : 0;
 }
 
