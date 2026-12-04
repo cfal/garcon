@@ -377,6 +377,8 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             assert!(!stopping.is_finished());
             fixture.coordinator.check_chat_idle(CHAT).await.unwrap();
 
+            // Stop waits for the terminal to enqueue. Hold that task, which owns
+            // its projection, behind the fanout barrier until Stop finalizes.
             let (release_browser, hold_browser) = oneshot::channel::<()>();
             drop(
                 fixture
@@ -387,22 +389,12 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                         Ok(())
                     }),
             );
-            let chat = chat_id(CHAT).unwrap();
-            let inline_releases = &fixture.wiring.lifecycle.inline_terminal_releases;
-            // The terminal release may still own its inline publication while Stop finalizes.
-            assert!(
-                inline_releases
-                    .borrow_mut()
-                    .insert(chat.clone(), TerminalPhaseSource::InterruptedWhileIdle)
-                    .is_none()
-            );
             release.send(()).unwrap();
             assert_eq!(
                 timeout(WAIT, stopping).await.unwrap().unwrap(),
                 ChatStopOutcome::InterruptRequested
             );
             assert_eq!(order(), ["rows", "stop", "phase"]);
-            assert!(inline_releases.borrow_mut().remove(&chat).is_some());
             release_browser.send(()).unwrap();
             timeout(WAIT, fixture.wiring.wait_for_idle())
                 .await

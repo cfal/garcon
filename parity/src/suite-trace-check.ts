@@ -80,6 +80,15 @@ export function originalOnlyTraceStatus(counterpart: string): string {
   return `not compared (original-only, counterpart: ${counterpart})`;
 }
 
+export function scopedOriginalOnlyTraceTitles(expected: Record<string, Json>, titles: Iterable<string>, controller: 'original' | 'rust',
+  declarations: readonly OriginalOnlyTest[]): Map<string, string> {
+  const skipped = originalOnlyTraceTitles(titles, declarations);
+  if (controller === 'original') {
+    for (const test of skipped.keys()) if (isStrictGolden(expected[test])) skipped.delete(test);
+  }
+  return skipped;
+}
+
 // Prepares one suite as a suites run compares it: original-only titles leave both sides, and only the
 // controller's known differences apply.
 function suiteComparison(
@@ -90,14 +99,11 @@ function suiteComparison(
   const expected = goldens.goldens.get(suite) ?? {};
   const known = controller === 'rust' ? goldens.known : [];
   const received = actual.get(suite) ?? {};
-  const skipped = originalOnly.length ? originalOnlyTraceTitles([
+  const skipped = originalOnly.length ? scopedOriginalOnlyTraceTitles(expected, [
     ...Object.keys(expected), ...Object.keys(received),
     ...known.flatMap(entry => entry.scope === 'suite' && entry.name === suite ? [entry.case] : []),
     ...(goldens.regressions ?? []).flatMap(entry => entry.suite === suite ? [entry.test] : []),
-  ], originalOnly) : new Map<string, string>();
-  if (controller === 'original') {
-    for (const test of skipped.keys()) if (isStrictGolden(expected[test])) skipped.delete(test);
-  }
+  ], controller, originalOnly) : new Map<string, string>();
   const retain = (titles: Record<string, Json>) => skipped.size
     ? Object.fromEntries(Object.entries(titles).filter(([test]) => !skipped.has(test))) : titles;
   return {

@@ -73,7 +73,7 @@ use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::{chat_surface::StartupObserver, config::ServerConfig};
+use crate::{chat_surface::StartupObserver, config::ServerConfig, test_support::WatchdogPhases};
 
 use super::{Controller, ControllerResources, bind_listener, config};
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
@@ -130,7 +130,14 @@ impl Fixture {
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
     ) -> Self {
-        Self::open_in(tempfile::tempdir().unwrap(), with_session, provider, target).await
+        Self::open_in(
+            tempfile::tempdir().unwrap(),
+            with_session,
+            provider,
+            target,
+            None,
+        )
+        .await
     }
 
     async fn open_in(
@@ -138,6 +145,7 @@ impl Fixture {
         with_session: bool,
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
+        mut phases: Option<&mut WatchdogPhases>,
     ) -> Self {
         let mut config = config(root.path());
         config.bind_address = "127.0.0.1".into();
@@ -159,6 +167,9 @@ impl Fixture {
             local = local.with_agent(target, id);
         }
         let controller = Controller::start(config, Rc::new(local)).await.unwrap();
+        if let Some(phases) = phases.as_deref_mut() {
+            phases.enter("write and flush fixture registry");
+        }
         let surface = controller.chats();
         let mut entry = NewChatRegistryEntry::new(
             ChatId::parse_str(CHAT).unwrap(),
@@ -195,6 +206,9 @@ impl Fixture {
         let commands = &surface.execution.start_commands;
         let store = commands.transcript_store.clone();
         let ledger = commands.transcript_service.clone();
+        if let Some(phases) = phases {
+            phases.enter("seed fixture ledger (cold open and initial rows)");
+        }
         let view = store
             .initialize_current_view(
                 CHAT,

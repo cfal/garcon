@@ -1,21 +1,35 @@
 use super::*;
 use super::{http_queue::start_held_run, http_runs::request};
+use crate::test_support::with_watchdog;
 
 #[tokio::test]
 async fn tlv5_a08_redelivers_an_unanswered_input_after_dispatch_failure_and_restart() {
     LocalSet::new()
-        .run_until(timeout(WAIT, redelivers_after_restart()))
-        .await
-        .unwrap();
+        .run_until(with_watchdog(
+            "resend after restart",
+            WAIT,
+            "start fixture controller",
+            redelivers_after_restart,
+        ))
+        .await;
 }
 
-async fn redelivers_after_restart() {
-    let fixture = Fixture::open(true).await;
+async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
+    let fixture = Fixture::open_in(
+        tempfile::tempdir().unwrap(),
+        true,
+        Rc::new(Provider::default()),
+        None,
+        Some(phases),
+    )
+    .await;
+    phases.enter("start setup run and wait for provider entry");
     let (_, release) = start_held_run(&fixture).await;
     assert_eq!(
         *fixture.provider.resumed.borrow(),
         ["Synthetic setup prompt"]
     );
+    phases.enter("stop setup run and drain ledger notifications");
     let (status, _, stopped) = fixture
         .http(
             "POST",
@@ -30,6 +44,7 @@ async fn redelivers_after_restart() {
     release.send(()).unwrap();
     fixture.ledger.drain_commit_notifications().await;
 
+    phases.enter("submit failing input and drain dispatches");
     fixture
         .provider
         .file_mention_failure
@@ -44,6 +59,7 @@ async fn redelivers_after_restart() {
         *fixture.provider.resumed.borrow(),
         ["Synthetic setup prompt"]
     );
+    phases.enter("read durable submission and resend candidates");
     let prior_view = fixture.view.clone();
     let durable = fixture
         .store
@@ -64,7 +80,9 @@ async fn redelivers_after_restart() {
         _root: root,
         ..
     } = fixture;
+    phases.enter("shut down first controller");
     controller.shutdown().await.unwrap();
+    phases.enter("restart controller");
     let mut config = config(root.path());
     config.auth_disabled = true;
     config.project_base_path = root.path().to_string_lossy().into_owned();
@@ -78,6 +96,7 @@ async fn redelivers_after_restart() {
     )
     .await
     .unwrap();
+    phases.enter("read original submission from reopened ledger");
     let store = &controller.chats().execution.start_commands.transcript_store;
     assert_eq!(
         store
@@ -85,6 +104,7 @@ async fn redelivers_after_restart() {
             .unwrap(),
         Some(durable)
     );
+    phases.enter("submit following input after restart");
     let (entered, wait) = oneshot::channel();
     let (release, held) = oneshot::channel();
     provider.resume_barrier.set(Some((entered, held)));
@@ -93,11 +113,13 @@ async fn redelivers_after_restart() {
         "clientMessageId": "after-restart-message", "command": "Synthetic following input",
     })).await;
     assert_eq!(status, 202, "{reply}");
+    phases.enter("wait for provider to receive redelivered input");
     wait.await.unwrap();
     assert_eq!(
         *provider.resumed.borrow(),
         ["Synthetic setup prompt\n\nSynthetic failed input\n\nSynthetic following input"]
     );
+    phases.enter("read redelivered input rows");
     let inputs: Vec<_> = store
         .current_rows(CHAT)
         .unwrap()
@@ -111,6 +133,7 @@ async fn redelivers_after_restart() {
         inputs,
         ["setup-message", "direct-message", "after-restart-message"]
     );
+    phases.enter("release provider and shut down restarted controller");
     release.send(()).unwrap();
     controller.shutdown().await.unwrap();
 }
