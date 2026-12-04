@@ -157,7 +157,7 @@ export class ChatBoardViewportState {
 		if (!this.#validLaneScrollKeys.has(key)) return;
 		const offsets = this.options.memory.laneScrollOffsets;
 		if (offsets.get(key) === scrollTop) return;
-		// Check the band with the scroll sample, before a resize can invalidate it.
+		// Checks the band with the scroll sample, before a resize can invalidate it.
 		if (this.#isPresentationChangePending()) return;
 		offsets.set(key, scrollTop);
 	};
