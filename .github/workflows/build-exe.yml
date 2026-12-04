@@ -356,7 +356,11 @@ jobs:
   canary:
     name: Publish canary
     needs: [canary-gate, canary-verify]
-    if: needs.canary-gate.outputs.canary == 'publish' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
+    # The event predicate repeats the gate's decision so that the gate output alone cannot grant this job.
+    if: >-
+      needs.canary-gate.outputs.canary == 'publish'
+      && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.canary == 'publish'))
+      && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

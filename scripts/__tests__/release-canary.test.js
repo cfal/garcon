@@ -118,8 +118,8 @@ function fakeGitHub({ releases = [], tag = null, now = PUBLISHED_AT } = {}) {
       const bytes = await readFile(file);
       const asset = { id: world.nextId++, name, state: 'uploaded', size: bytes.length,
         digest: `sha256:${new Bun.CryptoHasher('sha256').update(bytes).digest('hex')}` };
-      world.corrupt?.(asset);
       target.assets.push(asset);
+      world.tamper?.(target.assets, asset);
       return mutated(`upload ${name}`, asset);
     },
   };
@@ -219,19 +219,39 @@ test.each([
   }
 });
 
-test('an upload that does not match the verified file stops before the old canary is touched', async () => {
-  for (const corrupt of [asset => { asset.size += 1; }, asset => { asset.digest = `sha256:${'0'.repeat(64)}`; },
-    asset => { asset.state = 'starter'; }]) {
-    const { world, github } = fakeGitHub({ releases: [completeRelease(1, OLD)], tag: OLD });
-    const before = world.view();
-    world.corrupt = asset => { if (asset.name === checksumName) corrupt(asset); };
-    await expect(publish(github, NEW)).rejects.toThrow(`Canary asset ${checksumName} did not upload intact`);
-    expect(world.mutations.at(-1)).toBe(`upload ${checksumName}`);
-    expect(world.view()).toEqual(before);
-    world.corrupt = null;
-    await publish(github, NEW);
-    expectComplete(world, NEW);
-  }
+test.each([
+  ['a size that differs', (_assets, asset) => { asset.size += 1; }],
+  ['a digest that differs', (_assets, asset) => { asset.digest = `sha256:${'0'.repeat(64)}`; }],
+  ['an incomplete upload', (_assets, asset) => { asset.state = 'starter'; }],
+  ['a missing asset', assets => { assets.pop(); }],
+  ['an extra asset', assets => { assets.push({ ...assets.at(-1), id: 999, name: 'garcon-extra.tar.gz' }); }],
+  ['a substituted asset', assets => { assets.at(-1).name = 'garcon-extra.tar.gz'; }],
+])('an upload with %s stops before the old canary is touched', async (_case, tamper) => {
+  const { world, github } = fakeGitHub({ releases: [completeRelease(1, OLD)], tag: OLD });
+  const before = world.view();
+  world.tamper = (assets, asset) => { if (asset.name === checksumName) tamper(assets, asset); };
+  await expect(publish(github, NEW)).rejects.toThrow(/Canary (asset .+ did not upload intact|draft has missing or extra assets)/);
+  expect(world.mutations.at(-1)).toBe(`upload ${checksumName}`);
+  expect(world.view()).toEqual(before);
+  world.tamper = null;
+  await publish(github, NEW);
+  expectComplete(world, NEW);
+});
+
+test('a digest the API does not report leaves the size and state checks in force', async () => {
+  const { world, github } = fakeGitHub({ releases: [completeRelease(1, OLD)], tag: OLD });
+  world.tamper = (_assets, asset) => { asset.digest = null; };
+  await publish(github, NEW);
+  expectComplete(world, NEW);
+  expect(world.releases[0].assets.every(asset => asset.digest === null)).toBe(true);
+  const second = fakeGitHub({ releases: [completeRelease(1, OLD)], tag: OLD });
+  const before = second.world.view();
+  second.world.tamper = (_assets, asset) => {
+    asset.digest = null;
+    if (asset.name === checksumName) asset.size += 1;
+  };
+  await expect(publish(second.github, NEW)).rejects.toThrow(`Canary asset ${checksumName} did not upload intact`);
+  expect(second.world.view()).toEqual(before);
 });
 
 test.each([

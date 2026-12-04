@@ -80,6 +80,44 @@ test('only the publishers can mutate releases, and only the stable publisher can
   }
 });
 
+const publishEvents = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.canary == 'publish'))";
+
+function topLevelConjuncts(expression) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < expression.length; index++) {
+    if (expression[index] === '(') depth++;
+    else if (expression[index] === ')') depth--;
+    else if (depth === 0 && expression.startsWith('&&', index)) {
+      parts.push(expression.slice(start, index).trim());
+      start = index + 2;
+    }
+  }
+  return [...parts, expression.slice(start).trim()];
+}
+
+function expectPublisherCondition(condition) {
+  expect(topLevelConjuncts(condition).sort()).toEqual([
+    "needs.canary-gate.outputs.canary == 'publish'",
+    publishEvents,
+    "github.ref == 'refs/heads/main'",
+    "github.repository == 'cfal/garcon'",
+  ].sort());
+}
+
+test.each([
+  ['the event predicate removed', condition => condition.replace(`&& ${publishEvents}`, '')],
+  ['the event predicate widened to push', condition => condition.replace("'schedule'", "'push'")],
+  ['the gate output as an alternative', condition => condition.replace("'publish' &&", "'publish' ||")],
+])('publisher condition check rejects %s', (_case, plant) => {
+  const condition = workflow('build-exe').jobs.canary.if;
+  expectPublisherCondition(condition);
+  const planted = plant(condition);
+  expect(planted).not.toBe(condition);
+  expect(() => expectPublisherCondition(planted)).toThrow();
+});
+
 test('canary publication runs only on the schedule or a publish dispatch, behind a read-only gate', () => {
   const build = workflow('build-exe');
   const gate = build.jobs['canary-gate'];
@@ -115,7 +153,7 @@ test('canary publication runs only on the schedule or a publish dispatch, behind
   expect(verify.needs).toEqual(['version', 'build-exe', 'canary-gate', 'canary-musl']);
   expect(verify.if).toBe(musl.if);
   expect(publish.needs).toEqual(['canary-gate', 'canary-verify']);
-  expect(publish.if).toBe("needs.canary-gate.outputs.canary == 'publish' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'");
+  expectPublisherCondition(publish.if);
   for (const job of Object.values(build.jobs)) expect(JSON.stringify(job)).not.toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
   expect(publish.permissions).toEqual({ contents: 'write' });
   expect(musl.permissions).toEqual({ contents: 'read' });

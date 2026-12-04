@@ -175,6 +175,12 @@ does not descend from the current canary. Every publication has a new release
 ID, so link to the release by tag; watchers subscribed to releases are notified
 of each one.
 
+GitHub's documentation does not say whether a draft can be created while a
+published release holds its tag. If creating the draft is refused for that
+reason, the run stops with the previous canary untouched. The remedy is to
+create the draft under a temporary staging tag name and set the `canary` tag
+name when publishing it.
+
 To rehearse publication, manually run Build Executable with `canary` set to
 `dry-run`. A read-only job packs and extracts each archive on its own, runs the
 role's smoke checks, and prints the plan without changing the tag or release.
