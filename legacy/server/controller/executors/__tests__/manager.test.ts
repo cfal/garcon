@@ -25,13 +25,16 @@ import { withFailingDirectorySync } from '../../../common/__tests__/atomic-write
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-async function fixture(logger?: Logger) {
+async function fixture(
+  logger?: Logger,
+  resolveCredential: Parameters<typeof ExecutorManager.create>[0]['resolveCredential'] = async () => null,
+) {
   const temporary = join(homedir(), 'tmp');
   await mkdir(temporary, { recursive: true });
   const root = await mkdtemp(join(temporary, 'executor-manager-'));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const manager = await ExecutorManager.create({
-    id: 'local', workspaceDir: root, projectBasePath: root, integrations: [], resolveCredential: async () => null,
+    id: 'local', workspaceDir: root, projectBasePath: root, integrations: [], resolveCredential,
   }, logger);
   cleanups.push(() => manager.dispose());
   return { root, manager };
@@ -138,6 +141,58 @@ function worker(secret: string, projectPath: string, configure: (fixture: Return
   });
   return link;
 }
+
+test('reverse credentials require the current primary endpoint', async () => {
+  const credential = { kind: 'api-key', value: 'synthetic' } as const;
+  const policy = mock<Parameters<typeof ExecutorManager.create>[0]['resolveCredential']>(async () => credential);
+  const { root, manager } = await fixture(undefined, policy);
+  const config = await manager.create({ label: 'Credential worker', direction: 'executor-connects', noTls: true });
+  const registered = new Map<ExecutorRpc['transport'], Parameters<ExecutorRpc['handle']>[0]>();
+  const original = ExecutorRpc.prototype.handle;
+  const spy = spyOn(ExecutorRpc.prototype, 'handle').mockImplementation(function (this: ExecutorRpc, handler) {
+    registered.set(this.transport, handler);
+    original.call(this, handler);
+  });
+  try {
+    const peer = worker(config.secret, root);
+    peer.dial(sharedListener(manager).url(config.id));
+    await waitReady(manager, config.id);
+    await waitBulkReady(manager, config.id);
+    const controller = manager.inboundLink(config.id);
+    const primary = controller?.current;
+    const bulk = controller?.bulk;
+    if (!controller || !primary || !bulk) throw new Error('Missing paired controller endpoints');
+    expect(bulk.lane).toBe('bulk');
+    expect(bulk.primarySessionId).toBe(primary.id);
+    // Invoke the installed handler without RPC lane routing or socket closure deciding first.
+    const resolve = async (transport: ExecutorRpc['transport']) => {
+      const handler = registered.get(transport);
+      if (!handler) throw new Error('Missing reverse handler');
+      return handler({ type: 'request', id: 'synthetic', seq: 1, integrationId: 'test', method: 'credentials.resolve',
+        request: { reference: { kind: 'api-provider-endpoint', apiProviderId: 'synthetic_provider', endpointId: 'synthetic_endpoint', revision: 1 } },
+      }, new AbortController().signal, () => {}, () => {});
+    };
+    const denied = { status: 'rejected', reason: { outcome: 'rejected', message: 'Operation is not permitted on the controller' } };
+    expect(await resolve(primary)).toEqual(credential);
+    expect(await Promise.allSettled([resolve(bulk)])).toMatchObject([denied]);
+    expect(policy).toHaveBeenCalledTimes(1);
+
+    const next = Promise.withResolvers<ExecutorRpc['transport']>();
+    const off = controller.onSession((session) => { if (session !== primary) next.resolve(session); });
+    try {
+      primary.close();
+      const replacement = await next.promise;
+      await waitReady(manager, config.id);
+      expect(controller.current).toBe(replacement);
+      expect(replacement.id).not.toBe(primary.id);
+      expect(await Promise.allSettled([resolve(primary)])).toMatchObject([denied]);
+      expect(await resolve(replacement)).toEqual(credential);
+      expect(policy).toHaveBeenCalledTimes(2);
+      expect(policy.mock.calls.map(([request]) => [request.executorId, request.agentId]))
+        .toEqual([[config.id, 'test'], [config.id, 'test']]);
+    } finally { off(); }
+  } finally { spy.mockRestore(); }
+});
 
 test('reverse CLI dispatch checks initialization, executor grant, revocation lease and quiescence on the live link', async () => {
   const { manager, root } = await fixture();
