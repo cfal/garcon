@@ -486,6 +486,31 @@ describe('integration support contracts', () => {
     await rm(artifactMatch![1], { force: true });
   }, 120_000);
 
+  test('retains a typed HTTP failure in credential-safe logs and artifacts without the body', async () => {
+    const secret = 'SYNTHETIC_PRIVATE_PROVIDER_DETAIL';
+    const failure = await rejectionOf(withIntegrationFixture('support-contract-http-failure', async () => {
+      throw new GarconApiError(500, {
+        success: false, errorCode: 'INTERNAL_ERROR', error: secret, retryable: true,
+      }, 'POST', '/api/v1/chats/fork');
+    }, { redactSensitiveDiagnostics: true }));
+    expect(failure).toBeInstanceOf(Error);
+    const message = (failure as Error).message;
+    const artifact = /Integration diagnostics: (\S+)/.exec(message)?.[1];
+    if (!artifact) throw new Error('Missing credential-safe diagnostic artifact');
+    try {
+      expect(message).toContain('HTTP failure: 500 (INTERNAL_ERROR)');
+      expect(message).not.toContain(secret);
+      const contents = await readFile(artifact, 'utf8');
+      expect(contents).not.toContain(secret);
+      expect(JSON.parse(contents).error).toEqual({
+        name: 'GarconApiError', status: 500, errorCode: 'INTERNAL_ERROR',
+        message: '[REDACTED]', stack: expect.stringContaining('[REDACTED]'),
+      });
+    } finally {
+      await rm(artifact, { force: true });
+    }
+  });
+
   test.each([false, true])('writes teardown-only diagnostics with redaction=%s', async (redact) => {
     let root = '';
     let artifactPath = '';
@@ -1593,12 +1618,20 @@ describe('integration support contracts', () => {
     }
   });
 
-  test('redacts credential-backed model names from HTTP diagnostics without changing responses', async () => {
-    const payload = { model: 'synthetic-private-model' };
+  test('records only HTTP metadata for credential-backed exchanges without changing responses', async () => {
+    const secret = 'SYNTHETIC_PRIVATE_MODEL';
+    const payload = { [secret]: 'synthetic private request', model: secret };
+    const errorResponse = { success: false, error: secret, errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED', retryable: true };
     const server = Bun.serve({
       hostname: '0.0.0.0',
       port: 0,
-      fetch: async (request) => Response.json(await request.json()),
+      async fetch(request) {
+        switch (new URL(request.url).pathname) {
+          case '/api/v1/chats/fork': return Response.json(errorResponse, { status: 409 });
+          case '/api/v1/chats/fork-run': return Response.json({ ...errorResponse, errorCode: secret }, { status: 500 });
+          default: return Response.json(await request.json());
+        }
+      },
     });
     let socket: ControlledWebSocket | null = null;
     const client = await GarconTestClient.connect(`http://127.0.0.1:${server.port}`, {
@@ -1610,11 +1643,15 @@ describe('integration support contracts', () => {
     });
     try {
       expect(await client.post('/api/v1/chats', payload)).toEqual(payload);
-      expect(client.exchanges()).toMatchObject([{
-        requestBody: { model: '[REDACTED]' },
-        responseBody: { model: '[REDACTED]' },
-      }]);
-      expect(JSON.stringify(client.exchanges())).not.toContain(payload.model);
+      expect(await rejectionOf(client.post('/api/v1/chats/fork', payload))).toMatchObject({
+        status: 409, body: errorResponse,
+      });
+      expect(await rejectionOf(client.post('/api/v1/chats/fork-run', payload))).toBeInstanceOf(GarconApiError);
+      expect(client.exchanges()).toEqual([
+        { method: 'POST', path: '/api/v1/chats', status: 200 },
+        { method: 'POST', path: '/api/v1/chats/fork', status: 409, errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED' },
+        { method: 'POST', path: '/api/v1/chats/fork-run', status: 500 },
+      ]);
     } finally {
       const close = client.close();
       socket!.finishClose();

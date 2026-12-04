@@ -5,6 +5,7 @@ import {
 } from '../../contract/agents.js';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import { isRecord } from '../../contract/json.js';
+import { isErrorCode, type ErrorCode } from '../../contract/error-codes.js';
 import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
 import { parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
 import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
@@ -132,6 +133,7 @@ export interface HttpExchange {
   method: string;
   path: string;
   status: number;
+  errorCode?: ErrorCode;
   requestBody?: unknown;
   responseBody?: unknown;
 }
@@ -272,6 +274,15 @@ export class GarconApiError extends Error {
     super(`${method} ${path} returned ${status}: ${JSON.stringify(body)}`);
     this.name = 'GarconApiError';
   }
+}
+
+export function httpFailureIdentity(status: number, body: unknown): {
+  status: number;
+  errorCode?: ErrorCode;
+} | undefined {
+  if (!Number.isInteger(status) || status < 300 || status > 599) return;
+  const code = isRecord(body) && body.success === false && body.errorCode;
+  return isErrorCode(code) ? { status, errorCode: code } : { status };
 }
 
 export function isDefiniteStartRefusal(error: unknown): boolean {
@@ -1386,10 +1397,12 @@ export class GarconTestClient {
       method,
       path,
       status: response.status,
-      ...(body === undefined
-        ? {}
-        : { requestBody: redact(body, this.#redactSensitiveDiagnostics) }),
-      responseBody: redact(parsed, this.#redactSensitiveDiagnostics),
+      ...(this.#redactSensitiveDiagnostics
+        ? httpFailureIdentity(response.status, parsed)
+        : {
+          ...(body === undefined ? {} : { requestBody: redact(body) }),
+          responseBody: redact(parsed),
+        }),
     });
     return { response, parsed };
   }
