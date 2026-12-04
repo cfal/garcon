@@ -911,8 +911,7 @@ export async function startServer(): Promise<void> {
       }
       try {
         const abortResult = await abortRunningSessionsWithTimeout({
-          runningSessions: agentRegistry.getRunningSessions(),
-          additionalChatIds: reservedChatIds,
+          chatIds: [...reservedChatIds, ...agentRegistry.getRunningChatIdsSnapshot()],
           abortSession: (chatId) => queue.abortForShutdown(chatId),
           onAbortError: (chatId, abortError) => {
             logger.warn(

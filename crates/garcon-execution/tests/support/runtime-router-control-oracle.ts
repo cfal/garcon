@@ -90,7 +90,6 @@ export function routerRunningTrace(active: boolean) {
   }
   const router = new AgentRuntimeRouter({
     registry: { getChat: () => entry },
-    directory: { list: () => [{ descriptor: { id: 'test' } }, { descriptor: { id: 'other' } }] },
     ledger: transcript.ledger,
   } as ConstructorParameters<typeof AgentRuntimeRouter>[0]);
   return {
@@ -98,7 +97,6 @@ export function routerRunningTrace(active: boolean) {
     agent: router.isAgentSessionRunning('test', 'session-1', REMOTE),
     local: router.isAgentSessionRunning('test', 'session-1'),
     missing: router.isAgentSessionRunning('test', '', REMOTE),
-    sessions: router.getRunningSessions(),
     chats: router.getRunningChatIdsSnapshot(),
     count: router.getRunningSessionCount(),
   };
