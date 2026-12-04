@@ -425,8 +425,11 @@ async fn stop_after_lost_reply(during_gap: bool) {
         let description = setup.recv().await.unwrap();
         drop(setup);
         assert!(turns.running());
+        let run = turns.run_id();
+        let sessions = turns.registry().runtime_sessions();
         if during_gap {
             turns.stop().await;
+            assert!(sessions.has_pending_abort_for_test(turns::CHAT, &run));
             assert_eq!(fixture.provider.aborts.get(), 0);
             description.release();
             fixture.ready_after(Some(&old.session.id)).await;
@@ -438,6 +441,10 @@ async fn stop_after_lost_reply(during_gap: bool) {
         }
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
+        assert!(
+            !sessions.has_pending_abort_for_test(turns::CHAT, &run),
+            "reconciled launch retained its Stop's pending abort"
+        );
         assert!(
             starts.try_recv().is_err(),
             "a worker that had started the turn received a second launch"

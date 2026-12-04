@@ -55,6 +55,11 @@ pub struct RuntimeSessions {
 }
 
 impl RuntimeSessions {
+    #[cfg(feature = "test-support")]
+    pub fn has_pending_abort_for_test(&self, chat: &str, run: &str) -> bool {
+        self.pending_aborts.borrow().contains(&run_key(chat, run))
+    }
+
     pub(super) fn chat_supervisor(&self) -> Option<Rc<crate::chat_owner::ChatSupervisor>> {
         self.ledger.chat_supervisor()
     }
@@ -250,7 +255,7 @@ impl RuntimeSessions {
                 );
             }
             AgentLaunchOutcome::Started { handle } => {
-                self.aborts.request(chat, agent, &handle, "lost launch");
+                self.abort_lost_handle(chat, &run_id, agent, handle);
             }
             AgentLaunchOutcome::Failed { error } if active => {
                 self.forget_publication(chat, &run_id);
@@ -262,8 +267,22 @@ impl RuntimeSessions {
         Ok(())
     }
 
-    pub(super) fn abort_lost_handle(&self, chat: &str, agent: &str, handle: &AgentExecutionHandle) {
-        self.aborts.request(chat, agent, handle, "lost launch");
+    pub(super) fn abort_lost_handle(
+        &self,
+        chat: &str,
+        run: &str,
+        agent: &str,
+        handle: AgentExecutionHandle,
+    ) {
+        self.pending_aborts
+            .borrow_mut()
+            .shift_remove(&run_key(chat, run));
+        let aborts = self.aborts.clone();
+        let (chat, agent) = (chat.to_owned(), agent.to_owned());
+        // Launch reconciliation can run on the settlement pump.
+        tokio::task::spawn_local(async move {
+            aborts.request(&chat, &agent, &handle, "lost launch");
+        });
     }
 
     pub fn retain_or_abort_handle(

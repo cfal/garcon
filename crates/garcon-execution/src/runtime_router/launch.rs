@@ -768,6 +768,7 @@ impl ProducerBindingEvents for BindingEvents {
             let target = chat.to_owned();
             let agent = agent.to_owned();
             let registry = owner.clone();
+            let launched = run.clone();
             return owner.runtime_sessions().publish_run_hook(
                 chat,
                 lease,
@@ -779,11 +780,9 @@ impl ProducerBindingEvents for BindingEvents {
                             .runtime_sessions()
                             .settle_lost_launch(&target, &agent, event)
                     } else {
-                        tokio::task::spawn_local(async move {
-                            registry
-                                .runtime_sessions()
-                                .abort_lost_handle(&target, &agent, &handle);
-                        });
+                        registry
+                            .runtime_sessions()
+                            .abort_lost_handle(&target, &launched, &agent, handle);
                         Ok(())
                     }
                 }),
