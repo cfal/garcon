@@ -406,6 +406,63 @@ async fn a_stale_permission_cleanup_preserves_an_uncertain_reply_after_stop() {
 }
 
 remote_fault_test! {
+async fn a_delivered_permission_stays_uncertain_across_worker_replacement() {
+    remote_faults::in_both_directions_with_restarts(NativeProvider::install, async |fixture, native| {
+        let permission = Permission::pending(fixture, &native, false).await;
+        let (finish_original, original_reply) = oneshot::channel();
+        permission.decision.return_wait.set(Some(original_reply));
+        let mut old = Box::pin(permission.answer());
+        assert!(futures::poll!(&mut old).is_pending());
+        permission.decision.done.notified().await;
+        assert_eq!(*permission.decision.calls.borrow(), [true]);
+        let retired = fixture.controller.current().unwrap().id.clone();
+        let mut launches = fixture.from_controller.observe("request", "execution.start");
+        let fresh = RefCell::new(None);
+        fixture.stop_worker_for_restart().await;
+        let worker = fixture.start_replacement_worker(|scope, integration| {
+            fresh.replace(Some(NativeProvider::install(scope, integration)));
+        }).await;
+        fixture.ready_after(Some(&retired)).await;
+        permission.turns.wait_for_ends(1).await;
+        permission.turns.drain_commits().await;
+        assert!(launches.try_recv().is_err(), "old launch replayed onto the replacement");
+        assert!(permission.feed.validate_action(&permission.control).is_err());
+
+        permission.turns.start(turns::start_options()).await.unwrap();
+        let fresh = fresh.into_inner().unwrap();
+        let run_id = permission.turns.run_id();
+        let request = launches.recv().await.unwrap();
+        assert_eq!(request.body["request"]["runId"], run_id);
+        assert_ne!(request.session.id, retired);
+        assert_ne!(run_id, permission.control.run_id);
+        let replacement = ChatTransientControlAction { run_id, ..permission.control.clone() };
+        let decision = Rc::new(Decision::default());
+        publish_request(&fresh, 0, &replacement.run_id, decision.clone());
+        while permission.feed.validate_action(&replacement).is_err() {
+            permission.changes.notified().await;
+        }
+        let _ = finish_original.send(());
+        let failure = old.await.unwrap_err();
+        assert_eq!(
+            as_agent_call_error(failure.as_ref()).map(|call| call.outcome),
+            Some(AgentDeliveryOutcome::Unknown),
+            "a delivered permission cannot become a definitive rejection on worker replacement: {failure}",
+        );
+        assert!(permission.feed.validate_action(&replacement).is_ok());
+        assert!(decision.calls.borrow().is_empty());
+        assert_eq!(permission.permissions(), ["permission-requested", "permission-requested"]);
+        Permission::answer_control(&permission.turns, &replacement, interactive_deadline()).await.unwrap();
+        assert_eq!(*decision.calls.borrow(), [true]);
+        assert_eq!(*permission.decision.calls.borrow(), [true]);
+        assert_eq!(permission.permissions(), ["permission-requested", "permission-requested", "permission-resolved"]);
+        assert_eq!(fresh.publishers.borrow().len(), 1);
+        assert!(launches.try_recv().is_err());
+        worker.dispose().await;
+    }).await;
+}
+}
+
+remote_fault_test! {
 async fn an_uncertain_response_retires_permission_actionability_without_recording_success() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let permission = Permission::pending(fixture, &native, true).await;

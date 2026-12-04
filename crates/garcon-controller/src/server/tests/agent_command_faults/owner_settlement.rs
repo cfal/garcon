@@ -7,6 +7,10 @@ use garcon_contract::chat_row_contracts::{
     AddChatRowRequest, AddChatRowResponse, AddChatRowStatus, ChatRowCommandType,
     parse_add_chat_row_request,
 };
+use garcon_interface::producer::{
+    AgentRunOutcome, REMOTE_PRODUCER_FRAME_OVERHEAD_BYTES, RemoteProducerDisposition,
+    RemoteProducerOfferRefusal,
+};
 use garcon_ledger::codec::{StoredLedgerRow, decode_ledger_row};
 use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
 use garcon_ledger::sqlite_operations::read_stored_row;
@@ -436,6 +440,258 @@ fn reject_early_idle(frames: &[Value], end: usize) {
     eprintln!("rejected a planted idle before terminal ordinal {end}");
 }
 
+fn check_stop_before_younger(frames: &[Value], younger: u64) -> Result<(), &'static str> {
+    let mut stopped = false;
+    for frame in frames.iter().filter(|frame| frame["chatId"] == CHAT) {
+        if frame["type"] == "chat-session-stopped" {
+            stopped = true;
+        }
+        if frame["type"] == "chat-messages"
+            && frame["firstOrdinal"].as_u64().unwrap() <= younger
+            && frame["lastOrdinal"].as_u64().unwrap() >= younger
+        {
+            return stopped
+                .then_some(())
+                .ok_or("Stop publication followed its first younger row");
+        }
+    }
+    Err("missing first younger row")
+}
+
+#[tokio::test]
+async fn disconnected_http_stop_at_full_ingress_drains_before_contender_and_survives_stale_finish()
+{
+    for abort_succeeds in [true, false] {
+        timeout(WAIT, LocalSet::new().run_until(async move {
+        let ingress = Rc::new(provider::RawIngress::default());
+        let provider = Rc::new(Provider::default());
+        provider.raw_ingress.replace(Some(ingress.clone()));
+        let f = Fixture::open_using(true, provider).await;
+        let surface = f.controller.chats();
+        let owners = &surface.execution.runtime.chat_owners;
+        let owner_tasks = LocalSet::new();
+        let lease = {
+            let _entered = owner_tasks.enter();
+            surface.execution.runtime.registry.runtime_sessions().producer(CHAT).unwrap()
+        };
+        let (hold, held) = oneshot::channel();
+        f.provider.held_terminal.set(Some(hold));
+        let (status, _, started) = owner_tasks.run_until(f.http("POST", "run", json!({
+            "chatId": CHAT, "transcriptViewId": f.view.as_str(), "clientRequestId": RUN_REQUEST,
+            "clientMessageId": "full-prefix-original", "command": "Synthetic original run",
+        }))).await;
+        assert_eq!(status, 202, "{started}");
+        let original = held.await.unwrap();
+        assert_eq!(started["turnId"], original.run_id());
+        owner_tasks.run_until(async {
+            while owners.remote_credit_bytes_for_test() != 0 {
+                tokio::task::yield_now().await;
+            }
+            f.ledger.drain_commit_notifications().await;
+        }).await;
+        let baseline = disk_rows(&f.db).len();
+        let mut a = Browser::connect(&f.controller).await;
+        let mut b = Browser::connect(&f.controller).await;
+        subscribe(&mut a, CHAT, &f.view, baseline).await;
+        subscribe(&mut b, CHAT, &f.view, baseline).await;
+        let (mut a, mut b) = (SocketHistory::new(a), SocketHistory::new(b));
+
+        const MIB: usize = 1024 * 1024;
+        let offered_row = |id: &str| original.notification(AgentProducerEvent::Rows {
+            rows: vec![AgentProducedRow { message: message("assistant-message", AT, id), provider_meta: None }],
+        });
+        let prefix = ["second admitted output", "third admitted output"];
+        let mut receipts = vec![ingress.offer(
+            original.notification(AgentProducerEvent::Session { session: session() }), Some(12 * MIB),
+        ).unwrap()];
+        receipts.extend(prefix.into_iter().zip([12 * MIB, 8 * MIB - 3 * REMOTE_PRODUCER_FRAME_OVERHEAD_BYTES])
+            .map(|(id, bytes)| ingress.offer(offered_row(id), Some(bytes)).unwrap()));
+        assert_eq!(owners.remote_credit_bytes_for_test(), 32 * MIB);
+        assert!(matches!(ingress.offer(offered_row("not admitted"), None), Err(RemoteProducerOfferRefusal::Overloaded)));
+        assert_eq!(disk_rows(&f.db).len(), baseline, "full prefix must be admitted, not committed");
+
+        let (release, holder) = hold_workflow(&f).await;
+        let lock = &surface.execution.session_commands.support.chat_mutation_lock;
+        let key = format!("chat:{CHAT}");
+        let mut stop = Box::pin(f.http("POST", "stop", json!({
+            "chatId": CHAT, "clientRequestId": STOP, "agentId": AGENT,
+        })));
+        while lock.contenders_for_test(&key) != 2 {
+            assert!(poll!(&mut stop).is_pending());
+            tokio::task::yield_now().await;
+        }
+        let workflow = surface.chat_rows_for_test();
+        let contender = input(CHAT, &f.view, "younger-full-ingress");
+        let cancel = CancellationToken::new();
+        let mut append = workflow.add_row(contender.clone(), &cancel);
+        assert!(poll!(&mut append).is_pending());
+        while lock.contenders_for_test(&key) != 3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(workflow.pending_for_test(&contender.chat_id), (1, 0));
+        drop(stop);
+        assert_eq!(owners.remote_credit_bytes_for_test(), 32 * MIB);
+        let (entered, abort_began) = oneshot::channel();
+        let (release_abort, abort_held) = oneshot::channel();
+        let (returned, abort_returned) = oneshot::channel();
+        f.provider.abort_barrier.set(Some((entered, abort_held, returned)));
+        let marker = Rc::new(Cell::new(false));
+        let abort_observer = f.provider.clone();
+        let observer = f.ledger.subscribe_session_committed(Rc::new({
+            let (owners, chat, marker, run) = (owners.clone(), contender.chat_id.clone(), marker.clone(), original.run_id().to_owned());
+            move |_| {
+                let observed = owners.queued_stop_for_test(&chat).expect("Stop lost its reserved marker while the ordinary lane was full");
+                assert_eq!(observed.run_id, run);
+                assert_eq!(observed.through, observed.disposed + 2, "two older paid frames still precede Stop");
+                assert_eq!(observed.marker, observed.through + 1);
+                assert!(observed.admission_closed);
+                assert_eq!(abort_observer.abort_count.get(), 0);
+                assert!(!marker.replace(true));
+                Ok(())
+            }
+        }));
+        let stale_from_abort = Rc::new(RefCell::new(None));
+        f.provider.before_abort.set(Some(Box::new({
+            let (ingress, marker, stale_from_abort) = (ingress.clone(), marker.clone(), stale_from_abort.clone());
+            let stale = original.notification(AgentProducerEvent::RunEnded {
+                run_id: original.run_id().into(),
+                outcome: AgentRunOutcome::Finished { final_response: None },
+                working_directory: None,
+            });
+            move || {
+                assert!(marker.get(), "native abort ran before its Stop marker");
+                stale_from_abort.replace(Some(ingress.offer(stale, None).unwrap()));
+            }
+        })));
+
+        release.send(()).unwrap();
+        holder.await.unwrap();
+        while workflow.pending_for_test(&contender.chat_id).1 == 0 {
+            assert!(poll!(&mut append).is_pending());
+            tokio::task::yield_now().await;
+        }
+        drop(observer);
+        assert!(marker.get(), "Stop marker was unobserved");
+        assert_eq!(abort_began.await.unwrap(), original.run_id());
+        let committed = disk_rows(&f.db);
+        assert_eq!(committed.len(), baseline + prefix.len() + 2,
+            "Stop lost its reserved marker or the admitted prefix");
+        assert!(matches!(decode_ledger_row(&committed[baseline]).unwrap().data, LedgerRowData::Session { .. }));
+        for (row, expected) in committed[baseline + 1..].iter().zip(prefix) {
+            assert!(row.payload_json.contains(expected), "wrong prefix order: {expected}");
+        }
+        assert!(matches!(decode_ledger_row(committed.last().unwrap()).unwrap().data,
+            LedgerRowData::RunEnded { outcome: RunOutcome::Interrupted, .. }));
+        assert_eq!(f.provider.abort_count.get(), 1);
+        for receipt in receipts {
+            assert_eq!(receipt.await.unwrap().disposition, RemoteProducerDisposition::Registered);
+        }
+        let receipt = owner_tasks.run_until(append).await.unwrap();
+        let stale_receipt = stale_from_abort.take().unwrap();
+        assert_eq!(owner_tasks.run_until(stale_receipt).await.unwrap().disposition, RemoteProducerDisposition::NoOp);
+        assert_eq!(receipt.ordinal as usize, committed.len() + 1);
+        let younger = receipt.ordinal;
+        let sentinel = input(CHAT, &f.view, "full-ingress-stop-sentinel");
+        let sentinel_reply = owner_tasks.run_until(workflow.add_row(sentinel.clone(), &cancel)).await.unwrap();
+        let durable = disk_rows(&f.db);
+        check_receipt(&contender, &receipt, &durable);
+        check_receipt(&sentinel, &sentinel_reply, &durable);
+        for browser in [&mut a, &mut b] {
+            check_socket(browser, &f.view, baseline, &durable, started["turnId"].as_str().unwrap()).await;
+            check_stop_before_younger(&browser.frames, younger).unwrap();
+        }
+
+        let (hold, held) = oneshot::channel();
+        f.provider.held_terminal.set(Some(hold));
+        let (status, _, started_next) = owner_tasks.run_until(f.http("POST", "run", json!({
+            "chatId": CHAT, "transcriptViewId": f.view.as_str(), "clientRequestId": "full-ingress-successor",
+            "clientMessageId": "full-prefix-successor", "command": "Synthetic successor run",
+        }))).await;
+        assert_eq!(status, 202, "{started_next}");
+        let successor = held.await.unwrap();
+        assert_ne!(original.run_id(), successor.run_id());
+        assert_eq!(started_next["turnId"], successor.run_id());
+        let successor_run = successor.run_id().to_owned();
+        assert!(!lease.closed(), "the test must retain the stopped run's binding");
+        release_abort.send(abort_succeeds).unwrap();
+        abort_returned.await.unwrap();
+        let before = disk_rows(&f.db).len();
+        let stale = ingress.offer(original.notification(AgentProducerEvent::RunEnded {
+            run_id: original.run_id().into(),
+            outcome: AgentRunOutcome::Finished { final_response: None },
+            working_directory: None,
+        }), None).unwrap();
+        assert_eq!(owner_tasks.run_until(stale).await.unwrap().disposition, RemoteProducerDisposition::NoOp);
+        assert_eq!(disk_rows(&f.db).len(), before, "old successful completion changed the transcript");
+        assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(successor.run_id()));
+        assert_eq!(f.provider.abort_count.get(), 1);
+        successor.finish().unwrap();
+        owner_tasks.run_until(async {
+            while owners.remote_credit_bytes_for_test() != 0 {
+                tokio::task::yield_now().await;
+            }
+            f.ledger.drain_commit_notifications().await;
+        }).await;
+        let rows = disk_rows(&f.db);
+        let terminals = rows.iter().skip(baseline).filter_map(|row| {
+            match decode_ledger_row(row).unwrap().data {
+                LedgerRowData::RunEnded { outcome, .. } => Some(outcome),
+                _ => None,
+            }
+        }).collect::<Vec<_>>();
+        assert_eq!(terminals, [RunOutcome::Interrupted, RunOutcome::Finished]);
+        let end = input(CHAT, &f.view, "full-ingress-successor-sentinel");
+        let end_reply = owner_tasks.run_until(workflow.add_row(end.clone(), &cancel)).await.unwrap();
+        let all_rows = disk_rows(&f.db);
+        check_receipt(&end, &end_reply, &all_rows);
+        for (index, browser) in [&mut a, &mut b].into_iter().enumerate() {
+            loop {
+                let frame = browser.next_matching(&["chat-messages"]).await;
+                if frame["chatId"] == CHAT && frame["lastOrdinal"] == end_reply.ordinal {
+                    break;
+                }
+            }
+            let visible = browser.frames.iter().filter(|frame| frame["chatId"] == CHAT);
+            let finishes = visible.clone().filter(|frame| frame["type"] == "agent-run-finished")
+                .collect::<Vec<_>>();
+            assert_eq!(finishes.len(), 2);
+            assert_eq!(finishes[0]["turnId"], started["turnId"]);
+            assert_eq!(finishes[1]["turnId"], successor_run);
+            assert_eq!(finishes[1]["clientRequestId"], "full-ingress-successor");
+            assert_eq!(finishes[1]["outcome"], "finished");
+            assert_eq!(visible.clone().filter(|frame| frame["type"] == "chat-session-stopped").count(), 1);
+            assert!(!visible.clone().any(|frame| frame["type"] == "agent-run-failed"));
+            eprintln!("full ingress Stop abort_succeeds={abort_succeeds} socket={}: {}", index + 1, json!(browser.frames));
+        }
+        owner_tasks.run_until(f.close()).await;
+        })).await.expect("combined full-ingress Stop schedule timed out");
+    }
+}
+
+fn reject_stop_after_younger(frames: &[Value], younger: u64) {
+    let mut planted = frames.to_vec();
+    let stop = planted
+        .iter()
+        .position(|frame| frame["chatId"] == CHAT && frame["type"] == "chat-session-stopped")
+        .unwrap();
+    let stop = planted.remove(stop);
+    let younger_frame = planted
+        .iter()
+        .position(|frame| {
+            frame["chatId"] == CHAT
+                && frame["type"] == "chat-messages"
+                && frame["firstOrdinal"].as_u64().unwrap() <= younger
+                && frame["lastOrdinal"].as_u64().unwrap() >= younger
+        })
+        .unwrap();
+    planted.insert(younger_frame + 1, stop);
+    assert_eq!(
+        check_stop_before_younger(&planted, younger),
+        Err("Stop publication followed its first younger row")
+    );
+    eprintln!("rejected a planted Stop after younger ordinal {younger} on socket 2");
+}
+
 async fn check_socket(
     browser: &mut SocketHistory,
     view: &TranscriptViewId,
@@ -501,6 +757,10 @@ async fn check_socket(
             }
             "agent-run-finished" => {
                 assert!(frontier >= end, "terminal before its committed row");
+                assert_eq!(
+                    stopped, 1,
+                    "the identified Stop must precede its run finish"
+                );
                 assert!(terminal.replace(frontier).is_none(), "duplicate terminal");
                 assert_eq!(frame["turnId"], turn);
                 assert_eq!(frame["clientRequestId"], RUN_REQUEST);
@@ -508,6 +768,8 @@ async fn check_socket(
             }
             "chat-session-stopped" => {
                 assert!(frontier >= end, "Stop publication before its committed row");
+                assert_eq!(frame["intent"], "stop");
+                assert_eq!(frame["outcome"], "interrupt-requested");
                 stopped += 1;
             }
             _ => unreachable!(),
@@ -735,6 +997,7 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         .ordinal
         .0 as u64;
     assert_eq!(provider_ordinal < replies[0].1.ordinal, producer_first);
+    let first_younger = replies[1].1.ordinal;
     for (input, receipt) in replies.into_iter().chain([(sentinel, receipt)]) {
         check_receipt(&input, &receipt, &durable);
     }
@@ -747,8 +1010,12 @@ async fn run_order(f: &Fixture, producer_first: bool) {
             started["turnId"].as_str().unwrap(),
         )
         .await;
-        if producer_first && index == 1 {
-            reject_early_idle(&browser.frames, end);
+        if producer_first {
+            check_stop_before_younger(&browser.frames, first_younger).unwrap();
+            if index == 1 {
+                reject_early_idle(&browser.frames, end);
+                reject_stop_after_younger(&browser.frames, first_younger);
+            }
         }
     }
     let other_sentinel = input(OTHER, &other_view, "other-sentinel");

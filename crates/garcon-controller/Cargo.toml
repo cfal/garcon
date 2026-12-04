@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-support = ["garcon-http/test-support"]
+
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true

@@ -393,6 +393,24 @@ impl RouterPermissionClaim for PermissionClaim {
 
 impl ChatSupervisor {
     #[cfg(feature = "test-support")]
+    pub fn queued_stop_for_test(&self, chat: &ChatId) -> Option<super::QueuedStopObservation> {
+        let slot = self.state.slots.borrow().get(chat).cloned()?;
+        let order = slot.order.borrow();
+        let marker = order.queued_stop_for_test()?;
+        let attempt = slot.attempt.borrow();
+        let target = attempt
+            .as_ref()
+            .filter(|attempt| Some(attempt.generation) == marker.target)?;
+        Some(super::QueuedStopObservation {
+            run_id: target.run_id.clone(),
+            through: marker.through.0,
+            marker: marker.ticket.seq.0,
+            disposed: order.disposed().0,
+            admission_closed: !order.attempt_admits(target.generation),
+        })
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn complete_terminal_for_test(&self, chat: &str, run: &str) -> ExecutorResult<()> {
         self.take_terminal_return(chat, run)
             .map_or(Ok(()), TerminalReturn::complete)

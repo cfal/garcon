@@ -899,7 +899,7 @@ impl StartedChatSurface {
         &self.chat_rows
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn wiring_for_test(&self) -> &Rc<ServerEventWiring> {
         &self.wiring
     }

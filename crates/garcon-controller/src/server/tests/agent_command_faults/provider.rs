@@ -49,7 +49,9 @@ use garcon_interface::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
         AgentPermissions, AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,
         AgentProducerNotification, AgentProducerNotificationEvent, AgentProducerPermission,
-        AgentProducers, AgentRequestedPermission, AgentRunOutcome,
+        AgentProducers, AgentRequestedPermission, AgentRunOutcome, RemoteProducerConsumer,
+        RemoteProducerFrame, RemoteProducerOfferRefusal, RemoteProducerReceipt,
+        RemoteProducerSettlement,
     },
     resources::{
         AgentInstanceCallOptions, AgentPermissionResponseKind, AgentProducerBinding,
@@ -378,6 +380,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) before_abort: Cell<Option<Box<dyn FnOnce()>>>,
+    pub(super) abort_barrier: Cell<Option<AbortBarrier>>,
     pub(super) project_path_updates: Cell<bool>,
     pub(super) project_path_refusal: Cell<bool>,
     pub(super) prepared_project_paths: RefCell<Vec<AgentPrepareProjectPathUpdateRequest>>,
@@ -402,6 +405,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) start_terminal_outcome: Cell<Option<AgentRunOutcome>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) held_terminal: Cell<Option<oneshot::Sender<HeldRun>>>,
+    pub(super) raw_ingress: RefCell<Option<Rc<RawIngress>>>,
     pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
     pub(super) native_probe_result: Cell<Option<ExecutorResult<AgentNativeActivityResult>>>,
@@ -409,10 +413,62 @@ pub(in crate::server::tests) struct Provider {
 }
 
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
+pub(super) type AbortBarrier = (
+    oneshot::Sender<String>,
+    oneshot::Receiver<bool>,
+    oneshot::Sender<()>,
+);
 type ResumeObserver = Box<dyn FnOnce(&AgentResumeRequestV5)>;
 type StartObserver = Box<dyn FnOnce(&AgentStartRequestV5) -> ExecutorResult<()>>;
 type ConfigurationObserver = Box<dyn FnOnce(&AgentSessionConfiguration) -> ExecutorResult<()>>;
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
+
+#[derive(Default)]
+pub(super) struct RawIngress {
+    consumer: RefCell<Option<Rc<dyn RemoteProducerConsumer>>>,
+    seq: Cell<u64>,
+}
+
+impl RawIngress {
+    pub(super) fn offer(
+        &self,
+        notification: AgentProducerNotification,
+        wire_size: Option<usize>,
+    ) -> Result<oneshot::Receiver<RemoteProducerSettlement>, RemoteProducerOfferRefusal> {
+        let seq = self.seq.get() + 1;
+        self.seq.set(seq);
+        let encoded_len = serde_json::to_vec(&json!({
+            "type": "producer", "seq": seq, "notification": &notification,
+        }))
+        .unwrap()
+        .len();
+        let wire_bytes = wire_size.unwrap_or(encoded_len);
+        let pad = wire_bytes.checked_sub(encoded_len).unwrap();
+        assert!(wire_bytes <= 16 * 1024 * 1024);
+        let mut event = serde_json::to_string(&notification.event).unwrap();
+        event.extend(std::iter::repeat_n(' ', pad));
+        let (send, receive) = oneshot::channel();
+        self.consumer
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .try_offer(
+                RemoteProducerFrame {
+                    binding: notification.binding,
+                    connection_id: "synthetic-controller-fixture".into(),
+                    seq,
+                    missing_before: None,
+                    raw_event: Some(event.as_str().into()),
+                    wire_bytes,
+                },
+                RemoteProducerReceipt::new(CancellationToken::new(), move |settlement| {
+                    let _ = send.send(settlement);
+                }),
+            )
+            .map_err(|(reason, _)| reason)?;
+        Ok(receive)
+    }
+}
 
 pub(super) struct Launch {
     pub(super) chat: String,
@@ -441,6 +497,13 @@ impl HeldRun {
 
     pub(super) fn run_id(&self) -> &str {
         &self.context.run_id
+    }
+
+    pub(super) fn notification(&self, event: AgentProducerEvent) -> AgentProducerNotification {
+        AgentProducerNotification {
+            binding: self.context.producer_binding.clone(),
+            event: AgentProducerNotificationEvent::Provider(event),
+        }
     }
 
     pub(super) fn publish_rows(
@@ -707,12 +770,20 @@ impl AgentExecutionV5 for Provider {
 
     async fn abort(
         &self,
-        _: AgentExecutionHandle,
+        handle: AgentExecutionHandle,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<bool> {
         self.abort_count.set(self.abort_count.get() + 1);
         if let Some(observe) = self.before_abort.take() {
             observe();
+        }
+        if let Some((entered, release, returned)) = self.abort_barrier.take() {
+            entered.send(handle.id).unwrap();
+            let succeed = release.await?;
+            returned.send(()).unwrap();
+            if !succeed {
+                return Err("Synthetic native abort failed".into());
+            }
         }
         Ok(true)
     }
@@ -764,6 +835,30 @@ impl AgentProducers for Provider {
     }
 
     fn detach(&self, _: AgentProducerBinding) {}
+
+    fn install_remote_consumer(
+        &self,
+        consumer: Rc<dyn RemoteProducerConsumer>,
+    ) -> Option<Box<dyn Fn()>> {
+        let ingress = self.raw_ingress.borrow().clone()?;
+        assert!(ingress.consumer.replace(Some(consumer)).is_none());
+        let unsubscribe = self
+            .listeners
+            .subscribe(Rc::new({
+                let ingress = ingress.clone();
+                move |event| {
+                    ingress
+                        .offer(event, None)
+                        .expect("fixture producer event was refused");
+                    Ok(())
+                }
+            }))
+            .into_unsubscribe();
+        Some(Box::new(move || {
+            unsubscribe();
+            ingress.consumer.take();
+        }))
+    }
 
     fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
         self.listeners.subscribe(listener).into_unsubscribe()

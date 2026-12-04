@@ -29,6 +29,7 @@ garcon-cases.workspace = true
 garcon-chats = { path = "../garcon-chats" }
 garcon-cli = { path = "../garcon-cli" }
 garcon-contract.workspace = true
+garcon-controller = { workspace = true, features = ["test-support"] }
 garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-executor = { workspace = true, features = ["test-support"] }
 garcon-http = { workspace = true, features = ["test-support"] }

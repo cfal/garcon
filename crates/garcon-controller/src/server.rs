@@ -403,9 +403,19 @@ impl Controller {
         self.fatal_shutdown.clone()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn chats(&self) -> &crate::chat_surface::StartedChatSurface {
         self.resources.chats.as_ref().unwrap()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn execution_for_test(&self) -> &crate::execution::ExecutionHandles {
+        &self.chats().execution
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn wiring_for_test(&self) -> &Rc<garcon_http::server_event_wiring::ServerEventWiring> {
+        self.chats().wiring_for_test()
     }
 
     #[cfg(test)]

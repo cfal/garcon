@@ -15,6 +15,7 @@ use garcon_interface::{
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome},
     service::{TranscriptCommitEvent, TranscriptCommitWork},
+    store::TranscriptLedgerStore,
 };
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
@@ -22,11 +23,14 @@ use tokio::{sync::Notify, task::LocalSet};
 use crate::{
     remote_fault_test,
     support::remote_faults::{
-        FixtureLimits, Frames, NativeProvider, assistant_row, in_both_directions_with_limits,
-        in_both_directions_with_provider,
+        Fixture, FixtureLimits, Frames, NativeProvider, assistant_row,
+        in_both_directions_with_limits, in_both_directions_with_provider,
+        in_both_directions_with_restarts,
         turns::{CHAT, Turns, start_options},
     },
 };
+
+mod browsers;
 
 fn output(native: &NativeProvider, publisher: usize, content: &str) {
     native.publish(
@@ -44,6 +48,36 @@ fn text(row: &LedgerRowData) -> Option<&str> {
         } => Some(&message.content),
         _ => None,
     }
+}
+
+fn disk_output(fixture: &Fixture) -> Vec<String> {
+    let root = std::path::Path::new(&fixture.project).join("ledger");
+    TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default())
+        .unwrap()
+        .current_rows(CHAT)
+        .unwrap()
+        .iter()
+        .filter_map(|row| text(&row.data))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn capture_output(
+    turns: &Turns,
+    bodies: Rc<RefCell<Vec<String>>>,
+) -> garcon_base::subscription::Subscription {
+    turns.ledger().subscribe(Rc::new(move |event| {
+        if let TranscriptCommitEvent::Rows { chat_id, rows, .. } = event.as_ref()
+            && chat_id == CHAT
+        {
+            bodies.borrow_mut().extend(
+                rows.iter()
+                    .filter_map(|row| text(&row.data))
+                    .map(str::to_owned),
+            );
+        }
+        TranscriptCommitWork::Complete(Ok(()))
+    }))
 }
 
 fn wire_seq(value: &Value) -> u64 {
@@ -83,6 +117,49 @@ fn assert_ack_stays_at(seen: &[(Value, u64)], binding: &Value, ceiling: u64) {
             .all(|(id, seq)| id != binding || *seq <= ceiling),
         "ACK crossed the held owner frontier: {seen:?}"
     );
+}
+
+async fn reconnect_through_held_suffix(
+    fixture: &Fixture,
+    binding: &Value,
+    baseline: u64,
+    last: u64,
+) {
+    let mut resumes = fixture
+        .from_controller
+        .observe("request", "producers.resume");
+    let mut replay = fixture.from_worker.hold("producer", "rows");
+    let mut replies = fixture.from_worker.hold("result", "producers.resume");
+    let (old, description) = fixture.hold_primary_replacement().await;
+    description.release();
+    let resume = resumes.recv().await.unwrap();
+    let entries = resume.body["request"]["bindings"].as_array().unwrap();
+    let requested = entries
+        .iter()
+        .find(|entry| entry["binding"]["id"] == *binding)
+        .expect("resume request for the held binding");
+    assert_eq!(
+        wire_seq(&requested["acknowledgedSeq"]),
+        baseline,
+        "resume crossed the held owner frontier"
+    );
+    for expected in baseline + 1..=last {
+        let frame = replay.recv().await.unwrap();
+        assert_ne!(frame.session.id, old);
+        assert_eq!(frame.body["notification"]["binding"]["id"], *binding);
+        assert_eq!(wire_seq(&frame.body["seq"]), expected);
+        frame.release();
+    }
+    let reply = replies.recv().await.unwrap();
+    let reports = reply.body["value"]["resumed"].as_array().unwrap();
+    let report = reports
+        .iter()
+        .find(|entry| entry["bindingId"] == *binding)
+        .unwrap();
+    assert_eq!(wire_seq(&report["replayThroughSeq"]), last);
+    reply.release();
+    fixture.ready_after(Some(&old)).await;
+    fixture.round_trip().await;
 }
 
 remote_fault_test! {
@@ -218,6 +295,8 @@ async fn the_real_owners_pending_suffix_survives_reconnect_without_early_ack_or_
     const RECONNECTED: &str = "Synthetic independent ACK after reconnect";
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let turns = Turns::new(fixture).await;
+        let published = Rc::new(RefCell::new(Vec::new()));
+        let _capture = capture_output(&turns, published.clone());
         let owner_tasks = LocalSet::new();
         {
             let _entered = owner_tasks.enter();
@@ -235,7 +314,7 @@ async fn the_real_owners_pending_suffix_survives_reconnect_without_early_ack_or_
         let baseline = wire_seq(&frame.body["seq"]);
         owner_tasks.run_until(acknowledgements_through(&mut acks, &binding, baseline)).await;
         assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
-        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE]);
+        assert_eq!(disk_output(fixture), [BASELINE]);
 
         output(&native, 0, FIRST);
         let first = frames.recv().await.unwrap();
@@ -247,51 +326,40 @@ async fn the_real_owners_pending_suffix_survives_reconnect_without_early_ack_or_
         first.clone().replay_on(&original);
         fixture.round_trip().await;
         assert_eq!(turns.owners().remote_credit_bytes_for_test(), first_credit);
+
+        reconnect_through_held_suffix(fixture, &binding, baseline, baseline + 1).await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), first_credit);
+        assert_eq!(disk_output(fixture), [BASELINE]);
+
+        let mut frames = fixture.from_worker.observe("producer", "rows");
         output(&native, 0, SECOND);
         let second = frames.recv().await.unwrap();
         assert_eq!(wire_seq(&second.body["seq"]), baseline + 2);
+        assert_ne!(second.session.id, original.id);
+        assert_eq!(second.body["notification"]["binding"]["id"], binding);
         fixture.round_trip().await;
         let held = turns.owners().remote_credit_bytes_for_test();
         assert!(held > first_credit);
+        second.clone().replay_on(&second.session);
+        fixture.round_trip().await;
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), held);
 
+        // The healthy ACK forces the real flush while N+1 is eligible to be reported,
+        // without polling the synchronous owner for this binding at all.
+        let mut frames = fixture.from_worker.observe("producer", "rows");
         output(&native, 1, OTHER);
         let peer = frames.recv().await.unwrap();
         let peer_binding = peer.body["notification"]["binding"]["id"].clone();
         let observed = acknowledgements_through(&mut acks, &peer_binding, wire_seq(&peer.body["seq"])).await;
         assert_ack_stays_at(&observed, &binding, baseline);
         assert_eq!(turns.rows_for(PEER).iter().filter_map(text).collect::<Vec<_>>(), [OTHER]);
-        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE]);
+        assert_eq!(disk_output(fixture), [BASELINE]);
         assert_eq!(turns.owners().remote_credit_bytes_for_test(), held);
 
-        let mut resumes = fixture.from_controller.observe("request", "producers.resume");
-        let mut replay = fixture.from_worker.hold("producer", "rows");
-        let mut replies = fixture.from_worker.hold("result", "producers.resume");
-        let (old, description) = fixture.hold_primary_replacement().await;
-        description.release();
-        let resume = resumes.recv().await.unwrap();
-        let entries = resume.body["request"]["bindings"].as_array().unwrap();
-        let requested = entries.iter().find(|entry| entry["binding"]["id"] == binding)
-            .expect("resume request for the exact A binding");
-        assert_eq!(wire_seq(&requested["acknowledgedSeq"]), baseline, "resume crossed the held owner frontier");
-
-        for expected in [baseline + 1, baseline + 2] {
-            let frame = replay.recv().await.unwrap();
-            assert_ne!(frame.session.id, original.id);
-            assert_eq!(frame.body["notification"]["binding"]["id"], binding);
-            assert_eq!(wire_seq(&frame.body["seq"]), expected);
-            frame.release();
-        }
-        let reply = replies.recv().await.unwrap();
-        let reports = reply.body["value"]["resumed"].as_array().unwrap();
-        let report = reports.iter().find(|entry| entry["bindingId"] == binding).unwrap();
-        assert_eq!(wire_seq(&report["replayThroughSeq"]), baseline + 2);
-        reply.release();
-        fixture.ready_after(Some(&old)).await;
-        fixture.round_trip().await;
+        reconnect_through_held_suffix(fixture, &binding, baseline, baseline + 2).await;
         assert_eq!(turns.owners().remote_credit_bytes_for_test(), held);
-        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE]);
+        assert_eq!(disk_output(fixture), [BASELINE]);
 
-        drop(replay);
         let mut peer_frames = fixture.from_worker.observe("producer", "rows");
         output(&native, 1, RECONNECTED);
         let peer = peer_frames.recv().await.unwrap();
@@ -302,13 +370,103 @@ async fn the_real_owners_pending_suffix_survives_reconnect_without_early_ack_or_
 
         owner_tasks.run_until(acknowledgements_through(&mut acks, &binding, baseline + 2)).await;
         assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
-        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [BASELINE, FIRST, SECOND]);
-        first.replay_on(&fixture.worker_link.current().unwrap());
+        assert_eq!(disk_output(fixture), [BASELINE, FIRST, SECOND]);
+        let current = fixture.worker_link.current().unwrap();
+        first.replay_on(&current);
+        second.replay_on(&current);
         fixture.round_trip().await;
         assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        owner_tasks.run_until(turns.ledger().drain_commit_notifications()).await;
+        assert_eq!(disk_output(fixture), [BASELINE, FIRST, SECOND]);
+        assert_eq!(*published.borrow(), [BASELINE, FIRST, SECOND]);
         owner_tasks.run_until(turns.owners().seal_and_drain()).await;
     })
     .await;
+}
+}
+
+remote_fault_test! {
+async fn replacing_the_worker_fences_the_real_owners_pending_row_before_successor_ack() {
+    const OLD: &str = "Synthetic old worker pending output";
+    const NEW: &str = "Synthetic replacement worker output";
+    in_both_directions_with_restarts(NativeProvider::install, async |fixture, native| {
+        let turns = Turns::new(fixture).await;
+        let owner_tasks = LocalSet::new();
+        let old_lease = {
+            let _entered = owner_tasks.enter();
+            turns.lease(CHAT)
+        };
+        let published = Rc::new(RefCell::new(Vec::new()));
+        let _capture = capture_output(&turns, published.clone());
+        turns.start(start_options()).await.unwrap();
+        let original_run = turns.run_id();
+        owner_tasks.run_until(turns.ledger().drain_commit_notifications()).await;
+        let mut acks = fixture.from_controller.observe("producer-ack", "");
+        let mut rows = fixture.from_worker.observe("producer", "rows");
+        output(&native, 0, OLD);
+        let old_frame = rows.recv().await.unwrap();
+        let old_binding = &old_frame.body["notification"]["binding"];
+        fixture.round_trip().await;
+        assert!(turns.owners().remote_credit_bytes_for_test() > 0);
+        assert!(disk_output(fixture).is_empty());
+
+        let next_provider = RefCell::new(None);
+        fixture.stop_worker_for_restart().await;
+        let (replacement, worker_wire) = fixture.start_replacement_worker_with_wire(|scope, integration| {
+            next_provider.replace(Some(NativeProvider::install(scope, integration)));
+        }).await;
+        fixture.ready_after(Some(&old_frame.session.id)).await;
+        owner_tasks.run_until(turns.wait_for_ends(1)).await;
+        turns.ledger().drain_commit_notifications().await;
+        assert!(old_lease.closed());
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        assert!(disk_output(fixture).is_empty(), "revoked old worker frame reached SQLite");
+        assert!(published.borrow().is_empty());
+        assert!(matches!(turns.ends().as_slice(), [(RunOutcome::Failed, RunOrigin::Core, Some(error))] if error.code == "OUTCOME_UNKNOWN"));
+        while let Ok(frame) = acks.try_recv() {
+            for entry in frame.body["acknowledgements"].as_array().unwrap() {
+                if entry["bindingId"] == old_binding["id"] {
+                    assert!(wire_seq(&entry["seq"]) < wire_seq(&old_frame.body["seq"]), "old frame was acknowledged after revocation");
+                }
+            }
+        }
+
+        let mut held = worker_wire.hold("producer", "rows");
+        turns.start(start_options()).await.unwrap();
+        assert_ne!(turns.run_id(), original_run);
+        assert!(!Rc::ptr_eq(&old_lease, &turns.lease(CHAT)));
+        let next_provider = next_provider.into_inner().unwrap();
+        output(&next_provider, 0, NEW);
+        let new_frame = held.recv().await.unwrap();
+        let new_binding = &new_frame.body["notification"]["binding"];
+        let new_id = new_binding["id"].clone();
+        let old_scope: garcon_interface::resources::AgentProducerBinding = serde_json::from_value(old_binding.clone()).unwrap();
+        let new_scope: garcon_interface::resources::AgentProducerBinding = serde_json::from_value(new_binding.clone()).unwrap();
+        assert_eq!(new_scope.scope.executor_id, old_scope.scope.executor_id);
+        assert_eq!(new_scope.scope.integration_id, old_scope.scope.integration_id);
+        assert_ne!(new_scope.scope.instance_id, old_scope.scope.instance_id);
+        assert_ne!(new_frame.session.id, old_frame.session.id);
+        let new_seq = wire_seq(&new_frame.body["seq"]);
+        fixture.round_trip().await;
+        while let Ok(frame) = acks.try_recv() {
+            for entry in frame.body["acknowledgements"].as_array().unwrap() {
+                assert_ne!(entry["bindingId"], old_binding["id"], "old receipt leaked onto the replacement link");
+                if entry["bindingId"] == new_id {
+                    assert!(wire_seq(&entry["seq"]) < new_seq, "old frame freed the successor's pending output");
+                }
+            }
+        }
+        assert!(disk_output(fixture).is_empty());
+        new_frame.release();
+        let observed = owner_tasks.run_until(acknowledgements_through(&mut acks, &new_id, new_seq)).await;
+        assert!(observed.iter().all(|(id, _)| id != &old_binding["id"]));
+        assert_eq!(disk_output(fixture), [NEW]);
+        owner_tasks.run_until(turns.ledger().drain_commit_notifications()).await;
+        assert_eq!(*published.borrow(), [NEW]);
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
+        owner_tasks.run_until(turns.owners().seal_and_drain()).await;
+        replacement.dispose().await;
+    }).await;
 }
 }
 

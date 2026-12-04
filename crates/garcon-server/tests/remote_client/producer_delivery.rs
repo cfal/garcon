@@ -38,6 +38,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 
 const RUN: &str = "synthetic-run";
+const ACK_PEER_CHAT: &str = "2222222222222222";
+const ACK_PEER_RUN: &str = "ack-peer";
 
 #[derive(Default)]
 struct Log {
@@ -137,6 +139,7 @@ struct HeldReceipts {
     admitted: RefCell<Vec<u64>>,
     settled: RefCell<Vec<u64>>,
     arrived: Notify,
+    ack_peer: RefCell<Option<String>>,
 }
 
 fn no_op() -> RemoteProducerSettlement {
@@ -161,7 +164,7 @@ impl RemoteProducerConsumer for HeldReceipts {
         let event: garcon_js::json::Opaque =
             garcon_js::json::from_str_in_transcript_envelope(frame.raw_event.as_deref().unwrap())
                 .unwrap();
-        if event["type"] != "rows" {
+        if event["type"] != "rows" || self.ack_peer.borrow().as_ref() == Some(&frame.binding.id) {
             receipt.settle(no_op());
             return Ok(());
         }
@@ -186,6 +189,15 @@ impl RemoteProducerConsumer for HeldReceipts {
 }
 
 impl HeldReceipts {
+    async fn start_ack_peer(&self, fixture: &Fixture, integration: &AgentIntegration) -> String {
+        let ctx =
+            context_for_chat(integration, &fixture.project, ACK_PEER_CHAT, ACK_PEER_RUN).await;
+        let id = ctx.producer_binding.id.clone();
+        self.ack_peer.replace(Some(id.clone()));
+        integration.execution.start(start(ctx), None).await.unwrap();
+        id
+    }
+
     async fn wait_for(&self, seq: u64) {
         while !self.pending.borrow().contains_key(&seq) {
             self.arrived.notified().await;
@@ -201,6 +213,29 @@ impl HeldReceipts {
     }
 }
 
+async fn flush_ack_with_peer(
+    acks: &mut remote_faults::Frames,
+    peer: &str,
+    target: u64,
+    held: &str,
+    ceiling: u64,
+) {
+    loop {
+        let frame = acks.recv().await.unwrap();
+        let mut reached = false;
+        for entry in frame.body["acknowledgements"].as_array().unwrap() {
+            let seq = wire_seq(&entry["seq"]);
+            if entry["bindingId"] == held {
+                assert!(seq <= ceiling, "ACK crossed the held receipt: {entry}");
+            }
+            reached |= entry["bindingId"] == peer && seq == target;
+        }
+        if reached {
+            return;
+        }
+    }
+}
+
 remote_fault_test! {
 async fn ack_and_resume_do_not_release_an_admitted_but_unsettled_suffix() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
@@ -209,6 +244,7 @@ async fn ack_and_resume_do_not_release_an_admitted_but_unsettled_suffix() {
         let _installed = Subscription::new(integration.producers.install_remote_consumer(consumer.clone()).unwrap());
         let (events, _tap) = collect(&integration);
         start_running(fixture, &integration).await;
+        let peer = consumer.start_ack_peer(fixture, &integration).await;
 
         let mut rows = fixture.from_worker.observe("producer", "rows");
         let mut acks = fixture.from_controller.observe("producer-ack", "");
@@ -242,12 +278,23 @@ async fn ack_and_resume_do_not_release_an_admitted_but_unsettled_suffix() {
         }
         assert_eq!(*consumer.admitted.borrow(), [baseline, n, n + 1]);
 
+        consumer.settle(n + 1);
+        assert!(consumer.pending.borrow().contains_key(&n));
+        let mut peer_rows = fixture.from_worker.observe("producer", "rows");
+        native.publish(1, AgentRuntimeEvent::Rows { rows: vec![assistant_row("ACK flush peer")] });
+        let peer_wire = peer_rows.recv().await.unwrap();
+        assert_eq!(peer_wire.body["notification"]["binding"]["id"], peer);
+        flush_ack_with_peer(&mut acks, &peer, wire_seq(&peer_wire.body["seq"]), &binding, baseline).await;
+        // A fresh observer excludes the peer frame from the held binding's replay census.
+        let mut rows = fixture.from_worker.observe("producer", "rows");
         let mut resume_calls = fixture.from_controller.observe("request", "producers.resume");
         let mut resume_replies = fixture.from_worker.hold("result", "producers.resume");
         let (old, description) = fixture.hold_primary_replacement().await;
         description.release();
         let resume = resume_calls.recv().await.unwrap();
-        assert_eq!(wire_seq(&resume.body["request"]["bindings"][0]["acknowledgedSeq"]), baseline,
+        let requested = resume.body["request"]["bindings"].as_array().unwrap().iter()
+            .find(|entry| entry["binding"]["id"] == binding).unwrap();
+        assert_eq!(wire_seq(&requested["acknowledgedSeq"]), baseline,
             "resume crossed an unsettled frame");
         let first = rows.recv().await.unwrap();
         let second = rows.recv().await.unwrap();
@@ -255,26 +302,31 @@ async fn ack_and_resume_do_not_release_an_admitted_but_unsettled_suffix() {
         assert_ne!(first.session.id, emitting.id);
         assert_eq!(first.session.id, second.session.id);
         let reply = resume_replies.recv().await.unwrap();
-        assert_eq!(wire_seq(&reply.body["value"]["resumed"][0]["replayThroughSeq"]), n + 1);
-        assert_eq!(*consumer.settled.borrow(), [baseline], "a receipt settled on replay");
+        let report = reply.body["value"]["resumed"].as_array().unwrap().iter()
+            .find(|entry| entry["bindingId"] == binding).unwrap();
+        assert_eq!(wire_seq(&report["replayThroughSeq"]), n + 1);
+        assert_eq!(*consumer.settled.borrow(), [baseline, n + 1], "a receipt settled on replay");
         reply.release();
         fixture.ready_after(Some(&old)).await;
         fixture.round_trip().await;
         assert_eq!(*consumer.admitted.borrow(), [baseline, n, n + 1]);
-        assert_eq!(deliveries(&events.borrow()), ["rows:settled prefix"]);
+        assert!(!deliveries(&events.borrow()).contains(&"rows:pending first".to_owned()));
 
         consumer.settle(n);
-        consumer.settle(n + 1);
-        let ack = acks.recv().await.unwrap();
+        let ack = loop {
+            let frame = acks.recv().await.unwrap();
+            if frame.body["acknowledgements"].as_array().unwrap().iter()
+                .any(|entry| entry["bindingId"] == binding && wire_seq(&entry["seq"]) == n + 1)
+            { break frame; }
+        };
         assert_eq!(ack.session.id, first.session.id);
-        assert_eq!(wire_seq(&ack.body["acknowledgements"][0]["seq"]), n + 1);
         first.replay_on(&second.session);
-        second.release();
+        second.clone().replay_on(&second.session);
         fixture.round_trip().await;
         assert_eq!(*consumer.admitted.borrow(), [baseline, n, n + 1]);
-        assert_eq!(*consumer.settled.borrow(), [baseline, n, n + 1]);
+        assert_eq!(*consumer.settled.borrow(), [baseline, n + 1, n]);
         assert_eq!(deliveries(&events.borrow()), [
-            "rows:settled prefix", "rows:pending first", "rows:pending second",
+            "rows:settled prefix", "rows:pending second", "rows:ACK flush peer", "rows:pending first",
         ]);
         assert!(consumer.pending.borrow().is_empty());
     }).await;
@@ -564,9 +616,9 @@ async fn a_replaced_worker_revokes_a_pending_receipt_even_when_the_binding_id_is
 
         let old = fixture.controller.current().unwrap();
         let next_provider = RefCell::new(None);
-        let replacement = {
+        let (replacement, replacement_wire) = {
             fixture.stop_worker_for_restart().await;
-            fixture.start_replacement_worker(|scope, integration| {
+            fixture.start_replacement_worker_with_wire(|scope, integration| {
                 next_provider.replace(Some(NativeProvider::install(scope, integration)));
             }).await
         };
@@ -575,6 +627,7 @@ async fn a_replaced_worker_revokes_a_pending_receipt_even_when_the_binding_id_is
         let native = next_provider.into_inner().unwrap();
         let mut acks = fixture.from_controller.observe("producer-ack", "");
         running(fixture).await;
+        let peer = consumer.start_ack_peer(fixture, &integration).await;
         row(&native, "successor pending row");
         consumer.wait_for(seq).await;
         {
@@ -586,10 +639,20 @@ async fn a_replaced_worker_revokes_a_pending_receipt_even_when_the_binding_id_is
             assert_ne!(frame.connection_id, old_frame.connection_id);
         }
         old_receipt.settle(no_op());
+        let mut peer_rows = replacement_wire.observe("producer", "rows");
+        native.publish(1, AgentRuntimeEvent::Rows { rows: vec![assistant_row("replacement ACK flush peer")] });
+        let peer_row = peer_rows.recv().await.unwrap();
+        assert_eq!(peer_row.body["notification"]["binding"]["id"], peer);
+        flush_ack_with_peer(
+            &mut acks, &peer, wire_seq(&peer_row.body["seq"]), &old_frame.binding.id, seq - 1,
+        ).await;
+        assert!(consumer.pending.borrow().contains_key(&seq));
+        assert!(consumer.settled.borrow().is_empty());
         consumer.settle(seq);
         loop {
             let ack = acks.recv().await.unwrap();
             let seqs = ack.body["acknowledgements"].as_array().unwrap().iter()
+                .filter(|entry| entry["bindingId"] == old_frame.binding.id)
                 .map(|entry| wire_seq(&entry["seq"]))
                 .collect::<Vec<_>>();
             assert_ne!(ack.session.id, old.id);

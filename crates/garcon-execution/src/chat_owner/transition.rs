@@ -1004,6 +1004,11 @@ impl<P: Payloads> Transition<P> {
         self.disposed
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn queued_stop_for_test(&self) -> Option<StopMarker> {
+        self.controls.queued_stop().map(|(marker, _)| marker)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn pending_rows(&self) -> usize {
         self.data

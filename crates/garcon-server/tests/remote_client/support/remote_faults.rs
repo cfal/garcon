@@ -351,6 +351,13 @@ impl Fixture {
         &self,
         configure: impl FnOnce(AgentResourceScope, &mut AgentIntegration),
     ) -> WorkerFixture {
+        self.start_replacement_worker_with_wire(configure).await.0
+    }
+
+    pub async fn start_replacement_worker_with_wire(
+        &self,
+        configure: impl FnOnce(AgentResourceScope, &mut AgentIntegration),
+    ) -> (WorkerFixture, Wire) {
         assert!(
             !self
                 .worker_link
@@ -361,6 +368,7 @@ impl Fixture {
         options.no_tls = true;
         options.redial_delays_ms = Some(vec![25]);
         let link = WebSocketLink::new(options).unwrap();
+        let wire = Wire::new(&link);
         let worker = WorkerFixture::start(
             link.clone(),
             ID,
@@ -384,7 +392,7 @@ impl Fixture {
         } else {
             link.dial(&self.listener_address).unwrap();
         }
-        worker
+        (worker, wire)
     }
 
     pub async fn restart_controller(&self) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLink>) {

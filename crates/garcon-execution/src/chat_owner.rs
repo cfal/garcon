@@ -100,6 +100,15 @@ struct ChatSlot {
     attempt: RefCell<Option<OwnerAttempt>>,
 }
 
+#[cfg(feature = "test-support")]
+pub struct QueuedStopObservation {
+    pub run_id: String,
+    pub through: u64,
+    pub marker: u64,
+    pub disposed: u64,
+    pub admission_closed: bool,
+}
+
 #[derive(Clone)]
 struct ChatOwner {
     chat_id: ChatId,
