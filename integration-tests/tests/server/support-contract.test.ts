@@ -1984,6 +1984,55 @@ describe('startup preferences observation', () => {
       ordered.every((value, index) => value.version === before.version + index + 1),
   });
 
+  function armDrainDeadline(observer: StartupPreferencesObserver) {
+    const schedule = spyOn(globalThis, 'setTimeout');
+    try {
+      const drained = observer.drain();
+      const [expire, delay] = schedule.mock.calls[0] ?? [];
+      if (!expire || delay !== 5_000) throw new Error('Expected the startup preferences drain deadline');
+      return { drained, expire };
+    } finally {
+      schedule.mockRestore();
+    }
+  }
+
+  test('accepts a matching frame delivered just before the drain deadline callback', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
+    await observer.observe('start', 1, async () => 'accepted', () => publication(), () => false);
+    const { drained, expire } = armDrainDeadline(observer);
+    observer.receive(snapshot(2));
+    expire();
+    await drained;
+  });
+
+  test('reports frames seen at the drain deadline, not during the diagnostic read', async () => {
+    const diagnosticStarted = new Deferred<void>();
+    const persisted = new Deferred<RemoteSettingsSnapshot>();
+    let reads = 0;
+    const observer = new StartupPreferencesObserver(1, async () => {
+      if (++reads === 1) return snapshot(1);
+      diagnosticStarted.resolve();
+      return persisted.promise;
+    }, JSON.stringify, new StartupPreferencesRevisions());
+    await observer.observe('start', 1, async () => 'accepted', () => publication(), () => false);
+    const { drained, expire } = armDrainDeadline(observer);
+    const failure = throwingRejectionOf(drained);
+    expire();
+    await diagnosticStarted.promise;
+    observer.receive(snapshot(2));
+    persisted.resolve(snapshot(2));
+    expect(await failure).toThrow(/timed out before publication.*"persistedVersion":2.*"seenRevisions":\[\]/);
+  });
+
+  test('still times out at the drain deadline when the revision has the wrong content', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify, new StartupPreferencesRevisions());
+    await observer.observe('start', 1, async () => 'accepted', () => ({ ...publication(), matches: () => false }), () => false);
+    const { drained, expire } = armDrainDeadline(observer);
+    observer.receive(snapshot(2));
+    expire();
+    expect(await throwingRejectionOf(drained)).toThrow(/timed out before publication.*"seenRevisions":\[2\]/);
+  });
+
   test('drains the traced client at restart, disconnect, and teardown while its receipt is held', async () => {
     const trace = await mkdtemp(join(tmpdir(), 'garcon-startup-cutoffs-'));
     try {
