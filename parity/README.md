@@ -159,3 +159,66 @@ stamp 8 (336 distinct suite/lane/title pairs). Earlier attestation claims
 were incorrect: the captures lacked the original launch log, and some
 staging manifests contained synthesized role lines. Those lines have been
 removed; the historical goldens were not changed by this correction.
+
+## Checking a Mechanical Field Removal
+
+For a field removed from recorded payloads, compare the two committed trees
+without launching a server:
+
+```sh
+bun parity/src/check-recording-field-removal.ts --shape removal.json BASE HEAD
+bun parity/src/check-recording-field-removal.ts --shape removal.json BASE --dry-run
+bun parity/src/check-recording-field-removal.ts --shape removal.json BASE --out DIRECTORY
+bun parity/src/reverse-recording-field-removal.ts BASE HEAD DIRECTORY/removed-fields.json
+```
+
+The shape file names exact broadcast groups (chat and type) and HTTP response selectors.
+Each `field` is a nonempty object-key path relative to the frame or the JSON
+response body, respectively. HTTP method, recorded path (including spellings
+such as double slashes), and status must all match. Scenario responses also
+need a unique name match in the base's trap-expanded scenario. Each selector
+must identify at least one removal in the base; an explicitly
+`"unrecorded": true` response selector must instead match zero.
+
+```json
+{
+  "frames": [{ "chat": null, "type": "example-changed", "field": ["snapshot", "derived"] }],
+  "responses": [{ "method": "GET", "path": "/example", "status": 200, "field": ["derived"] }]
+}
+```
+
+The check covers the suite recordings on all three lanes, the scenario
+goldens, and their exclusion and allowance files. Affected files must change;
+unaffected files must be byte-identical. Case membership, payloads and
+contract tracks remain literal, including existing wildcards and digests.
+Only advisory receive-order positions may move, with the same complete
+tuple inventory per socket and an accepted interleaving under the comparator.
+Every changed position is reported. The dry run reports affected file, case
+and frame counts by lane and scenario responses by route. There are no
+exemptions.
+
+Emit mode creates a new directory containing just affected artifacts at their
+repository paths, with all other bytes preserved, including advisory receive
+order. The companion inventory stores the removed fragments and their
+locations. The reverse check inserts those fragments into the installed Git
+blobs and requires byte-for-byte recovery of the complete base inventory.
+
+Use the same passing full-suite run as the strict comparison, retaining raw
+evidence with `GARCON_PARITY_RAW_TRACES`. For each lane and each of the
+all-original (left) and all-native (right) runs:
+
+```sh
+bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --raw RAW_ROOT --lane LANE --stack original
+bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --raw RAW_ROOT --lane LANE --stack rust
+```
+
+The audit requires the raw JSONL, JUnit, launch log and capture-time digests.
+It compares unfurled settings revisions and projected payloads on each socket
+and checks the removed key in the captured wire JSON, not the typed projection. Titles
+without a golden are reported separately; their raw fields are still checked.
+For both full scenario replays, pass `--http-jsonl FILE` to
+`bun parity/cli.ts replay`, then check the captured HTTP JSON separately:
+
+```sh
+bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --http FILE
+```
