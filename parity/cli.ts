@@ -3,16 +3,18 @@
 // and replays it against the original or native build, following rust-anything's record/replay
 // model. See docs/rust/README.md.
 
-import { open, writeFile } from 'node:fs/promises';
+import { open, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bunCheck, pinnedBunVersion } from './src/bun-version.js';
+import { parseRemovalSpec } from './src/check-recording-field-removal.js';
 import { commandBuild, originalBuild, type ServerBuild } from './src/environment.js';
 import { mergeRuns, readGolden, writeGolden } from './src/golden.js';
 import { readKnownDifferences, scenarioKnownDifferencesForBuild } from './src/known-differences.js';
 import { compareScenario, renderReport, replayPassed, replaySummary, type ScenarioResult } from './src/report.js';
 import { runScenario } from './src/runner.js';
 import { loadScenarios } from './src/scenario.js';
+import type { SettingsHeadLengths } from './src/settings-head-lengths.js';
 import { suitesCli, SUITES_USAGE } from './src/suites-cli.js';
 import { unitCli, UNIT_USAGE } from './src/unit/cli.js';
 import { tracesCli, TRACES_USAGE } from './src/traces-cli.js';
@@ -22,7 +24,7 @@ const repoRoot = resolve(import.meta.dir, '..');
 
 const usage = `Usage:
   bun parity/cli.ts record [--scenario <name>] [--any-bun]
-  bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>] [--http-jsonl <path>]
+  bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>] [--http-jsonl <path> [--http-shape <path>]]
   bun parity/cli.ts unit record <module.ts> --tests <test file>... [--inputs <file.jsonl>] [--guard <function>:<argument index>=<guard>]... [--json <function>:<argument index>]... [--instances] [--any-bun] --out <dir>
   bun parity/cli.ts unit replay <dir>
 
@@ -57,7 +59,7 @@ async function record(scenarioName: string | undefined): Promise<void> {
 }
 
 async function replay(build: ServerBuild, scenarioName: string | undefined, reportPath: string | undefined,
-  httpPath: string | undefined): Promise<boolean> {
+  httpPath: string | undefined, headLengths: SettingsHeadLengths | undefined): Promise<boolean> {
   const results: ScenarioResult[] = [];
   const known = build.label === 'native'
     ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), build.label) : [];
@@ -71,10 +73,12 @@ async function replay(build: ServerBuild, scenarioName: string | undefined, repo
   try {
     for (const scenario of scenarios) {
       const golden = await readGolden(repoRoot, scenario.name);
-      const runs = golden ? await runScenario(repoRoot, build, scenario) : [];
+      const witnessHeads = new Set(headLengths?.cases.filter(entry => entry.scenario === scenario.name).map(entry => entry.case));
+      const runs = golden ? await runScenario(repoRoot, build, scenario, witnessHeads) : [];
       if (http) {
         const rows = runs.filter(({ capture }) => isObject(capture) && isObject(capture.request) && Object.hasOwn(capture, 'body'));
-        await http.writeFile(rows.map(({ name, capture }) => JSON.stringify({ scenario: scenario.name, case: name, value: capture }) + '\n').join(''));
+        await http.writeFile(rows.map(({ name, capture, headLengthEvidence }) =>
+          JSON.stringify({ scenario: scenario.name, case: name, value: capture, headLengthEvidence }) + '\n').join(''));
       }
       results.push(compareScenario(golden, runs, scenario.name, known));
     }
@@ -100,6 +104,7 @@ const { positionals, values } = parseArgs({
     build: { type: 'string' },
     report: { type: 'string' },
     'http-jsonl': { type: 'string' },
+    'http-shape': { type: 'string' },
     // Records on another Bun than the pinned one.
     'any-bun': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
@@ -110,6 +115,9 @@ const command = positionals[0];
 if (values.help || (command !== 'record' && command !== 'replay')) {
   console.log(usage);
   process.exit(values.help ? 0 : 2);
+}
+if (values['http-shape'] && (command !== 'replay' || !values['http-jsonl'])) {
+  throw new Error('--http-shape requires replay --http-jsonl');
 }
 // The original behaves differently on another Bun, so a recording has to come from the pinned one.
 const bun = bunCheck(command, Bun.version, await pinnedBunVersion(repoRoot), values['any-bun'] === true);
@@ -122,6 +130,8 @@ if (command === 'record') {
   await record(values.scenario);
 } else {
   const build = values.build === undefined ? originalBuild() : commandBuild(values.build);
-  const passed = await replay(build, values.scenario, values.report, values['http-jsonl']);
+  const shape = values['http-shape'] && parseRemovalSpec(JSON.parse(await readFile(resolve(repoRoot, values['http-shape']), 'utf8')));
+  if (values['http-shape'] && (!shape || !shape.headLengths)) throw new Error('--http-shape requires pinned settings HEAD cases');
+  const passed = await replay(build, values.scenario, values.report, values['http-jsonl'], shape ? shape.headLengths : undefined);
   process.exit(passed ? 0 : 1);
 }

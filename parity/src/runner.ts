@@ -1,4 +1,4 @@
-import { captureStep, type Capture } from './capture.js';
+import { captureStep, type Capture, type HeadLengthEvidence } from './capture.js';
 import { startServer, type ServerBuild } from './environment.js';
 import { InvalidHttpFraming } from './http-framing.js';
 import { diskNormalizer, normalizeCapture, volatileValues, type Normalization } from './normalize.js';
@@ -14,6 +14,7 @@ export interface CaseRun {
   name: string;
   capture: Json;
   unresolvedPlaceholder?: string;
+  headLengthEvidence?: HeadLengthEvidence;
 }
 
 // Values the scenario fixed itself, in a seed, a path, or a request body: a
@@ -44,7 +45,8 @@ function fixedValues(scenario: Scenario): Normalization['fixed'] {
 // and a later step can name a value of an earlier step's response. A restart
 // step stops the server and starts it again on the same directories. The last
 // case is what the server left in config/ and workspace/ after it stopped.
-export async function runScenario(repoRoot: string, build: ServerBuild, scenario: Scenario): Promise<CaseRun[]> {
+export async function runScenario(repoRoot: string, build: ServerBuild, scenario: Scenario,
+  witnessHeads?: ReadonlySet<string>): Promise<CaseRun[]> {
   let server = await startServer(repoRoot, build, scenario.server);
   try {
     const runs: CaseRun[] = [];
@@ -82,8 +84,10 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
       }
       for (const [value, placeholder] of placeholders.carried) carried.set(value, placeholder);
       let capture: Json;
+      let headLengthEvidence: HeadLengthEvidence | undefined;
       try {
-        const raw = await captureStep(server, step, placeholders);
+        const raw = await captureStep(server, step, placeholders, witnessHeads?.has(step.name)
+          ? evidence => { headLengthEvidence = evidence; } : undefined);
         captures.set(step.name, raw);
         if ('body' in raw && raw.body.kind === 'json') {
           for (const [value, placeholder] of responseIdentifiers(step.name, raw.body.value)) {
@@ -95,7 +99,7 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
         if (error instanceof InvalidHttpFraming) throw new Error(`${step.name}: ${error.message}`, { cause: error });
         capture = { error: error instanceof Error ? error.message : String(error) };
       }
-      runs.push({ name: step.name, capture });
+      runs.push({ name: step.name, capture, ...(headLengthEvidence && { headLengthEvidence }) });
     }
     // Deferred writes land on their own before the last stop, so the snapshot
     // shows what the server had written without a shutdown to flush it.

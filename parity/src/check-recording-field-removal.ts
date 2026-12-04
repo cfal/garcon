@@ -4,6 +4,8 @@ import { parseArgs } from 'node:util';
 import { findNodeAtLocation, parseTree } from 'jsonc-parser';
 import { committedBlobs, recordingRoots, withGitBlobs } from './git-blobs.js';
 import { assertScenario, DISK_SNAPSHOT, type ScenarioStep } from './scenario.js';
+import { deriveSettingsHeadLengths, derivesFromSettingsField, headLengthKey, parseSettingsHeadLengths,
+  type SettingsHeadLengths } from './settings-head-lengths.js';
 import { laneBackends } from './suite-lanes.js';
 import { expandTraps } from './traps.js';
 import { childPath, isObject, parseJsonPath, type Json } from './wildcard.js';
@@ -25,12 +27,13 @@ interface ResponseShape {
 export interface RemovalSpec {
   frames: FrameShape[];
   responses: ResponseShape[];
+  headLengths?: SettingsHeadLengths;
 }
 
 type ObjectValue = Record<string, Json>;
 type Location = { case: string; path: string };
 type Problem = Location & { file: string; reason: string };
-type RemovalSite = Location & { parts: (string | number)[] };
+type RemovalSite = Location & { parts: (string | number)[]; replacement?: string };
 type Removed = RemovalSite & { offset: number; text: string };
 export type RemovalInventory = Record<string, Removed[]>;
 type Counts = { files: number; cases: number; frames: number; responses: number };
@@ -43,7 +46,7 @@ export function parseRemovalSpec(value: Json): RemovalSpec {
   const invalid = (shape: string) => new Error(`Invalid removal shape: ${shape}`);
   const fieldPath = (field: Json | undefined): field is string[] => Array.isArray(field) && field.length > 0
     && field.every(part => typeof part === 'string' && part.length > 0);
-  if (!isObject(value) || Object.keys(value).length !== 2 || !Array.isArray(value.frames)
+  if (!isObject(value) || Object.keys(value).length !== (Object.hasOwn(value, 'headLengths') ? 3 : 2) || !Array.isArray(value.frames)
     || !Array.isArray(value.responses) || value.frames.length + value.responses.length === 0) throw invalid('expected frames and responses');
   const frames = value.frames.map((frame, i) => {
     if (!isObject(frame) || Object.keys(frame).length !== 3 || (frame.chat !== null && typeof frame.chat !== 'string')
@@ -64,7 +67,9 @@ export function parseRemovalSpec(value: Json): RemovalSpec {
     || new Set(responseKeys).size !== responses.length) {
     throw invalid('duplicate selector');
   }
-  return { frames, responses };
+  const headLengths = Object.hasOwn(value, 'headLengths') ? parseSettingsHeadLengths(value.headLengths!) : undefined;
+  if (headLengths && !derivesFromSettingsField(responses)) throw invalid('headLengths requires both settings GET sibling removal shapes');
+  return { frames, responses, ...(headLengths && { headLengths }) };
 }
 
 type Case = { value: Json; path: string };
@@ -88,7 +93,7 @@ function readRecording(text: string, scenario: boolean): Recording {
   return { document, cases };
 }
 
-function joinScenario(file: string, golden: Recording, text: string): Map<string, ScenarioStep> {
+function joinScenario(file: string, golden: Recording, text: string) {
   const definition: unknown = JSON.parse(text);
   assertScenario(definition, file);
   if (file !== `${SCENARIOS}${definition.name}.json` || definition.name !== golden.document.scenario) {
@@ -105,7 +110,7 @@ function joinScenario(file: string, golden: Recording, text: string): Map<string
   for (const name of [...steps.keys(), DISK_SNAPSHOT]) {
     if (!golden.cases.has(name)) throw new Error(`${file} :: ${name} at $.cases: expanded case has no base recording`);
   }
-  return steps;
+  return { definition, steps };
 }
 
 function removeField(value: Json, field: readonly string[], path: string): string | undefined {
@@ -247,12 +252,17 @@ function subtract(text: string, sites: RemovalSite[]): { expected: string; remov
   const tree = parseTree(text);
   if (!tree) throw new Error('invalid recording JSON');
   const spans = sites.map(site => {
-    const property = findNodeAtLocation(tree, site.parts)?.parent;
+    const node = findNodeAtLocation(tree, site.parts);
+    const property = node?.parent;
     const siblings = property?.parent?.children;
     if (!property || property.type !== 'property' || !siblings) throw new Error(`${site.case} at ${site.path}: not an object property`);
     const index = siblings.indexOf(property);
     if (index < 0 || siblings.filter(node => node.children?.[0]?.value === site.parts.at(-1)).length !== 1) {
       throw new Error(`${site.case} at ${site.path}: ambiguous property`);
+    }
+    if (site.replacement !== undefined) {
+      if (node?.type !== 'string') throw new Error(`${site.case} at ${site.path}: expected a decimal header string`);
+      return { site, start: node.offset, end: node.offset + node.length };
     }
     const prior = siblings[index - 1];
     return { site, start: prior ? prior.offset + prior.length : property.offset,
@@ -265,6 +275,7 @@ function subtract(text: string, sites: RemovalSite[]): { expected: string; remov
     if (start < offset) throw new Error(`${site.case} at ${site.path}: overlapping removal`);
     expected += text.slice(offset, start);
     removed.push({ ...site, offset: expected.length, text: text.slice(start, end) });
+    expected += site.replacement ?? '';
     offset = end;
   }
   return { expected: expected + text.slice(offset), removed };
@@ -300,6 +311,7 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
   const counts = Object.fromEntries([...Object.keys(laneBackends), 'scenario'].map(lane =>
     [lane, { files: 0, cases: 0, frames: 0, responses: 0 }]));
   const used = new Map<FrameShape | ResponseShape, number>();
+  const headLengths: { scenario: string; case: string; oldLength: string; length: string; removedBytes: number }[] = [];
   let examined = 0;
   await withGitBlobs(repo, async read => {
     for (const file of new Set([...before.keys(), ...after.keys()])) {
@@ -332,13 +344,20 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
           report('missing scenario definition in base');
           continue;
         }
-        const steps = definition && joinScenario(definitionFile, original, await read(definition.oid));
+        const joined = definition && joinScenario(definitionFile, original, await read(definition.oid));
+        const adjusted = joined ? deriveSettingsHeadLengths(joined.definition, original.document, spec.headLengths) : [];
         const hit = (shape: FrameShape | ResponseShape) => used.set(shape, (used.get(shape) ?? 0) + 1);
-        const { counts: observed, sites } = project(original, steps, spec, hit, report);
+        const { counts: observed, sites } = project(original, joined?.steps, spec, hit, report);
+        for (const { headers, parts, path, ...entry } of adjusted) {
+          headLengths.push(entry);
+          headers['content-length'] = entry.length;
+          sites.push({ case: entry.case, parts, path, replacement: JSON.stringify(entry.length) });
+        }
+        if (adjusted.length) observed.files = 1;
         const first = sites[0];
         for (const key of Object.keys(observed) as (keyof Counts)[]) cell[key] += observed[key];
         if (head !== undefined && !changed) {
-          if (first) report('field-bearing recording did not change', first);
+          if (first) report(first.replacement === undefined ? 'field-bearing recording did not change' : 'HEAD length did not change', first);
           continue;
         }
         if (head === undefined && !first) continue;
@@ -353,7 +372,7 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
         } else if (delta.length) {
           problems.push(...delta);
         } else if (text !== expected) {
-          report('recording bytes outside the field removals changed', first);
+          report('recording bytes outside the declared edits changed', first);
         } else {
           await emit?.(file, expected, removed);
         }
@@ -370,7 +389,14 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
   }
   const routes = spec.responses.map(shape =>
     ({ method: shape.method, path: shape.path, status: shape.status, responses: used.get(shape) ?? 0 }));
-  return { counts, routes, examined, problems, elapsedMs: performance.now() - start };
+  const adjusted = new Set(headLengths.map(entry => headLengthKey(entry.scenario, entry.case)));
+  for (const pin of spec.headLengths?.cases ?? []) {
+    if (!adjusted.has(headLengthKey(pin.scenario, pin.case))) {
+      problems.push({ file: `${GOLDENS}${pin.scenario}.json`, case: pin.case, path: '$.expected.headers',
+        reason: 'pinned settings HEAD adjustment was not derived' });
+    }
+  }
+  return { counts, routes, headLengths, examined, problems, elapsedMs: performance.now() - start };
 }
 
 export async function emitRecordings(repo: string, base: string, spec: RemovalSpec, output: string) {

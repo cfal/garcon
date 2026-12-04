@@ -62,6 +62,13 @@ export interface CapturedExchange {
   body: CapturedBody;
 }
 
+type WireHead = { status: number; headers: Record<string, string>; bodyBytes: number };
+export interface HeadLengthEvidence {
+  head: WireHead;
+  identityHead: WireHead;
+  identityGet: { status: number; headers: Record<string, string>; bodyBase64: string };
+}
+
 export interface CapturedSocket {
   request: { path: string; auth: RequestAuth; protocols: string[]; activateChat?: string };
   opened: boolean;
@@ -172,7 +179,7 @@ async function rawHttpResponse(url: URL, method: string, headers: string[], body
 }
 
 async function captureHttp(server: StartedServer, step: HttpStep, placeholders: Placeholders,
-  signal = AbortSignal.timeout(30_000)): Promise<CapturedExchange> {
+  signal = AbortSignal.timeout(30_000), witnessHead?: (evidence: HeadLengthEvidence) => void): Promise<CapturedExchange> {
   const auth = step.auth ?? 'token';
   const headers = new Headers();
   for (const [name, value] of Object.entries(step.headers ?? {})) headers.set(name, expandPlaceholders(value, placeholders.values));
@@ -211,6 +218,19 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
       if (!headers.has('User-Agent')) headers.set('User-Agent', `Bun/${Bun.version}`);
     }
     response = await captureHeadResponse(target, [...headers, ...(raw ?? [])], signal);
+    if (witnessHead) {
+      // The regular replay request keeps its negotiation. The companion pair
+      // uses identical request headers and runs before the next scenario step.
+      const identity = [...headers, ...(raw ?? [])].filter(([name]) => name.toLowerCase() !== 'accept-encoding');
+      identity.push(['Accept-Encoding', 'identity']);
+      const head = await captureHeadResponse(target, identity, signal);
+      validateHeadHeaders(head.headers);
+      const get = await rawHttpResponse(target, 'GET', identity.flat(), undefined, signal);
+      const observedHead = ({ status, headers, bytes }: typeof response): WireHead =>
+        ({ status, headers: contractHeaders(headers), bodyBytes: bytes.length });
+      witnessHead({ head: observedHead(response), identityHead: observedHead(head),
+        identityGet: { status: get.status, headers: contractHeaders(get.headers), bodyBase64: get.bytes.toString('base64') } });
+    }
   } else if (raw) {
     const target = new URL(url);
     if (!hasHeader('host')) headers.set('Host', target.host);
@@ -418,7 +438,8 @@ async function waitForChatMetadata(server: StartedServer, step: HttpStep, placeh
   throw new Error(`Chat ${chatId} metadata did not become available after startup repair`);
 }
 
-export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders): Promise<Capture> {
+export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders,
+  witnessHead?: (evidence: HeadLengthEvidence) => void): Promise<Capture> {
   if (step.http) {
     if (step.http.waitForModelRequest) {
       if (!server.waitForModelRequest) throw new Error('No held model turn to wait for');
@@ -439,7 +460,7 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
         await Bun.sleep(25);
       }
     }
-    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders);
+    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders, undefined, witnessHead);
     server.releaseModelResponse?.();
     const signal = AbortSignal.timeout(10_000);
     for (;;) {
