@@ -1,7 +1,5 @@
 //! Local settlement of presentation row commands.
 
-#[cfg(feature = "test-support")]
-pub(crate) mod test_driver;
 #[cfg(test)]
 mod tests;
 
@@ -59,6 +57,7 @@ struct SupervisorState {
     registry: Rc<ChatRegistry>,
     adoption: Rc<dyn TranscriptViewAdoption>,
     ownership: Rc<AgentOwnershipJournal>,
+    // 1A.1 only; remove when the workflow lock moves upstream in 1A.2.
     mutation_lock: Rc<KeyedLock>,
     writer: LedgerWriter,
     incarnations: RefCell<HashMap<ChatId, ChatIncarnation>>,
@@ -66,7 +65,7 @@ struct SupervisorState {
     next_slot_id: Cell<u64>,
     slots: RefCell<HashMap<ChatId, Rc<ChatSlot>>>,
     usage: Rc<Cell<DataBudget>>,
-    sealed: Cell<bool>,
+    shutdown: CancellationToken,
     tasks: TaskTracker,
 }
 
@@ -91,7 +90,6 @@ struct ChatSlot {
 
 impl ChatSlot {
     fn can_retire(&self) -> bool {
-        // Sealing is out-of-band; there are no queued controls or external reservations in this slice.
         self.phase.get() == SlotPhase::Active
             && self.data.borrow().is_empty()
             && self.usage.get().items == 0
@@ -107,7 +105,6 @@ struct ChatOwner {
 struct AppendChatRow {
     meta: SettlementMeta,
     input: AddChatRowRequest,
-    cancellation: CancellationToken,
     reply: oneshot::Sender<ExecutorResult<AddChatRowResponse>>,
     _credit: RowCredit,
 }
@@ -118,14 +115,12 @@ struct SettlementMeta {
     expected_view: String,
 }
 
-struct PendingRowReply(oneshot::Receiver<ExecutorResult<AddChatRowResponse>>);
-
 #[derive(Debug)]
 enum RowRefusal {
     Cancelled,
     NotFound,
     Full,
-    Sealed,
+    ShuttingDown,
 }
 
 impl RowRefusal {
@@ -144,7 +139,7 @@ impl RowRefusal {
                 503,
                 true,
             )),
-            Self::Sealed => Box::new(DomainError::new(
+            Self::ShuttingDown => Box::new(DomainError::new(
                 ErrorCode::SERVER_SHUTTING_DOWN,
                 "The server is shutting down",
                 503,
@@ -192,8 +187,8 @@ impl Drop for RowCredit {
 
 impl SupervisorState {
     fn capture_incarnation(&self, chat_id: &ChatId) -> Result<ChatIncarnation, RowRefusal> {
-        if self.sealed.get() {
-            return Err(RowRefusal::Sealed);
+        if self.shutdown.is_cancelled() {
+            return Err(RowRefusal::ShuttingDown);
         }
         if !self.registry.has_chat(chat_id) {
             return Err(RowRefusal::NotFound);
@@ -232,6 +227,7 @@ impl ChatSupervisor {
         registry: Rc<ChatRegistry>,
         adoption: Rc<dyn TranscriptViewAdoption>,
         ownership: Rc<AgentOwnershipJournal>,
+        // 1A.1 only; remove this argument in 1A.2.
         mutation_lock: Rc<KeyedLock>,
         writer: LedgerWriter,
     ) -> Self {
@@ -246,12 +242,12 @@ impl ChatSupervisor {
             next_slot_id: Cell::default(),
             slots: RefCell::default(),
             usage: Rc::default(),
-            sealed: Cell::default(),
+            shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
         });
         let weak = Rc::downgrade(&state);
         let registry_changes = state.registry.subscribe(Rc::new(move |event| {
-            if let RegistryEvent::ChatRemoved(chat, _) | RegistryEvent::ChatAdded(chat) = event
+            if let RegistryEvent::ChatRemoved(chat, _) = event
                 && let Some(state) = weak.upgrade()
             {
                 state.remove_chat(chat);
@@ -269,9 +265,9 @@ impl ChatSupervisor {
         mut input: AddChatRowRequest,
         incarnation: ChatIncarnation,
         request_signal: &CancellationToken,
-    ) -> Result<PendingRowReply, RowRefusal> {
-        if self.state.sealed.get() {
-            return Err(RowRefusal::Sealed);
+    ) -> Result<oneshot::Receiver<ExecutorResult<AddChatRowResponse>>, RowRefusal> {
+        if self.state.shutdown.is_cancelled() {
+            return Err(RowRefusal::ShuttingDown);
         }
         if request_signal.is_cancelled() {
             return Err(RowRefusal::Cancelled);
@@ -287,8 +283,7 @@ impl ChatSupervisor {
             .get()
             .admit(bytes, WORKSPACE_LIMIT)
             .ok_or(RowRefusal::Full)?;
-        let mut slots = self.state.slots.borrow_mut();
-        let existing = slots.get(&chat_id).cloned();
+        let existing = self.state.slots.borrow().get(&chat_id).cloned();
         let starting = existing.is_none();
         let slot = existing.unwrap_or_else(|| {
             Rc::new(ChatSlot {
@@ -299,7 +294,7 @@ impl ChatSupervisor {
             })
         });
         if slot.phase.get() == SlotPhase::Sealed {
-            return Err(RowRefusal::Sealed);
+            return Err(RowRefusal::NotFound);
         }
         let chat = slot
             .usage
@@ -308,33 +303,28 @@ impl ChatSupervisor {
             .ok_or(RowRefusal::Full)?;
         self.state.usage.set(workspace);
         slot.usage.set(chat);
+        let credit = RowCredit {
+            workspace: self.state.usage.clone(),
+            chat: slot.usage.clone(),
+            bytes,
+        };
         let (reply, waiter) = oneshot::channel();
         let meta = SettlementMeta {
             incarnation,
             operation_id: std::mem::take(&mut input.client_request_id),
             expected_view: std::mem::take(&mut input.transcript_view_id),
         };
-        #[cfg(feature = "test-support")]
-        let admission =
-            test_driver::enabled().then(|| test_driver::Event::admitted(&slot, &meta, &input));
         slot.data.borrow_mut().push_back(AppendChatRow {
             meta,
             input,
-            // The request's signal is also cancelled when the HTTP waiter drops.
-            cancellation: CancellationToken::new(),
             reply,
-            _credit: RowCredit {
-                workspace: self.state.usage.clone(),
-                chat: slot.usage.clone(),
-                bytes,
-            },
+            _credit: credit,
         });
-        #[cfg(feature = "test-support")]
-        if let Some(event) = admission {
-            test_driver::mark("admitted", event);
-        }
         if starting {
-            slots.insert(chat_id.clone(), slot.clone());
+            self.state
+                .slots
+                .borrow_mut()
+                .insert(chat_id.clone(), slot.clone());
             let owner = ChatOwner {
                 chat_id,
                 supervisor: self.state.clone(),
@@ -342,15 +332,14 @@ impl ChatSupervisor {
             };
             self.state.tasks.spawn_local(owner.run());
         }
-        Ok(PendingRowReply(waiter))
+        Ok(waiter)
     }
 
     pub fn seal(&self) {
-        if self.state.sealed.replace(true) {
+        if self.state.shutdown.is_cancelled() {
             return;
         }
-        #[cfg(feature = "test-support")]
-        test_driver::mark_sealed();
+        self.state.shutdown.cancel();
         for (_, slot) in self.state.slots.take() {
             slot.phase.set(SlotPhase::Sealed);
         }
@@ -360,6 +349,14 @@ impl ChatSupervisor {
     pub async fn seal_and_drain(&self) {
         self.seal();
         self.state.tasks.wait().await;
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn pending_for_test(&self, chat: &ChatId) -> Option<(usize, usize)> {
+        let slots = self.state.slots.borrow();
+        let slot = slots.get(chat)?;
+        let queued = slot.data.borrow().len();
+        Some((queued, slot.usage.get().items - queued))
     }
 }
 
@@ -374,13 +371,6 @@ impl ChatRowAdmission for ChatSupervisor {
             .state
             .capture_incarnation(&input.chat_id)
             .map_err(RowRefusal::error)?;
-        #[cfg(feature = "test-support")]
-        if test_driver::enabled() {
-            let event = test_driver::Event::offered(&input, incarnation);
-            if test_driver::gate("before-adoption", &event).await == b'L' {
-                test_driver::hold_workflow_lock(self.state.mutation_lock.clone(), event).await;
-            }
-        }
         self.state
             .adoption
             .ensure(
@@ -388,15 +378,7 @@ impl ChatRowAdmission for ChatSupervisor {
                 Some(TranscriptReadSignal::new(cancellation)),
             )
             .await?;
-        #[cfg(feature = "test-support")]
-        if test_driver::enabled() {
-            test_driver::gate(
-                "after-adoption",
-                &test_driver::Event::offered(&input, incarnation),
-            )
-            .await;
-        }
-        let PendingRowReply(reply) = self
+        let reply = self
             .offer(input, incarnation, cancellation)
             .map_err(RowRefusal::error)?;
         reply.await?
@@ -409,46 +391,29 @@ impl ChatOwner {
         loop {
             let next = self.slot.data.borrow_mut().pop_front();
             let Some(command) = next else {
-                if self.slot.can_retire() {
-                    self.retire();
+                match self.slot.phase.get() {
+                    SlotPhase::Active => {
+                        assert!(
+                            self.slot.can_retire(),
+                            "an empty active row owner still holds work"
+                        );
+                        self.retire();
+                    }
+                    SlotPhase::Sealed => {}
                 }
                 return;
             };
             let AppendChatRow {
                 meta,
                 input,
-                cancellation,
                 reply,
                 _credit,
             } = command;
-            #[cfg(feature = "test-support")]
-            let mut reply = reply;
-            #[cfg(feature = "test-support")]
-            let event = test_driver::enabled()
-                .then(|| test_driver::Event::admitted(&self.slot, &meta, &input));
             let result = contained_result(
                 &logger,
                 "chat row settlement failed",
-                contain_future(
-                    "chat_owner.append_row",
-                    self.settle(meta, input, &cancellation),
-                )
-                .await,
+                contain_future("chat_owner.append_row", self.settle(meta, input)).await,
             );
-            #[cfg(feature = "test-support")]
-            if let Some(event) = event {
-                if result
-                    .as_ref()
-                    .is_ok_and(|response| response.status == AddChatRowStatus::Appended)
-                    && test_driver::gate("after-registration", &event).await == b'D'
-                {
-                    tokio::time::timeout(std::time::Duration::from_secs(25), reply.closed())
-                        .await
-                        .expect("Timed out waiting for the HTTP row waiter to drop");
-                    test_driver::mark("waiter-dropped", event.clone());
-                }
-                test_driver::gate("before-reply", &event).await;
-            }
             let _ = reply.send(result);
         }
     }
@@ -468,50 +433,25 @@ impl ChatOwner {
         &self,
         meta: SettlementMeta,
         input: AddChatRowRequest,
-        cancellation: &CancellationToken,
     ) -> ExecutorResult<AddChatRowResponse> {
-        // Temporary for 1A.1: move this acquisition upstream before any workflow
-        // holding the mutation lock awaits the owner.
-        #[cfg(feature = "test-support")]
-        let event =
-            test_driver::enabled().then(|| test_driver::Event::admitted(&self.slot, &meta, &input));
-        #[cfg(feature = "test-support")]
-        let entered = Cell::new(false);
+        // Remove this acquisition and its shutdown cancellation in 1A.2, before
+        // any workflow holding the mutation lock awaits the owner.
         let key = format!("chat:{}", self.chat_id);
-        let operation = self.supervisor.mutation_lock.run_exclusive(
-            &key,
-            || async {
-                #[cfg(feature = "test-support")]
-                if let Some(event) = &event {
-                    entered.set(true);
-                    if test_driver::gate("before-sql", event).await == b'C' {
-                        cancellation.cancel();
-                    }
-                }
-                self.append(meta, input, cancellation)
-            },
-            Some(cancellation),
-        );
-        #[cfg(feature = "test-support")]
-        if let Some(event) = &event {
-            use futures::FutureExt;
-            let mut operation = std::pin::pin!(operation);
-            if let Some(result) = operation.as_mut().now_or_never() {
-                return result?;
-            }
-            if !entered.get() {
-                test_driver::mark("owner-lock-wait", event.clone());
-            }
-            return operation.await?;
-        }
-        operation.await?
+        self.supervisor
+            .mutation_lock
+            .run_exclusive(
+                &key,
+                || async { self.append(meta, input) },
+                Some(&self.supervisor.shutdown),
+            )
+            .await
+            .map_err(|_| RowRefusal::ShuttingDown.error())?
     }
 
     fn append(
         &self,
         meta: SettlementMeta,
         input: AddChatRowRequest,
-        cancellation: &CancellationToken,
     ) -> ExecutorResult<AddChatRowResponse> {
         let chat_id = self.chat_id.as_str();
         if !self.supervisor.current(&self.chat_id, meta.incarnation) {
@@ -519,9 +459,6 @@ impl ChatOwner {
         }
         if self.supervisor.ownership.has_pending(chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
-        }
-        if cancellation.is_cancelled() {
-            return Err(LockAborted.into());
         }
         let view_id = transcript_view_id(&meta.expected_view)?;
         let result = self.supervisor.writer.append_chat_row(
@@ -568,7 +505,9 @@ impl ChatOwner {
 
 impl Drop for ChatOwner {
     fn drop(&mut self) {
-        self.retire();
         self.slot.data.borrow_mut().clear();
+        if self.slot.can_retire() {
+            self.retire();
+        }
     }
 }

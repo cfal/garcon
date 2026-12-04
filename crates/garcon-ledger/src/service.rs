@@ -123,7 +123,7 @@ pub struct TranscriptLedgerService {
     notifications: Rc<CommitNotifications>,
     producers: ProducerState,
     prepared_inputs: RefCell<HashMap<(String, String), Rc<InputComposition>>>,
-    chat_row_writer_issued: Cell<bool>,
+    ledger_writer_issued: Cell<bool>,
 }
 
 impl TranscriptLedgerService {
@@ -144,7 +144,7 @@ impl TranscriptLedgerService {
             )),
             producers,
             prepared_inputs: RefCell::default(),
-            chat_row_writer_issued: Cell::new(false),
+            ledger_writer_issued: Cell::new(false),
         }
     }
 
@@ -184,7 +184,7 @@ impl TranscriptLedgerService {
     }
 
     pub fn take_ledger_writer(self: &Rc<Self>) -> Option<LedgerWriter> {
-        if self.chat_row_writer_issued.replace(true) {
+        if self.ledger_writer_issued.replace(true) {
             return None;
         }
         Some(LedgerWriter {

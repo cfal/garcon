@@ -35,6 +35,7 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-http = { workspace = true, features = ["test-support"] }
 garcon-ipc.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }

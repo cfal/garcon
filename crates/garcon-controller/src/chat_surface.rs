@@ -214,6 +214,7 @@ pub(crate) struct ChatReadStartup {
     pub ownership_journal: Rc<AgentOwnershipJournal>,
     pub metadata: Rc<MetadataIndex>,
     pub metadata_source: Rc<LedgerMetadataSource>,
+    // Remove this owner-side lock wiring in 1A.2.
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub server_instance_id: String,
     pub clock: Rc<dyn Clock>,
@@ -334,6 +335,7 @@ impl ChatReadStartup {
             self.registry.clone(),
             adoption.clone(),
             self.ownership_journal,
+            // The owner acquires the workflow lock only until 1A.2.
             self.chat_mutation_lock,
             self.transcript
                 .service

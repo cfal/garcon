@@ -7,8 +7,6 @@ use std::{
 };
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
-#[cfg(feature = "test-support")]
-use garcon_base::log::Logger;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use tokio::sync::oneshot;
 use tokio_util::task::TaskTracker;
@@ -75,12 +73,6 @@ impl CommitNotifications {
             .pending
             .borrow_mut()
             .insert(chat.clone(), dispatch.clone());
-        #[cfg(feature = "test-support")]
-        if let Ok(id) = std::env::var("GARCON_RS_TEST_CLI_ROW_OBSERVER_FAILURE")
-            && contains_cli_row(&event, &id)
-        {
-            garcon_base::log::create_logger("ledger").info("fixture chat row registered in Q1");
-        }
         let notifications = Rc::clone(self);
         self.dispatch_later(async move {
             if let Some(previous) = previous {
@@ -149,29 +141,8 @@ impl CommitNotifications {
     }
 
     fn dispatch(&self, event: Rc<TranscriptCommitEvent>) {
-        #[cfg(feature = "test-support")]
-        if let Ok(fail_id) = std::env::var("GARCON_RS_TEST_CLI_ROW_OBSERVER_FAILURE")
-            && contains_cli_row(&event, &fail_id)
-        {
-            self.finish_work(TranscriptCommitWork::Complete(Err(std::io::Error::other(
-                "fixture chat row observer failed",
-            )
-            .into())));
-        }
         for listener in self.listeners.iter_live() {
             self.finish_work(listener(Rc::clone(&event)));
         }
     }
-}
-
-#[cfg(feature = "test-support")]
-fn contains_cli_row(event: &TranscriptCommitEvent, message_id: &str) -> bool {
-    let TranscriptCommitEvent::Rows { rows, .. } = event else {
-        return false;
-    };
-    rows.iter().any(|row| {
-        matches!(&row.data, crate::contracts::LedgerRowData::Notice {
-            detail: crate::contracts::LedgerNoticeDetail::CliRow(detail), ..
-        } if detail.client_message_id == message_id)
-    })
 }

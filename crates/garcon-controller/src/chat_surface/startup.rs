@@ -890,6 +890,11 @@ impl StartedChatSurface {
     }
 
     #[cfg(test)]
+    pub(crate) fn chat_owners_for_test(&self) -> &garcon_execution::chat_owner::ChatSupervisor {
+        &self.chat_owners
+    }
+
+    #[cfg(test)]
     pub(crate) fn metadata_for_test(&self) -> Rc<MetadataIndex> {
         self.metadata.clone()
     }

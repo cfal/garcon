@@ -158,10 +158,7 @@ pub fn is_definitive_mutation_rejection(error: &GarconClientError) -> bool {
     (400..500).contains(&error.status)
         || matches!(
             code,
-            "CLI_CONTROLLER_UNAVAILABLE"
-                | "CLI_SERVICE_BUSY"
-                | "SERVER_SHUTTING_DOWN"
-                | "TRANSCRIPT_WORK_BUSY"
+            "CLI_CONTROLLER_UNAVAILABLE" | "CLI_SERVICE_BUSY" | "SERVER_SHUTTING_DOWN"
         )
 }
 

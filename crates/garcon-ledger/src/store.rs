@@ -361,18 +361,16 @@ impl TranscriptLedgerStore {
                 .into());
             }
             let row = garcon_base::panic_containment::contain_sync("ledger.cli_row.commit", || {
-                append_notice(entry, request.view_id, &encoded)
+                let row = append_notice(entry, request.view_id, &encoded)?;
+                garcon_base::panic_containment::test_fault::maybe_panic(
+                    "ledger.cli_row.after_commit",
+                );
+                Ok::<_, Box<dyn std::error::Error>>(row)
             })
             .map_err(|report| {
                 report.log(&*LOGGER, "chat row commit did not return a definite result");
                 std::io::Error::other("indeterminate chat row commit")
             })??;
-            #[cfg(feature = "test-support")]
-            if std::env::var("GARCON_RS_TEST_CLI_ROW_LOST_COMMIT_RECEIPT").as_deref()
-                == Ok(detail.client_message_id.as_str())
-            {
-                return Err(std::io::Error::other("fixture lost chat row commit receipt").into());
-            }
             Ok(AppendChatRowResult {
                 row,
                 inserted: true,

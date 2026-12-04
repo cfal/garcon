@@ -1,0 +1,121 @@
+import { expect, test } from 'bun:test';
+import { fileURLToPath } from 'node:url';
+import type { AddChatRowRequest } from '../../../contract/chat-row-contracts.js';
+import { cliCommand, cliConfigDir, cliRuntime, runCli, withCliFixture } from '../../support/cli-fixture.js';
+import { executionBackend, executorLaunch } from '../../support/execution-backend.js';
+import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
+import { readPublicationLedger } from '../../support/ledger-publication-witness.js';
+import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
+import { openCodeNativeSession, scriptedOpenCodeStartRequest, startScriptedOpenCodeTestEnvironment } from '../../support/scripted-opencode.js';
+
+const backend = executionBackend();
+const native = process.env.GARCON_TEST_CONTROLLER === 'rust';
+const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+const path = '/api/v1/chats/rows';
+const block = 'x'.repeat(64 * 1024);
+
+function row(chatId: string, viewId: string, id: string, content: string, title?: string): AddChatRowRequest {
+  return { chatId, transcriptViewId: viewId, clientRequestId: `request-${id}`, clientMessageId: id,
+    presentation: { style: 'notice' }, format: 'plain', disclosure: 'expanded', content, ...(title ? { title } : {}) };
+}
+
+function post(client: GarconTestClient, input: AddChatRowRequest) {
+  return client.fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+}
+
+for (const scope of ['chat', 'workspace'] as const) {
+  for (const resource of ['count', 'bytes'] as const) {
+    test.skipIf(backend !== 'in-process')(`CLI row capacity: ${scope} ${resource} burst`, async () => {
+      await withCliFixture(`row-capacity-${scope}-${resource}`, async f => {
+        const { client, dirs } = f;
+        const limit = scope === 'chat' ? 8 : 128;
+        const chats: { chatId: string; view: string }[] = [];
+        for (let i = 0; i < (scope === 'chat' ? 1 : 17); i++) {
+          const chatId = f.newChatId();
+          const { turnId } = await client.startDirectChat({
+            chatId, content: `Capacity fixture ${i}`, agent: f.directAgents.openAi, projectPath: f.executionDirs.project,
+          });
+          await client.waitForTurnTerminal(chatId, turnId);
+          chats.push({ chatId, view: readPublicationLedger(dirs.workspace, chatId).viewId });
+        }
+        const inputs = Array.from({ length: limit + 1 }, (_, i) => {
+          const { chatId, view } = chats[scope === 'chat' ? 0 : Math.floor(i / 8)];
+          return row(chatId, view, `capacity-${i}`, resource === 'bytes' ? block : 'small', i === limit && resource === 'bytes' ? 'X' : undefined);
+        });
+        const responses = await Promise.all(inputs.map(input => post(client, input)));
+        for (let i = 0; i < responses.length; i++) {
+          const response = responses[i];
+          if (native && response.status === 503) {
+            expect(await response.json()).toMatchObject({ errorCode: 'TRANSCRIPT_WORK_BUSY', retryable: true });
+            const retried = await post(client, { ...inputs[i], clientRequestId: `retry-${i}` });
+            expect(retried.status).toBe(200);
+          } else {
+            expect(response.status).toBe(200);
+          }
+        }
+        const last = inputs.at(-1)!;
+        expect(readPublicationLedger(dirs.workspace, last.chatId).rows.filter(item => item.client_message_id === last.clientMessageId)).toHaveLength(1);
+      });
+    }, 120_000);
+  }
+}
+
+test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor CLI preserves the add-row admission policy while a real fork holds the workflow lock', async () => {
+  const scripted = startScriptedOpenCodeTestEnvironment({ proxy: true });
+  try {
+    await withCliFixture(`cli-row-capacity-${backend}`, async f => {
+      expect(cliRuntime(f)).toBe('executor');
+      expect(process.env.GARCON_TEST_WORKER ?? 'original').toBe(native ? 'rust' : 'original');
+      console.log(JSON.stringify({ lane: backend, runtime: 'executor', gatewayConfig: cliConfigDir(f, 'executor'),
+        cli: cliCommand('executor')[0], worker: executorLaunch(repoRoot).command[0] }));
+      scripted.model.scriptTurn([chatCompletionsText('Synthetic fork source')]);
+      const { client, dirs } = f;
+      const chatId = f.newChatId();
+      const { turnId } = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: f.executionDirs.project, command: 'Seed native fork',
+      }));
+      await client.waitForTurnTerminal(chatId, turnId);
+      const baseline = readPublicationLedger(dirs.workspace, chatId);
+      const session = await openCodeNativeSession(f, chatId);
+      const forkPath = `/session/${encodeURIComponent(session.agentSessionId)}/fork`;
+      const transport = OpenCodeTransportController.forFixture(f);
+      await transport.holdNextResponse(forkPath);
+      const targetId = f.newChatId();
+      const fork = client.forkChat({ sourceChatId: chatId, chatId: targetId });
+      void fork.catch(() => undefined);
+      const held = await transport.waitForResponseHeld(forkPath);
+      const inputs = Array.from({ length: 9 }, (_, index) => row(chatId, baseline.viewId, `gateway-${index}`, `Gateway row ${index}`));
+      const pending = inputs.map(async input => ({ input, response: await post(client, input) }));
+      try {
+        if (native) {
+          const { response } = await Promise.race(pending);
+          expect(response.status).toBe(503);
+          expect(await response.json()).toMatchObject({ errorCode: 'TRANSCRIPT_WORK_BUSY', retryable: true });
+          expect(readPublicationLedger(dirs.workspace, chatId).lastOrdinal).toBe(baseline.lastOrdinal);
+          const cli = await runCli(f, ['add-row', chatId, '--type', 'notice', 'Synthetic gateway excess'], 'executor');
+          expect(cli.exitCode).not.toBe(0);
+          expect(cli.stdout).toBe('');
+          expect(cli.stderr).toContain('HTTP 503, TRANSCRIPT_WORK_BUSY');
+          expect(cli.stderr).not.toContain('may have been accepted');
+        }
+      } finally {
+        await transport.releaseResponse(held);
+        await Promise.allSettled([fork, ...pending]);
+      }
+      expect((await fork).chat.id).toBe(targetId);
+      const settled = await Promise.all(pending);
+      const accepted = settled.filter(({ response }) => response.status === 200);
+      expect(accepted).toHaveLength(native ? 8 : 9);
+      expect(settled.filter(({ response }) => response.status === 503)).toHaveLength(native ? 1 : 0);
+      const stored = readPublicationLedger(dirs.workspace, chatId).rows.slice(baseline.rows.length);
+      expect(stored.map(item => item.client_message_id).sort()).toEqual(accepted.map(item => item.input.clientMessageId).sort());
+      if (!native) expect((await runCli(f, ['add-row', chatId, '--type', 'notice', 'Synthetic gateway reference'], 'executor')).exitCode).toBe(0);
+    }, {
+      resolveServerEnvironment: scripted.resolveServerEnvironment, prepareWorkspace: scripted.prepareWorkspace,
+      afterGarconStop: scripted.afterGarconStop, extraDiagnostics: scripted.extraDiagnostics,
+    });
+  } finally {
+    scripted.dispose();
+  }
+}, 120_000);
