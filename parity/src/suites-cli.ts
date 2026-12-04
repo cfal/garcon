@@ -13,6 +13,7 @@ import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
 import { originalTraceEvidence } from './suite-evidence-census.js';
+import { formatSearchRebuildProgress } from './search-rebuild-progress.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { assertSuiteShell, suitePath } from './suite-shell.js';
 import { capturedOriginalController, compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
@@ -287,7 +288,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
               details.push(`TRACE RE-PUBLICATION ${lane} ${count.suite} :: ${count.test} (${side}): ${count.path}, expected ${count.expected}, got ${count.actual}`);
             }
             for (const count of comparison.acceptedRebuildProgress) {
-              details.push(`TRACE SEARCH PROGRESS ${lane} ${count.suite} :: ${count.test} (${side}): accepted ${count.accepted} intermediate rebuilding snapshot(s) on socket ${count.socket}`);
+              details.push(formatSearchRebuildProgress(count, `${lane} (${side}) `));
             }
             for (const entry of comparison.stale) {
               details.push(`TRACE STALE GOLDEN ${lane} ${entry.suite} :: ${entry.test} (${side}): golden recorded with projection ${entry.found ?? 'none'}, re-record with ${PROJECTION_VERSION}`);
