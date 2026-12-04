@@ -589,6 +589,23 @@ function tokenView(trace: Json | undefined): Record<string, Json> {
     [field, collapseRepublications(scoped[field], [field], scoped) ?? null]));
 }
 
+function bindTraceTokens(expected: Record<string, Json>, actual: Record<string, Json>,
+  anchors: ReturnType<typeof readTokenAnchors>): [Record<string, Json>, Record<string, Json>] {
+  const view = alignTokenView(tokenView(expected), tokenView(actual), anchors);
+  const bound = applyTraceTokens(actual, view, anchors);
+  return [collapseNeutralAliases(expected, bound.neutralAliases), bound.trace];
+}
+
+/** Prepares the unfurled settings payloads using the strict comparator's path omissions and aliases. */
+export function unfurledTracePayloads(suite: string, title: string, expected: Json, actual: Json | undefined,
+  exclusions: readonly TraceExclusion[]): [Json | undefined, Json | undefined] {
+  const paths = suiteExclusions(exclusions, suite).paths.get(title);
+  const anchors = isObject(expected) ? readTokenAnchors(expected.tokenAnchors) : [];
+  const before = normalizeFixtureToolPaths(suite, withoutPaths(withoutFields(expected, ['tokenAnchors']), paths));
+  const after = normalizeFixtureToolPaths(suite, withoutPaths(actual, paths));
+  return anchors.length && isObject(before) && isObject(after) ? bindTraceTokens(before, after, anchors) : [before, after];
+}
+
 function searchStatusGroup(trace: Json | undefined): Json | undefined {
   return isObject(trace) && isObject(trace.broadcasts) ? trace.broadcasts[SEARCH_STATUS_GROUP] : undefined;
 }
@@ -759,7 +776,7 @@ export async function readRawCaptureEvidence(trace: string, junit: string) {
 // be projected again with a later projection without running the suite again.
 export async function retainRawCapture(
   lane: Lane, suite: string, stack: readonly string[], sample: string, trace: string, junit: string,
-  rejection?: string,
+  rejection?: string, options: { allowEmpty?: boolean } = {},
 ): Promise<string | undefined> {
   const root = process.env[RAW_TRACES_VARIABLE];
   if (!root) return undefined;
@@ -783,7 +800,7 @@ export async function retainRawCapture(
   });
   if (rejection === undefined && logged) {
     const { digests, traceFiles } = await readRawCaptureEvidence(keptTrace, keptJunit);
-    if (traceFiles) await writeFile(manifest, JSON.stringify(digests), { mode: 0o600 });
+    if (traceFiles || options.allowEmpty) await writeFile(manifest, JSON.stringify(digests), { mode: 0o600 });
   }
   return directory;
 }
@@ -1414,10 +1431,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const freeCount = (count: Omit<FreeFrameCount, 'suite' | 'test'>) => freeFrameCounts.push({ suite, test, ...count });
       if (contract) {
         if (tokenAnchors.length && isObject(projectedExpected) && isObject(projectedActual)) {
-          const view = alignTokenView(tokenView(projectedExpected), tokenView(projectedActual), tokenAnchors);
-          const bound = applyTraceTokens(projectedActual, view, tokenAnchors);
-          projectedActual = bound.trace;
-          projectedExpected = collapseNeutralAliases(projectedExpected, bound.neutralAliases);
+          [projectedExpected, projectedActual] = bindTraceTokens(projectedExpected, projectedActual, tokenAnchors);
         }
         const beforePayloads = scopedPayloads(projectedExpected);
         const afterPayloads = scopedPayloads(projectedActual);

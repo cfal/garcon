@@ -5,7 +5,6 @@ import { findNodeAtLocation, parseTree } from 'jsonc-parser';
 import { committedBlobs, recordingRoots, withGitBlobs } from './git-blobs.js';
 import { assertScenario, DISK_SNAPSHOT, type ScenarioStep } from './scenario.js';
 import { laneBackends } from './suite-lanes.js';
-import { compareTraces } from './traces.js';
 import { expandTraps } from './traps.js';
 import { childPath, isObject, parseJsonPath, type Json } from './wildcard.js';
 
@@ -31,7 +30,6 @@ export interface RemovalSpec {
 type ObjectValue = Record<string, Json>;
 type Location = { case: string; path: string };
 type Problem = Location & { file: string; reason: string };
-type ReceiveMove = Location & { file: string; positions: number[] };
 type RemovalSite = Location & { parts: (string | number)[] };
 type Removed = RemovalSite & { offset: number; text: string };
 export type RemovalInventory = Record<string, Removed[]>;
@@ -138,27 +136,9 @@ function project(recording: Recording, steps: ReadonlyMap<string, ScenarioStep> 
       hit(shape);
       sites.push({ case: name, path: location, parts: [...(steps ? [] : [name]), ...parseJsonPath(location)] });
     };
-    const frames = (items: Json | undefined, at: string, groupShape?: FrameShape) => {
-      if (!Array.isArray(items)) {
-        if (groupShape) report('selected broadcast track is not an array', { case: name, path: at });
-        return;
-      }
-      for (const [i, frame] of items.entries()) {
-        if (groupShape && (!isObject(frame) || frame.type !== groupShape.type)) {
-          report('frame does not match selected broadcast type', { case: name, path: childPath(at, i) });
-          continue;
-        }
-        if (!isObject(frame)) continue;
-        const shape = groupShape ?? spec.frames.find(entry => entry.type === frame.type && entry.chat === (frame.chatId ?? null));
-        if (shape && shape.type === frame.type) remove(frame, shape, 'frames', childPath(at, i));
-      }
-    };
     if (steps) {
-      const step = steps.get(name);
-      const http = step?.http;
-      if (!http) {
-        if (step?.ws && isObject(value.expected)) frames(value.expected.frames, `${path}.expected.frames`);
-      } else {
+      const http = steps.get(name)?.http;
+      if (http) {
         const at = `${path}.expected`;
         const recorded = isObject(value.expected) ? value.expected : {};
         const request = isObject(recorded.request) ? recorded.request : {};
@@ -183,14 +163,23 @@ function project(recording: Recording, steps: ReadonlyMap<string, ScenarioStep> 
       }
     } else {
       if (isObject(value.broadcasts)) {
-        // Suite broadcasts are keyed by JSON [chat, type], with or without a socket dimension.
+        // Only a suite broadcast with an explicit recipient is a removal site.
         for (const [group, sockets] of Object.entries(value.broadcasts)) {
           const shape = spec.frames.find(entry => group === JSON.stringify([entry.chat, entry.type]));
-          if (!shape) continue;
-          const at = childPath('$.broadcasts', group);
-          if (isObject(sockets)) {
-            for (const [id, items] of Object.entries(sockets)) frames(items, childPath(at, id), shape);
-          } else frames(sockets, at, shape);
+          if (!shape || !isObject(sockets)) continue;
+          for (const [id, items] of Object.entries(sockets)) {
+            const at = childPath(childPath('$.broadcasts', group), id);
+            if (!/^[1-9]\d*$/.test(id) || !Array.isArray(items)) {
+              report('selected broadcast must name a socket and frame array', { case: name, path: at });
+              continue;
+            }
+            for (const [i, frame] of items.entries()) {
+              const path = childPath(at, i);
+              if (!isObject(frame) || frame.type !== shape.type) {
+                report('frame does not match selected broadcast type', { case: name, path });
+              } else remove(frame, shape, 'frames', path);
+            }
+          }
         }
       }
       if (Array.isArray(value.http) && value.http.some(item => isObject(item) && isObject(item.request)
@@ -228,17 +217,7 @@ function literalDifference(left: Json | undefined, right: Json | undefined, path
   return path;
 }
 
-function advisoryInterleaving(suite: string, title: string, expected: Json, actual: Json) {
-  if (!isObject(expected) || !isObject(actual) || !isObject(expected.receiveOrder) || !isObject(actual.receiveOrder)) return false;
-  const inventory = (receives: ObjectValue) => Object.fromEntries(Object.entries(receives).map(([socket, events]) =>
-    [socket, Array.isArray(events) ? events.map(event => JSON.stringify(event)).sort() : events]));
-  if (literalDifference(inventory(expected.receiveOrder), inventory(actual.receiveOrder))) return false;
-  const result = compareTraces(new Map([[suite, { [title]: expected }]]), new Map([[suite, { [title]: actual }]]));
-  return result.total === 1 && !result.problems.length && !result.stale.length && result.receiveOrder.length === 1
-    && result.receiveOrder[0]?.kind === 'accepted interleaving';
-}
-
-function differences(file: string, before: Recording, after: Recording, moves: ReceiveMove[], suite?: string): Problem[] {
+function differences(file: string, before: Recording, after: Recording, scenario: boolean): Problem[] {
   const problems: Problem[] = [];
   const a = [...before.cases.keys()];
   const b = [...after.cases.keys()];
@@ -251,25 +230,13 @@ function differences(file: string, before: Recording, after: Recording, moves: R
     }
     const path = literalDifference(left.value, right.value, left.path);
     if (!path) continue;
-    if (suite && isObject(left.value) && isObject(right.value)
-      && !literalDifference({ ...left.value, receiveOrder: right.value.receiveOrder! }, right.value)
-      && advisoryInterleaving(suite, name, left.value, right.value)) {
-      const l = left.value.receiveOrder as ObjectValue;
-      const r = right.value.receiveOrder as ObjectValue;
-      for (const [socket, tuples] of Object.entries(l)) {
-        if (!Array.isArray(tuples)) continue;
-        const positions = tuples.flatMap((tuple, i) => literalDifference(tuple, (r[socket] as Json[])[i]) ? [i] : []);
-        if (positions.length) moves.push({ file, case: name, path: childPath('$.receiveOrder', socket), positions });
-      }
-      continue;
-    }
     problems.push({ file, case: name, path, reason: 'unexpected recording difference' });
   }
   if (problems.length) return problems;
   if (a.some((name, i) => name !== b[i])) {
     return [{ file, case: a.find((name, i) => name !== b[i])!, path: '$', reason: 'case order changed' }];
   }
-  if (!suite) {
+  if (scenario) {
     const path = literalDifference({ ...before.document, cases: [] }, { ...after.document, cases: [] });
     if (path) return [{ file, ...fileLocation, path, reason: 'scenario metadata changed' }];
   }
@@ -330,7 +297,6 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
   const before = committedBlobs(repo, base, roots);
   const after = head === undefined ? before : committedBlobs(repo, head, roots);
   const problems: Problem[] = [];
-  const receiveMoves: ReceiveMove[] = [];
   const counts = Object.fromEntries([...Object.keys(laneBackends), 'scenario'].map(lane =>
     [lane, { files: 0, cases: 0, frames: 0, responses: 0 }]));
   const used = new Map<FrameShape | ResponseShape, number>();
@@ -379,18 +345,16 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
         const { expected, removed } = subtract(baseText, sites);
         const text = head === undefined ? expected : await read(b.oid);
         const actual = readRecording(text, scenario);
-        const moves: ReceiveMove[] = [];
-        const delta = differences(file, original, actual, moves, scenario || !first ? undefined : suite.join('/').slice(0, -5));
+        const delta = differences(file, original, actual, scenario);
         if (!first) {
           const location = delta[0];
           report('recording changed without carrying the selected field',
             location ? { case: location.case, path: location.path } : fileLocation);
         } else if (delta.length) {
           problems.push(...delta);
-        } else if (text !== expected && !onlyReceiveEdits(expected, text, moves)) {
-          report('recording bytes outside the field removals and reported receive moves changed', first);
+        } else if (text !== expected) {
+          report('recording bytes outside the field removals changed', first);
         } else {
-          receiveMoves.push(...moves);
           await emit?.(file, expected, removed);
         }
       } catch (error) {
@@ -401,31 +365,12 @@ export async function checkRecordingRemoval(repo: string, base: string, head: st
   for (const shape of [...spec.frames, ...spec.responses]) {
     if (used.has(shape) === ('unrecorded' in shape && shape.unrecorded === true)) {
       problems.push({ file: '<shape>', ...fileLocation,
-        reason: `expected ${used.has(shape) ? 'zero' : 'at least one'} committed occurrences: ${JSON.stringify(shape)}` });
+        reason: `expected ${used.has(shape) ? 'zero committed occurrences' : 'at least one committed occurrence'}: ${JSON.stringify(shape)}` });
     }
   }
   const routes = spec.responses.map(shape =>
     ({ method: shape.method, path: shape.path, status: shape.status, responses: used.get(shape) ?? 0 }));
-  return { counts, routes, examined, receiveMoves, problems, elapsedMs: performance.now() - start };
-}
-
-function onlyReceiveEdits(expected: string, actual: string, moves: ReceiveMove[]): boolean {
-  if (!moves.length) return false;
-  const strip = (text: string) => {
-    const tree = parseTree(text);
-    if (!tree) return;
-    const positions = moves.map(move => findNodeAtLocation(tree, [move.case, ...parseJsonPath(move.path)]));
-    if (positions.some(node => node?.type !== 'array')) return;
-    let stripped = '';
-    let end = 0;
-    for (const node of positions.sort((a, b) => a!.offset - b!.offset)) {
-      stripped += text.slice(end, node!.offset);
-      end = node!.offset + node!.length;
-    }
-    return stripped + text.slice(end);
-  };
-  const source = strip(expected);
-  return source !== undefined && source === strip(actual);
+  return { counts, routes, examined, problems, elapsedMs: performance.now() - start };
 }
 
 export async function emitRecordings(repo: string, base: string, spec: RemovalSpec, output: string) {

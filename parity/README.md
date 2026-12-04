@@ -169,10 +169,12 @@ without launching a server:
 bun parity/src/check-recording-field-removal.ts --shape removal.json BASE HEAD
 bun parity/src/check-recording-field-removal.ts --shape removal.json BASE --dry-run
 bun parity/src/check-recording-field-removal.ts --shape removal.json BASE --out DIRECTORY
-bun parity/src/reverse-recording-field-removal.ts BASE HEAD DIRECTORY/removed-fields.json
+bun parity/src/reverse-recording-field-removal.ts --shape removal.json BASE HEAD DIRECTORY/removed-fields.json
 ```
 
-The shape file names exact broadcast groups (chat and type) and HTTP response selectors.
+The shape file names exact socket-indexed suite broadcast groups (chat and
+type) and scenario HTTP response selectors. Socketless broadcast arrays and
+scenario WebSocket frames are not removal sites.
 Each `field` is a nonempty object-key path relative to the frame or the JSON
 response body, respectively. HTTP method, recorded path (including spellings
 such as double slashes), and status must all match. Scenario responses also
@@ -191,31 +193,46 @@ The check covers the suite recordings on all three lanes, the scenario
 goldens, and their exclusion and allowance files. Affected files must change;
 unaffected files must be byte-identical. Case membership, payloads and
 contract tracks remain literal, including existing wildcards and digests.
-Only advisory receive-order positions may move, with the same complete
-tuple inventory per socket and an accepted interleaving under the comparator.
-Every changed position is reported. The dry run reports affected file, case
-and frame counts by lane and scenario responses by route. There are no
-exemptions.
+No receive-order position may move, even if live replay would classify it as
+advisory. Legacy receive tuple encodings stay exact. The dry run reports
+affected file, case and frame counts by lane and scenario responses by route.
+There are no exemptions.
+
+Pin the full base SHA after the independently reviewed shutdown repairs,
+while the affected recordings still carry the old field. Pin the head SHA
+at the isolated commit that installs just the emitted artifacts. New
+histories recorded against the new shape and contract-unit recordings
+belong in separate commits outside this pair. Do not use the eventual
+branch tip in place of the isolated head. Keep the exact shape file and
+removal inventory with the proof for the pinned pair.
 
 Emit mode creates a new directory containing just affected artifacts at their
 repository paths, with all other bytes preserved, including advisory receive
 order. The companion inventory stores the removed fragments and their
 locations. The reverse check inserts those fragments into the installed Git
-blobs and requires byte-for-byte recovery of the complete base inventory.
+blobs, independently verifies each fragment is confined to a declared
+property, and requires byte-for-byte recovery of the complete base inventory.
 
 Use the same passing full-suite run as the strict comparison, retaining raw
 evidence with `GARCON_PARITY_RAW_TRACES`. For each lane and each of the
 all-original (left) and all-native (right) runs:
 
 ```sh
-bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --raw RAW_ROOT --lane LANE --stack original
-bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --raw RAW_ROOT --lane LANE --stack rust
+bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --raw RAW_ROOT --report RUN.md --lane LANE --stack original
+bun parity/src/audit-recording-field-removal.ts --shape removal.json HEAD --raw RAW_ROOT --report RUN.md --lane LANE --stack rust
 ```
 
 The audit requires the raw JSONL, JUnit, launch log and capture-time digests.
-It compares unfurled settings revisions and projected payloads on each socket
-and checks the removed key in the captured wire JSON, not the typed projection. Titles
-without a golden are reported separately; their raw fields are still checked.
+It reconciles the report's traced-run inventory with the retained captures
+for that stack. It compares unfurled settings revisions and projected
+payloads on each socket where there is a golden and checks the removed key in
+the captured wire JSON, not the typed projection. Suites and titles without
+a golden are listed separately; their raw fields are still checked. Payload
+comparison uses the strict comparator's existing token anchors and path
+exclusions, never its republication fold. Native captures retain evidence
+when the only assertion failures are in existing original-only titles;
+those titles are listed separately, and any raw frames they produced are
+still checked for field absence.
 For both full scenario replays, pass `--http-jsonl FILE` to
 `bun parity/cli.ts replay`, then check the captured HTTP JSON separately:
 
