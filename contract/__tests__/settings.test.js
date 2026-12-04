@@ -3,6 +3,7 @@ import {
   normalizeAgentSwitchCompactionUiSettings,
   normalizeChatTitleUiSettings,
   normalizeCommitMessageUiSettings,
+  normalizeEffectiveGenerationSettingsResponse,
   normalizePromptRefinementUiSettings,
   normalizeRemoteFeatureSettings,
   normalizeRemoteSettingsSnapshot,
@@ -10,6 +11,19 @@ import {
 import { GENERATION_PROMPT_TEMPLATE_MAX_LENGTH } from '../generation-prompts.js';
 
 describe('generation settings contracts', () => {
+  it('normalizes the versioned effective generation response independently of settings', () => {
+    const encoded = JSON.stringify({
+      settingsVersion: 7,
+      effective: { chatTitle: { enabled: false, agentId: 'codex', model: 'gpt-5.5', thinkingMode: 'medium' } },
+    });
+    expect(normalizeEffectiveGenerationSettingsResponse(JSON.parse(encoded))).toEqual(JSON.parse(encoded));
+    expect(normalizeEffectiveGenerationSettingsResponse({ settingsVersion: 0, effective: {} }))
+      .toEqual({ settingsVersion: 0, effective: {} });
+    for (const invalid of [{ effective: {} }, { settingsVersion: 1 }, { settingsVersion: -1, effective: {} }]) {
+      expect(normalizeEffectiveGenerationSettingsResponse(invalid)).toBeNull();
+    }
+  });
+
   it('normalizes the independent ticket command gate', () => {
     for (const tickets of [true, false, 'false', null, 0]) {
       const commands = normalizeRemoteFeatureSettings({ agentCommands: { tickets, schedule: false } }).agentCommands;

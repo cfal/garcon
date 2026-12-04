@@ -136,6 +136,11 @@ export interface RemoteUiEffectiveSettings {
   > & EffectivePromptGenerationExtras;
 }
 
+export interface EffectiveGenerationSettingsResponse {
+  settingsVersion: number;
+  effective: RemoteUiEffectiveSettings;
+}
+
 export interface RemotePathSettings {
   pinnedProjectPaths: string[];
   browseStartPath: string;
@@ -587,6 +592,14 @@ function normalizeRemoteUiEffectiveSettings(value: unknown): RemoteUiEffectiveSe
   if (promptRefinement) normalized.promptRefinement = promptRefinement;
 
   return normalized;
+}
+
+export function normalizeEffectiveGenerationSettingsResponse(value: unknown): EffectiveGenerationSettingsResponse | null {
+  const raw = asRecord(value);
+  if (!raw) return null;
+  const settingsVersion = normalizeRemoteSettingsVersion(raw.settingsVersion);
+  const effective = normalizeRemoteUiEffectiveSettings(raw.effective);
+  return settingsVersion === null || !effective ? null : { settingsVersion, effective };
 }
 
 function normalizeRemotePathSettings(value: unknown): RemotePathSettings | null {

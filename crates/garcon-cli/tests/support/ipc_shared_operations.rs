@@ -35,6 +35,7 @@ pub(super) async fn invoke(
         "stale-schedule-delete" => Some((Method::DELETE, "/api/v1/scheduled-prompts")),
         "malformed-ticket" => Some((Method::POST, "/api/v1/tickets/mutate")),
         "unlisted-password-change" => Some((Method::PATCH, "/api/v1/auth/password")),
+        "unlisted-effective-generation" => Some((Method::GET, "/api/v1/app/generation/effective")),
         _ => None,
     };
     let raw_endpoint = if raw_operation.is_some() {

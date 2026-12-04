@@ -2,15 +2,77 @@ import { expect, test } from 'bun:test';
 import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import { CLI_SERVER_INSTANCE_HEADER } from '../../../contract/server-runtime.js';
+import { normalizeEffectiveGenerationSettingsResponse, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
+import { discoverRuntime } from '../../../legacy/cli/discovery.js';
+import { cliConfigDir, cliImplementation } from '../../support/cli-fixture.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 import {
   ANTIGRAVITY_BINARY, scriptedAntigravityStartRequest, startScriptedAntigravityTestEnvironment,
 } from '../../support/scripted-antigravity.js';
+
+test('serves the effective generation projection only to the browser', async () => {
+  const path = '/api/v1/app/generation/effective';
+  const savedRemote = {
+    executorId: '22222222-2222-4222-8222-222222222222', agentId: 'codex', model: 'remote-model',
+  };
+  await withIntegrationFixture('effective-generation-browser-only', async (fixture) => {
+    const unauthenticated = await fetch(fixture.garcon.baseUrl + path);
+    expect(unauthenticated.status).toBe(401);
+    expect(unauthenticated.headers.get('cache-control')).toBe('no-store');
+
+    const snapshot = await fixture.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
+    const effective = await fixture.client.fetch(path);
+    expect(effective.status).toBe(200);
+    expect(effective.headers.get('cache-control')).toBe('no-store');
+    const payload = await effective.json();
+    expect(payload).toEqual({ settingsVersion: snapshot.version, effective: snapshot.uiEffective });
+    const parsed = normalizeEffectiveGenerationSettingsResponse(payload);
+    expect(parsed?.effective.chatTitle?.executorId).toBe('local');
+    expect(parsed?.effective.commitMessage).toMatchObject(savedRemote);
+    expect(payload.effective).not.toHaveProperty('promptRefinement');
+
+    await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
+    for (const role of ['controller', 'executor'] as const) {
+      const configDir = cliConfigDir(fixture, role);
+      if (cliImplementation(role) === 'rust') {
+        const denied = await invokeCliProbe<{ status: number; body: unknown }>(
+          configDir, role, 'unlisted-effective-generation', { body: '' },
+        );
+        if (role === 'controller') expect(denied).toEqual({ status: 404, body: null });
+        else expect(denied).toMatchObject({ status: 403, body: { errorCode: 'CLI_ACCESS_DENIED' } });
+      } else {
+        const connection = await discoverRuntime({ configDir, runtime: role });
+        const response = await fetch(connection.baseUrl + path, {
+          headers: {
+            Authorization: `Bearer ${connection.localCapability}`,
+            [CLI_SERVER_INSTANCE_HEADER]: connection.instanceId,
+          },
+        });
+        const body = await response.json();
+        expect(response.status).toBe(403);
+        expect(body).toMatchObject({ errorCode: 'CLI_ACCESS_DENIED' });
+      }
+    }
+  }, {
+    executionBackend: 'remote-executor-dials',
+    async prepareControllerWorkspace({ workspace }) {
+      await seedCurrentWorkspace(workspace);
+      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+        ui: {
+          commitMessage: savedRemote,
+          promptRefinement: { ...savedRemote, executorId: 'malformed' },
+        },
+      }));
+    },
+  });
+}, 40_000);
 
 test.skipIf(!ANTIGRAVITY_BINARY)('publishes a remote start revision while a Local model picker is still listing Antigravity models', async () => {
   const environment = startScriptedAntigravityTestEnvironment();

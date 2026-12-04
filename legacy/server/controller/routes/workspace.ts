@@ -18,6 +18,7 @@ import {
   parseHiddenBashCommandPatterns,
 } from '../../../../contract/hidden-bash-command-patterns.js';
 import { isRecord } from '../../../../contract/json.js';
+import { CLI_SERVER_INSTANCE_HEADER } from '../../../../contract/server-runtime.js';
 import {
   AGENT_COMMAND_SETTING_KEYS,
   GENERATION_UI_SETTING_KEYS,
@@ -36,16 +37,17 @@ import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { AppTitleValidationError, sanitizeAppIdentityPatch } from '../app-title-settings.js';
 import { TranscriptSearchSettingsError } from '../chats/search/settings-coordinator.js';
+import { isAuthDisabled } from '../config.js';
 import type { IChatRegistry } from '../chats/store.js';
-import type { RouteMap } from '../lib/http-route-types.js';
-import { disableRequestIdleTimeout } from '../lib/http-route.js';
+import type { RouteHandler, RouteMap } from '../lib/http-route-types.js';
+import { disableRequestIdleTimeout, markRouteResponseHeaders } from '../lib/http-route.js';
 import { withJsonBody } from '../lib/json-route.js';
 import type { TelegramSettingsStore } from '../notifications/telegram-settings-store.js';
 import type { TelegramNotifier } from '../notifications/telegram.js';
 import { resolveGenerationContextsForSelections } from '../settings/generation-config-source.ts';
 import { resolveEffectiveGenerationUiConfig } from '../settings/generation-effective.js';
 import { testGenerationModel } from '../settings/generation-model-test.js';
-import { buildRemoteSettingsSnapshot } from '../settings/remote-snapshot.js';
+import { buildRemoteSettingsSnapshot, readEffectiveGenerationSettings } from '../settings/remote-snapshot.js';
 import type { SettingsStore } from '../settings/store.js';
 import {
   asJsonBody,
@@ -282,6 +284,20 @@ export default function createWorkspaceRoutes(
     }
   }
 
+  const getEffectiveGenerationSettings: RouteHandler = markRouteResponseHeaders(async (request, _url, _server, context) => {
+    const mode = context?.principal?.mode;
+    // The reference uses the browser listener for its Local CLI capability.
+    if (mode !== 'authenticated'
+        && !(mode === 'local' && isAuthDisabled() && !request.headers.has(CLI_SERVER_INSTANCE_HEADER))) {
+      return jsonError('Effective generation settings are available only to browser sessions', 403, 'CLI_ACCESS_DENIED', false);
+    }
+    try {
+      return Response.json(await readEffectiveGenerationSettings(settings, agents));
+    } catch (error) {
+      return jsonErrorFromUnknown(error);
+    }
+  }, { 'Cache-Control': 'no-store' });
+
   async function putAppSettings(
     body: JsonBody,
     request: Request,
@@ -404,6 +420,7 @@ export default function createWorkspaceRoutes(
     {
       '/api/v1/app/session-name': { PUT: withJsonBody(putSessionNameHandler) },
       '/api/v1/app/settings': { GET: getAppSettings, PUT: withJsonBody(putAppSettings) },
+      '/api/v1/app/generation/effective': { GET: getEffectiveGenerationSettings },
       '/api/v1/app/generation/test': { POST: withJsonBody(postGenerationModelTest) },
     },
     createTelegramRoutes(settings, agents, telegramNotifier, telegramSettings, projectBasePath),
