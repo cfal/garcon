@@ -213,7 +213,7 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub fn append(
+    pub(crate) fn append_rows(
         &self,
         chat_id: &str,
         expected_view_id: &TranscriptViewId,
@@ -233,6 +233,16 @@ impl TranscriptLedgerStore {
             entry.next_ordinal += drafts.len() as u64;
             Ok(rows)
         })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn append(
+        &self,
+        chat_id: &str,
+        expected_view_id: &TranscriptViewId,
+        drafts: &[LedgerRowDraft],
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        self.append_rows(chat_id, expected_view_id, drafts)
     }
 
     pub fn has_matching_input_submission(

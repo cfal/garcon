@@ -268,7 +268,7 @@ impl TranscriptLedgerService {
         view_id: &TranscriptViewId,
         detail: LedgerAgentSwitchDetail,
     ) -> LedgerResult<LedgerRow> {
-        let mut rows = self.store.append(
+        let mut rows = self.store.append_rows(
             chat_id,
             view_id,
             &[LedgerRowDraft {

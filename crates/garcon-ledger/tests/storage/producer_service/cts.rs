@@ -201,6 +201,62 @@ async fn reports_a_cache_listener_failure_without_rejecting_an_accepted_session(
 }
 
 #[tokio::test]
+async fn terminal_hook_error_does_not_discard_the_registered_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            f.begin(RUN);
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let commits = seen.clone();
+            let _notifications = f.service.subscribe(Rc::new(move |event| {
+                match event.as_ref() {
+                    TranscriptCommitEvent::Rows { rows, .. } => {
+                        commits
+                            .borrow_mut()
+                            .extend(rows.iter().map(|row| (row.ordinal, "rows")));
+                    }
+                    TranscriptCommitEvent::RunEnded { run_id, row, .. } => {
+                        assert_eq!(run_id, RUN);
+                        commits.borrow_mut().push((row.ordinal, "terminal"));
+                    }
+                    _ => unreachable!(),
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            let _hook = f.service.subscribe_run_ended_committed(Rc::new(|run| {
+                assert_eq!(run.run_id, RUN);
+                Err("synthetic terminal listener error".into())
+            }));
+            f.sink.publish(rows("before")).unwrap();
+            let failure = f
+                .sink
+                .publish(AgentProducerEvent::RunEnded {
+                    run_id: RUN.into(),
+                    outcome: AgentRunOutcome::Finished {
+                        final_response: None,
+                    },
+                    working_directory: None,
+                })
+                .unwrap_err();
+            assert_eq!(failure.to_string(), "synthetic terminal listener error");
+            f.sink.publish(rows("after")).unwrap();
+            let independent = store(f.root.path());
+            let durable = independent.current_rows(CHAT).unwrap();
+            assert_eq!(
+                durable
+                    .iter()
+                    .map(|row| (row.ordinal, row.data.kind()))
+                    .collect::<Vec<_>>(),
+                [(1, "provider-row"), (2, "run-ended"), (3, "provider-row")],
+            );
+            assert!(seen.borrow().is_empty());
+            f.service.drain_commit_notifications().await;
+            assert_eq!(*seen.borrow(), [(1, "rows"), (2, "terminal"), (3, "rows")]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_invalid_session_authority_before_committing_it() {
     LocalSet::new().run_until(async {
         let f = Fixture::new();

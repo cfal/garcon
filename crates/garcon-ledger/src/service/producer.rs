@@ -19,7 +19,8 @@ use crate::{
     },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::{
-        GarconCommandDispatch, canonicalize_garcon_producer_rows, dispatch_garcon_commands,
+        GarconCommandDispatch, ProducerPublication, canonicalize_garcon_producer_rows,
+        dispatch_garcon_commands,
     },
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite},
@@ -103,6 +104,28 @@ struct TerminalFact {
     error: Option<AgentRunFailureDetail>,
     final_response: Option<AgentFinalResponse>,
     working_directory: Option<CommandWorkingDirectory>,
+}
+
+enum ProducerSettlement {
+    NoOp,
+    Registered(AfterProducerCommit),
+}
+
+enum AfterProducerCommit {
+    None,
+    Commands {
+        chat_id: String,
+        view_id: TranscriptViewId,
+        run_id: Option<String>,
+        publication: ProducerPublication,
+        rows: Vec<LedgerRow>,
+    },
+    Session {
+        chat_id: String,
+        view_id: TranscriptViewId,
+        row: Box<LedgerRow>,
+    },
+    RunEnded(TranscriptRunRef),
 }
 
 impl TerminalFact {
@@ -307,42 +330,58 @@ impl TranscriptLedgerService {
         event: AgentProducerEvent,
         settled: &mut dyn FnMut(ProducerWrite),
     ) -> LedgerResult<()> {
+        match self.register_producer_event(chat_id, view_id, owner_agent_id, event)? {
+            ProducerSettlement::NoOp => {
+                settled(ProducerWrite::NoOp);
+                Ok(())
+            }
+            ProducerSettlement::Registered(after) => {
+                settled(ProducerWrite::Registered);
+                self.after_producer_commit(after)
+            }
+        }
+    }
+
+    fn register_producer_event(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        owner_agent_id: &str,
+        event: AgentProducerEvent,
+    ) -> LedgerResult<ProducerSettlement> {
         let commit = match event {
             AgentProducerEvent::Rows { rows } => {
                 let publication = canonicalize_garcon_producer_rows(rows)?;
-                let rows = self.store.append(chat_id, view_id, &publication.drafts)?;
-                let disposition = if rows.is_empty() {
-                    ProducerWrite::NoOp
-                } else {
-                    ProducerWrite::Registered
-                };
+                let rows = self
+                    .store
+                    .append_rows(chat_id, view_id, &publication.drafts)?;
+                if rows.is_empty() {
+                    return Ok(ProducerSettlement::NoOp);
+                }
                 let notify_rows = |rows: Vec<LedgerRow>| {
-                    if !rows.is_empty() {
-                        self.notifications.notify(TranscriptCommitEvent::Rows {
-                            chat_id: chat_id.into(),
-                            view_id: view_id.clone(),
-                            rows,
-                            queued_input: false,
-                        });
-                    }
+                    self.notifications.notify(TranscriptCommitEvent::Rows {
+                        chat_id: chat_id.into(),
+                        view_id: view_id.clone(),
+                        rows,
+                        queued_input: false,
+                    });
                 };
                 if publication.commands.is_empty() && publication.rejections.is_empty() {
                     notify_rows(rows);
-                    settled(disposition);
-                    return Ok(());
+                    return Ok(ProducerSettlement::Registered(AfterProducerCommit::None));
                 }
-                let run = self.active_run_id(chat_id);
+                let run_id = self.active_run_id(chat_id);
                 // A command can append and register its outcome synchronously.
                 notify_rows(rows.clone());
-                settled(disposition);
-                return dispatch_garcon_commands(
-                    &publication,
-                    chat_id,
-                    view_id,
-                    run.as_deref(),
-                    &rows,
-                    |command| (self.producers.command_sink)(command),
-                );
+                return Ok(ProducerSettlement::Registered(
+                    AfterProducerCommit::Commands {
+                        chat_id: chat_id.into(),
+                        view_id: view_id.clone(),
+                        run_id,
+                        publication,
+                        rows,
+                    },
+                ));
             }
             AgentProducerEvent::Notice {
                 run_id,
@@ -350,14 +389,13 @@ impl TranscriptLedgerService {
                 title,
             } => {
                 if !self.is_run_active(chat_id, Some(&run_id)) || trim(&content).is_empty() {
-                    settled(ProducerWrite::NoOp);
-                    return Ok(());
+                    return Ok(ProducerSettlement::NoOp);
                 }
                 let at = to_iso_string(self.clock.now_ms())?;
                 let detail = title.map_or_else(|| json!({}), |title| json!({"title": title}));
-                let rows = self
-                    .store
-                    .append(chat_id, view_id, &[notice(&at, content, detail)])?;
+                let rows =
+                    self.store
+                        .append_rows(chat_id, view_id, &[notice(&at, content, detail)])?;
                 TranscriptCommitEvent::Rows {
                     chat_id: chat_id.into(),
                     view_id: view_id.clone(),
@@ -377,20 +415,18 @@ impl TranscriptLedgerService {
                 }
                 let row =
                     self.append_one(chat_id, view_id, LedgerRowData::Session { detail: session })?;
-                for listener in self.producers.session_listeners.iter_live() {
-                    if let Err(error) = listener(TranscriptSessionCommitEvent {
-                        chat_id,
-                        view_id,
-                        row: &row,
-                    }) {
-                        self.notifications.report_error(error);
-                    }
-                }
-                TranscriptCommitEvent::Session {
+                self.notifications.notify(TranscriptCommitEvent::Session {
                     chat_id: chat_id.into(),
                     view_id: view_id.clone(),
-                    row: Box::new(row),
-                }
+                    row: Box::new(row.clone()),
+                });
+                return Ok(ProducerSettlement::Registered(
+                    AfterProducerCommit::Session {
+                        chat_id: chat_id.into(),
+                        view_id: view_id.clone(),
+                        row: Box::new(row),
+                    },
+                ));
             }
             AgentProducerEvent::Permission { run_id, permission } => {
                 let (data, change) = provider_permission(permission)?;
@@ -416,8 +452,7 @@ impl TranscriptLedgerService {
                 working_directory,
             } => {
                 if !self.is_run_active(chat_id, Some(&run_id)) {
-                    settled(ProducerWrite::NoOp);
-                    return Ok(());
+                    return Ok(ProducerSettlement::NoOp);
                 }
                 self.producers
                     .active_runs
@@ -432,7 +467,7 @@ impl TranscriptLedgerService {
                     AgentRunOutcome::Failed { error } => (RunOutcome::Failed, error, None),
                     AgentRunOutcome::Interrupted => (RunOutcome::Interrupted, None, None),
                 };
-                self.append_run_end(
+                let (_, run) = self.register_run_end(
                     chat_id,
                     &run_id,
                     TerminalFact {
@@ -443,12 +478,55 @@ impl TranscriptLedgerService {
                         working_directory,
                     },
                 )?;
-                settled(ProducerWrite::Registered);
-                return Ok(());
+                return Ok(ProducerSettlement::Registered(
+                    AfterProducerCommit::RunEnded(run),
+                ));
             }
         };
         self.notifications.notify(commit);
-        settled(ProducerWrite::Registered);
+        Ok(ProducerSettlement::Registered(AfterProducerCommit::None))
+    }
+
+    fn after_producer_commit(&self, after: AfterProducerCommit) -> LedgerResult<()> {
+        match after {
+            AfterProducerCommit::None => {}
+            AfterProducerCommit::Commands {
+                chat_id,
+                view_id,
+                run_id,
+                publication,
+                rows,
+            } => {
+                dispatch_garcon_commands(
+                    &publication,
+                    &chat_id,
+                    &view_id,
+                    run_id.as_deref(),
+                    &rows,
+                    |command| (self.producers.command_sink)(command),
+                )?;
+            }
+            AfterProducerCommit::Session {
+                chat_id,
+                view_id,
+                row,
+            } => {
+                for listener in self.producers.session_listeners.iter_live() {
+                    if let Err(error) = listener(TranscriptSessionCommitEvent {
+                        chat_id: &chat_id,
+                        view_id: &view_id,
+                        row: &row,
+                    }) {
+                        self.notifications.report_error(error);
+                    }
+                }
+            }
+            AfterProducerCommit::RunEnded(run) => {
+                for listener in self.producers.run_ended.iter_live() {
+                    listener(&run)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -464,7 +542,7 @@ impl TranscriptLedgerService {
             data,
         };
         self.store
-            .append(chat_id, view_id, &[draft])?
+            .append_rows(chat_id, view_id, &[draft])?
             .pop()
             .ok_or_else(|| LedgerError::Ledger("Committed transcript row is missing".into()).into())
     }
@@ -475,6 +553,17 @@ impl TranscriptLedgerService {
         run_id: &str,
         fact: TerminalFact,
     ) -> LedgerResult<LedgerRow> {
+        let (row, run) = self.register_run_end(chat_id, run_id, fact)?;
+        self.after_producer_commit(AfterProducerCommit::RunEnded(run))?;
+        Ok(row)
+    }
+
+    fn register_run_end(
+        &self,
+        chat_id: &str,
+        run_id: &str,
+        fact: TerminalFact,
+    ) -> LedgerResult<(LedgerRow, TranscriptRunRef)> {
         let commit = || -> LedgerResult<_> {
             let view_id = self
                 .store
@@ -511,18 +600,15 @@ impl TranscriptLedgerService {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
         };
-        for listener in self.producers.run_ended.iter_live() {
-            listener(&run)?;
-        }
         self.notifications.notify(TranscriptCommitEvent::RunEnded {
-            chat_id: run.chat_id,
+            chat_id: run.chat_id.clone(),
             view_id,
-            run_id: run.run_id,
+            run_id: run.run_id.clone(),
             row: Box::new(row.clone()),
             final_response: fact.final_response,
             working_directory: fact.working_directory,
         });
-        Ok(row)
+        Ok((row, run))
     }
 
     fn abandon_run(&self, chat_id: &str, run_id: &str) -> LedgerResult<()> {
