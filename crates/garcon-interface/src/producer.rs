@@ -1,6 +1,6 @@
 //! Ports `legacy/server-agents/interface/src/contracts/producer.ts`.
 
-use std::rc::Rc;
+use std::{borrow::Cow, ops::RangeInclusive, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_contract::{
@@ -12,6 +12,7 @@ use garcon_contract::{
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     execution_v5::AgentExecutionHandle,
@@ -307,6 +308,105 @@ pub struct AgentProducerBindRequest {
     pub chat_id: String,
 }
 
+/// Additional bytes charged for each admitted frame's queue entry and allocations.
+pub const REMOTE_PRODUCER_FRAME_OVERHEAD_BYTES: usize = 768;
+
+/// Controller-local admission, not a wire message. The binding's scope
+/// identifies the worker instance; the connection identifies this delivery.
+pub struct RemoteProducerFrame<'wire> {
+    pub binding: AgentProducerBinding,
+    pub connection_id: String,
+    pub seq: u64,
+    pub missing_before: Option<RangeInclusive<u64>>,
+    pub raw_event: Option<Cow<'wire, str>>,
+    pub wire_bytes: usize,
+}
+
+impl RemoteProducerFrame<'_> {
+    /// Copies raw bytes only after the consumer has reserved admission credit.
+    pub fn into_owned(self) -> RemoteProducerFrame<'static> {
+        RemoteProducerFrame {
+            binding: self.binding,
+            connection_id: self.connection_id,
+            seq: self.seq,
+            missing_before: self.missing_before,
+            raw_event: self.raw_event.map(|event| Cow::Owned(event.into_owned())),
+            wire_bytes: self.wire_bytes,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemoteProducerDisposition {
+    Registered,
+    NoOp,
+    Gap,
+    Failed,
+}
+
+pub struct RemoteProducerSettlement {
+    pub disposition: RemoteProducerDisposition,
+    pub preceding_gap_registered: bool,
+    pub finished_launch: Option<String>,
+    pub failure: Option<AgentRunFailureDetail>,
+}
+
+pub struct RemoteProducerReceipt {
+    lifetime: CancellationToken,
+    complete: Box<dyn FnOnce(RemoteProducerSettlement)>,
+}
+
+impl RemoteProducerReceipt {
+    pub fn new(
+        lifetime: CancellationToken,
+        complete: impl FnOnce(RemoteProducerSettlement) + 'static,
+    ) -> Self {
+        Self {
+            lifetime,
+            complete: Box::new(complete),
+        }
+    }
+
+    /// Checked before committing. Reconnect or retiring only ingress does
+    /// not revoke an admitted frame; closing the lease or replacing the binding does.
+    pub fn can_settle(&self) -> bool {
+        !self.lifetime.is_cancelled()
+    }
+
+    pub fn settle(self, result: RemoteProducerSettlement) {
+        if self.can_settle() {
+            (self.complete)(result);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemoteProducerOfferRefusal {
+    Overloaded,
+    /// Includes stale ingress and a revoked binding lifetime.
+    Closed,
+}
+
+pub trait RemoteProducerConsumer {
+    /// The link checks the delivering connection before this call. A refusal
+    /// returns the unsettled receipt without admitting the frame.
+    fn try_offer(
+        &self,
+        frame: RemoteProducerFrame<'_>,
+        receipt: RemoteProducerReceipt,
+    ) -> Result<(), (RemoteProducerOfferRefusal, RemoteProducerReceipt)>;
+
+    /// Orders the failure after the admitted prefix. Ingress is already closed,
+    /// but the admitted work remains authorized on the lease.
+    fn binding_failed(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail);
+
+    fn binding_lost(&self, binding: AgentProducerBinding, error: AgentRunFailureDetail) {
+        self.binding_failed(binding, error);
+    }
+
+    fn notify(&self, notification: AgentProducerNotification);
+}
+
 #[async_trait(?Send)]
 pub trait AgentProducers {
     /// Captures the scope of the currently available executor instance.
@@ -322,6 +422,16 @@ pub trait AgentProducers {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()>;
     fn detach(&self, binding: AgentProducerBinding);
+    /// Only the controller-side remote facet installs this consumer.
+    fn install_remote_consumer(
+        &self,
+        _consumer: Rc<dyn RemoteProducerConsumer>,
+    ) -> Option<Box<dyn Fn()>> {
+        None
+    }
+    fn fence_remote(&self, _binding: AgentProducerBinding) {}
+    #[cfg(feature = "test-support")]
+    fn install_fixture_consumer(&self) {}
     fn subscribe(
         &self,
         listener: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,

@@ -356,13 +356,13 @@ impl RemoteExecutorClient {
                 .zip(candidate.upgrade())
                 && client.owns_connection(&candidate)
             {
-                let integration = frame.notification["binding"]["integrationId"]
+                let integration = frame.binding["integrationId"]
                     .as_str()
                     .and_then(|id| client.integrations.borrow().as_ref()?.get(id).cloned())
                     .ok_or_else(|| {
                         Rc::new(SessionInstallError("Unknown producer integration")) as SessionError
                     })?;
-                integration.receive(frame.notification, frame.seq, &session)?;
+                integration.receive(frame, &session)?;
             }
             Ok(())
         }));
