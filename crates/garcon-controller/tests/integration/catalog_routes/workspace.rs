@@ -107,6 +107,46 @@ impl Workspace {
 }
 
 #[tokio::test]
+async fn serves_versioned_generation_projection_without_querying_the_saved_remote() {
+    LocalSet::new()
+        .run_until(async {
+            let remote = "22222222-2222-4222-8222-222222222222";
+            let saved = json!({"executorId":remote,"agentId":"codex","model":"remote-model"});
+            let f = Workspace::seeded(json!({"remoteSettingsVersion":9,"ui":{
+                "commitMessage":saved,
+                "promptRefinement":{"executorId":"malformed","agentId":"codex","model":"model"},
+            }}))
+            .await;
+            let (status, headers, response) = timeout(
+                Duration::from_secs(4),
+                request_with_headers(
+                    client_addr(&f.server),
+                    "GET",
+                    "/api/v1/app/generation/effective",
+                    Value::Null,
+                    "",
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(status, 200, "{response}");
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("cache-control: no-store")
+            );
+            assert_eq!(response["settingsVersion"], 9);
+            assert_eq!(response["effective"]["chatTitle"]["executorId"], "local");
+            for (key, value) in saved.as_object().unwrap() {
+                assert_eq!(&response["effective"]["commitMessage"][key], value, "{key}");
+            }
+            assert!(response["effective"].get("promptRefinement").is_none());
+            f.server.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn preserves_persisted_commit_message_extra_fields_in_ui_effective() {
     LocalSet::new()
         .run_until(async {

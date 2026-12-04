@@ -4,12 +4,12 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_contract::settings::{
-    RecentAgentSetting, RemoteExecutionDefaults, RemoteFeatureSettings, RemotePathSettings,
-    RemoteTelegramStatus,
+    EffectiveGenerationProjection, EffectiveGenerationSettingsWireResponse, RecentAgentSetting,
+    RemoteExecutionDefaults, RemoteFeatureSettings, RemotePathSettings, RemoteTelegramStatus,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
-use http::{Method, StatusCode};
+use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -31,26 +31,13 @@ pub struct AppSettingsSnapshot {
     pub version: u64,
     pub features: RemoteFeatureSettings,
     pub ui: Map<String, Value>,
-    pub ui_effective: EffectiveSettings,
+    pub ui_effective: EffectiveGenerationProjection,
     pub paths: RemotePathSettings,
     pub pinned_chat_ids: Vec<String>,
     pub recent_agent_settings: Vec<RecentAgentSetting>,
     pub execution_defaults: RemoteExecutionDefaults,
     pub project_base_path: String,
     pub telegram: RemoteTelegramStatus,
-}
-
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EffectiveSettings {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat_title: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_switch_compaction: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub commit_message: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prompt_refinement: Option<Value>,
 }
 
 #[async_trait(?Send)]
@@ -60,6 +47,9 @@ pub trait RemoteSettingsSource {
 
 #[async_trait(?Send)]
 pub trait AppSettingsHost: RemoteSettingsSource {
+    async fn effective_generation_settings(
+        &self,
+    ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse>;
     async fn assert_thinking_modes_supported(
         &self,
         patch: &Map<String, Value>,
@@ -96,6 +86,28 @@ pub fn create_app_settings_routes(
             }
         }
     });
+    let effective = Route::new(
+        RouteMetadata {
+            no_store: true,
+            ..Default::default()
+        },
+        {
+            let host = host.clone();
+            move |_, _, _| {
+                let host = host.clone();
+                async move {
+                    let mut response = match host.effective_generation_settings().await {
+                        Ok(response) => json_response(StatusCode::OK, &response)?,
+                        Err(error) => unknown_error_response(error.as_ref())?,
+                    };
+                    response
+                        .headers_mut()
+                        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    Ok(response)
+                }
+            }
+        },
+    );
     let put = Route::new(RouteMetadata::default(), move |request, _, context| {
         let (settings, host) = (settings.clone(), host.clone());
         async move {
@@ -107,8 +119,14 @@ pub fn create_app_settings_routes(
         }
     })
     .workspace_mutation();
-    RouteMap::from([(
-        "/api/v1/app/settings".into(),
-        [(Method::GET, get), (Method::PUT, put)].into(),
-    )])
+    RouteMap::from([
+        (
+            "/api/v1/app/settings".into(),
+            [(Method::GET, get), (Method::PUT, put)].into(),
+        ),
+        (
+            "/api/v1/app/generation/effective".into(),
+            [(Method::GET, effective)].into(),
+        ),
+    ])
 }

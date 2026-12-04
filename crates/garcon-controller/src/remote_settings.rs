@@ -12,6 +12,7 @@ use garcon_contract::{
         DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS, parse_agent_switch_context_window_tokens,
     },
     settings::{
+        EffectiveGenerationProjection, EffectiveGenerationSettingsWireResponse,
         GENERATION_UI_SETTING_KEYS, RemotePathSettings, parse_executor_project_preferences,
     },
 };
@@ -24,8 +25,7 @@ use garcon_execution::{
     generation_effective::{resolve_effective_generation_config, resolve_generation_ui_snapshot},
 };
 use garcon_http::routes::app_settings::{
-    AppSettingsHost, AppSettingsSnapshot, EffectiveSettings, RemoteSettingsSource,
-    SearchSettingsError,
+    AppSettingsHost, AppSettingsSnapshot, RemoteSettingsSource, SearchSettingsError,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::{
@@ -87,7 +87,7 @@ impl RemoteSettingsSource for WorkspaceSettings {
 async fn effective_settings(
     ui: &Value,
     discovery: &dyn SettingsGenerationDiscovery,
-) -> ExecutorResult<EffectiveSettings> {
+) -> ExecutorResult<EffectiveGenerationProjection> {
     let contexts = resolve_settings_generation_contexts(discovery, ui).await?;
     effective_settings_from_context(ui, &contexts)
 }
@@ -95,7 +95,7 @@ async fn effective_settings(
 fn effective_settings_from_context(
     ui: &Value,
     contexts: &[GenerationContext; GENERATION_UI_SETTING_KEYS.len()],
-) -> ExecutorResult<EffectiveSettings> {
+) -> ExecutorResult<EffectiveGenerationProjection> {
     let selections = GENERATION_UI_SETTING_KEYS.map(|key| &ui[key]);
     let [title, compaction, commit, refinement] = contexts;
     let mut effective_compaction = resolve_generation_ui_snapshot(selections[1], compaction)?;
@@ -117,7 +117,7 @@ fn effective_settings_from_context(
             fields.shift_remove("enabled");
         }
     }
-    Ok(EffectiveSettings {
+    Ok(EffectiveGenerationProjection {
         chat_title: resolve_generation_ui_snapshot(selections[0], title)?,
         agent_switch_compaction: effective_compaction,
         commit_message: commit,
@@ -127,6 +127,16 @@ fn effective_settings_from_context(
 
 #[async_trait(?Send)]
 impl AppSettingsHost for WorkspaceSettings {
+    async fn effective_generation_settings(
+        &self,
+    ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+        let snapshot = self.settings.snapshot();
+        Ok(EffectiveGenerationSettingsWireResponse {
+            settings_version: snapshot.remote_settings_version,
+            effective: effective_settings(snapshot.ui.as_value(), self.discovery.as_ref()).await?,
+        })
+    }
+
     async fn assert_thinking_modes_supported(
         &self,
         patch: &Map<String, Value>,

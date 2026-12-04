@@ -260,6 +260,30 @@ pub struct RemoteUiEffectiveSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EffectiveGenerationSettingsResponse<P = RemoteUiEffectiveSettings> {
+    pub settings_version: u64,
+    pub effective: P,
+}
+
+// The wire projection retains the selector's provenance and extensions.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveGenerationProjection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_title: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_switch_compaction: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit_message: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_refinement: Option<Value>,
+}
+
+pub type EffectiveGenerationSettingsWireResponse =
+    EffectiveGenerationSettingsResponse<EffectiveGenerationProjection>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemotePathSettings {
     pub pinned_project_paths: Vec<String>,
     pub browse_start_path: String,
@@ -986,6 +1010,24 @@ fn normalize_remote_telegram_status(value: &Value) -> Option<RemoteTelegramStatu
     })
 }
 
+pub fn normalize_effective_generation_settings_response(
+    value: &Value,
+) -> Result<Option<EffectiveGenerationSettingsResponse>, InvalidExecutorId> {
+    let Some(raw) = value.as_object() else {
+        return Ok(None);
+    };
+    let settings_version = non_negative_int(field(raw, "settingsVersion"));
+    let effective = normalize_remote_ui_effective_settings(field(raw, "effective"))?;
+    Ok(settings_version
+        .zip(effective)
+        .map(
+            |(settings_version, effective)| EffectiveGenerationSettingsResponse {
+                settings_version,
+                effective,
+            },
+        ))
+}
+
 pub fn normalize_remote_settings_snapshot(
     value: &Value,
 ) -> Result<Option<RemoteSettingsSnapshot>, InvalidExecutorId> {
@@ -1045,6 +1087,44 @@ pub fn normalize_remote_settings_snapshot(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn normalizes_versioned_effective_generation_independently_of_settings() {
+        let input = json!({
+            "settingsVersion": 7,
+            "effective": {"chatTitle": {
+                "enabled": false, "agentId": "codex", "model": "gpt-5.5", "thinkingMode": "medium"
+            }}
+        });
+        assert_eq!(
+            json!(
+                normalize_effective_generation_settings_response(&input)
+                    .unwrap()
+                    .unwrap()
+            ),
+            input
+        );
+        let empty = json!({"settingsVersion": 0, "effective": {}});
+        assert_eq!(
+            json!(
+                normalize_effective_generation_settings_response(&empty)
+                    .unwrap()
+                    .unwrap()
+            ),
+            empty
+        );
+        for invalid in [
+            json!({"effective": {}}),
+            json!({"settingsVersion": 1}),
+            json!({"settingsVersion": -1, "effective": {}}),
+        ] {
+            assert!(
+                normalize_effective_generation_settings_response(&invalid)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
 
     #[test]
     fn executor_path_preference_patches_accept_only_explicit_mutable_fields() {
