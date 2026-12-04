@@ -11,6 +11,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'claude-scripted-steering-protocol': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
   'codex-schema-compatibility': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
   'codex-history-api': 'Direct pinned CLI history API; no Garcon executor dispatch.',
+  'codex-scripted-fork-projection-race': 'Coordinates two local Codex processes at the SQLite writer lock; exercised on both stacks.',
   'codex-native-shutdown': 'Direct pinned CLI process cleanup; no Garcon executor dispatch.',
   'pi-model-discovery': 'Direct pinned CLI catalog fixtures; no Garcon executor dispatch.',
   'pi-session-projection': 'Compares native JSONL projection to the pinned Pi SDK.',

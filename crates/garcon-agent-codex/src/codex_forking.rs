@@ -197,12 +197,16 @@ fn is_unsupported_paginated_fork(error: &(dyn Error + 'static)) -> bool {
     error
         .downcast_ref::<CodexAppServerRpcError>()
         .is_some_and(|error| {
-            error.code.0 == -32601.0 || {
-                let message = error.message.to_lowercase();
-                ["paginated_threads", "paginated threads", "not supported"]
-                    .iter()
-                    .any(|pattern| message.contains(pattern))
-            }
+            error.code.0 == -32601.0
+                || (!error
+                    .message
+                    .starts_with("failed to prepare paginated fork: ")
+                    && {
+                        let message = error.message.to_lowercase();
+                        ["paginated_threads", "paginated threads", "not supported"]
+                            .iter()
+                            .any(|pattern| message.contains(pattern))
+                    })
         })
 }
 

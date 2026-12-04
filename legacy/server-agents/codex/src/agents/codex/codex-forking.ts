@@ -109,13 +109,29 @@ export function isCodexThreadNotFound(error: unknown): boolean {
     );
 }
 
+export function classifyCodexForkRpcError(error: unknown, sourceThreadId: string, atPoint: boolean): unknown {
+  // Codex 0.171.0 reports a concurrent projection's stale checkpoint before creating the child.
+  // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/thread-store/src/local/thread_history.rs#L125-L145
+  // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/app-server/src/request_processors/thread_processor.rs#L5628-L5643
+  if (!(error instanceof CodexAppServerRpcError) || error.code !== -32603
+    || error.message !== `failed to prepare paginated fork: thread-store internal error: thread history projection for ${sourceThreadId} is behind durable rollout`) {
+    return error;
+  }
+  return atPoint ? missingNativePoint() : new AgentIntegrationError(
+    'SOURCE_REVISION_CHANGED',
+    'Source transcript changed while the fork was being created',
+    true,
+  );
+}
+
 function isUnsupportedPaginatedFork(error: unknown): boolean {
   if (error instanceof AgentIntegrationError) {
     return error.code === 'OPERATION_UNSUPPORTED';
   }
   if (error instanceof CodexAppServerRpcError) {
     return error.code === -32601
-      || /paginated_threads|paginated threads|not supported/i.test(error.message);
+      || (!error.message.startsWith('failed to prepare paginated fork: ')
+        && /paginated_threads|paginated threads|not supported/i.test(error.message));
   }
   if (!error || typeof error !== 'object') return false;
   const value = error as Record<string, unknown>;

@@ -37,7 +37,7 @@ jobs:
       - name: Install the shells the Shell suites run
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends zsh fish
+          sudo apt-get install --yes --no-install-recommends zsh fish strace
           zsh --version
           fish --version
 
@@ -88,6 +88,11 @@ jobs:
 
       - name: Build the Rust workspace
         run: cargo build --locked --release --workspace
+
+      - name: Exercise Codex history contention on the native stack
+        env:
+          GARCON_TEST_CONTROLLER: rust
+        run: bun test --max-concurrency=1 integration-tests/tests/server/codex-scripted-fork-projection-race.test.ts
 
       - name: Exercise the native worker in both dial directions
         env:
