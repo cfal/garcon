@@ -666,7 +666,7 @@ impl RemoteProducerConsumer for BindingConsumer {
 
     fn binding_lost(&self, binding: AgentProducerBinding, mut error: AgentRunFailureDetail) {
         error.message = Some(
-            "Agent output exceeded the controller's intake. The turn may still be running on the executor. Reload from native history after it finishes to recover missing output."
+            "The turn was stopped because the controller could not keep up with its output. Reload from native history to recover any output the provider recorded."
                 .into(),
         );
         self.retire_binding(binding, error);

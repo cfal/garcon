@@ -258,9 +258,12 @@ It allows 32 MiB per chat and 64 MiB per workspace, two worker retention
 targets. This does not guarantee admission for a replay above the soft
 target, data the worker evicted while the controller still held it, or more
 than two simultaneous full targets.
-An overload closes only that binding, requests its close on the worker and
-records the existing lost-session outcome after the admitted prefix. It does
-not acknowledge the refused frame. A closed-ingress refusal retires admission
+An overload retires ingress for only that binding and immediately requests
+the existing producer close on the worker, which aborts the active native
+operation on that binding. The controller still commits the admitted prefix
+in order, then records one uncertain outcome directing the user to Reload
+from native history. It does not acknowledge the refused frame. A
+closed-ingress refusal retires admission
 without reporting overload or sending a duplicate close; the admitted prefix
 can still settle and be acknowledged on its session. Closing the underlying
 lease or replacing the binding invalidates outstanding admissions.
