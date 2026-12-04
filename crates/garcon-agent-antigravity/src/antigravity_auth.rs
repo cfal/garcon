@@ -1,7 +1,8 @@
 //! Ports `agents/antigravity/antigravity-auth.ts`.
 
 use std::{
-    cell::RefCell, collections::HashMap, ffi::OsString, process::Stdio, rc::Rc, time::Duration,
+    cell::RefCell, collections::HashMap, error::Error, ffi::OsString, process::Stdio, rc::Rc,
+    time::Duration,
 };
 
 use garcon_agents_common::{
@@ -14,7 +15,10 @@ use garcon_agents_common::{
     auth::cli_login_controller::CliLoginCommand,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
-use garcon_base::event_loop::microtask_hop;
+use garcon_base::{
+    errors::{SharedDiagnosticError, error_metadata, is_abort_error},
+    event_loop::microtask_hop,
+};
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -37,17 +41,50 @@ use crate::{
 
 const AUTHENTICATE_PROBE_TIMEOUT_MS: u64 = 10_000;
 pub const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
+const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 struct Listing {
-    result: AntigravityCliResult,
+    result: Result<AntigravityCliResult, Rc<dyn Error>>,
     listed_at: Instant,
 }
 
 impl Listing {
-    fn recent(&self) -> bool {
-        self.listed_at.elapsed() < MODEL_LISTING_REUSE
+    fn successful(&self) -> bool {
+        self.result
+            .as_ref()
+            .is_ok_and(|result| result.exit_code == Some(0))
     }
+
+    fn recent(&self) -> bool {
+        let limit = if self.successful() {
+            MODEL_LISTING_REUSE
+        } else {
+            MODEL_LISTING_FAILURE_COOLDOWN
+        };
+        self.listed_at.elapsed() < limit
+    }
+
+    fn outcome(&self) -> ExecutorResult<AntigravityCliResult> {
+        self.result.clone().map_err(listing_error)
+    }
+}
+
+fn listing_error(error: Rc<dyn Error>) -> Box<dyn Error> {
+    if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+        return Box::new(error.clone());
+    }
+    let metadata = error_metadata(error.as_ref());
+    Box::new(SharedDiagnosticError::new(error.clone(), metadata))
+}
+
+fn uncached_listing_error(error: &(dyn Error + 'static)) -> bool {
+    is_abort_error(error)
+        || error
+            .downcast_ref::<AgentIntegrationError>()
+            .is_some_and(|error| {
+                matches!(error.code, Code::BINARY_NOT_FOUND | Code::INVALID_SETTINGS)
+            })
 }
 
 pub(crate) struct AntigravityProbes {
@@ -88,23 +125,26 @@ impl AntigravityProbes {
                     .as_ref()
                     .map(AcpShutdown::admit)
                     .transpose()?;
-                let result = run_antigravity_models(&config, MODELS_TIMEOUT).await;
+                let result = run_antigravity_models(&config, MODELS_TIMEOUT)
+                    .await
+                    .map_err(Rc::from);
                 microtask_hop().await;
                 let mut listings = listings.borrow_mut();
-                if let Ok(listing) = &result
-                    && listing.exit_code == Some(0)
+                if result
+                    .as_ref()
+                    .is_err_and(|error: &Rc<dyn Error>| uncached_listing_error(error.as_ref()))
                 {
+                    listings.remove(&key);
+                } else {
                     listings.insert(
                         key,
                         Listing {
-                            result: listing.clone(),
+                            result: result.clone(),
                             listed_at: Instant::now(),
                         },
                     );
-                } else {
-                    listings.remove(&key);
                 }
-                result
+                result.map_err(listing_error)
             })
         })
     }
@@ -117,9 +157,12 @@ impl AntigravityProbes {
         let listing = self.listings.borrow().get(&key).cloned();
         if let Some(listing) = listing {
             if !listing.recent() {
+                if !listing.successful() {
+                    return self.refresh_listing(&key).await;
+                }
                 drop(self.refresh_listing(&key));
             }
-            return Ok(listing.result);
+            return listing.outcome();
         }
         self.refresh_listing(&key).await
     }
@@ -132,9 +175,12 @@ impl AntigravityProbes {
             .get(&key)
             .filter(|listing| listing.recent())
             .cloned();
+        if let Some(failed) = recent.as_ref().filter(|listing| !listing.successful()) {
+            return failed.outcome();
+        }
         let refreshed = self.refresh_listing(&key);
         if let Some(recent) = recent {
-            return Ok(recent.result);
+            return recent.outcome();
         }
         wait_unless_aborted(refreshed, Some(signal)).await
     }

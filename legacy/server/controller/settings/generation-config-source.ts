@@ -1,6 +1,12 @@
 import type { AgentCatalogEntry, AgentModelOption } from '../../../../contract/agents.js';
+import { GENERATION_UI_SETTING_KEYS, generationSelectionExecutorError } from '../../../../contract/settings.js';
 import { errorMessage } from '../../common/errors.js';
 import { createLogger } from '../../common/log.js';
+import type { AgentRegistryServiceContract } from '../agents/registry.js';
+import {
+  generationAvailabilityAgents, generationCatalogNeeded, needsGenerationAvailability, resolveEffectiveGenerationConfig,
+} from './generation-effective.js';
+import type { UiSettings } from './types.js';
 
 const logger = createLogger('settings:generation-config-source');
 
@@ -159,4 +165,63 @@ export async function resolveGenerationContextsForSelections(
 
   const discovered = await waitForPromiseWithSignal(resolveGenerationContext(source), signal);
   return explicitSelections.map((isExplicit) => isExplicit ? emptyGenerationContext() : discovered);
+}
+
+export type SettingsGenerationDiscovery = Pick<AgentRegistryServiceContract,
+  'localGenerationInventory' | 'getAgentAuthStatusMap' | 'getAgentReadinessMap' | 'getAgentCatalogEntry'>;
+
+async function settingsDiscoveryFact<T>(facet: string, read: () => T | Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    logger.warn(`generation ${facet} discovery failed:`, errorMessage(error));
+    return fallback;
+  }
+}
+
+export async function resolveSettingsGenerationContexts(source: SettingsGenerationDiscovery, ui: UiSettings): Promise<GenerationContext[]> {
+  const demand = GENERATION_UI_SETTING_KEYS.map(key => {
+    const persisted = ui[key];
+    return hasExplicitGenerationSelection(persisted) || generationSelectionExecutorError(persisted)
+      ? null
+      : { persisted, availability: needsGenerationAvailability(persisted, key === 'chatTitle') };
+  });
+  const empty = emptyGenerationContext();
+  if (demand.every(selection => selection === null)) return demand.map(() => empty);
+
+  const inventory = await settingsDiscoveryFact<ReturnType<SettingsGenerationDiscovery['localGenerationInventory']>>(
+    'model', () => source.localGenerationInventory(), new Map(),
+  );
+  const generationByAgent = Object.fromEntries(
+    [...inventory].flatMap(([id, generation]) => generation ? [[id, generation] as const] : []),
+  );
+  const availabilityAgents = generationAvailabilityAgents(generationByAgent);
+  const context: GenerationContext = {
+    ...empty,
+    generationByAgent,
+    // The no-ready-agent fallback uses inventory keys even when no models were listed.
+    modelsByAgent: Object.fromEntries([...inventory.keys()].map(id => [id, []])),
+  };
+  if (availabilityAgents.size && demand.some(selection => selection?.availability)) {
+    const auth = await settingsDiscoveryFact('auth', () => source.getAgentAuthStatusMap(undefined, availabilityAgents), {});
+    const readiness = await settingsDiscoveryFact('readiness', () => source.getAgentReadinessMap(auth, undefined, availabilityAgents), {});
+    context.authByAgent = authByAgentFromRaw(auth);
+    context.readinessByAgent = readinessByAgentFromRaw(readiness);
+  }
+
+  const catalogs = new Set<string>();
+  for (const selection of demand) {
+    if (!selection) continue;
+    const { agentId } = resolveEffectiveGenerationConfig({ ...context, persisted: selection.persisted });
+    if (inventory.has(agentId) && generationCatalogNeeded(selection.persisted, agentId, generationByAgent)) {
+      catalogs.add(agentId);
+    }
+  }
+  const entries = await settingsDiscoveryFact('model', () => Promise.all(
+    [...catalogs].map(id => source.getAgentCatalogEntry(id)),
+  ), []);
+  for (const entry of entries) {
+    if (entry) context.modelsByAgent[entry.id] = entry.models;
+  }
+  return demand.map(selection => selection ? context : empty);
 }

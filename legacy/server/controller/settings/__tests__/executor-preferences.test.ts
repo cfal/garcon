@@ -6,7 +6,7 @@ import { SettingsStore } from '../store.js';
 import { GENERATION_UI_SETTING_KEYS, normalizeRemoteSettingsSnapshot, parseExecutorProjectPreferences } from '../../../../../contract/settings.js';
 import { resolveEffectiveGenerationConfig } from '../generation-effective.js';
 import { buildRemoteSettingsSnapshot } from '../remote-snapshot.js';
-import type { AgentRegistryServiceContract } from '../../agents/registry.js';
+import type { SettingsGenerationDiscovery } from '../generation-config-source.js';
 
 const EXECUTOR = '22222222-2222-4222-8222-222222222222';
 const roots: string[] = [];
@@ -98,8 +98,9 @@ test.each([
   const agents = {
     getAgentAuthStatusMap: async () => ({ localagent: { authenticated: true } }),
     getAgentReadinessMap: async () => ({}),
-    getAgentCatalogEntries: async () => [],
-  } satisfies Pick<AgentRegistryServiceContract, 'getAgentAuthStatusMap' | 'getAgentReadinessMap' | 'getAgentCatalogEntries'>;
+    getAgentCatalogEntry: async () => null,
+    localGenerationInventory: () => new Map(),
+  } satisfies SettingsGenerationDiscovery;
   const snapshot = await buildRemoteSettingsSnapshot({ settings, agents, projectBasePath: '/project' });
   const parsed = normalizeRemoteSettingsSnapshot(snapshot);
   expect(parsed).not.toBeNull();

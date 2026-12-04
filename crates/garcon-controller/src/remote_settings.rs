@@ -18,7 +18,8 @@ use garcon_contract::{
 use garcon_execution::{
     directory::AgentDirectory,
     generation_config_source::{
-        GenerationDiscoveryAgents, resolve_generation_contexts_for_selections,
+        AgentGenerationSource, GenerationContext, SettingsGenerationDiscovery,
+        resolve_generation_contexts_for_selections, resolve_settings_generation_contexts,
     },
     generation_effective::{resolve_effective_generation_config, resolve_generation_ui_snapshot},
 };
@@ -44,7 +45,7 @@ pub(crate) struct WorkspaceSettings {
     pub settings: Rc<SettingsStore>,
     pub telegram: Rc<TelegramSettingsStore>,
     pub project_base_path: String,
-    pub discovery: Rc<dyn GenerationDiscoveryAgents>,
+    pub discovery: Rc<AgentGenerationSource>,
     pub directory: Rc<AgentDirectory>,
     pub search: Rc<TranscriptSearchSettingsCoordinator>,
 }
@@ -59,7 +60,7 @@ impl RemoteSettingsSource for WorkspaceSettings {
             version: snapshot.remote_settings_version,
             features: snapshot.features,
             ui: ui.as_object().cloned().unwrap_or_default(),
-            ui_effective: effective_settings(ui, self.discovery.clone()).await?,
+            ui_effective: effective_settings(ui, self.discovery.as_ref()).await?,
             paths: RemotePathSettings {
                 pinned_project_paths: sorted_pinned_project_paths(&paths["pinnedProjectPaths"]),
                 browse_start_path: paths["browseStartPath"].as_str().unwrap_or_default().into(),
@@ -85,13 +86,18 @@ impl RemoteSettingsSource for WorkspaceSettings {
 
 async fn effective_settings(
     ui: &Value,
-    discovery: Rc<dyn GenerationDiscoveryAgents>,
+    discovery: &dyn SettingsGenerationDiscovery,
+) -> ExecutorResult<EffectiveSettings> {
+    let contexts = resolve_settings_generation_contexts(discovery, ui).await?;
+    effective_settings_from_context(ui, &contexts)
+}
+
+fn effective_settings_from_context(
+    ui: &Value,
+    contexts: &[GenerationContext; GENERATION_UI_SETTING_KEYS.len()],
 ) -> ExecutorResult<EffectiveSettings> {
     let selections = GENERATION_UI_SETTING_KEYS.map(|key| &ui[key]);
-    let contexts = resolve_generation_contexts_for_selections(discovery, &selections, None).await?;
-    let [title, compaction, commit, refinement] = contexts.as_slice() else {
-        return Err("Generation discovery returned the wrong number of contexts".into());
-    };
+    let [title, compaction, commit, refinement] = contexts;
     let mut effective_compaction = resolve_generation_ui_snapshot(selections[1], compaction)?;
     if let Some(Value::Object(fields)) = &mut effective_compaction {
         fields.insert(

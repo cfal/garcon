@@ -136,6 +136,8 @@ For a standalone worker, put the project, location, and container credential pat
 
 When the executor can launch agy with the configured authentication method, the first catalog entry is **Default** (`default`), even when `agy models` exits unsuccessfully or returns no IDs. A missing or unlaunchable binary, or an invalid method, leaves no selectable models. A new chat without a model override uses the native default, not the first model printed by `agy models`. On an existing chat, omitting the override keeps the saved selection; explicitly select **Default** to return to the native default learned for that project. A resumed session reports only its current model. When no default has been learned for the project since executor startup, Default keeps the current model rather than opening an empty conversation to discover another one.
 
+Failed model listings have a 15-second retry cooldown on the executor. Signing in through Garcon clears it when the CLI reports success, and the subsequent login confirmation refreshes the aggregate picker response. An external sign-in does not invalidate either cache; a fresh listing can retry after the cooldown, and an already cached picker response still uses its normal expiry.
+
 Permission modes:
 
 | Garcon | `mode` option | Approval handling |

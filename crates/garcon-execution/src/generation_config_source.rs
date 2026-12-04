@@ -1,6 +1,6 @@
 //! Ports `legacy/server/controller/settings/generation-config-source.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::try_join_all;
@@ -8,18 +8,25 @@ use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::{AgentCatalogEntry, AgentGeneration, AgentModelOption},
+    settings::{GENERATION_UI_SETTING_KEYS, generation_selection_executor_error},
 };
 use garcon_interface::integration::AgentIntegration;
 use garcon_js::trim;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    catalog_service::AgentCatalogService, directory::AgentDirectory,
-    generation_limits::GenerationRequestSignal, types::ExecutionOperationResult,
+    catalog_service::{AgentCatalogService, AgentModelQuery},
+    directory::AgentDirectory,
+    generation_effective::{
+        generation_catalog_needed, is_auto_candidate, needs_generation_availability,
+        resolve_effective_generation_config,
+    },
+    generation_limits::GenerationRequestSignal,
+    types::ExecutionOperationResult,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -32,6 +39,7 @@ pub struct GenerationContext {
 
 pub type AgentAuthMap = IndexMap<String, AgentAuthStatus>;
 pub type AgentReadinessMap = IndexMap<String, AgentReadinessEntry>;
+pub type GenerationInventory = IndexMap<String, Option<AgentGeneration>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +58,19 @@ pub trait GenerationDiscoveryAgents {
         auth: &AgentAuthMap,
     ) -> ExecutionOperationResult<AgentReadinessMap>;
     async fn get_agent_catalog_entries(&self) -> ExecutionOperationResult<Vec<AgentCatalogEntry>>;
+}
+
+#[async_trait(?Send)]
+pub trait SettingsGenerationDiscovery {
+    fn local_generation_inventory(&self) -> ExecutionOperationResult<GenerationInventory>;
+    async fn auth_for(&self, agents: &HashSet<String>) -> ExecutionOperationResult<AgentAuthMap>;
+    async fn readiness_for(
+        &self,
+        auth: &AgentAuthMap,
+        agents: &HashSet<String>,
+    ) -> ExecutionOperationResult<AgentReadinessMap>;
+    async fn catalog_for(&self, agent: &str)
+    -> ExecutionOperationResult<Option<AgentCatalogEntry>>;
 }
 
 pub struct AgentGenerationSource {
@@ -78,10 +99,19 @@ impl AgentGenerationSource {
         &self,
         executor_id: Option<&str>,
     ) -> ExecutionOperationResult<AgentAuthMap> {
+        self.auth_for_agents(executor_id, None).await
+    }
+
+    async fn auth_for_agents(
+        &self,
+        executor_id: Option<&str>,
+        agents: Option<&HashSet<String>>,
+    ) -> ExecutionOperationResult<AgentAuthMap> {
         let probes = self
             .directory
             .list(executor_id)?
             .into_iter()
+            .filter(|integration| agents.is_none_or(|ids| ids.contains(&integration.descriptor.id)))
             .map(|integration| {
                 let task = spawn_local(async move {
                     let status = integration_auth_status(&integration).await?;
@@ -98,8 +128,20 @@ impl AgentGenerationSource {
         auth: &AgentAuthMap,
         executor_id: Option<&str>,
     ) -> ExecutionOperationResult<AgentReadinessMap> {
+        self.readiness_for_agents(auth, executor_id, None).await
+    }
+
+    async fn readiness_for_agents(
+        &self,
+        auth: &AgentAuthMap,
+        executor_id: Option<&str>,
+        agents: Option<&HashSet<String>>,
+    ) -> ExecutionOperationResult<AgentReadinessMap> {
         let integrations = self.directory.list(executor_id)?;
-        let probes = integrations.into_iter().map(|integration| {
+        let probes = integrations
+            .into_iter()
+            .filter(|integration| agents.is_none_or(|ids| ids.contains(&integration.descriptor.id)))
+            .map(|integration| {
             let catalog = self.catalog.clone();
             let executor = executor_id.map(str::to_owned);
             let status = auth.get(&integration.descriptor.id).cloned();
@@ -138,6 +180,50 @@ impl AgentGenerationSource {
         });
         let readiness = try_join_all(probes).await;
         Ok(readiness?.into_iter().collect())
+    }
+}
+
+#[async_trait(?Send)]
+impl SettingsGenerationDiscovery for AgentGenerationSource {
+    fn local_generation_inventory(&self) -> ExecutionOperationResult<GenerationInventory> {
+        Ok(self
+            .directory
+            .list(None)?
+            .into_iter()
+            .map(|integration| {
+                (
+                    integration.descriptor.id.clone(),
+                    integration
+                        .catalog
+                        .generation()
+                        .map(|generation| AgentGeneration {
+                            priority: generation.priority,
+                            model: generation.model.clone(),
+                        }),
+                )
+            })
+            .collect())
+    }
+
+    async fn auth_for(&self, agents: &HashSet<String>) -> ExecutionOperationResult<AgentAuthMap> {
+        self.auth_for_agents(None, Some(agents)).await
+    }
+
+    async fn readiness_for(
+        &self,
+        auth: &AgentAuthMap,
+        agents: &HashSet<String>,
+    ) -> ExecutionOperationResult<AgentReadinessMap> {
+        self.readiness_for_agents(auth, None, Some(agents)).await
+    }
+
+    async fn catalog_for(
+        &self,
+        agent: &str,
+    ) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
+        self.catalog
+            .get_agent_catalog_entry(agent, AgentModelQuery::default())
+            .await
     }
 }
 
@@ -266,6 +352,79 @@ pub async fn resolve_generation_contexts_for_selections(
             }
         })
         .collect())
+}
+
+pub async fn resolve_settings_generation_contexts(
+    source: &dyn SettingsGenerationDiscovery,
+    ui: &Value,
+) -> ExecutionOperationResult<[GenerationContext; GENERATION_UI_SETTING_KEYS.len()]> {
+    let demand = GENERATION_UI_SETTING_KEYS.map(|key| {
+        let persisted = &ui[key];
+        (!has_explicit_generation_selection(persisted)
+            && generation_selection_executor_error(persisted).is_none())
+        .then_some((
+            persisted,
+            needs_generation_availability(persisted, key == "chatTitle"),
+        ))
+    });
+    if demand.iter().all(Option::is_none) {
+        return Ok(Default::default());
+    }
+
+    let inventory = discovery_result(source.local_generation_inventory(), "model");
+    let mut context = GenerationContext {
+        generation_by_agent: inventory
+            .iter()
+            .filter_map(|(id, generation)| Some((id.clone(), generation.clone()?)))
+            .collect(),
+        // The no-ready-agent fallback uses inventory keys even when no models were listed.
+        models_by_agent: inventory
+            .keys()
+            .map(|id| (id.clone(), Vec::new()))
+            .collect(),
+        ..GenerationContext::default()
+    };
+    let agents: HashSet<_> = context
+        .generation_by_agent
+        .iter()
+        .filter(|(_, generation)| is_auto_candidate(generation))
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !agents.is_empty()
+        && demand
+            .iter()
+            .flatten()
+            .any(|(_, availability)| *availability)
+    {
+        let auth = discovery_result(source.auth_for(&agents).await, "auth");
+        let readiness = discovery_result(source.readiness_for(&auth, &agents).await, "readiness");
+        context.auth_by_agent = auth
+            .into_iter()
+            .map(|(id, status)| (id, status.authenticated))
+            .collect();
+        context.readiness_by_agent = readiness
+            .into_iter()
+            .map(|(id, status)| (id, status.ready))
+            .collect();
+    }
+
+    let mut catalogs = IndexSet::new();
+    for (persisted, _) in demand.iter().flatten() {
+        let selected = resolve_effective_generation_config(persisted, &context)?;
+        if inventory.contains_key(&selected.agent_id)
+            && generation_catalog_needed(persisted, &selected.agent_id, &context)
+        {
+            catalogs.insert(selected.agent_id);
+        }
+    }
+    let entries = discovery_result(
+        try_join_all(catalogs.iter().map(|id| source.catalog_for(id))).await,
+        "model",
+    );
+    for entry in entries.into_iter().flatten() {
+        context.models_by_agent.insert(entry.id, entry.models);
+    }
+    Ok(demand.map(|selection| selection.map(|_| context.clone()).unwrap_or_default()))
 }
 
 async fn discover(

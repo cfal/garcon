@@ -201,14 +201,25 @@ printf '%s\\tModel\\n' "$(cat model)"
     }
   });
 
-  it('runs agy again after a failed listing so sign-in changes surface', async () => {
+  it('retries a failed listing after a short cooldown so external sign-in surfaces', async () => {
     await using dir = await mkdtempDisposable(join(tmpdir(), 'agy-models-failure-'));
     const { probes, runs } = await fakeAgy(dir.path);
-    await writeFile(join(dir.path, 'fail'), '');
-    expect((await probes.listModels()).exitCode).toBe(1);
-    await rm(join(dir.path, 'fail'));
-    expect((await probes.listModels()).stdout).toBe('model-a\tModel\n');
-    expect(await runs()).toBe(2);
+    const start = Date.now();
+    try {
+      setSystemTime(start);
+      await writeFile(join(dir.path, 'fail'), '');
+      expect((await probes.listModels()).exitCode).toBe(1);
+      await rm(join(dir.path, 'fail'));
+      setSystemTime(start + 14_999);
+      expect((await probes.listModels()).exitCode).toBe(1);
+      expect((await probes.runModels()).exitCode).toBe(1);
+      expect(await runs()).toBe(1);
+      setSystemTime(start + 15_000);
+      expect((await probes.listModels()).stdout).toBe('model-a\tModel\n');
+      expect(await runs()).toBe(2);
+    } finally {
+      setSystemTime();
+    }
   });
 
   it('reports a sign-out within the reuse window after at most one stale status', async () => {
