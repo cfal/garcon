@@ -65,64 +65,33 @@ export async function readSearchRebuildProgress(repoRoot: string, lane: Lane): P
 }
 
 type ObjectValue = Record<string, Json>;
+type Side = 'expected' | 'actual';
+type Problem = { kind: 'problem'; difference: Difference };
 
 const object = (value: Json | undefined): ObjectValue => isObject(value) ? value : {};
 const statusOf = (frame: Json | undefined): ObjectValue => object(object(frame).status);
 const phaseOf = (frame: Json | undefined): Json | undefined => statusOf(frame).phase;
 const redactedTime = (frame: Json | undefined): boolean => statusOf(frame).updatedAt === '{{timestamp}}';
+const statusPayloads = (trace: ObjectValue) => object(object(trace.broadcasts)[SEARCH_STATUS_GROUP]);
+const statusPath = (socket: string) => childPath(childPath('$.broadcasts', SEARCH_STATUS_GROUP), socket);
 
-type Side = 'expected' | 'actual';
-type Invalid = (path: string, expected: string, actual: Json | undefined) => Difference;
-type Malformed = { kind: 'malformed'; difference: Difference };
+function problem(side: Side, socket: string, path: string, expected: string, actual: Json | undefined): Problem {
+  return { kind: 'problem', difference: {
+    path, kind: 'value', expected: `${expected} (${side} socket ${socket})`, actual: JSON.stringify(actual) ?? '<missing>',
+  } };
+}
 
-interface DiscoveredSpan {
+interface AnchoredSpan {
   socket: string;
   frames: Json[];
   entry: number;
   end: number;
+  start: TranscriptSearchStatusV1 & { resync: NonNullable<TranscriptSearchStatusV1['resync']> };
+  catalog: number;
 }
 
-interface DiscoveredHistory {
-  side: Side;
-  trace: ObjectValue;
-  spans: DiscoveredSpan[];
-}
-
-interface ValidatedSpan extends DiscoveredSpan {
+interface HealthySpan extends AnchoredSpan {
   statuses: TranscriptSearchStatusV1[];
-}
-
-interface ValidatedHistory extends Omit<DiscoveredHistory, 'spans'> {
-  kind: 'valid';
-  spans: ValidatedSpan[];
-  peerStatuses: TranscriptSearchStatusV1[];
-}
-
-const statusPayloads = (trace: ObjectValue) => object(object(trace.broadcasts)[SEARCH_STATUS_GROUP]);
-const statusPath = (socket: string) => childPath(childPath('$.broadcasts', SEARCH_STATUS_GROUP), socket);
-const invalidOn = (side: Side, socket: string): Invalid => (path, expected, actual) => ({
-  path, kind: 'value', expected: `${expected} (${side} socket ${socket})`, actual: JSON.stringify(actual) ?? '<missing>',
-});
-
-function discoverHistory(value: Json | undefined, side: Side): DiscoveredHistory {
-  const trace = object(value);
-  const spans: DiscoveredSpan[] = [];
-  for (const [socket, frames] of Object.entries(statusPayloads(trace))) {
-    if (!Array.isArray(frames)) continue;
-    for (let index = 0; index < frames.length;) {
-      if (phaseOf(frames[index]) !== 'rebuilding') { index++; continue; }
-      const entry = index++;
-      let resync = statusOf(frames[entry]).resync !== null;
-      // A damaged phase does not prove that the resync ended.
-      for (; index < frames.length; index++) {
-        const phase = phaseOf(frames[index]);
-        if (phase === 'ready' || phase === 'disabled' || phase === 'opening' || phase === 'degraded' || phase === 'failed') break;
-        if (phase === 'rebuilding' && statusOf(frames[index]).resync !== null) resync = true;
-      }
-      if (resync) spans.push({ socket, frames, entry, end: Math.min(index, frames.length - 1) });
-    }
-  }
-  return { trace, side, spans };
 }
 
 function readStatus(frame: Json): TranscriptSearchStatusV1 | undefined {
@@ -130,52 +99,48 @@ function readStatus(frame: Json): TranscriptSearchStatusV1 | undefined {
   const status = statusOf(frame);
   if (Object.keys(envelope).length !== 2 || envelope.type !== TYPE) return;
   // Validate the redacted publication time without changing the value used for anchor comparison.
-  const candidate = status.updatedAt === '{{timestamp}}' ? { ...status, updatedAt: '1970-01-01T00:00:00.000Z' } : status;
+  const candidate = redactedTime(frame) ? { ...status, updatedAt: '1970-01-01T00:00:00.000Z' } : status;
   if (isTranscriptSearchStatusV1(candidate)) return candidate;
-}
-
-function validateFrames(frames: Json[], side: Side, socket: string, entry: number, end: number): TranscriptSearchStatusV1[] | Malformed {
-  const invalid = invalidOn(side, socket);
-  const path = statusPath(socket);
-  const statuses: TranscriptSearchStatusV1[] = [];
-  for (let i = entry; i <= end; i++) {
-    const frame = frames[i]!;
-    const item = childPath(path, i);
-    const status = readStatus(frame);
-    if (!status) return { kind: 'malformed', difference: invalid(item, 'an exact V1 search status envelope', frame) };
-    if (status.activeChat !== null && status.queuedJobs === 0) {
-      return { kind: 'malformed', difference: invalid(`${item}.status.queuedJobs`, 'a queued job for the active chat', status.queuedJobs) };
-    }
-    statuses.push(status);
-  }
-  return statuses;
-}
-
-function validateHistory(raw: DiscoveredHistory, peerSocket?: string): ValidatedHistory | Malformed {
-  const { side, trace } = raw;
-  const spans: ValidatedSpan[] = [];
-  for (const span of raw.spans) {
-    const statuses = validateFrames(span.frames, side, span.socket, span.entry, span.end);
-    if (!Array.isArray(statuses)) return statuses;
-    spans.push({ ...span, statuses });
-  }
-  let peerStatuses: TranscriptSearchStatusV1[] = [];
-  if (peerSocket) {
-    const peer = statusPayloads(trace)[peerSocket];
-    if (peer !== undefined) {
-      if (!Array.isArray(peer)) return { kind: 'malformed', difference: invalidOn(side, peerSocket)(
-        statusPath(peerSocket), 'an array of search status frames', peer) };
-      const statuses = validateFrames(peer, side, peerSocket, 0, peer.length - 1);
-      if (!Array.isArray(statuses)) return statuses;
-      peerStatuses = statuses;
-    }
-  }
-  return { kind: 'valid', side, trace, spans, peerStatuses };
 }
 
 function healthyCatalog({ chats, lastErrorCode }: TranscriptSearchStatusV1, catalog: number): boolean {
   return chats.total === catalog && chats.failed === 0 && lastErrorCode === null
     && chats.indexed + chats.pending + chats.unindexed === catalog;
+}
+
+function findHealthySpan(frames: Json[], socket: string, declaredCatalog?: number): HealthySpan | undefined {
+  let match: AnchoredSpan | undefined;
+  for (let entry = 1; entry < frames.length; entry++) {
+    if (phaseOf(frames[entry]) !== 'rebuilding') continue;
+    const previous = readStatus(frames[entry - 1]!);
+    if (!previous || previous.phase === 'rebuilding') continue;
+    const start = readStatus(frames[entry]!);
+    if (!start?.resync) continue;
+    const catalog = start.chats.total;
+    if (catalog === 0 || (declaredCatalog !== undefined && declaredCatalog !== catalog)
+      || !healthyCatalog(start, catalog) || start.queuedJobs > 1) continue;
+    let end = entry + 1;
+    for (; end < frames.length; end++) {
+      const phase = phaseOf(frames[end]);
+      if (phase === 'ready' || phase === 'disabled' || phase === 'opening' || phase === 'degraded' || phase === 'failed') break;
+    }
+    if (end === frames.length) continue;
+    const ready = readStatus(frames[end]!);
+    if (!ready || ready.phase !== 'ready' || !healthyCatalog(ready, catalog) || ready.chats.indexed !== catalog
+      || ready.resync !== null || ready.queuedJobs !== 0 || ready.backlogRows !== 0 || ready.activeChat !== null) continue;
+    if (match) return; // Competing healthy anchors are not a unique observation.
+    match = { socket, frames, entry, end, catalog, start: { ...start, resync: start.resync } };
+  }
+  if (!match) return;
+  const redacted = redactedTime(frames[match.entry]);
+  const statuses: TranscriptSearchStatusV1[] = [];
+  for (let i = match.entry; i <= match.end; i++) {
+    const frame = frames[i]!;
+    const status = readStatus(frame);
+    if (!status || redactedTime(frame) !== redacted) return;
+    statuses.push(status);
+  }
+  return { ...match, statuses };
 }
 
 function settingsRevision(event: Json | undefined): number | undefined {
@@ -215,46 +180,58 @@ function observedSockets(trace: ObjectValue): Set<string> {
   ]);
 }
 
+const plain = { kind: 'unchanged' } as const;
+
 interface SpanProjection {
+  anchorTuples: readonly [Json, Json];
   withoutSamples: () => ObjectValue;
-  isolated: () => boolean;
 }
 
-function readProjection(trace: ObjectValue, { socket, frames, entry, end }: ValidatedSpan, invalid: Invalid): SpanProjection | Malformed {
+function readIsolatedProjection(trace: ObjectValue, { socket, frames, entry, end }: HealthySpan, side: Side):
+  SpanProjection | Problem | typeof plain {
+  const receive = object(trace.receiveOrder);
+  const received = receive[socket];
+  if (!Array.isArray(received)) return plain;
+  const positions = received.flatMap((event, i) => Array.isArray(event) && event[1] === TYPE ? [i] : []);
+  const receivePath = childPath('$.receiveOrder', socket);
+  if (positions.length !== frames.length) {
+    return problem(side, socket, receivePath, 'one receive tuple per search status', received);
+  }
+  const start = positions[entry]!;
+  const ready = positions[end]!;
+  const dropped = new Set(positions.slice(entry + 1, end));
+  const tupleProblem = (index: number, phase: Json) => {
+    const slot = positions[index]!;
+    const tuple = received[slot];
+    if (!Array.isArray(tuple) || tuple.length !== 3 || tuple[0] !== null || tuple[2] !== phase) {
+      return problem(side, socket, childPath(receivePath, slot), 'the matching receive tuple', tuple);
+    }
+  };
+  // Each anchor is bound to its own socket's status ordinal, not the other history's raw offset.
+  const contradictoryAnchor = tupleProblem(entry, 'rebuilding') ?? tupleProblem(end, 'ready');
+  if (contradictoryAnchor) return contradictoryAnchor;
+  if (!isolatedWindow(trace, socket, received, start, ready, dropped)) return plain;
+
   const tracks = object(trace.chatOrder);
   const track = object(tracks[TYPE]);
   const scopes = object(track[socket]);
   const events = scopes.global;
-  const receive = object(trace.receiveOrder);
-  const received = receive[socket];
   const trackPath = childPath(childPath(childPath('$.chatOrder', TYPE), socket), 'global');
-  const receivePath = childPath('$.receiveOrder', socket);
-  const positions = Array.isArray(received)
-    ? received.flatMap((event, i) => Array.isArray(event) && event[1] === TYPE ? [i] : []) : [];
   if (!Array.isArray(events) || Object.keys(scopes).length !== 1 || events.length !== frames.length) {
-    return { kind: 'malformed', difference: invalid(trackPath, 'one global track event per search status', track[socket]) };
-  }
-  if (!Array.isArray(received) || positions.length !== frames.length) {
-    return { kind: 'malformed', difference: invalid(receivePath, 'one receive tuple per search status', received) };
+    return problem(side, socket, trackPath, 'one global track event per search status', track[socket]);
   }
   for (const [i, frame] of frames.entries()) {
     const phase = phaseOf(frame) ?? null;
+    const contradiction = tupleProblem(i, phase);
+    if (contradiction) return contradiction;
     const event = events[i];
     if (!isObject(event) || Object.keys(event).length !== 3 || event.type !== TYPE || event.chat !== null || event.detail !== phase) {
-      return { kind: 'malformed', difference: invalid(childPath(trackPath, i), 'the matching global status event', event) };
-    }
-    const slot = positions[i]!;
-    const tuple = received[slot];
-    if (!Array.isArray(tuple) || tuple.length !== 3 || tuple[0] !== null || tuple[2] !== phase) {
-      return { kind: 'malformed', difference: invalid(childPath(receivePath, slot), 'the matching receive tuple', tuple) };
+      return problem(side, socket, childPath(trackPath, i), 'the matching global status event', event);
     }
   }
   const kept = (values: Json[]) => [...values.slice(0, entry + 1), ...values.slice(end)];
-  const dropped = new Set(positions.slice(entry + 1, end));
-  const left = positions[entry]!;
-  const right = positions[end]!;
   return {
-    isolated: () => isolatedWindow(trace, socket, received, left, right, dropped),
+    anchorTuples: [received[start]!, received[ready]!],
     withoutSamples: () => ({
       ...trace,
       broadcasts: { ...object(trace.broadcasts), [SEARCH_STATUS_GROUP]: { ...statusPayloads(trace), [socket]: kept(frames) } },
@@ -264,95 +241,64 @@ function readProjection(trace: ObjectValue, { socket, frames, entry, end }: Vali
   };
 }
 
-interface HealthySpan extends ValidatedSpan {
-  catalog: number;
-  start: TranscriptSearchStatusV1 & { resync: NonNullable<TranscriptSearchStatusV1['resync']> };
+interface EligibleResync {
+  kind: 'eligible';
+  span: HealthySpan;
+  projection: SpanProjection;
 }
 
-function selectHealthySpan(history: ValidatedHistory, socket: string, declaredCatalog?: number): HealthySpan | undefined {
-  let match: HealthySpan | undefined;
-  for (const span of history.spans) {
-    if (span.socket !== socket || span.entry === 0) continue;
-    const previous = readStatus(span.frames[span.entry - 1]!);
-    if (!previous || previous.phase === 'rebuilding') continue;
-    const start = span.statuses[0]!;
-    const end = span.statuses.at(-1)!;
-    const catalog = start.chats.total;
-    if (!start.resync || catalog === 0 || declaredCatalog !== undefined && declaredCatalog !== catalog
-      || !healthyCatalog(start, catalog) || start.queuedJobs > 1) continue;
-    if (end.phase !== 'ready' || !healthyCatalog(end, catalog) || end.chats.indexed !== catalog
-      || end.resync !== null || end.queuedJobs !== 0 || end.backlogRows !== 0 || end.activeChat !== null
-      || redactedTime(span.frames[span.entry]) !== redactedTime(span.frames[span.end])) continue;
-    if (match) return; // Competing healthy spans cannot establish a unique comparison window.
-    match = { ...span, start: { ...start, resync: start.resync }, catalog };
-  }
-  return match;
-}
-
-interface ScopedPair {
-  kind: 'scoped';
-  socket: string;
-  expected: { span: HealthySpan; projection: SpanProjection };
-  actual: { span: HealthySpan; projection: SpanProjection };
-}
-
-const notTaken = { kind: 'unchanged' } as const;
-
-function takeJurisdiction(left: ValidatedHistory, right: ValidatedHistory, declaration?: SearchRebuildProgress):
-  ScopedPair | Malformed | typeof notTaken {
+function qualifyHistory(value: Json | undefined, side: Side, declaration?: SearchRebuildProgress): EligibleResync | Problem | typeof plain {
+  const trace = object(value);
   const socket = declaration?.socket ?? '1';
-  if (!isSocket(socket)) return notTaken;
-  const before = selectHealthySpan(left, socket, declaration?.catalogChats);
-  const after = selectHealthySpan(right, socket, declaration?.catalogChats);
-  if (!before || !after || before.entry !== after.entry || firstDifference(before.frames[before.entry], after.frames[after.entry])
-    || firstDifference(before.frames[before.end], after.frames[after.end])) return notTaken;
+  const frames = statusPayloads(trace)[socket];
+  if (!isSocket(socket) || !Array.isArray(frames)) return plain;
+  const observed = observedSockets(trace);
+  if (declaration) {
+    if (observed.size !== 2 || !observed.has(socket) || !observed.has(declaration.separateSocket)) return plain;
+    const peer = statusPayloads(trace)[declaration.separateSocket];
+    if (peer !== undefined && (!Array.isArray(peer) || !peer.every(frame => {
+      const status = readStatus(frame);
+      return status && status.phase !== 'rebuilding' && status.resync === null;
+    }))) return plain;
+  } else if (observed.size !== 1 || !observed.has(socket)) return plain;
 
-  const sockets = declaration ? [socket, declaration.separateSocket] : [socket];
-  for (const history of [left, right]) {
-    const observed = observedSockets(history.trace);
-    if (observed.size !== sockets.length || !sockets.every(id => observed.has(id))
-      || history.peerStatuses.some(status => status.phase === 'rebuilding' || status.resync !== null)) return notTaken;
-  }
-  const a = readProjection(left.trace, before, invalidOn(left.side, socket));
-  if ('kind' in a) return a;
-  const b = readProjection(right.trace, after, invalidOn(right.side, socket));
-  if ('kind' in b) return b;
-  if (!a.isolated() || !b.isolated()) return notTaken;
-  return { kind: 'scoped', socket, expected: { span: before, projection: a }, actual: { span: after, projection: b } };
+  const span = findHealthySpan(frames, socket, declaration?.catalogChats);
+  if (!span) return plain;
+  const projection = readIsolatedProjection(trace, span, side);
+  if ('kind' in projection) return projection;
+  return { kind: 'eligible', span, projection };
 }
 
-function validateSerialResync(pair: ScopedPair, side: Side): Difference | undefined {
-  const { entry, catalog, start, frames, statuses } = pair[side].span;
-  const path = statusPath(pair.socket);
-  const invalid = invalidOn(side, pair.socket);
+function validateSerialResync({ span }: EligibleResync, side: Side): Problem | undefined {
+  const { socket, entry, catalog, start, statuses } = span;
+  const path = statusPath(socket);
+  const fail = (index: number, field: string, rule: string, actual: Json) =>
+    problem(side, socket, `${childPath(path, index)}.status.${field}`, rule, actual);
   if (start.resync.totalChats !== catalog) {
-    return invalid(`${childPath(path, entry)}.status.resync.totalChats`, 'the fixed catalog size', start.resync.totalChats);
+    return fail(entry, 'resync.totalChats', 'the fixed catalog size', start.resync.totalChats);
+  }
+  if (start.activeChat !== null && start.queuedJobs === 0) {
+    return fail(entry, 'queuedJobs', 'a queued job for the active chat', start.queuedJobs);
   }
   let completed = start.resync.completedChats;
   let indexed = start.chats.indexed;
   let active = start.activeChat;
-  const redacted = redactedTime(frames[entry]);
   for (let offset = 1; offset < statuses.length - 1; offset++) {
     const index = entry + offset;
-    const frame = frames[index]!;
-    const item = childPath(path, index);
     const status = statuses[offset]!;
     const { chats, resync, activeChat, queuedJobs, lastErrorCode } = status;
-    const fail = (key: string, rule: string, actual: Json) => invalid(`${item}.status.${key}`, rule, actual);
-    if (redactedTime(frame) !== redacted) {
-      return fail('updatedAt', 'the same timestamp representation as the rebuild entry', statusOf(frame).updatedAt!);
-    }
-    if (lastErrorCode !== null) return fail('lastErrorCode', 'no error in the healthy resync', lastErrorCode);
+    if (lastErrorCode !== null) return fail(index, 'lastErrorCode', 'no error in the healthy resync', lastErrorCode);
     if (!healthyCatalog(status, catalog) || chats.indexed < indexed) {
-      return fail('chats', 'a fixed healthy catalog with exact accounting and nondecreasing indexed chats', chats);
+      return fail(index, 'chats', 'a fixed healthy catalog with exact accounting and nondecreasing indexed chats', chats);
     }
     if (!resync || resync.totalChats !== catalog || resync.completedChats < completed) {
-      return fail('resync', 'a single fixed resync with bounded, nondecreasing completion', resync);
+      return fail(index, 'resync', 'a single fixed resync with bounded, nondecreasing completion', resync);
     }
-    if (queuedJobs > 1) return fail('queuedJobs', 'at most one serial resync job', queuedJobs);
+    if (activeChat !== null && queuedJobs === 0) return fail(index, 'queuedJobs', 'a queued job for the active chat', queuedJobs);
+    if (queuedJobs > 1) return fail(index, 'queuedJobs', 'at most one serial resync job', queuedJobs);
     if (activeChat && active && resync.completedChats === completed
       && (activeChat.total !== active.total || activeChat.position < active.position)) {
-      return fail('activeChat', 'nondecreasing position within the same serial job', activeChat);
+      return fail(index, 'activeChat', 'nondecreasing position within the same serial job', activeChat);
     }
     active = activeChat ?? (resync.completedChats === completed ? active : null);
     completed = resync.completedChats;
@@ -360,41 +306,50 @@ function validateSerialResync(pair: ScopedPair, side: Side): Difference | undefi
   }
 }
 
+type ValidResync = Omit<EligibleResync, 'kind'> & { kind: 'valid' };
+
+function compareSide(trace: Json | undefined, side: Side, declaration?: SearchRebuildProgress): ValidResync | Problem | typeof plain {
+  const eligible = qualifyHistory(trace, side, declaration);
+  if (eligible.kind !== 'eligible') return eligible;
+  return validateSerialResync(eligible, side) ?? { ...eligible, kind: 'valid' };
+}
+
+export function recordedSearchRebuildProblem(trace: Json, declaration?: SearchRebuildProgress): Difference | undefined {
+  const result = compareSide(trace, 'expected', declaration);
+  if (result.kind === 'problem') return result.difference;
+}
+
 export type RebuildAlignment =
-  | typeof notTaken
-  | Malformed
+  | typeof plain
+  | Problem
   | { kind: 'sampled'; values: [ObjectValue, ObjectValue]; sampled: SampledRebuild };
 
-function foldSampledResync(pair: ScopedPair): RebuildAlignment {
-  const difference = validateSerialResync(pair, 'expected') ?? validateSerialResync(pair, 'actual');
-  if (difference) return { kind: 'malformed', difference };
+function foldPairedResyncs(left: ValidResync, right: ValidResync): RebuildAlignment {
+  const { span: before } = left;
+  const { span: after } = right;
+  if (before.socket !== after.socket || firstDifference(before.frames[before.entry], after.frames[after.entry])
+    || firstDifference(before.frames[before.end], after.frames[after.end])
+    || firstDifference([...left.projection.anchorTuples], [...right.projection.anchorTuples])) return plain;
   const sample = ({ entry, end, frames }: HealthySpan): SampleSpan =>
     ({ entry, ready: end, samples: frames.slice(entry + 1, end) });
-  const expected = sample(pair.expected.span);
-  const actual = sample(pair.actual.span);
-  if (!firstDifference(expected.samples, actual.samples)) return notTaken;
+  const expected = sample(before);
+  const actual = sample(after);
+  if (!firstDifference(expected.samples, actual.samples)) return plain;
   return {
     kind: 'sampled',
-    values: [pair.expected.projection.withoutSamples(), pair.actual.projection.withoutSamples()],
-    sampled: { socket: pair.socket, expected, actual },
+    values: [left.projection.withoutSamples(), right.projection.withoutSamples()],
+    sampled: { socket: before.socket, expected, actual },
   };
 }
 
 /**
- * Discover each history independently, validate universal status invariants, take jurisdiction
- * over matching isolated spans, then enforce serial accounting and fold their samples.
- * Universal validation precedes any decision not to take a span; serial rules require a ScopedPair.
+ * Removes frames only when both spans are eligible, valid and anchored alike, and rejects serial accounting violations in an eligible span.
+ * This is not a general validator of search-status traces.
  */
 export function alignSearchRebuildProgress(expected: Json | undefined, actual: Json | undefined, declaration?: SearchRebuildProgress): RebuildAlignment {
-  const discovered = {
-    expected: discoverHistory(expected, 'expected'),
-    actual: discoverHistory(actual, 'actual'),
-  };
-  const left = validateHistory(discovered.expected, declaration?.separateSocket);
-  if (left.kind === 'malformed') return left;
-  const right = validateHistory(discovered.actual, declaration?.separateSocket);
-  if (right.kind === 'malformed') return right;
-
-  const scope = takeJurisdiction(left, right, declaration);
-  return scope.kind === 'scoped' ? foldSampledResync(scope) : scope;
+  const left = compareSide(expected, 'expected', declaration);
+  if (left.kind === 'problem') return left;
+  const right = compareSide(actual, 'actual', declaration);
+  if (right.kind === 'problem') return right;
+  return left.kind === 'valid' && right.kind === 'valid' ? foldPairedResyncs(left, right) : plain;
 }

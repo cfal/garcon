@@ -183,14 +183,14 @@ describe('search rebuild progress declarations', () => {
     expect(alignSearchRebuildProgress(expected, actual, declaration)).toMatchObject({
       kind: 'sampled', sampled: { actual: { samples: [KEPT] } },
     });
-    const cases: ((trace: Trace) => void)[] = [
+    const contradictions: ((trace: Trace) => void)[] = [
       trace => { trace.chatOrder[type]['1'].global.pop(); },
       trace => { trace.chatOrder[type]['1'].global.push({ type, chat: null, detail: 'ready' }); },
       trace => { trace.receiveOrder['1'].push([null, type, 'ready']); },
+      trace => { trace.receiveOrder['1'].splice(searchPositions(trace.receiveOrder['1'])[READY_INDEX]!, 1); },
       trace => { delete trace.chatOrder[type]['1'].global; },
       trace => { trace.chatOrder[type]['1'].global = null; },
       trace => { trace.chatOrder[type]['1'].chat = [{ type, chat: 'chat', detail: 'rebuilding' }]; },
-      trace => { trace.receiveOrder['1'] = trace.receiveOrder['1'].filter((entry: Json[]) => entry[2] !== 'opening'); },
       trace => { trace.chatOrder[type]['1'].global[READY_INDEX].detail = 'failed'; },
       trace => { trace.chatOrder[type]['1'].global[READY_INDEX].chat = 'chat'; },
       trace => { trace.chatOrder[type]['1'].global[READY_INDEX].extra = true; },
@@ -200,17 +200,49 @@ describe('search rebuild progress declarations', () => {
       trace => { delete trace.chatOrder[type]['1']; },
       trace => { delete trace.chatOrder[type]; },
       trace => { delete trace.chatOrder; },
-      trace => { delete trace.receiveOrder['1']; },
-      trace => { delete trace.receiveOrder; },
     ];
-    for (const change of cases) {
+    for (const change of contradictions) {
       const changed = structuredClone(actual);
       change(changed);
       const forward = alignSearchRebuildProgress(expected, changed, declaration);
-      expect(forward).toMatchObject({ kind: 'malformed', difference: { expected: expect.stringContaining('actual socket 1') } });
+      expect(forward).toMatchObject({ kind: 'problem', difference: { expected: expect.stringContaining('actual socket 1') } });
       const reverse = alignSearchRebuildProgress(changed, expected, declaration);
-      expect(reverse).toMatchObject({ kind: 'malformed', difference: { expected: expect.stringContaining('expected socket 1') } });
+      expect(reverse).toMatchObject({ kind: 'problem', difference: { expected: expect.stringContaining('expected socket 1') } });
     }
+    const ambiguous: ((trace: Trace) => void)[] = [
+      trace => { delete trace.receiveOrder['1']; },
+      trace => { delete trace.receiveOrder; },
+    ];
+    for (const change of ambiguous) {
+      const changed = structuredClone(actual);
+      change(changed);
+      expect(alignSearchRebuildProgress(expected, changed, declaration).kind).toBe('unchanged');
+      expect(alignSearchRebuildProgress(changed, expected, declaration).kind).toBe('unchanged');
+      expect(compare(expected, changed).problems).toHaveLength(1);
+    }
+  });
+
+  test('rejects a contradictory ready tuple even when the broadcast and global track are unchanged', async () => {
+    const expected = await golden();
+    const actual = structuredClone(expected);
+    const ready = searchPositions(actual.receiveOrder['1'])[READY_INDEX]!;
+    actual.receiveOrder['1'][ready][2] = 'failed';
+    expect(compare(expected, actual).problems[0]?.difference).toMatchObject({
+      path: `$.receiveOrder["1"][${ready}]`,
+      expected: expect.stringContaining('actual socket 1'),
+    });
+    expect(compare(actual, expected).problems[0]?.difference.expected).toContain('expected socket 1');
+  });
+
+  test('a crossing does not excuse a contradictory ready tuple', () => {
+    const actual = traceOf(OPENING, EDGE, KEPT, READY);
+    actual.receiveOrder['1'].splice(3, 0, [null, 'ws-pong']);
+    const expected = structuredClone(actual);
+    actual.receiveOrder['1'][4][2] = 'failed';
+    expect(compare(expected, actual, []).problems[0]?.difference).toMatchObject({
+      path: '$.receiveOrder["1"][4]',
+      expected: expect.stringContaining('actual socket 1'),
+    });
   });
 
   test('a declaration does not bypass validation on either side', async () => {
@@ -228,14 +260,14 @@ describe('search rebuild progress declarations', () => {
     }
   });
 
-  test('a declared peer with ordinary rebuilding disqualifies the span, and a malformed peer fails', async () => {
+  test('an ambiguous or malformed declared peer disqualifies the span without excusing payload differences', async () => {
     const expected = await golden();
     const sampled = withKept(expected);
     for (const value of [{}, [variant(READY, status => { status.phase = 'broken'; })]]) {
       const malformed = structuredClone(sampled);
       malformed.broadcasts[group]['2'] = value;
-      expect(compare(malformed, malformed).problems[0]?.difference.expected).toContain('expected socket 2');
-      expect(compare(expected, malformed).problems[0]?.difference.expected).toContain('actual socket 2');
+      expect(compare(malformed, malformed)).toMatchObject({ problems: [], acceptedRebuildProgress: [] });
+      expect(compare(sampled, malformed).problems[0]?.difference.path).toContain('["2"]');
     }
     const ordinary = variant(KEPT, status => { status.resync = null; });
     const withPeerRebuilding = (trace: Trace) => {
@@ -349,7 +381,7 @@ describe('sampled catalog resync comparison', () => {
     }
   });
 
-  test('identifies which side has malformed progress even against an identical capture', () => {
+  test('eligible serial violations are ordinary problems even against an identical capture', () => {
     const bad = traceOf(OPENING, EDGE, progress({}, undefined, { queuedJobs: 0 }), READY);
     for (const [before, after, side] of [[quiet(), bad, 'actual'], [bad, quiet(), 'expected'], [bad, bad, 'expected']] as const) {
       expect(compare(before, after, []).problems[0]?.difference).toMatchObject({
@@ -360,7 +392,6 @@ describe('sampled catalog resync comparison', () => {
     for (const cohort of [[titled(quiet()), titled(bad)], [titled(bad), titled(bad)]] as const) {
       const recorded = recordStrictTraces([...cohort]);
       expect(recorded.problems[0]?.difference.expected).toContain('expected socket 1');
-      expect(recorded.golden.size).toBe(0);
     }
   });
 
@@ -369,7 +400,6 @@ describe('sampled catalog resync comparison', () => {
     ['missing interior status', () => traceOf(OPENING, EDGE, { type, status: null }, READY)],
     ['nonnumeric catalog', () => traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = '22'; }), READY)],
     ['unsafe catalog count', () => traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = 2 ** 53; }), READY)],
-    ['empty catalog count', () => traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = 0; }), READY)],
     ['active without a job with an intervening pong', () => {
       const trace = traceOf(OPENING, EDGE, progress({}, undefined, { queuedJobs: 0 }), READY);
       trace.receiveOrder['1'].splice(2, 0, [null, 'ws-pong']);
@@ -377,12 +407,15 @@ describe('sampled catalog resync comparison', () => {
     }],
     ['literal sample timestamp in a redacted span', () =>
       traceOf(OPENING, EDGE, variant(KEPT, status => { status.updatedAt = '2026-12-02T09:00:00.000Z'; }), READY)],
-  ])('rejects identical malformed input: %s', (_name, build) => {
+  ])('compares ineligible input literally: %s', (_name, build) => {
     const malformed = build();
-    expect(compare(malformed, malformed, []).problems[0]).toMatchObject({
-      invalidSearchProgress: true,
-      difference: { path: expect.stringContaining('$.broadcasts'), expected: expect.stringContaining('expected socket 1') },
-    });
+    expect(compare(malformed, malformed, [])).toMatchObject({ problems: [], acceptedRebuildProgress: [] });
+    expect(compare(quiet(), malformed, []).problems).toHaveLength(1);
+  });
+
+  test('a closed nonempty catalog cannot claim an empty resync', () => {
+    const bad = traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = 0; }), READY);
+    expect(compare(bad, bad, []).problems[0]?.difference.path).toEndWith('[1].status.resync.totalChats');
   });
 
   test('interior literal timestamps are valid with literal-time anchors, which stay exact', () => {
@@ -431,7 +464,7 @@ describe('sampled catalog resync comparison', () => {
       for (const [before, after] of [[a, b], [b, a]]) {
         const result = compare(before!, after!, []);
         expect(result.problems).toHaveLength(1);
-        expect(result.problems[0]?.invalidSearchProgress).toBeUndefined();
+        expect(result.problems[0]?.difference.expected).not.toContain('socket 1');
         expect(result.acceptedRebuildProgress).toEqual([]);
       }
     }
@@ -474,21 +507,74 @@ describe('sampled catalog resync comparison', () => {
     const [badRepeat, badSingle] = make(progress({}, undefined, { queuedJobs: 0 }));
     for (const [expected, actual, index] of [[badRepeat, badSingle, 6], [badSingle, badRepeat, 4]] as const) {
       expect(compare(expected, actual, []).problems[0]).toMatchObject({
-        invalidSearchProgress: true,
         difference: { path: expect.stringContaining(`[${index}].status.queuedJobs`), expected: expect.stringContaining('expected socket 1') },
       });
     }
   });
 
-  test('universal validation includes partial, competing, and unproven spans', () => {
+  test('pairs valid quiet and sampled spans despite an unrelated repeated prefix', () => {
+    const ordinary = variant(EDGE, status => { status.resync = null; status.queuedJobs = 1; });
+    const quietWithRepeat = traceOf(OPENING, ordinary, READY, ordinary, READY, EDGE, READY);
+    const sampled = traceOf(OPENING, ordinary, READY, EDGE, KEPT, READY);
+    for (const [expected, actual] of [[quietWithRepeat, sampled], [sampled, quietWithRepeat]]) {
+      const result = compare(expected!, actual!, []);
+      expect(result.problems).toEqual([]);
+      expect(result.acceptedRebuildProgress).toHaveLength(1);
+      expect(result.republications.length).toBeGreaterThan(0);
+    }
+    for (const other of [quietWithRepeat, sampled]) {
+      const recorded = recordStrictTraces([titled(quietWithRepeat), titled(other)]);
+      expect(recorded).toMatchObject({ problems: [], unstable: [] });
+      const representative = recorded.golden.get(suite)![title] as Trace;
+      expect(representative.broadcasts[group]).toEqual(quietWithRepeat.broadcasts[group]);
+      expect(representative.chatOrder[type]).toEqual(quietWithRepeat.chatOrder[type]);
+      expect(compare(representative, sampled, []).acceptedRebuildProgress).toHaveLength(1);
+    }
+  });
+
+  test('validates one side before an unrelated repeated prefix or a repeated resync pair can hide regression', () => {
+    const ordinary = variant(EDGE, status => { status.resync = null; status.queuedJobs = 1; });
+    const a = progress({ indexed: 7 }, { completedChats: 7, totalChats: 22 });
+    const b = progress({ indexed: 8 }, { completedChats: 8, totalChats: 22 });
+    const valid = traceOf(OPENING, ordinary, READY, EDGE, a, b, READY);
+    const regressing = traceOf(OPENING, ordinary, READY, ordinary, READY, EDGE, a, b, a, b, READY);
+    for (const [expected, actual, side] of [[valid, regressing, 'actual'], [regressing, valid, 'expected']] as const) {
+      const result = compare(expected, actual, []);
+      expect(result.problems[0]?.difference).toMatchObject({
+        path: expect.stringContaining('[8].status.chats'),
+        expected: expect.stringContaining(`${side} socket 1`),
+      });
+      expect(result.acceptedRebuildProgress).toEqual([]);
+    }
+  });
+
+  test('ordinary pulse folding cannot hide repeated samples in an ineligible resync', () => {
+    const a = progress({ indexed: 7 }, { completedChats: 7, totalChats: 22 });
+    const b = progress({ indexed: 8 }, { completedChats: 8, totalChats: 22 });
+    const addPong = (trace: Trace, boundary: string) => {
+      trace.replyPayloads['1'] = { probe: [{ type: 'ws-pong' }] };
+      const events = trace.receiveOrder['1'];
+      events.splice(events.findIndex((event: Json[]) => event[1] === type && event[2] === boundary), 0, [null, 'ws-pong']);
+      return trace;
+    };
+    const valid = addPong(traceOf(OPENING, EDGE, a, b, READY), 'rebuilding');
+    const intervening = addPong(traceOf(OPENING, EDGE, a, b, READY), 'ready');
+    expect(compare(valid, intervening, []).problems).toEqual([]);
+    const regressing = addPong(traceOf(OPENING, EDGE, a, b, a, b, READY), 'ready');
+    for (const [before, after] of [[valid, regressing], [regressing, valid]]) {
+      const result = compare(before!, after!, []);
+      expect(result.problems).toHaveLength(1);
+      expect(result.acceptedRebuildProgress).toEqual([]);
+      expect(result.republications.filter(count => count.path.includes(type))).toEqual([]);
+    }
+  });
+
+  test('partial, competing, and unproven spans are compared literally', () => {
     const bad = progress({}, undefined, { queuedJobs: 0 });
     const withQuietPeer = traceOf(OPENING, EDGE, bad, READY);
     withQuietPeer.receiveOrder['2'] = [[null, 'ws-pong']];
     for (const history of [traceOf(OPENING, EDGE, bad), traceOf(OPENING, EDGE, KEPT, READY, EDGE, bad, READY), withQuietPeer]) {
-      expect(compare(history, history, []).problems[0]).toMatchObject({
-        invalidSearchProgress: true,
-        difference: { path: expect.stringContaining('.status.queuedJobs'), expected: expect.stringContaining('expected socket 1') },
-      });
+      expect(compare(history, history, [])).toMatchObject({ problems: [], acceptedRebuildProgress: [] });
     }
   });
 
@@ -613,7 +699,7 @@ describe('search rebuild progress registry', () => {
   });
 });
 
-test('strict recording promotes declared samples but exits nonzero without overwriting for malformed progress', async () => {
+test('strict recording keeps declared samples and never overwrites with a weaker status history', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-search-progress-record-'));
   try {
     const raw = join(root, 'raw');
@@ -626,7 +712,7 @@ test('strict recording promotes declared samples but exits nonzero without overw
     await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
     await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
     await writeFile(join(root, 'parity/search-rebuild-progress.json'), JSON.stringify([{ ...declaration, lane: 'local' }]));
-    const capture = async (run: number, frames: Json[]) => {
+    const capture = async (run: number, frames: Json[], pongBefore?: string) => {
       const directory = join(raw, 'local', suite, `original-record-${run}`);
       const trace = join(directory, 'trace');
       const jsonl = join(trace, `${suite}.jsonl`);
@@ -635,6 +721,11 @@ test('strict recording promotes declared samples but exits nonzero without overw
       const rows = [...frames, peer].map((value, order) => ({
         test: title, order, stream: 'broadcasts', group, socket: order < frames.length ? 1 : 2, value,
       }));
+      if (pongBefore) {
+        const i = frames.findIndex(frame => phaseOf(frame) === pongBefore);
+        rows.splice(i, 0, { test: title, order: i, stream: 'replies', group: '', socket: 1, value: { type: 'ws-pong' } });
+        rows.forEach((row, order) => { row.order = order; });
+      }
       await mkdir(dirname(jsonl), { recursive: true });
       await writeFile(jsonl, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
       await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
@@ -669,15 +760,30 @@ test('strict recording promotes declared samples but exits nonzero without overw
     const script = `import { tracesCli } from ${JSON.stringify(new URL('../traces-cli.ts', import.meta.url).href)};
       const [root, args] = process.argv.slice(-2);
       process.exit(await tracesCli(JSON.parse(args), root));`;
-    for (const a of [quiet, malformed]) {
-      await capture(1, a);
+    const refuse = async () => {
       const cli = Bun.spawn([process.execPath, '-e', script, '--', root, JSON.stringify(args)], { stdout: 'ignore', stderr: 'pipe' });
       const [code, errors] = await Promise.all([cli.exited, new Response(cli.stderr).text()]);
       expect(code).toBe(1);
+      expect(await readFile(output, 'utf8')).toBe(recorded);
+      return errors;
+    };
+    for (const a of [quiet, malformed]) {
+      await capture(1, a);
+      const errors = await refuse();
       expect(errors).toContain('[2].status.queuedJobs');
       expect(errors).toContain('(expected socket 1)');
-      expect(await readFile(output, 'utf8')).toBe(recorded);
     }
+    await capture(1, quiet, 'rebuilding');
+    await capture(2, [OPENING, EDGE, progress({}, undefined, { queuedJobs: 999 }), READY], 'ready');
+    expect(await refuse()).toContain('transcript-search-status');
+
+    const ineligible = [OPENING, EDGE, variant(KEPT, status => { status.phase = 'broken'; }), READY];
+    await capture(1, ineligible);
+    await capture(2, ineligible);
+    expect(await tracesCli(args, root)).toBe(0);
+    const literal = decodeTraceTests(await readFile(output, 'utf8'))[title] as Trace;
+    expect(literal.broadcasts[group]['1']).toEqual(ineligible);
+    expect(literal.chatOrder[type]['1'].global).toHaveLength(4);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

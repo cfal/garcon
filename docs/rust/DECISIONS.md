@@ -811,22 +811,25 @@ stays compared. Rust must not publish the extra failure; see the
 **Search status (A3).** The first same-phase change arms a 250 ms timer.
 Later changes replace its pending value without resetting it. A phase
 edge publishes immediately and cancels the timer. An immediately repeated
-identical two-frame pulse is diagnostic. The first occurrence of each
-payload, distinct transitions, and final state still match. This can hide
-a missed wake when two mutations would produce the same pulse, so pulse
-count alone does not establish an index wake.
+identical two-frame pulse with `resync: null` is diagnostic. The first
+occurrence of each payload, distinct transitions, and final state still
+match. This can hide a missed wake when two mutations would produce the
+same pulse, so pulse count alone does not establish an index wake.
 
 Separately, two histories may differ in the samples inside a matching,
-complete, healthy fixed-catalog resync. Validate both histories and all
-three status projections before removing any sample from a comparison
-view; keep the recording and raw evidence intact. Entering and settled
-payloads, partial tails, ordinary append pulses and observed checkpoints
-stay strict. A span is eligible only on one observed socket without a
-replacement, or under a named declaration identifying a separate observer
-outside that span. Other sockets stay compared; ambiguous lifetimes and
-recipients are not inferred. This compares the captured histories, not
-timer cadence or delivery to an unobserved peer. A required checkpoint
-must have an executable fixture assertion or stay in a strict span.
+complete, healthy fixed-catalog resync. Check serial accounting on each
+eligible side even if its anchors do not match the other side's. Only
+this rule can remove a resync sample from a comparison view. Entry and
+exit payloads and their receive tuples, partial tails, and observed
+checkpoints stay strict. A span is eligible only on one observed socket
+without a replacement, or under a named declaration identifying a
+separate observer outside that span. Other sockets stay compared;
+ambiguous lifetimes and recipients are not inferred. This compares the
+captured histories, not timer cadence or delivery to an unobserved peer.
+A required checkpoint must have an executable fixture assertion or stay
+in a strict span.
+If the original captures disagree and no literal strict representative
+matches them all, leave the previous recording untouched.
 
 **Non-turn notice placement.** A contiguous notice-only batch without a turn
 may cross an independent row. Both sides must deliver the same notices in the

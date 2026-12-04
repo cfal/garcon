@@ -664,7 +664,7 @@ test('collapses a repeated search status pulse but keeps its payloads and order 
   });
   const two = capture(rebuilding, ready, rebuilding, ready);
   const resync = status('rebuilding', 1, { totalChats: 1, completedChats: 0 });
-  expect(contract(two, capture(rebuilding, ready, resync, ready)).problems[0]?.difference.path).toBe(path);
+  expect(contract(two, capture(rebuilding, ready, resync, ready)).problems[0]?.difference.path).toBe(track);
   expect(contract(two, capture(rebuilding, ready, status('rebuilding', 2), ready)).problems[0]?.difference.path).toBe(path);
   expect(contract(three, capture(rebuilding, ready, rebuilding, ready, rebuilding, ready, rebuilding, status('failed', 0))).problems[0]?.difference)
     .toMatchObject({ path: track, kind: 'length', expected: '2 items' });
