@@ -34,7 +34,7 @@ test('server lanes share one inventory and new suites default to runtime parity'
     }
   }
   expect(remote).toEqual(local.filter(file => !SINGLE_RUN_SUITES[serverSuiteName(file)]));
-  for (const name of ['chat-lifecycle', 'delegated-start-progress', 'garcon-cli', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
+  for (const name of ['chat-lifecycle', 'delegated-start-progress', 'garcon-cli', 'garcon-cli-add-row', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
     'shell-authoring', 'shell-continuity', 'shell-review-regressions']) {
     expect(remote).toContain(`tests/server/${name}.test.ts`);
   }

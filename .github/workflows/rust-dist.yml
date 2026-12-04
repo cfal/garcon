@@ -108,8 +108,8 @@ jobs:
           test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
           for lane in remote-controller-dials remote-executor-dials; do
             log="$RUNNER_TEMP/cli-row-capacity-$lane.log"
-            GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \
-              tests/server/cli-row-capacity.test.ts -t 'executor CLI preserves the add-row admission policy' 2>&1 | tee "$log"
+            bun test --max-concurrency=1 tests/server/cli-row-admission-policy.test.ts \
+              -t "executor CLI preserves the add-row admission policy.*$lane" 2>&1 | tee "$log"
             grep -Eq '^\s*1 pass\s*$' "$log"
             if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
           done

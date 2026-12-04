@@ -3,14 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { parseAddChatRowResponse, type AddChatRowRequest } from '../../../contract/chat-row-contracts.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { cliCommand, cliConfigDir, cliImplementation, cliRuntime, runCli, withCliFixture } from '../../support/cli-fixture.js';
-import { executionBackend, executorLaunch } from '../../support/execution-backend.js';
+import { executorLaunch, type ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { assertSocketCliRowSuffix, readPublicationLedger, type PublicationWrite } from '../../support/ledger-publication-witness.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import { openCodeNativeSession, scriptedOpenCodeStartRequest, startScriptedOpenCodeTestEnvironment } from '../../support/scripted-opencode.js';
 
-const backend = executionBackend();
 const native = process.env.GARCON_TEST_CONTROLLER === 'rust';
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const path = '/api/v1/chats/rows';
@@ -42,7 +41,7 @@ async function readThroughRowSentinel(browser: GarconTestClient, sentinel: Publi
   return events.slice(0, end + 1);
 }
 
-test.skipIf(backend !== 'in-process')('CLI row rejects nonmatching view and invalid correlation IDs without writing', async () => {
+test('CLI row rejects nonmatching view and invalid correlation IDs without writing', async () => {
   await withCliFixture('row-capacity-identifiers', async f => {
     const { client, dirs } = f;
     const chatId = f.newChatId();
@@ -67,12 +66,12 @@ test.skipIf(backend !== 'in-process')('CLI row rejects nonmatching view and inva
       title: '\u{1f4a1}'.repeat(120) });
     expect(valid.status).toBe(200);
     expect(readPublicationLedger(dirs.workspace, chatId).lastOrdinal).toBe(baseline.lastOrdinal + 1);
-  });
+  }, { executionBackend: 'in-process' });
 }, 120_000);
 
 for (const scope of ['chat', 'workspace'] as const) {
   for (const resource of ['count', 'bytes'] as const) {
-    test.skipIf(backend !== 'in-process')(`CLI row capacity: ${scope} ${resource} burst`, async () => {
+    test(`CLI row capacity: ${scope} ${resource} burst`, async () => {
       await withCliFixture(`row-capacity-${scope}-${resource}`, async f => {
         const { client, dirs } = f;
         const limit = scope === 'chat' ? 8 : 128;
@@ -102,12 +101,12 @@ for (const scope of ['chat', 'workspace'] as const) {
         }
         const last = inputs.at(-1)!;
         expect(readPublicationLedger(dirs.workspace, last.chatId).rows.filter(item => item.client_message_id === last.clientMessageId)).toHaveLength(1);
-      });
+      }, { executionBackend: 'in-process' });
     }, 120_000);
   }
 }
 
-test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor CLI preserves the add-row admission policy while a real fork holds the workflow lock', async () => {
+async function checkExecutorCliAdmission(backend: Exclude<ExecutionBackend, 'in-process'>) {
   const scripted = startScriptedOpenCodeTestEnvironment({ proxy: true });
   try {
     await withCliFixture(`cli-row-capacity-${backend}`, async f => {
@@ -235,10 +234,17 @@ test.skipIf(backend === 'in-process' || process.platform !== 'linux')('executor 
         }
       }
     }, {
-      resolveServerEnvironment: scripted.resolveServerEnvironment, prepareWorkspace: scripted.prepareWorkspace,
+      executionBackend: backend, resolveServerEnvironment: scripted.resolveServerEnvironment, prepareWorkspace: scripted.prepareWorkspace,
       afterGarconStop: scripted.afterGarconStop, extraDiagnostics: scripted.extraDiagnostics,
     });
   } finally {
     scripted.dispose();
   }
-}, 120_000);
+}
+
+for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+  test.skipIf(process.platform !== 'linux')(
+    `executor CLI preserves the add-row admission policy while a real fork holds the workflow lock (${backend})`,
+    () => checkExecutorCliAdmission(backend), 120_000,
+  );
+}
