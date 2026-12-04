@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     rc::Rc,
 };
 
@@ -25,7 +26,10 @@ use garcon_contract::{
     snippets::SNIPPET_TEMPLATE_MAX_LENGTH,
 };
 use garcon_execution::{
-    generation_config_source::{AgentAuthMap, AgentReadinessMap, GenerationDiscoveryAgents},
+    generation_config_source::{
+        AgentAuthMap, AgentReadinessMap, GenerationDiscoveryAgents, GenerationInventory,
+        SettingsGenerationDiscovery,
+    },
     generation_limits::GENERATION_PROVIDER_TIMEOUT_MS,
     generation_model_test::test_generation_model,
     generation_services::{GenerationQuery, GenerationServices, GenerationUiSettings},
@@ -163,6 +167,44 @@ impl GenerationDiscoveryAgents for Fixture {
         } else {
             Ok(Vec::new())
         }
+    }
+}
+
+#[async_trait(?Send)]
+impl SettingsGenerationDiscovery for Fixture {
+    fn local_generation_inventory(&self) -> ExecutionOperationResult<GenerationInventory> {
+        if !self.discovery_ready.get() {
+            return Ok(GenerationInventory::new());
+        }
+        let entries: Vec<AgentCatalogEntry> = garcon_js::json::from_str(include_str!(
+            "../fixtures/generation-discovery-catalog.json"
+        ))?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| (entry.id, entry.generation))
+            .collect())
+    }
+
+    async fn auth_for(&self, ids: &HashSet<String>) -> ExecutionOperationResult<AgentAuthMap> {
+        assert_eq!(ids, &HashSet::from(["synthetic".to_owned()]));
+        self.get_agent_auth_status_map().await
+    }
+
+    async fn readiness_for(
+        &self,
+        auth: &AgentAuthMap,
+        ids: &HashSet<String>,
+    ) -> ExecutionOperationResult<AgentReadinessMap> {
+        assert_eq!(ids, &HashSet::from(["synthetic".to_owned()]));
+        self.get_agent_readiness_map(auth).await
+    }
+
+    async fn catalog_for(&self, id: &str) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
+        Ok(self
+            .get_agent_catalog_entries()
+            .await?
+            .into_iter()
+            .find(|entry| entry.id == id))
     }
 }
 
@@ -735,18 +777,27 @@ async fn titles_keep_a_late_manual_name_and_replace_it_on_demand() {
     LocalSet::new()
         .run_until(async {
             let fixture = Rc::new(Fixture::default());
-            fixture.ui.replace(
-                json!({"chatTitle":{"enabled":true,"agentId":"synthetic","model":"m"}}).into(),
-            );
-            fixture
-                .response
-                .replace("\"A\u{feff}generated\n name\"".into());
             let generator = TitleGenerator {
                 discovery: fixture.clone(),
                 query: fixture.clone(),
                 settings: fixture.clone(),
                 recent_icons: fixture.clone(),
             };
+            fixture
+                .ui
+                .replace(json!({"chatTitle":{"enabled":false}}).into());
+            generator
+                .maybe_generate_chat_title("synthetic-chat", "Untitled direct start", None)
+                .await;
+            assert_eq!(fixture.discovery_calls.get(), [0, 0, 0]);
+            assert!(fixture.prompt.borrow().is_none());
+
+            fixture.ui.replace(
+                json!({"chatTitle":{"enabled":true,"agentId":"synthetic","model":"m"}}).into(),
+            );
+            fixture
+                .response
+                .replace("\"A\u{feff}generated\n name\"".into());
             let (gate, observed, resume) = Gate::new();
             fixture.query_gate.replace(Some(gate));
             let generation =

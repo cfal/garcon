@@ -358,17 +358,52 @@ pub async fn resolve_settings_generation_contexts(
     source: &dyn SettingsGenerationDiscovery,
     ui: &Value,
 ) -> ExecutionOperationResult<[GenerationContext; GENERATION_UI_SETTING_KEYS.len()]> {
-    let demand = GENERATION_UI_SETTING_KEYS.map(|key| {
-        let persisted = &ui[key];
+    resolve_demanded_generation_contexts(
+        source,
+        GENERATION_UI_SETTING_KEYS.map(|key| (&ui[key], key == "chatTitle")),
+    )
+    .await
+}
+
+pub async fn resolve_automatic_title_generation_context(
+    source: Rc<dyn SettingsGenerationDiscovery>,
+    persisted: &Value,
+    signal: &GenerationRequestSignal,
+) -> ExecutionOperationResult<GenerationContext> {
+    signal.check()?;
+    if has_explicit_generation_selection(persisted)
+        || generation_selection_executor_error(persisted).is_some()
+    {
+        return Ok(GenerationContext::default());
+    }
+    let persisted = persisted.clone();
+    // Cancellation stops the wait, not the already-started discovery.
+    let discovery = spawn_local(async move {
+        let [context] =
+            resolve_demanded_generation_contexts(source.as_ref(), [(&persisted, true)]).await?;
+        Ok::<_, Box<dyn Error>>(context)
+    });
+    tokio::select! {
+        biased;
+        _ = signal.token().cancelled() => Err(signal.abort_error()),
+        context = discovery => context?,
+    }
+}
+
+async fn resolve_demanded_generation_contexts<const N: usize>(
+    source: &dyn SettingsGenerationDiscovery,
+    selections: [(&Value, bool); N],
+) -> ExecutionOperationResult<[GenerationContext; N]> {
+    let demand = selections.map(|(persisted, uses_enabled)| {
         (!has_explicit_generation_selection(persisted)
             && generation_selection_executor_error(persisted).is_none())
         .then_some((
             persisted,
-            needs_generation_availability(persisted, key == "chatTitle"),
+            needs_generation_availability(persisted, uses_enabled),
         ))
     });
     if demand.iter().all(Option::is_none) {
-        return Ok(Default::default());
+        return Ok(demand.map(|_| GenerationContext::default()));
     }
 
     let inventory = discovery_result(source.local_generation_inventory(), "model");

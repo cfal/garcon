@@ -180,11 +180,31 @@ async function settingsDiscoveryFact<T>(facet: string, read: () => T | Promise<T
 }
 
 export async function resolveSettingsGenerationContexts(source: SettingsGenerationDiscovery, ui: UiSettings): Promise<GenerationContext[]> {
-  const demand = GENERATION_UI_SETTING_KEYS.map(key => {
-    const persisted = ui[key];
+  return resolveDemandedGenerationContexts(source, GENERATION_UI_SETTING_KEYS.map(key => ({
+    persisted: ui[key],
+    usesEnabled: key === 'chatTitle',
+  })));
+}
+
+export async function resolveAutomaticTitleGenerationContext(
+  source: SettingsGenerationDiscovery, persisted: unknown, signal: AbortSignal,
+): Promise<GenerationContext> {
+  if (signal.aborted) throw abortReason(signal);
+  const [context] = await waitForPromiseWithSignal(
+    resolveDemandedGenerationContexts(source, [{ persisted, usesEnabled: true }]),
+    signal,
+  );
+  return context;
+}
+
+async function resolveDemandedGenerationContexts(
+  source: SettingsGenerationDiscovery,
+  selections: readonly { persisted: unknown; usesEnabled: boolean }[],
+): Promise<GenerationContext[]> {
+  const demand = selections.map(({ persisted, usesEnabled }) => {
     return hasExplicitGenerationSelection(persisted) || generationSelectionExecutorError(persisted)
       ? null
-      : { persisted, availability: needsGenerationAvailability(persisted, key === 'chatTitle') };
+      : { persisted, availability: needsGenerationAvailability(persisted, usesEnabled) };
   });
   const empty = emptyGenerationContext();
   if (demand.every(selection => selection === null)) return demand.map(() => empty);

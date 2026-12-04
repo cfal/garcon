@@ -14,6 +14,8 @@ export async function titleGeneratorTrace(input: {
     getAgentAuthStatusMap: async () => ({}),
     getAgentReadinessMap: async () => ({}),
     getAgentCatalogEntries: async () => [],
+    localGenerationInventory: () => new Map(),
+    getAgentCatalogEntry: async () => null,
     runSingleQuery: async (value) => {
       prompt = value;
       return input.reply;

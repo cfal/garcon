@@ -578,6 +578,7 @@ function makeService(overrides = {}) {
     getAgentAuthStatusMap: mock(() => ({})),
     getAgentReadinessMap: mock(() => ({})),
     getAgentCatalogEntries: mock(() => []),
+    localGenerationInventory: mock(() => new Map()),
     getAgentCatalogEntry: mock(() => Promise.resolve({
       supportedPermissionModes: ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions', 'plan'],
       supportedThinkingModes: ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
@@ -946,8 +947,15 @@ describe('ChatCommandService', () => {
 
   it.each(['interactive', 'cli'])('ignores an internal title on %s starts', async origin => {
     const f = makeService();
+    f.settings.getUiSettings.mockReturnValue({ chatTitle: { enabled: false } });
     await f.service.submitStart({ ...agentStartInput('view-1'), origin, title: 'Not accepted' });
     expect(f.settings.setSessionName).not.toHaveBeenCalled();
+    expect(f.settings.getUiSettings).toHaveBeenCalled();
+    expect(f.agents.localGenerationInventory).not.toHaveBeenCalled();
+    expect(f.agents.getAgentAuthStatusMap).not.toHaveBeenCalled();
+    expect(f.agents.getAgentReadinessMap).not.toHaveBeenCalled();
+    expect(f.agents.getAgentCatalogEntries).not.toHaveBeenCalled();
+    expect(f.agents.getAgentCatalogEntry).not.toHaveBeenCalled();
   });
 
   it.each(['agent-command', 'interactive'])('replays untitled literal starts by requested intent: %s', async (origin) => {

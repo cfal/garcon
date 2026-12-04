@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     rc::Rc,
     time::Duration,
 };
@@ -15,7 +16,8 @@ use garcon_contract::{
 use garcon_execution::{
     generation_config_source::{
         AgentAuthMap, AgentReadinessEntry, AgentReadinessMap, GenerationContext,
-        GenerationDiscoveryAgents, has_explicit_generation_selection, resolve_generation_context,
+        GenerationDiscoveryAgents, GenerationInventory, SettingsGenerationDiscovery,
+        has_explicit_generation_selection, resolve_generation_context,
         resolve_generation_context_for_selection, resolve_generation_contexts_for_selections,
     },
     generation_effective::{
@@ -26,7 +28,10 @@ use garcon_execution::{
         GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
         is_generation_timeout_error,
     },
-    title_model::{TITLE_MODEL_UNAVAILABLE_MESSAGE, TitleModelUse, resolve_title_model_query},
+    title_model::{
+        TITLE_MODEL_UNAVAILABLE_MESSAGE, resolve_automatic_title_model_query,
+        resolve_on_demand_title_model_query,
+    },
     types::ExecutionOperationResult,
 };
 use garcon_js::json;
@@ -207,6 +212,43 @@ impl GenerationDiscoveryAgents for Discovery {
     }
 }
 
+#[async_trait(?Send)]
+impl SettingsGenerationDiscovery for Discovery {
+    fn local_generation_inventory(&self) -> ExecutionOperationResult<GenerationInventory> {
+        if !self.ready {
+            return Ok(GenerationInventory::new());
+        }
+        let entries: Vec<AgentCatalogEntry> =
+            json::from_str(include_str!("fixtures/generation-discovery-catalog.json"))?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| (entry.id, entry.generation))
+            .collect())
+    }
+
+    async fn auth_for(&self, ids: &HashSet<String>) -> ExecutionOperationResult<AgentAuthMap> {
+        assert_eq!(ids, &HashSet::from(["synthetic".to_owned()]));
+        self.get_agent_auth_status_map().await
+    }
+
+    async fn readiness_for(
+        &self,
+        auth: &AgentAuthMap,
+        ids: &HashSet<String>,
+    ) -> ExecutionOperationResult<AgentReadinessMap> {
+        assert_eq!(ids, &HashSet::from(["synthetic".to_owned()]));
+        self.get_agent_readiness_map(auth).await
+    }
+
+    async fn catalog_for(&self, id: &str) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
+        Ok(self
+            .get_agent_catalog_entries()
+            .await?
+            .into_iter()
+            .find(|entry| entry.id == id))
+    }
+}
+
 #[test]
 fn title_selection_and_budget_match_original() {
     let runtime = Builder::new_current_thread().enable_time().build().unwrap();
@@ -220,15 +262,13 @@ fn title_selection_and_budget_match_original() {
             ready: input["ready"] == Value::Bool(true),
             ..Discovery::default()
         });
-        let usage = if input["use"] == "automatic" {
-            TitleModelUse::Automatic
-        } else {
-            TitleModelUse::OnDemand
-        };
-        match tasks.block_on(
-            &runtime,
-            resolve_title_model_query(source, &input["persisted"], usage, None),
-        ) {
+        match tasks.block_on(&runtime, async {
+            if input["use"] == "automatic" {
+                resolve_automatic_title_model_query(source, &input["persisted"], None).await
+            } else {
+                resolve_on_demand_title_model_query(source, &input["persisted"], None).await
+            }
+        }) {
             Ok(None) => Ok(Value::Null),
             Ok(Some(query)) => {
                 let selection = query.selection;
@@ -467,26 +507,6 @@ async fn one_request_signal_uses_the_whole_generation_budget() {
         .await;
 }
 
-struct NoModels;
-
-#[async_trait(?Send)]
-impl GenerationDiscoveryAgents for NoModels {
-    async fn get_agent_auth_status_map(&self) -> ExecutionOperationResult<AgentAuthMap> {
-        Ok(IndexMap::new())
-    }
-
-    async fn get_agent_readiness_map(
-        &self,
-        _: &AgentAuthMap,
-    ) -> ExecutionOperationResult<AgentReadinessMap> {
-        Ok(IndexMap::new())
-    }
-
-    async fn get_agent_catalog_entries(&self) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
-        Ok(Vec::new())
-    }
-}
-
 // The warning goes to the process console, so the parent below starts this
 // test once per configuration and reads what the child printed.
 #[test]
@@ -495,17 +515,15 @@ fn title_model_warning_child() {
         return;
     };
     let input: Value = json::from_str(&input).unwrap();
-    let usage = if input["use"] == "automatic" {
-        TitleModelUse::Automatic
-    } else {
-        TitleModelUse::OnDemand
-    };
     let runtime = Builder::new_current_thread().enable_time().build().unwrap();
     LocalSet::new().block_on(&runtime, async {
-        let query = resolve_title_model_query(Rc::new(NoModels), &input["persisted"], usage, None)
-            .await
-            .unwrap();
-        assert!(query.is_none());
+        let source = Rc::new(Discovery::default());
+        let query = if input["use"] == "automatic" {
+            resolve_automatic_title_model_query(source, &input["persisted"], None).await
+        } else {
+            resolve_on_demand_title_model_query(source, &input["persisted"], None).await
+        };
+        assert!(query.unwrap().is_none());
     });
 }
 

@@ -8,7 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     generation_config_source::{
-        GenerationDiscoveryAgents, resolve_generation_context_for_selection,
+        GenerationContext, GenerationDiscoveryAgents, SettingsGenerationDiscovery,
+        resolve_automatic_title_generation_context, resolve_generation_context_for_selection,
     },
     generation_effective::{EffectiveGenerationConfig, resolve_effective_generation_config},
     generation_limits::{
@@ -31,23 +32,45 @@ pub struct TitleModelQuery {
     pub signal: GenerationRequestSignal,
 }
 
-pub async fn resolve_title_model_query(
+pub trait TitleModelDiscovery: GenerationDiscoveryAgents + SettingsGenerationDiscovery {}
+impl<T: GenerationDiscoveryAgents + SettingsGenerationDiscovery> TitleModelDiscovery for T {}
+
+pub async fn resolve_automatic_title_model_query(
+    source: Rc<dyn SettingsGenerationDiscovery>,
+    persisted: &Value,
+    external_signal: Option<&CancellationToken>,
+) -> ExecutionOperationResult<Option<TitleModelQuery>> {
+    if persisted["enabled"] == Value::Bool(false) {
+        return Ok(None);
+    }
+    let signal = create_generation_request_signal(external_signal, GENERATION_PROVIDER_TIMEOUT_MS);
+    let context = resolve_automatic_title_generation_context(source, persisted, &signal).await?;
+    title_model_query(persisted, &context, TitleModelUse::Automatic, signal)
+}
+
+pub async fn resolve_on_demand_title_model_query(
     source: Rc<dyn GenerationDiscoveryAgents>,
     persisted: &Value,
-    usage: TitleModelUse,
     external_signal: Option<&CancellationToken>,
 ) -> ExecutionOperationResult<Option<TitleModelQuery>> {
     let signal = create_generation_request_signal(external_signal, GENERATION_PROVIDER_TIMEOUT_MS);
     let context =
         resolve_generation_context_for_selection(source, persisted, Some(&signal)).await?;
-    let on_demand;
-    let persisted = if usage == TitleModelUse::OnDemand {
-        on_demand = title_model_selection(persisted);
-        &on_demand
-    } else {
-        persisted
-    };
-    let selection = resolve_effective_generation_config(persisted, &context)?;
+    title_model_query(
+        &on_demand_title_selection(persisted),
+        &context,
+        TitleModelUse::OnDemand,
+        signal,
+    )
+}
+
+fn title_model_query(
+    persisted: &Value,
+    context: &GenerationContext,
+    usage: TitleModelUse,
+    signal: GenerationRequestSignal,
+) -> ExecutionOperationResult<Option<TitleModelQuery>> {
+    let selection = resolve_effective_generation_config(persisted, context)?;
     if !selection.enabled {
         return Ok(None);
     }
@@ -62,7 +85,7 @@ pub async fn resolve_title_model_query(
     Ok(Some(TitleModelQuery { selection, signal }))
 }
 
-fn title_model_selection(persisted: &Value) -> Value {
+fn on_demand_title_selection(persisted: &Value) -> Value {
     let mut settings = persisted.as_object().cloned().unwrap_or_default();
     let has_saved_target = ["agentId", "model", "apiProviderId", "modelEndpointId"]
         .iter()

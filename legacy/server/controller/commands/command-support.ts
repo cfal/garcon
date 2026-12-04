@@ -108,6 +108,8 @@ export type AgentRegistryDep = Pick<
   | 'getAgentAuthStatusMap'
   | 'getAgentReadinessMap'
   | 'getAgentCatalogEntries'
+  | 'getAgentCatalogEntry'
+  | 'localGenerationInventory'
   | 'assertExecutionModeSelectionSupported'
   | 'validateConfiguration'
   | 'normalizeThinkingModeForAgent'

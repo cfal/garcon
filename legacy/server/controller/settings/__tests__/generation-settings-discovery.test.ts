@@ -1,11 +1,12 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import type { AgentCatalogEntry } from '../../../../../contract/agents.js';
 import { GENERATION_UI_SETTING_KEYS } from '../../../../../contract/settings.js';
 import {
   resolveGenerationContextsForSelections, resolveSettingsGenerationContexts,
   type GenerationContext, type GenerationDiscoveryAgents, type SettingsGenerationDiscovery,
 } from '../generation-config-source.js';
-import { resolveGenerationUiSnapshot } from '../generation-effective.js';
+import { resolveEffectiveGenerationConfig, resolveGenerationUiSnapshot } from '../generation-effective.js';
+import { resolveAutomaticTitleModelQuery } from '../title-model.js';
 import type { UiSettings } from '../types.js';
 
 const CANDIDATES = ['claude', 'codex', 'amp', 'factory'];
@@ -71,15 +72,26 @@ test('reduced discovery preserves each generation selection across availability,
   const inventories = [roster, roster.filter(entry => !entry.generation), roster.filter(entry => !entry.generation?.model), []];
   const models = [undefined, '', 'synthetic-claude', 'synthetic-raw', 'synthetic-endpoint', 'unknown'];
   const agents = [undefined, 'antigravity', 'claude', 'opencode', 'missing-agent'];
-  for (const entries of inventories) for (const auth of states) for (const ready of states) {
-    const { discovery } = source(entries, auth, ready);
-    for (const agentId of agents) for (const model of models) for (const enabled of [undefined, false, true]) {
-      const saved = { agentId, model, enabled, apiProviderId: 'synthetic-profile', modelEndpointId: 'synthetic-endpoint' };
-      const ui = { chatTitle: saved, agentSwitchCompaction: saved, commitMessage: saved, promptRefinement: saved };
-      const full = await resolveGenerationContextsForSelections(discovery, GENERATION_UI_SETTING_KEYS.map(key => ui[key]));
-      const reduced = await resolveSettingsGenerationContexts(discovery, ui);
-      expect(projection(ui, reduced)).toEqual(projection(ui, full));
+  const warn = spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    for (const entries of inventories) for (const auth of states) for (const ready of states) {
+      const { discovery } = source(entries, auth, ready);
+      for (const agentId of agents) for (const model of models) for (const enabled of [undefined, false, true]) {
+        const saved = { agentId, model, enabled, apiProviderId: 'synthetic-profile', modelEndpointId: 'synthetic-endpoint' };
+        const ui = { chatTitle: saved, agentSwitchCompaction: saved, commitMessage: saved, promptRefinement: saved };
+        const full = await resolveGenerationContextsForSelections(discovery, GENERATION_UI_SETTING_KEYS.map(key => ui[key]));
+        const reduced = await resolveSettingsGenerationContexts(discovery, ui);
+        expect(projection(ui, reduced)).toEqual(projection(ui, full));
+        const { enabled: titleEnabled, source: _source, ...target } = resolveEffectiveGenerationConfig({
+          persisted: saved, ...full[0]!,
+        });
+        const actual = await resolveAutomaticTitleModelQuery(discovery, saved);
+        const { signal, timeoutMs, permissionMode, ...selection } = actual ?? {};
+        expect(actual ? selection : null).toEqual(titleEnabled && target.agentId && target.model ? target : null);
+      }
     }
+  } finally {
+    warn.mockRestore();
   }
 });
 

@@ -15,9 +15,11 @@ use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    generation_config_source::GenerationDiscoveryAgents,
     generation_services::{GenerationQuery, GenerationUiSettings, query_options},
-    title_model::{TITLE_MODEL_UNAVAILABLE_MESSAGE, TitleModelUse, resolve_title_model_query},
+    title_model::{
+        TITLE_MODEL_UNAVAILABLE_MESSAGE, TitleModelDiscovery, TitleModelUse,
+        resolve_automatic_title_model_query, resolve_on_demand_title_model_query,
+    },
     types::ExecutionOperationResult,
 };
 
@@ -83,7 +85,7 @@ impl TitleGenerationSettings for SettingsStore {
 }
 
 pub struct TitleGenerator {
-    pub discovery: Rc<dyn GenerationDiscoveryAgents>,
+    pub discovery: Rc<dyn TitleModelDiscovery>,
     pub query: Rc<dyn GenerationQuery>,
     pub settings: Rc<dyn TitleGenerationSettings>,
     pub recent_icons: Rc<dyn RecentTitleIconSource>,
@@ -191,9 +193,24 @@ impl TitleGenerator {
         let outcome: ExecutionOperationResult<_> = async {
             let ui = self.settings.ui_settings();
             microtask_hop().await;
-            let model =
-                resolve_title_model_query(self.discovery.clone(), &ui["chatTitle"], usage, signal)
-                    .await;
+            let model = match usage {
+                TitleModelUse::Automatic => {
+                    resolve_automatic_title_model_query(
+                        self.discovery.clone(),
+                        &ui["chatTitle"],
+                        signal,
+                    )
+                    .await
+                }
+                TitleModelUse::OnDemand => {
+                    resolve_on_demand_title_model_query(
+                        self.discovery.clone(),
+                        &ui["chatTitle"],
+                        signal,
+                    )
+                    .await
+                }
+            };
             if shutdown.is_some_and(CancellationToken::is_cancelled) {
                 return Ok(None);
             }

@@ -8,7 +8,12 @@ use garcon_execution::generation_config_source::{
     AgentAuthMap, AgentReadinessEntry, AgentReadinessMap, GenerationDiscoveryAgents,
     GenerationInventory, resolve_generation_context,
 };
+use garcon_execution::{
+    generation_effective::resolve_effective_generation_config,
+    title_model::resolve_automatic_title_model_query,
+};
 use garcon_js::Number;
+use tokio::task::LocalSet;
 
 use super::*;
 
@@ -162,14 +167,15 @@ impl SettingsGenerationDiscovery for Catalog {
 
 #[tokio::test]
 async fn auto_resolves_generation_defaults_without_auto_enabling_compaction() {
-    let catalog = Catalog {
+    let tasks = LocalSet::new();
+    let catalog = Rc::new(Catalog {
         entries: Catalog::roster(),
         calls: RefCell::default(),
         auth_mask: 2,
         ready_mask: 0,
         reject_auth: None,
-    };
-    let full = resolve_generation_context(&catalog).await;
+    });
+    let full = resolve_generation_context(catalog.as_ref()).await;
     let before = catalog.calls.take();
     let all: Vec<_> = CANDIDATES.iter().chain(OTHERS).copied().collect();
     for facet in ["auth", "readiness", "catalog"] {
@@ -185,7 +191,7 @@ async fn auto_resolves_generation_defaults_without_auto_enabling_compaction() {
 
     let ui = json!({});
     let projection =
-        serde_json::to_value(effective_settings(&ui, &catalog).await.unwrap()).unwrap();
+        serde_json::to_value(effective_settings(&ui, catalog.as_ref()).await.unwrap()).unwrap();
     let expected =
         effective_settings_from_context(&ui, &std::array::from_fn(|_| full.clone())).unwrap();
     assert_eq!(projection, serde_json::to_value(expected).unwrap());
@@ -208,19 +214,42 @@ async fn auto_resolves_generation_defaults_without_auto_enabling_compaction() {
     assert!(projection["commitMessage"].get("enabled").is_none());
     assert!(projection["promptRefinement"].get("enabled").is_none());
 
+    let disabled = tasks
+        .run_until(resolve_automatic_title_model_query(
+            catalog.clone(),
+            &json!({"enabled": false}),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert!(disabled.is_none());
+    assert!(catalog.calls.take().is_empty());
+    let automatic = tasks
+        .run_until(resolve_automatic_title_model_query(
+            catalog.clone(),
+            &Value::Null,
+            None,
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(automatic.selection.agent_id, "codex");
+    assert_eq!(automatic.selection.model, "synthetic-codex");
+    assert_eq!(catalog.calls.take(), after);
+
     let saved = json!({
         "chatTitle": {"agentId": "antigravity", "enabled": false},
         "agentSwitchCompaction": {"agentId": "antigravity"},
         "commitMessage": {"agentId": "antigravity"},
         "promptRefinement": {"agentId": "antigravity"}
     });
-    effective_settings(&saved, &catalog).await.unwrap();
+    effective_settings(&saved, catalog.as_ref()).await.unwrap();
     assert_eq!(
         catalog.calls.take(),
         [("catalog", "antigravity".to_owned())]
     );
 
-    let roster = catalog.entries;
+    let roster = catalog.entries.clone();
     for (reject_auth, target, enabled) in [("antigravity", "codex", true), ("claude", "amp", false)]
     {
         let catalog = Catalog {
@@ -262,14 +291,14 @@ async fn auto_resolves_generation_defaults_without_auto_enabling_compaction() {
     ] {
         for auth_mask in [0, 1, 2, 4, 8, 15] {
             for ready_mask in [0, 1, 2, 4, 8, 15] {
-                let catalog = Catalog {
+                let catalog = Rc::new(Catalog {
                     entries: entries.clone(),
                     calls: RefCell::default(),
                     auth_mask,
                     ready_mask,
                     reject_auth: None,
-                };
-                let full = resolve_generation_context(&catalog).await;
+                });
+                let full = resolve_generation_context(catalog.as_ref()).await;
                 for agent in [
                     None,
                     Some("antigravity"),
@@ -301,12 +330,28 @@ async fn auto_resolves_generation_defaults_without_auto_enabling_compaction() {
                                 }
                             });
                             let expected = effective_settings_from_context(&ui, &contexts).unwrap();
-                            let reduced = effective_settings(&ui, &catalog).await.unwrap();
+                            let reduced = effective_settings(&ui, catalog.as_ref()).await.unwrap();
                             assert_eq!(
                                 serde_json::to_value(reduced).unwrap(),
                                 serde_json::to_value(expected).unwrap(),
                                 "{saved}"
                             );
+                            let title =
+                                resolve_effective_generation_config(&saved, &contexts[0]).unwrap();
+                            let expected_title = (title.enabled
+                                && !title.agent_id.is_empty()
+                                && !title.model.is_empty())
+                            .then_some(title);
+                            let actual_title = tasks
+                                .run_until(resolve_automatic_title_model_query(
+                                    catalog.clone(),
+                                    &saved,
+                                    None,
+                                ))
+                                .await
+                                .unwrap()
+                                .map(|query| query.selection);
+                            assert_eq!(actual_title, expected_title, "{saved}");
                             catalog.calls.take();
                         }
                     }
