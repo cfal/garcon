@@ -17,6 +17,203 @@ const OTHER: &str = "2222222222222222";
 const STOP: &str = "stop-queued-behind-owner";
 const RUN_REQUEST: &str = "provider-run";
 
+#[tokio::test]
+async fn reentrant_local_publication_failure_commits_before_closing_its_lease() {
+    use garcon_interface::producer::AgentRunFailureDetail;
+
+    timeout(
+        WAIT,
+        LocalSet::new().run_until(async {
+            let f = Fixture::open(true).await;
+            let (hold, started_run) = oneshot::channel();
+            f.provider.held_terminal.set(Some(hold));
+            let (status, _, started) = f.http("POST", "run", json!({
+            "chatId": CHAT, "transcriptViewId": f.view.as_str(), "clientRequestId": RUN_REQUEST,
+            "clientMessageId": "reentrant-failure-input", "command": "Synthetic failure input",
+        })).await;
+            assert_eq!(status, 202, "{started}");
+            let run = started_run.await.unwrap();
+            let held_run = Cell::new(Some(run));
+            let hook = f.ledger.subscribe_session_committed(Rc::new(move |_| {
+                held_run
+                    .take()
+                    .unwrap()
+                    .fail_publication(AgentRunFailureDetail {
+                        code: "OUTCOME_UNKNOWN".into(),
+                        message: Some("Synthetic reentrant publication failure".into()),
+                    })
+            }));
+            let lease = f
+                .controller
+                .chats()
+                .execution
+                .runtime
+                .registry
+                .runtime_sessions()
+                .producer(CHAT)
+                .unwrap();
+            let before = disk_rows(&f.db).len();
+            lease
+                .sink()
+                .publish(AgentProducerEvent::Session { session: session() })
+                .unwrap();
+            drop(hook);
+            let durable = disk_rows(&f.db);
+            assert_eq!(
+                durable.len(),
+                before + 2,
+                "the failure must follow the already registered session"
+            );
+            assert!(matches!(
+                decode_ledger_row(&durable[before]).unwrap().data,
+                LedgerRowData::Session { .. }
+            ));
+            assert!(
+                matches!(decode_ledger_row(&durable[before + 1]).unwrap().data,
+            LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error: Some(error), .. }
+            if error.message.as_deref() == Some("Synthetic reentrant publication failure"))
+            );
+            assert!(lease.closed());
+            f.ledger.drain_commit_notifications().await;
+            assert_eq!(f.provider.abort_count.get(), 1);
+            f.close().await;
+        }),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_fenced_provider_row_abandons_the_serving_run_and_retires_its_permission() {
+    use garcon_execution::command_ledger::command_ledger_key;
+    use garcon_ledger::errors::LedgerError;
+
+    timeout(
+        WAIT,
+        LocalSet::new().run_until(async {
+            let f = Fixture::open(true).await;
+            let mut browser = Browser::connect(&f.controller).await;
+            subscribe(&mut browser, CHAT, &f.view, disk_rows(&f.db).len()).await;
+            let mut browser = SocketHistory::new(browser);
+            f.provider.request_permission.set(true);
+            let (hold, started_run) = oneshot::channel();
+            f.provider.held_terminal.set(Some(hold));
+            let (status, _, started) = f.http("POST", "run", json!({
+            "chatId": CHAT, "transcriptViewId": f.view.as_str(), "clientRequestId": RUN_REQUEST,
+            "clientMessageId": "fenced-row-input", "command": "Synthetic fenced row input",
+        })).await;
+            assert_eq!(status, 202, "{started}");
+            let run = started_run.await.unwrap();
+            let upsert = browser
+                .next_matching(&["chat-transient-feed-mutation"])
+                .await;
+            assert_eq!(upsert["mutation"]["kind"], "upsert");
+            assert_eq!(
+                upsert["mutation"]["row"]["permissionOccurrenceId"],
+                "synthetic-permission"
+            );
+            let surface = f.controller.chats();
+            let runtime = &surface.execution.runtime;
+            assert!(runtime.coordinator.owns_execution(CHAT));
+            assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(run.run_id()));
+            let lease = runtime.registry.runtime_sessions().producer(CHAT).unwrap();
+            let before = disk_rows(&f.db).len();
+            rusqlite::Connection::open(&f.db)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER fail_provider_row BEFORE INSERT ON transcript_rows
+             WHEN NEW.kind = 'provider-row'
+             BEGIN SELECT RAISE(ABORT, 'synthetic provider row write failure'); END;",
+                )
+                .unwrap();
+
+            let failure = lease
+                .sink()
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: message("assistant-message", AT, "Synthetic failed write"),
+                        provider_meta: None,
+                    }],
+                })
+                .unwrap_err();
+            assert!(
+                matches!(failure.downcast_ref(), Some(LedgerError::Fenced { .. })),
+                "{failure}"
+            );
+            f.ledger.drain_commit_notifications().await;
+            surface.wiring_for_test().wait_for_idle().await.unwrap();
+            assert_eq!(
+                f.provider.abort_count.get(),
+                1,
+                "fenced row did not abort its native run"
+            );
+            assert!(
+                !runtime.coordinator.owns_execution(CHAT),
+                "fenced run retained execution ownership"
+            );
+            assert!(!f.ledger.is_run_active(CHAT, None));
+            assert!(lease.closed());
+            let record = runtime
+                .command_ledger
+                .get_record(&command_ledger_key("agent-run", CHAT, RUN_REQUEST))
+                .await
+                .unwrap();
+            assert_eq!(record.status, CommandLedgerStatus::Failed);
+            assert_eq!(
+                serde_json::to_value(record).unwrap()["errorCode"],
+                "TRANSCRIPT_UNAVAILABLE"
+            );
+            assert_eq!(
+                disk_rows(&f.db).len(),
+                before,
+                "fenced write invented durable success or terminal rows"
+            );
+
+            const SENTINEL: u64 = 816;
+            surface
+                .wiring_for_test()
+                .notify_chat_preambles_invalidated(&ChatId::parse_str(CHAT).unwrap(), SENTINEL);
+            loop {
+                let fence = browser.next_matching(&["chat-preambles-invalidated"]).await;
+                if fence["chatId"] == CHAT && fence["revision"] == SENTINEL {
+                    break;
+                }
+            }
+            let relevant = browser
+                .frames
+                .iter()
+                .filter(|frame| frame["chatId"] == CHAT);
+            let removed = relevant
+                .clone()
+                .filter(|frame| {
+                    frame["type"] == "chat-transient-feed-mutation"
+                        && frame["mutation"]["kind"] == "remove"
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(removed.len(), 1);
+            assert_eq!(
+                removed[0]["mutation"]["permissionOccurrenceId"],
+                "synthetic-permission"
+            );
+            let failures = relevant
+                .filter(|frame| frame["type"] == "agent-run-failed")
+                .collect::<Vec<_>>();
+            assert_eq!(failures.len(), 1);
+            assert_eq!(failures[0]["turnId"], started["turnId"]);
+            assert_eq!(failures[0]["clientRequestId"], RUN_REQUEST);
+            assert!(
+                failures[0]["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Transcript storage failed")
+            );
+            f.close().await;
+        }),
+    )
+    .await
+    .unwrap();
+}
+
 async fn hold_workflow(f: &Fixture) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
     let (entered, holding) = oneshot::channel();
     let (release, hold_lock) = oneshot::channel();

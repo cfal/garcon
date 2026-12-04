@@ -495,7 +495,9 @@ impl ProducerBindings {
                 if let Err(error) = self.events.on_publication_failed(chat_id, lease, &error) {
                     self.events.on_error(error.as_ref());
                 }
-                lease.close()?;
+                if self.events.owner_supervisor().is_none() {
+                    lease.close()?;
+                }
             }
             Control(AgentProducerControlEvent::PublicationGap) => {
                 self.events.on_publication_gap(chat_id, lease)?;

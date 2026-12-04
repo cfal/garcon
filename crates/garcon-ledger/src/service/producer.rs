@@ -227,6 +227,10 @@ impl LedgerWriter {
                 .clear_run(chat_id, run_id);
         }
     }
+
+    pub fn abandon_producer_run(&self, chat_id: &str) -> LedgerResult<()> {
+        self.service.abandon_active_run(chat_id)
+    }
 }
 
 enum AfterProducerCommit {
@@ -314,8 +318,8 @@ impl TranscriptLedgerService {
                     event,
                 ) {
                     Err(error) if is_fenced(error.as_ref()) => {
-                        if let Some(run_id) = service.active_run_id(&target.chat_id) {
-                            service.abandon_run(&target.chat_id, &run_id)?;
+                        if let Err(cleanup) = service.abandon_active_run(&target.chat_id) {
+                            service.notifications.report_error(cleanup);
                         }
                         Err(error)
                     }
@@ -718,8 +722,10 @@ impl TranscriptLedgerService {
         let row = match committed {
             Ok(result) => result,
             Err(failure) => {
-                if is_fenced(failure.as_ref()) {
-                    self.abandon_run(chat_id, run_id)?;
+                if is_fenced(failure.as_ref())
+                    && let Err(cleanup) = self.abandon_run(chat_id, run_id)
+                {
+                    self.notifications.report_error(cleanup);
                 }
                 return Err(failure);
             }
@@ -747,6 +753,11 @@ impl TranscriptLedgerService {
         Ok((row, run))
     }
 
+    fn abandon_active_run(&self, chat_id: &str) -> LedgerResult<()> {
+        self.active_run_id(chat_id)
+            .map_or(Ok(()), |run_id| self.abandon_run(chat_id, &run_id))
+    }
+
     fn abandon_run(&self, chat_id: &str, run_id: &str) -> LedgerResult<()> {
         let controls = self
             .producers
@@ -757,7 +768,7 @@ impl TranscriptLedgerService {
             .active_runs
             .borrow_mut()
             .shift_remove(chat_id);
-        self.close_producer(chat_id)?;
+        let closed = self.close_producer(chat_id);
         let retired = self.producers.retired.clone();
         let listeners = self.producers.run_abandoned.clone();
         let notifications = self.notifications.clone();
@@ -778,7 +789,7 @@ impl TranscriptLedgerService {
                 notifications.finish_work(listener(run.clone()));
             }
         });
-        Ok(())
+        closed
     }
 }
 

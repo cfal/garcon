@@ -16,7 +16,8 @@ pub use single_query::{SingleQueryOptions, SingleQueryService};
 use std::rc::Rc;
 
 use garcon_base::{
-    executor_disconnect::as_agent_call_error, unhandled_rejection_policy::UnhandledRejectionPolicy,
+    errors::ErrorInput, executor_disconnect::as_agent_call_error,
+    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
@@ -353,7 +354,7 @@ impl AgentRuntimeRouter {
         if response.scope.executor_id != effective_executor_id(executor)
             || response.scope.integration_id != entry.agent_id
         {
-            claim.retire()?;
+            self.report_permission_cleanup(claim.retire());
             return Err(AgentCallError::new(
                 AgentDeliveryOutcome::Rejected,
                 "Permission belongs to another execution target",
@@ -370,16 +371,25 @@ impl AgentRuntimeRouter {
             )
             .await;
         if let Err(error) = result {
-            if as_agent_call_error(error.as_ref())
+            let cleanup = if as_agent_call_error(error.as_ref())
                 .is_some_and(|error| error.outcome == AgentDeliveryOutcome::NotDispatched)
             {
-                claim.abandon()?;
+                claim.abandon()
             } else {
-                claim.retire()?;
-            }
+                claim.retire()
+            };
+            self.report_permission_cleanup(cleanup);
             return Err(error);
         }
         claim.complete(decision)
+    }
+
+    fn report_permission_cleanup(&self, result: ExecutionOperationResult<()>) {
+        if let Err(error) = result {
+            self.options
+                .unhandled_rejections
+                .report(ErrorInput::Error(error.as_ref()));
+        }
     }
 
     pub async fn discover_slash_commands(

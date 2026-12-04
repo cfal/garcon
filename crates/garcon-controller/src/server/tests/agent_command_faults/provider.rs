@@ -426,6 +426,23 @@ pub(super) struct HeldRun {
 }
 
 impl HeldRun {
+    pub(super) fn fail_publication(
+        &self,
+        error: garcon_interface::producer::AgentRunFailureDetail,
+    ) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::PublicationFailed {
+                error,
+            }),
+        )
+    }
+
+    pub(super) fn run_id(&self) -> &str {
+        &self.context.run_id
+    }
+
     pub(super) fn publish_rows(
         &self,
         rows: Vec<garcon_interface::producer::AgentProducedRow>,

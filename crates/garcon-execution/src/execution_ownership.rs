@@ -664,13 +664,10 @@ impl ExecutionOwnership {
     }
 
     pub fn clear_chat(&self, chat_id: &str, reason: &AdmissionAbortReason) {
-        if let Some(state) = self.chats.borrow_mut().get_mut(chat_id) {
+        let cleared = self.chats.borrow_mut().get_mut(chat_id).and_then(|state| {
             state.suppressions.clear();
             state.drain_requested = false;
             state.abort_admission(reason);
-            if let Some(turn) = state.turn.take() {
-                turn.attempt.mark_settled();
-            }
             state.repair_snapshot = None;
             state.owner = if matches!(state.owner, ChatOwner::Draining { .. }) {
                 ChatOwner::Draining {
@@ -679,6 +676,11 @@ impl ExecutionOwnership {
             } else {
                 ChatOwner::Idle
             };
+            state.turn.take()
+        });
+        if let Some(turn) = cleared {
+            turn.attempt.mark_settled();
+            self.retire_producer_attempt(chat_id, &turn.attempt);
         }
         self.turn_finalizations.clear_chat(chat_id);
         self.gc(chat_id);

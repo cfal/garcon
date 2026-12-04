@@ -322,17 +322,17 @@ impl Permission {
     }
 }
 
-remote_fault_test! {
-async fn a_reserved_permission_return_cannot_settle_its_successors_reused_occurrence() {
+async fn old_permission_return_against_live_successor(uncertain: bool) {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
-        let permission = Permission::pending(fixture, &native, false).await;
+        let permission = Permission::pending(fixture, &native, uncertain).await;
         let (release, held) = oneshot::channel();
         permission.decision.return_wait.set(Some(held));
         let mut old = Box::pin(permission.answer());
         assert!(futures::poll!(&mut old).is_pending());
         permission.decision.done.notified().await;
         assert_eq!(*permission.decision.calls.borrow(), [true]);
-        let competitor = timeout(Duration::from_secs(2), permission.answer()).await
+        let competitor = timeout(Duration::from_secs(2), permission.answer())
+            .await
             .expect("a competing answer must not wait or dispatch")
             .unwrap_err();
         permission.assert_retired(competitor.as_ref());
@@ -343,7 +343,11 @@ async fn a_reserved_permission_return_cannot_settle_its_successors_reused_occurr
         aborted.recv().await.unwrap();
         permission.turns.drain_commits().await;
         permission.turns.reopen_producer();
-        permission.turns.start(turns::start_options()).await.unwrap();
+        permission
+            .turns
+            .start(turns::start_options())
+            .await
+            .unwrap();
         let run = permission.turns.run_id();
         assert_ne!(run, permission.control.run_id);
         let successor = ChatTransientControlAction {
@@ -356,18 +360,48 @@ async fn a_reserved_permission_return_cannot_settle_its_successors_reused_occurr
             permission.changes.notified().await;
         }
         release.send(()).unwrap();
-        permission.assert_retired(old.await.unwrap_err().as_ref());
+        let error = old.await.unwrap_err();
+        if uncertain {
+            assert_eq!(
+                error.to_string(),
+                "Synthetic uncertain permission response",
+                "stale cleanup masked the provider's uncertain reply"
+            );
+        } else {
+            permission.assert_retired(error.as_ref());
+        }
         assert!(permission.feed.validate_action(&successor).is_ok());
         assert!(next.calls.borrow().is_empty());
         assert_eq!(*permission.decision.calls.borrow(), [true]);
-        assert_eq!(permission.permissions(), ["permission-requested", "permission-requested"]);
-        Permission::answer_control(&permission.turns, &successor, interactive_deadline()).await.unwrap();
+        assert_eq!(
+            permission.permissions(),
+            ["permission-requested", "permission-requested"]
+        );
+        Permission::answer_control(&permission.turns, &successor, interactive_deadline())
+            .await
+            .unwrap();
         assert_eq!(*next.calls.borrow(), [true]);
-        assert_eq!(permission.permissions(), [
-            "permission-requested", "permission-requested", "permission-resolved",
-        ]);
+        assert_eq!(
+            permission.permissions(),
+            [
+                "permission-requested",
+                "permission-requested",
+                "permission-resolved",
+            ]
+        );
     })
     .await;
+}
+
+remote_fault_test! {
+async fn a_reserved_permission_return_cannot_settle_its_successors_reused_occurrence() {
+    old_permission_return_against_live_successor(false).await;
+}
+}
+
+remote_fault_test! {
+async fn a_stale_permission_cleanup_preserves_an_uncertain_reply_after_stop() {
+    old_permission_return_against_live_successor(true).await;
 }
 }
 

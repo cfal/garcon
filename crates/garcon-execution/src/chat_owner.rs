@@ -95,6 +95,7 @@ struct ChatSlot {
     order: RefCell<Transition<OwnerPayloads>>,
     wake: Notify,
     pumping: Cell<bool>,
+    // These adapter payloads may lag; order is authoritative for binding and attempt liveness.
     producer: RefCell<Option<Rc<BoundProducer>>>,
     attempt: RefCell<Option<OwnerAttempt>>,
 }

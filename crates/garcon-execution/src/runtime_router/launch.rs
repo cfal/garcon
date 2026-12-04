@@ -716,11 +716,10 @@ impl ProducerBindingEvents for BindingEvents {
         lease: &Rc<dyn TranscriptProducerLease>,
         error: &AgentRunFailureDetail,
     ) -> ExecutionOperationResult<()> {
-        if let (Some(owner), Some(run)) = (self.owner(chat, lease), self.ledger.active_run_id(chat))
-        {
+        if let Some(owner) = self.owner(chat, lease) {
             owner
                 .runtime_sessions()
-                .fail_publication(chat, &run, error.clone())?;
+                .fail_publication(chat, lease, error.clone())?;
         }
         Ok(())
     }

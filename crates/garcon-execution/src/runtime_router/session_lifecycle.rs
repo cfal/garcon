@@ -426,9 +426,23 @@ impl RuntimeSessions {
     pub(super) fn fail_publication(
         &self,
         chat: &str,
-        run: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
         error: AgentRunFailureDetail,
     ) -> ExecutionOperationResult<()> {
+        if let Some(owner) = self.chat_supervisor() {
+            let Some(lease) = self.current_producer(chat, lease) else {
+                return Ok(());
+            };
+            let failure = self.ledger.active_run_id(chat).map(|run| (run, error));
+            let abort = failure
+                .as_ref()
+                .and_then(|(run, _)| self.capture_publication_abort(chat, run));
+            return owner.fail_producer_binding(chat, &lease, failure, abort);
+        }
+        let Some(run) = self.ledger.active_run_id(chat) else {
+            return Ok(());
+        };
+        let run = run.as_str();
         let active = self
             .executions
             .borrow()

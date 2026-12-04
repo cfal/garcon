@@ -699,17 +699,20 @@ async fn old_permission_dispositions_cannot_admit_against_a_live_successor_claim
                 let slot = owners.state.slots.borrow()[&input().chat_id].clone();
                 let disposed = slot.order.borrow().disposed();
 
-                let error = match disposition {
+                let result = match disposition {
                     "complete" => old_claim.complete(allow_permission()),
                     "abandon" => old_claim.abandon(),
                     "retire" => old_claim.retire(),
                     _ => unreachable!(),
+                };
+                if disposition == "complete" {
+                    assert!(matches!(
+                        result.unwrap_err().downcast_ref::<LedgerError>(),
+                        Some(LedgerError::PermissionNotActionable)
+                    ));
+                } else {
+                    result.unwrap();
                 }
-                .unwrap_err();
-                assert!(matches!(
-                    error.downcast_ref::<LedgerError>(),
-                    Some(LedgerError::PermissionNotActionable)
-                ));
                 assert_eq!(
                     slot.order.borrow().disposed(),
                     disposed,
@@ -818,7 +821,7 @@ async fn binding_failure_closes_only_its_lease_after_the_admitted_prefix() {
                 code: "OUTCOME_UNKNOWN".into(),
                 message: Some("Synthetic lost binding".into()),
             }));
-            f.supervisor.fail_producer_binding(CHAT, &old, failure()).unwrap();
+            f.supervisor.fail_producer_binding(CHAT, &old, failure(), None).unwrap();
             assert!(old.closed());
             assert_eq!(row.now_or_never().unwrap().unwrap().unwrap().ordinal, 1);
             let stored = f.store.current_rows(CHAT).unwrap();
@@ -826,7 +829,7 @@ async fn binding_failure_closes_only_its_lease_after_the_admitted_prefix() {
             assert!(matches!(&stored[1].data, LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error: Some(error), .. } if error.code == "OUTCOME_UNKNOWN"));
             let successor = f.supervisor.open_producer(CHAT, "shell").unwrap();
             f.supervisor.begin_producer_run(CHAT, "successor").unwrap();
-            f.supervisor.fail_producer_binding(CHAT, &old, failure()).unwrap();
+            f.supervisor.fail_producer_binding(CHAT, &old, failure(), None).unwrap();
             assert!(!successor.closed());
             assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some("successor"));
             assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 2);

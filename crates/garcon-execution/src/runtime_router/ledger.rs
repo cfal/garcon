@@ -110,7 +110,8 @@ impl RuntimeRouterLedger for OwnerRuntimeLedger {
         lease: &ProducerLease,
         failure: Option<(String, AgentRunFailureDetail)>,
     ) -> ExecutionOperationResult<()> {
-        self.owners.fail_producer_binding(chat, lease, failure)
+        self.owners
+            .fail_producer_binding(chat, lease, failure, None)
     }
 
     fn claim_permission_resolution(

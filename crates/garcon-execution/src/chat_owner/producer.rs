@@ -4,7 +4,7 @@ use std::{
 };
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
-use garcon_base::panic_containment::contain_sync;
+use garcon_base::{log::Logger, panic_containment::contain_sync};
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload, chat_id::ChatId,
     chat_transient_feed::ChatTransientControlAction,
@@ -103,6 +103,7 @@ pub(super) enum ControlWork {
     BindingFailure {
         binding: Rc<BoundProducer>,
         failure: Option<(String, AgentRunFailureDetail)>,
+        abort: Option<StopAbort>,
         result: SyncResult,
     },
     RunHook(ProducerHook),
@@ -267,6 +268,15 @@ pub(super) enum PermissionReturn {
     Retire,
 }
 
+impl PermissionReturn {
+    fn on_stale(completing: bool) -> ExecutorResult<()> {
+        if completing {
+            return Err(LedgerError::PermissionNotActionable.into());
+        }
+        Ok(())
+    }
+}
+
 enum TerminalRetirement {
     Inline,
     AfterFanout,
@@ -332,10 +342,10 @@ struct PermissionClaim {
 
 impl PermissionClaim {
     fn settle(&mut self, decision: PermissionReturn) -> ExecutorResult<()> {
-        let reservation = self
-            .reservation
-            .take()
-            .ok_or(LedgerError::PermissionNotActionable)?;
+        let completing = matches!(decision, PermissionReturn::Complete(_));
+        let Some(reservation) = self.reservation.take() else {
+            return PermissionReturn::on_stale(completing);
+        };
         let result = Rc::new(RefCell::new(None));
         let offered = self.owner.slot.order.borrow_mut().complete_return(
             reservation,
@@ -346,7 +356,7 @@ impl PermissionClaim {
             },
         );
         if offered.is_err() {
-            return Err(LedgerError::PermissionNotActionable.into());
+            return PermissionReturn::on_stale(completing);
         }
         self.owner.slot.wake.notify_one();
         self.owner.pump();
@@ -748,8 +758,9 @@ impl ChatSupervisor {
         chat: &str,
         lease: &ProducerLease,
         failure: Option<(String, AgentRunFailureDetail)>,
+        abort: Option<StopAbort>,
     ) -> ExecutorResult<()> {
-        if let Some((owner, result)) = self.offer_binding_failure(chat, lease, failure)? {
+        if let Some((owner, result)) = self.offer_binding_failure(chat, lease, failure, abort)? {
             owner.pump();
             return result.take().unwrap_or(Ok(()));
         }
@@ -762,7 +773,8 @@ impl ChatSupervisor {
         lease: &ProducerLease,
         failure: Option<(String, AgentRunFailureDetail)>,
     ) -> ExecutorResult<()> {
-        self.offer_binding_failure(chat, lease, failure).map(|_| ())
+        self.offer_binding_failure(chat, lease, failure, None)
+            .map(|_| ())
     }
 
     fn offer_binding_failure(
@@ -770,6 +782,7 @@ impl ChatSupervisor {
         chat: &str,
         lease: &ProducerLease,
         failure: Option<(String, AgentRunFailureDetail)>,
+        abort: Option<StopAbort>,
     ) -> ExecutorResult<Option<(ChatOwner, SyncResult)>> {
         let owner = self.for_chat(chat)?;
         let binding = owner
@@ -789,6 +802,7 @@ impl ChatSupervisor {
             ControlWork::BindingFailure {
                 binding,
                 failure,
+                abort,
                 result: result.clone(),
             },
         );
@@ -1025,6 +1039,7 @@ impl ChatOwner {
             failure: None,
         };
         let mut abort = None;
+        let mut abort_after_commit = None;
 
         let result = (|| -> ExecutorResult<()> {
             if frame.missing_before.is_some() {
@@ -1131,6 +1146,9 @@ impl ChatOwner {
             if !gap {
                 binding.gap_reported.set(false);
             }
+            if applied.settlement.disposition == Disposition::Committed {
+                abort_after_commit = abort.take();
+            }
             reply.preceding_gap_registered |= applied.settlement.gap_registered && !gap;
             if applied.settlement.proves_body() && reply.failure.is_none() {
                 reply.disposition = if gap {
@@ -1178,7 +1196,7 @@ impl ChatOwner {
         }
         // complete() can synchronously offer launch reconciliation or binding controls.
         receipt.settle(reply);
-        if let Some(abort) = abort {
+        if let Some(abort) = abort_after_commit {
             abort();
         }
         if failed {
@@ -1334,31 +1352,41 @@ impl ChatOwner {
             ControlWork::BindingFailure {
                 binding,
                 failure,
+                abort,
                 result,
             } => {
                 let applies = self.may_apply(ticket);
-                let settled = self
-                    .apply_producer(
-                        ticket,
-                        TerminalRetirement::Inline,
-                        || {},
-                        || match failure {
-                            Some((run, error)) => self.supervisor.writer.register_core_terminal(
-                                &binding.target,
-                                &run,
-                                RunOutcome::Failed,
-                                Some(error),
-                            ),
-                            None => Ok(ProducerSettlement::NoOp),
-                        },
-                    )
-                    .and_then(AppliedProducer::provider_reply);
+                let settled = self.apply_producer(
+                    ticket,
+                    TerminalRetirement::Inline,
+                    || {},
+                    || match failure {
+                        Some((run, error)) => self.supervisor.writer.register_core_terminal(
+                            &binding.target,
+                            &run,
+                            RunOutcome::Failed,
+                            Some(error),
+                        ),
+                        None => Ok(ProducerSettlement::NoOp),
+                    },
+                );
+                if settled
+                    .as_ref()
+                    .is_ok_and(|applied| applied.settlement.disposition == Disposition::Committed)
+                    && let Some(abort) = abort
+                {
+                    abort();
+                }
                 let closed = if applies {
                     binding.lease.close()
                 } else {
                     Ok(())
                 };
-                result.replace(Some(settled.and(closed)));
+                result.replace(Some(
+                    settled
+                        .and_then(AppliedProducer::provider_reply)
+                        .and(closed),
+                ));
             }
             ControlWork::RunHook(callback) => {
                 let applies = self.may_apply(ticket);
@@ -1413,11 +1441,11 @@ impl ChatOwner {
         claim: &Rc<PermissionResolutionClaim>,
         decision: PermissionReturn,
     ) -> ExecutorResult<()> {
+        let committed = matches!(decision, PermissionReturn::Complete(_));
         if !self.may_apply(ticket) {
             self.finish(ticket, Disposition::Fenced)?;
-            return Err(LedgerError::PermissionNotActionable.into());
+            return PermissionReturn::on_stale(committed);
         }
-        let committed = matches!(decision, PermissionReturn::Complete(_));
         let result = contain_sync("chat_owner.permission", || match decision {
             PermissionReturn::Complete(decision) => self
                 .supervisor
@@ -1556,6 +1584,15 @@ impl ChatOwner {
                 .fenced_incarnations
                 .borrow_mut()
                 .insert(incarnation);
+            // Abandonment must capture pending permissions before lease close or silent retirement clears them.
+            if let Err(error) = self
+                .supervisor
+                .writer
+                .abandon_producer_run(self.chat_id.as_str())
+            {
+                garcon_base::log::create_logger("chat-owner")
+                    .warn(&format!("Unable to abandon fenced transcript run: {error}"));
+            }
         }
         self.retire_attempt();
         let binding = self.slot.producer.borrow().clone();

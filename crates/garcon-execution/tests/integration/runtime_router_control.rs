@@ -86,6 +86,7 @@ type Effects = Rc<RefCell<Vec<Value>>>;
 
 struct Ports {
     mode: String,
+    cleanup_error: std::cell::Cell<bool>,
     effects: Effects,
     pending: RefCell<Option<oneshot::Receiver<()>>>,
     claim_done: Rc<Notify>,
@@ -236,6 +237,16 @@ struct Claim {
     response: AgentPermissionResponseRef,
     effects: Effects,
     done: Rc<Notify>,
+    cleanup_error: bool,
+}
+
+impl Claim {
+    fn cleanup_result(&self) -> ExecutionOperationResult<()> {
+        if self.cleanup_error {
+            return Err("Synthetic cleanup failure".into());
+        }
+        Ok(())
+    }
 }
 
 impl RouterPermissionClaim for Claim {
@@ -247,14 +258,14 @@ impl RouterPermissionClaim for Claim {
             .borrow_mut()
             .push(json!(["abandon", self.response.id]));
         self.done.notify_one();
-        Ok(())
+        self.cleanup_result()
     }
     fn retire(self: Box<Self>) -> ExecutionOperationResult<()> {
         self.effects
             .borrow_mut()
             .push(json!(["retire", self.response.id]));
         self.done.notify_one();
-        Ok(())
+        self.cleanup_result()
     }
     fn complete(
         self: Box<Self>,
@@ -344,6 +355,7 @@ impl RuntimeRouterLedger for Ports {
         Ok(Box::new(Claim {
             effects: self.effects.clone(),
             done: self.claim_done.clone(),
+            cleanup_error: self.cleanup_error.get(),
             response: AgentResourceRef {
                 id: control.permission_occurrence_id.clone(),
                 kind: AgentPermissionResponseKind::PermissionResponse,
@@ -369,6 +381,7 @@ impl RuntimeRouterLedger for Ports {
 fn router_options(mode: &str) -> (AgentRuntimeRouterOptions, Rc<Ports>) {
     let ports = Rc::new(Ports {
         mode: mode.into(),
+        cleanup_error: Default::default(),
         effects: Rc::default(),
         pending: RefCell::default(),
         claim_done: Rc::default(),
@@ -530,6 +543,37 @@ async fn definite_session_loss_abandons_the_claim_for_retry() {
     let trace = permission_trace("lost").await;
     assert_eq!(trace["value"]["outcome"], "not-dispatched");
     assert_eq!(trace["effects"][3], json!(["abandon", OCCURRENCE]));
+}
+
+#[tokio::test]
+async fn a_cleanup_failure_cannot_replace_the_original_permission_delivery_outcome() {
+    use garcon_base::executor_disconnect::as_agent_call_error;
+
+    for (mode, expected, cleanup) in [
+        ("unknown", AgentDeliveryOutcome::Unknown, "retire"),
+        (
+            "not-dispatched",
+            AgentDeliveryOutcome::NotDispatched,
+            "abandon",
+        ),
+        ("wrong-target", AgentDeliveryOutcome::Rejected, "retire"),
+    ] {
+        let (router, ports) = fixture(mode);
+        ports.cleanup_error.set(true);
+        let error = router
+            .resolve_permission(CHAT, OCCURRENCE, decision(), &control(), 1000.0)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            as_agent_call_error(error.as_ref()).unwrap().outcome,
+            expected
+        );
+        assert_eq!(ports.effects.borrow().last().unwrap()[0], cleanup);
+        assert_eq!(
+            ports.response_scopes.borrow().len(),
+            usize::from(mode != "wrong-target")
+        );
+    }
 }
 
 #[tokio::test]
