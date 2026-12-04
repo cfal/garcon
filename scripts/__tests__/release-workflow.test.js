@@ -13,7 +13,7 @@ const workflow = name => Bun.YAML.parse(readFileSync(resolve(import.meta.dir, `.
 test('release assembly depends on same-run server and native gates, with distinct concurrency', () => {
   const build = workflow('build-exe');
   const native = workflow('native-app');
-  expect(build.jobs['build-exe'].needs).toBe('version');
+  expect(build.jobs['build-exe'].needs).toEqual(['version', 'canary-gate']);
   expect(build.jobs.native.uses).toBe('./.github/workflows/native-app.yml');
   expect(build.jobs.native.secrets).toBeUndefined();
   expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
@@ -21,7 +21,7 @@ test('release assembly depends on same-run server and native gates, with distinc
   expect(build.jobs.release.if).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')");
   expect(Object.hasOwn(native.on, 'workflow_call')).toBe(true);
   expect(native.on.push.tags).toBeUndefined();
-  expect(build.concurrency.group).toBe('build-exe-${{ github.ref }}');
+  expect(build.concurrency.group).toStartWith('build-exe-${{ github.ref }}');
   expect(native.concurrency.group).toBe('native-app-${{ github.ref }}');
   for (const value of [build, native]) {
     expect(value.permissions).toEqual({ contents: 'read' });
@@ -80,35 +80,93 @@ test('only the publishers can mutate releases, and only the stable publisher can
   }
 });
 
-test('canary publication is serialized and limited to a successful canonical main build', () => {
+const publishEvents = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.canary == 'publish'))";
+
+function topLevelConjuncts(expression) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < expression.length; index++) {
+    if (expression[index] === '(') depth++;
+    else if (expression[index] === ')') depth--;
+    else if (depth === 0 && expression.startsWith('&&', index)) {
+      parts.push(expression.slice(start, index).trim());
+      start = index + 2;
+    }
+  }
+  return [...parts, expression.slice(start).trim()];
+}
+
+function expectPublisherCondition(condition) {
+  expect(topLevelConjuncts(condition).sort()).toEqual([
+    "needs.canary-gate.outputs.canary == 'publish'",
+    publishEvents,
+    "github.ref == 'refs/heads/main'",
+    "github.repository == 'cfal/garcon'",
+  ].sort());
+}
+
+test.each([
+  ['the event predicate removed', condition => condition.replace(`&& ${publishEvents}`, '')],
+  ['the event predicate widened to push', condition => condition.replace("'schedule'", "'push'")],
+  ['the gate output as an alternative', condition => condition.replace("'publish' &&", "'publish' ||")],
+])('publisher condition check rejects %s', (_case, plant) => {
+  const condition = workflow('build-exe').jobs.canary.if;
+  expectPublisherCondition(condition);
+  const planted = plant(condition);
+  expect(planted).not.toBe(condition);
+  expect(() => expectPublisherCondition(planted)).toThrow();
+});
+
+test('canary publication runs only on the schedule or a publish dispatch, behind a read-only gate', () => {
   const build = workflow('build-exe');
+  const gate = build.jobs['canary-gate'];
   const musl = build.jobs['canary-musl'];
   const verify = build.jobs['canary-verify'];
   const publish = build.jobs.canary;
-  expect(Object.keys(build.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
+  expect(Object.keys(build.on).sort()).toEqual(['pull_request', 'push', 'schedule', 'workflow_dispatch']);
   expect(build.on.push).toEqual({ branches: ['main'], tags: ['v*'] });
-  expect(musl.needs).toBeUndefined();
-  expect(musl.if).toBe("github.repository == 'cfal/garcon' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.canary_dry_run))");
-  expect(verify.needs).toEqual(['version', 'build-exe', 'canary-musl']);
+  expect(build.on.schedule).toEqual([{ cron: '17 6 * * *' }]);
+  expect(Object.keys(build.on.workflow_dispatch.inputs)).toEqual(['canary']);
+  expect(build.on.workflow_dispatch.inputs.canary).toMatchObject({
+    type: 'choice', options: ['none', 'dry-run', 'publish'], default: 'none',
+  });
+  expect(build.concurrency).toEqual({
+    group: "build-exe-${{ github.ref }}${{ (github.event_name == 'schedule' || inputs.canary == 'publish') && '-canary' || '' }}",
+    'cancel-in-progress': '${{ github.event_name == \'pull_request\' }}',
+  });
+  expect(gate.needs).toBeUndefined();
+  expect(gate.if).toBeUndefined();
+  expect(gate.permissions).toEqual({ contents: 'read' });
+  expect(gate.outputs).toEqual({ build: '${{ steps.decide.outputs.build }}', canary: '${{ steps.decide.outputs.canary }}' });
+  expect(gate.steps.map(step => step.run ?? step.uses.split('@')[0])).toEqual([
+    'actions/checkout', 'oven-sh/setup-bun', 'bun scripts/release-canary.js gate',
+  ]);
+  expect(gate.steps.at(-1)).toMatchObject({ id: 'decide', env: { GH_TOKEN: '${{ github.token }}', CANARY_MODE: '${{ inputs.canary }}' } });
+  expect(build.jobs.version.needs).toBeUndefined();
+  expect(build.jobs['build-exe'].needs).toEqual(['version', 'canary-gate']);
+  expect(build.jobs['build-exe'].if).toBe("needs.canary-gate.outputs.build == 'true'");
+  expect(build.jobs.native.if).toBe("(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.canary == 'none')");
+  expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
+  expect(musl.needs).toBe('canary-gate');
+  expect(musl.if).toBe("needs.canary-gate.outputs.canary != 'none'");
+  expect(verify.needs).toEqual(['version', 'build-exe', 'canary-gate', 'canary-musl']);
   expect(verify.if).toBe(musl.if);
-  expect(publish.needs).toBe('canary-verify');
-  expect(publish.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'cfal/garcon'");
+  expect(publish.needs).toEqual(['canary-gate', 'canary-verify']);
+  expectPublisherCondition(publish.if);
+  for (const job of Object.values(build.jobs)) expect(JSON.stringify(job)).not.toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
   expect(publish.permissions).toEqual({ contents: 'write' });
   expect(musl.permissions).toEqual({ contents: 'read' });
   expect(verify.permissions).toEqual({ contents: 'read' });
   expect(musl.env).toBeUndefined();
   expect(verify.env).toBeUndefined();
   expect(publish.concurrency).toEqual({ group: 'garcon-canary-publish', 'cancel-in-progress': false });
-  expect(Object.keys(build.on.workflow_dispatch.inputs)).toEqual(['canary_dry_run']);
-  expect(build.on.workflow_dispatch.inputs.canary_dry_run).toMatchObject({ type: 'boolean', default: false });
-  expect(build.jobs['build-exe'].needs).toBe('version');
-  expect(build.jobs.assemble.needs).toEqual(['version', 'build-exe', 'native']);
   const plan = verify.steps.find(step => step.name === 'Print the publication plan');
-  expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary_dry_run");
+  expect(plan.if).toBe("github.event_name == 'workflow_dispatch' && inputs.canary == 'dry-run'");
   expect(plan.env).toEqual({ GH_TOKEN: '${{ github.token }}' });
   const archiveUpload = verify.steps.at(-1);
-  expect(archiveUpload.if).toBe("github.event_name != 'pull_request'");
-  for (const job of [musl, verify, publish]) {
+  expect(archiveUpload.if).toBe("needs.canary-gate.outputs.canary == 'publish'");
+  for (const job of [gate, musl, verify, publish]) {
     expect(job['continue-on-error']).toBeUndefined();
     for (const step of job.steps) {
       if (step !== plan && step !== archiveUpload) expect(step.if).toBeUndefined();
@@ -143,44 +201,43 @@ test('canary publication is serialized and limited to a successful canonical mai
   ]);
 });
 
-test('canary checks main before any mutation and moves the tag only after the assets', () => {
+test('canary inspects before any mutation and replaces the release in the pinned order', () => {
   const script = readFileSync(resolve(import.meta.dir, '../release-canary.js'), 'utf8');
-  const guard = /const main = await api\('git\/ref\/heads\/main'\);[\s\S]*?if \(main\.object\.sha !== GITHUB_SHA\) \{\s*console\.log\([^\n]+\);\s*return;\s*\}/.exec(script);
-  expect(guard).not.toBeNull();
-  // Bind both REST operations and the CLI uploader, including its invocation sites.
-  const mutations = [...script.matchAll(/api\(\s*([^,\n]+),\s*\{\s*method:\s*'(POST|PATCH|PUT|DELETE)'|run\(\s*\[\s*'gh'\s*,\s*'release'\s*,\s*'([^']+)'|\bupload\(([^)]*)\)/g)];
-  expect(mutations.filter(match => match[2]).length).toBe([...script.matchAll(/method:\s*['"](?:POST|PATCH|PUT|DELETE)['"]/g)].length);
-  expect(mutations.every(match => match.index >= guard.index + guard[0].length)).toBe(true);
-  expect(mutations.map(([, path, method, command, inputs]) =>
-    method ? `${method} ${path}` : command ? `gh release ${command}` : `upload ${inputs}`)).toEqual([
+  const start = script.indexOf('export async function publishCanary(');
+  const end = script.indexOf('async function main(');
+  const inspected = /const \{ published, previous, drafts, refusal \} = await inspectCanary\(github, commit\);\s*if \(refusal\) throw new Error\(refusal\);/.exec(script);
+  expect(inspected.index).toBeGreaterThan(start);
+  const mutations = [...script.matchAll(/request\(\s*([^,\n]+),\s*\{\s*method:\s*'(POST|PATCH|PUT|DELETE)'|\bgithub\.upload\(/g)];
+  expect([...script.matchAll(/\bfetch\(/g)]).toHaveLength(2);
+  expect(script.indexOf('export function githubClient(')).toBeLessThan(script.indexOf('fetch('));
+  expect(script.lastIndexOf('fetch(')).toBeLessThan(script.indexOf('async function listAll('));
+  expect(mutations.every(match => match.index > inspected.index + inspected[0].length && match.index < end)).toBe(true);
+  expect(mutations.map(([text, path, method]) => method ? `${method} ${path}` : text)).toEqual([
+    'DELETE `releases/${leftover.id}`',
     "POST 'releases'",
-    'PATCH `releases/${current.id}`',
-    'gh release upload',
-    'upload ...archives',
-    'upload checksumName',
-    'DELETE `releases/assets/${asset.id}`',
+    'github.upload(',
+    'DELETE `releases/${published.id}`',
     "POST 'git/refs'",
     'PATCH `git/refs/tags/${tag}`',
-    'PATCH `releases/${current.id}`',
+    'PATCH `releases/${draft.id}`',
   ]);
-  expect(script.slice(mutations[0].index, mutations[1].index)).toContain('body: pendingNotice, draft: true');
-  expect(script.slice(mutations[1].index, mutations[2].index)).toContain('[pendingNotice, current.body]');
-  expect(script.slice(mutations.at(-1).index)).toContain('draft: false, body: releaseBody(new Date().toISOString())');
-  const beforePruning = script.indexOf("throw new Error('Canary release is missing an expected asset before pruning')");
-  const exact = script.indexOf("throw new Error('Canary release is missing an expected asset or still has extra assets')");
-  expect(beforePruning).toBeGreaterThan(mutations[4].index);
-  expect(beforePruning).toBeLessThan(mutations[5].index);
-  expect(exact).toBeGreaterThan(mutations[5].index);
-  expect(exact).toBeLessThan(mutations[6].index);
-  expect(script.indexOf('await verifyCanaryAssets(directory, archives)')).toBeLessThan(guard.index);
-  expect(script).toContain("prerelease: true,\n    make_latest: 'false'");
+  expect(script.slice(mutations[1].index, mutations[2].index)).toContain('...metadata, draft: true, target_commitish: commit,');
+  const verified = script.indexOf('await verifyUploads(github, draft, directory, expected);');
+  expect(verified).toBeGreaterThan(mutations[2].index);
+  expect(verified).toBeLessThan(mutations[3].index);
+  expect(script.slice(mutations.at(-1).index)).toContain('...metadata, draft: false, body: releaseBody(commit, runId, now().toISOString()),');
+  expect(script.slice(start).indexOf('await verifyCanaryAssets(directory, archives);'))
+    .toBeLessThan(script.slice(start).indexOf('await inspectCanary('));
+  expect(script).toContain("const metadata = { tag_name: tag, name: 'Canary', prerelease: true, make_latest: 'false' };");
 });
 
 function expectPublisherProcesses(source) {
   const tree = ts.createSourceFile('release-canary.js', source, ts.ScriptTarget.Latest, true);
   expect(tree.statements.filter(ts.isImportDeclaration).map(node => node.getText(tree))).toEqual([
+    "import { appendFile, lstat } from 'node:fs/promises';",
     "import { join } from 'node:path';",
     "import { canaryArchives, checksumName, verifyCanaryAssets } from './canary-assets.js';",
+    "import { sha256File } from './rust-packaging.js';",
   ]);
   const commands = [];
   const processPrimitives = [];
@@ -208,13 +265,10 @@ function expectPublisherProcesses(source) {
   expect(processPrimitives).toEqual(['Bun.spawnSync']);
   const wrapper = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'run');
   expect(wrapper.getText(tree)).toContain("Bun.spawnSync(args, { stdout: 'pipe', stderr: 'inherit' })");
-  expect(commands).toEqual([
-    ["'git'", "'rev-parse'", "'HEAD'"],
-    ["'gh'", "'release'", "'upload'", 'tag', "'--clobber'", "'--repo'", 'repository', '...names.map(name => join(directory, name))'],
-  ]);
+  expect(commands).toEqual([["'git'", "'rev-parse'", "'HEAD'"]]);
 }
 
-test('publisher has exactly the Git and GitHub CLI process calls and no artifact interpreter', () => {
+test('publisher has exactly the Git process call and no artifact interpreter', () => {
   expectPublisherProcesses(readFileSync(resolve(import.meta.dir, '../release-canary.js'), 'utf8'));
 });
 

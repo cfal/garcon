@@ -43,6 +43,7 @@ jobs:
     name: Resolve Publication Source
     if: github.event_name == 'push' || github.event_name == 'release'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       image: ${{ steps.source.outputs.image }}
@@ -115,6 +116,8 @@ jobs:
     name: Publish Commit Image
     needs: source
     runs-on: ubuntu-24.04
+    # The slowest of the last 100 successful builds took 41 minutes; stalled builds have held a runner for over two hours.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -240,6 +243,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [source, publish_sha, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       packages: write
       contents: read
@@ -285,6 +289,7 @@ jobs:
     if: github.event_name == 'release'
     needs: [source, publish_sha, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write

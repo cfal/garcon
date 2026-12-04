@@ -342,7 +342,7 @@ async fn cli_row_owner_shares_publication_and_the_real_workflow_lock_with_produc
 
 async fn run_order(f: &Fixture, producer_first: bool) {
     let surface = f.controller.chats();
-    let owner = surface.chat_owners_for_test();
+    let workflow = surface.chat_rows_for_test();
     let token = CancellationToken::new();
     let other = ChatId::parse_str(OTHER).unwrap();
     let chat = ChatId::parse_str(CHAT).unwrap();
@@ -397,27 +397,15 @@ async fn run_order(f: &Fixture, producer_first: bool) {
     let key = format!("chat:{CHAT}");
     assert_eq!(lock.contenders_for_test(&key), 1);
     let first = input(CHAT, &f.view, "first-row");
-    let mut first_pending = pin!(owner.add_row(first.clone(), &token));
+    let mut first_pending = pin!(workflow.add_row(first.clone(), &token));
     assert!(poll!(first_pending.as_mut()).is_pending());
     while lock.contenders_for_test(&key) != 2 {
         tokio::task::yield_now().await;
     }
-    assert_eq!(owner.pending_for_test(&chat), Some((0, 1)));
-
-    let mut waiting = (0..7)
-        .map(|i| input(CHAT, &f.view, &format!("mailbox-{i}")))
-        .map(|input| {
-            let pending = owner.add_row(input.clone(), &token);
-            (input, pending)
-        })
-        .collect::<Vec<_>>();
-    for (_, pending) in &mut waiting {
-        assert!(poll!(pending).is_pending());
-    }
-    assert_eq!(owner.pending_for_test(&chat), Some((7, 1)));
+    assert_eq!(workflow.pending_for_test(&chat), (1, 0));
     let mut stop = pin!(surface.execution.session_commands.submit_stop(
         AgentStopCommandRequest {
-            chat_id: chat,
+            chat_id: chat.clone(),
             client_request_id: STOP.into(),
             agent_id: Some(AGENT.into()),
         },
@@ -430,11 +418,17 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         }])
         .unwrap()
     };
+    let waiting_inputs = (0..7)
+        .map(|i| input(CHAT, &f.view, &format!("mailbox-{i}")))
+        .collect::<Vec<_>>();
     if producer_first {
         publish();
         let db = f.db.clone();
         let first_id = first.client_message_id.clone();
-        let second_id = waiting[0].0.client_message_id.clone();
+        let waiting_ids = waiting_inputs
+            .iter()
+            .map(|input| input.client_message_id.clone())
+            .collect::<Vec<_>>();
         f.provider.before_abort.set(Some(Box::new(move || {
             let rows = disk_rows(&db);
             assert!(
@@ -442,12 +436,14 @@ async fn run_order(f: &Fixture, producer_first: bool) {
                     .any(|row| row.client_message_id.as_deref() == Some(&first_id)),
                 "Stop overtook the first row"
             );
-            assert!(
-                !rows
-                    .iter()
-                    .any(|row| row.client_message_id.as_deref() == Some(&second_id)),
-                "second mailbox row overtook Stop"
-            );
+            for id in &waiting_ids {
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|row| row.client_message_id.as_deref() == Some(id)),
+                    "waiting row {id} overtook Stop"
+                );
+            }
         })));
         assert!(poll!(stop.as_mut()).is_pending());
         assert_eq!(
@@ -456,6 +452,17 @@ async fn run_order(f: &Fixture, producer_first: bool) {
             "Stop did not queue at the held key"
         );
     }
+    let mut waiting = waiting_inputs
+        .into_iter()
+        .map(|input| {
+            let pending = workflow.add_row(input.clone(), &token);
+            (input, pending)
+        })
+        .collect::<Vec<_>>();
+    for (_, pending) in &mut waiting {
+        assert!(poll!(pending).is_pending());
+    }
+    assert_eq!(workflow.pending_for_test(&chat), (8, 0));
     if producer_first {
         let rows = disk_rows(&f.db);
         assert_eq!(rows.len(), baseline + 1);
@@ -469,7 +476,7 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         }
     }
     let unrelated = input(OTHER, &other_view, "other-progress");
-    let other_receipt = owner.add_row(unrelated.clone(), &token).await.unwrap();
+    let other_receipt = workflow.add_row(unrelated.clone(), &token).await.unwrap();
     for browser in [&mut a, &mut b] {
         let delivered = browser.row_before_stop().await;
         assert_eq!(delivered["chatId"], OTHER);
@@ -495,7 +502,7 @@ async fn run_order(f: &Fixture, producer_first: bool) {
     );
     assert_eq!(
         lock.contenders_for_test(&key),
-        if producer_first { 3 } else { 2 }
+        if producer_first { 10 } else { 9 }
     );
     let first_seen = baseline + 1;
     release.send(()).unwrap();
@@ -521,7 +528,7 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         replies.push((request, pending.await.unwrap()));
     }
     let sentinel = input(CHAT, &f.view, "ordered-sentinel");
-    let receipt = owner.add_row(sentinel.clone(), &token).await.unwrap();
+    let receipt = workflow.add_row(sentinel.clone(), &token).await.unwrap();
     let durable = disk_rows(&f.db);
     assert_eq!(durable.len(), receipt.ordinal as usize);
     let provider_ordinal = durable
@@ -548,7 +555,10 @@ async fn run_order(f: &Fixture, producer_first: bool) {
         }
     }
     let other_sentinel = input(OTHER, &other_view, "other-sentinel");
-    let receipt = owner.add_row(other_sentinel.clone(), &token).await.unwrap();
+    let receipt = workflow
+        .add_row(other_sentinel.clone(), &token)
+        .await
+        .unwrap();
     for browser in [&mut a, &mut b] {
         let frame = browser.next_matching(&["chat-messages"]).await;
         assert_eq!(frame["chatId"], OTHER);
@@ -584,23 +594,21 @@ async fn detached_row_owner_publishes_to_both_sockets_despite_an_observer_error(
 
 async fn check_detached_row(f: &Fixture, drop_before_commit: bool) {
     let chat = ChatId::parse_str(CHAT).unwrap();
-    let owner = f.controller.chats().chat_owners_for_test();
+    let workflow = f.controller.chats().chat_rows_for_test();
     let mut a = Browser::connect(&f.controller).await;
     let mut b = Browser::connect(&f.controller).await;
     subscribe(&mut a, CHAT, &f.view, 0).await;
     subscribe(&mut b, CHAT, &f.view, 0).await;
-    let (release, holder) = hold_workflow(f).await;
     let request = input(CHAT, &f.view, "detached");
     let signal = CancellationToken::new();
-    let mut pending = owner.add_row(request.clone(), &signal);
+    let mut pending = workflow.add_row(request.clone(), &signal);
     assert!(poll!(&mut pending).is_pending());
-    while owner.pending_for_test(&chat) != Some((0, 1)) {
-        tokio::task::yield_now().await;
-    }
+    assert_eq!(workflow.pending_for_test(&chat), (1, 1));
     let mut pending = Some(pending);
     if drop_before_commit {
         drop(pending.take());
         signal.cancel();
+        assert_eq!(workflow.pending_for_test(&chat), (1, 1));
     }
     let seen = Rc::new(Cell::new(0));
     let _listener = f.ledger.subscribe(Rc::new({
@@ -624,8 +632,6 @@ async fn check_detached_row(f: &Fixture, drop_before_commit: bool) {
         }
     }));
     assert_eq!(disk_rows(&f.db).len(), 0);
-    release.send(()).unwrap();
-    holder.await.unwrap();
     let committed = a.next_matching(&["chat-messages"]).await;
     let before_retry = disk_rows(&f.db);
     assert_eq!(before_retry.len(), 1);
@@ -639,7 +645,7 @@ async fn check_detached_row(f: &Fixture, drop_before_commit: bool) {
     signal.cancel();
     let mut retry = request;
     retry.client_request_id = "explicit-detached-retry".into();
-    let duplicate = owner
+    let duplicate = workflow
         .add_row(retry, &CancellationToken::new())
         .await
         .unwrap();
@@ -647,7 +653,7 @@ async fn check_detached_row(f: &Fixture, drop_before_commit: bool) {
     assert_eq!(duplicate.ordinal, row.ordinal);
     assert_eq!(duplicate.timestamp, row.at);
     let sentinel = input(CHAT, &f.view, "detached-sentinel");
-    let receipt = owner
+    let receipt = workflow
         .add_row(sentinel.clone(), &CancellationToken::new())
         .await
         .unwrap();
@@ -691,11 +697,14 @@ async fn sealed_surface_drains_registered_row_publication_before_closing_the_led
                 holding.await.unwrap();
 
                 let request = input(CHAT, &view, "committed-before-seal");
-                let receipt = surface
-                    .chat_owners_for_test()
-                    .add_row(request.clone(), &CancellationToken::new())
-                    .await
-                    .unwrap();
+                let signal = CancellationToken::new();
+                let workflow = surface.chat_rows_for_test();
+                let mut pending = workflow.add_row(request.clone(), &signal);
+                assert!(poll!(&mut pending).is_pending());
+                assert_eq!(workflow.pending_for_test(&chat), (1, 1));
+                assert!(disk_rows(&db).is_empty());
+                let quiesced = surface.quiesce_execution();
+                let receipt = pending.await.unwrap();
                 let durable = disk_rows(&db);
                 check_receipt(&request, &receipt, &durable);
                 ledger.capture_after_commit_dispatch(CHAT, || ()).await;
@@ -716,7 +725,6 @@ async fn sealed_surface_drains_registered_row_publication_before_closing_the_led
                     }
                 });
 
-                let quiesced = surface.quiesce_execution();
                 let mut dispose = Box::pin(surface.dispose(quiesced));
                 assert!(
                     poll!(&mut dispose).is_pending(),
