@@ -173,6 +173,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
   const allExclusions = await readTraceExclusions(repoRoot, lane);
   const exclusions = broadcastsOnly ? broadcastExclusions(allExclusions) : allExclusions;
+  const rebuildProgress = strict ? await readSearchRebuildProgress(repoRoot, lane) : [];
   const files = await selectSuites(cwd, suites);
   const env = rawRoot ? undefined : suiteEnvironment(repoRoot, lane, ['original', 'original', 'original']);
   let failed = false;
@@ -224,7 +225,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       }
       const declared = exclusions.filter((entry) => entry.suite === name);
       const cohort: [Traces, Traces, ...Traces[]] = [first!, second!, ...rest];
-      const recorded = strict ? recordStrictTraces(cohort, declared) : { ...mergeTraces(cohort, declared), unstable: [] };
+      const recorded = strict ? recordStrictTraces(cohort, declared, rebuildProgress) : { ...mergeTraces(cohort, declared), unstable: [] };
       const { problems, noise, unstableBroadcasts, golden } = recorded;
       for (const { test, difference } of recorded.unstable) {
         console.log(`UNSTABLE CONTRACT ${lane} ${name} > ${test}: the originals differ at ${difference.path}`,

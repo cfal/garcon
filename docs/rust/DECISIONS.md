@@ -808,8 +808,9 @@ before recording or comparing. A first failure or a second `agent-run-finished`
 stays compared. Rust must not publish the extra failure; see the
 [accepted one-terminal contract](../../parity/known-differences.md#release-and-transport-behavior).
 
-**Search status (A3).** Each implementation publishes phase edges at once
-and coalesces same-phase progress for 250 ms. An immediately repeated
+**Search status (A3).** The first same-phase change arms a 250 ms timer.
+Later changes replace its pending value without resetting it. A phase
+edge publishes immediately and cancels the timer. An immediately repeated
 identical two-frame pulse is diagnostic. The first occurrence of each
 payload, distinct transitions, and final state still match. This can hide
 a missed wake when two mutations would produce the same pulse, so pulse
@@ -823,7 +824,9 @@ payloads, partial tails, ordinary append pulses and observed checkpoints
 stay strict. A span is eligible only on one observed socket without a
 replacement, or under a named declaration identifying a separate observer
 outside that span. Other sockets stay compared; ambiguous lifetimes and
-recipients are not inferred. Publisher cadence is tested separately.
+recipients are not inferred. This compares the captured histories, not
+timer cadence or delivery to an unobserved peer. A required checkpoint
+must have an executable fixture assertion or stay in a strict span.
 
 **Non-turn notice placement.** A contiguous notice-only batch without a turn
 may cross an independent row. Both sides must deliver the same notices in the

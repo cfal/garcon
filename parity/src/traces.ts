@@ -250,6 +250,7 @@ export interface TraceDifference {
   suite: string;
   test: string;
   difference: Difference;
+  invalidSearchProgress?: true;
 }
 
 function differing(samples: (Json | undefined)[], path = '$', strict = false): Difference | null {
@@ -589,25 +590,23 @@ function tokenView(trace: Json | undefined): Record<string, Json> {
     [field, collapseRepublications(scoped[field], [field]) ?? null]));
 }
 
-export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusions: readonly TraceExclusion[] = []) {
+export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusions: readonly TraceExclusion[] = [],
+  rebuildProgress: readonly SearchRebuildProgress[] = []) {
+  // Validate raw samples before a merge can omit a malformed title or fold its evidence.
+  for (const run of runs) {
+    const search: Traces = new Map();
+    for (const [suite, tests] of run) {
+      const declared = suiteExclusions(exclusions, suite);
+      const titles = Object.entries(tests).filter(([test, trace]) => !declared.tests.has(test) && !declared.unstableOriginal.has(test)
+        && isObject(trace) && isObject(trace.broadcasts) && Object.hasOwn(trace.broadcasts, SEARCH_STATUS_GROUP));
+      if (titles.length) search.set(suite, Object.fromEntries(titles));
+    }
+    const problems = compareTraces(search, search, [], exclusions, rebuildProgress).problems.filter(issue => issue.invalidSearchProgress);
+    if (problems.length) return { golden: new Map<string, Tests>(), problems, unstable: [], noise: [], unstableBroadcasts: [] };
+  }
   const merged = mergeTraces(runs, exclusions);
   const strict = strictGolden(runs, merged.golden);
   const unstable: TraceDifference[] = [];
-  const review = new Set(strict.unstable.map(({ suite, test }) => JSON.stringify([suite, test])));
-  for (const [suite, tests] of strict.golden) {
-    for (const [test, trace] of Object.entries(tests)) {
-      if (review.has(JSON.stringify([suite, test])) || !isStrictGolden(trace)
-        || !isObject(trace) || !isObject(trace.broadcasts) || !Object.hasOwn(trace.broadcasts, SEARCH_STATUS_GROUP)) continue;
-      // Consistent recording samples do not make malformed resync progress valid.
-      for (const run of runs) {
-        const raw = run.get(suite)?.[test];
-        if (raw === undefined) continue;
-        const sample = new Map([[suite, { [test]: raw }]]);
-        const { problems } = compareTraces(sample, sample, [], exclusions);
-        if (problems.length) { unstable.push(...problems); break; }
-      }
-    }
-  }
   for (const issue of strict.unstable) {
     const { suite, test } = issue;
     const raw = runs.map(run => run.get(suite)?.[test]);
@@ -619,7 +618,7 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     if (!groups.size && !paths?.size && isStrictGolden(representative) && isObject(representative.broadcasts)
       && Object.hasOwn(representative.broadcasts, SEARCH_STATUS_GROUP)) {
       const samples = raw.map(trace => new Map([[suite, { [test]: trace }]]));
-      const comparisons = samples.map(trace => compareTraces(samples[0]!, trace, [], exclusions));
+      const comparisons = samples.map(trace => compareTraces(samples[0]!, trace, [], exclusions, rebuildProgress));
       if (comparisons.some(result => result.acceptedRebuildProgress.length)
         && comparisons.every(result => result.total === 1 && !result.problems.length && !result.stale.length)) {
         // The raw representative retains its status samples in all three streams.
@@ -653,7 +652,7 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     if (!tokenAnchors) { unstable.push(issue); continue; }
     const candidate = { ...golden, tokenAnchors };
     if (raw.some((trace, run) => neutralRuns.has(run) ? compareTraces(new Map([[suite, { [test]: candidate }]]),
-      new Map([[suite, { [test]: trace }]]), [], exclusions).problems.length > 0
+      new Map([[suite, { [test]: trace }]]), [], exclusions, rebuildProgress).problems.length > 0
       : stableJson(applyTraceTokens(trace, alignTokenView(reference, views[run]!, tokenAnchors), tokenAnchors).trace)
         !== stableJson(traces[run]!))) {
       unstable.push(issue);
@@ -1308,17 +1307,19 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);
       let actualTest = received;
       // A positional approval or omission must not move onto a different frame.
-      if (!paths?.size && !groups.has(SEARCH_STATUS_GROUP) && !testApprovals.some(({ parts }) =>
+      if (isStrictGolden(expectedTest) && !paths?.size && !groups.has(SEARCH_STATUS_GROUP) && !testApprovals.some(({ parts }) =>
         parts[0] === 'receiveOrder' || parts[0] === 'broadcasts' && parts[1] === SEARCH_STATUS_GROUP
         || parts[0] === 'chatOrder' && parts[1] === 'transcript-search-status')) {
         const progress = rebuildProgress.find(entry => entry.suite === suite && entry.test === test);
         const aligned = alignSearchRebuildProgress(expectedTest, actualTest, progress);
-        if (aligned.difference) {
-          problems.push({ suite, test, difference: aligned.difference });
+        if (aligned.kind === 'malformed') {
+          problems.push({ suite, test, difference: aligned.difference, invalidSearchProgress: true });
           continue;
         }
-        [expectedTest, actualTest] = aligned.values;
-        if (aligned.sampled) acceptedRebuildProgress.push({ suite, test, ...aligned.sampled });
+        if (aligned.kind === 'sampled') {
+          [expectedTest, actualTest] = aligned.values;
+          acceptedRebuildProgress.push({ suite, test, ...aligned.sampled });
+        }
       }
       let projectedExpected = normalizeFixtureToolPaths(suite, withoutPaths(withoutGroups(expectedTest, groups), paths));
       let projectedActual = normalizeFixtureToolPaths(suite, withoutPaths(withoutGroups(actualTest, groups), paths));

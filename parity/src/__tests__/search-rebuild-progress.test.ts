@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { PIN } from '../bun-version.js';
 import { alignSearchRebuildProgress, readSearchRebuildProgress, type SearchRebuildProgress } from '../search-rebuild-progress.js';
 import type { Lane } from '../suite-lanes.js';
 import { loadSuiteTraces } from '../suite-trace-check.js';
 import { decodeTraceTests, serializeTraceTests } from '../trace-storage.js';
-import { compareTraces, groupTrace, recordStrictTraces } from '../traces.js';
+import { compareTraces, groupTrace, readRawCaptureEvidence, recordStrictTraces } from '../traces.js';
+import { tracesCli } from '../traces-cli.js';
 import { isObject, type Json } from '../wildcard.js';
 
 const repoRoot = resolve(import.meta.dir, '../../..');
@@ -126,6 +128,7 @@ describe('search rebuild progress declarations', () => {
     ['the failed count changed on socket 2', 1, (trace: Trace) => {
       const changed = withKept(trace);
       changed.broadcasts[group]['2'][0].status.chats.failed = 21;
+      changed.broadcasts[group]['2'][0].status.chats.unindexed = 1;
       return changed;
     }],
     // An identical rebuilding/ready pulse repeated after ready is the existing A3 re-publication rule's case.
@@ -177,7 +180,9 @@ describe('search rebuild progress declarations', () => {
   test('removes nothing unless all three streams hold the same frames ordinal by ordinal', async () => {
     const expected = await golden();
     const actual = withKept(expected);
-    expect(alignSearchRebuildProgress(expected, actual, declaration).sampled?.actual.samples).toEqual([KEPT]);
+    expect(alignSearchRebuildProgress(expected, actual, declaration)).toMatchObject({
+      kind: 'sampled', sampled: { actual: { samples: [KEPT] } },
+    });
     const cases: ((trace: Trace) => void)[] = [
       trace => { trace.chatOrder[type]['1'].global.pop(); },
       trace => { trace.chatOrder[type]['1'].global.push({ type, chat: null, detail: 'ready' }); },
@@ -202,11 +207,9 @@ describe('search rebuild progress declarations', () => {
       const changed = structuredClone(actual);
       change(changed);
       const forward = alignSearchRebuildProgress(expected, changed, declaration);
-      expect(forward.sampled).toBeUndefined();
-      expect(forward.difference?.expected).toContain('actual socket 1');
+      expect(forward).toMatchObject({ kind: 'malformed', difference: { expected: expect.stringContaining('actual socket 1') } });
       const reverse = alignSearchRebuildProgress(changed, expected, declaration);
-      expect(reverse.sampled).toBeUndefined();
-      expect(reverse.difference?.expected).toContain('expected socket 1');
+      expect(reverse).toMatchObject({ kind: 'malformed', difference: { expected: expect.stringContaining('expected socket 1') } });
     }
   });
 
@@ -225,6 +228,30 @@ describe('search rebuild progress declarations', () => {
     }
   });
 
+  test('a declared peer with ordinary rebuilding disqualifies the span, and a malformed peer fails', async () => {
+    const expected = await golden();
+    const sampled = withKept(expected);
+    for (const value of [{}, [variant(READY, status => { status.phase = 'broken'; })]]) {
+      const malformed = structuredClone(sampled);
+      malformed.broadcasts[group]['2'] = value;
+      expect(compare(malformed, malformed).problems[0]?.difference.expected).toContain('expected socket 2');
+      expect(compare(expected, malformed).problems[0]?.difference.expected).toContain('actual socket 2');
+    }
+    const ordinary = variant(KEPT, status => { status.resync = null; });
+    const withPeerRebuilding = (trace: Trace) => {
+      const changed = structuredClone(trace);
+      changed.broadcasts[group]['2'].push(ordinary);
+      changed.chatOrder[type]['2'].global.push({ type, chat: null, detail: 'rebuilding' });
+      changed.receiveOrder['2'].push([null, type, 'rebuilding']);
+      return changed;
+    };
+    const quiet = withPeerRebuilding(expected);
+    const withProgress = withPeerRebuilding(sampled);
+    expect(compare(quiet, withProgress).problems).toHaveLength(1);
+    expect(compare(withProgress, quiet).problems).toHaveLength(1);
+    expect(compare(withProgress, withProgress).problems).toEqual([]);
+  });
+
   test('the recorded CLI search resync compares a sample without a declaration', async () => {
     const cliSuite = 'integration-tests/tests/server/garcon-cli-search.test.ts';
     const cliTitle = 'garcon-cli chat research > preserves identifier punctuation through HTTP paging and CLI forwarding';
@@ -237,6 +264,28 @@ describe('search rebuild progress declarations', () => {
       const result = compareTraces(new Map([[cliSuite, { [cliTitle]: a! }]]), new Map([[cliSuite, { [cliTitle]: b! }]]));
       expect(result.problems).toEqual([]);
       expect(result.acceptedRebuildProgress).toHaveLength(1);
+    }
+    const settingsGroup = JSON.stringify([null, 'settings-changed']);
+    const changeVersion = (trace: Trace, revision: number, change: (frames: Status[], index: number) => void) => {
+      const frames: Status[] = trace.broadcasts[settingsGroup]['1'];
+      change(frames, frames.findIndex(frame => frame.settings.version === revision));
+    };
+    const controls: ((trace: Trace) => void)[] = [
+      trace => changeVersion(trace, 18, (frames, i) => { frames[i]!.settings.features.transcriptSearch.enabled = false; }),
+      trace => changeVersion(trace, 18, (frames, i) => { frames[i]!.settings.version = 19; }),
+      trace => changeVersion(trace, 17, (frames, i) => { frames[i]!.settings.features.transcriptSearch.enabled = true; }),
+      trace => changeVersion(trace, 18, (frames, i) => { frames.splice(i, 1); }),
+    ];
+    for (const mutate of controls) {
+      const quiet = structuredClone(expected);
+      const withProgress = structuredClone(sampled);
+      mutate(quiet);
+      mutate(withProgress);
+      for (const [a, b] of [[quiet, withProgress], [withProgress, quiet]]) {
+        const result = compareTraces(new Map([[cliSuite, { [cliTitle]: a! }]]), new Map([[cliSuite, { [cliTitle]: b! }]]));
+        expect(result.problems).toHaveLength(1);
+        expect(result.acceptedRebuildProgress).toEqual([]);
+      }
     }
   });
 });
@@ -308,9 +357,92 @@ describe('sampled catalog resync comparison', () => {
         expected: expect.stringContaining(`${side} socket 1`),
       });
     }
-    const recorded = recordStrictTraces([titled(quiet()), titled(bad)]);
-    expect(recorded.unstable).toHaveLength(1);
-    expect(recordStrictTraces([titled(bad), titled(bad)]).unstable[0]?.difference.expected).toContain('expected socket 1');
+    for (const cohort of [[titled(quiet()), titled(bad)], [titled(bad), titled(bad)]] as const) {
+      const recorded = recordStrictTraces([...cohort]);
+      expect(recorded.problems[0]?.difference.expected).toContain('expected socket 1');
+      expect(recorded.golden.size).toBe(0);
+    }
+  });
+
+  test.each([
+    ['unknown interior phase', () => traceOf(OPENING, EDGE, variant(KEPT, status => { status.phase = 'broken'; }), READY)],
+    ['missing interior status', () => traceOf(OPENING, EDGE, { type, status: null }, READY)],
+    ['nonnumeric catalog', () => traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = '22'; }), READY)],
+    ['unsafe catalog count', () => traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = 2 ** 53; }), READY)],
+    ['empty catalog count', () => traceOf(OPENING, variant(EDGE, status => { status.resync.totalChats = 0; }), READY)],
+    ['active without a job with an intervening pong', () => {
+      const trace = traceOf(OPENING, EDGE, progress({}, undefined, { queuedJobs: 0 }), READY);
+      trace.receiveOrder['1'].splice(2, 0, [null, 'ws-pong']);
+      return trace;
+    }],
+    ['literal sample timestamp in a redacted span', () =>
+      traceOf(OPENING, EDGE, variant(KEPT, status => { status.updatedAt = '2026-12-02T09:00:00.000Z'; }), READY)],
+  ])('rejects identical malformed input: %s', (_name, build) => {
+    const malformed = build();
+    expect(compare(malformed, malformed, []).problems[0]).toMatchObject({
+      invalidSearchProgress: true,
+      difference: { path: expect.stringContaining('$.broadcasts'), expected: expect.stringContaining('expected socket 1') },
+    });
+  });
+
+  test('interior literal timestamps are valid with literal-time anchors, which stay exact', () => {
+    const at = (frame: Json, second: number) => variant(frame, status => { status.updatedAt = `2026-12-02T09:00:0${second}.000Z`; });
+    const a = traceOf(OPENING, at(EDGE, 0), at(READY, 3));
+    const b = traceOf(OPENING, at(EDGE, 0), at(KEPT, 2), at(READY, 3));
+    expect(compare(a, b, []).acceptedRebuildProgress).toHaveLength(1);
+    const shifted = traceOf(OPENING, at(EDGE, 1), at(KEPT, 2), at(READY, 3));
+    expect(compare(a, shifted, []).problems).toHaveLength(1);
+    const mixed = traceOf(OPENING, EDGE, at(READY, 3));
+    const mixedWithSample = traceOf(OPENING, EDGE, KEPT, at(READY, 3));
+    expect(compare(mixed, mixedWithSample, []).problems).toHaveLength(1);
+    expect(compare(mixed, mixedWithSample, []).acceptedRebuildProgress).toEqual([]);
+  });
+
+  test('an unknown active sample does not forget progress within one job', () => {
+    const position = progress({}, undefined, { activeChat: { position: 3, total: 4 } });
+    const idle = progress({}, undefined, { activeChat: null });
+    for (const activeChat of [{ position: 0, total: 4 }, { position: 3, total: 99 }]) {
+      const malformed = traceOf(OPENING, EDGE, position, idle, progress({}, undefined, { activeChat }), READY);
+      for (const [a, b] of [[quiet(), malformed], [malformed, quiet()], [malformed, malformed]]) {
+        expect(compare(a!, b!, []).problems[0]?.difference.path).toEndWith('[4].status.activeChat');
+      }
+    }
+    const nextJob = progress({ indexed: 20 }, { completedChats: 20, totalChats: 22 }, { activeChat: { position: 0, total: 9 } });
+    expect(compare(quiet(), traceOf(OPENING, EDGE, position, idle, nextJob, READY), []).acceptedRebuildProgress).toHaveLength(1);
+  });
+
+  test('legacy non-strict traces stay on the literal comparator', () => {
+    const legacy = ({ broadcasts, broadcastOrder }: Trace) => ({ broadcasts, broadcastOrder });
+    const a = legacy(quiet());
+    const b = legacy(traceOf(OPENING, EDGE, KEPT, READY));
+    expect(compare(a, a, []).problems).toEqual([]);
+    expect(compare(a, b, []).problems).toHaveLength(1);
+    expect(compare(a, b, []).acceptedRebuildProgress).toEqual([]);
+  });
+
+  test('well-formed but unhealthy or nonserial anchors do not authorize progress comparison', () => {
+    for (const entry of [
+      variant(EDGE, status => { status.chats.failed = 1; status.chats.unindexed--; }),
+      variant(EDGE, status => { status.queuedJobs = 2; }),
+    ]) {
+      const a = traceOf(OPENING, entry, READY);
+      const b = traceOf(OPENING, entry, KEPT, READY);
+      expect(compare(b, b, []).problems).toEqual([]);
+      for (const [before, after] of [[a, b], [b, a]]) {
+        const result = compare(before!, after!, []);
+        expect(result.problems).toHaveLength(1);
+        expect(result.problems[0]?.invalidSearchProgress).toBeUndefined();
+        expect(result.acceptedRebuildProgress).toEqual([]);
+      }
+    }
+    const emptyChats = { total: 0, indexed: 0, pending: 0, failed: 0, unindexed: 0 };
+    const emptyEntry = variant(EDGE, status => {
+      status.chats = emptyChats;
+      status.resync.totalChats = 0;
+    });
+    const emptyReady = variant(READY, status => { status.chats = emptyChats; });
+    const empty = traceOf(OPENING, emptyEntry, emptyReady);
+    expect(compare(empty, empty, []).problems).toEqual([]);
   });
 
   test('does not promote a cohort with a separate payload difference', () => {
@@ -432,4 +564,74 @@ describe('search rebuild progress registry', () => {
     expect((await loadSuiteTraces(repoRoot, 'local'))?.rebuildProgress).toHaveLength(1);
     expect((await loadSuiteTraces(repoRoot, 'controller-dials'))?.rebuildProgress).toHaveLength(1);
   });
+});
+
+test('strict recording promotes declared samples but exits nonzero without overwriting for malformed progress', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-search-progress-record-'));
+  try {
+    const raw = join(root, 'raw');
+    const out = join(root, 'goldens');
+    const output = join(out, `${suite}.json`);
+    await mkdir(dirname(join(root, suite)), { recursive: true });
+    await mkdir(dirname(join(root, PIN)), { recursive: true });
+    await mkdir(join(root, 'parity'));
+    await writeFile(join(root, suite), 'throw new Error("Offline recording must not launch the suite");\n');
+    await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), JSON.stringify([{ ...declaration, lane: 'local' }]));
+    const capture = async (run: number, frames: Json[]) => {
+      const directory = join(raw, 'local', suite, `original-record-${run}`);
+      const trace = join(directory, 'trace');
+      const jsonl = join(trace, `${suite}.jsonl`);
+      const junit = join(directory, 'junit.xml');
+      const peer = variant(READY, status => { status.phase = 'degraded'; });
+      const rows = [...frames, peer].map((value, order) => ({
+        test: title, order, stream: 'broadcasts', group, socket: order < frames.length ? 1 : 2, value,
+      }));
+      await mkdir(dirname(jsonl), { recursive: true });
+      await writeFile(jsonl, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+      await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
+      await writeFile(`${junit}.launches`, 'controller:original\n');
+      const { digests } = await readRawCaptureEvidence(trace, junit);
+      await writeFile(join(directory, 'capture.json'), JSON.stringify(digests));
+    };
+    const args = ['record', '--strict', '--from-raw', raw, '--suite', suite, '--out', out];
+    const quiet = [OPENING, EDGE, READY];
+    const sampled = [OPENING, EDGE, KEPT, READY];
+    for (const [a, b] of [[sampled, quiet], [quiet, sampled]] as const) {
+      await capture(1, a);
+      await capture(2, b);
+      expect(await tracesCli(args, root)).toBe(0);
+      const representative = decodeTraceTests(await readFile(output, 'utf8'))[title] as Trace;
+      expect(representative.broadcasts[group]['1']).toEqual(a);
+      expect(representative.chatOrder[type]['1'].global).toHaveLength(a.length);
+      const peer = variant(READY, status => { status.phase = 'degraded'; });
+      expect(representative.broadcasts[group]['2']).toEqual([peer]);
+      for (const frames of [a, b]) {
+        const candidate = traceOf(...frames);
+        candidate.broadcasts[group]['2'] = [peer];
+        candidate.chatOrder[type]['2'] = { global: [{ type, chat: null, detail: 'degraded' }] };
+        candidate.receiveOrder['2'] = [[null, type, 'degraded']];
+        expect(compare(representative, candidate).problems).toEqual([]);
+        expect(compare(candidate, representative).problems).toEqual([]);
+      }
+    }
+    const recorded = await readFile(output, 'utf8');
+    const malformed = [OPENING, EDGE, progress({}, undefined, { queuedJobs: 0 }), READY];
+    await capture(2, malformed);
+    const script = `import { tracesCli } from ${JSON.stringify(new URL('../traces-cli.ts', import.meta.url).href)};
+      const [root, args] = process.argv.slice(-2);
+      process.exit(await tracesCli(JSON.parse(args), root));`;
+    for (const a of [quiet, malformed]) {
+      await capture(1, a);
+      const cli = Bun.spawn([process.execPath, '-e', script, '--', root, JSON.stringify(args)], { stdout: 'ignore', stderr: 'pipe' });
+      const [code, errors] = await Promise.all([cli.exited, new Response(cli.stderr).text()]);
+      expect(code).toBe(1);
+      expect(errors).toContain('[2].status.queuedJobs');
+      expect(errors).toContain('(expected socket 1)');
+      expect(await readFile(output, 'utf8')).toBe(recorded);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
