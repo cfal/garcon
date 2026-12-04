@@ -24,6 +24,14 @@ impl KeyedLock {
         Self::default()
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn contenders_for_test(&self, key: &str) -> usize {
+        self.locks
+            .borrow()
+            .get(key)
+            .map_or(0, |mutex| Rc::strong_count(mutex) - 1)
+    }
+
     pub async fn run_exclusive<T, F, Fut>(
         &self,
         key: &str,

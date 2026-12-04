@@ -57,7 +57,7 @@ impl Browser {
         self.0.write_all(&frame).await.unwrap();
     }
 
-    async fn receive(&mut self) -> Value {
+    pub(super) async fn receive(&mut self) -> Value {
         assert_eq!(self.0.read_u8().await.unwrap(), 0x81);
         let length = match self.0.read_u8().await.unwrap() {
             126 => usize::from(self.0.read_u16().await.unwrap()),

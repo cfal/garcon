@@ -895,6 +895,11 @@ impl StartedChatSurface {
     }
 
     #[cfg(test)]
+    pub(crate) fn wiring_for_test(&self) -> &Rc<ServerEventWiring> {
+        &self.wiring
+    }
+
+    #[cfg(test)]
     pub(crate) fn metadata_for_test(&self) -> Rc<MetadataIndex> {
         self.metadata.clone()
     }

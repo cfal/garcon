@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assembleRelease, releaseInputs, verifyRelease } from '../release-assets.js';
-import { rustBundleBinaries, sha256File, staticExecutorName } from '../rust-packaging.js';
+import { rustBundleBinaries, sha256File, shippedRustProfile, staticExecutorName } from '../rust-packaging.js';
 import { inspectArtifact, targets } from '../../native/scripts/distribution.js';
 
 function command(args, cwd) {
@@ -135,6 +135,50 @@ test('assembles exact archives, preserves preview manifests, and checksums final
   await expect(verifyRelease(options.output, options)).rejects.toThrow('checksums differ');
   await writeFile(join(options.output, manifest.artifacts[0].file), 'modified archive');
   await expect(verifyRelease(options.output, options)).rejects.toThrow('hash/size mismatch');
+}));
+
+test.each([
+  ['correct artifacts', undefined, async () => {}],
+  ['static artifact in the bundle slot', 'Malformed Rust bundle SHA256SUMS', async ({ bundle, executor }) => {
+    await rm(bundle, { recursive: true });
+    await rename(executor, bundle);
+  }],
+  ['missing checksummed web file', 'Rust bundle files differ from its SHA256SUMS', async ({ bundle }) => {
+    await rm(join(bundle, 'web/build/_app/app.js'));
+  }],
+  ['damaged static executor', 'Static executor checksum mismatch', async ({ executor }) => {
+    await writeFile(join(executor, staticExecutorName), 'changed');
+  }],
+])('stages PR distribution inputs only after verification: %s', (_name, error, plant) => fixture(async ({ directory, input }) => {
+  const [bundleInput, staticInput] = releaseInputs('0.4.0');
+  const bundle = join(input, bundleInput.artifact);
+  const executor = join(input, staticInput.artifact);
+  const hostDir = join(directory, 'target', shippedRustProfile);
+  const executorDir = join(directory, 'dist/rust-static-executor');
+  await writeFiles(hostDir, { 'examples/ipc-restart-probe': 'prebuilt probe' });
+  await plant({ bundle, executor });
+  const script = join(import.meta.dir, '../stage-rust-dist-inputs.js');
+  const result = Bun.spawnSync([process.execPath, script, bundle, executor], { cwd: directory, stdout: 'pipe', stderr: 'pipe' });
+  if (error) {
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr.toString()).toContain(error);
+    expect(await readdir(hostDir)).toEqual(['examples']);
+    await expect(readdir(executorDir)).rejects.toMatchObject({ code: 'ENOENT' });
+    return;
+  }
+  expect(result.stderr.toString()).toBe('');
+  expect(result.exitCode).toBe(0);
+  expect((await readdir(hostDir)).sort()).toEqual([...rustBundleBinaries, 'examples'].sort());
+  expect(await readFile(join(hostDir, 'examples/ipc-restart-probe'), 'utf8')).toBe('prebuilt probe');
+  for (const name of rustBundleBinaries) {
+    expect(await readFile(join(hostDir, name))).toEqual(await readFile(join(bundle, 'bin', name)));
+    expect((await lstat(join(hostDir, name))).mode & 0o777).toBe(0o755);
+  }
+  expect((await readdir(executorDir)).sort()).toEqual([staticExecutorName, `${staticExecutorName}.sha256`]);
+  for (const name of [staticExecutorName, `${staticExecutorName}.sha256`]) {
+    expect(await readFile(join(executorDir, name))).toEqual(await readFile(join(executor, name)));
+  }
+  expect((await lstat(join(executorDir, staticExecutorName))).mode & 0o777).toBe(0o755);
 }));
 
 test.each([

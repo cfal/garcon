@@ -54,12 +54,47 @@ function assertKnownWrite(label: string, chatId: string, viewId: string, rows: r
   const row = matching[0];
   assert.equal(row.viewId, viewId, `${name}: durable view`);
   assert.equal(row.ordinal, receipt.ordinal, `${name}: receipt ordinal`);
+  assert.equal(row.at, receipt.timestamp, `${name}: receipt timestamp`);
   assert.deepEqual(
     [row.message, row.detail.presentation, row.detail.format, row.detail.disclosure, row.detail.title],
     [request.content, request.presentation, request.format, request.disclosure, request.title ?? null],
     `${name}: durable payload differs from request`,
   );
   return row;
+}
+
+export function assertSocketCliRowSuffix(input: {
+  socket: string;
+  chatId: string;
+  baseline: ReturnType<typeof readPublicationLedger>;
+  committed: ReturnType<typeof readPublicationLedger>;
+  events: readonly PrimaryWsServerMessage[];
+  writes: readonly PublicationWrite[];
+  sentinel: PublicationWrite;
+}) {
+  const { socket, chatId, baseline, committed, events, writes, sentinel } = input;
+  const label = `${socket}, chat ${chatId}, view ${baseline.viewId}`;
+  assert.equal(committed.viewId, baseline.viewId, `${label}: changed SQLite view`);
+  const decoded = committed.rows.filter(row => row.ordinal > baseline.lastOrdinal).map(decodeStoredLedgerRow);
+  assert.equal(decoded.length, writes.length + 1, `${label}: number of committed rows`);
+  decoded.forEach((row, index) => assert.equal(row.ordinal, baseline.lastOrdinal + index + 1, `${label}: sparse durable suffix`));
+  const ordinals = new Set(writes.map(write => assertKnownWrite(label, chatId, baseline.viewId, decoded, write).ordinal));
+  assert.equal(ordinals.size, writes.length, `${label}: writes alias the same row`);
+  const sentinelRow = assertKnownWrite(label, chatId, baseline.viewId, decoded, sentinel);
+  assert.equal(sentinelRow.ordinal, committed.lastOrdinal, `${label}: sentinel is not the durable frontier`);
+  let frontier = baseline.lastOrdinal;
+  for (const event of events) {
+    if (!('chatId' in event) || event.chatId !== chatId) continue;
+    assert.notEqual(event.type, 'chat-transcript-replaced', `${label}: subscribed view was replaced`);
+    if (event.type !== 'chat-messages') continue;
+    assert.equal(event.transcriptViewId, baseline.viewId, `${label}: wrong live view`);
+    assert.equal(event.firstOrdinal, frontier + 1, `${label}: noncontiguous publication after ${frontier}`);
+    const batch = decoded.slice(frontier - baseline.lastOrdinal, event.lastOrdinal - baseline.lastOrdinal);
+    assert(event.lastOrdinal > frontier && batch.length === event.lastOrdinal - frontier, `${label}: range exceeds durable prefix`);
+    assert.deepEqual(event.messages, ledgerRowsToTranscriptMessages(batch), `${label}: payload at ${event.firstOrdinal}..${event.lastOrdinal}`);
+    frontier = event.lastOrdinal;
+  }
+  assert.equal(frontier, sentinelRow.ordinal, `${label}: missing published suffix after ${frontier}`);
 }
 
 export function assertSocketLedger(input: {

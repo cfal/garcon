@@ -30,6 +30,7 @@ use garcon_contract::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    errors::LedgerError,
     service::{AppendChatRowInput, LedgerWriter},
     store::TranscriptReadSignal,
     view_reader::TranscriptViewAdoption,
@@ -47,6 +48,8 @@ const WORKSPACE_LIMIT: DataBudget = DataBudget {
     items: 128,
     bytes: 8 * 1024 * 1024,
 };
+// Both ledgers generate 36-byte UUIDs; no caller-supplied view becomes current.
+const CLI_ROW_VIEW_ID_MAX_BYTES: usize = 64;
 
 pub struct ChatSupervisor {
     state: Rc<SupervisorState>,
@@ -371,13 +374,22 @@ impl ChatRowAdmission for ChatSupervisor {
             .state
             .capture_incarnation(&input.chat_id)
             .map_err(RowRefusal::error)?;
-        self.state
+        let view = self
+            .state
             .adoption
             .ensure(
                 &input.chat_id,
                 Some(TranscriptReadSignal::new(cancellation)),
             )
             .await?;
+        if input.transcript_view_id.len() > CLI_ROW_VIEW_ID_MAX_BYTES {
+            return Err(LedgerError::StaleView {
+                chat_id: input.chat_id.to_string(),
+                requested_view_id: input.transcript_view_id,
+                current_view_id: view.view_id.to_string(),
+            }
+            .into());
+        }
         let reply = self
             .offer(input, incarnation, cancellation)
             .map_err(RowRefusal::error)?;

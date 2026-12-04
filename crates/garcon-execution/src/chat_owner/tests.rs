@@ -177,6 +177,42 @@ fn input() -> AddChatRowRequest {
 }
 
 #[tokio::test]
+async fn an_overlong_view_is_refused_before_admission() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            let mut request = input();
+            let chat = request.chat_id.clone();
+            let (release, holder) = hold_lock(&f, &chat).await;
+            let signal = CancellationToken::new();
+            request.transcript_view_id = "\u{e9}".repeat(CLI_ROW_VIEW_ID_MAX_BYTES / 2);
+            let mut at_limit = f.supervisor.add_row(request.clone(), &signal);
+            assert!(futures::poll!(&mut at_limit).is_pending());
+            assert_eq!(f.supervisor.state.usage.get().items, 1);
+
+            request.transcript_view_id.push('x');
+            let result = std::time::Duration::from_secs(5);
+            let error = tokio::time::timeout(result, f.supervisor.add_row(request, &signal))
+                .await
+                .expect("overlong view reached the owner's blocked mailbox")
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<LedgerError>(),
+                Some(LedgerError::StaleView { .. })
+            ));
+            assert_eq!(f.supervisor.state.usage.get().items, 1);
+            release.send(()).unwrap();
+            holder.await.unwrap();
+            assert!(matches!(
+                at_limit.await.unwrap_err().downcast_ref::<LedgerError>(),
+                Some(LedgerError::StaleView { .. })
+            ));
+            assert!(f.stored(&chat, "stable").is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn duplicate_rows_reuse_the_durable_ordinal_and_stale_or_conflicting_writes_do_not_append() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -403,6 +439,8 @@ async fn a_dropped_waiter_does_not_free_capacity_or_discard_an_admitted_row() {
 
 #[tokio::test]
 async fn owner_shutdown_refuses_a_lock_wait_before_sql_without_waiting_for_the_holder() {
+    use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+
     tokio::task::LocalSet::new()
         .run_until(async {
             let f = OwnerFixture::open().await;
@@ -410,26 +448,81 @@ async fn owner_shutdown_refuses_a_lock_wait_before_sql_without_waiting_for_the_h
             let chat = row.chat_id.clone();
             let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
             let (release, holder) = hold_lock(&f, &chat).await;
+            let signal = CancellationToken::new();
+            let seen = Rc::new(Cell::new(0));
+            let _listener = f.ledger.subscribe(Rc::new({
+                let seen = seen.clone();
+                move |event| {
+                    if matches!(event.as_ref(), TranscriptCommitEvent::Rows { .. }) {
+                        seen.set(seen.get() + 1);
+                    }
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
             let pending = f
                 .supervisor
-                .offer(row, incarnation, &CancellationToken::new())
+                .offer(row.clone(), incarnation, &signal)
                 .unwrap();
             wait_in_flight(&f, &chat).await;
+            assert_eq!(
+                f.supervisor
+                    .state
+                    .mutation_lock
+                    .contenders_for_test(&format!("chat:{chat}")),
+                2
+            );
+            let mut queued = row.clone();
+            queued.client_request_id = "queued-before-seal".into();
+            queued.client_message_id = "queued-before-seal-row".into();
+            let next = f
+                .supervisor
+                .offer(queued.clone(), incarnation, &signal)
+                .unwrap();
+            let slot = f.supervisor.state.slots.borrow()[&chat].clone();
+            assert_eq!(slot.data.borrow().len(), 1);
+            assert_eq!(slot.usage.get().items, 2);
+            assert_eq!(slot.usage.get().bytes, 2 * row.content.len());
+
+            f.supervisor.seal();
+            let mut late = row.clone();
+            late.client_request_id = "offered-after-seal".into();
+            late.client_message_id = "offered-after-seal-row".into();
+            assert!(matches!(
+                f.supervisor.offer(late.clone(), incarnation, &signal),
+                Err(RowRefusal::ShuttingDown)
+            ));
             tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 f.supervisor.seal_and_drain(),
             )
             .await
             .unwrap();
-            let error = pending.await.unwrap().unwrap_err();
-            let domain = as_domain_error(error.as_ref()).unwrap();
-            assert_eq!(
-                (domain.status, domain.code, domain.retryable),
-                (503, ErrorCode::SERVER_SHUTTING_DOWN, true)
-            );
+            for (request, reply) in [(&row, pending), (&queued, next)] {
+                let error = reply
+                    .await
+                    .expect("an admitted waiter lost its result")
+                    .unwrap_err();
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(
+                    (domain.status, domain.code, domain.retryable),
+                    (503, ErrorCode::SERVER_SHUTTING_DOWN, true),
+                    "unexpected disposition for {}",
+                    request.client_request_id
+                );
+            }
+            for usage in [slot.usage.get(), f.supervisor.state.usage.get()] {
+                assert_eq!((usage.items, usage.bytes), (0, 0));
+            }
             f.ledger.drain_commit_notifications().await;
+            assert_eq!(seen.get(), 0, "a rejected row registered publication");
             f.ledger.close_for_shutdown().unwrap();
-            assert!(f.stored(&chat, "stable").is_none());
+            for request in [row, queued, late] {
+                assert!(
+                    f.stored(&chat, &request.client_message_id).is_none(),
+                    "{}",
+                    request.client_message_id
+                );
+            }
             assert!(!holder.is_finished());
             release.send(()).unwrap();
             holder.await.unwrap();
@@ -453,6 +546,13 @@ async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
                 .offer(old.clone(), incarnation, &signal)
                 .unwrap();
             wait_in_flight(&f, &chat).await;
+            let key = format!("chat:{chat}");
+            let mut successor_guard = Box::pin(f.supervisor.state.mutation_lock.run_exclusive(
+                &key,
+                std::future::pending::<()>,
+                None,
+            ));
+            assert!(futures::poll!(&mut successor_guard).is_pending());
             registry
                 .remove_chat(&chat, ChatRemovalReason::UserDeletion)
                 .unwrap();
@@ -467,6 +567,7 @@ async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
             let mut new = old;
             new.client_message_id = "successor".into();
             let fresh = f.supervisor.offer(new, successor, &signal).unwrap();
+            let successor_slot = f.supervisor.state.slots.borrow()[&chat].id;
             release.send(()).unwrap();
             holder.await.unwrap();
             let error = pending.await.unwrap().unwrap_err();
@@ -474,6 +575,17 @@ async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::SESSION_NOT_FOUND
             );
+            assert_eq!(
+                f.supervisor
+                    .state
+                    .slots
+                    .borrow()
+                    .get(&chat)
+                    .map(|slot| slot.id),
+                Some(successor_slot),
+                "retiring the old owner erased its live successor"
+            );
+            drop(successor_guard);
             assert_eq!(fresh.await.unwrap().unwrap().ordinal, 1);
             assert!(f.stored(&chat, "stable").is_none());
             assert_eq!(
@@ -520,6 +632,8 @@ async fn an_unconfirmed_commit_fences_without_success_publication() {
 }
 
 async fn check_budget(workspace: bool, bytes: bool) {
+    use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+
     let f = OwnerFixture::open().await;
     let signal = CancellationToken::new();
     let mut chats = vec![input().chat_id];
@@ -578,6 +692,24 @@ async fn check_budget(workspace: bool, bytes: bool) {
     }
     let target = chats.last().unwrap();
     let mut excess = make_row(target, limit.items);
+    let publications = Rc::new(Cell::new(0));
+    let _observer = f.ledger.subscribe(Rc::new({
+        let id = excess.client_message_id.clone();
+        let publications = publications.clone();
+        move |event| {
+            if let TranscriptCommitEvent::Rows { rows, .. } = event.as_ref() {
+                for row in rows {
+                    if matches!(&row.data, LedgerRowData::Notice {
+                        detail: LedgerNoticeDetail::CliRow(detail), ..
+                    } if detail.client_message_id == id)
+                    {
+                        publications.set(publications.get() + 1);
+                    }
+                }
+            }
+            TranscriptCommitWork::Complete(Ok(()))
+        }
+    }));
     if bytes {
         excess.title = Some("X".into());
         assert!(
@@ -605,6 +737,8 @@ async fn check_budget(workspace: bool, bytes: bool) {
         assert_eq!(usage.bytes, limit.bytes);
     }
     assert!(f.stored(target, &excess.client_message_id).is_none());
+    f.ledger.drain_commit_notifications().await;
+    assert_eq!(publications.get(), 0, "refused work registered publication");
     for (release, holder) in holds {
         release.send(()).unwrap();
         holder.await.unwrap();
@@ -634,6 +768,8 @@ async fn check_budget(workspace: bool, bytes: bool) {
         admit(excess).unwrap().await.unwrap().unwrap().status,
         AddChatRowStatus::Duplicate
     );
+    f.ledger.drain_commit_notifications().await;
+    assert_eq!(publications.get(), 1, "retry did not register exactly once");
     assert_eq!(f.supervisor.state.usage.get().items, 0);
 }
 
