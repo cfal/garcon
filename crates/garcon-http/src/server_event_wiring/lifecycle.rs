@@ -865,13 +865,12 @@ impl ServerEventWiring {
         // The original awaits terminal settlement before projecting the phase,
         // allowing a control turn waiting on retirement to reserve first.
         microtask_hop().await;
-        // Only this live terminal's release interval can cover reservation receipts.
-        // Stop and drain projections do not carry a receipt and always stay queued.
-        if phase_source == TerminalPhaseSource::Live {
-            direct.cover_since(chat_id, start);
-        }
         let result = result?;
         if !compensated_start(projection.turn()) && self.deps.registry.has_chat(chat_id) {
+            // A live terminal covers receipts only when it takes over phase publication.
+            if phase_source == TerminalPhaseSource::Live {
+                direct.cover_since(chat_id, start);
+            }
             if matches!(result, WorkingDirectorySettlement::Failed { .. }) {
                 self.schedule_processing(chat_id);
             } else {
