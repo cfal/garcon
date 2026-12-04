@@ -9,6 +9,7 @@ import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { discoverRuntime } from '../../../legacy/cli/discovery.js';
 import { cliConfigDir, cliImplementation } from '../../support/cli-fixture.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
@@ -61,8 +62,9 @@ test('serves the effective generation projection only to the browser', async () 
     }
   }, {
     executionBackend: 'remote-executor-dials',
-    async prepareControllerWorkspace(dirs) {
-      await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
+    async prepareControllerWorkspace({ workspace }) {
+      await seedCurrentWorkspace(workspace);
+      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
         ui: {
           commitMessage: savedRemote,
           promptRefinement: { ...savedRemote, executorId: 'malformed' },
