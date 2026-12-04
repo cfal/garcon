@@ -63,34 +63,42 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'controller-smoke.log'
           cargo test --locked -p garcon-controller --lib -- --show-output *> $log
           $result = $LASTEXITCODE
-          $diagnostics = [ordered]@{
-            'slow ledger opens' = [pscustomobject]@{count = 0; over1s = 0; over5s = 0; max = 0; test = 'n/a'}
-            'event-loop stalls' = [pscustomobject]@{count = 0; over1s = 0; over5s = 0; max = 0; test = 'n/a'}
-          }
-          $test = 'unattributed'
-          foreach ($line in (Get-Content $log)) {
-            if ($line -match '^---- ([A-Za-z0-9_:]+) stdout ----$') {
-              $test = $Matches[1]
-              continue
+          try {
+            $diagnostics = [ordered]@{
+              'slow ledger opens' = [pscustomobject]@{count = 0; over1s = 0; over5s = 0; max = 0; test = 'n/a'}
+              'event-loop stalls' = [pscustomobject]@{count = 0; over1s = 0; over5s = 0; max = 0; test = 'n/a'}
             }
-            if ($line -match 'Slow ledger open \{"wallMs":([0-9]+(?:\.[0-9]+)?)') {
-              $entry = $diagnostics['slow ledger opens']
-            } elseif ($line -match 'Event loop stalled, stallMs: ([0-9]+)') {
-              $entry = $diagnostics['event-loop stalls']
-            } else {
-              continue
+            $test = 'unattributed'
+            foreach ($line in (Get-Content $log)) {
+              if ($line -match '^---- ([A-Za-z0-9_:]+) stdout ----$') {
+                $test = $Matches[1]
+                continue
+              }
+              if ($line -match '^(?:(?:successes|failures):$|test result:)') {
+                $test = 'unattributed'
+                continue
+              }
+              if ($line -match 'Slow ledger open \{"wallMs":([0-9]+(?:\.[0-9]+)?)') {
+                $entry = $diagnostics['slow ledger opens']
+              } elseif ($line -match 'Event loop stalled, stallMs: ([0-9]+)') {
+                $entry = $diagnostics['event-loop stalls']
+              } else {
+                continue
+              }
+              $ms = [double]$Matches[1]
+              $entry.count++
+              if ($ms -ge 1000) { $entry.over1s++ }
+              if ($ms -ge 5000) { $entry.over5s++ }
+              if ($ms -gt $entry.max) { $entry.max = $ms; $entry.test = $test }
             }
-            $ms = [double]$Matches[1]
-            $entry.count++
-            if ($ms -ge 1000) { $entry.over1s++ }
-            if ($ms -ge 5000) { $entry.over5s++ }
-            if ($ms -gt $entry.max) { $entry.max = $ms; $entry.test = $test }
+            $summary = foreach ($kind in $diagnostics.Keys) {
+              $entry = $diagnostics[$kind]
+              '{0}: count={1}, >=1s={2}, >=5s={3}, max={4:0.###}ms ({5})' -f $kind, $entry.count, $entry.over1s, $entry.over5s, $entry.max, $entry.test
+            }
+            Write-Output ("Controller timing diagnostics: " + ($summary -join '; '))
+          } catch {
+            Write-Output "Controller timing diagnostics unavailable: $_"
           }
-          $summary = foreach ($kind in $diagnostics.Keys) {
-            $entry = $diagnostics[$kind]
-            '{0}: count={1}, >=1s={2}, >=5s={3}, max={4:0.###}ms ({5})' -f $kind, $entry.count, $entry.over1s, $entry.over5s, $entry.max, $entry.test
-          }
-          Write-Output ("Controller timing diagnostics: " + ($summary -join '; '))
           if ($result -ne 0) {
             Get-Content $log
             exit $result
