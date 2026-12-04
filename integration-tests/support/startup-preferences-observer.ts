@@ -180,35 +180,43 @@ export class StartupPreferencesObserver {
   async drain(timeoutMs = 5_000): Promise<void> {
     const pending = [...this.#pending];
     if (!pending.length) return;
-    const finished = Promise.all(pending.map(item => item.done.promise));
-    try {
-      await withTimeout(Promise.race([
-        finished,
-        this.#closed.promise.then(() => {
-          if (pending.some(item => !item.done.settled)) throw new Error('socket closed before publication');
-        }),
-      ]), timeoutMs, () => 'timed out before publication');
-    } catch (error) {
-      const missing = pending.filter(item => !item.done.settled);
-      const persisted = await withTimeout(this.readSettings(), 2_000, () => 'settings diagnostic timed out').catch(() => null);
-      throw new StartupPreferencesObservationError(`Startup preferences on socket generation ${this.generation}: ${String(error)}; ${this.describe({
-        persistedVersion: persisted?.version,
-        persistedRecent: persisted?.recentAgentSettings[0],
-        pending: missing.map(item => ({
-          operation: item.label,
-          baseline: item.before?.version,
-          expectedCount: item.count,
-          expected: item.publication?.detail,
-          seenRevisions: [...item.snapshots.keys()],
-          latestSeen: item.latestSeen,
-          seenRecents: [...item.snapshots.values()].map(snapshot => snapshot.recentAgentSettings[0]),
-          outcome: item.unknown ? 'unknown admission'
-            : !item.publication ? 'request still pending'
-              : persisted?.version === item.before?.version ? 'advisory write did not advance revision'
-                : 'publication not observed',
-        })),
-      })}`);
-    }
+    // Captures socket evidence at the decision, before promise continuations or diagnostic IO.
+    const failureAt = (message: string) => {
+      const missing = pending.filter(item => !item.done.settled).map(item => ({
+        operation: item.label,
+        baseline: item.before?.version,
+        expectedCount: item.count,
+        expected: item.publication?.detail,
+        seenRevisions: [...item.snapshots.keys()],
+        latestSeen: item.latestSeen,
+        seenRecents: [...item.snapshots.values()].map(snapshot => snapshot.recentAgentSettings[0]),
+        unknown: item.unknown,
+        requestPending: !item.publication,
+      }));
+      if (missing.length) return { message, missing };
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const failure = await Promise.race([
+      Promise.all(pending.map(item => item.done.promise)).then(() => undefined),
+      this.#closed.promise.then(() => failureAt('socket closed before publication')),
+      new Promise<ReturnType<typeof failureAt>>(resolve => {
+        timer = setTimeout(() => resolve(failureAt('timed out before publication')), timeoutMs);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (!failure) return;
+
+    const persisted = await withTimeout(this.readSettings(), 2_000, () => 'settings diagnostic timed out').catch(() => null);
+    throw new StartupPreferencesObservationError(`Startup preferences on socket generation ${this.generation}: ${failure.message}; ${this.describe({
+      persistedVersion: persisted?.version,
+      persistedRecent: persisted?.recentAgentSettings[0],
+      pending: failure.missing.map(({ unknown, requestPending, ...item }) => ({
+        ...item,
+        outcome: unknown ? 'unknown admission'
+          : requestPending ? 'request still pending'
+            : persisted?.version === item.baseline ? 'advisory write did not advance revision'
+              : 'publication not observed',
+      })),
+    })}`);
   }
 
   #match(item: PendingPublication): void {
