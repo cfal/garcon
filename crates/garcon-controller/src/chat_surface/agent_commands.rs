@@ -46,6 +46,8 @@ pub(super) struct AgentCommandRuntime {
     #[cfg(test)]
     pub(super) capture_requests: Cell<bool>,
     #[cfg(test)]
+    pub(super) observe_dispatch: std::cell::RefCell<Option<Rc<dyn Fn()>>>,
+    #[cfg(test)]
     pub(super) terminal_waits: Rc<Cell<usize>>,
 }
 
@@ -79,6 +81,10 @@ impl AgentCommandRuntime {
                     if runtime.capture_requests.get() {
                         return Ok(());
                     }
+                }
+                #[cfg(test)]
+                if let Some(observe) = runtime.observe_dispatch.borrow().clone() {
+                    observe();
                 }
                 runtime.commands.dispatch(command)?;
             }

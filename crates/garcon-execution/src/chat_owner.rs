@@ -73,6 +73,8 @@ struct SupervisorState {
     next_turn_gen: Cell<u64>,
     slots: RefCell<HashMap<ChatId, Rc<ChatSlot>>>,
     remote_budget: Rc<RemoteProducerBudget<ChatIncarnation>>,
+    #[cfg(feature = "test-support")]
+    remote_charge_at_settlement: RefCell<Option<Vec<(ChatId, usize)>>>,
     next_link_gen: Cell<u64>,
     producer_ingress_sealed: Cell<bool>,
     sealed: Cell<bool>,
@@ -300,6 +302,8 @@ impl ChatSupervisor {
             next_turn_gen: Cell::default(),
             slots: RefCell::default(),
             remote_budget: Rc::default(),
+            #[cfg(feature = "test-support")]
+            remote_charge_at_settlement: RefCell::new(None),
             next_link_gen: Cell::default(),
             producer_ingress_sealed: Cell::default(),
             sealed: Cell::default(),
@@ -393,6 +397,23 @@ impl ChatSupervisor {
         self.state.remote_budget.workspace_bytes_for_test()
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn capture_remote_charge_at_settlement_for_test(&self) {
+        self.state
+            .remote_charge_at_settlement
+            .replace(Some(Vec::new()));
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn take_remote_charge_at_settlement_for_test(&self) -> Vec<(ChatId, usize)> {
+        self.state.remote_charge_at_settlement.take().unwrap()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn producer_ingress_sealed_for_test(&self) -> bool {
+        self.state.producer_ingress_sealed.get()
+    }
+
     fn seal(&self) {
         if self.state.sealed.replace(true) {
             return;
@@ -412,6 +433,26 @@ impl ChatSupervisor {
     #[cfg(feature = "test-support")]
     pub fn active_slots_for_test(&self) -> usize {
         self.state.slots.borrow().len()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn slot_liveness_probe_for_test(&self, chat: &ChatId) -> Option<Box<dyn Fn() -> bool>> {
+        let slot = Rc::downgrade(self.state.slots.borrow().get(chat)?);
+        Some(Box::new(move || slot.upgrade().is_some()))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn waiting_returns_for_test(&self, chat: &ChatId) -> usize {
+        self.state
+            .slots
+            .borrow()
+            .get(chat)
+            .map_or(0, |slot| slot.order.borrow().waiting_returns_for_test())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn tracked_owner_tasks_for_test(&self) -> usize {
+        self.state.tasks.len()
     }
 }
 

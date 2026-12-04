@@ -39,6 +39,7 @@ use remote_faults::{
 use serde_json::json;
 use tokio::{
     sync::{mpsc, oneshot},
+    task::LocalSet,
     time::advance,
 };
 use tokio_util::sync::CancellationToken;
@@ -1208,6 +1209,11 @@ remote_fault_test! {
 async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twice() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
+        let owner_tasks = LocalSet::new();
+        {
+            let _entered = owner_tasks.enter();
+            turns.lease(turns::CHAT);
+        }
         let integration = fixture.integration().await;
         let mut start_request = fixture.from_controller.hold("request", "execution.start");
         let launch = turns.spawn_start(start_options());
@@ -1248,15 +1254,37 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         let mut lost_reply = fixture
             .from_worker
             .disconnect_once("result", "execution.start");
+        let mut replay = fixture.from_worker.hold("producer", "notice");
+        let mut resumes = fixture.from_worker.hold("result", "producers.resume");
         request.release();
+        drop(start_request);
         let lost = lost_reply.recv().await.unwrap();
         launch.await.unwrap().unwrap();
         assert!(turns.running());
+        let replayed = replay.recv().await.unwrap();
+        assert_ne!(replayed.session.id, lost.session.id);
+        assert_eq!(replayed.body["seq"], old_notice.body["seq"]);
+        assert_eq!(replayed.body["notification"], old_notice.body["notification"]);
+        replayed.release();
+        let reply = resumes.recv().await.unwrap();
+        let report = reply.body["value"]["resumed"].as_array().unwrap().iter()
+            .find(|state| state["bindingId"] == binding.id).expect("replay-through report for the lost launch");
+        assert_eq!(report["replayThroughSeq"], old_notice.body["seq"]);
+        assert!(report["receivedRunIds"].as_array().unwrap().contains(&json!(turns.run_id())));
+        reply.release();
         fixture.ready_after(Some(&lost.session.id)).await;
+        fixture.round_trip().await;
+        assert!(notifications.try_recv().is_err(), "launch recovered before replay-through settled");
+        assert!(turns.owners().remote_credit_bytes_for_test() > 0, "the replay prefix was not admitted");
+        assert_eq!(notice_count(), 0, "the held replay was already durable");
+        assert_eq!(notices.get(), 0, "the held replay already published");
+        assert_eq!(fixture.provider.launches.get(), 1, "the received launch was sent again");
+        assert_eq!(fixture.provider.aborts.get(), 0);
+
         let AgentProducerNotificationEvent::Control(AgentProducerControlEvent::LaunchSettled {
             outcome: AgentLaunchOutcome::Started { handle },
             ..
-        }) = notifications.recv().await.unwrap()
+        }) = owner_tasks.run_until(notifications.recv()).await.unwrap()
         else {
             panic!("expected exactly one recovered handle");
         };
@@ -1267,6 +1295,7 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         );
         assert_eq!(notice_count(), 1);
         assert_eq!(serde_json::to_value(&handle).unwrap(), lost.body["value"]);
+        assert_eq!(turns.owners().remote_credit_bytes_for_test(), 0);
         old_notice.replay_on(&fixture.worker_link.current().unwrap());
         fixture.round_trip().await;
         assert_eq!(
@@ -1276,7 +1305,7 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         );
         assert_eq!(notice_count(), 1);
         let mut abort = fixture.from_worker.observe("result", "execution.abort");
-        turns.stop().await;
+        owner_tasks.run_until(turns.stop()).await;
         abort.recv().await.unwrap();
         assert_interrupted(&turns);
         assert_eq!(notice_count(), 1);
@@ -1284,6 +1313,7 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
         assert!(notifications.try_recv().is_err());
+        owner_tasks.run_until(turns.owners().seal_and_drain()).await;
     })
     .await;
 }

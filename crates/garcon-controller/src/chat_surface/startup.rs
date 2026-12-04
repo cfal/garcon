@@ -895,7 +895,7 @@ impl StartedChatSurface {
     }
 
     #[cfg(test)]
-    pub(crate) fn chat_rows_for_test(&self) -> &ChatRowWorkflow {
+    pub(crate) fn chat_rows_for_test(&self) -> &Rc<ChatRowWorkflow> {
         &self.chat_rows
     }
 
@@ -922,6 +922,11 @@ impl StartedChatSurface {
     #[cfg(test)]
     pub(crate) fn capture_agent_command_requests(&self) {
         self.agent_commands.capture_requests.set(true);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_agent_command_dispatch_for_test(&self, observe: Rc<dyn Fn()>) {
+        self.agent_commands.observe_dispatch.replace(Some(observe));
     }
 
     pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {

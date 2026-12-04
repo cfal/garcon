@@ -371,6 +371,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
+    pub(super) permission_barrier: Cell<Option<Barrier>>,
     pub(super) forking_enabled: Cell<bool>,
     pub(super) fork_delay: Cell<std::time::Duration>,
     pub(super) forks: RefCell<Vec<AgentNativeForkRequest>>,
@@ -482,6 +483,38 @@ pub(super) struct HeldRun {
 }
 
 impl HeldRun {
+    pub(super) fn request_permission(&self, occurrence: &str) -> ExecutorResult<()> {
+        let response = create_agent_resource_ref(
+            self.context.producer_binding.scope.clone(),
+            AgentPermissionResponseKind::PermissionResponse,
+            || "synthetic-permission-handle".into(),
+        );
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
+                run_id: self.context.run_id.clone(),
+                permission: AgentProducerPermission::Requested {
+                    lifecycle: AgentRequestedPermission::Requested {
+                        permission_occurrence_id: occurrence.into(),
+                        requested_tool: Box::new(ToolUseChatMessage::Bash {
+                            timestamp: super::AT.into(),
+                            tool_id: "synthetic-tool".into(),
+                            command: "printf synthetic".into(),
+                            description: None,
+                        }),
+                        options: vec![],
+                        reason: None,
+                    },
+                    decision: AgentPermissionResponseCapability {
+                        permission_occurrence_id: occurrence.into(),
+                        response,
+                    },
+                },
+            }),
+        )
+    }
+
     pub(super) fn fail_publication(
         &self,
         error: garcon_interface::producer::AgentRunFailureDetail,
@@ -716,43 +749,14 @@ impl AgentExecutionV5 for Provider {
         if self.publish_held_session_fact(&context).await? {
             return Ok(handle(&context));
         }
-        if self.request_permission.replace(false) {
-            let occurrence = "synthetic-permission";
-            let response = create_agent_resource_ref(
-                self.own_scope(),
-                AgentPermissionResponseKind::PermissionResponse,
-                || "synthetic-permission-handle".into(),
-            );
-            publish(
-                &self.listeners,
-                &context,
-                AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
-                    run_id: context.run_id.clone(),
-                    permission: AgentProducerPermission::Requested {
-                        lifecycle: AgentRequestedPermission::Requested {
-                            permission_occurrence_id: occurrence.into(),
-                            requested_tool: Box::new(ToolUseChatMessage::Bash {
-                                timestamp: super::AT.into(),
-                                tool_id: "synthetic-tool".into(),
-                                command: "printf synthetic".into(),
-                                description: None,
-                            }),
-                            options: vec![],
-                            reason: None,
-                        },
-                        decision: AgentPermissionResponseCapability {
-                            permission_occurrence_id: occurrence.into(),
-                            response,
-                        },
-                    },
-                }),
-            )?;
-        }
         let result = handle(&context);
         let run = HeldRun {
             context,
             listeners: self.listeners.clone(),
         };
+        if self.request_permission.replace(false) {
+            run.request_permission("synthetic-permission")?;
+        }
         if let Some(held) = self.held_terminal.take() {
             held.send(run).ok().unwrap();
         } else if let Some((entered, release)) = self.resume_barrier.take() {
@@ -875,6 +879,10 @@ impl AgentPermissions for Provider {
         assert_eq!(request.response.id, "synthetic-permission-handle");
         assert!(options.unwrap().dispatch_deadline.is_some());
         self.decisions.borrow_mut().push(request);
+        if let Some((entered, release)) = self.permission_barrier.take() {
+            entered.send(()).unwrap();
+            release.await?;
+        }
         Ok(())
     }
 }

@@ -670,6 +670,10 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn encoded_len(&self) -> usize {
+        self.encoded.len()
+    }
+
     pub fn release(self) {
         self.session.channel.send_test_held(self.encoded).unwrap();
     }

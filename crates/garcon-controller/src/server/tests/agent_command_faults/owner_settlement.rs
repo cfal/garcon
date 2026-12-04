@@ -17,6 +17,9 @@ use garcon_ledger::sqlite_operations::read_stored_row;
 
 use super::{transcript_publication::Browser, *};
 
+mod inline_order;
+mod shutdown;
+
 const OTHER: &str = "2222222222222222";
 const STOP: &str = "stop-queued-behind-owner";
 const RUN_REQUEST: &str = "provider-run";
@@ -311,7 +314,12 @@ fn check_receipt(
     );
 }
 
-async fn subscribe(browser: &mut Browser, chat: &str, view: &TranscriptViewId, ordinal: usize) {
+pub(super) async fn subscribe(
+    browser: &mut Browser,
+    chat: &str,
+    view: &TranscriptViewId,
+    ordinal: usize,
+) {
     browser
         .send(
             json!({ "type":"chat-subscribe", "clientRequestId":format!("subscribe-{chat}"),

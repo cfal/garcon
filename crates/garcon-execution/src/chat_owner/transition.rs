@@ -628,6 +628,11 @@ impl<P: Payloads> Transition<P> {
                 .is_some_and(|active| active.kind == ActiveKind::Control(control))
     }
 
+    #[cfg(feature = "test-support")]
+    pub(super) fn waiting_returns_for_test(&self) -> usize {
+        self.controls.waiting.len()
+    }
+
     pub fn reserve_permission(
         &mut self,
         incarnation: Incarnation,

@@ -1029,6 +1029,18 @@ impl ChatOwner {
     }
 
     pub(super) fn settle_remote(&self, ticket: Ticket, delivery: RemoteFrame) {
+        #[cfg(feature = "test-support")]
+        if let Some(capture) = self
+            .supervisor
+            .remote_charge_at_settlement
+            .borrow_mut()
+            .as_mut()
+        {
+            capture.push((
+                self.chat_id.clone(),
+                self.supervisor.remote_budget.workspace_bytes_for_test(),
+            ));
+        }
         use AgentProducerControlEvent::{
             LaunchSettled, PublicationFailed, PublicationGap, Started, Steerable,
         };

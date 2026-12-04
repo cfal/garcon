@@ -31,6 +31,7 @@ use crate::{
 };
 
 mod browsers;
+mod capacity;
 
 fn output(native: &NativeProvider, publisher: usize, content: &str) {
     native.publish(
