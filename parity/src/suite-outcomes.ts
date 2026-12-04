@@ -54,6 +54,15 @@ export function originalOnlyKey(test: OriginalOnlyTest): string {
   return junitTestKey(test.file, test.classname ?? '', test.name);
 }
 
+// Declared original-only outcomes do not invalidate raw evidence from the native-active titles.
+export function traceCaptureOutcomes(run: SuiteRun, originalOnly: readonly OriginalOnlyTest[] = []) {
+  const counts = new Map(originalOnly.map(entry => [originalOnlyKey(entry), entry.occurrences ?? 1]));
+  const originalOnlyOutcomes = [...run.outcomes].filter(([key, outcomes]) => outcomes.length <= (counts.get(key) ?? 0));
+  const nativeKeys = new Set(originalOnlyOutcomes.map(([key]) => key));
+  const rejection = run.error ?? (run.failures?.some(failure => !nativeKeys.has(failure.key)) ? 'Suite assertions failed' : undefined);
+  return { rejection, allOriginalOnly: nativeKeys.size > 0 && nativeKeys.size === run.outcomes.size, hasOriginalOnly: nativeKeys.size > 0 };
+}
+
 function nameOf(key: string): string {
   const [, classname, name] = junitTestIdentity(key);
   return classname ? `${classname} > ${name}` : name;

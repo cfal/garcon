@@ -329,6 +329,19 @@ describe('Docker contract', () => {
     expect(rootPackage.scripts['docker:smoke']).toBe('bun scripts/smoke-docker.js');
   });
 
+  test('bounds every publication job and keeps commit images of superseded pushes', () => {
+    const workflow = Bun.YAML.parse(dockerPublishWorkflow);
+    expect(Object.fromEntries(Object.entries(workflow.jobs).map(([name, job]) => [name, job['timeout-minutes']]))).toEqual({
+      source: 10, verify_pr: 60, publish_sha: 90, smoke: 15, promote_main: 10, promote_release: 10,
+    });
+    // A later push must not cancel an earlier commit's image: the guide promises a sha tag for every main commit.
+    expect(workflow.concurrency).toBeUndefined();
+    expect(workflow.jobs.publish_sha.concurrency).toEqual({
+      group: 'docker-publish-sha-${{ needs.source.outputs.sha }}', 'cancel-in-progress': false,
+    });
+    expect(dockerGuide).toContain('CI publishes every commit on `main`');
+  });
+
   test('supports published images without changing the local Compose default', () => {
     expect(composeFile).toContain('image: "${GARCON_IMAGE:-garcon:local}"');
     expect(dockerGuide).toContain('`ghcr.io/cfal/garcon`');

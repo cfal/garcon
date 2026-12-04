@@ -324,6 +324,7 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
 #[tokio::test]
 async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
     use super::transcript_publication::Browser;
+    use crate::test_support::with_watchdog;
     use garcon_interface::errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode,
     };
@@ -336,22 +337,26 @@ async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
             let f =
                 Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
                     .await;
-            timeout(WAIT, async {
+            with_watchdog("return handoff", WAIT, "connect browser", async |phases| {
                 let mut browser = Browser::connect(&f.controller).await;
+                phases.enter("wait for initial browser pong");
                 browser
                     .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
                     .await;
                 browser.next_matching(&["ws-pong"]).await;
+                phases.enter("submit run with handoff");
                 let mut input = f.direct_input(REQUEST, MESSAGE);
                 input["handoff"] = handoff_target();
                 let (status, _, reply) = f.http("POST", "run", input).await;
                 let turn = check_acknowledgement(status, &reply);
+                phases.enter("wait for first turn terminal");
                 let finished = browser
                     .next_matching(&["agent-run-finished", "agent-run-failed"])
                     .await;
                 assert_eq!(finished["type"], "agent-run-finished", "{finished}");
                 assert_eq!(finished["turnId"], turn);
 
+                phases.enter("handoff back to the original agent");
                 let registry = f.controller.chats().registry();
                 let epoch = registry.get_chat(CHAT).unwrap().agent_ownership_epoch;
                 let old_producer = f
@@ -379,6 +384,7 @@ async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
                 assert_eq!(returned["chat"]["agentId"], AGENT);
                 assert!(old_producer.closed());
 
+                phases.enter("settle late start reply and drain dispatches");
                 let failures = Rc::new(RefCell::new(Vec::new()));
                 let _observe = f.execution().on_turn_failed({
                     let failures = failures.clone();
@@ -396,6 +402,7 @@ async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
                     .into()))
                     .unwrap();
                 f.execution().wait_for_dispatches().await.unwrap();
+                phases.enter("wait for browser pong after the late reply");
                 browser
                     .send(json!({"type":"ws-ping","clientRequestId":"after-reply","sentAt":0}))
                     .await;
@@ -412,8 +419,7 @@ async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
                     failures.borrow()
                 );
             })
-            .await
-            .unwrap();
+            .await;
             f.close().await;
         })
         .await;
