@@ -243,13 +243,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: testEnvironment.prepareWorkspace,
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function marker(label: string): string {

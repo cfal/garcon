@@ -40,7 +40,7 @@ import {
   strayLine,
   suiteStraySinks,
 } from './fixture-strays.js';
-import { GarconProcess, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
+import { GarconProcess, isolatedEnvironment, type FixtureStop, type GarconProcessOptions } from './garcon-process.js';
 import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -99,6 +99,8 @@ export interface IntegrationFixtureOptions {
   forbiddenPersistedValues?: readonly string[];
   prepareWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
   prepareControllerWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
+  // Prepares a separate controller-side environment only when the selected executor is remote.
+  prepareRemoteController?: (directories: IntegrationDirectories) => Promise<Record<string, string>>;
   // Runs after the final Garcon child exits and before the fixture root can be removed;
   // the only reliable place to inspect provider grandchildren. Hook failures join the
   // fixture's cleanup errors and preserve its artifact root.
@@ -116,6 +118,33 @@ export interface IntegrationFixtureOptions {
   // Applied only on the machine hosting the selected executor, including Local.
   executorEnvironment?: Record<string, string>;
   namedWorkspace?: string;
+}
+
+const OPENCODE_STATE_PATH_VARIABLES = [
+  'OPENCODE_DB',
+  'OPENCODE_CONFIG',
+  'OPENCODE_TEST_MANAGED_CONFIG_DIR',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
+  'TMPDIR',
+  'npm_config_cache',
+  'GARCON_TEST_OPENCODE_PROCESS_STATE',
+  'GARCON_TEST_OPENCODE_PROXY_DIR',
+] as const;
+
+function assertDistinctOpenCodeStatePaths(
+  controllerEnvironment: Record<string, string>,
+  executionEnvironment: Record<string, string>,
+): void {
+  for (const key of OPENCODE_STATE_PATH_VARIABLES) {
+    const controller = controllerEnvironment[key];
+    const worker = executionEnvironment[key];
+    if (controller && worker && resolve(REPO_ROOT, controller) === resolve(REPO_ROOT, worker)) {
+      throw new Error(`Remote integration fixture requires distinct controller and worker ${key} paths.`);
+    }
+  }
 }
 
 const SENSITIVE_ENVIRONMENT_NAME =
@@ -349,7 +378,19 @@ export class IntegrationFixture {
         ...resolvedEnvironment,
       };
       const executionEnvironment = { ...serverEnvironment, ...options.executorEnvironment };
-      const controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
+      let controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
+      if (backendKind !== 'in-process') {
+        if (options.prepareRemoteController) {
+          controllerEnvironment = {
+            ...options.serverEnvironment,
+            ...await options.prepareRemoteController(dirs),
+          };
+        }
+        assertDistinctOpenCodeStatePaths(
+          isolatedEnvironment(dirs.home, controllerEnvironment),
+          isolatedEnvironment(executionDirs.home, executionEnvironment),
+        );
+      }
       backend = new ExecutionBackendFixture(backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection);
       const started = await backend.start({
         repoRoot: REPO_ROOT,
@@ -417,7 +458,7 @@ export class IntegrationFixture {
         directAgents,
         setupSettingsVersion: setup.settings.version,
         forbiddenPersistedValues: [
-          ...(options.forbiddenPersistedValues ?? []), ...sensitiveEnvironmentValues(options.executorEnvironment ?? {}),
+          ...(options.forbiddenPersistedValues ?? []), ...sensitiveEnvironmentValues(executionEnvironment),
         ],
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
         serverEnvironment: controllerEnvironment,

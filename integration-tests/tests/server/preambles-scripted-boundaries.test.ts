@@ -622,15 +622,19 @@ async function withOpenCodePreambleFixture(
   options: { proxy?: boolean } = {},
 ): Promise<void> {
   const environment = startScriptedOpenCodeTestEnvironment(options);
+  let scenarioFailed = false;
   try {
-    await withIntegrationFixture('preambles-scripted-opencode', (fixture) => run(fixture, environment), {
-      resolveServerEnvironment: environment.resolveServerEnvironment,
-      prepareWorkspace: environment.prepareWorkspace,
-      afterGarconStop: environment.afterGarconStop,
-      extraDiagnostics: environment.extraDiagnostics,
-    });
+    await withIntegrationFixture('preambles-scripted-opencode', (fixture) => run(fixture, environment), environment);
+  } catch (error) {
+    scenarioFailed = true;
+    throw error;
   } finally {
-    environment.dispose();
+    try {
+      environment.dispose();
+    } catch (error) {
+      if (!scenarioFailed) throw error;
+      console.error(error);
+    }
   }
 }
 
