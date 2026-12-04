@@ -60,7 +60,7 @@ export function traceCaptureOutcomes(run: SuiteRun, originalOnly: readonly Origi
   const originalOnlyOutcomes = [...run.outcomes].filter(([key, outcomes]) => outcomes.length <= (counts.get(key) ?? 0));
   const nativeKeys = new Set(originalOnlyOutcomes.map(([key]) => key));
   const rejection = run.error ?? (run.failures?.some(failure => !nativeKeys.has(failure.key)) ? 'Suite assertions failed' : undefined);
-  return { rejection, allOriginalOnly: nativeKeys.size > 0 && nativeKeys.size === run.outcomes.size, hasOriginalOnly: nativeKeys.size > 0 };
+  return { rejection, allOriginalOnly: nativeKeys.size > 0 && nativeKeys.size === run.outcomes.size };
 }
 
 function nameOf(key: string): string {
