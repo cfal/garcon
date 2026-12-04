@@ -1,3 +1,7 @@
+use garcon_base::{
+    log::{Logger, create_agent_logger, create_logger},
+    subscription::Subscription,
+};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     chat_types::{AssistantMessage, parse_chat_message},
@@ -5,7 +9,7 @@ use garcon_contract::{
 };
 use garcon_ledger::{
     contracts::{LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowDraft, transcript_view_id},
-    store::InitializeViewInput,
+    store::{InitializeViewInput, TranscriptLedgerStoreOptions},
 };
 use serde::Deserialize;
 use std::path::Path;
@@ -13,17 +17,10 @@ use std::process::Command;
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::*;
+use crate::test_support::{WatchdogPhases, with_watchdog};
 
 const AT: &str = "2030-01-01T12:00:00.000Z";
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-struct NullLogger;
-impl AgentLogger for NullLogger {
-    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn info(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
-}
 
 struct Adoption {
     store: Rc<TranscriptLedgerStore>,
@@ -69,10 +66,14 @@ struct Fixture {
 impl Fixture {
     fn new(ids: &[&str]) -> Self {
         let workspace = tempfile::tempdir().unwrap();
+        let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
             TranscriptLedgerStore::new(
                 workspace.path().join("ledgers").to_str().unwrap(),
-                Default::default(),
+                TranscriptLedgerStoreOptions {
+                    activity_tracker: Some(activities.clone()),
+                    ..Default::default()
+                },
             )
             .unwrap(),
         );
@@ -80,7 +81,7 @@ impl Fixture {
             store.clone(),
             Default::default(),
         ));
-        let logger = Rc::new(NullLogger);
+        let logger = create_agent_logger("search");
         let registry = Rc::new(RefCell::new(
             ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
         ));
@@ -112,7 +113,7 @@ impl Fixture {
             ),
             logger,
             timeout: None,
-            activities: Rc::default(),
+            activities,
         });
         Self {
             controller,
@@ -439,12 +440,12 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                     service: TranscriptSearchService::new(
                         garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
                             workspace_directory: f._workspace.path().into(),
-                            logger: Rc::new(NullLogger),
+                            logger: f.controller.deps.logger.clone(),
                             reader_request_timeout: None,
                         },
                     ),
                     timeout: None,
-                    activities: Rc::default(),
+                    activities: f.controller.deps.activities.clone(),
                 });
                 reopened.start().await.unwrap();
                 let resync = reopened.resync_tail.borrow().clone().unwrap();
@@ -737,8 +738,19 @@ struct SearchCase {
     snippet_limit: Option<f64>,
 }
 
-async fn search_catalog(case: SearchCase, state: &str) -> Value {
+async fn search_catalog(case: SearchCase, state: &str, phases: &mut WatchdogPhases) -> Value {
     let f = Fixture::new(&["first", "second"]);
+    let logger = create_logger("search:test");
+    let _stalls = Subscription::new(f.controller.deps.activities.monitor_event_loop_stalls(
+        move |stall| {
+            logger.warn(&format!(
+                "Event loop stalled, stallMs: {}, heapUsedMb: {}, activities: {:?}",
+                stall.stall_ms, stall.heap_used_mb, stall.activities,
+            ));
+        },
+        Default::default(),
+    ));
+    phases.enter("seed first ledger (cold open and initial rows)");
     seed(
         &f.store,
         "first",
@@ -748,13 +760,19 @@ async fn search_catalog(case: SearchCase, state: &str) -> Value {
             message("unrelated text"),
         ],
     );
+    phases.enter("seed second ledger (cold open and initial rows)");
     seed(&f.store, "second", &[message("syntheticmarker charlie")]);
     let signal = CancellationToken::new();
     match state {
-        "closed" => f.controller.close(CLOSE_TIMEOUT).await.unwrap(),
+        "closed" => {
+            phases.enter("close before query");
+            f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+        }
         "disabled" => (),
         "ready" | "aborted" => {
+            phases.enter("start search controller");
             f.controller.start().await.unwrap();
+            phases.enter("wait for initial search resync");
             let tail = f.controller.resync_tail.borrow().clone().unwrap();
             tail.wait().await;
             if state == "aborted" {
@@ -763,6 +781,7 @@ async fn search_catalog(case: SearchCase, state: &str) -> Value {
         }
         other => panic!("unknown search fixture state: {other}"),
     }
+    phases.enter("search query");
     let result = f
         .controller
         .search(TranscriptSearchOptions {
@@ -777,6 +796,7 @@ async fn search_catalog(case: SearchCase, state: &str) -> Value {
             signal: (state == "aborted").then_some(&signal),
         })
         .await;
+    phases.enter("close search controller");
     f.controller.close(CLOSE_TIMEOUT).await.unwrap();
     match result {
         Ok(result) => garcon_js::json::from_str(&serde_json::to_string(&result).unwrap()).unwrap(),
@@ -798,6 +818,7 @@ fn controller_queries_match_the_original() {
         .build()
         .unwrap();
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/search-controller");
+    let mut index = 0;
     replay(cases, |function, args| {
         if function != "searchCatalog" {
             return Err(CaseError::unhandled(function));
@@ -806,10 +827,17 @@ fn controller_queries_match_the_original() {
         let case = serde_json::from_value(input.into_owned())
             .map_err(|error| CaseError::undeliverable(error.to_string()))?;
         let state = args.get(1).and_then(Value::as_str).unwrap_or("ready");
-        Ok(LocalSet::new().block_on(&runtime, async {
-            tokio::time::timeout(Duration::from_secs(15), search_catalog(case, state))
-                .await
-                .unwrap()
-        }))
+        let label = format!("{function} replay case {index} ({state})");
+        index += 1;
+        eprintln!("Starting {label}");
+        Ok(LocalSet::new().block_on(
+            &runtime,
+            with_watchdog(
+                &label,
+                Duration::from_secs(15),
+                "create search fixture",
+                async |phases| search_catalog(case, state, phases).await,
+            ),
+        ))
     });
 }

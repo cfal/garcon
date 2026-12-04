@@ -16,6 +16,8 @@ pub mod scheduled_prompts;
 pub mod search;
 pub mod server;
 pub mod telegram;
+#[cfg(test)]
+mod test_support;
 mod ticket_commands;
 pub mod workspace_features;
 pub mod workspace_lease;
