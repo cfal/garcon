@@ -31,6 +31,7 @@ describe('scripted Claude inter-agent messaging', () => {
   test('steers an active target before its future-turn queue', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
+    const sourceTail = Promise.withResolvers<void>();
     let releasePath = '';
     let continuation: ReturnType<typeof testEnvironment.model.scriptHeldTurn> | undefined;
 
@@ -53,8 +54,10 @@ describe('scripted Claude inter-agent messaging', () => {
             command: `touch "${startedPath}"; while [ ! -f "${releasePath}" ]; do sleep 0.05; done`,
           }),
         ]);
-        // Keeps a trailing visible block as the persistence witness for the preceding command.
-        testEnvironment.model.scriptTurn([claudeText(command), claudeText(sourceReply)]);
+        // The independent delivery and the source tail otherwise race for the next ordinal.
+        testEnvironment.model.scriptTurn([claudeText(command), claudeText(sourceReply)], {
+          holdBlock: { index: 1, until: sourceTail.promise },
+        });
         continuation = testEnvironment.model.scriptHeldTurn([
           claudeText('Target received the message.'),
         ]);
@@ -80,9 +83,23 @@ describe('scripted Claude inter-agent messaging', () => {
             && event.chatId === sourceChatId
             && event.messages.some((entry) => (
               entry.message.type === 'transcript-notice'
+              && entry.message.content === body
               && entry.message.detail?.type === 'inter-agent-message-outcome'
+              && entry.message.detail.results.length === 1
+              && entry.message.detail.results[0]?.chatId === targetChatId
+              && entry.message.detail.results[0]?.status === 'delivered'
             )),
           'Claude source inter-agent outcome',
+          { afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        sourceTail.resolve();
+        await fixture.client.waitForEvent(
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+            && event.chatId === sourceChatId
+            && event.messages.some((entry) => (
+              entry.message.type === 'assistant-message' && entry.message.content === sourceReply
+            )),
+          'Claude source trailing assistant row',
           { afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
         );
 
@@ -174,6 +191,7 @@ describe('scripted Claude inter-agent messaging', () => {
         testEnvironment.model.assertSettled();
       }, { serverEnvironment: testEnvironment.serverEnvironment });
     } finally {
+      sourceTail.resolve();
       if (releasePath) await writeFile(releasePath, 'release', 'utf8').catch(() => undefined);
       continuation?.release();
       testEnvironment.model.reset();
