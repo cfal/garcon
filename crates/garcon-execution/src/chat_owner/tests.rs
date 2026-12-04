@@ -29,6 +29,47 @@ use tokio_util::sync::CancellationToken;
 use super::row_workflow::{CHAT_LIMIT, CLI_ROW_VIEW_ID_MAX_BYTES, WORKSPACE_LIMIT};
 
 const CHAT: &str = "1000000000000001";
+const SERVER: &str = "synthetic-owner-server";
+
+fn request_permission(
+    lease: &Rc<garcon_ledger::producer_lease::ProducerLease>,
+    run: &str,
+    occurrence: &str,
+) -> garcon_contract::chat_transient_feed::ChatTransientControlAction {
+    lease
+        .sink()
+        .publish(
+            serde_json::from_value(json!({
+                "type":"permission","runId":run,
+                "lifecycle":{
+                    "kind":"requested","permissionOccurrenceId":occurrence,
+                    "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",
+                        "toolId":occurrence,"command":"pwd"},
+                    "options":[],
+                },
+                "decision":{"permissionOccurrenceId":occurrence,"response":{
+                    "executorId":"local","instanceId":"synthetic-executor","integrationId":"shell",
+                    "kind":"permission-response","id":occurrence,
+                }},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    garcon_contract::chat_transient_feed::ChatTransientControlAction {
+        server_instance_id: SERVER.into(),
+        chat_id: CHAT.into(),
+        run_id: run.into(),
+        permission_occurrence_id: occurrence.into(),
+    }
+}
+
+fn allow_permission() -> garcon_contract::chat_command_contracts::PermissionDecisionPayload {
+    garcon_contract::chat_command_contracts::PermissionDecisionPayload {
+        allow: true,
+        always_allow: None,
+        response: None,
+    }
+}
 
 fn session(id: &str) -> garcon_interface::producer::AgentProducerEvent {
     use garcon_interface::producer::{AgentEstablishedSession, AgentProducerEvent};
@@ -494,6 +535,182 @@ async fn stop_at_full_capacity_positions_its_terminal_before_a_younger_admitted_
 }
 
 #[tokio::test]
+async fn reserved_permission_return_settles_at_full_capacity_after_requester_drops() {
+    use crate::command_support::CommandSupport;
+    use garcon_ledger::{
+        contracts::LedgerPermissionLifecycle,
+        service::{TranscriptCommitEvent, TranscriptCommitWork},
+    };
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            let lease = f.supervisor.open_producer(CHAT, "shell").unwrap();
+            f.supervisor.begin_producer_run(CHAT, "run").unwrap();
+            let control = request_permission(&lease, "run", "held-permission");
+            let other = request_permission(&lease, "run", "other-permission");
+            let support = CommandSupport {
+                chats: f.supervisor.state.registry.clone(),
+                adoption: f.adoption.clone(),
+                chat_mutation_lock: f.lock.clone(),
+                now: Rc::new(|| 1000.0),
+                tasks: TaskTracker::new(),
+            };
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let _subscription = f.ledger.subscribe(Rc::new({
+                let seen = seen.clone();
+                move |event| {
+                    let row = match event.as_ref() {
+                        TranscriptCommitEvent::Rows { rows, .. } => &rows[0],
+                        TranscriptCommitEvent::Permission { row, .. } => row.as_ref(),
+                        _ => panic!("unexpected commit"),
+                    };
+                    seen.borrow_mut().push(row.clone());
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            let chat = ChatId::parse_str(CHAT).unwrap();
+            let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
+            let (release, response) = oneshot::channel();
+            let (replies, receipts) = oneshot::channel();
+            let mut request = Box::pin(support.with_chat_mutation_lock(chat, {
+                let (owner, workflow, store) =
+                    (f.supervisor.clone(), f.workflow.clone(), f.store.clone());
+                move |_| async move {
+                    let claim = owner.claim_permission(&control).unwrap();
+                    assert_eq!(claim.response().id, "held-permission");
+                    // The return is reserved before the external response can complete.
+                    response.await.unwrap();
+                    let before = store.high_watermark(CHAT).unwrap().ordinal;
+                    let mut rows = Vec::new();
+                    for i in 0..CHAT_LIMIT.items {
+                        let mut row = input();
+                        row.client_request_id = format!("permission-prefix-request-{i}");
+                        row.client_message_id = format!("permission-prefix-message-{i}");
+                        let credit = workflow.reserve_for_test(&row, incarnation).unwrap();
+                        let receipt = owner.offer(row.clone(), credit).unwrap();
+                        rows.push((row, receipt));
+                    }
+                    assert!(matches!(
+                        workflow.reserve_for_test(&input(), incarnation),
+                        Err(RowRefusal::Full)
+                    ));
+                    let slot = owner.state.slots.borrow()[&input().chat_id].clone();
+                    assert_eq!(slot.order.borrow().pending_rows(), CHAT_LIMIT.items);
+                    assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, before);
+                    claim
+                        .complete(allow_permission())
+                        .expect("reserved permission return lost to full ordinary capacity");
+                    replies.send((before, rows)).unwrap();
+                    Ok(())
+                }
+            }));
+            assert!(futures::poll!(&mut request).is_pending());
+            drop(request);
+            assert!(matches!(
+                f.supervisor
+                    .claim_permission(&other)
+                    .err()
+                    .and_then(|error| error.downcast::<LedgerError>().ok())
+                    .as_deref(),
+                Some(LedgerError::PermissionNotActionable)
+            ));
+            release.send(()).unwrap();
+            let (before, receipts) = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                receipts,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            support.drain().await;
+            let offset = before as usize;
+            let durable = f.store.current_rows(CHAT).unwrap();
+            let settled = offset + CHAT_LIMIT.items;
+            assert_eq!(durable.len(), settled + 1);
+            for (i, (input, receipt)) in receipts.into_iter().enumerate() {
+                let receipt = receipt.now_or_never().unwrap().unwrap().unwrap();
+                assert_eq!(receipt.client_request_id, input.client_request_id);
+                assert_eq!(receipt.client_message_id, input.client_message_id);
+                let row = &durable[offset + i];
+                assert_eq!(
+                    f.stored(&input.chat_id, &input.client_message_id),
+                    Some((row.ordinal, row.at.clone()))
+                );
+                assert_eq!(receipt.ordinal, row.ordinal);
+                assert_eq!(receipt.timestamp, row.at);
+            }
+            assert!(matches!(
+                &durable[settled].data,
+                garcon_ledger::contracts::LedgerRowData::PermissionResolved {
+                    lifecycle: LedgerPermissionLifecycle::Resolved { permission_occurrence_id, decision },
+                } if permission_occurrence_id == "held-permission" && decision.allow
+            ));
+            f.ledger.drain_commit_notifications().await;
+            assert_eq!(&seen.borrow()[offset..], &durable[offset..]);
+            assert_eq!(f.workflow.budget_for_test(Some(incarnation)), (0, 0));
+            f.supervisor.claim_permission(&other).unwrap().abandon().unwrap();
+            f.supervisor.seal_and_drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn old_permission_dispositions_cannot_admit_against_a_live_successor_claim() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for disposition in ["complete", "abandon", "retire"] {
+                let f = OwnerFixture::open().await;
+                let owners = &f.supervisor;
+                let old = owners.open_producer(CHAT, "shell").unwrap();
+                owners.begin_producer_run(CHAT, "old").unwrap();
+                let old_control = request_permission(&old, "old", "reused-occurrence");
+                let old_claim = owners.claim_permission(&old_control).unwrap();
+                let stop = owners
+                    .stop_producer_run(CHAT, Box::new(|| {}))
+                    .await
+                    .unwrap();
+                assert_eq!(stop.run_id.as_deref(), Some("old"));
+                old.close().unwrap();
+
+                let successor = owners.open_producer(CHAT, "shell").unwrap();
+                owners.begin_producer_run(CHAT, "successor").unwrap();
+                let new_control = request_permission(&successor, "successor", "reused-occurrence");
+                let new_claim = owners.claim_permission(&new_control).unwrap();
+                let durable = f.store.current_rows(CHAT).unwrap();
+                let slot = owners.state.slots.borrow()[&input().chat_id].clone();
+                let disposed = slot.order.borrow().disposed();
+
+                let error = match disposition {
+                    "complete" => old_claim.complete(allow_permission()),
+                    "abandon" => old_claim.abandon(),
+                    "retire" => old_claim.retire(),
+                    _ => unreachable!(),
+                }
+                .unwrap_err();
+                assert!(matches!(
+                    error.downcast_ref::<LedgerError>(),
+                    Some(LedgerError::PermissionNotActionable)
+                ));
+                assert_eq!(
+                    slot.order.borrow().disposed(),
+                    disposed,
+                    "stale {disposition} was admitted against the successor",
+                );
+                assert_eq!(f.store.current_rows(CHAT).unwrap(), durable);
+                assert!(owners.claim_permission(&new_control).is_err());
+                new_claim.complete(allow_permission()).unwrap();
+                let settled = f.store.current_rows(CHAT).unwrap();
+                assert_eq!(&settled[..durable.len()], &durable);
+                assert_eq!(settled.len(), durable.len() + 1);
+                assert_eq!(settled.last().unwrap().data.kind(), "permission-resolved");
+                owners.seal_and_drain().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn binding_failure_closes_only_its_lease_after_the_admitted_prefix() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -685,6 +902,7 @@ impl OwnerFixture {
             store.clone(),
             TranscriptLedgerServiceOptions {
                 clock: Some(clock.clone()),
+                server_instance_id: Some(SERVER.into()),
                 ..Default::default()
             },
         ));
