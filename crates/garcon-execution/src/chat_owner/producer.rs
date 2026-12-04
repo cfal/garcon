@@ -87,6 +87,10 @@ pub(super) struct LocalFrame {
     result: Rc<RefCell<Option<ExecutorResult<()>>>>,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "LocalFrame is already boxed in the owner queue; boxing the event would add a second allocation"
+)]
 enum LocalProducerWork {
     Event(AgentProducerEvent),
     Gap,
@@ -133,6 +137,7 @@ pub enum ProducerFailureSource {
 }
 
 type StopAbort = Box<dyn FnOnce()>;
+type CaptureStopAbort = Box<dyn FnOnce(&str) -> Option<StopAbort>>;
 
 pub struct StopPositioned {
     pub(crate) publish: Box<dyn FnOnce()>,
@@ -158,7 +163,7 @@ impl StopPositioned {
 
 pub struct StopPosition {
     pub(crate) publish: StopPositioned,
-    pub(crate) capture_abort: Box<dyn FnOnce(&str) -> Option<StopAbort>>,
+    pub(crate) capture_abort: CaptureStopAbort,
 }
 
 impl StopPosition {
