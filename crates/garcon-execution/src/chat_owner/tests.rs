@@ -2,13 +2,15 @@ use std::future::ready;
 
 use async_trait::async_trait;
 use futures::future::{FutureExt, LocalBoxFuture};
-use garcon_base::{domain_error::as_domain_error, log::create_logger};
+use garcon_base::{KeyedLock, domain_error::as_domain_error, log::create_logger};
 use garcon_contract::chat_row_contracts::parse_add_chat_row_request;
 use garcon_js::ManualClock;
 use garcon_ledger::{
     contracts::TranscriptView,
+    errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    view_reader::TranscriptViewAdoption,
 };
 use serde_json::json;
 
@@ -16,12 +18,15 @@ use super::*;
 use garcon_chats::agent_ownership_journal::{
     OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
 };
-use garcon_chats::chat_row_service::ChatRowService;
+use garcon_chats::chat_row_service::{ChatRowAdmission, ChatRowService};
 use garcon_chats::store::{ChatRemovalReason, NewChatRegistryEntry};
 use garcon_contract::{
     chat_row_contracts::{AddChatRowStatus, CHAT_ROW_CONTENT_MAX_BYTES},
     preambles::ChatPreambleSelection,
 };
+use tokio_util::sync::CancellationToken;
+
+use super::row_workflow::{CHAT_LIMIT, CLI_ROW_VIEW_ID_MAX_BYTES, WORKSPACE_LIMIT};
 
 const CHAT: &str = "1000000000000001";
 
@@ -30,10 +35,9 @@ struct ExistingFixtureView(TranscriptView);
 impl TranscriptViewAdoption for ExistingFixtureView {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        _chat_id: &'a str,
         _signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
-        assert_eq!(chat_id, CHAT);
         ready(Ok(self.0.clone())).boxed_local()
     }
 }
@@ -55,6 +59,9 @@ impl OwnershipLedger for UnusedOwnershipPorts {
 
 struct OwnerFixture {
     supervisor: Rc<ChatSupervisor>,
+    workflow: Rc<ChatRowWorkflow>,
+    lock: Rc<KeyedLock>,
+    adoption: Rc<dyn TranscriptViewAdoption>,
     store: Rc<TranscriptLedgerStore>,
     ledger: Rc<TranscriptLedgerService>,
     clock: Rc<ManualClock>,
@@ -115,18 +122,35 @@ impl OwnerFixture {
         ));
         let supervisor = Rc::new(ChatSupervisor::new(
             registry,
-            Rc::new(ExistingFixtureView(view)),
             journal,
-            Rc::default(),
             ledger.take_ledger_writer().unwrap(),
+        ));
+        let adoption: Rc<dyn TranscriptViewAdoption> = Rc::new(ExistingFixtureView(view));
+        let lock = Rc::new(KeyedLock::new());
+        let workflow = Rc::new(ChatRowWorkflow::new(
+            supervisor.clone(),
+            adoption.clone(),
+            lock.clone(),
         ));
         Self {
             supervisor,
+            workflow,
+            lock,
+            adoption,
             store,
             ledger,
             clock,
             _directory: directory,
         }
+    }
+
+    fn offer(
+        &self,
+        input: AddChatRowRequest,
+        incarnation: ChatIncarnation,
+    ) -> Result<oneshot::Receiver<ExecutorResult<AddChatRowResponse>>, RowRefusal> {
+        let credit = self.workflow.reserve_for_test(&input, incarnation)?;
+        self.supervisor.offer(input, credit)
     }
 
     fn add_chat(&self, id: &ChatId) {
@@ -186,13 +210,13 @@ async fn an_overlong_view_is_refused_before_admission() {
             let (release, holder) = hold_lock(&f, &chat).await;
             let signal = CancellationToken::new();
             request.transcript_view_id = "\u{e9}".repeat(CLI_ROW_VIEW_ID_MAX_BYTES / 2);
-            let mut at_limit = f.supervisor.add_row(request.clone(), &signal);
+            let mut at_limit = f.workflow.add_row(request.clone(), &signal);
             assert!(futures::poll!(&mut at_limit).is_pending());
-            assert_eq!(f.supervisor.state.usage.get().items, 1);
+            assert_eq!(f.workflow.budget_for_test(None).0, 1);
 
             request.transcript_view_id.push('x');
             let result = std::time::Duration::from_secs(5);
-            let error = tokio::time::timeout(result, f.supervisor.add_row(request, &signal))
+            let error = tokio::time::timeout(result, f.workflow.add_row(request, &signal))
                 .await
                 .expect("overlong view reached the owner's blocked mailbox")
                 .unwrap_err();
@@ -200,7 +224,7 @@ async fn an_overlong_view_is_refused_before_admission() {
                 error.downcast_ref::<LedgerError>(),
                 Some(LedgerError::StaleView { .. })
             ));
-            assert_eq!(f.supervisor.state.usage.get().items, 1);
+            assert_eq!(f.workflow.budget_for_test(None).0, 1);
             release.send(()).unwrap();
             holder.await.unwrap();
             assert!(matches!(
@@ -220,8 +244,8 @@ async fn duplicate_rows_reuse_the_durable_ordinal_and_stale_or_conflicting_write
             let supervisor = &fixture.supervisor;
             let service = ChatRowService {
                 registry: supervisor.state.registry.clone(),
-                adoption: supervisor.state.adoption.clone(),
-                admission: supervisor.clone(),
+                adoption: fixture.adoption.clone(),
+                admission: fixture.workflow.clone(),
                 logger: Rc::new(create_logger("chat-row-test")),
             };
             let signal = CancellationToken::new();
@@ -287,7 +311,6 @@ async fn an_empty_nonretirable_slot_survives_owner_exit() {
     let slot = Rc::new(ChatSlot {
         id: SlotId(allocate_id(&state.next_slot_id)),
         data: RefCell::default(),
-        usage: Rc::default(),
         phase: Cell::new(SlotPhase::Sealed),
     });
     state
@@ -309,8 +332,7 @@ async fn an_empty_nonretirable_slot_survives_owner_exit() {
             .get(&chat_id)
             .is_some_and(|current| Rc::ptr_eq(current, &slot))
     );
-    let signal = CancellationToken::new();
-    let Err(refusal) = supervisor.offer(input(), incarnation, &signal) else {
+    let Err(refusal) = fixture.offer(input(), incarnation) else {
         panic!("sealed slot admitted a row");
     };
     let error = refusal.error();
@@ -318,8 +340,8 @@ async fn an_empty_nonretirable_slot_survives_owner_exit() {
         as_domain_error(error.as_ref()).unwrap().code,
         ErrorCode::SESSION_NOT_FOUND
     );
-    supervisor.seal_and_drain().await;
-    let Err(refusal) = supervisor.offer(input(), incarnation, &signal) else {
+    fixture.workflow.seal_and_drain().await;
+    let Err(refusal) = fixture.offer(input(), incarnation) else {
         panic!("sealed supervisor admitted a row");
     };
     let error = refusal.error();
@@ -333,7 +355,7 @@ async fn hold_lock(
     f: &OwnerFixture,
     chat: &ChatId,
 ) -> (oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
-    let lock = f.supervisor.state.mutation_lock.clone();
+    let lock = f.lock.clone();
     let key = format!("chat:{chat}");
     let (entered, locked) = oneshot::channel();
     let (release, pending) = oneshot::channel();
@@ -353,20 +375,6 @@ async fn hold_lock(
     (release, holder)
 }
 
-async fn wait_in_flight(f: &OwnerFixture, chat: &ChatId) {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let slot = f.supervisor.state.slots.borrow()[chat].clone();
-            if slot.usage.get().items > slot.data.borrow().len() {
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("owner did not poll the row while its workflow lock was held");
-}
-
 #[tokio::test]
 async fn a_dropped_waiter_does_not_free_capacity_or_discard_an_admitted_row() {
     use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
@@ -375,9 +383,7 @@ async fn a_dropped_waiter_does_not_free_capacity_or_discard_an_admitted_row() {
             let f = OwnerFixture::open().await;
             let mut first = input();
             let chat = first.chat_id.clone();
-            let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
             let signal = CancellationToken::new();
-            let (release, holder) = hold_lock(&f, &chat).await;
             let seen = Rc::new(Cell::new(0));
             let _observer = f.ledger.subscribe(Rc::new({
                 let seen = seen.clone();
@@ -398,33 +404,24 @@ async fn a_dropped_waiter_does_not_free_capacity_or_discard_an_admitted_row() {
                     TranscriptCommitWork::Complete(Ok(()))
                 }
             }));
-            let pending = f
-                .supervisor
-                .offer(first.clone(), incarnation, &signal)
-                .unwrap();
-            wait_in_flight(&f, &chat).await;
+            let mut pending = f.workflow.add_row(first.clone(), &signal);
+            assert!(futures::poll!(&mut pending).is_pending());
+            assert_eq!(
+                f.supervisor.state.slots.borrow()[&chat].data.borrow().len(),
+                1
+            );
             drop(pending);
             signal.cancel();
             assert!(f.stored(&chat, "stable").is_none());
-            let signal = CancellationToken::new();
-            let mut waiters = Vec::new();
-            for i in 1..CHAT_LIMIT.items {
-                let mut row = input();
-                row.client_message_id = format!("message-{i}");
-                waiters.push(f.supervisor.offer(row, incarnation, &signal).unwrap());
-            }
-            assert!(matches!(
-                f.supervisor.offer(input(), incarnation, &signal),
-                Err(RowRefusal::Full)
-            ));
-            release.send(()).unwrap();
-            holder.await.unwrap();
-            for waiter in waiters {
-                waiter.await.unwrap().unwrap();
-            }
-            let (ordinal, timestamp) = f.stored(&chat, "stable").expect("detached row committed");
+            assert_eq!(f.workflow.budget_for_test(None).0, 1);
+            assert_eq!(f.lock.contenders_for_test(&format!("chat:{chat}")), 1);
             first.client_request_id = "explicit-retry".into();
-            let reply = f.supervisor.add_row(first, &signal).await.unwrap();
+            let reply = f
+                .workflow
+                .add_row(first, &CancellationToken::new())
+                .await
+                .unwrap();
+            let (ordinal, timestamp) = f.stored(&chat, "stable").expect("detached row committed");
             assert_eq!(
                 (reply.status, reply.ordinal, reply.timestamp),
                 (AddChatRowStatus::Duplicate, ordinal, timestamp)
@@ -433,12 +430,13 @@ async fn a_dropped_waiter_does_not_free_capacity_or_discard_an_admitted_row() {
                 .capture_after_commit_dispatch(chat.as_str(), || ())
                 .await;
             assert_eq!(seen.get(), 1);
+            assert_eq!(f.workflow.budget_count_for_test(), 0);
         })
         .await;
 }
 
 #[tokio::test]
-async fn owner_shutdown_refuses_a_lock_wait_before_sql_without_waiting_for_the_holder() {
+async fn workflow_shutdown_refuses_lock_waits_before_admission_without_waiting_for_the_holder() {
     use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
 
     tokio::task::LocalSet::new()
@@ -459,49 +457,37 @@ async fn owner_shutdown_refuses_a_lock_wait_before_sql_without_waiting_for_the_h
                     TranscriptCommitWork::Complete(Ok(()))
                 }
             }));
-            let pending = f
-                .supervisor
-                .offer(row.clone(), incarnation, &signal)
-                .unwrap();
-            wait_in_flight(&f, &chat).await;
-            assert_eq!(
-                f.supervisor
-                    .state
-                    .mutation_lock
-                    .contenders_for_test(&format!("chat:{chat}")),
-                2
-            );
+            let mut pending = f.workflow.add_row(row.clone(), &signal);
+            assert!(futures::poll!(&mut pending).is_pending());
             let mut queued = row.clone();
             queued.client_request_id = "queued-before-seal".into();
             queued.client_message_id = "queued-before-seal-row".into();
-            let next = f
-                .supervisor
-                .offer(queued.clone(), incarnation, &signal)
-                .unwrap();
-            let slot = f.supervisor.state.slots.borrow()[&chat].clone();
-            assert_eq!(slot.data.borrow().len(), 1);
-            assert_eq!(slot.usage.get().items, 2);
-            assert_eq!(slot.usage.get().bytes, 2 * row.content.len());
+            let mut next = f.workflow.add_row(queued.clone(), &signal);
+            assert!(futures::poll!(&mut next).is_pending());
+            assert_eq!(f.lock.contenders_for_test(&format!("chat:{chat}")), 3);
+            assert!(f.supervisor.state.slots.borrow().is_empty());
+            assert_eq!(
+                f.workflow.budget_for_test(Some(incarnation)),
+                (2, 2 * row.content.len())
+            );
 
-            f.supervisor.seal();
+            f.workflow.seal_offers();
             let mut late = row.clone();
             late.client_request_id = "offered-after-seal".into();
             late.client_message_id = "offered-after-seal-row".into();
-            assert!(matches!(
-                f.supervisor.offer(late.clone(), incarnation, &signal),
-                Err(RowRefusal::ShuttingDown)
-            ));
+            let late_result = f.workflow.add_row(late.clone(), &signal).await;
             tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                f.supervisor.seal_and_drain(),
+                f.workflow.seal_and_drain(),
             )
             .await
             .unwrap();
-            for (request, reply) in [(&row, pending), (&queued, next)] {
-                let error = reply
-                    .await
-                    .expect("an admitted waiter lost its result")
-                    .unwrap_err();
+            for (request, result) in [
+                (&row, pending.await),
+                (&queued, next.await),
+                (&late, late_result),
+            ] {
+                let error = result.unwrap_err();
                 let domain = as_domain_error(error.as_ref()).unwrap();
                 assert_eq!(
                     (domain.status, domain.code, domain.retryable),
@@ -510,9 +496,8 @@ async fn owner_shutdown_refuses_a_lock_wait_before_sql_without_waiting_for_the_h
                     request.client_request_id
                 );
             }
-            for usage in [slot.usage.get(), f.supervisor.state.usage.get()] {
-                assert_eq!((usage.items, usage.bytes), (0, 0));
-            }
+            assert_eq!(f.workflow.budget_for_test(None), (0, 0));
+            assert_eq!(f.workflow.budget_count_for_test(), 0);
             f.ledger.drain_commit_notifications().await;
             assert_eq!(seen.get(), 0, "a rejected row registered publication");
             f.ledger.close_for_shutdown().unwrap();
@@ -531,6 +516,44 @@ async fn owner_shutdown_refuses_a_lock_wait_before_sql_without_waiting_for_the_h
 }
 
 #[tokio::test]
+async fn cancelling_or_dropping_a_key_waiter_releases_precharge_before_the_key() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let f = OwnerFixture::open().await;
+            let row = input();
+            let chat = &row.chat_id;
+            let (release, holder) = hold_lock(&f, chat).await;
+            let dropped_signal = CancellationToken::new();
+            let mut dropped = f.workflow.add_row(row.clone(), &dropped_signal);
+            let cancelled_signal = CancellationToken::new();
+            let mut cancelled = f.workflow.add_row(row.clone(), &cancelled_signal);
+            assert!(futures::poll!(&mut dropped).is_pending());
+            assert!(futures::poll!(&mut cancelled).is_pending());
+            assert_eq!(f.workflow.budget_for_test(None), (2, 2 * row.content.len()));
+            assert!(f.supervisor.state.slots.borrow().is_empty());
+            assert_eq!(f.lock.contenders_for_test(&format!("chat:{chat}")), 3);
+            drop(dropped);
+            assert!(!dropped_signal.is_cancelled());
+            cancelled_signal.cancel();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                assert!(cancelled.await.unwrap_err().is::<LockAborted>());
+                while f.workflow.budget_count_for_test() != 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("cancelled precharges did not return while the key was held");
+            assert_eq!(f.workflow.budget_for_test(None), (0, 0));
+            assert_eq!(f.lock.contenders_for_test(&format!("chat:{chat}")), 1);
+            assert!(f.supervisor.state.slots.borrow().is_empty());
+            assert!(f.stored(chat, &row.client_message_id).is_none());
+            release.send(()).unwrap();
+            holder.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -538,21 +561,10 @@ async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
             let old = input();
             let chat = old.chat_id.clone();
             let registry = &f.supervisor.state.registry;
-            let signal = CancellationToken::new();
-            let (release, holder) = hold_lock(&f, &chat).await;
             let incarnation = f.supervisor.state.capture_incarnation(&chat).unwrap();
-            let pending = f
-                .supervisor
-                .offer(old.clone(), incarnation, &signal)
-                .unwrap();
-            wait_in_flight(&f, &chat).await;
-            let key = format!("chat:{chat}");
-            let mut successor_guard = Box::pin(f.supervisor.state.mutation_lock.run_exclusive(
-                &key,
-                std::future::pending::<()>,
-                None,
-            ));
-            assert!(futures::poll!(&mut successor_guard).is_pending());
+            let pending = f.offer(old.clone(), incarnation).unwrap();
+            let old_slot = f.supervisor.state.slots.borrow()[&chat].clone();
+            let stale_credit = f.workflow.reserve_for_test(&old, incarnation).unwrap();
             registry
                 .remove_chat(&chat, ChatRemovalReason::UserDeletion)
                 .unwrap();
@@ -560,32 +572,28 @@ async fn an_admitted_old_command_cannot_write_or_erase_a_live_successor() {
             let successor = f.supervisor.state.capture_incarnation(&chat).unwrap();
             assert_ne!(incarnation, successor);
             assert!(matches!(
-                f.supervisor.offer(old.clone(), incarnation, &signal),
+                f.supervisor.offer(old.clone(), stale_credit),
                 Err(RowRefusal::NotFound)
             ));
             // Keep the identical view so only the incarnation check can reject the old row.
             let mut new = old;
             new.client_message_id = "successor".into();
-            let fresh = f.supervisor.offer(new, successor, &signal).unwrap();
-            let successor_slot = f.supervisor.state.slots.borrow()[&chat].id;
-            release.send(()).unwrap();
-            holder.await.unwrap();
+            let fresh = f.offer(new, successor).unwrap();
+            let successor_slot = f.supervisor.state.slots.borrow()[&chat].clone();
+            assert_eq!(f.workflow.budget_for_test(Some(incarnation)).0, 1);
+            assert_eq!(f.workflow.budget_for_test(Some(successor)).0, 1);
+            // Exercise late cleanup while the successor is still in the map.
+            f.supervisor.state.retire_slot(&chat, &old_slot);
+            assert!(Rc::ptr_eq(
+                &f.supervisor.state.slots.borrow()[&chat],
+                &successor_slot
+            ));
+            assert_eq!(old_slot.data.borrow().len(), 1);
             let error = pending.await.unwrap().unwrap_err();
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::SESSION_NOT_FOUND
             );
-            assert_eq!(
-                f.supervisor
-                    .state
-                    .slots
-                    .borrow()
-                    .get(&chat)
-                    .map(|slot| slot.id),
-                Some(successor_slot),
-                "retiring the old owner erased its live successor"
-            );
-            drop(successor_guard);
             assert_eq!(fresh.await.unwrap().unwrap().ordinal, 1);
             assert!(f.stored(&chat, "stable").is_none());
             assert_eq!(
@@ -613,18 +621,14 @@ async fn an_unconfirmed_commit_fences_without_success_publication() {
             let fault =
                 garcon_base::panic_containment::test_fault::arm_once("ledger.cli_row.after_commit");
             let signal = CancellationToken::new();
-            let error = f
-                .supervisor
-                .add_row(row.clone(), &signal)
-                .await
-                .unwrap_err();
+            let error = f.workflow.add_row(row.clone(), &signal).await.unwrap_err();
             assert!(matches!(
                 error.downcast_ref::<garcon_ledger::errors::LedgerError>(),
                 Some(garcon_ledger::errors::LedgerError::Fenced { .. })
             ));
             drop(fault);
             assert_eq!(f.stored(&row.chat_id, &row.client_message_id).unwrap().0, 1);
-            assert!(f.supervisor.add_row(row, &signal).await.is_err());
+            assert!(f.workflow.add_row(row, &signal).await.is_err());
             f.ledger.drain_commit_notifications().await;
             assert_eq!(published.get(), 0);
         })
@@ -673,22 +677,14 @@ async fn check_budget(workspace: bool, bytes: bool) {
         }
         row
     };
-    let admit = |row: AddChatRowRequest| {
-        let incarnation = f
-            .supervisor
-            .state
-            .capture_incarnation(&row.chat_id)
-            .unwrap();
-        f.supervisor.offer(row, incarnation, &signal)
-    };
+    let offer = |row: AddChatRowRequest| f.workflow.add_row(row, &signal);
     let mut waiting = Vec::new();
     for i in 0..limit.items - usize::from(bytes) {
         let chat = &chats[i / CHAT_LIMIT.items];
         let row = make_row(chat, i);
-        waiting.push((row.clone(), admit(row).unwrap()));
-        if i % CHAT_LIMIT.items == 0 {
-            wait_in_flight(&f, chat).await;
-        }
+        let mut reply = offer(row.clone());
+        assert!(futures::poll!(&mut reply).is_pending());
+        waiting.push((row, reply));
     }
     let target = chats.last().unwrap();
     let mut excess = make_row(target, limit.items);
@@ -712,30 +708,34 @@ async fn check_budget(workspace: bool, bytes: bool) {
     }));
     if bytes {
         excess.title = Some("X".into());
-        assert!(
-            matches!(admit(excess.clone()), Err(RowRefusal::Full)),
-            "bytes alone reject a legal row"
+        let mut reply = offer(excess.clone());
+        let std::task::Poll::Ready(Err(error)) = futures::poll!(&mut reply) else {
+            panic!("bytes alone did not reject a legal row before its key wait");
+        };
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::TRANSCRIPT_WORK_BUSY
         );
         let row = make_row(target, limit.items - 1);
-        waiting.push((row.clone(), admit(row).unwrap()));
-        if workspace {
-            wait_in_flight(&f, target).await;
-        }
+        let mut reply = offer(row.clone());
+        assert!(futures::poll!(&mut reply).is_pending());
+        waiting.push((row, reply));
     }
-    let Err(refusal) = admit(excess.clone()) else {
-        panic!("admitted one row over capacity");
+    let mut excess_reply = offer(excess.clone());
+    let std::task::Poll::Ready(Err(error)) = futures::poll!(&mut excess_reply) else {
+        panic!("reserved one row over capacity");
     };
-    let error = refusal.error();
     let domain = as_domain_error(error.as_ref()).unwrap();
     assert_eq!(
         (domain.status, domain.code, domain.retryable),
         (503, ErrorCode::TRANSCRIPT_WORK_BUSY, true)
     );
-    let usage = f.supervisor.state.usage.get();
-    assert_eq!(usage.items, limit.items);
+    let (items, charged_bytes) = f.workflow.budget_for_test(None);
+    assert_eq!(items, limit.items);
     if bytes {
-        assert_eq!(usage.bytes, limit.bytes);
+        assert_eq!(charged_bytes, limit.bytes);
     }
+    assert!(f.supervisor.state.slots.borrow().is_empty());
     assert!(f.stored(target, &excess.client_message_id).is_none());
     f.ledger.drain_commit_notifications().await;
     assert_eq!(publications.get(), 0, "refused work registered publication");
@@ -744,7 +744,7 @@ async fn check_budget(workspace: bool, bytes: bool) {
         holder.await.unwrap();
     }
     for (row, reply) in waiting {
-        let reply = reply.await.unwrap().unwrap();
+        let reply = reply.await.unwrap();
         assert_eq!(reply.client_request_id, row.client_request_id);
         assert_eq!(reply.client_message_id, row.client_message_id);
         assert_eq!(
@@ -755,22 +755,18 @@ async fn check_budget(workspace: bool, bytes: bool) {
     assert!(f.stored(target, &excess.client_message_id).is_none());
     excess.client_request_id = "explicit-retry".into();
     assert_eq!(
-        admit(excess.clone())
-            .unwrap()
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
+        offer(excess.clone()).await.unwrap().status,
         AddChatRowStatus::Appended
     );
     assert!(f.stored(target, &excess.client_message_id).is_some());
     assert_eq!(
-        admit(excess).unwrap().await.unwrap().unwrap().status,
+        offer(excess).await.unwrap().status,
         AddChatRowStatus::Duplicate
     );
     f.ledger.drain_commit_notifications().await;
     assert_eq!(publications.get(), 1, "retry did not register exactly once");
-    assert_eq!(f.supervisor.state.usage.get().items, 0);
+    assert_eq!(f.workflow.budget_for_test(None), (0, 0));
+    assert_eq!(f.workflow.budget_count_for_test(), 0);
 }
 
 #[tokio::test]
