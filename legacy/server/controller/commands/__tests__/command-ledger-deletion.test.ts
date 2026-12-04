@@ -34,3 +34,31 @@ it('does not retarget a captured deletion to a reaccepted pre-schedule failure',
   expect(retry?.interruptionReason).toBeUndefined();
   expect(retry?.publicTerminalAt).toBeUndefined();
 });
+
+it('does not retarget a captured deletion after eviction of a private terminal', async () => {
+  const ledger = new CommandLedger({ recordLimit: 0 });
+  const request = input('first');
+  const old = await ledger.accept(request);
+  ledger.beginChatDeletion(chatId);
+  const removed = ledger.captureChatDeletion(chatId);
+  // A retained private terminal can be trimmed without public settlement.
+  await ledger.update(old.record.key, { status: 'failed', retainedPrivateTerminal: true });
+  expect(await ledger.getRecord(old.record.key)).toBeNull();
+
+  const successor = await ledger.accept(request);
+  expect(successor).toMatchObject({ kind: 'accepted', record: { key: old.record.key } });
+  await ledger.settleChatDeletion(removed);
+  expect(await ledger.getRecord(old.record.key)).toEqual(successor.record);
+});
+
+it('does not retarget a captured deletion after a turn identity update', async () => {
+  const ledger = new CommandLedger();
+  const old = await ledger.accept(input('first'));
+  ledger.beginChatDeletion(chatId);
+  const removed = ledger.captureChatDeletion(chatId);
+  const replacement = await ledger.update(old.record.key, { turnId: 'replacement' });
+  expect(replacement?.turnId).toBe('replacement');
+
+  await ledger.settleChatDeletion(removed);
+  expect(await ledger.getRecord(old.record.key)).toEqual(replacement);
+});

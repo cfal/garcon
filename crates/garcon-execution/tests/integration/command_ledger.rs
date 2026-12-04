@@ -522,6 +522,51 @@ async fn captured_deletion_does_not_retarget_a_pre_schedule_retry() {
     assert!(retry.public_terminal_at().is_none());
 }
 
+#[tokio::test]
+async fn captured_deletion_does_not_retarget_an_evicted_private_terminal() {
+    let ledger = ledger(CommandLedgerOptions {
+        record_limit: Some(0.0),
+        ..Default::default()
+    });
+    let old = accept(&ledger, "first").await;
+    ledger.begin_chat_deletion("chat");
+    let removed = ledger.capture_chat_deletion("chat");
+    // A retained private terminal can be trimmed without public settlement.
+    ledger
+        .update(
+            &old.key,
+            [
+                Change::Status(CommandLedgerStatus::Failed),
+                Change::Detail(Detail::RetainedPrivateTerminal(Some(true))),
+            ],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ledger.get_record(&old.key).await.is_none());
+
+    let successor = accept(&ledger, "first").await;
+    assert_eq!(successor.key, old.key);
+    ledger.settle_chat_deletion(removed).unwrap();
+    assert_eq!(ledger.get_record(&old.key).await, Some(successor));
+}
+
+#[tokio::test]
+async fn captured_deletion_does_not_retarget_an_updated_turn_identity() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    let old = accept(&ledger, "first").await;
+    ledger.begin_chat_deletion("chat");
+    let removed = ledger.capture_chat_deletion("chat");
+    let replacement = ledger
+        .update(&old.key, [Change::TurnId(Some("replacement".into()))])
+        .await
+        .unwrap()
+        .unwrap();
+
+    ledger.settle_chat_deletion(removed).unwrap();
+    assert_eq!(ledger.get_record(&old.key).await, Some(replacement));
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn chat_deletion_publishes_all_receipts_before_later_io_reads_them() {
     use std::io::Write;
