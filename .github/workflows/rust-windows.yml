@@ -117,6 +117,13 @@ jobs:
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
           bun scripts/smoke-rust-processes.js target/debug --cli-ipc
 
+      - name: Test Windows CLI teardown descendant identification
+        run: |
+          cargo test --locked -p garcon-cli --test integration ipc_teardown_descendants::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GARCON_TEST_RUST_CLI_PROBE = Join-Path $pwd 'target/debug/examples/ipc-restart-probe.exe'
+          bun test integration-tests/tests/windows/ipc-teardown-probe.test.ts
+
       - name: Test shipped CLI dispatch and independent restarts in both dial directions
         run: |
           $env:GARCON_TEST_CONTROLLER = 'rust'

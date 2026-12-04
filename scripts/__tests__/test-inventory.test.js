@@ -32,6 +32,7 @@ const lanes = [
   })),
   { name: 'chromium', include: ['integration-tests/tests/chromium/*.test.ts'] },
   { name: 'webkit', include: ['integration-tests/tests/webkit/*.test.ts'] },
+  { name: 'windows teardown probe', include: ['integration-tests/tests/windows/ipc-teardown-probe.test.ts'] },
   { name: 'search scale', include: ['integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts'] },
   { name: 'search endurance', include: ['integration-tests/tests/search-gate/transcript-search-v9-endurance.test.ts'] },
 ];
@@ -73,6 +74,9 @@ test('inventory patterns match the executable discovery commands', () => {
     expect(integrationScripts[`test:${directory.replace('/', ':')}`])
       .toBe(`bun test --max-concurrency=1 --timeout=${timeout} tests/${directory}`);
   }
+  const windowsSmoke = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
+  expect(windowsSmoke.jobs['windows-smoke'].steps.some(({ run }) =>
+    run?.split('\n').includes(`bun test ${pattern('windows teardown probe')}`))).toBe(true);
   const cwd = resolve(root, 'integration-tests');
   const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
     cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process' },
