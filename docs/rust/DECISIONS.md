@@ -373,7 +373,7 @@ revisit in the reshape pass after the lift.
 
 ### Amendment: Multi-threaded controller destination
 
-Status: accepted by the user (2026-12-03)
+Status: accepted (2026-12-03)
 
 **What is superseded:** ADR-017 achieved its lift goal: a verifiable, race-free translation of the single-threaded original. It is superseded as the controller's permanent execution model. Specifically, the following assumptions are retired over the migration rather than preserved:
 - One core thread as the controller's long-term runtime flavor;
@@ -387,6 +387,14 @@ Status: accepted by the user (2026-12-03)
 - **Async-only `Send + Sync` storage handles:** Per-chat SQLite runs on a bounded blocking pool with per-chat logical FIFO ordering, idle LRU residency separated from active in-flight pins, and separate typed capabilities for creating writes (owner only), hidden fork staging, and incarnation-bound `open_existing` paged reads. Singleton `tickets` and `pull_request_reviews` databases run on one dedicated blocking thread each; `garcon-search` retains its two dedicated threads. Started blocking operations own their pin, settlement, and workspace-lease token through actual completion, draining unboundedly before file rename, reopen, or workspace lease release.
 - **Owned executor boundary:** An owned `Send + Sync` `ExecutorFacade` replaces `Rc`-returning facets on `ExecutionRuntimeApi`. During migration, in-process Local runs on one named, joined current-thread OS thread with bounded typed request/reply/producer channels and an independently serviced bounded reverse credential/callback channel; the standalone `garcon-executor` worker remains single-threaded until provider migration proceeds one adapter family at a time.
 - **Parallel HTTP/WS edge and musl allocator:** Hyper (`TokioExecutor`) and per-peer WebSocket tasks run across worker threads while preserving aggregate drained-byte backpressure semantics. Static Linux musl canary builds adopt a benchmark-verified allocator subject to explicit idle and loaded RSS ceilings.
+
+**First migration steps:**
+
+1. **1A.1:** Route existing-chat CLI row appends through the per-chat owner.
+2. **1A.2:** Move producer batches, session and permission effects, terminals, and `Stop` behind the owner; move the workflow lock upstream and remove the owner's cancellation of that lock wait.
+3. **1A.3:** Move the remaining writers behind the owner.
+4. **1B:** Coordinate two-chat fork through the source and target owners before registering the target.
+5. **1C:** Fence deletion racing a paged read, including same-ID recreation.
 
 **What stays in force until the flip:**
 - **Single-threaded runtime during Milestone 1–4:** The controller continues running on `current_thread` + `LocalSet` (and `ChatOwner` begins as a `spawn_local` task retaining `Rc` internals) while three vertical slices (append with publication, two-chat fork, deletion racing a paged read) prove the invariants on `main` and extract the real interfaces before any `Send` conversion or runtime flip.

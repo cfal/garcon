@@ -60,7 +60,8 @@ struct SupervisorState {
     registry: Rc<ChatRegistry>,
     adoption: Rc<dyn TranscriptViewAdoption>,
     ownership: Rc<AgentOwnershipJournal>,
-    // 1A.1 only; remove when the workflow lock moves upstream in 1A.2.
+    // Temporary: this field goes away when the workflow lock moves upstream
+    // (step 1A.2 of the ADR-017 amendment).
     mutation_lock: Rc<KeyedLock>,
     writer: LedgerWriter,
     incarnations: RefCell<HashMap<ChatId, ChatIncarnation>>,
@@ -230,7 +231,8 @@ impl ChatSupervisor {
         registry: Rc<ChatRegistry>,
         adoption: Rc<dyn TranscriptViewAdoption>,
         ownership: Rc<AgentOwnershipJournal>,
-        // 1A.1 only; remove this argument in 1A.2.
+        // Temporary: this argument goes away when the workflow lock moves upstream
+        // (step 1A.2 of the ADR-017 amendment).
         mutation_lock: Rc<KeyedLock>,
         writer: LedgerWriter,
     ) -> Self {
@@ -446,8 +448,8 @@ impl ChatOwner {
         meta: SettlementMeta,
         input: AddChatRowRequest,
     ) -> ExecutorResult<AddChatRowResponse> {
-        // Remove this acquisition and its shutdown cancellation in 1A.2, before
-        // any workflow holding the mutation lock awaits the owner.
+        // Temporary: this acquisition and its shutdown cancellation go away before
+        // any workflow holding the lock awaits the owner (step 1A.2 of the ADR-017 amendment).
         let key = format!("chat:{}", self.chat_id);
         self.supervisor
             .mutation_lock
