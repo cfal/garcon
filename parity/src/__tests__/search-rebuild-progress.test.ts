@@ -445,6 +445,53 @@ describe('sampled catalog resync comparison', () => {
     expect(compare(empty, empty, []).problems).toEqual([]);
   });
 
+  test('records concurrent catalog work literally instead of validating it as a serial rebuild', () => {
+    const concurrent = progress({ total: 23 }, undefined, { queuedJobs: 2 });
+    const frames = [OPENING, EDGE, concurrent, READY].map((value, i) => ({
+      test: title, stream: 'broadcasts' as const, group, socket: 1, value, order: i * 2,
+    }));
+    const history = groupTrace([...frames, {
+      test: title, stream: 'broadcasts', group: JSON.stringify(['chat-1', 'chat-session-deleted']), socket: 1,
+      value: { type: 'chat-session-deleted', chatId: 'chat-1' }, order: 5,
+    }], true)[title] as Trace;
+    expect(compare(history, history, [])).toMatchObject({ problems: [], acceptedRebuildProgress: [] });
+    const result = recordStrictTraces([titled(history), titled(history)]);
+    expect(result).toMatchObject({ problems: [], unstable: [] });
+    const representative = result.golden.get(suite)![title] as Trace;
+    expect(representative.broadcasts[group]['1']).toEqual([OPENING, EDGE, concurrent, READY]);
+    expect(compare(representative, history, []).problems).toEqual([]);
+  });
+
+  test('a foldable ordinary pulse cannot hide malformed progress at different entry positions', () => {
+    const ordinary = variant(EDGE, status => { status.resync = null; status.queuedJobs = 1; });
+    const make = (interior: Json) => [
+      traceOf(OPENING, ordinary, READY, ordinary, READY, EDGE, interior, READY),
+      traceOf(OPENING, ordinary, READY, EDGE, interior, READY),
+    ] as const;
+    const [repeat, single] = make(KEPT);
+    expect(compare(repeat, single, [])).toMatchObject({ problems: [], acceptedRebuildProgress: [] });
+    expect(compare(repeat, single, []).republications.length).toBeGreaterThan(0);
+    const [badRepeat, badSingle] = make(progress({}, undefined, { queuedJobs: 0 }));
+    for (const [expected, actual, index] of [[badRepeat, badSingle, 6], [badSingle, badRepeat, 4]] as const) {
+      expect(compare(expected, actual, []).problems[0]).toMatchObject({
+        invalidSearchProgress: true,
+        difference: { path: expect.stringContaining(`[${index}].status.queuedJobs`), expected: expect.stringContaining('expected socket 1') },
+      });
+    }
+  });
+
+  test('universal validation includes partial, competing, and unproven spans', () => {
+    const bad = progress({}, undefined, { queuedJobs: 0 });
+    const withQuietPeer = traceOf(OPENING, EDGE, bad, READY);
+    withQuietPeer.receiveOrder['2'] = [[null, 'ws-pong']];
+    for (const history of [traceOf(OPENING, EDGE, bad), traceOf(OPENING, EDGE, KEPT, READY, EDGE, bad, READY), withQuietPeer]) {
+      expect(compare(history, history, []).problems[0]).toMatchObject({
+        invalidSearchProgress: true,
+        difference: { path: expect.stringContaining('.status.queuedJobs'), expected: expect.stringContaining('expected socket 1') },
+      });
+    }
+  });
+
   test('does not promote a cohort with a separate payload difference', () => {
     const a = traceOf(OPENING, EDGE, KEPT, READY);
     const b = quiet();

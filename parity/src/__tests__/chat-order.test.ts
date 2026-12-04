@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { TranscriptSearchStatusV1 } from '../../../contract/chat-search.js';
 import { parseKnownDifferences } from '../known-differences.js';
 import { NoticeRows } from '../notice-order.js';
 import { compareSuiteTrace, trackTraceRegressions } from '../suite-trace-check.js';
@@ -641,7 +642,17 @@ test('accepts the resume outcome on either side of the garcon-stop-agent parent 
 });
 
 test('collapses a repeated search status pulse but keeps its payloads and order exact', () => {
-  const status = (phase: string, queuedJobs: number, resync: Json = null) => frame(null, 'transcript-search-status', { status: { phase, queuedJobs, resync } });
+  const status = (phase: TranscriptSearchStatusV1['phase'], queuedJobs: number, resync: TranscriptSearchStatusV1['resync'] = null) => {
+    const indexed = Number(phase === 'ready');
+    const pending = Number(phase === 'rebuilding');
+    const failed = Number(phase === 'failed');
+    const type = 'transcript-search-status';
+    const value = { type, status: {
+      version: 1, phase, queuedJobs, resync, chats: { total: 1, indexed, pending, failed, unindexed: 1 - indexed - pending - failed },
+      activeChat: null, backlogRows: 0, lastErrorCode: null, updatedAt: '{{timestamp}}',
+    } };
+    return { ...frame(null, type), value };
+  };
   const rebuilding = status('rebuilding', 1);
   const ready = status('ready', 0);
   const path = `$.broadcasts[${JSON.stringify(traceGroup(null, 'transcript-search-status'))}]["1"]`;
@@ -652,7 +663,8 @@ test('collapses a repeated search status pulse but keeps its payloads and order 
     problems: [], receiveOrder: [{ kind: 'accepted interleaving' }], republications: [{ path: track, expected: 4, actual: 6 }, { path, expected: 4, actual: 6 }],
   });
   const two = capture(rebuilding, ready, rebuilding, ready);
-  expect(contract(two, capture(rebuilding, ready, status('rebuilding', 1, 'pending'), ready)).problems[0]?.difference.path).toBe(path);
+  const resync = status('rebuilding', 1, { totalChats: 1, completedChats: 0 });
+  expect(contract(two, capture(rebuilding, ready, resync, ready)).problems[0]?.difference.path).toBe(path);
   expect(contract(two, capture(rebuilding, ready, status('rebuilding', 2), ready)).problems[0]?.difference.path).toBe(path);
   expect(contract(three, capture(rebuilding, ready, rebuilding, ready, rebuilding, ready, rebuilding, status('failed', 0))).problems[0]?.difference)
     .toMatchObject({ path: track, kind: 'length', expected: '2 items' });
