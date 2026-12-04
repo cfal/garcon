@@ -1,10 +1,17 @@
+use std::error::Error;
+
+use garcon_agents_common::forking::jsonl_forking::missing_native_point;
 use garcon_base::event_loop::spawn_started;
+use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::json;
 
 use crate::{
-    app_server::request_builders::{ThreadForkSource, build_thread_fork_params},
+    app_server::{
+        client::CodexAppServerRpcError,
+        request_builders::{ThreadForkSource, build_thread_fork_params},
+    },
     service_tier::{assert_effective_tier, codex_service_tier},
 };
 
@@ -34,7 +41,17 @@ impl CodexAppServerRuntime {
                         Some(&build_thread_fork_params(&source)),
                         None,
                     )
-                    .await?;
+                    .await
+                    .map_err(|error| {
+                        classify_fork_rpc_error(
+                            error,
+                            &source.agent_session_id,
+                            source
+                                .last_turn_id
+                                .as_ref()
+                                .is_some_and(|id| !id.is_empty()),
+                        )
+                    })?;
                 let thread_id = result["thread"]["id"]
                     .as_str()
                     .ok_or("Invalid Codex thread response id")?;
@@ -101,5 +118,96 @@ impl CodexAppServerRuntime {
                 ("error".into(), Opaque::from_value(json!(error))),
             ])),
         );
+    }
+}
+
+fn classify_fork_rpc_error(
+    error: Box<dyn Error>,
+    source_thread_id: &str,
+    at_point: bool,
+) -> Box<dyn Error> {
+    // Codex 0.171.0 reports a concurrent projection's stale checkpoint before creating the child.
+    // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/thread-store/src/local/thread_history.rs#L125-L145
+    // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/app-server/src/request_processors/thread_processor.rs#L5628-L5643
+    if !error.downcast_ref::<CodexAppServerRpcError>().is_some_and(|rpc| {
+        rpc.code.0 == -32603.0 && rpc.message == format!(
+            "failed to prepare paginated fork: thread-store internal error: thread history projection for {source_thread_id} is behind durable rollout"
+        )
+    }) {
+        return error;
+    }
+    if at_point {
+        missing_native_point().into()
+    } else {
+        AgentIntegrationError::new(
+            AgentIntegrationErrorCode::SOURCE_REVISION_CHANGED,
+            "Source transcript changed while the fork was being created",
+            true,
+            None,
+        )
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_js::Number;
+
+    use super::*;
+
+    #[test]
+    fn classifies_only_the_pinned_pre_child_projection_error_for_the_requested_source() {
+        let source = "00000000-0000-4000-8000-000000000001";
+        let message = format!(
+            "failed to prepare paginated fork: thread-store internal error: thread history projection for {source} is behind durable rollout"
+        );
+        let rpc = |message, code| CodexAppServerRpcError {
+            message,
+            code: Number(code),
+            data: None,
+        };
+        for at_point in [true, false] {
+            let classify = |error| classify_fork_rpc_error(error, source, at_point);
+            let refusal = classify(Box::new(rpc(message.clone(), -32603.0)))
+                .downcast::<AgentIntegrationError>()
+                .unwrap();
+            assert!(refusal.retryable);
+            if at_point {
+                assert_eq!(
+                    refusal.code,
+                    AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+                );
+                assert_eq!(
+                    refusal.details.as_ref().unwrap()["nativeForkReason"],
+                    "not-settled"
+                );
+            } else {
+                assert_eq!(
+                    refusal.code,
+                    AgentIntegrationErrorCode::SOURCE_REVISION_CHANGED
+                );
+            }
+            for error in [
+                rpc(message.clone(), -32600.0),
+                rpc(
+                    message.replace(source, "00000000-0000-4000-8000-000000000002"),
+                    -32603.0,
+                ),
+                rpc(format!("{message}: unknown cause"), -32603.0),
+                rpc(
+                    "failed to prepare paginated fork: thread-store internal error: disk error"
+                        .into(),
+                    -32603.0,
+                ),
+            ] {
+                let (message, code) = (error.message.clone(), error.code.0);
+                let unclassified = classify(Box::new(error))
+                    .downcast::<CodexAppServerRpcError>()
+                    .unwrap();
+                assert_eq!(unclassified.message, message);
+                assert_eq!(unclassified.code.0, code);
+            }
+            assert!(classify(std::io::Error::other(message.clone()).into()).is::<std::io::Error>());
+        }
     }
 }

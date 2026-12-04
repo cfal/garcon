@@ -63,6 +63,10 @@ jobs:
         working-directory: integration-tests
         run: bun run typecheck
 
+      - name: Ensure strace for the local Codex history test
+        if: ${{ matrix.execution_backend == 'in-process' && matrix.suite.script }}
+        run: command -v strace || (sudo apt-get update && sudo apt-get install -y --no-install-recommends strace)
+
       - name: Cache Antigravity CLI
         uses: actions/cache@v4
         with:
