@@ -21,7 +21,9 @@ import { FakeAnthropicServer } from './fake-anthropic-server.js';
 import { FakeOpenAiServer } from './fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from './fake-openai-responses-server.js';
 import {
+  GarconApiError,
   GarconTestClient,
+  httpFailureIdentity,
   type GarconTestClientOptions,
   type ConfiguredDirectTestAgent,
   type ConfiguredTestProvider,
@@ -206,12 +208,16 @@ function redactedErrorDetails(error: unknown): unknown {
   return {
     name: error.name,
     message: '[REDACTED]',
+    ...(error instanceof GarconApiError ? httpFailureIdentity(error.status, error.body) : undefined),
     ...(stackFrames ? { stack: `[REDACTED]\n${stackFrames}` } : {}),
   };
 }
 
 function redactedFailure(error: unknown, artifact: string | null, diagnostics: string): Error {
   const original = error instanceof Error ? error : new Error(String(error));
+  const http = original instanceof GarconApiError
+    ? httpFailureIdentity(original.status, original.body)
+    : undefined;
   const stackFrames = original.stack
     ?.split('\n')
     .slice(1)
@@ -219,6 +225,7 @@ function redactedFailure(error: unknown, artifact: string | null, diagnostics: s
     .join('\n');
   const result = new Error([
     'Credential-backed integration test failed; sensitive failure content was redacted.',
+    ...(http ? [`HTTP failure: ${http.status}${http.errorCode ? ` (${http.errorCode})` : ''}`] : []),
     ...(artifact ? [`Integration diagnostics: ${artifact}`] : []),
     diagnostics,
   ].join('\n'));
