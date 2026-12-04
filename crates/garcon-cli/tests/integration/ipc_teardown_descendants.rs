@@ -42,6 +42,29 @@ fn reports_a_late_survivor_of_an_exited_parent_and_tracks_its_children() {
 }
 
 #[test]
+fn accepts_children_at_both_parent_lifetime_bounds() {
+    let parent = Identity {
+        pid: 20,
+        created: 100,
+    };
+    let exit = 160;
+    let snapshot = BTreeMap::from([
+        row(21, parent.pid, parent.created, "fixture-child.exe"),
+        row(22, parent.pid, exit, "fixture-child.exe"),
+    ]);
+
+    let found = descendants(
+        [Parent {
+            id: parent,
+            exited: Some(exit),
+        }],
+        &snapshot,
+    );
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|child| child.parent == parent));
+}
+
+#[test]
 fn rejects_an_unrelated_child_older_than_its_apparent_parent() {
     let parent = Identity {
         pid: 20,
