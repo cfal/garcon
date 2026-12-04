@@ -315,7 +315,7 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub fn append_chat_row(
+    pub(crate) fn append_chat_row(
         &self,
         chat_id: &str,
         request: AppendChatRowRequest<'_>,
@@ -360,12 +360,31 @@ impl TranscriptLedgerStore {
                 }
                 .into());
             }
-            let row = append_notice(entry, request.view_id, &encoded)?;
+            let row = garcon_base::panic_containment::contain_sync("ledger.cli_row.commit", || {
+                let row = append_notice(entry, request.view_id, &encoded)?;
+                garcon_base::panic_containment::test_fault::maybe_panic(
+                    "ledger.cli_row.after_commit",
+                );
+                Ok::<_, Box<dyn std::error::Error>>(row)
+            })
+            .map_err(|report| {
+                report.log(&*LOGGER, "chat row commit did not return a definite result");
+                std::io::Error::other("indeterminate chat row commit")
+            })??;
             Ok(AppendChatRowResult {
                 row,
                 inserted: true,
             })
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn append_chat_row_for_test(
+        &self,
+        chat_id: &str,
+        request: AppendChatRowRequest<'_>,
+    ) -> LedgerResult<AppendChatRowResult> {
+        self.append_chat_row(chat_id, request)
     }
 
     pub fn append_selection_change_notice(

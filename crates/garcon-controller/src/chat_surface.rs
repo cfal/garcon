@@ -48,6 +48,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::{AdoptionChatRegistry, AgentRegistry},
+    chat_owner::ChatSupervisor,
     directory::AgentDirectory,
     executor_manager::ExecutorManager,
     types::ChatExecutionQueries,
@@ -213,6 +214,8 @@ pub(crate) struct ChatReadStartup {
     pub ownership_journal: Rc<AgentOwnershipJournal>,
     pub metadata: Rc<MetadataIndex>,
     pub metadata_source: Rc<LedgerMetadataSource>,
+    // Temporary: this field goes away when the workflow lock moves upstream
+    // (step 1A.2 of the ADR-017 amendment).
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub server_instance_id: String,
     pub clock: Rc<dyn Clock>,
@@ -222,6 +225,7 @@ pub(crate) struct ChatReadStartup {
 
 pub(crate) struct ChatReadSurface {
     pub routes: RouteMap<Route>,
+    pub chat_owners: Rc<ChatSupervisor>,
     pub projector: Rc<ChatListProjector>,
     pub reader: Rc<TranscriptViewReader>,
     pub metadata: Rc<MetadataIndex>,
@@ -328,6 +332,18 @@ impl ChatReadStartup {
                 },
             )),
         });
+        let chat_owners = Rc::new(ChatSupervisor::new(
+            self.registry.clone(),
+            adoption.clone(),
+            self.ownership_journal,
+            // Temporary: the supervisor stops receiving the lock when it moves
+            // upstream (step 1A.2 of the ADR-017 amendment).
+            self.chat_mutation_lock,
+            self.transcript
+                .service
+                .take_ledger_writer()
+                .ok_or("chat ledger writer already assigned")?,
+        ));
         let routes = compose_routes([
             &self.artifacts.routes(
                 &self.registry,
@@ -371,9 +387,7 @@ impl ChatReadStartup {
             &create_chat_row_routes(&Rc::new(ChatRowService {
                 registry: self.registry.clone(),
                 adoption: adoption.clone(),
-                ledger: self.transcript.service,
-                ownership_journal: self.ownership_journal,
-                chat_mutation_lock: self.chat_mutation_lock,
+                admission: chat_owners.clone(),
                 logger: self.logger,
             })),
         ])?;
@@ -391,6 +405,7 @@ impl ChatReadStartup {
         });
         Ok(ChatReadSurface {
             routes,
+            chat_owners,
             projector,
             reader,
             metadata,
