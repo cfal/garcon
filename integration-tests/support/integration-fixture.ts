@@ -99,6 +99,11 @@ export interface IntegrationFixtureOptions {
   forbiddenPersistedValues?: readonly string[];
   prepareWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
   prepareControllerWorkspace?: (directories: IntegrationDirectories) => Promise<void>;
+  // Prepares a separate controller-side environment only when the selected executor is remote.
+  prepareRemoteController?: (
+    directories: IntegrationDirectories,
+    executionEnvironment: Readonly<Record<string, string>>,
+  ) => Promise<Record<string, string>>;
   // Runs after the final Garcon child exits and before the fixture root can be removed;
   // the only reliable place to inspect provider grandchildren. Hook failures join the
   // fixture's cleanup errors and preserve its artifact root.
@@ -349,7 +354,13 @@ export class IntegrationFixture {
         ...resolvedEnvironment,
       };
       const executionEnvironment = { ...serverEnvironment, ...options.executorEnvironment };
-      const controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
+      let controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
+      if (backendKind !== 'in-process' && options.prepareRemoteController) {
+        controllerEnvironment = {
+          ...options.serverEnvironment,
+          ...await options.prepareRemoteController(dirs, executionEnvironment),
+        };
+      }
       backend = new ExecutionBackendFixture(backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection);
       const started = await backend.start({
         repoRoot: REPO_ROOT,

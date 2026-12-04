@@ -282,6 +282,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       if (fixture.client.executorId !== 'local') {
         // Local discovery must not overwrite the worker proxy's observations or directives.
         await fixture.client.get('/api/v1/models?executorId=local');
+        expect(readOpenCodeSessionCount(openCodePaths(fixture.dirs, 'remote-controller').database)).toBe(0);
+        expect(readOpenCodeSessionCount(openCodePaths(fixture.executionDirs).database)).toBe(1);
       }
       await controller.holdGlobalStreamThroughMarkers(
         sharedConnection,
@@ -605,13 +607,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: testEnvironment.prepareWorkspace,
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function nativeSessionCount(fixture: IntegrationFixture): number {

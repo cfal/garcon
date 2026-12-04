@@ -233,7 +233,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 function withScriptedOpenCode(modelConfig?: Record<string, unknown>): IntegrationFixtureOptions {
   const testEnvironment = requireEnvironment();
   return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
+    ...testEnvironment,
     async prepareWorkspace(directories) {
       await testEnvironment.prepareWorkspace(directories);
       if (!modelConfig) return;
@@ -242,8 +242,6 @@ function withScriptedOpenCode(modelConfig?: Record<string, unknown>): Integratio
       Object.assign(config.provider[OPENCODE_TEST_PROVIDER].models[OPENCODE_TEST_REASONING_MODEL_ID], modelConfig);
       await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
     },
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
   };
 }
 

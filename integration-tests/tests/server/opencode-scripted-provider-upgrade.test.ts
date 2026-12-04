@@ -387,7 +387,7 @@ function withOpenCodeProvider(options: {
 }): IntegrationFixtureOptions {
   const testEnvironment = requireEnvironment();
   return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
+    ...testEnvironment,
     async prepareWorkspace(directories) {
       await testEnvironment.prepareWorkspace(directories);
       const configPath = openCodePaths(directories).config;
@@ -399,7 +399,5 @@ function withOpenCodeProvider(options: {
         provider.models[OPENCODE_TEST_MODEL_ID].options = options.modelOptions;
       await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
     },
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
   };
 }
