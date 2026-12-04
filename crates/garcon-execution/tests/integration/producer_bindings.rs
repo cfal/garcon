@@ -87,9 +87,9 @@ impl ProducerBindingEvents for Log {
         &self,
         chat: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<bool> {
         self.push(json!(["gap", chat, lease.closed()]));
-        Ok(())
+        Ok(true)
     }
 
     fn on_launch_settled(

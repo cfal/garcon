@@ -194,19 +194,23 @@ Replacing the socket for the same executor does not stop it.
 Producer notifications resume at the application layer, in the manner of
 XEP-0198 stream management applied to one message kind rather than to transport
 frames. The worker's process-level `ProducerRelay` outlives sessions. It numbers
-each binding's notifications from 1 and retains every frame until the
-controller acknowledges receiving it with a fire-and-forget `producer-ack`,
-batched every 250 ms. Like VS Code's persistent protocol, it keeps one ordered
+each binding's notifications from 1 and retains frames until the controller
+acknowledges the contiguous settled sequence with a fire-and-forget
+`producer-ack`, batched every 250 ms. A frame settles when its commit has
+been registered for publication, it is a proved no-op, or its loss has
+been recorded as a gap. Receiving or admitting a packet alone does not
+settle it, and an unknown result cannot advance the acknowledgement.
+Like VS Code's persistent protocol, the relay keeps one ordered
 retransmit queue per binding and resends everything unacknowledged, ahead of
 newer output, after a reconnect. VS Code's socket buffers without limit; the
 session queue here is bounded, so the relay offers frames in publication order
 across bindings and keeps any the session refuses, offering them again as the
 queue drains. A replay of any size therefore streams through one session, and a
 slow link backs output up in the relay instead of retiring the session.
-Retention is bounded at 32 MiB across bindings and chats on the executor.
+The executor targets 32 MiB of retention across bindings and chats.
 Under pressure the relay drops the oldest row batches from the largest backlog,
-whether or not they were already sent; it never drops session, permission, or
-run facts. A lost session suspends its bindings instead of
+whether or not they were already sent. Non-droppable facts, the pinned replay
+tail and the newest frame can leave it above the target. A lost session suspends its bindings instead of
 detaching them, for a 3 h grace in which native publication continues and
 pending permissions stay pending; VS Code Remote uses the same grace. A
 controller resumes every binding it still holds while installing a session,
@@ -229,12 +233,13 @@ and shutdown cancel a held turn. A new chat's start holds its chat's lock
 through setup, so Stop and deletion wait behind it until it gives up at its
 interactive deadline; see Calls Across Reconnects. Stop is recorded and
 delivered once the executor is ready again. While installing a replacement
-session, the controller calls `producers.resume` with each binding's last
-received sequence number. The
-worker then resends the newer retained frames, paced like live output, so the
-tail of a large replay follows the reply. The controller ignores numbers it
-already has, so each notification reaches the ledger sink once. A skipped
-number means dropped output and records one notice on the active run: "Some
+session, the controller calls `producers.resume` with each binding's
+contiguous settled sequence in `acknowledgedSeq`. The worker then resends
+the newer retained frames, paced like live output; replay can begin before
+the resume reply, and the tail of a large replay follows it. The controller
+deduplicates both admitted and settled sequence numbers across a reconnect
+to the same worker. A skipped range that the controller does not already hold
+means dropped output. It records one notice on the active run: "Some
 agent output could not be delivered from the executor. Reload from native
 history after this turn finishes to recover it."
 
@@ -246,9 +251,19 @@ outcome, leaves its run's state unknown. It is logged, the run fails with
 which stops the native turn. A resume report the controller cannot read fails
 its binding the same way. None of these retire the session: that would
 interrupt every binding the session carries, and a failure that recurs on
-replayed events would retire each replacement session in turn. A controller
-consumer that throws on an event is logged, and the other consumers still
-receive it.
+replayed events would retire each replacement session in turn. Each binding
+has one controller consumer. Its admission budget is separate from CLI chat
+rows and charges the raw packet plus 768 bytes per frame for queue overhead.
+It allows 32 MiB per chat and 64 MiB per workspace, two worker retention
+targets. This does not guarantee admission for a replay above the soft
+target, data the worker evicted while the controller still held it, or more
+than two simultaneous full targets.
+An overload closes only that binding, requests its close on the worker and
+records the existing lost-session outcome after the admitted prefix. It does
+not acknowledge the refused frame. A closed-ingress refusal retires admission
+without reporting overload or sending a duplicate close; the admitted prefix
+can still settle and be acknowledged on its session. Closing the underlying
+lease or replacing the binding invalidates outstanding admissions.
 
 A start, resume, or compaction whose reply was lost with its session leaves its
 run active instead of failing the turn, and a launch the worker is running when
@@ -261,7 +276,7 @@ publishes its outcome on the binding instead: its handle, or its own failure,
 since losing the session does not cancel it. A nested call the loss cuts off,
 such as a credential read from the controller, fails the launch with its own
 error. A launch cancelled before it started reports the dispatch failure below.
-Once the replay reaches that sequence number, the controller settles every
+Once settlement reaches that sequence number, the controller settles every
 launch whose reply it had lost when it requested the resume: a run the worker is
 executing keeps a reachable handle, so Stop reaches it, and a Stop pressed
 during the gap aborts it. A launch the worker never received is sent again once

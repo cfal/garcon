@@ -56,11 +56,8 @@ async function withLedgerFixture(
   let scenarioFailed = false;
   try {
     await withIntegrationFixture(name, (fixture) => run(fixture, environment), {
+      ...environment,
       executionBackend,
-      resolveServerEnvironment: environment.resolveServerEnvironment,
-      prepareWorkspace: environment.prepareWorkspace,
-      afterGarconStop: environment.afterGarconStop,
-      extraDiagnostics: environment.extraDiagnostics,
     });
   } catch (error) {
     scenarioFailed = true;

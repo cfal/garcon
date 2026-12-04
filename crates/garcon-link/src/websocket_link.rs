@@ -204,6 +204,8 @@ struct ConnectionState {
     session: Option<Rc<SessionTransport>>,
     hooks: Option<Rc<MessageSessionAttachment>>,
     heartbeat: Option<JoinHandle<()>>,
+    #[cfg(feature = "test-support")]
+    test_pong: Option<oneshot::Sender<()>>,
     last_received_at: Instant,
     closed: bool,
     authenticated: bool,
@@ -360,6 +362,32 @@ impl WebSocketLink {
 
     pub fn on_closure(&self, listener: Rc<ClosureListener>) -> Subscription {
         self.closures.subscribe_unique(listener)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_ping(&self) -> Result<oneshot::Receiver<()>, SessionError> {
+        let current = self
+            .current()
+            .ok_or_else(|| link_error("No active primary"))?;
+        let connection = self
+            .state
+            .borrow()
+            .connections
+            .iter()
+            .find(|connection| {
+                connection
+                    .state
+                    .borrow()
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| Rc::ptr_eq(session, &current))
+            })
+            .cloned()
+            .ok_or_else(|| link_error("No primary connection"))?;
+        let (send, receive) = oneshot::channel();
+        connection.state.borrow_mut().test_pong = Some(send);
+        heartbeat(&connection, "ping")?;
+        Ok(receive)
     }
 
     pub fn on_session(&self, listener: Rc<SessionListener>) -> Result<Subscription, SessionError> {
@@ -952,6 +980,8 @@ impl WebSocketLink {
                 session: None,
                 hooks: None,
                 heartbeat: None,
+                #[cfg(feature = "test-support")]
+                test_pong: None,
                 last_received_at: Instant::now(),
                 closed: false,
                 authenticated: false,
@@ -1085,7 +1115,13 @@ impl WebSocketLink {
         if let Some(hooks) = hooks {
             return match encoded.as_str() {
                 r#"{"type":"ping"}"# => heartbeat(connection, "pong"),
-                r#"{"type":"pong"}"# => Ok(()),
+                r#"{"type":"pong"}"# => {
+                    #[cfg(feature = "test-support")]
+                    if let Some(witness) = connection.state.borrow_mut().test_pong.take() {
+                        let _ = witness.send(());
+                    }
+                    Ok(())
+                }
                 _ if text => Err(Rc::new(MessageContinuityError(
                     "Session packets require binary framing",
                 ))),

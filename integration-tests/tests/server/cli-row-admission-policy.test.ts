@@ -234,8 +234,8 @@ async function checkExecutorCliAdmission(backend: Exclude<ExecutionBackend, 'in-
         }
       }
     }, {
-      executionBackend: backend, resolveServerEnvironment: scripted.resolveServerEnvironment, prepareWorkspace: scripted.prepareWorkspace,
-      afterGarconStop: scripted.afterGarconStop, extraDiagnostics: scripted.extraDiagnostics,
+      ...scripted,
+      executionBackend: backend,
     });
   } finally {
     scripted.dispose();

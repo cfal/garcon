@@ -2,7 +2,7 @@ import { describe, expect, mock, spyOn, test } from 'bun:test';
 import { access, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
@@ -32,7 +32,7 @@ import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-s
 import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../support/garcon-client.js';
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
-import { reusableListenPort } from '../../support/execution-backend.js';
+import { ExecutionBackendFixture, reusableListenPort } from '../../support/execution-backend.js';
 import { redactSensitiveEnvironmentText } from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
 import {
@@ -364,6 +364,42 @@ describe('integration support contracts', () => {
       await fixture.dispose();
     }
   }, 120_000);
+
+  test.each([
+    ...[
+      'OPENCODE_DB',
+      'OPENCODE_CONFIG',
+      'OPENCODE_TEST_MANAGED_CONFIG_DIR',
+      'XDG_CONFIG_HOME',
+      'XDG_DATA_HOME',
+      'XDG_STATE_HOME',
+      'XDG_CACHE_HOME',
+      'TMPDIR',
+      'npm_config_cache',
+      'GARCON_TEST_OPENCODE_PROCESS_STATE',
+      'GARCON_TEST_OPENCODE_PROXY_DIR',
+    ].map(key => [key, ''] as const),
+    ['XDG_DATA_HOME', `${sep}.${sep}`] as const,
+  ])('rejects a shared remote %s path before launch (worker suffix: %j)', async (key, suffix) => {
+    const start = spyOn(ExecutionBackendFixture.prototype, 'start').mockRejectedValue(
+      new Error('Execution backend launched before path validation'),
+    );
+    const executorEnvironment: Record<string, string> = {};
+    try {
+      expect(await throwingRejectionOf(createIntegrationFixture({
+        executionBackend: 'remote-controller-dials',
+        resolveServerEnvironment: (directories) => {
+          const path = join(directories.root, 'shared-state');
+          executorEnvironment[key] = path + suffix;
+          return { [key]: path };
+        },
+        executorEnvironment,
+      }))).toThrow(`Remote integration fixture requires distinct controller and worker ${key} paths.`);
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      start.mockRestore();
+    }
+  });
 
   test.each(['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const)(
     'runs cleanup after controller and worker termination but before root removal (%s)', async (executionBackend) => {
@@ -1623,7 +1659,7 @@ describe('integration support contracts', () => {
     const payload = { [secret]: 'synthetic private request', model: secret };
     const errorResponse = { success: false, error: secret, errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED', retryable: true };
     const server = Bun.serve({
-      hostname: '0.0.0.0',
+      hostname: '127.0.0.1',
       port: 0,
       async fetch(request) {
         switch (new URL(request.url).pathname) {

@@ -601,12 +601,7 @@ const openCodeDriver: SacsDriverFactory = {
     return {
       id: 'opencode',
       label: 'OpenCode',
-      fixtureOptions: {
-        resolveServerEnvironment: environment.resolveServerEnvironment,
-        prepareWorkspace: environment.prepareWorkspace,
-        afterGarconStop: environment.afterGarconStop,
-        extraDiagnostics: environment.extraDiagnostics,
-      },
+      fixtureOptions: environment,
       startRequest: (_fixture, input) => scriptedOpenCodeStartRequest(input),
       runRequest: (_fixture, input) => scriptedOpenCodeRunRequest(input),
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([

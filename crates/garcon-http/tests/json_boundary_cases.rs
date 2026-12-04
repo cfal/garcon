@@ -143,6 +143,13 @@ fn rpc(body: Body) -> Value {
     rpc.set_producer_handler(Rc::new({
         let received = received.clone();
         move |frame| {
+            let notification: json::Opaque =
+                json::from_str_in_transcript_envelope(frame.notification.unwrap_or("null"))
+                    .unwrap();
+            let frame = garcon_link::rpc_protocol::AgentProducerFrame {
+                seq: frame.seq,
+                notification,
+            };
             received.replace(Some(json!({ "wire": json::to_string(&frame).unwrap() })));
             Ok(())
         }

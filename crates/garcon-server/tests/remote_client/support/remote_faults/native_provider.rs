@@ -27,6 +27,7 @@ use tokio::sync::oneshot;
 pub struct NativeProvider {
     pub publishers: RefCell<Vec<AgentRuntimePublisher>>,
     pub aborts: Cell<usize>,
+    pub last_aborted_session: RefCell<Option<String>>,
     pub start_pause: Cell<Option<StartPause>>,
     pub resume_pause: Cell<Option<ResumePause>>,
     pub resumes_started: Cell<usize>,
@@ -140,7 +141,8 @@ impl AgentRuntimeExecution for NativeProvider {
         Ok(())
     }
 
-    async fn abort(&self, _: &str) -> ExecutorResult<bool> {
+    async fn abort(&self, session: &str) -> ExecutorResult<bool> {
+        self.last_aborted_session.replace(Some(session.to_owned()));
         self.aborts.set(self.aborts.get() + 1);
         Ok(true)
     }

@@ -49,8 +49,8 @@ use crate::rpc_admission::{RpcAdmission, RpcAdmissionBudgets, RpcAdmissionLease}
 use crate::rpc_journal::{JournaledCall, RpcJournalOwner, RpcReplyJournal};
 use crate::rpc_lane::{BulkConnectionControl, RpcLane, parse_bulk_control};
 use crate::rpc_protocol::{
-    AgentProducerFrame, ExecutorRpcRequest, OutstandingCall, OutstandingCallState,
-    OutstandingCallStatus, ProducerAckFrame, ProducerAcknowledgement, ReplyAckFrame, RpcContinuity,
+    ExecutorRpcRequest, OutstandingCall, OutstandingCallState, OutstandingCallStatus,
+    ProducerAckFrame, ProducerAcknowledgement, ReplyAckFrame, RpcContinuity,
     SESSION_INSTALLATION_METHODS, rpc_continuity,
 };
 use crate::rpc_routing::{assert_rpc_lane, assert_rpc_reply_size, assert_rpc_request_size};
@@ -75,12 +75,20 @@ pub type RpcHandler = Rc<
 >;
 pub type LateResultHandler =
     Rc<dyn Fn(Option<Opaque>) -> LocalBoxFuture<'static, Result<(), SessionError>>>;
-pub type ProducerHandler = Rc<dyn Fn(AgentProducerFrame) -> Result<(), SessionError>>;
+pub type ProducerHandler = Rc<dyn Fn(RawProducerFrame<'_>) -> Result<(), SessionError>>;
 pub type ProducerAckHandler = Rc<dyn Fn(Vec<ProducerAcknowledgement>) -> Result<(), SessionError>>;
 pub type TerminalHandler = Rc<dyn Fn(TerminalNotification) -> Result<(), SessionError>>;
 pub type TerminalDetachHandler =
     Rc<dyn Fn(Opaque) -> LocalBoxFuture<'static, Result<(), SessionError>>>;
 pub type BulkControlHandler = Rc<dyn Fn(BulkConnectionControl) -> Result<(), SessionError>>;
+
+pub struct RawProducerFrame<'a> {
+    pub seq: u64,
+    pub binding: Opaque,
+    pub notification: Option<&'a str>,
+    pub event: Option<&'a str>,
+    pub wire_bytes: usize,
+}
 
 #[derive(Clone, Copy, Default)]
 pub enum RpcTimeout {
@@ -1221,6 +1229,9 @@ impl ExecutorRpc {
         if self.retired() {
             return Ok(());
         }
+        if let Some(result) = self.receive_producer(payload) {
+            return result;
+        }
         let frame: Opaque = garcon_js::json::from_str_in_transcript_envelope(payload)
             .map_err(|_| protocol_error("Malformed executor RPC frame"))?;
         let kind = frame
@@ -1266,28 +1277,6 @@ impl ExecutorRpc {
                         let _ = handler(opaque_field(&frame, "request")).await;
                     }
                 });
-                return Ok(());
-            }
-            "producer" => {
-                let handler = self
-                    .state
-                    .borrow()
-                    .producer
-                    .clone()
-                    .ok_or_else(|| protocol_error("Producer receiver is not installed"))?;
-                let seq = frame
-                    .get("seq")
-                    .and_then(positive_sequence)
-                    .ok_or_else(|| protocol_error("Invalid producer sequence"))?;
-                let notification = opaque_field(&frame, "notification");
-                let commits_transcript = matches!(
-                    notification["event"]["type"].as_str(),
-                    Some("rows" | "run-ended")
-                );
-                handler(AgentProducerFrame { seq, notification })?;
-                if commits_transcript {
-                    self.transport.defer_after_producer_message();
-                }
                 return Ok(());
             }
             "producer-ack" => {
@@ -1360,6 +1349,80 @@ impl ExecutorRpc {
                 )
             }
             _ => Err(protocol_error("Invalid executor RPC request")),
+        }
+    }
+
+    fn receive_producer(&self, payload: &str) -> Option<Result<(), SessionError>> {
+        let read = garcon_js::json::with_raw_transcript_envelope(payload, |normalized| {
+            let fields = raw_object(normalized)?;
+            if raw_string(fields.get("type").copied())?.as_deref() != Some("producer") {
+                return Ok(None);
+            }
+            garcon_js::json::validate_transcript_envelope(normalized)?;
+            let seq = fields
+                .get("seq")
+                .filter(|value| matches!(value.get().as_bytes().first(), Some(b'-' | b'0'..=b'9')))
+                .map(|value| {
+                    garcon_js::json::from_raw_str_in_transcript_envelope::<Value>(value.get())
+                })
+                .transpose()?
+                .as_ref()
+                .and_then(positive_sequence);
+            let notification = fields.get("notification").map(|value| value.get());
+            let fields = notification
+                .map(raw_object)
+                .transpose()?
+                .unwrap_or_default();
+            let binding = fields
+                .get("binding")
+                .map(|value| garcon_js::json::from_str_in_transcript_envelope(value.get()))
+                .transpose()?
+                .unwrap_or_default();
+            let event = fields.get("event").map(|value| value.get());
+            let fields = event.map(raw_object).transpose()?.unwrap_or_default();
+            let commits_transcript = matches!(
+                raw_string(fields.get("type").copied())?.as_deref(),
+                Some("rows" | "run-ended")
+            );
+            let original = |token: &str| {
+                let start = token.as_ptr() as usize - normalized.as_ptr() as usize;
+                &payload[start..start + token.len()]
+            };
+            Ok(Some((
+                seq,
+                binding,
+                notification.map(original),
+                event.map(original),
+                commits_transcript,
+            )))
+        });
+        match read {
+            Err(_) => Some(Err(protocol_error("Malformed executor RPC frame"))),
+            Ok(None) => None,
+            Ok(Some((seq, binding, notification, event, commits_transcript))) => Some((|| {
+                if self.transport.lane == RpcLane::Bulk {
+                    return Err(protocol_error("Primary notification on the bulk lane"));
+                }
+                let handler = self
+                    .state
+                    .borrow()
+                    .producer
+                    .clone()
+                    .ok_or_else(|| protocol_error("Producer receiver is not installed"))?;
+                let seq = seq.ok_or_else(|| protocol_error("Invalid producer sequence"))?;
+                handler(RawProducerFrame {
+                    seq,
+                    binding,
+                    notification,
+                    event,
+                    wire_bytes: payload.len(),
+                })?;
+                if commits_transcript {
+                    self.transport.defer_after_producer_message();
+                }
+                Ok(())
+            })(
+            )),
         }
     }
 
@@ -1913,6 +1976,20 @@ fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
     Some(raw)
 }
 
+fn raw_object(raw: &str) -> Result<HashMap<String, &RawValue>, serde_json::Error> {
+    if raw.trim_start().starts_with('{') {
+        garcon_js::json::from_raw_str_in_transcript_envelope(raw)
+    } else {
+        Ok(HashMap::new())
+    }
+}
+
+fn raw_string(raw: Option<&RawValue>) -> Result<Option<String>, serde_json::Error> {
+    raw.filter(|value| value.get().starts_with('"'))
+        .map(|value| garcon_js::json::from_raw_str_in_transcript_envelope(value.get()))
+        .transpose()
+}
+
 fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool {
     matches!(method, "execution.start" | "execution.resume")
         && frame["request"]["prompt"]
@@ -2178,6 +2255,64 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn producer_raw_ingress_preserves_revision_73_json_acceptance() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (controller, worker) = pair(
+                    "raw-producer",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                );
+                let delivered = Rc::new(RefCell::new(Vec::<(u64, String)>::new()));
+                controller.set_producer_handler(Rc::new({
+                    let delivered = delivered.clone();
+                    move |frame| {
+                        delivered.borrow_mut().push((frame.seq, frame.event.unwrap().to_owned()));
+                        Ok(())
+                    }
+                }));
+                let event = r#"{"type":"rows","rows":["\ud800"]}"#;
+                let canonical = format!(r#"{{"type":"producer","seq":1,"notification":{{"event":{event}}}}}"#);
+                let alternate = format!(
+                    r#"  {{ "notification": {{"event":false,"event":{event}}}, "type":"ignored","typ\u0065":"produc\u0065r","seq":2.0 }}"#,
+                );
+                let depth = garcon_js::json::MAX_TRANSCRIPT_ENVELOPE_DEPTH - 2;
+                let deep = |depth: usize| format!(
+                    r#"{{"type":"producer","seq":3,"notification":{{"event":{}0{}}}}}"#,
+                    "[".repeat(depth),
+                    "]".repeat(depth),
+                );
+                for (payload, expected) in [
+                    (canonical, true),
+                    (alternate, true),
+                    (deep(depth), true),
+                    (deep(depth + 1), false),
+                    (
+                        r#"{"type":"producer","seq":4,"notification":{"event":{"value":1e400}}}"#.into(),
+                        false,
+                    ),
+                ] {
+                    assert_eq!(
+                        garcon_js::json::from_str_in_transcript_envelope::<Opaque>(&payload).is_ok(),
+                        expected,
+                        "old parser acceptance",
+                    );
+                    assert_eq!(controller.receive(&payload).is_ok(), expected, "raw ingress acceptance");
+                }
+                let delivered = delivered.borrow();
+                assert_eq!(delivered.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [1, 2, 3]);
+                assert_eq!(delivered[0].1, event);
+                assert_eq!(delivered[1].1, event);
+                let normalized: Opaque = garcon_js::json::from_str_in_transcript_envelope(&delivered[0].1).unwrap();
+                assert_eq!(normalized["rows"][0], "\u{fffd}");
+                controller.transport.close(None);
+                worker.transport.close(None);
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cannot_publish() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -2217,7 +2352,7 @@ mod tests {
                 }));
                 worker.set_producer_handler(Rc::new(move |frame| {
                     assert_eq!(frame.seq, 3);
-                    assert_eq!(frame.notification.as_value(), "fixture-producer");
+                    assert_eq!(frame.notification, Some(r#""fixture-producer""#));
                     notify.send("producer".to_owned()).unwrap();
                     Ok(())
                 }));

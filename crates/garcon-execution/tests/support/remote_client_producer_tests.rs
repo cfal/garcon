@@ -5,22 +5,28 @@ use std::{
 };
 
 use futures::poll;
-use garcon_base::{executor_disconnect::as_agent_call_error, log::create_logger};
+use garcon_base::{
+    executor_disconnect::as_agent_call_error, log::create_logger, subscription::Subscription,
+};
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution_runtime::ExecutorAvailability,
-    producer::{AgentProducerBindRequest, AgentProducers},
+    producer::{
+        AgentProducerBindRequest, AgentProducerNotification, AgentProducers, AgentRunFailureDetail,
+        RemoteProducerConsumer, RemoteProducerDisposition, RemoteProducerFrame,
+        RemoteProducerOfferRefusal, RemoteProducerReceipt, RemoteProducerSettlement,
+    },
     resources::{AgentProducerBinding, AgentProducerBindingKind},
 };
 use garcon_js::json::{Opaque, parse};
-use garcon_link::rpc_lane::RpcLane;
+use garcon_link::{rpc::RawProducerFrame, rpc_lane::RpcLane};
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
 
 use super::{
     remote_client_wire_cases::{backing, pair},
-    remote_producers::RemoteProducers,
-    sessions::RemoteSessions,
+    remote_producers::{FixtureConsumer, RemoteProducers},
+    sessions::{RemoteSessionBacking, RemoteSessions},
 };
 
 fn scope(producers: &RemoteProducers, id: &str) -> AgentProducerBinding {
@@ -31,8 +37,121 @@ fn scope(producers: &RemoteProducers, id: &str) -> AgentProducerBinding {
     }
 }
 
-fn notification(binding: &AgentProducerBinding, event: Value) -> Opaque {
-    Opaque::from_value(json!({"binding":binding,"event":event}))
+fn feed(
+    producers: &RemoteProducers,
+    binding: &AgentProducerBinding,
+    event: &Value,
+    seq: u64,
+    backing: &Rc<RemoteSessionBacking>,
+) {
+    let body = event.to_string();
+    producers
+        .receive(
+            RawProducerFrame {
+                seq,
+                binding: Opaque::from_value(serde_json::to_value(binding).unwrap()),
+                notification: None,
+                event: Some(&body),
+                wire_bytes: body.len(),
+            },
+            backing,
+        )
+        .unwrap();
+}
+
+#[derive(Default)]
+struct PendingLaunchObserver {
+    events: RefCell<Vec<Value>>,
+    pending: RefCell<Option<(RemoteProducerFrame<'static>, RemoteProducerReceipt)>>,
+}
+
+impl PendingLaunchObserver {
+    fn complete(&self, frame: RemoteProducerFrame<'_>, receipt: RemoteProducerReceipt) {
+        self.events
+            .borrow_mut()
+            .push(parse(frame.raw_event.as_deref().unwrap()).unwrap());
+        receipt.settle(RemoteProducerSettlement {
+            disposition: RemoteProducerDisposition::NoOp,
+            preceding_gap_registered: false,
+            finished_launch: None,
+            failure: None,
+        });
+    }
+}
+
+impl RemoteProducerConsumer for PendingLaunchObserver {
+    fn try_offer(
+        &self,
+        frame: RemoteProducerFrame<'_>,
+        receipt: RemoteProducerReceipt,
+    ) -> Result<(), (RemoteProducerOfferRefusal, RemoteProducerReceipt)> {
+        assert!(frame.missing_before.is_none());
+        if frame.seq == 2 {
+            assert!(
+                self.pending
+                    .borrow_mut()
+                    .replace((frame.into_owned(), receipt))
+                    .is_none()
+            );
+        } else {
+            self.complete(frame, receipt);
+        }
+        Ok(())
+    }
+
+    fn binding_failed(&self, _: AgentProducerBinding, error: AgentRunFailureDetail) {
+        panic!("healthy launch replay failed: {error:?}");
+    }
+
+    fn notify(&self, notification: AgentProducerNotification) {
+        self.events
+            .borrow_mut()
+            .push(serde_json::to_value(notification.event).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn rebinding_the_same_id_revokes_the_displaced_receipt_without_retiring_the_worker() {
+    LocalSet::new()
+        .run_until(async {
+            let sessions = Rc::new(RemoteSessions::default());
+            let (rpc, worker) = pair(RpcLane::Primary, "primary");
+            let active = backing(rpc.clone(), "worker");
+            sessions.set_backing(RpcLane::Primary, Some(active.clone()));
+            sessions.set_availability(ExecutorAvailability::Ready);
+            worker.handle(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
+            let producers = RemoteProducers::new(
+                "fixture".into(),
+                sessions,
+                Rc::new(create_logger("fixture")),
+            );
+            let observer = Rc::new(PendingLaunchObserver::default());
+            let _installed =
+                Subscription::new(producers.install_remote_consumer(observer.clone()).unwrap());
+            let request = AgentProducerBindRequest {
+                binding: scope(&producers, "binding"),
+                chat_id: "synthetic".into(),
+            };
+            let row = json!({"type":"rows","rows":[]});
+            producers.bind(request.clone(), None).await.unwrap();
+            feed(&producers, &request.binding, &row, 1, &active);
+            feed(&producers, &request.binding, &row, 2, &active);
+            let (_, displaced) = observer.pending.take().unwrap();
+            assert!(displaced.can_settle());
+
+            producers.bind(request.clone(), None).await.unwrap();
+            assert!(!displaced.can_settle());
+            feed(&producers, &request.binding, &row, 1, &active);
+            feed(&producers, &request.binding, &row, 2, &active);
+            let (frame, current) = observer.pending.take().unwrap();
+            observer.complete(frame, current);
+            assert_eq!(observer.events.borrow().len(), 3);
+            assert!(rpc.transport.connected());
+            producers.retire();
+            rpc.transport.close(None);
+            worker.transport.close(None);
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -79,14 +198,17 @@ async fn unreadable_rows_report_one_gap_and_a_bad_control_event_fails_only_its_b
         sessions.set_availability(ExecutorAvailability::Ready);
         worker.handle(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
         let producers = RemoteProducers::new("fixture".into(), sessions, Rc::new(create_logger("fixture")));
+        let _installed = Subscription::new(producers.install_remote_consumer(
+            Rc::new(FixtureConsumer(Rc::new(create_logger("fixture")))),
+        ).unwrap());
         let first = scope(&producers, "first");
         let other = scope(&producers, "other");
         for binding in [&first, &other] {
             producers.bind(AgentProducerBindRequest { binding: binding.clone(), chat_id: "synthetic".into() }, None).await.unwrap();
         }
-        let off_throwing = producers.subscribe(Rc::new(|_| Err("synthetic listener failure".into())));
+        let off_throwing = producers.subscribe_for_test(Rc::new(|_| Err("synthetic listener failure".into())));
         let received = Rc::new(RefCell::new(Vec::new()));
-        let off = producers.subscribe(Rc::new({
+        let off = producers.subscribe_for_test(Rc::new({
             let received = received.clone();
             move |notification| {
                 received.borrow_mut().push((notification.binding.id, parse(&serde_json::to_string(&notification.event)?)?));
@@ -94,15 +216,15 @@ async fn unreadable_rows_report_one_gap_and_a_bad_control_event_fails_only_its_b
             }
         }));
         for (seq, kind) in [(1, "unknown-message"), (2, "constructor")] {
-            producers.receive(notification(&first, json!({"type":"rows","rows":[{"message":{"type":kind}}]})), seq, &active).unwrap();
+            feed(&producers, &first, &json!({"type":"rows","rows":[{"message":{"type":kind}}]}), seq, &active);
         }
         assert_eq!(received.borrow().len(), 1);
         assert_eq!(received.borrow()[0].1["type"], "publication-gap");
-        producers.receive(notification(&first, json!({"type":"publication-failed","error":{"code":"PROVIDER_FAILURE","message":null}})), 3, &active).unwrap();
+        feed(&producers, &first, &json!({"type":"publication-failed","error":{"code":"PROVIDER_FAILURE","message":null}}), 3, &active);
         assert_eq!(received.borrow()[1].1["error"]["code"], "OUTCOME_UNKNOWN");
         let row = json!({"type":"rows","rows":[{"message":{"type":"assistant-message","content":"synthetic"}}]});
-        producers.receive(notification(&first, row.clone()), 4, &active).unwrap();
-        producers.receive(notification(&other, row), 1, &active).unwrap();
+        feed(&producers, &first, &row, 4, &active);
+        feed(&producers, &other, &row, 1, &active);
         assert_eq!(received.borrow().len(), 3);
         assert_eq!(received.borrow()[2].0, "other");
         assert_eq!(received.borrow()[2].1["type"], "rows");
@@ -125,15 +247,9 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             sessions.set_backing(RpcLane::Primary, Some(first.clone()));
             sessions.set_availability(ExecutorAvailability::Ready);
             let producers = RemoteProducers::new("fixture".into(), sessions.clone(), Rc::new(create_logger("fixture")));
-            let events = Rc::new(RefCell::new(Vec::new()));
-            let off = producers.subscribe(Rc::new({
-                let events = events.clone();
-                move |notification| {
-                    let event = parse(&serde_json::to_string(&notification.event)?).unwrap();
-                    events.borrow_mut().push(event);
-                    Ok(())
-                }
-            }));
+            let observer = Rc::new(PendingLaunchObserver::default());
+            let _installed = Subscription::new(producers.install_remote_consumer(observer.clone()).unwrap());
+            let events = &observer.events;
             let binding = scope(&producers, "binding");
             let (saw_launch, launched) = oneshot::channel();
             let launch_admitted = RefCell::new(Some(saw_launch));
@@ -190,14 +306,18 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             }));
             producers.resume(&replacement).await.unwrap();
             assert_eq!(dispatches.get(), 0);
-            let first_row = notification(&binding, json!({"type":"rows","rows":[{"message":{"type":"assistant-message","content":"first"}}]}));
-            producers.receive(first_row.clone(), 1, &replacement).unwrap();
-            producers.receive(first_row, 1, &replacement).unwrap();
+            let first_row = json!({"type":"rows","rows":[{"message":{"type":"assistant-message","content":"first"}}]});
+            feed(&producers, &binding, &first_row, 1, &replacement);
+            feed(&producers, &binding, &first_row, 1, &replacement);
             assert_eq!(dispatches.get(), 0);
-            let second_row = notification(&binding, json!({"type":"rows","rows":[{"message":{"type":"assistant-message","content":"second"}}]}));
-            producers.receive(second_row.clone(), 2, &first).unwrap();
+            let second_row = json!({"type":"rows","rows":[{"message":{"type":"assistant-message","content":"second"}}]});
+            feed(&producers, &binding, &second_row, 2, &first);
             assert_eq!(events.borrow().len(), 1);
-            producers.receive(second_row, 2, &replacement).unwrap();
+            feed(&producers, &binding, &second_row, 2, &replacement);
+            assert_eq!(dispatches.get(), 0, "replay receipt is still pending");
+            assert_eq!(events.borrow().len(), 1, "no launch outcome before settlement");
+            let (frame, receipt) = observer.pending.take().unwrap();
+            observer.complete(frame, receipt);
             if !worker_received {
                 tokio::time::timeout(Duration::from_secs(2), async {
                     settled.await.unwrap();
@@ -212,7 +332,6 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             } else {
                 assert_eq!(events.borrow()[2]["handle"]["id"], "execution");
             }
-            drop(off);
             producers.retire();
             new.transport.close(None);
             new_worker.transport.close(None);

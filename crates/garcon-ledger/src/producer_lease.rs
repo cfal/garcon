@@ -11,9 +11,15 @@ use garcon_interface::{
 
 use crate::errors::TranscriptSinkClosedError;
 
-type Publish = dyn Fn(&ProducerLease, AgentProducerEvent) -> ExecutorResult<()>;
+type Publish =
+    dyn Fn(&ProducerLease, AgentProducerEvent, &mut dyn FnMut(ProducerWrite)) -> ExecutorResult<()>;
 type OnClose = dyn FnOnce(&ProducerLease) -> ExecutorResult<()>;
 pub type ProducerClosedListener = dyn Fn() -> ExecutorResult<()>;
+
+pub enum ProducerWrite {
+    Registered,
+    NoOp,
+}
 
 /// The capability a transcript producer publishes through. Core closes it
 /// explicitly, after the run's terminal publication, as the original does.
@@ -35,6 +41,21 @@ impl ProducerLease {
         publish: impl Fn(&Self, AgentProducerEvent) -> ExecutorResult<()> + 'static,
         on_close: impl FnOnce(&Self) -> ExecutorResult<()> + 'static,
     ) -> Rc<Self> {
+        Self::with_disposition(
+            move |lease, event, settled| {
+                publish(lease, event)?;
+                settled(ProducerWrite::Registered);
+                Ok(())
+            },
+            on_close,
+        )
+    }
+
+    pub(crate) fn with_disposition(
+        publish: impl Fn(&Self, AgentProducerEvent, &mut dyn FnMut(ProducerWrite)) -> ExecutorResult<()>
+        + 'static,
+        on_close: impl FnOnce(&Self) -> ExecutorResult<()> + 'static,
+    ) -> Rc<Self> {
         Rc::new(Self {
             closed: Cell::new(false),
             publish: Box::new(publish),
@@ -50,6 +71,19 @@ impl ProducerLease {
 
     pub fn closed(&self) -> bool {
         self.closed.get()
+    }
+
+    /// Reports the registered commit or proved no-op separately from errors
+    /// in subsequent synchronous command dispatch.
+    pub fn publish_with_disposition(
+        &self,
+        event: AgentProducerEvent,
+        settled: &mut dyn FnMut(ProducerWrite),
+    ) -> ExecutorResult<()> {
+        if self.closed() {
+            return Err(TranscriptSinkClosedError.into());
+        }
+        (self.publish)(self, event, settled)
     }
 
     pub fn on_closed(&self, listener: Rc<ProducerClosedListener>) -> ExecutorResult<Subscription> {
@@ -88,9 +122,6 @@ impl ProducerLease {
 
 impl AgentProducerSink for ProducerLease {
     fn publish(&self, event: AgentProducerEvent) -> ExecutorResult<()> {
-        if self.closed() {
-            return Err(TranscriptSinkClosedError.into());
-        }
-        (self.publish)(self, event)
+        self.publish_with_disposition(event, &mut |_| {})
     }
 }

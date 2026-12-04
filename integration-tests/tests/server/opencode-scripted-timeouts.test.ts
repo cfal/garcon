@@ -111,7 +111,7 @@ async function waitForModelRequestAbort(request: RecordedChatCompletionsRequest)
 
 function withTimeouts(options: { headerTimeout?: number; chunkTimeout?: number }): IntegrationFixtureOptions {
   return {
-    resolveServerEnvironment: environment.resolveServerEnvironment,
+    ...environment,
     async prepareWorkspace(directories) {
       await environment.prepareWorkspace(directories);
       const path = openCodePaths(directories).config;
@@ -119,7 +119,5 @@ function withTimeouts(options: { headerTimeout?: number; chunkTimeout?: number }
       Object.assign(config.provider[OPENCODE_TEST_PROVIDER].options, options);
       await writeFile(path, JSON.stringify(config), { mode: 0o600 });
     },
-    afterGarconStop: environment.afterGarconStop,
-    extraDiagnostics: environment.extraDiagnostics,
   };
 }

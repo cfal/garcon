@@ -48,7 +48,7 @@ use tokio::{
 pub use native_provider::{NativeProvider, ResumePause, StartPause, assistant_row};
 pub use provider::{
     AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, session,
-    start,
+    start, unbound_context,
 };
 use restart_listener::RestartListener;
 use watchdog::enter;
