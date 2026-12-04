@@ -2,8 +2,10 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     mem::size_of,
+    net::{Ipv4Addr, TcpStream},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -11,20 +13,23 @@ use garcon_ipc::{Endpoint, RuntimeKind};
 use serde_json::json;
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
-        WAIT_TIMEOUT,
+        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME, INVALID_HANDLE_VALUE,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
             TH32CS_SNAPPROCESS,
         },
+        SystemInformation::GetSystemTimeAsFileTime,
         Threading::{
-            OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
-            WaitForSingleObject,
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
         },
     },
 };
+
+use super::ipc_teardown_descendants::{Identity, Parent, ProcessRecord, descendants};
 
 fn process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     // SAFETY: OpenProcess returns a new handle or null; no inheritance is requested.
@@ -45,7 +50,7 @@ fn signalled(handle: &OwnedHandle, millis: u32) -> io::Result<bool> {
     }
 }
 
-fn descendants(mut roots: BTreeSet<u32>) -> io::Result<Vec<u32>> {
+fn process_snapshot() -> io::Result<BTreeMap<u32, PROCESSENTRY32W>> {
     // SAFETY: The process-list snapshot has no target-process pointer.
     let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if raw == INVALID_HANDLE_VALUE {
@@ -53,17 +58,18 @@ fn descendants(mut roots: BTreeSet<u32>) -> io::Result<Vec<u32>> {
     }
     // SAFETY: The valid snapshot handle is owned.
     let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
-    // SAFETY: PROCESSENTRY32W is a C out buffer of integers and UTF-16 code units.
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-    let mut parents = BTreeMap::new();
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut entries = BTreeMap::new();
     // SAFETY: Both Win32 operations take an open snapshot and writable, sized entry.
     unsafe {
         if Process32FirstW(snapshot.as_raw_handle(), &mut entry) == 0 {
             return Err(io::Error::last_os_error());
         }
         loop {
-            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            entries.insert(entry.th32ProcessID, entry);
             if Process32NextW(snapshot.as_raw_handle(), &mut entry) == 0 {
                 let error = io::Error::last_os_error();
                 if error.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
@@ -73,17 +79,98 @@ fn descendants(mut roots: BTreeSet<u32>) -> io::Result<Vec<u32>> {
             }
         }
     }
-    let mut found = Vec::new();
-    loop {
-        let before = found.len();
-        for (&pid, parent) in &parents {
-            if roots.contains(parent) && roots.insert(pid) {
-                found.push(pid);
+    Ok(entries)
+}
+
+fn file_time(time: FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+fn process_times(handle: &OwnedHandle) -> io::Result<(u64, u64)> {
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: The handle has PROCESS_QUERY_LIMITED_INFORMATION and all outputs are writable.
+    if unsafe {
+        GetProcessTimes(
+            handle.as_raw_handle(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((file_time(created), file_time(exited)))
+}
+
+#[derive(Default)]
+struct Snapshot {
+    records: BTreeMap<u32, ProcessRecord>,
+    handles: BTreeMap<u32, OwnedHandle>,
+}
+
+impl Snapshot {
+    fn capture(roots: impl IntoIterator<Item = u32>) -> io::Result<Self> {
+        let mut before = FILETIME::default();
+        // SAFETY: The output points to a writable FILETIME.
+        unsafe { GetSystemTimeAsFileTime(&mut before) };
+        let entries = process_snapshot()?;
+        let mut relevant: BTreeSet<_> = roots.into_iter().collect();
+        loop {
+            let before = relevant.len();
+            for entry in entries.values() {
+                if relevant.contains(&entry.th32ParentProcessID) {
+                    relevant.insert(entry.th32ProcessID);
+                }
+            }
+            if relevant.len() == before {
+                break;
             }
         }
-        if before == found.len() {
-            return Ok(found);
+
+        let mut snapshot = Self::default();
+        for pid in relevant {
+            let Some(entry) = entries.get(&pid) else {
+                continue;
+            };
+            let handle = match process(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE)
+            {
+                Ok(handle) => handle,
+                Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let (created, _) = process_times(&handle)?;
+            // ToolHelp has no creation time. For a potentially reused PID, reread the
+            // row while the handle pins the process object and its PID.
+            let refreshed;
+            let entry = if created >= file_time(before) {
+                refreshed = process_snapshot()?;
+                let Some(entry) = refreshed.get(&pid) else {
+                    continue;
+                };
+                entry
+            } else {
+                entry
+            };
+            let image_end = entry
+                .szExeFile
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(entry.szExeFile.len());
+            snapshot.records.insert(
+                pid,
+                ProcessRecord {
+                    id: Identity { pid, created },
+                    parent_pid: entry.th32ParentProcessID,
+                    image: String::from_utf16_lossy(&entry.szExeFile[..image_end]),
+                },
+            );
+            snapshot.handles.insert(pid, handle);
         }
+        Ok(snapshot)
     }
 }
 
@@ -97,21 +184,28 @@ pub(super) async fn run(
         "executor" => RuntimeKind::Executor,
         _ => return Err(io::Error::other("invalid fixture role").into()),
     };
-    let root = process(pid, PROCESS_SYNCHRONIZE | PROCESS_TERMINATE)?;
+    let root = process(
+        pid,
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
+    )?;
     if signalled(&root, 0)? {
         return Err(io::Error::other("fixture process exited before forced teardown").into());
     }
     let endpoint = Endpoint::resolve(config, role_kind).await?;
     let old_generation = endpoint.connect(None).await?.generation;
-    let mut children = Vec::new();
-    let child_pids = descendants(BTreeSet::from([pid]))?;
-    for &child in &child_pids {
-        match process(child, PROCESS_SYNCHRONIZE) {
-            Ok(handle) => children.push((child, handle)),
-            Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
+    let root_id = Identity {
+        pid,
+        created: process_times(&root)?.0,
+    };
+    let ready = Snapshot::capture([pid])?;
+    let children = descendants(
+        [Parent {
+            id: root_id,
+            exited: None,
+        }],
+        &ready.records,
+    );
+    let child_pids: Vec<_> = children.iter().map(|child| child.process.id.pid).collect();
     super::report(json!({ "phase": "ready", "pid": pid, "children": child_pids }))?;
     let mut command = String::new();
     io::stdin().read_line(&mut command)?;
@@ -125,20 +219,25 @@ pub(super) async fn run(
     if !signalled(&root, 10_000)? {
         return Err(io::Error::other("fixture process survived forced teardown").into());
     }
-    for (child, handle) in &children {
+    let mut exited = vec![Parent {
+        id: root_id,
+        exited: Some(process_times(&root)?.1),
+    }];
+    for child in &children {
+        let handle = &ready.handles[&child.process.id.pid];
         if !signalled(handle, 0)? {
-            return Err(io::Error::other(format!(
-                "fixture child {child} survived forced teardown"
-            ))
-            .into());
+            return Err(child.survivor_error().into());
         }
+        exited.push(Parent {
+            id: child.process.id,
+            exited: Some(process_times(handle)?.1),
+        });
     }
-    let remaining = descendants(std::iter::once(pid).chain(child_pids).collect())?;
-    if !remaining.is_empty() {
-        return Err(io::Error::other(format!(
-            "fixture descendants survived forced teardown: {remaining:?}"
-        ))
-        .into());
+    let after = Snapshot::capture(exited.iter().map(|parent| parent.id.pid))?;
+    for child in descendants(exited, &after.records) {
+        if !signalled(&after.handles[&child.process.id.pid], 0)? {
+            return Err(child.survivor_error().into());
+        }
     }
     let start = Instant::now();
     while endpoint.is_present().await? {
@@ -163,5 +262,27 @@ pub(super) async fn run(
         json!({ "phase": "released", "pid": pid, "oldGeneration": old_generation.to_string(),
         "newGeneration": new_generation.to_string(), "descendantsRemaining": 0 }),
     )?;
+    Ok(())
+}
+
+pub(super) async fn survivor_fixture(
+    config: &Path,
+    port: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let endpoint = Endpoint::resolve(config, RuntimeKind::Controller).await?;
+    let mut listener = endpoint.listen().await?;
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(["windows-teardown-survivor", port])
+        .spawn()?;
+    drop(listener.accept().await?);
+    child.wait()?;
+    Ok(())
+}
+
+pub(super) fn hold_survivor(port: u16) -> io::Result<()> {
+    let mut release = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+    super::report(json!(std::process::id()))?;
+    // The test holds this connection independently of the fixture root.
+    io::copy(&mut release, &mut io::sink())?;
     Ok(())
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { expect as browserExpect } from 'playwright/test';
+import { expect as browserExpect, type Request } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
@@ -84,6 +84,12 @@ test('the speed picker persists per chat and defers unavailable-tier errors unti
         /Failed to load resource: the server responded with a status of 422 .*/,
         /Failed to fork chat: ApiError: Codex Ultrafast speed is unavailable for integration-standard-only on this executor\. Check the model and workspace settings or choose Standard\.[\s\S]*/,
       ], async () => {
+        let refusedFork: Request | undefined;
+        page.on('request', request => {
+          if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/chats/fork') {
+            refusedFork = request;
+          }
+        });
         const received = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
         await page.route('**/api/v1/chats/execution-settings', async (route) => {
@@ -103,7 +109,13 @@ test('the speed picker persists per chat and defers unavailable-tier errors unti
         await browserExpect(page.getByText(/Ultrafast speed is unavailable/)).toBeVisible();
         await expectSpeed('Ultrafast');
         await browserExpect(page.getByText('Forking chat...', { exact: true })).toHaveCount(0);
-        expect((await client.listChats()).sessions).toHaveLength(3);
+        const { sessions } = await client.listChats();
+        const expected = [first, second, forked?.id];
+        const missing = expected.filter(id => !sessions.some(session => session.id === id));
+        const diagnostic = sessions.length === 3 ? undefined
+          : `Expected chats: ${expected.join(', ')}; missing: ${missing.join(', ')}; `
+            + `refused fork target: ${refusedFork?.postDataJSON()?.chatId ?? 'not observed'}`;
+        expect(sessions, diagnostic).toHaveLength(3);
       });
       expect((await client.listChats()).sessions.find(({ id }) => id === second)?.agentSettings.values.speed).toBe('ultrafast');
       expect(environment.model.requests()).toHaveLength(2);

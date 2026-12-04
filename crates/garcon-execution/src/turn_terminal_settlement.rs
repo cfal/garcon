@@ -6,7 +6,7 @@ use std::{cell::Cell, error::Error, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::errors::{ErrorInput, error_metadata};
 use garcon_contract::{
-    agents::AgentExecutionPolicy, chat_stop::ChatStopOutcome,
+    agents::AgentExecutionPolicy, chat_id::ChatId, chat_stop::ChatStopOutcome,
     command_output::CommandWorkingDirectory,
 };
 use serde::Serialize;
@@ -73,6 +73,31 @@ impl TurnEventMetadata {
             turn_id: self.turn_id.clone(),
             client_request_id: self.client_request_id.clone(),
         }
+    }
+}
+
+/// The queued publication that owns processing for this terminal's retirement.
+pub struct TerminalProjection {
+    chat_id: ChatId,
+    turn: Option<TurnEventMetadata>,
+}
+
+impl TerminalProjection {
+    pub fn new(chat_id: ChatId, turn: Option<TurnEventMetadata>) -> Self {
+        Self { chat_id, turn }
+    }
+
+    pub fn chat_id(&self) -> &ChatId {
+        &self.chat_id
+    }
+
+    pub fn turn(&self) -> Option<&TurnEventMetadata> {
+        self.turn.as_ref()
+    }
+
+    pub(crate) fn owns_retirement(&self, chat: &str, attempt: &QueueExecutionAttempt) -> bool {
+        self.chat_id.as_str() == chat
+            && attempt.matches(self.turn().map(TurnEventMetadata::identity).as_ref())
     }
 }
 

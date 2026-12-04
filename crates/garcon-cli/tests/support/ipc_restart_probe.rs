@@ -20,6 +20,8 @@ use serde_json::{Value, json};
 mod ipc_shared_operations;
 
 #[cfg(windows)]
+mod ipc_teardown_descendants;
+#[cfg(windows)]
 #[path = "ipc_restart_probe_windows.rs"]
 mod windows_teardown;
 
@@ -34,10 +36,17 @@ fn report(event: Value) -> io::Result<()> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(windows)]
-    if let [mode, pid, config, role] = args.as_slice()
-        && mode == "windows-forced-teardown"
-    {
-        return windows_teardown::run(pid.parse()?, Path::new(config), role).await;
+    match args.as_slice() {
+        [mode, pid, config, role] if mode == "windows-forced-teardown" => {
+            return windows_teardown::run(pid.parse()?, Path::new(config), role).await;
+        }
+        [mode, config, port] if mode == "windows-teardown-fixture" => {
+            return windows_teardown::survivor_fixture(Path::new(config), port).await;
+        }
+        [mode, port] if mode == "windows-teardown-survivor" => {
+            return Ok(windows_teardown::hold_survivor(port.parse()?)?);
+        }
+        _ => {}
     }
     let [config, role, operation, project] = args.as_slice() else {
         return Err(io::Error::other("expected config, role, operation and project").into());
