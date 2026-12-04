@@ -32,6 +32,9 @@ tokio-util.workspace = true
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true

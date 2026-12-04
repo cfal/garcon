@@ -961,6 +961,26 @@
               "version": 1
             },
             "type": "transcript-search-status"
+          },
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 1,
+                "pending": 0,
+                "total": 1,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "ready",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
           }
         ]
       }
@@ -1003,11 +1023,6 @@
               "type": "transcript-search-status",
               "chat": null,
               "detail": "ready"
-            },
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "rebuilding"
             }
           ]
         }
@@ -1482,13 +1497,13 @@
         ],
         [
           null,
-          "settings-changed",
-          3
+          "transcript-search-status",
+          "ready"
         ],
         [
           null,
-          "transcript-search-status",
-          "ready"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -1649,6 +1664,11 @@
           "{{chatId1}}",
           "agent-run-finished",
           "finished"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "ready"
         ]
       ]
     },
