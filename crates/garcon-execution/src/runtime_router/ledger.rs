@@ -16,6 +16,7 @@ use garcon_ledger::{producer_lease::ProducerLease, service::TranscriptLedgerServ
 use crate::{
     chat_owner::{
         ChatSupervisor, OwnerStop, ProducerFailureSource, ProducerHook, ProducerHookKind,
+        StopPosition,
     },
     types::ExecutionOperationResult,
 };
@@ -87,7 +88,7 @@ impl RuntimeRouterLedger for OwnerRuntimeLedger {
     fn interrupt_run(
         &self,
         chat_id: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: StopPosition,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<OwnerStop>> {
         self.owners.stop_producer_run(chat_id, marker)
     }
@@ -209,14 +210,14 @@ impl RuntimeRouterLedger for RuntimeTranscriptLedger {
     fn interrupt_run(
         &self,
         chat_id: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: StopPosition,
     ) -> LocalBoxFuture<'static, ExecutionOperationResult<OwnerStop>> {
         let run_id = self.0.active_run_id(chat_id);
-        let result = self.0.interrupt_run(chat_id).map(|row| OwnerStop {
-            interrupted: row.is_some(),
-            run_id,
-        });
-        marker();
+        let result = self.0.interrupt_run(chat_id);
+        let interrupted = result.as_ref().is_ok_and(Option::is_some);
+        let run_id = run_id.filter(|_| interrupted);
+        let abort = marker.at_registered(interrupted, run_id.as_deref());
+        let result = result.map(|_| OwnerStop::new(interrupted, run_id).with_abort(abort));
         futures::future::ready(result).boxed_local()
     }
 

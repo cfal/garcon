@@ -107,7 +107,7 @@ pub struct ExecutionAdmission {
 }
 
 impl ExecutionAdmission {
-    fn abort(&self, reason: &AdmissionAbortReason) {
+    pub(crate) fn abort(&self, reason: &AdmissionAbortReason) {
         let mut current = self.abort_reason.borrow_mut();
         if current.is_none() {
             *current = Some(Rc::clone(reason));
@@ -182,7 +182,7 @@ impl ExecutionOwnership {
         }
     }
 
-    pub fn begin_shutdown(&self, _reason: &AdmissionAbortReason) -> Vec<String> {
+    pub fn shutdown_candidates(&self) -> Vec<String> {
         let mut owners = Vec::new();
         for (chat_id, state) in self.chats.borrow().iter() {
             if state.owns_execution() {
@@ -204,6 +204,16 @@ impl ExecutionOwnership {
         if let Some(state) = self.chats.borrow().get(chat_id) {
             state.abort_admission(reason);
         }
+    }
+
+    pub(crate) fn admission_for_attempt(
+        &self,
+        chat: &str,
+        attempt: &Rc<QueueExecutionAttempt>,
+    ) -> Option<Rc<ExecutionAdmission>> {
+        let chats = self.chats.borrow();
+        let turn = chats.get(chat)?.turn.as_ref()?;
+        Rc::ptr_eq(&turn.attempt, attempt).then(|| turn.admission.clone())
     }
 
     pub fn has_any_owner(&self) -> bool {

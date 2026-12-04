@@ -312,7 +312,7 @@ impl RuntimeRouterLedger for Ports {
     fn interrupt_run(
         &self,
         _: &str,
-        _: Box<dyn FnOnce()>,
+        _: garcon_execution::chat_owner::StopPosition,
     ) -> garcon_execution::types::LocalExecutionFuture<
         'static,
         garcon_execution::chat_owner::OwnerStop,
@@ -534,15 +534,58 @@ async fn definite_session_loss_abandons_the_claim_for_retry() {
 
 #[tokio::test]
 async fn dropping_the_permission_waiter_does_not_strand_its_claim() {
+    use garcon_execution::command_support::CommandSupport;
+    use garcon_ledger::{
+        contracts::TranscriptView, store::TranscriptReadSignal, view_reader::TranscriptViewAdoption,
+    };
+
+    struct UnusedAdoption;
+    impl TranscriptViewAdoption for UnusedAdoption {
+        fn ensure<'a>(
+            &'a self,
+            _: &'a str,
+            _: Option<TranscriptReadSignal<'a>>,
+        ) -> futures::future::LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
+            panic!("permission resolution does not adopt a view");
+        }
+    }
+
     LocalSet::new()
         .run_until(async {
             let (router, ports) = fixture("pending");
+            let root = tempfile::tempdir().unwrap();
+            let support = CommandSupport {
+                chats: garcon_chats::store::ChatRegistry::open(root.path())
+                    .await
+                    .unwrap(),
+                adoption: Rc::new(UnusedAdoption),
+                chat_mutation_lock: Rc::new(garcon_base::KeyedLock::new()),
+                now: Rc::new(|| 1000.0),
+                tasks: Default::default(),
+            };
             let (release, pending) = oneshot::channel();
             *ports.pending.borrow_mut() = Some(pending);
-            let control = control();
-            let mut resolving =
-                Box::pin(router.resolve_permission(CHAT, OCCURRENCE, decision(), &control, 1000.0));
+            let chat = garcon_contract::chat_id::ChatId::parse_str("1783725900000200").unwrap();
+            let control = ChatTransientControlAction {
+                chat_id: chat.to_string(),
+                ..control()
+            };
+            let mut resolving = Box::pin(support.with_chat_mutation_locks(
+                std::slice::from_ref(&chat),
+                move |deadline| async move {
+                    router
+                        .resolve_permission(
+                            &control.chat_id,
+                            OCCURRENCE,
+                            decision(),
+                            &control,
+                            deadline,
+                        )
+                        .await
+                },
+            ));
             assert!(futures::poll!(resolving.as_mut()).is_pending());
+            assert_eq!(ports.response_scopes.borrow().len(), 1);
             drop(resolving);
             release.send(()).unwrap();
             tokio::time::timeout(Duration::from_secs(2), ports.claim_done.notified())
@@ -551,6 +594,16 @@ async fn dropping_the_permission_waiter_does_not_strand_its_claim() {
             assert_eq!(
                 ports.effects.borrow()[3],
                 json!(["complete",OCCURRENCE,{"allow":true}])
+            );
+            support.drain().await;
+            assert_eq!(
+                ports
+                    .effects
+                    .borrow()
+                    .iter()
+                    .filter_map(|event| event[0].as_str())
+                    .collect::<Vec<_>>(),
+                ["require", "claim", "respond", "complete"],
             );
         })
         .await;

@@ -17,6 +17,7 @@ use garcon_execution::{
     turn_identity::TurnIdentity,
     types::{AcceptedExecutionCommand, CommandSettlementPort},
 };
+use garcon_interface::execution::AgentExecutionAdmission;
 use garcon_js::{clock::ManualClock, json::Opaque};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -72,10 +73,10 @@ async fn cancelled_receipt(operation: Operation, reason: &str, shutting_down: bo
         .unwrap();
     let reason: AdmissionAbortReason = Rc::new(Box::<dyn Error>::from(reason));
     if shutting_down {
-        assert_eq!(ownership.begin_shutdown(&reason), [CHAT]);
-    } else {
-        ownership.abort_admission(CHAT, &reason);
+        assert_eq!(ownership.shutdown_candidates(), [CHAT]);
+        assert!(!admission.signal().is_cancelled());
     }
+    ownership.abort_admission(CHAT, &reason);
     let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
         create_instance: Some(Rc::new(|_| {
             panic!("cancelled admission must not start OpenCode")

@@ -146,7 +146,14 @@ fn ownership_trace(args: &[Value]) -> Result<Value, CaseError> {
                 json!(owner.retire_attempt(chat, &attempts[label], reason.as_ref()))
             }
             "abortAdmission" => { owner.abort_admission(chat, &reason(label)); Value::Null }
-            "beginShutdown" => wire(owner.begin_shutdown(&reason(chat))),
+            "beginShutdown" => {
+                let candidates = owner.shutdown_candidates();
+                // This ownership-only oracle models the complete shutdown interruption.
+                for candidate in &candidates {
+                    owner.abort_admission(candidate, &reason(chat));
+                }
+                wire(candidates)
+            }
             "clearChat" => { owner.clear_chat(chat, &reason(label)); Value::Null }
             "admissionSignal" => {
                 let admission = &direct[label].execution_admission;

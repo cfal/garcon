@@ -124,15 +124,15 @@ pub trait InterruptAgentTurnHost {
     async fn abort_at_marker(
         &self,
         chat_id: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPositioned,
     ) -> ExecutionOperationResult<bool> {
-        drop(marker);
+        marker.cancel_admission();
         self.abort_session(chat_id).await
     }
     async fn position_idle_stop(
         &self,
         _chat: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPositioned,
     ) -> ExecutionOperationResult<()> {
         drop(marker);
         Ok(())
@@ -194,26 +194,49 @@ pub async fn interrupt_agent_turn(
     host: &dyn InterruptAgentTurnHost,
     chat_id: &str,
 ) -> ExecutionOperationResult<ChatStopOutcome> {
-    interrupt_agent_turn_at_marker(ownership, host, chat_id, Box::new(|| {})).await
+    interrupt_agent_turn_at_marker(
+        ownership,
+        host,
+        chat_id,
+        Box::new(|| {}),
+        interruption_reason(),
+    )
+    .await
+}
+
+pub(crate) fn interruption_reason() -> AdmissionAbortReason {
+    Rc::new(Box::new(std::io::Error::other(
+        "Turn interrupted by the user",
+    )))
 }
 
 pub(crate) async fn interrupt_agent_turn_at_marker(
     ownership: &ExecutionOwnership,
     host: &dyn InterruptAgentTurnHost,
     chat_id: &str,
-    marker: Box<dyn FnOnce()>,
+    publish: Box<dyn FnOnce()>,
+    interruption: AdmissionAbortReason,
 ) -> ExecutionOperationResult<ChatStopOutcome> {
     let attempt = ownership.attempt(chat_id);
     let already_terminal = attempt
         .as_ref()
         .is_some_and(|attempt| attempt.has_terminal_commit());
     if already_terminal {
-        host.position_idle_stop(chat_id, marker).await?;
+        host.position_idle_stop(
+            chat_id,
+            crate::chat_owner::StopPositioned::publication(publish),
+        )
+        .await?;
         return Ok(ChatStopOutcome::AlreadyIdle);
     }
-    let interruption: AdmissionAbortReason = Rc::new(Box::new(std::io::Error::other(
-        "Turn interrupted by the user",
-    )));
+    let marker = crate::chat_owner::StopPositioned {
+        publish,
+        cancel_admission: attempt.as_ref().and_then(|attempt| {
+            let admission = ownership.admission_for_attempt(chat_id, attempt)?;
+            let reason = interruption.clone();
+            Some(Box::new(move || admission.abort(&reason)) as Box<dyn FnOnce()>)
+        }),
+    };
     let acknowledged = host.abort_at_marker(chat_id, marker).await?;
     if !acknowledged && attempt.is_none() {
         return Ok(ChatStopOutcome::AlreadyIdle);

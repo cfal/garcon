@@ -154,7 +154,7 @@ pub trait RuntimeRouterLedger {
     fn interrupt_run(
         &self,
         chat_id: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPosition,
     ) -> LocalExecutionFuture<'static, crate::chat_owner::OwnerStop>;
     fn fail_run(
         &self,

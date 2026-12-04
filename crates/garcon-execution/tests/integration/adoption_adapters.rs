@@ -493,7 +493,7 @@ impl RuntimeRouterLedger for IdleFacets {
     fn interrupt_run(
         &self,
         _: &str,
-        _: Box<dyn FnOnce()>,
+        _: garcon_execution::chat_owner::StopPosition,
     ) -> garcon_execution::types::LocalExecutionFuture<
         'static,
         garcon_execution::chat_owner::OwnerStop,

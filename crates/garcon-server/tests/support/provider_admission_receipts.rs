@@ -228,6 +228,7 @@ async fn interrupt(execution: &ChatExecutionCoordinator, cause: &str) {
         }
         "shutdown" => {
             execution.begin_shutdown();
+            execution.abort_for_shutdown(CHAT).await.unwrap();
         }
         "deletion" => {
             execution.delete_chat_queue_file(CHAT).await.unwrap();

@@ -233,6 +233,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
             }
             "shutdown" => {
                 coordinator.begin_shutdown();
+                coordinator.abort_for_shutdown(CHAT).await.unwrap();
             }
             "deletion" => {
                 coordinator.delete_chat_queue_file(CHAT).await.unwrap();

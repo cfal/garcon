@@ -16,7 +16,7 @@ use garcon_ledger::producer_lease::ProducerLease;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::{
-    chat_owner::ProducerFailureSource,
+    chat_owner::{ProducerFailureSource, StopPosition, StopPositioned},
     execution_aborts::ExecutionAborts,
     producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
     runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
@@ -51,7 +51,7 @@ pub struct RuntimeSessions {
     executions: Rc<RefCell<IndexMap<String, NativeExecution>>>,
     setting_up: RefCell<IndexMap<String, String>>,
     publications: RefCell<IndexMap<RunKey, Rc<ProducerBindings>>>,
-    pending_aborts: RefCell<IndexSet<RunKey>>,
+    pending_aborts: Rc<RefCell<IndexSet<RunKey>>>,
 }
 
 impl RuntimeSessions {
@@ -91,7 +91,7 @@ impl RuntimeSessions {
             executions: Rc::default(),
             setting_up: RefCell::default(),
             publications: RefCell::default(),
-            pending_aborts: RefCell::default(),
+            pending_aborts: Rc::default(),
         }
     }
 
@@ -295,55 +295,65 @@ impl RuntimeSessions {
     }
 
     pub async fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
-        self.abort_session_at_marker(chat_id, Box::new(|| {})).await
+        self.abort_session_at_marker(chat_id, StopPositioned::publication(Box::new(|| {})))
+            .await
     }
 
     pub async fn abort_session_at_marker(
         &self,
         chat_id: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: StopPositioned,
     ) -> ExecutionOperationResult<bool> {
-        let run_before_marker = self.ledger.active_run_id(chat_id);
-        let active = self
-            .executions
-            .borrow()
-            .get(chat_id)
-            .filter(|active| Some(active.run_id.as_str()) == run_before_marker.as_deref())
-            .cloned();
-        let observed = Rc::new(RefCell::new(active));
-        let position =
-            {
-                let executions = self.executions.clone();
-                let observed = observed.clone();
-                let chat = chat_id.to_owned();
-                Box::new(move || {
-                    // An older admitted launch receipt can install its handle just before this marker.
-                    if let Some(active) = executions.borrow().get(&chat).filter(|active| {
-                        Some(active.run_id.as_str()) == run_before_marker.as_deref()
-                    }) {
-                        observed.replace(Some(active.clone()));
+        let (executions, pending, aborts) = (
+            self.executions.clone(),
+            self.pending_aborts.clone(),
+            self.aborts.clone(),
+        );
+        let chat = chat_id.to_owned();
+        #[cfg(any(test, feature = "test-support"))]
+        let direct_fixture_handle = self
+            .ledger
+            .chat_supervisor()
+            .is_none()
+            .then(|| executions.borrow().get(&chat).cloned())
+            .flatten();
+        let position = StopPosition {
+            publish: marker,
+            capture_abort: Box::new(move |run| {
+                // A launch receipt in the prefix may install the handle at this position.
+                let active = {
+                    let mut executions = executions.borrow_mut();
+                    if executions
+                        .get(&chat)
+                        .is_some_and(|active| active.run_id == run)
+                    {
+                        executions.shift_remove(&chat)
+                    } else {
+                        None
                     }
-                    marker();
-                })
-            };
-        let stopped = self.ledger.interrupt_run(chat_id, position).await?;
-        let Some(run_id) = stopped.run_id else {
-            return Ok(stopped.interrupted);
+                };
+                #[cfg(any(test, feature = "test-support"))]
+                let active =
+                    active.or_else(|| direct_fixture_handle.filter(|active| active.run_id == run));
+                match active {
+                    Some(active) => Some(Box::new(move || {
+                        aborts.request(
+                            &chat,
+                            &active.agent_id,
+                            &active.handle,
+                            "accepted interruption",
+                        );
+                    })),
+                    None => {
+                        pending.borrow_mut().insert(run_key(&chat, run));
+                        None
+                    }
+                }
+            }),
         };
-        if let Some(active) = observed.take().filter(|active| active.run_id == run_id) {
-            self.take_execution(chat_id, &run_id);
-            self.aborts.request(
-                chat_id,
-                &active.agent_id,
-                &active.handle,
-                "accepted interruption",
-            );
-        } else {
-            self.pending_aborts
-                .borrow_mut()
-                .insert(run_key(chat_id, &run_id));
-        }
-        Ok(true)
+        let stopped = self.ledger.interrupt_run(chat_id, position).await?;
+        stopped.dispatch_abort();
+        Ok(stopped.interrupted)
     }
 
     pub fn abort_publication(&self, chat_id: &str, run_id: &str) {

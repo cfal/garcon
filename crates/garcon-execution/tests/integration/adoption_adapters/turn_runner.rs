@@ -82,6 +82,7 @@ struct Peer {
     listener: RefCell<Option<Rc<NotificationListener>>>,
     launch_entered: tokio::sync::Notify,
     release_launch: tokio::sync::Notify,
+    abort_observed: tokio::sync::Notify,
     revoke_on_bind: Option<Rc<ApiProviderAssignmentStore>>,
     executor: &'static str,
     closed: RefCell<Vec<AgentProducerBinding>>,
@@ -100,6 +101,7 @@ impl Peer {
     fn new(executor: &'static str, scenario: &str, effects: Effects) -> Self {
         Self {
             scenario: scenario.into(),
+            abort_observed: Default::default(),
             executor,
             effects,
             binding: RefCell::default(),
@@ -289,6 +291,7 @@ impl AgentExecutionV5 for Peer {
             self.effects
                 .borrow_mut()
                 .push(json!(["abort", handle.id, handle.scope.executor_id]));
+            self.abort_observed.notify_one();
         }
         Ok(true)
     }
@@ -1890,6 +1893,12 @@ async fn trace(scenario: &str) -> Value {
             );
         }
         assert!(!registry.is_chat_running(CHAT));
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            peer.abort_observed.notified(),
+        )
+        .await
+        .expect("the captured launch handle was not aborted");
         let effects = effects.borrow();
         assert_eq!(
             effects

@@ -296,7 +296,7 @@ async fn run_hooks_drain_older_work_and_never_reopen_a_stopped_run() {
 
             let stopped = f
                 .supervisor
-                .stop_producer_run(CHAT, Box::new(|| {}))
+                .stop_producer_run(CHAT, StopPosition::only_publish(Box::new(|| {})))
                 .await
                 .unwrap();
             assert!(stopped.interrupted);
@@ -425,10 +425,10 @@ async fn stop_keeps_the_committed_abort_intent_when_a_terminal_hook_errors() {
                 .supervisor
                 .stop_producer_run(
                     CHAT,
-                    Box::new({
+                    StopPosition::only_publish(Box::new({
                         let positions = positions.clone();
                         move || positions.set(positions.get() + 1)
-                    }),
+                    })),
                 )
                 .await
                 .unwrap();
@@ -491,7 +491,7 @@ async fn stop_at_full_capacity_positions_its_terminal_before_a_younger_admitted_
                     ));
                     let reply = owner.stop_producer_run(
                         CHAT,
-                        Box::new({
+                        StopPosition::only_publish(Box::new({
                             let (positioned, younger) = (positioned.clone(), younger.clone());
                             let (owner, workflow, store) =
                                 (owner.clone(), workflow.clone(), store.clone());
@@ -501,7 +501,7 @@ async fn stop_at_full_capacity_positions_its_terminal_before_a_younger_admitted_
                                 let credit = workflow.reserve_for_test(&row, incarnation).unwrap();
                                 younger.replace(Some(owner.offer(row, credit).unwrap()));
                             }
-                        }),
+                        })),
                     );
                     drop(reply);
                     Ok(())
@@ -650,6 +650,24 @@ async fn reserved_permission_return_settles_at_full_capacity_after_requester_dro
             assert_eq!(&seen.borrow()[offset..], &durable[offset..]);
             assert_eq!(f.workflow.budget_for_test(Some(incarnation)), (0, 0));
             f.supervisor.claim_permission(&other).unwrap().abandon().unwrap();
+            assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some("run"));
+            lease.sink().publish(garcon_interface::producer::AgentProducerEvent::RunEnded {
+                run_id: "run".into(),
+                outcome: garcon_interface::producer::AgentRunOutcome::Finished { final_response: None },
+                working_directory: None,
+            }).unwrap();
+            let finished = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(&finished[..durable.len()], &durable);
+            assert!(matches!(
+                &finished[durable.len()..],
+                [row] if matches!(
+                    row.data,
+                    garcon_ledger::contracts::LedgerRowData::RunEnded {
+                        outcome: garcon_ledger::contracts::RunOutcome::Finished,
+                        ..
+                    }
+                )
+            ));
             f.supervisor.seal_and_drain().await;
         })
         .await;
@@ -667,7 +685,7 @@ async fn old_permission_dispositions_cannot_admit_against_a_live_successor_claim
                 let old_control = request_permission(&old, "old", "reused-occurrence");
                 let old_claim = owners.claim_permission(&old_control).unwrap();
                 let stop = owners
-                    .stop_producer_run(CHAT, Box::new(|| {}))
+                    .stop_producer_run(CHAT, StopPosition::only_publish(Box::new(|| {})))
                     .await
                     .unwrap();
                 assert_eq!(stop.run_id.as_deref(), Some("old"));

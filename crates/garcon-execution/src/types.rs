@@ -388,11 +388,18 @@ pub trait AgentTurnRunnerPort {
     async fn abort_session_at_marker(
         &self,
         chat_id: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPositioned,
     ) -> ExecutionOperationResult<bool> {
-        let result = self.abort_session(chat_id).await;
+        marker.cancel_admission();
+        self.abort_session(chat_id).await
+    }
+    async fn position_idle_stop(
+        &self,
+        _chat_id: &str,
+        marker: crate::chat_owner::StopPositioned,
+    ) -> ExecutionOperationResult<()> {
         drop(marker);
-        result
+        Ok(())
     }
     fn is_chat_running(&self, chat_id: &str) -> bool;
 }

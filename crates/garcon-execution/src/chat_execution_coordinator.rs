@@ -82,7 +82,7 @@ use crate::{
         AgentTurnSettlementOutcome, InterruptAgentTurnHost, TerminalProjection,
         TerminalSettlementDependencies, TerminalSettlementHost, TurnEventMetadata,
         WorkingDirectorySettlement, WorkingDirectorySettlementPort, interrupt_agent_turn_at_marker,
-        settle_agent_turn_with_return,
+        interruption_reason, settle_agent_turn_with_return,
     },
     types::*,
 };
@@ -839,7 +839,7 @@ impl ChatExecutionCoordinator {
 
     pub fn begin_shutdown(&self) -> Vec<String> {
         self.shutting_down.set(true);
-        self.ownership.begin_shutdown(&shutdown_reason())
+        self.ownership.shutdown_candidates()
     }
 
     pub async fn abort_for_shutdown(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
@@ -1783,8 +1783,19 @@ impl ChatExecutionCoordinator {
                 })
             };
             async move {
-                interrupt_agent_turn_at_marker(&owner.ownership, owner.as_ref(), &chat, position)
-                    .await
+                let reason = if owner.shutting_down.get() {
+                    shutdown_reason()
+                } else {
+                    interruption_reason()
+                };
+                interrupt_agent_turn_at_marker(
+                    &owner.ownership,
+                    owner.as_ref(),
+                    &chat,
+                    position,
+                    reason,
+                )
+                .await
             }
         }));
         let first = poll_once(interrupt.as_mut());
@@ -2147,8 +2158,12 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
     async fn abort_at_marker(
         &self,
         chat: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPositioned,
     ) -> ExecutionOperationResult<bool> {
+        if !self.options.host.chat_exists(chat) {
+            // An unpublished start cannot have admitted producer frames.
+            return Ok(marker.cancel_admission());
+        }
         let acknowledged = self
             .turn_runner
             .abort_session_at_marker(chat, marker)
@@ -2162,12 +2177,9 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
     async fn position_idle_stop(
         &self,
         chat: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPositioned,
     ) -> ExecutionOperationResult<()> {
-        self.turn_runner
-            .abort_session_at_marker(chat, marker)
-            .await
-            .map(|_| ())
+        self.turn_runner.position_idle_stop(chat, marker).await
     }
 
     fn retire(

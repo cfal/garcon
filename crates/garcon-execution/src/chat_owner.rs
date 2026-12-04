@@ -7,7 +7,8 @@ mod tests;
 mod transition;
 
 pub use producer::{
-    OwnerStop, ProducerFailureSource, ProducerHook, ProducerHookKind, TerminalReturn,
+    OwnerStop, ProducerFailureSource, ProducerHook, ProducerHookKind, StopPosition, StopPositioned,
+    TerminalReturn,
 };
 pub use row_workflow::ChatRowWorkflow;
 use std::{

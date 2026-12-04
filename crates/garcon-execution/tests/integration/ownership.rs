@@ -190,7 +190,9 @@ async fn shutdown_aborts_live_admission_but_waits_for_ownership_retirement() {
     let reservation = ownership.reserve_direct("chat", &turn("one")).unwrap();
     let attempt = ownership.attempt("chat").unwrap();
     let closing = reason("shutdown");
-    assert_eq!(ownership.begin_shutdown(&closing), ["chat"]);
+    assert_eq!(ownership.shutdown_candidates(), ["chat"]);
+    assert!(!reservation.execution_admission.signal().is_cancelled());
+    ownership.abort_admission("chat", &closing);
     assert!(reservation.execution_admission.signal().is_cancelled());
     ownership.abort_admission("chat", &reason("ignored"));
     let recorded = reservation.execution_admission.abort_reason().unwrap();

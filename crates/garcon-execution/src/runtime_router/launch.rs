@@ -627,13 +627,21 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
     async fn abort_session_at_marker(
         &self,
         chat: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: crate::chat_owner::StopPositioned,
     ) -> ExecutionOperationResult<bool> {
         self.options
             .registry
             .runtime_sessions()
             .abort_session_at_marker(chat, marker)
             .await
+    }
+
+    async fn position_idle_stop(
+        &self,
+        chat: &str,
+        marker: crate::chat_owner::StopPositioned,
+    ) -> ExecutionOperationResult<()> {
+        self.abort_session_at_marker(chat, marker).await.map(|_| ())
     }
 
     fn is_chat_running(&self, chat: &str) -> bool {

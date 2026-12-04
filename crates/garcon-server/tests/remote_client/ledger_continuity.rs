@@ -438,6 +438,68 @@ async fn remote_terminal_and_stop_each_win_only_when_first_at_the_owner() {
 
 const OCCURRENCE: &str = "11111111-1111-4111-8111-111111111111";
 
+remote_fault_test! {
+async fn coalesced_stops_abort_once_even_when_their_requesters_drop() {
+    for dropped in 0..=2 {
+        in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+            let turns = Turns::new(fixture).await;
+            turns.start(start_options()).await.unwrap();
+            let mut aborts = fixture.from_controller.observe("request", "execution.abort");
+            let replies = Rc::new(RefCell::new(Vec::new()));
+            let positioned = Rc::new(std::cell::Cell::new(0));
+            let _observe = turns.ledger().subscribe_session_committed(Rc::new({
+                let (turns, replies, positioned) = (turns.clone(), replies.clone(), positioned.clone());
+                move |_| {
+                    let mut pending = Vec::new();
+                    for _ in 0..2 {
+                        let mut stop = Box::pin({
+                            let (turns, positioned) = (turns.clone(), positioned.clone());
+                            async move {
+                                turns.registry().runtime_sessions().abort_session_at_marker(
+                                    CHAT,
+                                    garcon_execution::chat_owner::StopPositioned::publication(
+                                        Box::new(move || positioned.set(positioned.get() + 1)),
+                                    ),
+                                ).await
+                            }
+                        });
+                        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+                        assert!(std::future::Future::poll(stop.as_mut(), &mut cx).is_pending());
+                        pending.push(stop);
+                    }
+                    pending.drain(..dropped);
+                    replies.replace(pending);
+                    Ok(())
+                }
+            }));
+            turns.lease(CHAT).sink().publish(
+                garcon_interface::producer::AgentProducerEvent::Session {
+                    session: AgentEstablishedSession {
+                        agent_session_id: "synthetic-stop-prefix".into(),
+                        native_session: None,
+                        native_seed_receipt: None,
+                    },
+                }
+            ).unwrap();
+            assert_eq!(positioned.get(), 1);
+            assert_eq!(turns.ends(), [(RunOutcome::Interrupted, RunOrigin::Core, None)]);
+            for reply in replies.take() {
+                assert!(reply.await.unwrap());
+            }
+            turns.drain_commits().await;
+            fixture.round_trip().await;
+            assert!(aborts.try_recv().is_ok(), "coalesced Stop did not send the captured abort");
+            assert!(aborts.try_recv().is_err(), "coalesced Stop sent a duplicate abort");
+            assert_eq!(native.aborts.get(), 1, "coalesced Stop must abort exactly once");
+            assert_eq!(
+                native.last_aborted_session.borrow().as_deref(),
+                Some("synthetic-session-0"),
+            );
+        }).await;
+    }
+}
+}
+
 struct PendingPermission;
 
 #[async_trait(?Send)]

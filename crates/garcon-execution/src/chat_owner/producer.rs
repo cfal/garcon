@@ -130,20 +130,112 @@ pub enum ProducerFailureSource {
     Run,
     LostLaunch,
 }
+
+type StopAbort = Box<dyn FnOnce()>;
+
+pub struct StopPositioned {
+    pub(crate) publish: Box<dyn FnOnce()>,
+    pub(crate) cancel_admission: Option<Box<dyn FnOnce()>>,
+}
+
+impl StopPositioned {
+    pub fn publication(publish: Box<dyn FnOnce()>) -> Self {
+        Self {
+            publish,
+            cancel_admission: None,
+        }
+    }
+
+    pub(crate) fn cancel_admission(self) -> bool {
+        let Some(cancel) = self.cancel_admission else {
+            return false;
+        };
+        cancel();
+        true
+    }
+}
+
+pub struct StopPosition {
+    pub(crate) publish: StopPositioned,
+    pub(crate) capture_abort: Box<dyn FnOnce(&str) -> Option<StopAbort>>,
+}
+
+impl StopPosition {
+    #[cfg(test)]
+    pub(super) fn only_publish(publish: Box<dyn FnOnce()>) -> Self {
+        Self {
+            publish: StopPositioned::publication(publish),
+            capture_abort: Box::new(|_| None),
+        }
+    }
+
+    pub(crate) fn at_registered(
+        self,
+        interrupted: bool,
+        run_id: Option<&str>,
+    ) -> Option<StopAbort> {
+        let StopPositioned {
+            publish,
+            cancel_admission,
+        } = self.publish;
+        if interrupted && let Some(cancel) = cancel_admission {
+            cancel();
+        }
+        let abort = run_id.and_then(self.capture_abort);
+        let _ = contain_sync("chat_owner.stop_position", publish).map_err(|panic| {
+            panic.log(
+                &garcon_base::log::create_logger("chat-owner"),
+                "Stop publication registration failed",
+            );
+        });
+        abort
+    }
+}
+
 #[derive(Clone)]
 pub struct OwnerStop {
     pub interrupted: bool,
     pub run_id: Option<String>,
+    abort: Option<Rc<RefCell<Option<StopAbort>>>>,
+}
+
+impl OwnerStop {
+    pub(crate) fn new(interrupted: bool, run_id: Option<String>) -> Self {
+        Self {
+            interrupted,
+            run_id,
+            abort: None,
+        }
+    }
+
+    pub(crate) fn with_abort(mut self, abort: Option<StopAbort>) -> Self {
+        if let Some(abort) = abort {
+            let intent = Rc::new(RefCell::new(Some(abort)));
+            self.abort = Some(intent);
+            let fallback = self.clone();
+            // A dropped waiter cannot cancel the native effect of a committed Stop.
+            tokio::task::spawn_local(async move { fallback.dispatch_abort() });
+        }
+        self
+    }
+
+    pub(crate) fn dispatch_abort(&self) {
+        let intent = self.abort.as_ref().and_then(|abort| abort.take());
+        if let Some(dispatch) = intent {
+            dispatch();
+        }
+    }
 }
 
 pub(super) struct StopCompletion {
-    marker: RefCell<Option<Box<dyn FnOnce()>>>,
+    marker: RefCell<Option<StopPosition>>,
+    abort: RefCell<Option<StopAbort>>,
     reply: RefCell<Option<oneshot::Sender<ExecutorResult<OwnerStop>>>>,
     result: Shared<LocalBoxFuture<'static, Result<OwnerStop, AdmissionAbortReason>>>,
 }
 
 impl StopCompletion {
-    fn new(marker: Box<dyn FnOnce()>) -> Self {
+    fn new(marker: StopPosition) -> Self {
         let (reply, result) = oneshot::channel::<ExecutorResult<OwnerStop>>();
         let result = async move {
             let result = result
@@ -155,19 +247,16 @@ impl StopCompletion {
         .shared();
         Self {
             marker: RefCell::new(Some(marker)),
+            abort: RefCell::new(None),
             reply: RefCell::new(Some(reply)),
             result,
         }
     }
 
-    fn positioned(&self) {
+    fn positioned(&self, interrupted: bool, stopped_run: Option<&str>) {
         if let Some(marker) = self.marker.take() {
-            let _ = contain_sync("chat_owner.stop_position", marker).map_err(|panic| {
-                panic.log(
-                    &garcon_base::log::create_logger("chat-owner"),
-                    "Stop publication registration failed",
-                );
-            });
+            self.abort
+                .replace(marker.at_registered(interrupted, stopped_run));
         }
     }
 }
@@ -581,7 +670,7 @@ impl ChatSupervisor {
     pub(crate) fn stop_producer_run(
         &self,
         chat: &str,
-        marker: Box<dyn FnOnce()>,
+        marker: StopPosition,
     ) -> LocalBoxFuture<'static, ExecutorResult<OwnerStop>> {
         let result = self.offer_stop(chat, marker);
         async move {
@@ -591,11 +680,7 @@ impl ChatSupervisor {
         .boxed_local()
     }
 
-    fn offer_stop(
-        &self,
-        chat: &str,
-        marker: Box<dyn FnOnce()>,
-    ) -> ExecutorResult<Rc<StopCompletion>> {
+    fn offer_stop(&self, chat: &str, marker: StopPosition) -> ExecutorResult<Rc<StopCompletion>> {
         let owner = self.for_chat(chat)?;
         let completion = Rc::new(StopCompletion::new(marker));
         let offered = owner
@@ -1387,7 +1472,7 @@ impl ChatOwner {
                         TerminalRetirement::Inline,
                         || {
                             self.retire_generation(generation);
-                            completion.positioned();
+                            completion.positioned(true, Some(&run_id));
                         },
                         || {
                             self.supervisor.writer.register_core_terminal(
@@ -1405,10 +1490,7 @@ impl ChatOwner {
                                 garcon_base::log::create_logger("chat-owner")
                                     .warn(&format!("Post-commit Stop callback failed: {error}"));
                             }
-                            Ok(OwnerStop {
-                                interrupted: true,
-                                run_id: Some(run_id),
-                            })
+                            Ok(OwnerStop::new(true, Some(run_id)))
                         }
                         Disposition::NoOp => {
                             self.retire_generation(generation);
@@ -1421,13 +1503,9 @@ impl ChatOwner {
                         .map(|()| self.idle_stop())
                 }
             }
-            Ok(StopTarget::Preparing(_)) => {
-                self.finish(marker.ticket, Disposition::NoOp)
-                    .map(|()| OwnerStop {
-                        interrupted: true,
-                        run_id: None,
-                    })
-            }
+            Ok(StopTarget::Preparing(_)) => self
+                .finish(marker.ticket, Disposition::NoOp)
+                .map(|()| OwnerStop::new(true, None)),
             Ok(StopTarget::Idle) => self
                 .finish(marker.ticket, Disposition::NoOp)
                 .map(|()| self.idle_stop()),
@@ -1435,17 +1513,15 @@ impl ChatOwner {
                 .finish(marker.ticket, Disposition::Fenced)
                 .and_then(|()| Err(self.fenced_row())),
         };
-        completion.positioned();
+        completion.positioned(result.as_ref().is_ok_and(|stop| stop.interrupted), None);
+        let result = result.map(|stop| stop.with_abort(completion.abort.take()));
         if let Some(reply) = completion.reply.take() {
             let _ = reply.send(result);
         }
     }
 
     fn idle_stop(&self) -> OwnerStop {
-        OwnerStop {
-            interrupted: false,
-            run_id: None,
-        }
+        OwnerStop::new(false, None)
     }
 
     fn retire_attempt(&self) {

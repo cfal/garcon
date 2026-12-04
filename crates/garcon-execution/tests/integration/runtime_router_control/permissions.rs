@@ -393,6 +393,7 @@ async fn retires_the_permission_control_without_recording_success_after_uncertai
                 assert_eq!(f.responses().len(), 1);
                 assert_eq!(f.activity(), Some(ChatActivityStatus::Working));
                 assert_eq!(*f.actions.borrow(), ["claimed"]);
+                f.ledger.drain_commit_notifications().await;
                 assert!(f.feed.current_snapshot(CHAT).unwrap().rows.is_empty());
                 assert_eq!(f.rows(), ["permission-requested"]);
                 f.cancel(FIRST);
