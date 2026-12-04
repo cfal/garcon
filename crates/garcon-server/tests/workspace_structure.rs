@@ -1099,20 +1099,45 @@ const THIN_MAINS: [&str; 2] = [
     "garcon-controller/src/main.rs",
 ];
 
+const MUSL_ALLOCATOR: &str = concat!(
+    "#[cfg(target_env = \"musl\")]\n",
+    "#[global_allocator]\n",
+    "static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;\n",
+);
+
+fn assert_thin_main(path: &str, main: &str) {
+    // The allocator is a whole-program link choice, not startup logic.
+    let (before, after) = main
+        .split_once(MUSL_ALLOCATOR)
+        .filter(|(before, _)| before.is_empty() || before.ends_with('\n'))
+        .unwrap_or((main, ""));
+    let code_lines = before
+        .lines()
+        .chain(after.lines())
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
+        .count();
+    assert!(
+        code_lines <= 5,
+        "{path} has {code_lines} lines of code; startup belongs in the library"
+    );
+}
+
 #[test]
 fn single_role_binaries_stay_thin_mains() {
     for path in THIN_MAINS {
         let main = std::fs::read_to_string(crates_root().join(path))
             .unwrap_or_else(|error| panic!("{path} must exist: {error}"));
-        let code_lines = main
-            .lines()
-            .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
-            .count();
-        assert!(
-            code_lines <= 5,
-            "{path} has {code_lines} lines of code; startup belongs in the library"
-        );
+        assert_thin_main(path, &main);
     }
+}
+
+#[test]
+#[should_panic(expected = "planted main has 6 lines of code; startup belongs in the library")]
+fn musl_allocator_does_not_exempt_extra_startup_logic() {
+    let main = format!(
+        "{MUSL_ALLOCATOR}\nfn main() {{\n    let args = args();\n    let state = init(args);\n    audit(&state);\n    run(state);\n}}\n"
+    );
+    assert_thin_main("planted main", &main);
 }
 
 #[test]

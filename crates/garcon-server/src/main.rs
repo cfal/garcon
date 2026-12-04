@@ -4,6 +4,10 @@ mod combined_server;
 
 use std::process::ExitCode;
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     garcon_controller::server::install_panic_hook();
     let mut args = std::env::args().skip(1);
