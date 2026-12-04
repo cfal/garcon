@@ -8,7 +8,7 @@ import { parseLane, type Lane } from './suite-lanes.js';
 import { traceCaptureOutcomes, type OriginalOnlyTest } from './suite-outcomes.js';
 import { scopedOriginalOnlyTraceTitles } from './suite-trace-check.js';
 import { decodeTraceTests } from './trace-storage.js';
-import { parseTraceExclusions } from './trace-unstable.js';
+import { isUnstableOriginal, parseTraceExclusions } from './trace-unstable.js';
 import { RAW_CAPTURE_PROOF, readRawCaptureEvidence, readTraces, unfurledTracePayloads } from './traces.js';
 import { childPath, firstDifference, isObject, type Json } from './wildcard.js';
 
@@ -157,7 +157,7 @@ async function verifiedCapture(directory: string, lane: Lane, stack: 'original' 
   const { xml, launchLog, traceFiles, digests } = await readRawCaptureEvidence(trace, join(directory, reports[0]!.name));
   const failures: JunitFailure[] = [];
   const outcomes = parseJunit(xml, failures);
-  const { rejection, allOriginalOnly, hasOriginalOnly } = traceCaptureOutcomes({ outcomes, failures }, stack === 'rust' ? originalOnly : []);
+  const { rejection, allOriginalOnly } = traceCaptureOutcomes({ outcomes, failures }, stack === 'rust' ? originalOnly : []);
   if (!/<\/testsuites>\s*$/.test(xml) || rejection || (!allOriginalOnly && ![...outcomes.values()].some(values => values.includes('pass')))) {
     throw new Error('incomplete or failing JUnit report');
   }
@@ -167,7 +167,7 @@ async function verifiedCapture(directory: string, lane: Lane, stack: 'original' 
   }
   const launches = new Set(launchLog.trimEnd().split('\n').filter(Boolean));
   const allows = (label: string) => /^(controller|worker|cli):(original|rust)$/.test(label)
-    && (label.endsWith(`:${stack}`) || (stack === 'rust' && hasOriginalOnly));
+    && (label.endsWith(`:${stack}`) || allOriginalOnly);
   if ([...launches].some(label => !allows(label))
     || (!allOriginalOnly && (!launches.has(`controller:${stack}`) || (lane !== 'local' && !launches.has(`worker:${stack}`))))) {
     throw new Error('launch evidence does not match the lane and stack');
@@ -222,7 +222,8 @@ export async function auditLane(repo: string, head: string, raw: string, report:
     };
     const originalOnly = await policy('suite-original-only') as unknown as OriginalOnlyTest[];
     const exclusions = parseTraceExclusions(await policy('trace-unstable'), lane);
-    for (const suite of new Set([...goldens.keys(), ...manifest.suites, ...retained])) {
+    const unstableOriginalSuites = exclusions.filter(isUnstableOriginal).map(entry => entry.suite);
+    for (const suite of new Set([...goldens.keys(), ...unstableOriginalSuites, ...manifest.suites, ...retained])) {
       if (!manifest.suites.has(suite)) problems.push(`${lane} :: ${suite}: not listed in the traced-run manifest`);
       if (!retained.has(suite)) {
         problems.push(`${lane} :: ${suite}: retained trace capture is missing`);
