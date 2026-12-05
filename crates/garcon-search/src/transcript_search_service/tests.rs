@@ -1454,6 +1454,7 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
             let service = service(dir.path(), Rc::new(Logs::default()));
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
+            let initial = service.begin_resync(1).unwrap();
             service
                 .sync_chat(sync_request(
                     CHAT,
@@ -1465,10 +1466,22 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
                 ))
                 .await
                 .unwrap();
-            let resyncs = Rc::new(Cell::new(0));
-            let count = resyncs.clone();
+            initial.chat_settled().unwrap();
+            initial.complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+            assert_eq!(service.status().chats.indexed, 1);
+
+            let observed = Rc::new(RefCell::new(Vec::new()));
+            let statuses = observed.clone();
+            let _listener = service.on_status_changed(Rc::new(move |status| {
+                statuses
+                    .borrow_mut()
+                    .push((status.phase, status.chats.indexed));
+            }));
+            let resync_entry = Rc::new(RefCell::new(None));
+            let entry = resync_entry.clone();
             service.set_resync_handler(Rc::new(move || {
-                count.set(count.get() + 1);
+                entry.replace(Some(observed.borrow().clone()));
                 Box::pin(async { Ok(()) })
             }));
             let old_readers = service
@@ -1483,8 +1496,14 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
                     .unwrap();
             }
             service.indexer.retire();
+            eventually(|| resync_entry.borrow().is_some()).await;
+            assert_eq!(
+                resync_entry.take().unwrap(),
+                [(TranscriptSearchPhase::Degraded, 1)],
+                "recreated index must not publish Ready with the previous database's count",
+            );
             eventually(|| {
-                resyncs.get() == 1
+                service.status().chats.indexed == 0
                     && service.readers.slots.iter().all(|slot| {
                         slot.worker
                             .worker()
@@ -1492,6 +1511,8 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
                     })
             })
             .await;
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Degraded);
+            assert_eq!(service.status().chats.unindexed, 1);
             assert!(old_readers.iter().all(|old| !old.available()));
             assert!(service.chat_states().await.unwrap().is_empty());
             assert_eq!(
@@ -1503,6 +1524,22 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
                     .total,
                 0
             );
+            let rebuild = service.begin_resync(1).unwrap();
+            service
+                .sync_chat(sync_request(
+                    CHAT,
+                    1,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: vec![row(1, "Synthetic replacement.")],
+                        advance_to: 1,
+                    }],
+                ))
+                .await
+                .unwrap();
+            rebuild.chat_settled().unwrap();
+            rebuild.complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+            assert_eq!(service.status().chats.indexed, 1);
             service.close().await;
         })
         .await;

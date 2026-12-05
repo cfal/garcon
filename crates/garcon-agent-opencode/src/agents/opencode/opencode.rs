@@ -335,7 +335,7 @@ impl OpenCodeRuntime {
                     move |failure, generation| {
                         weak.upgrade().map_or_else(
                             || async {}.boxed_local(),
-                            |runtime| runtime.retire_after_reader_panic(failure, generation),
+                            |runtime| runtime.retire_after_reader_failure(failure, generation),
                         )
                     }
                 }),
@@ -639,7 +639,7 @@ impl OpenCodeRuntime {
         });
     }
 
-    fn retire_after_reader_panic(
+    fn retire_after_reader_failure(
         self: &Rc<Self>,
         failure: SharedError,
         generation: Option<u64>,

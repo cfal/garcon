@@ -28,7 +28,7 @@ use tokio::{
 use super::{
     request_control::OpenCodeTimeoutError,
     sdk_client::OpenCodeClient,
-    sse_events::{SseEvent, stream_global_events},
+    sse_events::{OpenCodeSseFrameTooLarge, SseEvent, stream_global_events},
 };
 use crate::errors::{error, error_of, shared_error};
 use crate::logging::log_fields;
@@ -67,7 +67,7 @@ pub struct OpenCodeGlobalEventListenerOptions {
     pub close_unavailable_instance_if_idle: Rc<dyn Fn() -> bool>,
     pub confirm_event_delivery: ConfirmEventDelivery,
     pub handle_event: HandleEvent,
-    /// Retires the instance whose reader panicked, failing its running turns;
+    /// Retires the instance whose reader cannot continue, failing its running turns;
     /// the next demand starts a replacement.
     pub retire_instance: RetireInstance,
 }
@@ -360,6 +360,13 @@ impl OpenCodeGlobalEventListener {
         .await;
         match read {
             Ok(Ok(())) => reader.disarm(),
+            Ok(Err(failure)) if failure.is::<OpenCodeSseFrameTooLarge>() => {
+                // The envelope was never decoded, so no session can safely
+                // continue on this process-wide stream.
+                let failure = garcon_base::errors::share_error(failure);
+                self.reject_generation(attempt.generation, failure.clone());
+                reader.failure.replace(Some(failure));
+            }
             Ok(Err(failure)) => {
                 self.stream_failed(
                     &attempt,
