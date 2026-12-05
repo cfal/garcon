@@ -379,6 +379,85 @@ pub(crate) async fn fixture(
 }
 
 #[tokio::test]
+async fn fork_promotes_the_seed_and_removes_it_if_cancelled_before_registration() {
+    LocalSet::new()
+        .run_until(async {
+            for cancelled in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let (mut service, _, source) = fixture(root.path(), ForkMode::Native, false).await;
+                let ledger_root = root.path().join("managed-ledger");
+                service.ledger = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        ledger_root.to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let target_id = parse_chat_id(&json!(TARGET)).unwrap();
+                let target = service
+                    .ledger
+                    .reserve_prospective_chat(&target_id)
+                    .await
+                    .unwrap();
+                let key = target.key().clone();
+                let view = service
+                    .ledger
+                    .seed_current_view(
+                        target.key(),
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let database = ledger_root.join(target_id.as_str()).join("ledger.sqlite");
+                assert!(database.is_file());
+                assert!(!service.registry.has_chat(&target_id));
+                let signal = CancellationToken::new();
+                if cancelled {
+                    signal.cancel();
+                }
+                let result = service
+                    .register_seeded_fork(
+                        target.key(),
+                        &view.view_id,
+                        NewChatRegistryEntry {
+                            id: target_id.clone(),
+                            entry: source.entry,
+                        },
+                        TranscriptReadSignal::new(&signal),
+                    )
+                    .await;
+                drop(target);
+                if cancelled {
+                    assert!(
+                        result
+                            .unwrap_err()
+                            .is::<garcon_base::keyed_lock::LockAborted>()
+                    );
+                    assert!(!service.registry.has_chat(&target_id));
+                    assert!(!database.parent().unwrap().exists());
+                    assert!(service.ledger.probe_existing_pinned(&key).await.is_err());
+                } else {
+                    result.unwrap();
+                    assert!(service.registry.has_chat(&target_id));
+                    assert!(service.ledger.capture_chat_key(&target_id).unwrap() == key);
+                    let pin = service.ledger.pin_installed(&key).unwrap();
+                    assert_eq!(
+                        service.ledger.current_view_for_pin(&key, &pin).unwrap(),
+                        Some(view)
+                    );
+                    drop(pin);
+                    service.ledger.delete_chat(&key).await.unwrap();
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_persistence() {
     LocalSet::new()
         .run_until(async {

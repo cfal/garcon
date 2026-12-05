@@ -108,6 +108,88 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
         .await;
 }
 
+#[tokio::test]
+async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration() {
+    tokio::task::LocalSet::new().run_until(async {
+        for cancelled in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let chats = ChatRegistry::open(root.path()).await.unwrap();
+            let settings = SettingsStore::open(workspace, Default::default()).await.unwrap();
+            let ledger_root = root.path().join("transcript-ledgers");
+            let store = Rc::new(TranscriptLedgerStore::new_managed(
+                ledger_root.to_str().unwrap(),
+                Default::default(),
+            ).unwrap());
+            let metadata = MetadataIndex::open(
+                chats.clone(),
+                Rc::new(garcon_chats::metadata_store::ledger_transcript_source::LedgerMetadataSource::new(store.clone())),
+                Default::default(),
+            ).await;
+            let id = ChatId::parse_str("1783725900000001").unwrap();
+            let target = store.reserve_prospective_chat(&id).await.unwrap();
+            let key = target.key().clone();
+            let preparation = StartPreparation {
+                chats: chats.clone(),
+                remove_failed_start: Rc::new(|_| unreachable!("Unregistered seed rollback")),
+                settings,
+                metadata,
+                transcript_store: store.clone(),
+                logger: Rc::new(garcon_base::log::create_logger("test")),
+                new_id: Rc::new(|| "synthetic-owner".into()),
+                entry: NewChatRegistryEntry::new(
+                    id.clone(), "synthetic".into(), "synthetic-model".into(), "/fixture".into(),
+                    ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
+                ),
+                title: None,
+                origin: ChatStartOrigin::AgentCommand,
+                command: "Synthetic snapshot".into(),
+                snapshot: None,
+                snapshot_target: Some(target),
+                signal: None,
+                registered: Cell::new(false),
+                seed_owned: Cell::new(false),
+                title_owned: Cell::new(false),
+                compensated: Cell::new(false),
+            };
+            let signal = CancellationToken::new();
+            let database = ledger_root.join(id.as_str()).join("ledger.sqlite");
+            let entered = Cell::new(false);
+            let active = || {
+                assert!(database.is_file());
+                assert!(!chats.has_chat(&id));
+                entered.set(true);
+                if cancelled {
+                    signal.cancel();
+                }
+                delegated::check_signal(Some(&signal))
+            };
+            let result = preparation.seed_and_register(&[], &DirectInputPreparationContext {
+                signal: &signal,
+                assert_admission_active: &active,
+            }).await;
+            assert!(entered.get(), "The seed must be committed before the admission check.");
+            if cancelled {
+                assert!(result.unwrap_err().is::<garcon_base::keyed_lock::LockAborted>());
+                assert!(!chats.has_chat(&id));
+                preparation.compensate().await.unwrap();
+                drop(preparation);
+                assert!(!database.parent().unwrap().exists());
+                assert!(store.probe_existing_pinned(&key).await.is_err());
+            } else {
+                result.unwrap();
+                drop(preparation);
+                assert!(chats.has_chat(&id));
+                assert!(store.capture_chat_key(&id).unwrap() == key);
+                let pin = store.pin_installed(&key).unwrap();
+                assert!(store.current_view_for_pin(&key, &pin).unwrap().is_some());
+                drop(pin);
+                store.delete_chat(&key).await.unwrap();
+            }
+        }
+    }).await;
+}
+
 #[test]
 fn start_acceptance_fingerprints_raw_intent_like_bun() {
     replay(

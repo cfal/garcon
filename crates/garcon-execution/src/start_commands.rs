@@ -692,6 +692,77 @@ struct StartPreparation {
     compensated: Cell<bool>,
 }
 
+impl StartPreparation {
+    fn entry_with_boundary(&self) -> NewChatRegistryEntry {
+        let binding = create_preamble_boundary_binding(
+            if self.snapshot.is_some() {
+                LifecyclePreambleBoundaryKind::Fork
+            } else {
+                LifecyclePreambleBoundaryKind::NewChat
+            },
+            (self.new_id)(),
+        );
+        let mut entry = self.entry.clone();
+        entry.entry.agent_ownership_epoch = binding.agent_ownership_epoch;
+        entry.entry.pending_preamble_boundary = Some(binding.pending_preamble_boundary);
+        entry
+    }
+
+    async fn seed_and_register(
+        &self,
+        rows: &[garcon_ledger::contracts::LedgerRowDraft],
+        context: &DirectInputPreparationContext<'_>,
+    ) -> ExecutionOperationResult<()> {
+        let target = self
+            .snapshot_target
+            .as_ref()
+            .ok_or("Snapshot target is not reserved")?;
+        self.seed_owned.set(true);
+        let seeded = self
+            .transcript_store
+            .seed_current_view(
+                target.key(),
+                garcon_ledger::store::InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: rows.len() as u64 + 1,
+                    rows,
+                },
+            )
+            .await?;
+        let pin = self
+            .transcript_store
+            .probe_existing_pinned(target.key())
+            .await?
+            .ok_or("Seeded snapshot target is no longer available")?;
+        delegated::check_signal(self.signal.as_ref())?;
+        delegated::check_signal(Some(context.signal))?;
+        (context.assert_admission_active)()?;
+        let id = &self.entry.id;
+        if self.chats.has_chat(id) {
+            return Err(validation(
+                ErrorCode::CHAT_ID_COLLISION,
+                "Snapshot target already exists",
+                409,
+            )
+            .into());
+        }
+        if self
+            .transcript_store
+            .current_view_for_pin(target.key(), &pin)?
+            .as_ref()
+            .is_none_or(|view| view.view_id != seeded.view_id)
+        {
+            return Err("Seeded snapshot target changed before registration".into());
+        }
+        if self.transcript_store.register_chat_key(id)? != *target.key() {
+            return Err("Snapshot registration did not promote the seeded ledger".into());
+        }
+        self.registered
+            .set(self.chats.add_chat(self.entry_with_boundary())?);
+        Ok(())
+    }
+}
+
 #[async_trait(?Send)]
 impl DirectInputPreparation for StartPreparation {
     fn operation(&self) -> DirectInputPreparationOperation {
@@ -731,30 +802,11 @@ impl DirectInputPreparation for StartPreparation {
                 )
                 .into());
             }
-            self.seed_owned.set(true);
-            self.transcript_store
-                .seed_current_view(
-                    target.key(),
-                    garcon_ledger::store::InitializeViewInput {
-                        view_id: None,
-                        content_start_ordinal: rows.len() as u64 + 1,
-                        rows: &rows,
-                    },
-                )
-                .await?;
+            self.seed_and_register(&rows, &context).await?;
+        } else {
+            self.registered
+                .set(self.chats.add_chat(self.entry_with_boundary())?);
         }
-        let binding = create_preamble_boundary_binding(
-            if self.snapshot.is_some() {
-                LifecyclePreambleBoundaryKind::Fork
-            } else {
-                LifecyclePreambleBoundaryKind::NewChat
-            },
-            (self.new_id)(),
-        );
-        let mut entry = self.entry.clone();
-        entry.entry.agent_ownership_epoch = binding.agent_ownership_epoch;
-        entry.entry.pending_preamble_boundary = Some(binding.pending_preamble_boundary);
-        self.registered.set(self.chats.add_chat(entry)?);
         if !self.registered.get() {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
