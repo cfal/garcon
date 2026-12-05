@@ -38,7 +38,12 @@ async fn passive_checkpoint_failure_does_not_leave_a_close_fence() {
             .await;
         assert!(matches!(outcome, CloseOutcome::ClosedCheckpointFailed(_)));
         store.finish_close(&ticket, Some(outcome)).unwrap();
-        drop(store.ensure_open_pinned(&key).await.unwrap());
+        drop(
+            store
+                .ensure_open_pinned(&key)
+                .await
+                .expect("a PASSIVE-only failure must not fence reopen"),
+        );
     })
     .await;
 }
@@ -72,6 +77,15 @@ async fn explicit_retry_clears_only_its_failed_physical_close_fence() {
             assert!(matches!(outcome, CloseOutcome::CloseFailed { .. }));
             let busy = store.finish_close(&eviction, Some(outcome)).unwrap_err();
             assert!(busy.is::<SqliteError>());
+            assert!(
+                !store
+                    .state
+                    .borrow()
+                    .connections
+                    .open_failures
+                    .contains_key(chat),
+                "a close failure must not be recorded as an open failure"
+            );
             assert_eq!(
                 safe_fence_diagnostic(
                     store
@@ -107,13 +121,17 @@ async fn explicit_retry_clears_only_its_failed_physical_close_fence() {
                         .ensure_open_pinned(&key)
                         .await
                         .err()
-                        .unwrap()
+                        .expect("explicit close must preserve the read fence")
                         .is::<LedgerError>()
                 );
             } else {
                 let pin = store.ensure_open_pinned(&key).await.unwrap();
                 assert_eq!(store.current_view_for_pin(&key, &pin).unwrap(), None);
-                assert_eq!(store.write(chat, |_| Ok(())).is_err(), write_fenced);
+                assert_eq!(
+                    store.write(chat, |_| Ok(())).is_err(),
+                    write_fenced,
+                    "explicit close must preserve the write fence"
+                );
             }
         }
     })
@@ -165,7 +183,11 @@ async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
         assert!(reported.is::<SqliteError>());
         assert_eq!(reported.to_string(), message);
         assert_eq!(
-            stale_b.await.err().unwrap().downcast_ref(),
+            stale_b
+                .await
+                .err()
+                .expect("the proven-closed healthy key must be retired")
+                .downcast_ref(),
             Some(&Admission::Retired)
         );
         let fresh_b = store.capture_chat_key("b").unwrap();
@@ -209,7 +231,7 @@ async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
                 .ensure_open_pinned(&a)
                 .await
                 .err()
-                .unwrap()
+                .expect("the failed key must be retired after the physical retry")
                 .downcast_ref(),
             Some(&Admission::Retired)
         );
