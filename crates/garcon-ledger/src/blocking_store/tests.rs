@@ -325,12 +325,12 @@ fn on_both_runtimes<F: Future<Output = ()>>(case: impl Fn() -> F) {
 }
 
 /// The process-wide storage gate recorder, whose loop counters observe SQLite
-/// opens, closes and handle destruction on a thread marked as the loop.
+/// opens, closes and handle destruction on a thread marked as the loop. The
+/// counters are shared by the whole process, so a test that drives lifecycle
+/// work on a marked loop of its own runs in a child process.
 #[cfg(feature = "test-support")]
 fn storage_gate() -> &'static crate::storage_gate::Recorder {
-    static RECORDER: std::sync::OnceLock<&'static crate::storage_gate::Recorder> =
-        std::sync::OnceLock::new();
-    RECORDER.get_or_init(crate::storage_gate::Recorder::install)
+    crate::storage_gate::Recorder::shared()
 }
 
 #[cfg(feature = "test-support")]
