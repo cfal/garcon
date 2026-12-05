@@ -52,7 +52,7 @@ function watchCandidates(directory: string) {
       for (;;) {
         let size: number;
         try {
-          size = readSync(fd, buffer, 0, buffer.length);
+          size = readSync(fd, buffer, 0, buffer.length, null);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'EAGAIN') return records;
           throw error;
