@@ -3,7 +3,8 @@
 // and replays it against the original or native build, following rust-anything's record/replay
 // model. See docs/rust/README.md.
 
-import { open, readFile, writeFile } from 'node:fs/promises';
+import { open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bunCheck, pinnedBunVersion } from './src/bun-version.js';
@@ -126,6 +127,20 @@ if (bun.refuse) {
   process.exit(2);
 }
 if (bun.warning) console.error(`warning: ${bun.warning}`);
+
+// Scenario paths are normalized in bodies and snapshots, but HEAD lengths describe the wire bytes.
+const recordedTempRoot = '/tmp';
+const tempRoot = await realpath(tmpdir());
+const recordedBytes = Buffer.byteLength(recordedTempRoot);
+const tempBytes = Buffer.byteLength(tempRoot);
+const tempJsonBytes = Buffer.byteLength(JSON.stringify(tempRoot)) - 2;
+if (tempBytes !== recordedBytes || tempJsonBytes !== recordedBytes) {
+  console.error(`Cannot ${command} scenarios: the recordings assume a ${recordedBytes}-byte temporary root (${recordedTempRoot}), `
+    + `but ${JSON.stringify(tempRoot)} is ${tempBytes} bytes (${tempJsonBytes} in JSON). `
+    + 'The root length affects recorded HEAD Content-Length values. Use TMPDIR=/tmp on Linux.');
+  process.exit(2);
+}
+
 if (command === 'record') {
   await record(values.scenario);
 } else {

@@ -18,6 +18,8 @@ mod read_fold_matrix;
 mod registry_session_cache;
 mod resend_restart;
 mod scheduled_start;
+#[cfg(any(target_os = "linux", windows))]
+mod storage_decision_gate;
 mod tickets;
 mod transcript_publication;
 
@@ -73,7 +75,7 @@ use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::{chat_surface::StartupObserver, config::ServerConfig, test_support::WatchdogPhases};
+use crate::{config::ServerConfig, test_support::WatchdogPhases};
 
 use super::{Controller, ControllerResources, bind_listener, config};
 use provider::{AGENT, Local, MODEL, Provider, session, settings};
@@ -89,16 +91,12 @@ async fn start_with_repair_gate(
     local: Rc<dyn ExecutionRuntimeApi>,
     repair: Option<oneshot::Receiver<()>>,
 ) -> Controller {
+    let mut resources = ControllerResources::default();
+    resources.startup_observer.repair = repair;
     Controller::start_with_resources(
         config,
         async move |_| Ok(Some(local)),
-        ControllerResources {
-            startup_observer: StartupObserver {
-                repair,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
+        resources,
         Rc::new(create_logger("server")),
         bind_listener,
     )

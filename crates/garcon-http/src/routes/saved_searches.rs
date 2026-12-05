@@ -8,7 +8,7 @@ use garcon_base::{
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, clock::to_iso_string, json::as_number, trim};
-use garcon_stores::settings::{SavedChatSearch, SavedSearchPatch, SettingsStore};
+use garcon_stores::settings::{LocalSettingsStore, SavedChatSearch, SavedSearchPatch};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -22,14 +22,14 @@ use crate::{
 };
 
 pub fn create_saved_search_routes(
-    settings: &Rc<SettingsStore>,
+    settings: &Rc<LocalSettingsStore>,
     clock: Rc<dyn Clock>,
 ) -> RouteMap<Route> {
     create_saved_search_routes_with_id(settings, clock, Rc::new(|| Uuid::new_v4().to_string()))
 }
 
 fn create_saved_search_routes_with_id(
-    settings: &Rc<SettingsStore>,
+    settings: &Rc<LocalSettingsStore>,
     clock: Rc<dyn Clock>,
     new_id: Rc<dyn Fn() -> String>,
 ) -> RouteMap<Route> {
@@ -120,7 +120,7 @@ struct Success {
 }
 
 async fn mutate(
-    settings: &Rc<SettingsStore>,
+    settings: &Rc<LocalSettingsStore>,
     clock: &dyn Clock,
     new_id: &dyn Fn() -> String,
     action: Mutation,
@@ -160,7 +160,7 @@ async fn mutate(
 }
 
 async fn create(
-    settings: &Rc<SettingsStore>,
+    settings: &Rc<LocalSettingsStore>,
     clock: &dyn Clock,
     new_id: &dyn Fn() -> String,
     body: &Value,
@@ -206,7 +206,7 @@ async fn create(
     )?)
 }
 
-async fn update(settings: &Rc<SettingsStore>, clock: &dyn Clock, body: &Value) -> RouteResult {
+async fn update(settings: &Rc<LocalSettingsStore>, clock: &dyn Clock, body: &Value) -> RouteResult {
     let id = coerced_nonempty_string(&body["id"]);
     if id.is_empty() {
         return Ok(bad_request("id is required"));

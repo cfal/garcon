@@ -549,6 +549,11 @@ impl TranscriptLedgerStore {
     pub fn checkpoint_for_handoff(&self, chat_id: &str) -> LedgerResult<LedgerCheckpoint> {
         self.write(chat_id, |entry| {
             let current = require_current(entry)?;
+            #[cfg(feature = "test-support")]
+            let timing = crate::storage_gate::enter_io(
+                crate::storage_gate::IoKind::FullCheckpoint,
+                &entry.db,
+            );
             let checkpoint = run_query(|| {
                 entry
                     .db
@@ -560,7 +565,12 @@ impl TranscriptLedgerStore {
                         ))
                     })
                     .optional()
-            })?;
+            });
+            #[cfg(feature = "test-support")]
+            if let Some(timing) = timing {
+                timing.finish(matches!(checkpoint, Ok(Some((0, log, done))) if log == done));
+            }
+            let checkpoint = checkpoint?;
             let Some((busy_frames, log_frames, checkpointed_frames)) = checkpoint else {
                 return Err(
                     LedgerError::Schema("Transcript checkpoint returned no result".into()).into(),
@@ -809,9 +819,15 @@ fn append_notice(
 ) -> LedgerResult<LedgerRow> {
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
-    run_transaction(&entry.db, || {
-        insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
-    })?;
+    let append = || {
+        run_transaction(&entry.db, || {
+            insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
+        })
+    };
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::around_append(&rows[0], append)?;
+    #[cfg(not(feature = "test-support"))]
+    append()?;
     entry.next_ordinal += 1;
     // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))

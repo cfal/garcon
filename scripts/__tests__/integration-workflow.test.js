@@ -9,6 +9,38 @@ const workflow = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/in
 const lane = workflow.jobs['chromium-e2e-shard'];
 const gate = workflow.jobs['chromium-e2e'];
 
+test('native parity requires both named OpenCode permission-limit cases in all three lanes', () => {
+  const native = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-parity.yml'), 'utf8'));
+  const steps = native.jobs['rust-parity'].steps;
+  const build = steps.find(step => step.run === 'cargo build --locked --release --workspace');
+  const step = steps.find(step => step.name === 'Verify OpenCode pending request limits on the native stack');
+  expect(build).toBeDefined();
+  expect(steps.indexOf(step)).toBeGreaterThan(steps.indexOf(build));
+  expect(step).toEqual({
+    name: 'Verify OpenCode pending request limits on the native stack',
+    env: { GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust', NO_COLOR: '1' },
+    run: String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+suite='scripted OpenCode pending request limit'
+questions='rejects only the excess question and refills the slot on the same turn'
+approvals='auto-denies the excess approval and shows the native cascade at turn settlement'
+for lane in in-process remote-controller-dials remote-executor-dials; do
+  log="$RUNNER_TEMP/opencode-permission-limit-$lane.log"
+  GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \
+    integration-tests/tests/server/opencode-scripted-permission-limit.test.ts \
+    -t "($questions|$approvals)$" 2>&1 | tee "$log"
+  grep -Fq "(pass) $suite > $questions [" "$log"
+  grep -Fq "(pass) $suite > $approvals [" "$log"
+  grep -Eq '^\s*2 pass\s*$' "$log"
+  if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then
+    echo 'No native OpenCode permission-limit case may be skipped' >&2
+    exit 1
+  fi
+done
+`,
+  });
+});
+
 test('protocol integration typechecks on exactly one required matrix leg without a new dependency', () => {
   const protocol = workflow.jobs['server-integration-lane'];
   const matrix = protocol.strategy.matrix;

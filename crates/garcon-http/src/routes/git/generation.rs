@@ -40,7 +40,7 @@ use garcon_interface::{
     resources::ExecutorCallOptions,
 };
 use garcon_js::trim;
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -65,7 +65,7 @@ use super::{
 
 pub struct GitGenerationRoutes {
     pub executors: Rc<ExecutorManager>,
-    pub settings: Rc<SettingsStore>,
+    pub settings: Rc<LocalSettingsStore>,
     pub discovery: Rc<dyn GenerationDiscoveryAgents>,
     pub query: Rc<SingleQueryService>,
 }
@@ -167,7 +167,7 @@ pub fn create_git_generation_routes(deps: Rc<GitGenerationRoutes>) -> RouteMap<R
 }
 
 fn name_route(
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
     unrestricted: impl Fn(&str, &str) -> bool + 'static,
     query: impl AsyncFn(&str, &SingleQueryOptions<'_>) -> ExecutionOperationResult<String> + 'static,
@@ -207,7 +207,7 @@ pub(super) async fn failed_body_read_for_test() -> Box<dyn Error> {
 }
 
 fn commit_route(
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
     execution: Rc<dyn CommitGeneration>,
 ) -> Route {
@@ -242,7 +242,7 @@ async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
 }
 
 async fn generate_commit(
-    settings: &SettingsStore,
+    settings: &LocalSettingsStore,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
     execution: &dyn CommitGeneration,
     body: &Value,
@@ -429,7 +429,7 @@ fn commit_error(message: &'static str, status: f64, code: &'static str) -> Route
 }
 
 async fn generate_name(
-    settings: &SettingsStore,
+    settings: &LocalSettingsStore,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
     unrestricted: impl Fn(&str, &str) -> bool,
     run_query: impl AsyncFn(&str, &SingleQueryOptions<'_>) -> ExecutionOperationResult<String>,

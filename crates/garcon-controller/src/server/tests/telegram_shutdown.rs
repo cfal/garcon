@@ -1,7 +1,7 @@
 //! Telegram requests against the controller's own shutdown: it ends a request
 //! that is still reading Telegram, and drains the write a request has admitted.
 
-use std::{net::SocketAddr, path::Path, path::PathBuf, rc::Rc, time::Duration};
+use std::{net::SocketAddr, path::Path, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
 use garcon_js::json::parse;
@@ -154,8 +154,8 @@ async fn shutdown_drains_an_admitted_telegram_write_before_releasing_the_lease()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let script = Rc::new(TelegramScript::default());
-            let gate = Rc::new(WriteGate::default());
-            gate_next_store(Rc::clone(&gate));
+            let gate = Arc::new(WriteGate::default());
+            gate_next_store(Arc::clone(&gate));
             let Running {
                 controller,
                 address,

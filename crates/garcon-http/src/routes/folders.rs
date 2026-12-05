@@ -5,7 +5,9 @@ use std::rc::Rc;
 use garcon_base::errors::{ErrorInput, js_string};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, clock::to_iso_string, json::is_truthy, trim};
-use garcon_stores::settings::{ChatFolder, FolderPatch, SettingsStore, sanitize_folder_filter};
+use garcon_stores::settings::{
+    ChatFolder, FolderPatch, LocalSettingsStore, sanitize_folder_filter,
+};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -44,7 +46,10 @@ struct Success {
     success: bool,
 }
 
-pub fn create_folder_routes(settings: &Rc<SettingsStore>, clock: Rc<dyn Clock>) -> RouteMap<Route> {
+pub fn create_folder_routes(
+    settings: &Rc<LocalSettingsStore>,
+    clock: Rc<dyn Clock>,
+) -> RouteMap<Route> {
     let read = Route::new(Default::default(), {
         let settings = settings.clone();
         move |_, _, _| {
@@ -83,7 +88,7 @@ pub fn create_folder_routes(settings: &Rc<SettingsStore>, clock: Rc<dyn Clock>) 
 }
 
 async fn mutate(
-    settings: &Rc<SettingsStore>,
+    settings: &Rc<LocalSettingsStore>,
     clock: &dyn Clock,
     operation: Mutation,
     body: &Value,

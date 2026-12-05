@@ -16,6 +16,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use garcon_base::event_loop::report_slow_steps;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
@@ -68,12 +69,12 @@ use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::SystemClock;
 use garcon_stores::auth::passwords::BunPasswords;
-use garcon_stores::auth::service::AuthService;
+use garcon_stores::auth::service::LocalAuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
-use garcon_stores::telegram_settings_store::TelegramSettingsStore;
+use garcon_stores::telegram_settings_store::LocalTelegramSettingsStore;
 use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
 use tokio_util::sync::CancellationToken;
 
@@ -106,15 +107,21 @@ pub(crate) const TEST_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duratio
 pub struct Controller {
     pub address: SocketAddr,
     pub instance_id: String,
-    lease: ControllerLease,
     listener: RunningListener,
-    cli_stop: CancellationToken,
-    cli_listener: tokio::task::JoinHandle<Result<(), garcon_http::cli_listener::CloseError>>,
+    cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
+    // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
+    lease: ControllerLease,
     lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
     logger: Rc<dyn Logger>,
+}
+
+struct StartingController {
+    // A cancelled bind must drop opened resources while still holding the lease.
+    resources: ControllerResources,
+    lease: ControllerLease,
 }
 
 /// Runs the controller-only binary on its server thread, without a Local executor.
@@ -242,7 +249,7 @@ impl Controller {
         start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-        mut resources: ControllerResources,
+        resources: ControllerResources,
         logger: Rc<dyn Logger>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
@@ -267,15 +274,16 @@ impl Controller {
             }),
         )
         .await?;
-        let shutting_down = Rc::new(Cell::new(false));
-        let activities = resources.activities.clone();
+        let mut startup = StartingController { resources, lease };
+        let shutting_down = startup.resources.shutting_down.clone();
+        let activities = startup.resources.activities.clone();
         let result = bind_controller(
             &config,
-            &lease,
+            &startup.lease,
             Rc::clone(&shutting_down),
             &logger,
             start_local,
-            &mut resources,
+            &mut startup.resources,
             bind,
         )
         .await;
@@ -289,16 +297,17 @@ impl Controller {
             Ok(values) => values,
             Err(error) => {
                 shutting_down.set(true);
-                if let Err(cleanup) = resources.close(None, logger.as_ref()).await {
+                if let Err(cleanup) = startup.resources.close(None, None, logger.as_ref()).await {
                     logger.warn(&format!("Failed to clean up controller startup: {cleanup}"));
                 }
-                if let Err(release) = lease.release().await {
+                if let Err(release) = startup.lease.release().await {
                     logger.warn(&format!("Failed to release workspace lease: {release}"));
                 }
                 return Err(error);
             }
         };
-        resources.event_loop_reporting = Some(observe_event_loop(&activities, logger.clone()));
+        startup.resources.event_loop_reporting =
+            Some(observe_event_loop(&activities, logger.clone()));
         let listener_shutdown = CancellationToken::new();
         let cli_stop = CancellationToken::new();
         let cli_listener = tokio::task::spawn_local({
@@ -322,6 +331,10 @@ impl Controller {
                 }
             }
         });
+        let cli_listener = RunningListener {
+            task: cli_listener,
+            stop: cli_stop,
+        };
         let router = Rc::new(router);
         let listener = tokio::task::spawn_local({
             let stop = listener_shutdown.clone();
@@ -353,6 +366,10 @@ impl Controller {
                 }
             }
         });
+        let listener = RunningListener {
+            task: listener,
+            stop: listener_shutdown,
+        };
         log_server_ready(
             &logger.as_ref(),
             ServerListener {
@@ -362,23 +379,19 @@ impl Controller {
                 base_path: Some(&config.base_path),
             },
         );
-        if let Some(chats) = &resources.chats {
+        if let Some(chats) = &startup.resources.chats {
             chats.repair_metadata(
                 #[cfg(test)]
-                resources.startup_observer.repair.take(),
+                startup.resources.startup_observer.repair.take(),
             );
         }
         Ok(Self {
             address,
             instance_id,
-            lease,
-            listener: RunningListener {
-                task: listener,
-                stop: listener_shutdown,
-            },
-            cli_stop,
+            listener,
             cli_listener,
-            resources,
+            resources: startup.resources,
+            lease: startup.lease,
             lease_lost,
             fatal_shutdown,
             shutting_down,
@@ -421,15 +434,17 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
-        self.cli_stop.cancel();
+        self.cli_listener.stop.cancel();
         let cleanup = self
             .resources
-            .close(Some(self.listener), self.logger.as_ref())
+            .close(
+                Some(self.listener),
+                Some(self.cli_listener),
+                self.logger.as_ref(),
+            )
             .await;
-        let cli = self.cli_listener.await;
         let lease = self.lease.release().await;
         cleanup?;
-        cli??;
         lease?;
         Ok(())
     }
@@ -484,15 +499,16 @@ async fn bind_controller(
     let activities = &resources.activities;
     let instance_id = uuid::Uuid::new_v4().to_string();
     open_workspace(lease.workspace_dir()).await?;
-    let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
+    let shared_clock: Arc<dyn garcon_js::Clock + Send + Sync> = Arc::new(SystemClock);
     #[cfg(test)]
-    let clock = resources.clock.take().unwrap_or(clock);
-    let store = AuthAccountStore::open(&config.config_dir, clock.clone()).await?;
-    let auth = Rc::new(AuthService::new(
+    let shared_clock = resources.clock.take().unwrap_or(shared_clock);
+    let clock: Rc<dyn garcon_js::Clock> = Rc::new(shared_clock.clone());
+    let store = AuthAccountStore::open(&config.config_dir, shared_clock.clone()).await?;
+    let auth = Rc::new(LocalAuthService::new(
         store,
-        AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
-        Rc::new(BunPasswords),
-        clock.clone(),
+        AuthTokens::new(config.jwt_token_expiry.clone(), shared_clock.clone()),
+        Arc::new(BunPasswords),
+        shared_clock.clone(),
     ));
     let auth_routes = resources.auth_routes.insert(AuthRoutes::new(
         auth.clone(),
@@ -506,7 +522,8 @@ async fn bind_controller(
     let providers = resources
         .providers
         .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
-    let telegram = Rc::new(TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?);
+    let telegram =
+        Rc::new(LocalTelegramSettingsStore::open(&config.config_dir, shared_clock).await?);
     let canvases = resources.canvases.insert(CanvasStore::new(
         &lease.workspace_dir().to_string_lossy(),
         clock.clone(),
@@ -801,7 +818,7 @@ async fn bind_controller(
             server_instance_id: Some(instance_id.clone()),
             shutting_down: shutting_down.clone(),
         },
-        Rc::new(HttpAuthentication::new(auth)),
+        Rc::new(HttpAuthentication::new(auth.shared())),
     )
     .with_activity_tracker(activities.clone())
     .with_workspace_writes(chats.http_workspace_writes.clone())
@@ -824,6 +841,10 @@ async fn bind_controller(
             activities.clone(),
         )));
     features.start()?;
+    #[cfg(test)]
+    if let Some(observe) = resources.before_listener_bind.take() {
+        observe(tickets.clone(), features.reviews());
+    }
     let (listener, address) = bind(config).await?;
     let cli_options = CliListenerOptions {
         web_origin: cli_web_origin(address)?,
@@ -890,6 +911,7 @@ mod tests {
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
+    mod shutdown_order;
     mod stalled_handoff;
     mod storage_startup;
     mod telegram_shutdown;
@@ -902,7 +924,7 @@ mod tests {
     use crate::config::{ConfigEnvironment, parse_server_config};
     use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
     use garcon_ipc::{Endpoint, RuntimeKind};
-    use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
+    use garcon_stores::settings::{LocalSettingsStore, LocalSettingsStoreOptions};
     use serde_json::Value;
     use tokio::fs;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1147,9 +1169,10 @@ mod tests {
                         "chat settings",
                         "providers",
                         "catalogs",
-                        "features",
                         "boards",
                         "canvases",
+                        "workspace writes drain",
+                        "features",
                         "tickets",
                     ]
                 );
@@ -2087,7 +2110,7 @@ mod tests {
 
             fs::create_dir_all(&config.workspace_dir).await.unwrap();
             open_workspace(Path::new(&config.workspace_dir)).await.unwrap();
-            let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
+            let settings = LocalSettingsStore::open(&config.workspace_dir, LocalSettingsStoreOptions::default()).await.unwrap();
             settings.save_settings(&serde_json::json!({
                 "ui":{"appIdentity":{"title":"  Tool & <Team>  "}},
                 "remoteSettingsVersion": 19,

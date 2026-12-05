@@ -1,6 +1,6 @@
 //! Builds the controller's public settings snapshot, as in `remote-snapshot.ts`.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
@@ -42,8 +42,8 @@ use crate::search::settings_coordinator::{
 };
 
 pub(crate) struct WorkspaceSettings {
-    pub settings: Rc<SettingsStore>,
-    pub telegram: Rc<TelegramSettingsStore>,
+    pub settings: Arc<SettingsStore>,
+    pub telegram: Arc<TelegramSettingsStore>,
     pub project_base_path: String,
     pub discovery: Rc<AgentGenerationSource>,
     pub directory: Rc<AgentDirectory>,

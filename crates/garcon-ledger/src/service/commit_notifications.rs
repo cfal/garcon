@@ -73,6 +73,10 @@ impl CommitNotifications {
             .pending
             .borrow_mut()
             .insert(chat.clone(), dispatch.clone());
+        #[cfg(feature = "test-support")]
+        if let TranscriptCommitEvent::Rows { rows, .. } = &event {
+            crate::storage_gate::registered(rows);
+        }
         let notifications = Rc::clone(self);
         self.dispatch_later(async move {
             if let Some(previous) = previous {

@@ -59,7 +59,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
         async (fixture) => {
           const chatId = fixture.newChatId();
           const prompt = 'OPENCODE_ULTRAFAST_PROMPT';
-          await fixture.client.startChat(
+          const started = await fixture.client.startChat(
             scriptedOpenCodeStartRequest({
               chatId,
               projectPath: fixture.dirs.project,
@@ -86,6 +86,10 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
             afterIndex: stopCursor,
             timeoutMs: LIVE_TURN_TIMEOUT_MS,
           });
+          expect(await fixture.client.waitForTurnTerminal(chatId, started.turnId, {
+            afterIndex: stopCursor,
+            timeoutMs: LIVE_TURN_TIMEOUT_MS,
+          })).toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted', turnId: started.turnId });
         },
         withOpenCodeProvider({
           npm: '@ai-sdk/openai',
@@ -200,7 +204,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
               await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
             },
           });
-          await fixture.client.runChat(
+          const replayTurn = await fixture.client.runChat(
             scriptedOpenCodeRunRequest({
               chatId,
               command: 'OPENCODE_XAI_REPLAY_PROMPT',
@@ -233,6 +237,11 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
             afterIndex: stopCursor,
             timeoutMs: LIVE_TURN_TIMEOUT_MS,
           });
+          if (!replayTurn.turnId) throw new Error('OpenCode replay did not return a turn identity');
+          expect(await fixture.client.waitForTurnTerminal(chatId, replayTurn.turnId, {
+            afterIndex: stopCursor,
+            timeoutMs: LIVE_TURN_TIMEOUT_MS,
+          })).toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
           testEnvironment.model.assertSettled();
         },
         {

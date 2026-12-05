@@ -24,6 +24,7 @@ export interface GarconProcessOptions {
   port?: number;
   probeListener?: boolean;
   onListenerReady?: (baseUrl: string) => void;
+  requestShutdown?: () => Promise<void>;
   launchPrefix?: readonly string[];
   onLogLine?: (line: string) => void;
 }
@@ -189,6 +190,7 @@ export class GarconProcess {
     ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
     private readonly configDir: string,
+    private readonly requestShutdown: (() => Promise<void>) | undefined,
     onLogLine?: (line: string) => void,
   ) {
     this.#child = child;
@@ -253,6 +255,7 @@ export class GarconProcess {
       ready,
       options.redactEnvironmentValues ? options.environment ?? {} : {},
       options.configDir,
+      options.requestShutdown,
       options.onLogLine,
     );
 
@@ -331,9 +334,10 @@ export class GarconProcess {
     }
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
-    this.#child.kill('SIGTERM');
     let exitCode: number;
     try {
+      if (this.requestShutdown) await this.requestShutdown();
+      else this.#child.kill('SIGTERM');
       exitCode = await withTimeout(
         this.#child.exited,
         15_000,

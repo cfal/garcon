@@ -15,12 +15,13 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
+use garcon_stores::settings::LocalSettingsStore;
 
 const PATH: &str = "/api/v1/app/generation/effective";
 type Hold = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
 struct Fixture {
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     hold: Cell<Option<Hold>>,
     fail: Cell<bool>,
 }
@@ -74,7 +75,7 @@ impl AppSettingsHost for Fixture {
         if self.fail.get() {
             return Err("synthetic private generation failure".into());
         }
-        read_effective_generation_settings(&self.settings, self).await
+        read_effective_generation_settings(&self.settings.shared(), self).await
     }
 
     async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
@@ -151,9 +152,10 @@ async fn effective_generation_captures_saved_settings_and_is_not_cacheable() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                .await
-                .unwrap();
+            let settings =
+                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                    .await
+                    .unwrap();
             let saved = |model| json!({"commitMessage": {"agentId": "codex", "model": model}});
             settings
                 .set_ui_settings(saved("before").as_object().unwrap())

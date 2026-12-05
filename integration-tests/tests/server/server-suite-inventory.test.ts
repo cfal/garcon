@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import fixtureOnlySuites from '../../../parity/suite-fixture-only.json';
 import nativeCounterparts from '../../../parity/suite-native-counterparts.json';
-import { selectServerSuites, serverSuiteName, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
+import { selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
 import { STARTUP_PREFERENCES_EXCEPTIONS } from '../../support/startup-preferences-inventory.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -34,6 +34,13 @@ test('server lanes share one inventory and new suites default to runtime parity'
     }
   }
   expect(remote).toEqual(local.filter(file => !SINGLE_RUN_SUITES[serverSuiteName(file)]));
+  for (const { suite, platform, reason } of Object.values(SERVER_TITLE_PLATFORM_LIMITS)) {
+    const file = `tests/server/${suite}.test.ts`;
+    expect(platform).toBe('linux');
+    expect(reason.length).toBeGreaterThan(20);
+    expect(local).toContain(file);
+    expect(remote).toContain(file);
+  }
   for (const name of ['chat-lifecycle', 'delegated-start-progress', 'garcon-cli', 'garcon-cli-add-row', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
     'shell-authoring', 'shell-continuity', 'shell-review-regressions']) {
     expect(remote).toContain(`tests/server/${name}.test.ts`);

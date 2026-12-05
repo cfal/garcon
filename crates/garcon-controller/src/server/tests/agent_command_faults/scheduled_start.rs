@@ -55,7 +55,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             )
             .unwrap();
             let local = Rc::new(Local::new(base, &provider));
-            let clock = Rc::new(ManualClock::new(fire_at - 1));
+            let clock = std::sync::Arc::new(ManualClock::new(fire_at - 1));
             let (resumed, launch) = oneshot::channel();
             provider.before_resume.set(Some(Box::new(move |request| {
                 assert_eq!(request.prompt, "Synthetic startup schedule");
@@ -63,6 +63,8 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             })));
             let turn = Rc::new(RefCell::new(None));
             let observed = turn.clone();
+            let mut resources = ControllerResources::default();
+            resources.clock.replace(clock.clone());
             let controller = Controller::start_with_resources(
                 config,
                 async move |_| {
@@ -70,10 +72,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                         local as Rc<dyn garcon_interface::execution_runtime::ExecutionRuntimeApi>,
                     ))
                 },
-                ControllerResources {
-                    clock: Some(clock.clone()),
-                    ..Default::default()
-                },
+                resources,
                 Rc::new(garcon_base::log::create_logger("server")),
                 async move |config| {
                     // The first tick completes a provider run while startup is still before bind.

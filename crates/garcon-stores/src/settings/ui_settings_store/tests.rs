@@ -1,3 +1,4 @@
+use crate::settings::LocalSettingsStore;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use garcon_base::subscription::Subscription;
@@ -5,11 +6,10 @@ use garcon_js::json::Opaque;
 use serde_json::{Map, Value, json};
 use tokio::task::LocalSet;
 
-use super::*;
-use crate::settings::{SettingsChange, SettingsStoreOptions};
+use crate::settings::{LocalSettingsStoreOptions, SettingsChange};
 
-async fn open(root: &Path) -> Rc<SettingsStore> {
-    SettingsStore::open(root.to_str().unwrap(), SettingsStoreOptions::default())
+async fn open(root: &Path) -> Rc<LocalSettingsStore> {
+    LocalSettingsStore::open(root.to_str().unwrap(), LocalSettingsStoreOptions::default())
         .await
         .unwrap()
 }
@@ -36,7 +36,7 @@ fn patch(value: Value) -> Map<String, Value> {
     value.as_object().unwrap().clone()
 }
 
-fn version(store: &SettingsStore) -> u64 {
+fn version(store: &LocalSettingsStore) -> u64 {
     store.snapshot().remote_settings_version
 }
 

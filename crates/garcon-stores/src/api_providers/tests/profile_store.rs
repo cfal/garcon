@@ -126,13 +126,9 @@ async fn quarantine(root: &Path, bytes: &[u8]) -> std::path::PathBuf {
     options.mode(0o600);
     {
         use tokio::io::AsyncWriteExt;
-        options
-            .open(&path)
-            .await
-            .unwrap()
-            .write_all(bytes)
-            .await
-            .unwrap();
+        let mut file = options.open(&path).await.unwrap();
+        file.write_all(bytes).await.unwrap();
+        file.flush().await.unwrap();
     }
     let failure = open(root)
         .await

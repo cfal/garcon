@@ -50,7 +50,7 @@ use garcon_stores::{
         access::ApiProviderAccess, assignments::ApiProviderAssignmentStore, store::ApiProviderStore,
     },
     executors::config_store::ExecutorConfigStore,
-    settings::SettingsStore,
+    settings::LocalSettingsStore,
 };
 use serde_json::json;
 use tokio::task::LocalSet;
@@ -270,7 +270,7 @@ async fn build_execution(
     foundation: &ExecutionFoundation,
     stores: ExecutionStores,
 ) -> ExecutionRuntimeHandles {
-    let settings = SettingsStore::open(workspace.to_str().unwrap(), Default::default())
+    let settings = LocalSettingsStore::open(workspace.to_str().unwrap(), Default::default())
         .await
         .unwrap();
     let fixture = Rc::new(Idle);

@@ -9,8 +9,8 @@ use crate::settings::chat_order_store::FailedChatReorder;
 
 struct Fixture {
     root: tempfile::TempDir,
-    store: Rc<SettingsStore>,
-    writer: Rc<FaultWriter>,
+    store: Rc<LocalSettingsStore>,
+    writer: Arc<FaultWriter>,
     events: Rc<RefCell<Vec<SettingsChange>>>,
     _subscription: Subscription,
 }
@@ -25,15 +25,15 @@ impl Fixture {
         tokio::fs::write(root.path().join("project-settings.json"), raw.to_string())
             .await
             .unwrap();
-        let writer = Rc::new(FaultWriter::default());
-        let store = SettingsStore::open_with_writer(
+        let writer = Arc::new(FaultWriter::default());
+        let store = LocalSettingsStore::open_with_writer(
             root.path().to_str().unwrap(),
             Default::default(),
             writer.clone(),
         )
         .await
         .unwrap();
-        writer.writes.set(0);
+        writer.writes.store(0, Ordering::Relaxed);
         let events = Rc::new(RefCell::new(Vec::new()));
         let subscription = store.on_change({
             let events = events.clone();
@@ -59,7 +59,7 @@ impl Fixture {
     }
 
     fn publishes(&self, writes: usize, events: &[SettingsChange]) {
-        assert_eq!(self.writer.writes.get(), writes);
+        assert_eq!(self.writer.writes.load(Ordering::Relaxed), writes);
         assert_eq!(self.events.borrow().as_slice(), events);
         assert_eq!(
             self.store.snapshot().remote_settings_version,
@@ -142,7 +142,7 @@ mod reorder {
                         );
                         let [p, n, a] = group_lists(group, &expected);
                         f.order(p, n, a);
-                        let reopened = SettingsStore::open(
+                        let reopened = LocalSettingsStore::open(
                             f.root.path().to_str().unwrap(),
                             Default::default(),
                         )
@@ -372,7 +372,7 @@ mod reorder {
             .run_until(async {
                 let f = Fixture::new(&[], &["a", "b"], &[]).await;
                 let before = f.disk().await;
-                f.writer.failure.set(Some(false));
+                *f.writer.failure.lock().unwrap() = Some(false);
                 let error = f
                     .store
                     .reorder_chat(boundary("b", ChatOrderBoundary::Top), known)
@@ -510,7 +510,7 @@ mod sort {
             .run_until(async {
                 let f = Fixture::new(&[], &["n-old", "n-new"], &[]).await;
                 let before = f.disk().await;
-                f.writer.failure.set(Some(false));
+                *f.writer.failure.lock().unwrap() = Some(false);
                 let error = f
                     .store
                     .sort_chat_order(&newest_first, None)
