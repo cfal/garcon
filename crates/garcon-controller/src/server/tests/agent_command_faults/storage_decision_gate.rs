@@ -1,3 +1,4 @@
+mod bounded_readers;
 mod direct;
 mod existing_readers;
 mod handoff_full;
