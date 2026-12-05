@@ -153,12 +153,26 @@ pub(super) fn close(entry: ConnectionEntry) -> CloseOutcome {
     }
 }
 
-/// Leaves open, for the process to release, a handle SQLite still refuses to
-/// close at shutdown: dropping it would panic inside SQLite's close.
-pub(super) fn leak_at_shutdown(entry: ConnectionEntry, failure: &OpenFailure) {
-    LOGGER.error(&format!(
-        "Ledger connection left open at shutdown after a failed close: {failure}"
-    ));
+/// Closes a held entry at shutdown on the calling thread. A handle SQLite
+/// still refuses to close is leaked here, for the process to release, and
+/// its failure returned; dropping it would only retry the close and lose it.
+pub(super) fn close_at_shutdown(entry: ConnectionEntry) -> Option<OpenFailure> {
+    match close(entry) {
+        CloseOutcome::CloseFailed { entry, failure } => {
+            LOGGER.error(&format!(
+                "Ledger connection left open at shutdown after a failed close: {failure}"
+            ));
+            std::mem::forget(entry);
+            Some(failure)
+        }
+        _ => None,
+    }
+}
+
+/// Leaks a held entry whose opener is dropped before draining, so that no
+/// close runs on the dropping thread.
+pub(super) fn leak_undrained(entry: ConnectionEntry) {
+    LOGGER.error("Ledger connection left open: its opener was dropped before draining");
     std::mem::forget(entry);
 }
 
@@ -250,6 +264,14 @@ impl OpenFailure {
                 Some(self.to_string()),
             )),
         }
+    }
+
+    pub(super) fn interrupted_close() -> Self {
+        Self(Arc::new(OpenCause::Named {
+            name: "Error".into(),
+            code: None,
+            message: "Ledger close was interrupted by a cancelled drain".into(),
+        }))
     }
 
     pub(super) fn lost_delivery() -> Self {

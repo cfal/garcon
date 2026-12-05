@@ -111,6 +111,10 @@ pub trait OpenInstaller {
     fn stale_close_failed(&self, ticket: OpenTicket, key: &LedgerKey, failure: &OpenFailure);
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "moved once per open or close and never stored, so boxing would only add an allocation"
+)]
 pub enum InstallOutcome {
     /// The store took the outcome, and any entry, into the matching slot,
     /// whether to serve or only to hand to a checkout in progress.
@@ -136,6 +140,10 @@ pub enum FlightResult {
 }
 
 /// One physical close, as the loop receives it from the blocking pool.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "moved once per open or close and never stored, so boxing would only add an allocation"
+)]
 pub enum CloseOutcome {
     /// SQLite released the ledger's files.
     Closed,
@@ -177,10 +185,12 @@ pub struct RetainedConnection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedHandle {
-    /// SQLite refused the shutdown close; the handle is left open, because
-    /// dropping it would panic inside SQLite's close.
+    /// SQLite refused the shutdown close. The handle is leaked rather than
+    /// dropped, so no close runs on the loop; its files stay held until the
+    /// process exits.
     LeftOpen,
-    /// A close was lost; see [`CloseOutcome::Lost`].
+    /// A close was lost (see [`CloseOutcome::Lost`]), or a drain was
+    /// cancelled while the close ran.
     Unknown,
 }
 
@@ -215,6 +225,9 @@ pub struct LedgerOpener {
     next_ticket: Cell<u64>,
     sealed: Cell<bool>,
     failed_closes: RefCell<Vec<(LedgerKey, ConnectionEntry)>>,
+    // Both lists only grow: once release is unproven it stays unproven, so
+    // every later drain reports it again.
+    left_open: RefCell<Vec<(LedgerKey, OpenFailure)>>,
     lost_closes: RefCell<Vec<(LedgerKey, OpenFailure)>>,
     #[cfg(test)]
     probes: tests::Probes,
@@ -245,6 +258,7 @@ impl LedgerOpener {
             next_ticket: Cell::new(0),
             sealed: Cell::new(false),
             failed_closes: RefCell::default(),
+            left_open: RefCell::default(),
             lost_closes: RefCell::default(),
             #[cfg(test)]
             probes: tests::Probes::default(),
@@ -345,35 +359,70 @@ impl LedgerOpener {
     /// Seals the opener, waits without a deadline for every open and close it
     /// started, then closes, off the loop, every entry it still holds. Reports
     /// each connection whose release it cannot prove, so shutdown can keep
-    /// the workspace fenced.
+    /// the workspace fenced; a later drain reports them again.
+    ///
+    /// Cancelling a drain leaves the entries it has not reached in custody.
     pub async fn drain(&self) -> DrainOutcome {
         self.seal();
         self.work.close();
         self.work.wait().await;
-        let mut retained = Vec::new();
-        for (key, entry) in self.failed_closes.take() {
-            if let CloseOutcome::CloseFailed { entry, failure } =
-                self.close_on_pool(&key, entry).await
-            {
-                open_job::leak_at_shutdown(entry, &failure);
-                retained.push(RetainedConnection {
-                    key,
-                    failure,
-                    handle: RetainedHandle::LeftOpen,
-                });
-            }
+        while let Some((key, entry)) = self.pop_failed_close() {
+            self.retry_at_shutdown(key, entry).await;
         }
-        retained.extend(self.lost_closes.take().into_iter().map(|(key, failure)| {
-            RetainedConnection {
-                key,
-                failure,
-                handle: RetainedHandle::Unknown,
-            }
-        }));
+        let left_open = self.left_open.borrow();
+        let lost = self.lost_closes.borrow();
+        let retained: Vec<_> = left_open
+            .iter()
+            .map(|held| (held, RetainedHandle::LeftOpen))
+            .chain(lost.iter().map(|held| (held, RetainedHandle::Unknown)))
+            .map(|((key, failure), handle)| RetainedConnection {
+                key: key.clone(),
+                failure: failure.clone(),
+                handle,
+            })
+            .collect();
         if retained.is_empty() {
             DrainOutcome::Clean
         } else {
             DrainOutcome::Retained(retained)
+        }
+    }
+
+    // Releases the borrow before the caller awaits, so a close that fails
+    // into custody meanwhile can still record its handle.
+    fn pop_failed_close(&self) -> Option<(LedgerKey, ConnectionEntry)> {
+        self.failed_closes.borrow_mut().pop()
+    }
+
+    /// Closes one held entry at shutdown. A refused close leaks the handle on
+    /// the blocking pool, so it never returns to the loop. Until the close
+    /// returns, the key counts as of unknown release: a drain cancelled
+    /// meanwhile can no longer reach the handle.
+    async fn retry_at_shutdown(&self, key: LedgerKey, entry: ConnectionEntry) {
+        let interrupted = OpenFailure::interrupted_close();
+        self.lost_closes
+            .borrow_mut()
+            .push((key.clone(), interrupted.clone()));
+        #[cfg(test)]
+        let hold = self.probes.take_close_hold();
+        let closed = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(hold) = hold {
+                hold.hold();
+            }
+            open_job::close_at_shutdown(entry)
+        })
+        .await;
+        self.lost_closes
+            .borrow_mut()
+            .retain(|(_, failure)| !failure.is_same_failure(&interrupted));
+        match closed {
+            Ok(None) => {}
+            Ok(Some(failure)) => self.left_open.borrow_mut().push((key, failure)),
+            Err(error) => self
+                .lost_closes
+                .borrow_mut()
+                .push((key, open_job::lost_close(&error))),
         }
     }
 
@@ -446,6 +495,15 @@ impl LedgerOpener {
         };
         drop(permit);
         flight.settled.settle(result);
+    }
+}
+
+impl Drop for LedgerOpener {
+    // Dropping a held handle would close it here, on the loop.
+    fn drop(&mut self) {
+        for (_, entry) in self.failed_closes.get_mut().drain(..) {
+            open_job::leak_undrained(entry);
+        }
     }
 }
 
