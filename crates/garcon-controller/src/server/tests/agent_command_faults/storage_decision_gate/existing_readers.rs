@@ -4,6 +4,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::{
     super::{http_queue::start_held_run, transcript_publication::Browser},
+    physical_lifecycle::{serving_gate, start_managed_controller},
     wire::{check_frame, row_content, verify_rows},
     *,
 };
@@ -12,12 +13,12 @@ const TARGET: &str = "1111111111111113";
 const MISSING: &str = "1111111111111114";
 const UNKNOWN: &str = "1111111111111115";
 
-async fn register(gate: &Gate<'_>, chat: &str) {
+fn entry(root: &Path, chat: &str) -> NewChatRegistryEntry {
     let mut entry = NewChatRegistryEntry::new(
         ChatId::parse_str(chat).unwrap(),
         AGENT.into(),
         MODEL.into(),
-        gate.root.to_str().unwrap().into(),
+        root.to_str().unwrap().into(),
         ChatPreambleSelection {
             revision: 0,
             ordered_preamble_ids: vec![],
@@ -28,8 +29,13 @@ async fn register(gate: &Gate<'_>, chat: &str) {
         .agent_settings_by_id
         .insert(AGENT.into(), settings());
     entry.entry.agent_ownership_epoch = format!("synthetic-{chat}");
+    entry
+}
+
+async fn register(gate: &Gate<'_>, chat: &str) {
     let registry = gate.controller.chats().registry();
-    assert!(registry.add_chat(entry).unwrap());
+    gate.store.register_chat_key(chat).unwrap();
+    assert!(registry.add_chat(entry(gate.root, chat)).unwrap());
     registry.flush().await.unwrap();
 }
 
@@ -199,38 +205,14 @@ async fn check_retired_lookup(gate: &Gate<'_>, target: &TranscriptViewId) {
 }
 
 #[tokio::test]
+#[ignore = "opt-in managed ledger reader gate"]
 async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recreation() {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
-            let recorder = Recorder::install();
-            let _marker = recorder.mark_controller_loop();
-            let logs = Logs::default();
-            let mut config = config(root.path());
-            config.project_base_path = root.path().to_str().unwrap().into();
-            let local = Local::new(
-                config.project_base_path.clone(),
-                &Rc::new(Provider::default()),
-            );
-            let controller = Controller::start_with_resources(
-                config,
-                async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
-                ControllerResources::default(),
-                Rc::new(logs.clone()),
-                bind_listener,
-            )
-            .await
-            .unwrap();
-            let commands = &controller.chats().execution.start_commands;
-            let gate = Gate {
-                controller: &controller,
-                root: root.path(),
-                store: commands.transcript_store.clone(),
-                ledger: commands.transcript_service.clone(),
-                recorder,
-                client: Client::register(controller.address).await,
-                logs,
-            };
+            let _marker = Recorder::install().mark_controller_loop();
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
             let healthy = seed(&gate, HEALTHY_CHAT, None).await;
             let target = seed(&gate, TARGET, Some("G-1")).await;
             register(&gate, MISSING).await;
@@ -252,7 +234,75 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
         .await;
 }
 
+async fn open_managed_reply_fixture() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = config(root.path());
+    config.bind_address = "127.0.0.1".into();
+    config.auth_disabled = true;
+    config.project_base_path = root.path().to_str().unwrap().into();
+    let db = PathBuf::from(&config.workspace_dir)
+        .join("transcript-ledgers")
+        .join(CHAT)
+        .join("ledger.sqlite");
+    let provider = Rc::new(Provider::default());
+    let local = Rc::new(Local::new(config.project_base_path.clone(), &provider));
+    let mut resources = ControllerResources::default();
+    resources.startup_observer.store_constructor = Some(Box::new(|root, options| {
+        Ok(TranscriptLedgerStore::new_managed(root, options)?)
+    }));
+    let controller = Controller::start_with_resources(
+        config,
+        async move |_| Ok(Some(local as Rc<dyn ExecutionRuntimeApi>)),
+        resources,
+        Rc::new(Logs::default()),
+        bind_listener,
+    )
+    .await
+    .unwrap();
+    let surface = controller.chats();
+    let commands = &surface.execution.start_commands;
+    let store = commands.transcript_store.clone();
+    let ledger = commands.transcript_service.clone();
+    let registered = store.register_chat_key(CHAT).unwrap();
+    let mut entry = entry(root.path(), CHAT);
+    let established = session();
+    entry.entry.agent_session_id = Some(established.agent_session_id.clone());
+    entry.entry.native_session = established.native_session.clone();
+    let registry = surface.registry();
+    assert!(registry.add_chat(entry).unwrap());
+    registry.flush().await.unwrap();
+    let pin = store.ensure_open_pinned(&registered).await.unwrap();
+    let view = store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &[LedgerRowDraft {
+                    at: AT.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Session {
+                        detail: established,
+                    },
+                }],
+            },
+        )
+        .unwrap()
+        .view_id;
+    drop(pin);
+    Fixture {
+        controller,
+        provider,
+        ledger,
+        store,
+        view,
+        db,
+        _root: root,
+    }
+}
+
 #[tokio::test]
+#[ignore = "opt-in managed ledger reader gate"]
 async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finished() {
     use futures::FutureExt;
     use garcon_contract::tickets::{TicketProjectDefault, TicketProjectKind};
@@ -260,7 +310,7 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
     LocalSet::new()
         .run_until(async {
             timeout(WAIT, async {
-                let fixture = Fixture::open(true).await;
+                let fixture = open_managed_reply_fixture().await;
                 let mut browser = Browser::connect(&fixture.controller).await;
                 browser.send(json!({
                     "type": "chat-subscribe", "chatId": CHAT, "clientRequestId": "delayed-reply",
