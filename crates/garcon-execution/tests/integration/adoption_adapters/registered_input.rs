@@ -299,6 +299,69 @@ async fn trace(scenario: &str) -> Value {
     result
 }
 
+#[tokio::test]
+async fn managed_queued_input_returns_only_the_inserted_submission_view() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (root, mut adapter, _) = fixture("missing-view", None).await;
+            let path = root.path().join("managed-ledger");
+            adapter.store = Rc::new(
+                TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default())
+                    .unwrap(),
+            );
+            adapter.service = Rc::new(TranscriptLedgerService::new(
+                adapter.store.clone(),
+                Default::default(),
+            ));
+            let key = adapter.store.register_chat_key(CHAT).unwrap();
+            let pin = adapter.store.ensure_open_pinned(&key).await.unwrap();
+            let view = transcript_view_id("committed-view").unwrap();
+            adapter
+                .store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(view.clone()),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            let options = UserInputAdmissionOptions {
+                client_request_id: Some("synthetic-request".into()),
+                client_message_id: Some(ID.into()),
+                turn_id: Some("synthetic-turn".into()),
+                ..Default::default()
+            };
+            let admit = || {
+                adapter.admit_queued_input_with_view(
+                    CHAT,
+                    UserMessage {
+                        content: "Synthetic queued input".into(),
+                        timestamp: AT.into(),
+                        images: None,
+                        presentation: None,
+                        metadata: None,
+                    },
+                    IdentifiedUserInput {
+                        client_request_id: "synthetic-request",
+                        options: &options,
+                    },
+                )
+            };
+
+            let first = admit().unwrap();
+            assert!(first.inserted);
+            assert_eq!(first.view, Some(view));
+            let duplicate = admit().unwrap();
+            assert!(!duplicate.inserted);
+            assert!(duplicate.view.is_none());
+            assert_eq!(adapter.store.high_watermark(CHAT).unwrap().ordinal, 1);
+            drop(pin);
+        })
+        .await;
+}
+
 #[test]
 fn registered_input_matches_bun() {
     let runtime = tokio::runtime::Builder::new_current_thread()

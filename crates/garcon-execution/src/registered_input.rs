@@ -30,6 +30,7 @@ use garcon_ledger::{
 use crate::{
     accepted_input_transcript::{
         AcceptedInputTranscriptPort, AcceptedInputTranscriptResult, IdentifiedUserInput,
+        QueuedInputTranscriptResult,
     },
     agent_registry::AgentRegistry,
     directory::AgentDirectory,
@@ -109,6 +110,9 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                         .await?;
                     self.validate(chat_id, identified.options)?;
                     self.commit(chat_id, message, identified.options, view.view_id, false)
+                        .map(|result| AcceptedInputTranscriptResult {
+                            inserted: result.inserted,
+                        })
                 },
                 None,
             )
@@ -121,6 +125,18 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
         message: UserMessage,
         identified: IdentifiedUserInput<'_>,
     ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
+        self.admit_queued_input_with_view(chat_id, message, identified)
+            .map(|result| AcceptedInputTranscriptResult {
+                inserted: result.inserted,
+            })
+    }
+
+    fn admit_queued_input_with_view(
+        &self,
+        chat_id: &str,
+        message: UserMessage,
+        identified: IdentifiedUserInput<'_>,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
         self.require_chat(chat_id)?;
         self.validate(chat_id, identified.options)?;
         let view = self
@@ -217,7 +233,7 @@ impl RegisteredInputTranscript {
         options: &UserInputAdmissionOptions,
         current_view: TranscriptViewId,
         queued: bool,
-    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
         let session = self.require_chat(chat_id)?;
         let message = self.normalize(&session, message, options.model.as_deref())?;
         let literal = message
@@ -247,7 +263,7 @@ impl RegisteredInputTranscript {
             if let Some(consumed) = pending.filter(|_| already_consumed) {
                 self.clear_proven(chat_id, consumed)?;
             }
-            return Ok(AcceptedInputTranscriptResult { inserted: false });
+            return Ok(AcceptedInputTranscriptResult { inserted: false }.into());
         }
         let preambles = if boundary.is_some() {
             let eligible = self.preambles.resolve(&session);
@@ -276,8 +292,9 @@ impl RegisteredInputTranscript {
         if let Some(consumed) = pending.filter(|_| already_consumed || composition.inserted) {
             self.clear_proven(chat_id, consumed)?;
         }
-        Ok(AcceptedInputTranscriptResult {
+        Ok(QueuedInputTranscriptResult {
             inserted: composition.inserted,
+            view: composition.inserted.then_some(view),
         })
     }
 
