@@ -24,7 +24,7 @@ on:
         default: false
         type: boolean
       lifecycle-stops:
-        description: Ledger lifecycle capture inventory (all, or comma-separated integrated paths; also enable capture and score-serving)
+        description: Set to all for the complete ledger lifecycle capture (also enable capture and score-serving)
         type: string
       lifecycle-inline-control:
         description: Exact name of one integrated ledger lifecycle hold to restore inline (optional)
@@ -127,12 +127,55 @@ jobs:
             echo 'Ledger lifecycle capture requires lifecycle-stops, capture=true, score-serving=true and inline-control=none' >&2
             exit 1
           }
+          if [ "$GARCON_GATE_LIFECYCLE_STOPS" != all ]; then
+            echo 'Only lifecycle-stops=all is supported by the shared controller and callback worker fixture' >&2
+            exit 1
+          fi
+      - name: Build matched lifecycle capture executables
+        if: inputs.lifecycle-stops == 'all'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Build-TestExecutable($Package, $TargetName, $Kind, [string[]] $TargetArgs) {
+            $manifest = (Resolve-Path -LiteralPath "crates/$Package/Cargo.toml").ProviderPath
+            $artifacts = @(cargo test --locked --release -p $Package @TargetArgs --no-run --message-format=json | ForEach-Object {
+              $message = ConvertFrom-Json -InputObject $_
+              if ($message.reason -eq 'compiler-artifact' -and $message.manifest_path -eq $manifest -and
+                  $message.target.name -eq $TargetName -and $message.target.kind -contains $Kind -and
+                  $message.profile.test -eq $true -and $message.executable) { $message.executable }
+            })
+            if ($LASTEXITCODE -ne 0) { throw "Cargo failed to build $Package/$TargetName ($LASTEXITCODE)" }
+            if ($artifacts.Count -ne 1 -or -not (Test-Path -LiteralPath $artifacts[0] -PathType Leaf)) {
+              throw "Expected exactly one existing executable in Cargo artifacts for $Package/$TargetName"
+            }
+            (Resolve-Path -LiteralPath $artifacts[0]).ProviderPath
+          }
+          $controller = Build-TestExecutable 'garcon-controller' 'garcon_controller' 'lib' @('--lib')
+          $peer = Build-TestExecutable 'garcon-server' 'remote_client' 'test' @('--test', 'remote_client')
+          $helperTest = 'callback_worker::serve_held_callbacks'
+          $helperTests = & $peer --ignored --exact $helperTest --list
+          if ($LASTEXITCODE -ne 0 -or $helperTests -notcontains "${helperTest}: test") {
+            throw "The remote_client test executable does not contain $helperTest"
+          }
+          $evidence = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $receipt = @{
+            schemaVersion = 1
+            executables = @(
+              @{ role = 'controller-harness'; path = $controller; sha256 = (Get-FileHash -LiteralPath $controller -Algorithm SHA256).Hash.ToLowerInvariant() }
+              @{ role = 'callback-worker'; path = $peer; sha256 = (Get-FileHash -LiteralPath $peer -Algorithm SHA256).Hash.ToLowerInvariant() }
+            )
+          }
+          $receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence.FullName 'storage-gate-executables.json') -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Value @(
+            "GARCON_GATE_CONTROLLER_EXE=$controller"
+            "GARCON_GATE_CALLBACK_PEER_EXE=$peer"
+          )
       - name: Capture held I/O and warm storage measurements
         if: inputs.capture
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $evidence = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $evidence = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
           $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-workspace')
           $env:GARCON_GATE_OUTPUT = Join-Path $evidence.FullName 'storage-gate.json'
           $inline = '${{ inputs.inline-control }}'
@@ -147,9 +190,13 @@ jobs:
             $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
           }
           $captureTest = 'storage_decision_gate::captures_storage_decision_gate'
-          if ($env:GARCON_GATE_LIFECYCLE_STOPS) { $captureTest = 'storage_decision_gate::captures_ledger_lifecycle_gate' }
-          cargo test --locked --release -p garcon-controller --lib $captureTest -- --ignored --test-threads=1 --nocapture 2>&1 |
-            Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-gate.log')
+          $log = Join-Path $evidence.FullName 'storage-gate.log'
+          if ($env:GARCON_GATE_LIFECYCLE_STOPS) {
+            $captureTest = 'storage_decision_gate::captures_ledger_lifecycle_gate'
+            & $env:GARCON_GATE_CONTROLLER_EXE $captureTest --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object -FilePath $log
+          } else {
+            cargo test --locked --release -p garcon-controller --lib $captureTest -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object -FilePath $log
+          }
           $code = $LASTEXITCODE
           if ($code -ne 0) { exit $code }
           if (-not (Test-Path $env:GARCON_GATE_OUTPUT)) { throw "No storage gate JSON artifact from $captureTest" }
@@ -159,6 +206,9 @@ jobs:
           }
           if ($env:GARCON_GATE_LIFECYCLE_STOPS) {
             if ($artifact.ledgerLifecycleGate -ne $true) { throw 'Missing ledger lifecycle capture' }
+            $receipt = Get-Content -Raw -LiteralPath (Join-Path $evidence.FullName 'storage-gate-executables.json') | ConvertFrom-Json
+            $controller = $receipt.executables | Where-Object role -eq 'controller-harness'
+            if ($artifact.metadata.binarySha256 -ne $controller.sha256) { throw 'Capture executable does not match launch evidence' }
           } elseif ($artifact.held_io.Count -ne 78) {
             throw 'Incomplete serving baseline inventory'
           }
