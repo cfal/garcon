@@ -176,7 +176,7 @@ async fn reply(client: &mut (impl tokio::io::AsyncRead + Unpin)) -> Value {
         .await
         .expect("browser reply did not arrive");
     assert_eq!(opcode, 0x81);
-    serde_json::from_slice(&body).unwrap()
+    garcon_js::json::from_slice(&body).unwrap()
 }
 
 struct ReloadHold {

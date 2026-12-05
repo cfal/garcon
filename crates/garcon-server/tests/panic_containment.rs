@@ -193,7 +193,7 @@ async fn reload_panic_correlates_failure_and_allows_a_second_reload() {
             let mut replaced = false;
             loop {
                 let msg = ws.next().await.unwrap().unwrap().into_text().unwrap();
-                let frame: Value = serde_json::from_str(&msg).unwrap();
+                let frame: Value = garcon_js::json::from_str(&msg).unwrap();
                 match frame["type"].as_str() {
                     Some("chat-reload-progress") => {
                         assert_eq!(frame["clientRequestId"], "fixture-reload");
@@ -220,7 +220,7 @@ async fn reload_panic_correlates_failure_and_allows_a_second_reload() {
             let mut activity = false;
             loop {
                 let msg = ws.next().await.unwrap().unwrap().into_text().unwrap();
-                let frame: Value = serde_json::from_str(&msg).unwrap();
+                let frame: Value = garcon_js::json::from_str(&msg).unwrap();
                 match frame["type"].as_str() {
                     Some("chat-activity-updated") if frame["chatId"] == RELOAD_CHAT => activity = true,
                     Some("chat-reloaded") => {
