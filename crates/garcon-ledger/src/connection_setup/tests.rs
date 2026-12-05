@@ -48,6 +48,7 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
                     chat,
                     LedgerSynchronous::Normal,
                     &HashSet::new(),
+                    || {},
                     timings,
                 )
             },
@@ -116,6 +117,7 @@ fn cold_open_does_not_log_below_the_stall_threshold() {
                 "synthetic-chat",
                 LedgerSynchronous::Normal,
                 &HashSet::new(),
+                || {},
                 timings,
             )
         },

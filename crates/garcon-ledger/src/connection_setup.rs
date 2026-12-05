@@ -72,19 +72,40 @@ pub fn open_connection(
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
 ) -> LedgerResult<ConnectionEntry> {
-    measure_open(
-        &Instant::now,
-        |line| LOGGER.warn(line),
-        |timings| {
-            open_connection_timed(
-                root_directory,
-                chat_id,
-                synchronous,
-                retained_staging_views,
-                timings,
-            )
-        },
+    open_connection_observed(
+        root_directory,
+        chat_id,
+        synchronous,
+        retained_staging_views,
+        || {},
+        report_slow_open,
     )
+}
+
+/// Runs [`open_connection`] with a hook after SQLite opens the file and a
+/// sink for the slow-open diagnostic.
+pub(crate) fn open_connection_observed(
+    root_directory: &str,
+    chat_id: &str,
+    synchronous: LedgerSynchronous,
+    retained_staging_views: &HashSet<String>,
+    after_sqlite_open: impl FnOnce(),
+    report: impl FnOnce(&str),
+) -> LedgerResult<ConnectionEntry> {
+    measure_open(&Instant::now, report, |timings| {
+        open_connection_timed(
+            root_directory,
+            chat_id,
+            synchronous,
+            retained_staging_views,
+            after_sqlite_open,
+            timings,
+        )
+    })
+}
+
+pub(crate) fn report_slow_open(line: &str) {
+    LOGGER.warn(line);
 }
 
 fn open_connection_timed(
@@ -92,6 +113,7 @@ fn open_connection_timed(
     chat_id: &str,
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
+    after_sqlite_open: impl FnOnce(),
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<ConnectionEntry> {
     let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
@@ -103,6 +125,7 @@ fn open_connection_timed(
     let db = timings
         .measure("sqliteOpen", || Connection::open(&database_path))
         .map_err(as_error)?;
+    after_sqlite_open();
     configure_connection(&db, synchronous, timings)?;
     if existed {
         let version = timings.measure("schema", || check_schema(&db))?;

@@ -149,6 +149,11 @@ jobs:
       - name: Test the executor
         run: cargo test --locked -p garcon-executor --lib
 
+      # Windows refuses to rename a directory while a connection is open, so a
+      # retirement that settles before its connections close fails here.
+      - name: Test the blocking ledger store
+        run: cargo test --locked -p garcon-ledger --lib blocking_store
+
       - name: Test PTY thread start failures
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
