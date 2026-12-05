@@ -81,6 +81,7 @@ struct Client {
     summarize_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
     event_sdk: Cell<Option<OpenCodeSdkClient>>,
+    event_stream: Cell<Option<OpenCodeEnvelopes>>,
     subscriptions: RefCell<Vec<AbortSignal>>,
     next_subscription: Cell<Option<oneshot::Sender<()>>>,
     scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
@@ -190,6 +191,9 @@ impl OpenCodeClient for Client {
         if let Some(client) = self.event_sdk.take() {
             return client.global_events(signal).await;
         }
+        if let Some(stream) = self.event_stream.take() {
+            return Ok(stream);
+        }
         if let Some(events) = self.events.take() {
             return Ok(stream::unfold(events, |mut events| async move {
                 events.recv().await.map(|envelope| (Ok(envelope), events))
@@ -247,6 +251,7 @@ impl InstanceFixture {
             summarize_reply: Cell::new(None),
             events: Cell::new(None),
             event_sdk: Cell::new(None),
+            event_stream: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
             next_subscription: Cell::new(None),
             scripted: RefCell::new(None),
