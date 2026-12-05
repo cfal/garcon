@@ -12,7 +12,8 @@ use garcon_base::{
     panic_containment::{contain_sync, defer},
 };
 use garcon_ledger::{
-    service::TranscriptLedgerService, storage_gate::in_ledger_callback, store::LedgerKey,
+    storage_gate::in_ledger_callback,
+    store::{LedgerKey, TranscriptLedgerStore},
 };
 
 use crate::{
@@ -189,12 +190,12 @@ pub struct QueueDispatchDeps {
 }
 
 pub struct QueueDrainLedger {
-    ledger: Rc<TranscriptLedgerService>,
+    ledger: Rc<TranscriptLedgerStore>,
     key: LedgerKey,
 }
 
 impl QueueDrainLedger {
-    pub fn capture(ledger: Rc<TranscriptLedgerService>, chat: &str) -> ExecutionOperationResult<Self> {
+    pub fn capture(ledger: Rc<TranscriptLedgerStore>, chat: &str) -> ExecutionOperationResult<Self> {
         let key = ledger.capture_chat_key(chat)?;
         Ok(Self { ledger, key })
     }
@@ -325,7 +326,7 @@ impl QueueDrainer {
                                 if !matches!(result, DequeuedTurnAdmission::Discarded)
                                     && let (Some(ledger), Some(pin)) = (ledger, pin.take())
                                 {
-                                    let view = ledger.ledger.store().existing_current_view(chat_id)?
+                                    let view = ledger.ledger.current_view_for_pin(&ledger.key, &pin)?
                                         .ok_or_else(|| format!("Admitted queue input has no view for {chat_id}"))?;
                                     prepared = Some(PreparedTurnLedger {
                                         key: ledger.key.clone(),

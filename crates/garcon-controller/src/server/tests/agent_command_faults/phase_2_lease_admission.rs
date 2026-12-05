@@ -5,7 +5,6 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
-    registered_working_directory::RegisteredWorkingDirectory,
     turn_terminal_settlement::{
         TurnEventMetadata, TurnExecutionSnapshot, WorkingDirectorySettlement,
         WorkingDirectorySettlementPort,
@@ -22,7 +21,9 @@ use rusqlite::{Connection, OpenFlags};
 use super::*;
 
 struct CwdPorts {
-    registered: RegisteredWorkingDirectory,
+    store: Rc<TranscriptLedgerStore>,
+    ledger: Rc<TranscriptLedgerService>,
+    chats: Rc<garcon_chats::store::ChatRegistry>,
     entered: Cell<Option<oneshot::Sender<()>>>,
     proceed: Cell<Option<oneshot::Receiver<()>>>,
 }
@@ -30,11 +31,16 @@ struct CwdPorts {
 #[async_trait(?Send)]
 impl WorkingDirectoryPorts for CwdPorts {
     fn get_chat(&self, chat: &str) -> Option<WorkingDirectoryBinding> {
-        self.registered.get_chat(chat)
+        self.chats.get_chat(chat).map(|chat| WorkingDirectoryBinding {
+            agent_id: chat.agent_id,
+            executor_id: chat.executor_id.as_option().cloned(),
+            epoch: chat.agent_ownership_epoch,
+            project_path: chat.project_path,
+        })
     }
 
     fn existing_view_id(&self, chat: &str) -> ExecutionOperationResult<Option<TranscriptViewId>> {
-        self.registered.existing_view_id(chat)
+        Ok(self.store.existing_current_view(chat)?.map(|view| view.view_id))
     }
 
     async fn inspect(
@@ -65,7 +71,13 @@ impl WorkingDirectoryPorts for CwdPorts {
         title: &str,
         content: &str,
     ) -> ExecutionOperationResult<()> {
-        self.registered.append_failure_notice(chat, view, title, content)
+        self.ledger.append_notice(chat, view, TranscriptNoticeInput {
+            title: Some(title),
+            content,
+            detail: None,
+            at: None,
+        })?;
+        Ok(())
     }
 }
 
@@ -75,19 +87,14 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
     LocalSet::new()
         .run_until(async {
             let recorder = Recorder::install();
-            recorder.mark_controller_loop();
+            let _controller_loop = recorder.mark_controller_loop();
             let f = Fixture::open(true).await;
-            let surface = f.controller.chats();
-            let registered = RegisteredWorkingDirectory {
-                chats: surface.registry(),
-                executors: surface.execution.runtime.manager.clone(),
-                ledger: f.store.clone(),
-                notices: f.ledger.clone(),
-            };
             let (entered, inspecting) = oneshot::channel();
             let (release, proceed) = oneshot::channel();
             let ports = Rc::new(CwdPorts {
-                registered,
+                store: f.store.clone(),
+                ledger: f.ledger.clone(),
+                chats: f.controller.chats().registry(),
                 entered: Cell::new(Some(entered)),
                 proceed: Cell::new(Some(proceed)),
             });
