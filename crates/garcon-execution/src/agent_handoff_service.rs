@@ -582,6 +582,20 @@ impl AgentHandoffService {
         }))
     }
 
+    #[cfg(feature = "test-support")]
+    pub async fn apply_pending_boundary_for_test(
+        &self,
+        chat_id: &str,
+        client_request_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        let intent = self
+            .deps
+            .ownership
+            .find_handoff(chat_id, client_request_id)
+            .ok_or("No persisted handoff intent for the boundary test")?;
+        self.apply_ledger_boundary(&intent).await
+    }
+
     async fn apply_ledger_boundary(
         &self,
         intent: &AgentHandoffIntent,

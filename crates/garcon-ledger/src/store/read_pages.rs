@@ -19,6 +19,9 @@ use super::{
     assert_current, require_current, type_error,
 };
 
+#[cfg(feature = "test-support")]
+use crate::storage_gate::{TailScanObservation, TailScanObserver, TailScanPage};
+
 const STORED_COLUMNS: &str = "view_id, ordinal, kind, at, client_message_id, payload_json";
 
 pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
@@ -31,6 +34,21 @@ pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
 }
 
 impl TranscriptLedgerStore {
+    #[cfg(feature = "test-support")]
+    pub fn observe_next_tail_scan_for_test(
+        &self,
+        chat_id: &str,
+        held: bool,
+    ) -> LedgerResult<TailScanObservation> {
+        let mut armed = self.tail_scan_observer.borrow_mut();
+        if armed.as_ref().is_some_and(TailScanObserver::is_armed) {
+            return Err("A tail scan is already armed".into());
+        }
+        let (observer, observation) = TailScanObserver::new(chat_id, held);
+        *armed = Some(observer);
+        Ok(observation)
+    }
+
     /// Independent-connection tests need to see commits made by another store,
     /// without clipping the read to this connection's cached head.
     #[cfg(feature = "test-support")]
@@ -94,10 +112,34 @@ impl TranscriptLedgerStore {
             }
             Ok(entry.next_ordinal - 1)
         })?;
+        #[cfg(feature = "test-support")]
+        let mut observer = self
+            .tail_scan_observer
+            .borrow_mut()
+            .take_if(|probe| probe.chat_id == chat_id);
         while after < through {
+            #[cfg(feature = "test-support")]
+            let mut first_page = None;
             let page = self.read(chat_id, |entry| {
                 assert_current(entry, view_id)?;
-                read_bounded_page(&entry.db, view_id, after, through)
+                #[cfg(feature = "test-support")]
+                let started = observer.as_mut().and_then(|probe| probe.start_page(after));
+                let page = read_bounded_page(&entry.db, view_id, after, through)?;
+                #[cfg(feature = "test-support")]
+                if let Some((started, entered_on_loop)) = started
+                    && let Some(last) = page.rows.last()
+                {
+                    first_page = Some(TailScanPage {
+                        started,
+                        completed: std::time::Instant::now(),
+                        entered_on_loop,
+                        rows: page.rows.len(),
+                        after_ordinal: after,
+                        last_ordinal: last.ordinal,
+                        through_ordinal: through,
+                    });
+                }
+                Ok(page)
             })?;
             let exhausted = page.exhausted;
             for row in page.rows {
@@ -107,7 +149,15 @@ impl TranscriptLedgerStore {
             if exhausted || after == through {
                 break;
             }
+            #[cfg(feature = "test-support")]
+            if let (Some(probe), Some(page)) = (&mut observer, first_page) {
+                probe.between_pages(page).await;
+            }
             yield_to_event_loop().await;
+            #[cfg(feature = "test-support")]
+            if let Some(probe) = &mut observer {
+                probe.resumed_after_yield();
+            }
             check_incarnation()?;
         }
         check_incarnation()?;

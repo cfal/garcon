@@ -1,5 +1,10 @@
 //! Opt-in timing receipts shared by the controller storage decision gate.
 
+mod tail_scan;
+
+pub(crate) use tail_scan::TailScanObserver;
+pub use tail_scan::{TailScanContinuation, TailScanEntry, TailScanObservation, TailScanPage};
+
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
