@@ -2,6 +2,7 @@ use std::{cell::RefCell, collections::HashMap, error::Error, future::Future, rc:
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared, join_all};
 use garcon_base::{
+    event_loop::spawn_started,
     event_loop_stalls::ActivityTracker,
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{PanicReport, contain_future, defer},
@@ -126,12 +127,18 @@ impl ChatTaskQueue {
                 .push(FanoutContinuation::Async(continuation.boxed_local()));
         } else {
             drop(pending);
+            // The current terminal task can itself be waiting for compensation.
+            let (finished, compensated) = oneshot::channel();
             drop(
-                self.schedule(chat_id, "after transcript fanout", async move {
-                    continuation.await;
+                self.schedule(chat_id, "settle transcript compensation", async move {
+                    let _ = compensated.await;
                     Ok(())
                 }),
             );
+            drop(spawn_started(async move {
+                continuation.await;
+                let _ = finished.send(());
+            }));
         }
         async move { receive.await? }.boxed_local()
     }
@@ -389,6 +396,41 @@ mod tests {
                     later.await;
                     queue.wait_for_idle().await.unwrap();
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn compensation_without_fanout_does_not_wait_for_the_terminal_it_unblocks() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let queue = ChatTaskQueue::new(Rc::default());
+                let (entered, terminal_started) = oneshot::channel();
+                let (release, terminal_held) = oneshot::channel();
+                queue.schedule("chat", "terminal settlement", async move {
+                    entered.send(()).unwrap();
+                    terminal_held.await?;
+                    Ok(())
+                });
+                terminal_started.await.unwrap();
+                let (resume, wait) = oneshot::channel();
+                let (admitted, ready) = oneshot::channel();
+                let removal = queue.after_fanout_async("chat", async move {
+                    admitted.send(()).unwrap();
+                    wait.await?;
+                    Ok(())
+                });
+                let later = queue.schedule("chat", "successor", async { Ok(()) });
+                tokio::time::timeout(std::time::Duration::from_secs(5), ready)
+                    .await
+                    .expect("compensation must start before terminal settlement resumes")
+                    .unwrap();
+                resume.send(()).unwrap();
+                removal.await.unwrap();
+                assert!(later.clone().now_or_never().is_none());
+                release.send(()).unwrap();
+                later.await;
+                queue.wait_for_idle().await.unwrap();
             })
             .await;
     }
