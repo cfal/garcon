@@ -407,11 +407,11 @@ mod tests {
                 let queue = ChatTaskQueue::new(Rc::default());
                 let (entered, terminal_started) = oneshot::channel();
                 let (release, terminal_held) = oneshot::channel();
-                queue.schedule("chat", "terminal settlement", async move {
+                drop(queue.schedule("chat", "terminal settlement", async move {
                     entered.send(()).unwrap();
                     terminal_held.await?;
                     Ok(())
-                });
+                }));
                 terminal_started.await.unwrap();
                 let (resume, wait) = oneshot::channel();
                 let (admitted, ready) = oneshot::channel();
