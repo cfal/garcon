@@ -106,7 +106,7 @@ pub struct TranscriptLedgerService {
 }
 
 impl TranscriptLedgerService {
-    pub(crate) fn store(&self) -> &TranscriptLedgerStore {
+    pub(crate) fn store(&self) -> &Rc<TranscriptLedgerStore> {
         &self.store
     }
 
