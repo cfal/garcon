@@ -1,32 +1,94 @@
-//! Insertion-ordered local subscriptions, with snapshot and live dispatch.
+//! Insertion-ordered subscriptions with snapshot and live dispatch.
 
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     ops::Bound::{Excluded, Unbounded},
     rc::Rc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use crate::subscription::Subscription;
+use crate::subscription::{SendSubscription, Subscription};
 
-struct Entry<T: ?Sized> {
-    listener: Rc<T>,
+struct Entry<C> {
+    listener: C,
     subscriptions: usize,
 }
 
-struct State<T: ?Sized> {
+struct State<C> {
     last_id: u64,
-    entries: BTreeMap<u64, Entry<T>>,
+    entries: BTreeMap<u64, Entry<C>>,
 }
 
-pub struct ListenerSet<T: ?Sized>(Rc<RefCell<State<T>>>);
+impl<C> Default for State<C> {
+    fn default() -> Self {
+        Self {
+            last_id: 0,
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+impl<C: Clone> State<C> {
+    fn insert(&mut self, listener: C, equal: Option<fn(&C, &C) -> bool>) -> u64 {
+        if let Some(equal) = equal
+            && let Some((&id, entry)) = self
+                .entries
+                .iter_mut()
+                .find(|(_, entry)| equal(&entry.listener, &listener))
+        {
+            entry.subscriptions += 1;
+            return id;
+        }
+        self.last_id += 1;
+        let id = self.last_id;
+        self.entries.insert(
+            id,
+            Entry {
+                listener,
+                subscriptions: 1,
+            },
+        );
+        id
+    }
+
+    fn unsubscribe(&mut self, id: u64) -> Option<Entry<C>> {
+        let entry = self.entries.get_mut(&id)?;
+        entry.subscriptions -= 1;
+        if entry.subscriptions == 0 {
+            self.entries.remove(&id)
+        } else {
+            None
+        }
+    }
+
+    fn snapshot(&self) -> Vec<C> {
+        self.entries
+            .values()
+            .map(|entry| entry.listener.clone())
+            .collect()
+    }
+
+    fn next(&self, last: u64) -> Option<(u64, C)> {
+        let (&id, entry) = self.entries.range((Excluded(last), Unbounded)).next()?;
+        Some((id, entry.listener.clone()))
+    }
+}
+
+fn live<C>(mut next: impl FnMut(u64) -> Option<(u64, C)>) -> impl Iterator<Item = C> {
+    let mut last = 0;
+    std::iter::from_fn(move || {
+        let (id, listener) = next(last)?;
+        last = id;
+        Some(listener)
+    })
+}
+
+pub struct ListenerSet<T: ?Sized>(Rc<RefCell<State<Rc<T>>>>);
 
 impl<T: ?Sized> Default for ListenerSet<T> {
     fn default() -> Self {
-        Self(Rc::new(RefCell::new(State {
-            last_id: 0,
-            entries: BTreeMap::new(),
-        })))
+        Self(Rc::default())
     }
 }
 
@@ -42,71 +104,26 @@ impl<T: ?Sized + 'static> ListenerSet<T> {
     }
 
     fn insert(&self, listener: Rc<T>, unique: bool) -> Subscription {
-        let id = {
-            let mut state = self.0.borrow_mut();
-            let existing = if unique {
-                state
-                    .entries
-                    .iter_mut()
-                    .find(|(_, entry)| Rc::ptr_eq(&entry.listener, &listener))
-            } else {
-                None
-            };
-            if let Some((&id, entry)) = existing {
-                entry.subscriptions += 1;
-                id
-            } else {
-                state.last_id += 1;
-                let id = state.last_id;
-                state.entries.insert(
-                    id,
-                    Entry {
-                        listener,
-                        subscriptions: 1,
-                    },
-                );
-                id
-            }
-        };
+        let id = self
+            .0
+            .borrow_mut()
+            .insert(listener, unique.then_some(Rc::ptr_eq));
         let state = Rc::downgrade(&self.0);
         Subscription::new(move || {
             if let Some(state) = state.upgrade() {
-                let removed = {
-                    let mut state = state.borrow_mut();
-                    if let Some(entry) = state.entries.get_mut(&id) {
-                        entry.subscriptions -= 1;
-                        if entry.subscriptions == 0 {
-                            state.entries.remove(&id)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                };
+                let removed = state.borrow_mut().unsubscribe(id);
                 drop(removed);
             }
         })
     }
 
     pub fn snapshot(&self) -> Vec<Rc<T>> {
-        self.0
-            .borrow()
-            .entries
-            .values()
-            .map(|entry| entry.listener.clone())
-            .collect()
+        self.0.borrow().snapshot()
     }
 
     /// Follows live Set iteration, even when callbacks add or remove registrations.
     pub fn iter_live(&self) -> impl Iterator<Item = Rc<T>> {
-        let mut last = 0;
-        std::iter::from_fn(move || {
-            let state = self.0.borrow();
-            let (&id, entry) = state.entries.range((Excluded(last), Unbounded)).next()?;
-            last = id;
-            Some(entry.listener.clone())
-        })
+        live(|last| self.0.borrow().next(last))
     }
 
     pub fn clear(&self) {
@@ -115,9 +132,95 @@ impl<T: ?Sized + 'static> ListenerSet<T> {
     }
 }
 
+/// The shared counterpart to [`ListenerSet`]. Callbacks run outside the registry lock.
+pub struct SendListenerSet<T: ?Sized>(Arc<Mutex<State<Arc<T>>>>);
+
+impl<T: ?Sized> Default for SendListenerSet<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T: ?Sized + Send + Sync + 'static> SendListenerSet<T> {
+    fn state(&self) -> MutexGuard<'_, State<Arc<T>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn subscribe(&self, listener: Arc<T>) -> SendSubscription {
+        self.insert(listener, false)
+    }
+
+    pub fn subscribe_unique(&self, listener: Arc<T>) -> SendSubscription {
+        self.insert(listener, true)
+    }
+
+    fn insert(&self, listener: Arc<T>, unique: bool) -> SendSubscription {
+        let id = self.state().insert(listener, unique.then_some(Arc::ptr_eq));
+        let state = Arc::downgrade(&self.0);
+        SendSubscription::new(move || {
+            if let Some(state) = state.upgrade() {
+                let removed = state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .unsubscribe(id);
+                drop(removed);
+            }
+        })
+    }
+
+    pub fn snapshot(&self) -> Vec<Arc<T>> {
+        self.state().snapshot()
+    }
+
+    pub fn iter_live(&self) -> impl Iterator<Item = Arc<T>> {
+        live(|last| self.state().next(last))
+    }
+
+    pub fn clear(&self) {
+        let entries = std::mem::take(&mut self.state().entries);
+        drop(entries);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_listener_can_be_registered_delivered_and_retired_on_different_threads() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        type Callback = dyn Fn() + Send + Sync;
+        assert_send_sync::<SendListenerSet<Callback>>();
+        let listeners = SendListenerSet::<Callback>::default();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let (first, second) = scope
+                .spawn(|| {
+                    let callback: Arc<Callback> =
+                        Arc::new(move || send.send(std::thread::current().id()).unwrap());
+                    (
+                        listeners.subscribe_unique(callback.clone()),
+                        listeners.subscribe_unique(callback),
+                    )
+                })
+                .join()
+                .unwrap();
+            assert_eq!(listeners.snapshot().len(), 1);
+            drop(first);
+            let delivering = scope
+                .spawn(|| {
+                    for listener in listeners.iter_live() {
+                        listener();
+                    }
+                    std::thread::current().id()
+                })
+                .join()
+                .unwrap();
+            assert_eq!(receive.try_iter().collect::<Vec<_>>(), [delivering]);
+            drop(second);
+            assert!(listeners.snapshot().is_empty());
+        });
+    }
 
     #[test]
     fn unique_registrations_release_independently_and_never_dispatch_twice() {
