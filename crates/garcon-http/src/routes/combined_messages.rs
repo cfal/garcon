@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use garcon_base::http_error::json_error;
 use garcon_chats::{
-    chat_message_reader::{ResendCandidates, TranscriptAnchorPageReader},
+    chat_message_reader::{CaptureResendRead, TranscriptAnchorPageReader},
     chat_processing_activity::ChatProcessingActivity,
     store::ChatRegistry,
 };
@@ -33,7 +33,7 @@ pub struct CombinedMessageRoutes {
     pub registry: Rc<ChatRegistry>,
     pub reader: Rc<dyn TranscriptAnchorPageReader>,
     pub processing: Rc<ChatProcessingActivity>,
-    pub resend_candidates: Rc<ResendCandidates>,
+    pub resend_candidates: Rc<CaptureResendRead>,
 }
 
 pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> RouteMap<Route> {
@@ -81,6 +81,10 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
     }
 
     let work = async {
+        let read_resend = (input.direction == TranscriptAnchorDirection::Backward
+            && input.cursor_ordinal.is_none())
+        .then(|| (deps.resend_candidates)(chat_id))
+        .transpose()?;
         let page = deps.reader.anchor_page(&input, &signal).await?;
         if signal.is_cancelled() {
             return Ok(response(StatusCode::from_u16(499)?, None));
@@ -95,11 +99,10 @@ async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -
         {
             return stale_transcript_view();
         }
-        let resend_candidates = if input.direction == TranscriptAnchorDirection::Backward
-            && input.cursor_ordinal.is_none()
-            && deps.processing.phase(chat_id).is_none()
+        let resend_candidates = if let Some(read_resend) =
+            read_resend.filter(|_| deps.processing.phase(chat_id).is_none())
         {
-            (deps.resend_candidates)(chat_id)?
+            read_resend(page.transcript_view_id.to_string(), signal.clone()).await?
         } else {
             vec![]
         };

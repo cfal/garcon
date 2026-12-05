@@ -193,13 +193,13 @@ struct Adoption {
 impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
-        chat: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             self.calls.set(self.calls.get() + 1);
             self.pause.wait().await;
-            self.delegate.ensure(chat, signal).await
+            self.delegate.ensure(key, signal).await
         })
     }
 }

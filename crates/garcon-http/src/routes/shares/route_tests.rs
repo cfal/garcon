@@ -54,11 +54,11 @@ struct Adoption {
 impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
-        chat: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
-            assert_eq!(chat, CHAT);
+            assert_eq!(key.chat_id(), CHAT);
             self.calls.set(self.calls.get() + 1);
             match self.mode {
                 AdoptionMode::Current => Ok(self.view.clone()),

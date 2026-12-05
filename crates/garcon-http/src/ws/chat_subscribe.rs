@@ -69,6 +69,7 @@ impl ChatSubscriptions for ChatSubscribeHandler {
         }
         let result = async {
             let view = transcript_view_id(&request.transcript_view_id)?;
+            let key = self.reader.capture_chat_key(chat_id)?;
             let replay = self
                 .reader
                 .replay(
@@ -82,7 +83,15 @@ impl ChatSubscriptions for ChatSubscribeHandler {
                 )
                 .await?;
             let candidates = if self.processing.phase(chat_id).is_none() {
-                (self.resend_candidates)(chat_id)?
+                let _pin = self
+                    .reader
+                    .pin_current_view(&key, chat_id, &view, None)
+                    .await?;
+                if self.processing.phase(chat_id).is_none() {
+                    (self.resend_candidates)(chat_id)?
+                } else {
+                    vec![]
+                }
             } else {
                 vec![]
             };
@@ -350,10 +359,11 @@ mod tests {
         impl TranscriptViewAdoption for ExistingView {
             fn ensure<'a>(
                 &'a self,
-                chat_id: &'a str,
+                key: &'a garcon_ledger::store::LedgerKey,
                 signal: Option<TranscriptReadSignal<'a>>,
             ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
                 Box::pin(ready((|| {
+                    let chat_id = key.chat_id();
                     if let Some(signal) = signal {
                         signal.check()?;
                     }

@@ -24,7 +24,7 @@ use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
-    chat_message_reader::ResendCandidates,
+    chat_message_reader::{CaptureResendRead, ResendCandidates, ResendRead},
     chat_processing_activity::{ChatProcessingActivity, RunningChatSource, TurnReservationSource},
     chat_row_service::ChatRowService,
     chat_transient_feed::ChatTransientFeedStore,
@@ -75,9 +75,12 @@ use garcon_ledger::{
         TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService,
         TranscriptFrozenHistory,
     },
-    contracts::LedgerRowData,
+    contracts::{LedgerRowData, transcript_view_id},
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptWatermark},
+    store::{
+        TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptReadSignal,
+        TranscriptWatermark,
+    },
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -186,9 +189,7 @@ pub(crate) async fn bootstrap_ledger_views(
                 loop {
                     match store.probe_existing_pinned(&key).await {
                         Ok(_) => break Ok(()),
-                        Err(error)
-                            if error.is::<ProbeFailure>() && attempts < PROBE_ATTEMPTS =>
-                        {
+                        Err(error) if error.is::<ProbeFailure>() && attempts < PROBE_ATTEMPTS => {
                             attempts += 1;
                             yield_to_event_loop().await;
                         }
@@ -198,10 +199,7 @@ pub(crate) async fn bootstrap_ledger_views(
             }
             .await;
             if let Err(error) = result {
-                if matches!(
-                    error.downcast_ref(),
-                    Some(LedgerAdmissionError::Sealed)
-                ) {
+                if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Sealed)) {
                     return Err(error);
                 }
                 if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
@@ -354,6 +352,33 @@ impl ChatReadStartup {
             let read_resends = read_resends.clone();
             move |chat_id| read_resends(chat_id, None)
         });
+        let capture_resend_read: Rc<CaptureResendRead> = Rc::new({
+            let processing = processing.clone();
+            let reader = reader.clone();
+            let resend_candidates = resend_candidates.clone();
+            move |chat_id| -> ExecutorResult<ResendRead> {
+                let key = reader.capture_chat_key(chat_id)?;
+                let chat_id = chat_id.to_owned();
+                let processing = processing.clone();
+                let reader = reader.clone();
+                let resend_candidates = resend_candidates.clone();
+                Ok(Box::new(move |view, cancellation| {
+                    Box::pin(async move {
+                        let view = transcript_view_id(&view)?;
+                        let signal = TranscriptReadSignal::new(&cancellation);
+                        signal.check()?;
+                        let _pin = reader
+                            .pin_current_view(&key, &chat_id, &view, Some(signal))
+                            .await?;
+                        if processing.phase(&chat_id).is_none() {
+                            resend_candidates(&chat_id)
+                        } else {
+                            Ok(vec![])
+                        }
+                    })
+                }))
+            }
+        });
         let history_reads = Rc::new(NativeActivityReaders {
             pages: reader.clone(),
             anchors: reader.clone(),
@@ -413,13 +438,13 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 pages: history_reads.clone(),
                 processing: processing.clone(),
-                resend_candidates: resend_candidates.clone(),
+                resend_candidates: capture_resend_read.clone(),
             })),
             &create_combined_message_routes(&Rc::new(CombinedMessageRoutes {
                 registry: self.registry.clone(),
                 reader: history_reads,
                 processing: processing.clone(),
-                resend_candidates: resend_candidates.clone(),
+                resend_candidates: capture_resend_read,
             })),
             &create_chat_row_routes(&Rc::new(ChatRowService {
                 registry: self.registry.clone(),
