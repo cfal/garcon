@@ -88,7 +88,7 @@ fn threaded_settings_writes_publish_durable_revisions_in_fifo_order() {
         let store = &store;
         let second = scope.spawn(move || {
             thread_runtime().block_on(async {
-                let patch = json!({"fontSize": 14});
+                let patch = json!({"appIdentity": {"title": "Held settings fixture"}});
                 let mut save = pin!(store.set_ui_settings(patch.as_object().unwrap()));
                 assert!(
                     std::future::poll_fn(|cx| std::task::Poll::Ready(save.as_mut().poll(cx)))
@@ -121,7 +121,7 @@ fn threaded_settings_writes_publish_durable_revisions_in_fifo_order() {
     assert_eq!(reopened.snapshot().remote_settings_version, 3);
     assert_eq!(
         reopened.ui_settings().as_value(),
-        &json!({"theme": "dark", "fontSize": 14})
+        &json!({"theme": "dark", "appIdentity": {"title": "Held settings fixture"}})
     );
 }
 
