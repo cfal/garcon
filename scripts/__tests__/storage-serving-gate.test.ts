@@ -10,16 +10,18 @@ const byFamily = <T>(fn: (family: Family) => T) =>
 type Plant = (context: { kind: string; held: boolean; trial: number; family: Family; index: number;
   scheduledUs: number; release: number }) => { completedUs: number | null; refused?: boolean } | undefined;
 
-function fixture(os: string, plant?: Plant) {
+function fixture(os: string, plant?: Plant, stockWarm = false) {
   let serial = 0;
   let ordinal = 1;
   const held_io = kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => {
     const trial = i + 1;
+    const warm = kind === 'warm_writer';
     const enteredUs = ++serial * 10_000_000;
     const releasedUs = enteredUs + 1_200_000;
     const probes = byFamily(family => Array.from({ length: 24 }, (_, index) => {
       const scheduledUs = enteredUs + index * 50_000;
-      const planted = plant?.({ kind, held, trial, family, index, scheduledUs, release: releasedUs });
+      const planted = plant?.({ kind, held, trial, family, index, scheduledUs, release: releasedUs }) ??
+        (stockWarm && warm && held ? { completedUs: releasedUs + 1000 } : undefined);
       const completedUs = planted ? planted.completedUs : scheduledUs + 1000;
       const refused = planted?.refused ?? false;
       const timedOut = completedUs === null;
@@ -36,7 +38,10 @@ function fixture(os: string, plant?: Plant) {
         refusals: samples.filter(x => x.refused).length, timeouts: samples.filter(x => x.timedOut).length };
     });
     return { kind, held, trial, enteredUs, releasedUs, unlockCompletedUs: releasedUs + 10,
-      sqlite: { kind, success: true, enteredUs, completedUs: releasedUs + 20, enteredOnLoop: false, forcedInline: false }, probes, counts, stalls: [] };
+      writerSettings: warm ? { journalMode: 'wal', synchronous: 1, busyTimeoutMs: 5000, autoCheckpointPages: 1000 } : null,
+      warmWriterLock: warm && held ? { mode: 'begin_immediate', acquiredUs: enteredUs - 1000, verifiedUs: releasedUs + 100, committedOrdinal: 2 } : null,
+      sqlite: { kind, success: true, enteredUs, completedUs: releasedUs + 20, enteredOnLoop: stockWarm && warm,
+        forcedInline: false }, probes, counts, stalls: [] };
   })));
   const distributions = (values: (number | null)[]) => {
     const observed = values.flatMap(value => value === null ? [] : [value]).sort((a, b) => a - b);
@@ -61,8 +66,8 @@ function fixture(os: string, plant?: Plant) {
     metadata: { os, commitSha: 'a'.repeat(40), binarySha256: 'b'.repeat(64), sqliteDurability: 'WAL/NORMAL' }, held_io, held_io_summary };
 }
 
-function score(plant?: Plant) {
-  return scoreServingPair(fixture('linux', plant), fixture('windows'));
+function score(plant?: Plant, stockWarm = false) {
+  return scoreServingPair(fixture('linux', plant, stockWarm), fixture('windows', undefined, stockWarm));
 }
 
 const cold = ({ kind, held }: Parameters<Plant>[0]) => kind === 'cold_open' && held;
@@ -169,7 +174,7 @@ test('a normal capture cannot pass without coherent off-loop entry evidence', ()
 test('one failed family in one trial is not an inline-block witness', () => {
   const partial = (platform: string) => {
     const value = fixture(platform, sample => cold(sample) && sample.trial === 1 && sample.family === 'ping'
-      ? { completedUs: sample.release + 1000 } : undefined);
+      ? { completedUs: sample.release + 1000 } : undefined, true);
     value.inlineControl = 'cold_open';
     for (const trial of value.held_io.filter(cold)) trial.sqlite.enteredOnLoop = trial.sqlite.forcedInline = true;
     return value;
@@ -180,32 +185,55 @@ test('one failed family in one trial is not an inline-block witness', () => {
 });
 
 test('the lifecycle gate reports rather than hides the deferred competing-writer failure', () => {
-  const result = score(sample => sample.kind === 'warm_writer' && sample.held && sample.family === 'ping'
-    ? { completedUs: sample.release } : undefined);
+  const result = score(undefined, true);
   expect(result.lifecyclePass).toBe(true);
   expect(result.pass).toBe(false);
   expect(result.results[0]!.cells.find(cell => cell.kind === 'warm_writer' && cell.held)?.pass).toBe(false);
+  expect(result.results[0]!.cells.find(cell => cell.kind === 'warm_writer' && cell.held)?.stockWriterWaitTrials).toHaveLength(10);
 });
 
+function inverse(platform: string, kind: 'cold_open' | 'full_checkpoint', plant?: Plant) {
+  const report = fixture(platform, sample => plant?.(sample) ?? (sample.kind === kind && sample.held
+    ? { completedUs: sample.release + 1000 } : undefined), true);
+  report.inlineControl = kind;
+  for (const trial of report.held_io.filter(trial => trial.kind === kind && trial.held)) {
+    trial.sqlite.enteredOnLoop = trial.sqlite.forcedInline = true;
+  }
+  return report;
+}
+
 test.each(['cold_open', 'full_checkpoint'] as const)('requires the %s inline control to fail only its own cell', kind => {
-  const inlineFixture = (platform: string) => {
-    const report = fixture(platform, sample => sample.kind === kind && sample.held
-      ? { completedUs: sample.release + 1000 } : undefined);
-    report.inlineControl = kind;
-    for (const trial of report.held_io.filter(trial => trial.kind === kind && trial.held)) {
-      trial.sqlite.enteredOnLoop = trial.sqlite.forcedInline = true;
-    }
-    return report;
-  };
-  const linux = inlineFixture('linux');
-  const windows = inlineFixture('windows');
+  const linux = inverse('linux', kind);
+  const windows = inverse('windows', kind);
   const score = scoreServingPair(linux, windows, false, kind);
   expect(score.pass).toBe(false);
   expect(score.inlineControl?.verified).toBe(true);
+  expect(score.results[0]!.cells.find(cell => cell.kind === 'warm_writer' && !cell.held)?.pass).toBe(true);
   const other = windows.held_io.find(trial => trial.kind !== kind && trial.held)!;
   other.sqlite.enteredOnLoop = true;
   expect(scoreServingPair(linux, windows, false, kind).inlineControl?.verified).toBe(false);
   other.sqlite.enteredOnLoop = false;
   windows.held_io.find(trial => trial.kind === kind && trial.held)!.sqlite.forcedInline = false;
   expect(scoreServingPair(linux, windows, false, kind).inlineControl?.verified).toBe(false);
+});
+
+test('an inline control does not verify when the probes were sent only after unlock', () => {
+  const linux = inverse('linux', 'cold_open');
+  for (const trial of linux.held_io.filter(cold)) {
+    for (const family of families) for (const sample of trial.probes[family]) sample.sentUs = trial.unlockCompletedUs + 1;
+  }
+  expect(scoreServingPair(linux, inverse('windows', 'cold_open'), false, 'cold_open').inlineControl?.verified).toBe(false);
+});
+
+test('a pre-unlock refusal is an early reply, not evidence of inline blockage', () => {
+  const linux = inverse('linux', 'cold_open', sample => cold(sample) && sample.trial === 1 && sample.family === 'append' && sample.index === 0
+    ? { completedUs: sample.scheduledUs + 1000, refused: true } : undefined);
+  expect(scoreServingPair(linux, inverse('windows', 'cold_open'), false, 'cold_open').inlineControl?.verified).toBe(false);
+});
+
+test('a lost ping is not the known stock warm-writer failure', () => {
+  const result = score(sample => sample.kind === 'warm_writer' && sample.held && sample.trial === 1 && sample.family === 'ping' && sample.index === 0
+    ? { completedUs: null } : undefined, true);
+  expect(result.pass).toBe(false);
+  expect(result.lifecyclePass).toBe(false);
 });

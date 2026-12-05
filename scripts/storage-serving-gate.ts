@@ -6,7 +6,9 @@ const baselineKinds = ['cold_open', 'full_checkpoint'] as const;
 const lifecycleKinds = [...baselineKinds, 'eviction_close', 'explicit_close', 'bulk_stage'] as const;
 const allKinds = [...lifecycleKinds, 'warm_writer'] as const;
 type Kind = typeof lifecycleKinds[number];
-const deferredForLifecycle = (cell: { kind: string; held: boolean }) => cell.kind === 'warm_writer' && cell.held;
+const isStockWriterCell = (cell: { kind: string; held: boolean }) => cell.kind === 'warm_writer' && cell.held;
+const passesLifecycle = (cell: { kind: string; held: boolean; pass: boolean; stockWriterWaitTrials: number[] }) =>
+  isStockWriterCell(cell) ? !cell.pass && cell.stockWriterWaitTrials.length === 10 : cell.pass;
 const families = ['auth', 'ping', 'append'] as const;
 const sampleCount = 24;
 const tickUs = 50_000;
@@ -58,6 +60,7 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
     const scheduled = integer(sample.scheduledUs, `${label}/scheduledUs`);
     const sent = integer(sample.sentUs, `${label}/sentUs`);
     const completed = nullableInteger(sample.completedUs, `${label}/completedUs`);
+    let reply = completed;
     assert.equal(scheduled, entry + index * tickUs, `${label}: wrong or duplicate scheduled position`);
     assert(sent >= scheduled && (completed === null || completed >= sent), `${label}: noncausal timestamps`);
     const refused = flag(sample.refused, `${label}/refused`);
@@ -73,6 +76,7 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
         const durable = integer(witness.durableUs, `${label}/durableUs`);
         assert(http >= sent && socket >= sent && durable >= socket && completed === Math.max(http, durable),
           `${label}: append completion does not include the HTTP reply, socket payload and durable read`);
+        reply = http;
       } else {
         assert(sample.appendWitness === null, `${label}: unexpected append witness`);
       }
@@ -87,7 +91,7 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
     const progress = refused ? null : observed;
     assert.equal(sample.progressLatencyUs, progress, `${label}: inconsistent progress latency`);
     return { before: progress !== null && completed! >= entry && completed! < release, progress, observed, refused, timedOut,
-      lastUs: completed ?? sent };
+      sent, reply, lastUs: completed ?? sent };
   });
 }
 
@@ -176,11 +180,26 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
             `${label}: invalid loop warning`);
           return { atUs, line };
         });
-        windows.set(trial, { entry, end: Math.max(unlocked, sqliteCompleted,
-          ...probes.flatMap(probe => probe.raw.map(sample => sample.lastUs)), ...stalls.map(stall => stall.atUs)) });
-        const inlineBlock = forcedInline && probes.every(probe =>
-          probe.counts.beforeRelease === 0 && probe.counts.afterRelease > 0 && probe.counts.timeouts === 0);
-        return { trial: id, probes, stalls, enteredOnLoop, forcedInline, wrongThread, inlineBlock };
+        let end = Math.max(unlocked, sqliteCompleted, ...probes.flatMap(probe => probe.raw.map(sample => sample.lastUs)),
+          ...stalls.map(stall => stall.atUs));
+        const blockedWithRecovery = probes.every(probe =>
+          probe.counts.beforeRelease === 0 && probe.counts.afterRelease > 0 && probe.counts.timeouts === 0 &&
+          probe.raw.every(sample => sample.sent >= entry && sample.sent < release && sample.reply !== null && sample.reply >= release));
+        let stockWriterWait = false;
+        if (isStockWriterCell({ kind, held })) {
+          const writer = record(trial.writerSettings, `${label}/writerSettings`);
+          const lock = record(trial.warmWriterLock, `${label}/warmWriterLock`);
+          const acquired = integer(lock.acquiredUs, `${label}/warmWriterLock/acquiredUs`);
+          const verified = integer(lock.verifiedUs, `${label}/warmWriterLock/verifiedUs`);
+          assert(lock.mode === 'begin_immediate' && acquired <= entry && verified >= sqliteCompleted && lock.committedOrdinal === 2,
+            `${label}: competing writer did not acquire the lock and verify the eventual append`);
+          end = Math.max(end, verified);
+          stockWriterWait = enteredOnLoop && writer.journalMode === 'wal' && writer.synchronous === 1 &&
+            writer.busyTimeoutMs === 5000 && writer.autoCheckpointPages === 1000 && blockedWithRecovery;
+        }
+        windows.set(trial, { entry, end });
+        const inlineBlock = forcedInline && blockedWithRecovery;
+        return { trial: id, probes, stalls, enteredOnLoop, forcedInline, wrongThread, inlineBlock, stockWriterWait };
       });
       const probes = families.map(family => {
         const perTrial = trialScores.flatMap(trial => trial.probes.filter(probe => probe.family === family)
@@ -208,7 +227,8 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const forcedInlineTrials = trialScores.filter(trial => trial.forcedInline).map(trial => trial.trial);
       const wrongThreadTrials = trialScores.filter(trial => trial.wrongThread).map(trial => trial.trial);
       const inlineBlockTrials = trialScores.filter(trial => trial.inlineBlock).map(trial => trial.trial);
-      return { kind, held, probes, stalls, inlineTrials, forcedInlineTrials, wrongThreadTrials, inlineBlockTrials,
+      const stockWriterWaitTrials = trialScores.filter(trial => trial.stockWriterWait).map(trial => trial.trial);
+      return { kind, held, probes, stalls, inlineTrials, forcedInlineTrials, wrongThreadTrials, inlineBlockTrials, stockWriterWaitTrials,
         pass: stalls.length === 0 && wrongThreadTrials.length === 0 && probes.every(probe => probe.pass) };
     });
   });
@@ -220,7 +240,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
   }
   return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells,
     pass: !historical && cells.every(cell => cell.pass),
-    lifecyclePass: !historical && cells.every(cell => deferredForLifecycle(cell) || cell.pass) };
+    lifecyclePass: !historical && cells.every(passesLifecycle) };
 }
 
 export function scoreServingPair(linux: unknown, windows: unknown, historical = false, inline: Kind | null = null) {
@@ -229,7 +249,7 @@ export function scoreServingPair(linux: unknown, windows: unknown, historical = 
   const inlineControl = inline === null ? null : { kind: inline, verified: results.every(result =>
     result.cells.every(cell => cell.held && cell.kind === inline
       ? !cell.pass && cell.inlineBlockTrials.length === 10
-      : deferredForLifecycle(cell) || (cell.pass && (cell.kind === inline || cell.inlineTrials.length === 0)))) };
+      : passesLifecycle(cell))) };
   return { schemaVersion: 1, historical, inlineControl, results, pass: results.every(result => result.pass),
     lifecyclePass: results.every(result => result.lifecyclePass) };
 }

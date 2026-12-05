@@ -75,6 +75,7 @@ impl Probe {
 struct HeldResult {
     release: Instant,
     unlocked: Instant,
+    acquired: Option<Instant>,
     first: Instant,
     auth: Vec<Probe>,
     ping: Vec<Probe>,
@@ -130,6 +131,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             let holder_path = a_db.clone();
             let holder = thread::spawn(move || {
                 let holder = (held && !block_at_entry).then(|| acquire(&holder_path, kind));
+                let acquired = holder.as_ref().map(|_| Instant::now());
                 ready.send(()).unwrap();
                 let at = entered
                     .recv_timeout(WAIT)
@@ -152,7 +154,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                 if block_at_entry {
                     release.send(()).unwrap();
                 }
-                (releasing, Instant::now())
+                (releasing, Instant::now(), acquired)
             });
             let client = gate.client.clone();
             let driver_view = view.to_owned();
@@ -188,10 +190,11 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                         probe
                     })
                     .collect();
-                let (release, unlocked) = holder.join().unwrap();
+                let (release, unlocked, acquired) = holder.join().unwrap();
                 HeldResult {
                     release,
                     unlocked,
+                    acquired,
                     first,
                     auth,
                     ping,
@@ -200,6 +203,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             }));
             timeout(WAIT, prepared).await.unwrap().unwrap();
             timeout(WAIT, sockets_prepared).await.unwrap().unwrap();
+            let mut warm_verified = None;
             match kind {
                 IoKind::ColdOpen => {
                     let response = gate
@@ -251,12 +255,17 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     assert_last_close(&a_db, a_view.as_str());
                 }
                 IoKind::WarmWriter => {
-                    let ordinal = gate
-                        .client
-                        .append(&chat, a_view.as_str(), "held-warm-append-a")
-                        .await;
+                    let id = "held-warm-append-a";
+                    let ordinal = gate.client.append(&chat, a_view.as_str(), id).await;
                     assert_eq!(ordinal, 2);
                     assert_eq!(gate.store.high_watermark(&chat).unwrap().ordinal, 2);
+                    let reader =
+                        Connection::open_with_flags(&a_db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                            .unwrap();
+                    let durable_id: String = reader.query_row("SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+                        [a_view.as_str()], |row| row.get(0)).unwrap();
+                    assert_eq!(durable_id, id);
+                    warm_verified = Some((ordinal, Instant::now()));
                 }
                 IoKind::BulkStage => stage(gate, &chat, &a_view).await,
             }
@@ -311,10 +320,18 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                 .map(|(at, line)| json!({"atUs": gate.recorder.micros(at), "line": line}))
                 .collect();
             let open_timings = gate.recorder.take_slow_opens();
+            let warm_writer_lock = result.acquired.zip(warm_verified).map(
+                |(acquired, (ordinal, verified))| {
+                    json!({
+                        "mode": "begin_immediate", "acquiredUs": gate.recorder.micros(acquired),
+                        "verifiedUs": gate.recorder.micros(verified), "committedOrdinal": ordinal,
+                    })
+                },
+            );
             save(json!({
                 "kind": kind, "held": held, "trial": if held {number + 1} else {number + 1 - HELD_TRIALS},
                 "enteredUs": start_us, "releasedUs": release_us, "unlockCompletedUs": gate.recorder.micros(result.unlocked), "sqlite": receipt,
-                "writerSettings": writer_settings,
+                "writerSettings": writer_settings, "warmWriterLock": warm_writer_lock,
                 "slowOpenPhases": open_timings, "stalls": stalls,
                 "counts": {"auth": counts(&auth), "ping": counts(&ping), "append": counts(&append)},
                 "probes": {"auth": auth, "ping": ping, "append": append},
