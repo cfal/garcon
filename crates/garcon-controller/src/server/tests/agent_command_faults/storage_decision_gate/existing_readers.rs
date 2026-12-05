@@ -3,6 +3,7 @@ use garcon_ledger::store::LedgerAdmissionError;
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
+    super::{http_queue::start_held_run, transcript_publication::Browser},
     wire::{check_frame, row_content, verify_rows},
     *,
 };
@@ -247,6 +248,102 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
             check_cold_lookup(&gate, &healthy, &target).await;
             check_retired_lookup(&gate, &target).await;
             controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finished() {
+    use futures::FutureExt;
+    use garcon_contract::tickets::{TicketProjectDefault, TicketProjectKind};
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(WAIT, async {
+                let fixture = Fixture::open(true).await;
+                let mut browser = Browser::connect(&fixture.controller).await;
+                browser.send(json!({
+                    "type": "chat-subscribe", "chatId": CHAT, "clientRequestId": "delayed-reply",
+                    "transcriptViewId": fixture.view.as_str(), "afterOrdinal": 1,
+                })).await;
+                let subscribed = browser.next_matching(&["chat-subscribed", "client-request-error"]).await;
+                assert_eq!(subscribed["type"], "chat-subscribed", "{subscribed}");
+
+                let (turn, finish) = start_held_run(&fixture).await;
+                finish.send(()).unwrap();
+                let mut terminal_ordinal = None;
+                loop {
+                    let event = browser.next_matching(&[
+                        "chat-messages", "agent-run-finished", "agent-run-failed",
+                    ]).await;
+                    if event["chatId"] != CHAT || event["turnId"] != turn {
+                        continue;
+                    }
+                    if event["type"] == "chat-messages" {
+                        terminal_ordinal = event["lastOrdinal"].as_u64();
+                    } else {
+                        assert_eq!(event["type"], "agent-run-finished");
+                        assert!(terminal_ordinal.is_some(), "Finished preceded its terminal row");
+                        break;
+                    }
+                }
+                let terminal_ordinal = terminal_ordinal.unwrap();
+                fixture.ledger.close_producer(CHAT).unwrap();
+
+                let (entered, entering) = oneshot::channel();
+                let (release, result) = oneshot::channel();
+                let hook = Cell::new(Some((entered, result)));
+                fixture.provider.ticket_default.replace(Some(Rc::new(move |_, _| {
+                    let (entered, result) = hook.take().expect("one project resolution");
+                    async move {
+                        entered.send(()).unwrap();
+                        Ok(result.await?)
+                    }.boxed_local()
+                })));
+                fixture.publish(r#"<garcon-ticket-create ref="after-finished">{"title":"Synthetic delayed ticket"}</garcon-ticket-create>"#);
+                entering.await.unwrap();
+                let key = fixture.store.capture_chat_key(CHAT).unwrap();
+                fixture.store.evict_if_idle(&key).await.unwrap();
+                assert!(matches!(
+                    fixture.store.pin_installed(&key),
+                    Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))
+                ), "The source must be physically evicted before releasing the reply.");
+                release.send(TicketProjectDefault {
+                    project: "Synthetic fixture project".into(),
+                    kind: TicketProjectKind::Folder,
+                }).unwrap();
+
+                let outcome = loop {
+                    let frame = browser.next_matching(&["chat-messages"]).await;
+                    if frame["chatId"] != CHAT || frame["transcriptViewId"] != fixture.view.as_str() {
+                        continue;
+                    }
+                    if let Some(outcome) = frame["messages"].as_array().unwrap().iter()
+                        .find(|row| row["message"]["detail"]["type"] == "ticket-command-outcome")
+                    {
+                        let detail = &outcome["message"]["detail"];
+                        assert_eq!(detail["ref"], "after-finished");
+                        assert_eq!(detail["status"], "ok");
+                        break outcome["ordinal"].as_u64().unwrap();
+                    }
+                };
+                assert!(terminal_ordinal < outcome);
+                let response = fixture.http("GET", &format!(
+                    "messages?chatId={CHAT}&transcriptViewId={}&limit=20", fixture.view.as_str()
+                ), Value::Null).await;
+                assert_eq!(response.0, 200, "{}", response.2);
+                assert_eq!(response.2["transcriptViewId"], fixture.view.as_str());
+                let pin = fixture.store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let rows = fixture.store.current_rows(CHAT).unwrap();
+                assert!(matches!(
+                    rows.iter().find(|row| row.ordinal == terminal_ordinal).unwrap().data,
+                    LedgerRowData::RunEnded { outcome: RunOutcome::Finished, .. }
+                ));
+                let row = rows.iter().find(|row| row.ordinal == outcome).unwrap();
+                assert_eq!(notice_value(row).unwrap()["ref"], "after-finished");
+                drop(pin);
+                fixture.close().await;
+            }).await.expect("Delayed reply or ordered terminal publication did not finish.");
         })
         .await;
 }
