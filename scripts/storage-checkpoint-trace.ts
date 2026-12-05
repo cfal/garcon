@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { parseJson, readBytes, runGateCli } from './storage-gate-validation.js';
 
 const limitUs = 25_000;
 const families = ['auth', 'ping', 'append'] as const;
@@ -103,8 +104,10 @@ export function summarizeCheckpointTrace(input: unknown) {
   return { metadata, controls };
 }
 
-if (import.meta.main) {
+if (import.meta.main) await runGateCli('storage checkpoint trace', async () => {
   const files = Bun.argv.slice(2);
   assert(files.length > 0, 'usage: bun scripts/storage-checkpoint-trace.ts REPORT.json [...]');
-  for (const path of files) console.log(JSON.stringify({ path, ...summarizeCheckpointTrace(await Bun.file(path).json()) }));
-}
+  const flag = files.find(path => path.startsWith('--'));
+  assert(!flag, `unknown option ${flag}`);
+  for (const path of files) console.log(JSON.stringify({ path, ...summarizeCheckpointTrace(parseJson(await readBytes(path), path)) }));
+});

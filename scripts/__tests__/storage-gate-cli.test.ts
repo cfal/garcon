@@ -12,6 +12,8 @@ test.each([
   ['runtime-gate-evidence', ['invalid.json'], 'invalid JSON in invalid.json'],
   ['runtime-gate-evidence', ['null.json'], 'milestone index: missing object'],
   ['runtime-gate-evidence', ['missing.json'], 'cannot read missing.json'],
+  ['storage-checkpoint-trace', ['invalid.json'], 'invalid JSON in invalid.json'],
+  ['storage-checkpoint-trace', ['null.json'], 'diagnostic report: missing object'],
 ] as const)('%s rejects %j without a stack trace', async (command, args, message) => {
   const cwd = mkdtempSync(join(tmpdir(), 'storage-gate-cli-'));
   try {
