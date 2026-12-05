@@ -39,6 +39,15 @@ const field = (name) => {
 const print = (value) => console.log(JSON.stringify(value));
 const fail = (message) => { console.error(message); process.exit(1); };
 const findPull = (number) => pulls.find(pull => pull.number === Number(number)) ?? fail('GraphQL: Could not resolve to a PullRequest with the number.');
+const holdReply = async (name) => {
+  const release = `gh-${name}-release`;
+  const released = Promise.withResolvers();
+  const watcher = watch(cwd, (_event, filename) => { if (filename === release) released.resolve(); });
+  try {
+    await Bun.write(`${cwd}/gh-${name}-started`, 'ready');
+    if (!await Bun.file(`${cwd}/${release}`).exists()) await released.promise;
+  } finally { watcher.close(); }
+};
 
 const page = (values, cursor = Number(field('endCursor') ?? 0), limit = config.pageSize ?? 100) => ({
   nodes: values.slice(cursor, cursor + limit),
@@ -57,12 +66,7 @@ else if (command === 'repo') print(repo);
 else if (command === 'api' && action === 'graphql') {
   const query = field('query') ?? '';
   if (query === 'query{viewer{id login}}' && config.holdPostingActor) {
-    const released = Promise.withResolvers();
-    const watcher = watch(cwd, (_event, filename) => { if (filename === 'gh-actor-release') released.resolve(); });
-    try {
-      await Bun.write(`${cwd}/gh-actor-started`, 'ready');
-      if (!await Bun.file(`${cwd}/gh-actor-release`).exists()) await released.promise;
-    } finally { watcher.close(); }
+    await holdReply('actor');
   }
   if (query.startsWith('mutation')) {
     const comments = await readComments();
@@ -105,6 +109,7 @@ else if (command === 'api' && action === 'graphql') {
   const url = `https://git.example.invalid/${owner}/${repository}/pull/${number}#issuecomment-${comments.length + 1}`;
   comments.push({ id, url, number, body: await Bun.stdin.text(), author: commentActor });
   await Bun.write(commentsFile, JSON.stringify(comments));
+  if (config.holdCommentReply) await holdReply('comment');
   if (config.commentFailureAfterWrite) fail(config.commentFailureAfterWrite);
   if (config.commentResponse !== undefined) process.stdout.write(config.commentResponse);
   else print({ node_id: id, html_url: url, user: { node_id: commentActor.id, login: commentActor.login } });

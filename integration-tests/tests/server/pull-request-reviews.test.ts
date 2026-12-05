@@ -9,6 +9,7 @@ import {
 } from '../../../contract/pull-request-reviews.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { waitForFileText } from '../../support/executor-bulk-fixture.js';
 
 const HEAD = 'a'.repeat(40);
 const NEXT_HEAD = 'b'.repeat(40);
@@ -31,7 +32,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await initializeFixtureRepository(project);
       const fixturePath = join(project, 'gh-fixture.json');
       await writeFile(fixturePath, JSON.stringify({
-        label: 'synthetic-worker', commentResponse: '{',
+        label: 'synthetic-worker', commentResponse: '{', holdCommentReply: true,
         pulls: [{ number: 7, headRefOid: HEAD, reviewRequests: ['synthetic-worker'] }],
       }));
 
@@ -48,7 +49,20 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       expect(repository).toMatchObject({ nameWithOwner: 'synthetic-worker/repository', viewerLogin: 'synthetic-worker', scan: { status: 'ok' } });
       expect(connected.snapshot.inbox.map((entry) => [entry.pull.number, entry.pull.reviewRequest])).toEqual([[7, 'me']]);
 
+      const commentStarted = join(project, 'gh-comment-started');
+      await writeFile(commentStarted, '');
       await fixture.client.post('/api/v1/pull-request-reviews/runs', { repositoryId: repository.id, number: 7 });
+      try {
+        await waitForFileText(commentStarted, text => text === 'ready', AbortSignal.timeout(10_000));
+        const delivered = await latestRun(fixture, () => true);
+        expect(delivered).toMatchObject({ state: 'completed', post: { status: 'unknown' } });
+        expect(JSON.parse(await readFile(join(project, 'gh-comments.json'), 'utf8'))).toHaveLength(1);
+        await expect(fixture.client.post('/api/v1/pull-request-reviews/runs/abandon', {
+          runId: delivered!.id, confirm: true,
+        })).rejects.toThrow('The review is still being posted.');
+      } finally {
+        await writeFile(join(project, 'gh-comment-release'), 'ready');
+      }
       const unconfirmed = await latestRun(fixture, (run) => run?.post.status === 'unknown' && Boolean(run.post.message?.includes('Post again'))
         || run?.post.status === 'failed' || run?.state === 'failed');
       expect(unconfirmed).toMatchObject({ state: 'completed', reviewedSha: HEAD, post: { status: 'unknown' } });
