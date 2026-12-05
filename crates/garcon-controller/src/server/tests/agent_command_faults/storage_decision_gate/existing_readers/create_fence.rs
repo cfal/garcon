@@ -145,7 +145,10 @@ async fn exercise_create_gate(create: Create) {
     fail_delete_at_trash_rename(&gate, TARGET).await;
     if matches!(create, Create::Plain) {
         let (route, body) = create.http_request(root.path());
-        let (status, reply) = gate.client.exchange("POST", route, body).await;
+        let (status, reply) = gate
+            .client
+            .exchange("POST", &format!("chats/{route}"), body)
+            .await;
         assert_pending_reply(status, &reply);
         assert_unaccepted(&controller, create).await;
     }
@@ -199,7 +202,10 @@ async fn exercise_create_gate(create: Create) {
         let accepted = submit_snapshot(&controller, root.path(), &source_view)
             .await
             .unwrap_or_else(|failure| {
-                panic!("Snapshot start refused after settlement: {}", failure.cause)
+                panic!(
+                    "Snapshot start refused after settlement: {:?}",
+                    failure.cause
+                )
             });
         (accepted.start)();
     } else {
