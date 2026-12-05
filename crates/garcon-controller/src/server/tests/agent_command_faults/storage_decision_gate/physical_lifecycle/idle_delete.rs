@@ -155,6 +155,7 @@ async fn exercise(refuse_close: bool) {
             .await;
         assert!(releases.0.borrow().is_empty());
         assert_old_key_fenced(&gate, &key).await;
+        assert_duplicate_delete_refused(&gate).await;
         assert_http_start_refused(&gate).await;
         assert!(database.is_file());
         drop(rename);
@@ -174,7 +175,12 @@ async fn exercise(refuse_close: bool) {
         assert_prepared_reference(&gate).await;
         assert!(releases.0.borrow().is_empty());
         assert_old_key_fenced(&gate, &key).await;
+        assert_duplicate_delete_refused(&gate).await;
         assert!(database.is_file());
+        assert!(
+            recorder.take_io().is_empty(),
+            "a rename returned while the first rename was held"
+        );
         #[cfg(windows)]
         assert_sqlite_handle_released(&database);
         rename.release();
@@ -322,4 +328,16 @@ async fn assert_http_start_refused(gate: &Gate<'_>) {
             .await
             .is_none()
     );
+}
+
+async fn assert_duplicate_delete_refused(gate: &Gate<'_>) {
+    let (status, body) = timeout(
+        WAIT,
+        gate.client
+            .exchange("DELETE", "chats", json!({"chatId": CHAT})),
+    )
+    .await
+    .expect("duplicate DELETE waited on the held rename after durable registry removal");
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["errorCode"], "SESSION_NOT_FOUND");
 }
