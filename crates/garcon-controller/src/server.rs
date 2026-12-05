@@ -886,6 +886,7 @@ async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
 mod tests {
     mod agent_command_faults;
     mod event_loop_monitor;
+    mod local_credentials;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;

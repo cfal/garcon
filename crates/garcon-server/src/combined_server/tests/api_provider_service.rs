@@ -1,3 +1,5 @@
+mod local_credentials;
+
 use std::cell::RefCell;
 
 use garcon_contract::agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind};
