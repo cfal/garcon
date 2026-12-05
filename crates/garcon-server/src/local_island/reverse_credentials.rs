@@ -88,7 +88,7 @@ impl ReverseSender {
 impl ReverseReceiver {
     pub(super) fn service(mut self, resolve: CredentialResolver) -> JoinHandle<()> {
         tokio::spawn(async move {
-            while let Some(call) = self.0.recv().await {
+            while let Some(mut call) = self.0.recv().await {
                 // This receiver belongs to one Local island. Only the host supplies the integration.
                 let origin = CredentialOrigin {
                     integration_id: call.integration_id,
@@ -96,6 +96,7 @@ impl ReverseReceiver {
                 let signal = call.request.signal.clone();
                 let result = tokio::select! {
                     biased;
+                    () = call.reply.closed() => continue,
                     () = signal.cancelled() => Err(OwnedExecutorError::from_local(abort_error())),
                     result = async { resolve(origin, call.request).await } => result,
                 };
@@ -117,4 +118,53 @@ fn lost_reply() -> OwnedExecutorError {
         AgentDeliveryOutcome::Unknown,
         "Local credential owner stopped before replying.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::agent_execution::{
+        AgentCredentialReference, AgentCredentialReferenceKind,
+    };
+    use std::{future::pending, time::Duration};
+
+    #[tokio::test]
+    async fn losing_the_island_waiter_does_not_leave_reverse_drain_waiting_on_a_read() {
+        let (send, receive) = channel();
+        let (entered, arrived) = oneshot::channel();
+        let entered = std::sync::Mutex::new(Some(entered));
+        let servicing = receive.service(Arc::new(move |_, _| {
+            let entered = entered.lock().unwrap().take().unwrap();
+            Box::pin(async move {
+                entered.send(()).unwrap();
+                pending().await
+            })
+        }));
+        let (reply, requested) = oneshot::channel();
+        assert!(
+            send.0
+                .send(CredentialCall {
+                    integration_id: "fixture".into(),
+                    request: AgentResolveCredentialRequest {
+                        reference: AgentCredentialReference {
+                            kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                            api_provider_id: "fixture".into(),
+                            endpoint_id: "endpoint".into(),
+                            revision: 1,
+                        },
+                        signal: Default::default(),
+                    },
+                    reply,
+                })
+                .await
+                .is_ok()
+        );
+        arrived.await.unwrap();
+        drop(requested);
+        drop(send);
+        tokio::time::timeout(Duration::from_secs(2), servicing)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 }
