@@ -61,6 +61,18 @@ pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::StageViewInput;
 pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
 
+#[inline]
+pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "test-support")]
+    {
+        crate::storage_gate::in_ledger_callback(work)
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        work()
+    }
+}
+
 const DEFAULT_CONNECTION_CACHE_SIZE: usize = 10;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:store"));
 
