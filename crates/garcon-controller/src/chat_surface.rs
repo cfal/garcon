@@ -309,6 +309,7 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     queued_resend_candidates: Rc<QueuedResendCandidates>,
+    needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>,
     pub feeds: Rc<ChatTransientFeedStore>,
     pub last_selected: Rc<InMemoryLastSelectedChatState>,
     pub subscriptions: Rc<ChatSubscribeHandler>,
@@ -381,6 +382,11 @@ impl ChatReadStartup {
             let read_resends = read_resends.clone();
             move |chat_id| read_resends(chat_id, None)
         });
+        let needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool> = {
+            let directory = self.ports.directory.clone();
+            let registry = self.registry.clone();
+            Rc::new(move |chat_id| reads_resend_candidates(&registry, &directory, chat_id.as_str()))
+        };
         let capture_resend_read: Rc<CaptureResendRead> = Rc::new({
             let processing = processing.clone();
             let reader = reader.clone();
@@ -508,6 +514,7 @@ impl ChatReadStartup {
             queued_resend_candidates: Rc::new(move |chat_id, through| {
                 read_resends(chat_id, Some(through))
             }),
+            needs_resend_candidates,
             feeds,
             last_selected: selection,
             subscriptions,
@@ -543,6 +550,7 @@ impl ChatReadSurface {
             },
             resend_candidates: self.resend_candidates.clone(),
             queued_resend_candidates: self.queued_resend_candidates.clone(),
+            needs_resend_candidates: self.needs_resend_candidates.clone(),
             publish: {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
@@ -630,6 +638,22 @@ fn activity_binding(
         }))
 }
 
+/// Whether reading `chat_id`'s resend candidates can return any. This is the
+/// one gate for both the read and a commit fanout's decision to pin the
+/// ledger for it: false means the read returns none without touching the
+/// ledger, because the chat is not registered, has no integration for its
+/// agent and executor, or its integration executes literal input itself.
+fn reads_resend_candidates(
+    registry: &ChatRegistry,
+    directory: &AgentDirectory,
+    chat_id: &str,
+) -> bool {
+    registry
+        .get_chat(chat_id)
+        .and_then(|chat| directory.get(&chat.agent_id, chat.executor_id.as_deref()))
+        .is_some_and(|integration| integration.literal_execution.is_none())
+}
+
 fn read_resend_candidates(
     registry: &ChatRegistry,
     directory: &AgentDirectory,
@@ -637,13 +661,7 @@ fn read_resend_candidates(
     chat_id: &str,
     through: Option<&TranscriptWatermark>,
 ) -> ExecutorResult<Vec<ResendCandidate>> {
-    let Some(integration) = registry
-        .get_chat(chat_id)
-        .and_then(|chat| directory.get(&chat.agent_id, chat.executor_id.as_deref()))
-    else {
-        return Ok(vec![]);
-    };
-    if integration.literal_execution.is_some() {
+    if !reads_resend_candidates(registry, directory, chat_id) {
         return Ok(vec![]);
     }
     match through {
@@ -665,6 +683,9 @@ fn read_resend_candidates(
     })
     .collect()
 }
+
+#[cfg(test)]
+mod resend_candidates_tests;
 
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);
 

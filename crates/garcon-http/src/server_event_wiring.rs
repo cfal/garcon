@@ -67,6 +67,9 @@ pub struct ServerEventWiringDeps {
     pub replace_metadata: Rc<ReplaceChatMetadata>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub queued_resend_candidates: Rc<QueuedResendCandidates>,
+    /// Reports whether the chat's resend lookups read its ledger. It is false
+    /// only when both return no candidate without reading storage.
+    pub needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>,
     pub publish: Rc<ChatEventPublisher>,
     pub publish_execution_control: Rc<ChatExecutionControlPublisher>,
 }
@@ -544,8 +547,7 @@ impl ServerEventWiring {
         );
         let _pin = if let Some(ledger_key) = key
             && (!conversational.is_empty()
-                || queued_input
-                || (!active_direct_input && self.deps.processing.phase(chat_id).is_none()))
+                || self.reads_resend_candidates(chat_id, queued_input, active_direct_input))
         {
             let Some(pin) = self.pin_fanout(ledger_key).await? else {
                 return Ok(());
@@ -565,22 +567,23 @@ impl ServerEventWiring {
                 None,
             )?;
         }
-        let candidates = if queued_input {
-            // Dequeue commits the input before starting its turn. Fanout may
-            // run after either activation or more commits; neither changes the
-            // candidates at the dequeue's causal boundary.
-            (self.deps.queued_resend_candidates)(
-                chat_id,
-                &TranscriptWatermark {
-                    view_id: view_id.clone(),
-                    ordinal: last.ordinal,
-                },
-            )?
-        } else if !active_direct_input && self.deps.processing.phase(chat_id).is_none() {
-            (self.deps.resend_candidates)(chat_id)?
-        } else {
-            vec![]
-        };
+        let candidates =
+            if !self.reads_resend_candidates(chat_id, queued_input, active_direct_input) {
+                vec![]
+            } else if queued_input {
+                // Dequeue commits the input before starting its turn. Fanout may
+                // run after either activation or more commits; neither changes the
+                // candidates at the dequeue's causal boundary.
+                (self.deps.queued_resend_candidates)(
+                    chat_id,
+                    &TranscriptWatermark {
+                        view_id: view_id.clone(),
+                        ordinal: last.ordinal,
+                    },
+                )?
+            } else {
+                (self.deps.resend_candidates)(chat_id)?
+            };
         (self.deps.publish)(ServerWsMessage::ChatMessages(ChatMessagesMessage::new(
             chat_id.to_string(),
             view_id.to_string(),
@@ -592,6 +595,21 @@ impl ServerEventWiring {
             None,
             None,
         )))
+    }
+
+    /// Whether this fanout reads resend candidates for `chat_id`: for a
+    /// dequeued input, or for rows committed while the chat is not processing,
+    /// and only when the chat's resend lookup reads its ledger. A chat whose
+    /// lookup reads none, such as a literal-execution agent, needs no ledger
+    /// pin for a notice; pinning would reopen an evicted ledger.
+    fn reads_resend_candidates(
+        &self,
+        chat_id: &ChatId,
+        queued_input: bool,
+        active_direct_input: bool,
+    ) -> bool {
+        (queued_input || (!active_direct_input && self.deps.processing.phase(chat_id).is_none()))
+            && (self.deps.needs_resend_candidates)(chat_id)
     }
 
     fn is_current(&self, chat_id: &ChatId, key: Option<&LedgerKey>) -> bool {

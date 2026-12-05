@@ -426,6 +426,7 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
         activities: Rc::default(),
         replace_metadata: Rc::new(|_, _| unreachable!()),
         resend_candidates: Rc::new(|_| Ok(vec![])),
+        needs_resend_candidates: Rc::new(|_| unreachable!()),
         queued_resend_candidates: Rc::new(|_, _| unreachable!()),
         publish: Rc::new(|_| unreachable!()),
         publish_execution_control: Rc::new(|_| unreachable!()),
