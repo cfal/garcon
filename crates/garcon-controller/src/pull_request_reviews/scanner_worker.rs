@@ -481,9 +481,18 @@ impl PullRequestReviewScanner {
                 }
             }
         }
-        let current = self
-            .read(move |store| store.scan_is_current(&checkpoint))
+        let checked_revision = self
+            .read(move |store| {
+                if store.scan_is_current(&checkpoint)? {
+                    Ok(Some(store.revision()?))
+                } else {
+                    Ok(None)
+                }
+            })
             .await?;
+        // Ordered delivery can publish a later commit before this task resumes.
+        let current = checked_revision
+            .is_some_and(|revision| self.deps.store.scan_validation_is_current(revision));
         if !current || !self.generation_is_current(id, generation) {
             if self.generation_is_current(id, generation) {
                 self.state.borrow_mut().forced.insert(id.clone());

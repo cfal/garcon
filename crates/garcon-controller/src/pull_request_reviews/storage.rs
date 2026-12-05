@@ -167,6 +167,10 @@ impl ReviewStorage {
         self.publication.scan_projection_installed();
     }
 
+    pub fn scan_validation_is_current(&self, revision: u64) -> bool {
+        self.publication.committed_revision.get() == revision
+    }
+
     pub fn serve_snapshot_revision(&self, db_revision: u64) -> u64 {
         self.publication.serve_revision(db_revision)
     }
