@@ -206,10 +206,13 @@ impl Stage {
         {
             Ok(Some(entry)) => entry,
             Err(error) => {
-                store.cancel_checkout(ticket)?;
+                let _ = store.cancel_checkout(ticket);
                 return Err(error);
             }
-            Ok(None) => return Err(self.abandoned()),
+            Ok(None) => {
+                let _ = store.cancel_checkout(ticket);
+                return Err(self.abandoned());
+            }
         };
 
         // A reserved staging checkout has no other pins. There is no yield from

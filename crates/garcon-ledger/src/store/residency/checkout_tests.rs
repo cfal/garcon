@@ -265,6 +265,96 @@ async fn an_unlocalized_reset_failure_keeps_admission_sealed() {
 }
 
 #[tokio::test]
+async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
+    managed(async |_, store| {
+        let retained = store.register_chat_key("retained").unwrap();
+        drop(store.ensure_open_pinned(&retained).await.unwrap());
+        let statement = store.hold_writer_statement_for_test("retained").unwrap();
+        let old = store.reserve_prospective_chat("prospective").await.unwrap();
+        let pin = store.ensure_open_pinned(old.key()).await.unwrap();
+        store
+            .write::<()>("prospective", |_| Err("old write error".into()))
+            .unwrap_err();
+        store
+            .read::<()>("prospective", |_| Err("old read error".into()))
+            .unwrap_err();
+        drop(pin);
+        store.close_managed_chat(old.key()).await.unwrap();
+        {
+            let mut state = store.state.borrow_mut();
+            state.connections.open_failures.insert(
+                "prospective".into(),
+                SharedLedgerFailure::new("old open error".into()),
+            );
+        }
+        let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
+        let ticket = store.begin_drain_checkout(&reset, &retained).unwrap();
+        let writer = store.take_entry(&ticket).unwrap().unwrap();
+        let opener = store.opener().unwrap();
+        let outcome = opener
+            .close_off_loop(retained.clone(), writer)
+            .outcome()
+            .await;
+        let failure = store.finish_close(&ticket, Some(outcome)).unwrap_err();
+        assert!(
+            store
+                .finish_ledger_reset_after_close_failures(reset, failure)
+                .is_err()
+        );
+        let next = store.reserve_prospective_chat("prospective").await.unwrap();
+        assert_ne!(old.key(), next.key());
+        assert!(
+            store
+                .state
+                .borrow()
+                .connections
+                .open_failure("prospective")
+                .is_none()
+        );
+        assert!(!store.state.borrow().fences.has_read_failure("prospective"));
+        drop(store.ensure_open_pinned(next.key()).await.unwrap());
+        drop((old, next, statement));
+        store.close_managed_chat(&retained).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_empty_taken_stage_checkout_can_settle_without_losing_a_pending_delete() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        drop(store.ensure_open_pinned(&key).await.unwrap());
+        let staging = store
+            .begin_checkout(&key, CheckoutReason::StageBatch)
+            .unwrap();
+        {
+            let mut state = store.state.borrow_mut();
+            let slot = state
+                .connections
+                .managed_mut()
+                .unwrap()
+                .slot_mut(&key)
+                .unwrap();
+            slot.checkout_mut(&staging).unwrap().phase = CheckoutPhase::Taken { has_entry: false };
+        }
+        let delete = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
+        store.cancel_checkout(staging).unwrap();
+        assert!(store.pin_installed(&key).is_err());
+        store.wait_checkout(&delete).await.unwrap();
+        let writer = store.take_entry(&delete).unwrap().unwrap();
+        let outcome = store
+            .opener()
+            .unwrap()
+            .close_off_loop(key, writer)
+            .outcome()
+            .await;
+        store.finish_close(&delete, Some(outcome)).unwrap();
+        store.finish_delete(&delete, Ok(())).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_taken_checkout_cannot_be_cancelled_or_finished_twice() {
     managed(async |_, store| {
         let key = store.register_chat_key("target").unwrap();

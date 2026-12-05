@@ -103,6 +103,7 @@ pub(super) struct Residency {
 pub(super) struct Slot {
     key: LedgerKey,
     opening: Option<Opening>,
+    rejected_open: Option<OpenFlight>,
     checkout: Option<checkout::Checkout>,
     deleting: bool,
     close_unknown: bool,
@@ -201,6 +202,7 @@ impl Residency {
             Slot {
                 key: key.clone(),
                 opening: None,
+                rejected_open: None,
                 checkout: None,
                 deleting: false,
                 close_unknown: false,
@@ -239,6 +241,12 @@ impl Residency {
 }
 
 impl Slot {
+    fn pending_rejected_open(&self) -> Option<&OpenFlight> {
+        self.rejected_open
+            .as_ref()
+            .filter(|flight| !flight.is_settled())
+    }
+
     fn require_live(&self) -> Result<(), Admission> {
         if self.deleting
             || matches!(
@@ -340,6 +348,7 @@ impl ConnectionCache {
             .as_ref()
             .is_some_and(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
             && slot.opening.is_none()
+            && slot.pending_rejected_open().is_none()
             && slot.checkout.is_none()
             && slot.require_live().is_ok()
             && !self.staging.has_retained(&slot.key.chat_id)
@@ -350,6 +359,7 @@ enum Acquire {
     Ready(Option<LedgerPin>),
     Wait(Rc<Notify>),
     Opening(OpenFlight, AwaitingOpen),
+    RetiringOpen(OpenFlight),
 }
 
 impl TranscriptLedgerStore {
@@ -419,6 +429,9 @@ impl TranscriptLedgerStore {
             match step {
                 Acquire::Ready(pin) => return Ok(pin),
                 Acquire::Wait(changed) => changed.notified().await,
+                Acquire::RetiringOpen(flight) => {
+                    flight.settled().await;
+                }
                 Acquire::Opening(flight, reservation) => {
                     pending = Some(reservation);
                     match flight.settled().await {
@@ -475,6 +488,9 @@ impl TranscriptLedgerStore {
         }
         if let Some(opening) = &slot.opening {
             return Ok(opening.join());
+        }
+        if let Some(flight) = slot.pending_rejected_open() {
+            return Ok(Acquire::RetiringOpen(flight.clone()));
         }
         if slot.pins.is_some() {
             let pin = slot.pin()?;
@@ -591,7 +607,18 @@ impl OpenInstaller for TranscriptLedgerStore {
         let Some(opening) = &slot.opening else {
             return stale_open(outcome);
         };
-        if opening.flight.ticket() != ticket || cache.entries.contains_key(key.chat_id.as_ref()) {
+        if opening.flight.ticket() != ticket {
+            return stale_open(outcome);
+        }
+        if cache.entries.contains_key(key.chat_id.as_ref()) {
+            // There is already a serving writer. Keep only the physical-close
+            // join, not an opening that could strand future acquires.
+            slot.rejected_open = slot
+                .opening
+                .take()
+                .map(|opening| opening.flight)
+                .filter(|_| matches!(outcome, OpenOutcome::Opened(_)));
+            residency.changed.notify_waiters();
             return stale_open(outcome);
         }
         let chat_id = key.chat_id.to_string();
@@ -624,12 +651,17 @@ impl OpenInstaller for TranscriptLedgerStore {
         };
         let held = residency.opener.holds_failed_close(key);
         if let Ok(slot) = residency.slot_mut(key)
-            && slot
+            && (slot
                 .opening
                 .as_ref()
                 .is_some_and(|open| open.flight.ticket() == ticket)
+                || slot
+                    .rejected_open
+                    .as_ref()
+                    .is_some_and(|open| open.ticket() == ticket))
         {
             slot.opening = None;
+            slot.rejected_open = None;
             slot.close_unknown = !held;
             let failure = SharedLedgerFailure::new(failure.to_error());
             if held {
