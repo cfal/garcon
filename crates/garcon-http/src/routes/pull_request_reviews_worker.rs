@@ -25,22 +25,22 @@ use crate::{
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
-pub(super) fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
+fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
     raw.as_object()
         .ok_or_else(|| review_invalid("A JSON object is required").into())
 }
 
-pub(super) fn field_id<'a>(object: &'a Map<String, Value>, field: &str) -> ExecutorResult<&'a str> {
+fn field_id<'a>(object: &'a Map<String, Value>, field: &str) -> ExecutorResult<&'a str> {
     required_id(object.get(field).and_then(Value::as_str), field)
 }
 
-pub(super) fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a str> {
+fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a str> {
     value
         .filter(|id| !id.is_empty() && utf16::len(id) <= 128)
         .ok_or_else(|| review_invalid(format!("{field} is required")).into())
 }
 
-pub(super) fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
+fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
     let number = match value {
         Some(Value::String(text))
             if text
@@ -61,7 +61,7 @@ pub(super) fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
         .ok_or_else(|| review_invalid("number is required").into())
 }
 
-pub(super) fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
+fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
     let Some(value) = value else {
         return Ok(None);
     };
