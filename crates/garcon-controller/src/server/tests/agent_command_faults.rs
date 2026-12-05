@@ -719,23 +719,31 @@ fn activity_probe(fixture: &Fixture) -> (NativeTranscriptActivity, Rc<RefCell<Ve
     let execution = fixture.execution().clone();
     let activity = NativeTranscriptActivity::new(NativeTranscriptActivityOptions {
         registry: fixture.controller.chats().registry(),
-        read_binding: Rc::new(move |chat| {
-            let state = ledger.native_activity_state(chat)?;
-            let (Some(session), Some(watermark)) = (state.session, state.provider_watermark) else {
-                return Ok(None);
-            };
-            let LedgerRowData::Session { detail } = session.data else {
-                return Ok(None);
-            };
-            Ok(detail
-                .native_session
-                .map(|native_session| NativeActivityBinding {
-                    view_id: state.view_id,
-                    session_ordinal: session.ordinal,
-                    native_session,
-                    provider_ordinal: watermark.ordinal,
-                    provider_at: watermark.at,
-                }))
+        store: fixture.store.clone(),
+        read_binding: Rc::new(move |key| {
+            let ledger = ledger.clone();
+            Box::pin(async move {
+                let Some(_pin) = ledger.probe_existing_pinned(&key).await? else {
+                    return Ok(None);
+                };
+                let state = ledger.native_activity_state(key.chat_id())?;
+                let (Some(session), Some(watermark)) = (state.session, state.provider_watermark)
+                else {
+                    return Ok(None);
+                };
+                let LedgerRowData::Session { detail } = session.data else {
+                    return Ok(None);
+                };
+                Ok(detail
+                    .native_session
+                    .map(|native_session| NativeActivityBinding {
+                        view_id: state.view_id,
+                        session_ordinal: session.ordinal,
+                        native_session,
+                        provider_ordinal: watermark.ordinal,
+                        provider_at: watermark.at,
+                    }))
+            })
         }),
         probe_for: Rc::new(move |agent, _| {
             assert_eq!(agent, AGENT);

@@ -385,9 +385,18 @@ impl ChatReadStartup {
             native_activity: Rc::new(NativeTranscriptActivity::new(
                 NativeTranscriptActivityOptions {
                     registry: self.registry.clone(),
+                    store: self.transcript.store.clone(),
                     read_binding: {
                         let ledger = self.transcript.service.clone();
-                        Rc::new(move |chat_id| activity_binding(&ledger, chat_id))
+                        Rc::new(move |key| {
+                            let ledger = ledger.clone();
+                            Box::pin(async move {
+                                let Some(_pin) = ledger.probe_existing_pinned(&key).await? else {
+                                    return Ok(None);
+                                };
+                                activity_binding(&ledger, key.chat_id())
+                            })
+                        })
                     },
                     probe_for: {
                         let directory = self.ports.directory;
