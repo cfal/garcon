@@ -11,6 +11,9 @@ use super::*;
 use crate::store::LOGGER;
 
 #[cfg(test)]
+#[path = "checkout_delete_tests.rs"]
+mod delete_tests;
+#[cfg(test)]
 #[path = "checkout_followup_tests.rs"]
 mod followup_tests;
 #[cfg(test)]
@@ -110,10 +113,10 @@ impl Residency {
         let serial = self.next_serial();
         let slot = self.slot_mut(key)?;
         if let Some(checkout) = &mut slot.checkout {
-            let may_join = checkout.reason == CheckoutReason::EvictIdle
-                || (checkout.reason == CheckoutReason::StageBatch
-                    && checkout.phase == (CheckoutPhase::Taken { has_entry: true }));
-            if reason != CheckoutReason::Delete || !may_join || checkout.delete_after.is_some() {
+            if reason != CheckoutReason::Delete
+                || checkout.reason == CheckoutReason::Delete
+                || checkout.delete_after.is_some()
+            {
                 return Err(Admission::CheckoutBusy.into());
             }
             // Delete fences immediately, but the admitted batch still owns the writer.
@@ -306,7 +309,9 @@ impl TranscriptLedgerStore {
         if checkout.phase != CheckoutPhase::Reserved {
             return Err(Admission::Retired.into());
         }
-        slot.deleting = checkout.was_deleting || checkout.delete_after.is_some();
+        slot.deleting = checkout.was_deleting
+            || checkout.delete_after.is_some()
+            || (checkout.reason == CheckoutReason::Delete && slot.close_unknown);
         slot.settle_checkout(false);
         residency.signal();
         Ok(())
