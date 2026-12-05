@@ -177,6 +177,17 @@ pub(in super::super) async fn run_cell<'a>(
     }
 }
 
+async fn drain_managed_fixture(store: Rc<TranscriptLedgerStore>, root: &Path, chat: &str) {
+    let wal = root.join(chat).join("ledger.sqlite-wal");
+    assert!(wal.try_exists().unwrap(), "fixture writer was not open");
+    let ledger = TranscriptLedgerService::new(store, Default::default());
+    timeout(WAIT, ledger.drain_managed_for_shutdown())
+        .await
+        .expect("managed fixture drain did not settle")
+        .unwrap();
+    assert!(!wal.try_exists().unwrap(), "fixture writer did not close");
+}
+
 #[tokio::test]
 async fn healthy_watermark_releases_the_managed_pin_before_the_trial() {
     LocalSet::new()
@@ -217,7 +228,11 @@ async fn healthy_watermark_releases_the_managed_pin_before_the_trial() {
                     managed,
                     "driver leaked a managed pin"
                 );
-                store.close().unwrap();
+                if managed {
+                    drain_managed_fixture(store, dir.path(), HEALTHY_CHAT).await;
+                } else {
+                    store.close().unwrap();
+                }
             }
         })
         .await;
@@ -365,7 +380,7 @@ async fn live_activity_reader_receipt_covers_physical_join() {
             );
             drop(retired);
             drop(pin);
-            store.close().unwrap();
+            drain_managed_fixture(store.clone(), dir.path(), chat).await;
         })
         .await;
 }
