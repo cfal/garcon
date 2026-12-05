@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use async_trait::async_trait;
 use garcon_contract::{
@@ -18,7 +21,7 @@ use garcon_execution::{
 };
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_ledger::{
-    service::RetiredPermissionControl,
+    service::{RetiredPermissionControl, TranscriptCommitEvent, TranscriptCommitWork},
     storage_gate::{InlineIoKind, IoKind, Recorder},
 };
 use rusqlite::{Connection, OpenFlags};
@@ -276,7 +279,7 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
 
 const COLD: &str = "1111111111111113";
 const NEXT: &str = "Synthetic row immediately after the embedded start command";
-const LEASE_CELL: &str = "Lease and synchronous callback admission";
+pub(super) const LEASE_CELL: &str = "Lease and synchronous callback admission";
 const LOCAL: &[TrialVariant] = &[TrialVariant {
     name: "local",
     inline_control: true,
@@ -326,7 +329,7 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
                 LEASE_CELL,
                 LOCAL,
                 async |spec| arm_local(&gate, provider.clone(), &cold, spec).await,
-                |_| {},
+                check_local_trial,
             )
             .await;
             controller.shutdown().await.unwrap();
@@ -334,7 +337,43 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
         .await;
 }
 
-async fn arm_local<'a>(
+fn check_local_trial(trial: Value) {
+    let sqlite = &trial["sqlite"];
+    let inline = sqlite["forcedInline"].as_bool().unwrap();
+    let held = trial["held"].as_bool().unwrap();
+    assert_eq!(sqlite["kind"], "cold_open");
+    assert_eq!(sqlite["success"], true);
+    assert_eq!(sqlite["enteredOnLoop"], inline);
+    if held {
+        assert!(sqlite["completedUs"].as_u64().unwrap() >= trial["releasedUs"].as_u64().unwrap());
+    }
+    let mut p99 = BTreeMap::new();
+    for family in ["auth", "ping", "append"] {
+        let counts = &trial["counts"][family];
+        let before = counts["beforeRelease"].as_u64().unwrap();
+        let after = counts["afterRelease"].as_u64().unwrap();
+        assert_eq!(counts["refusals"], 0, "{family}: {counts}");
+        assert_eq!(counts["timeouts"], 0, "{family}: {counts}");
+        let samples = trial["probes"][family].as_array().unwrap().len() as u64;
+        assert_eq!(before + after, samples, "{family}: {counts}");
+        if held {
+            assert_eq!(before == 0, inline, "{family}: {counts}");
+        }
+        let samples = trial["probes"][family].as_array().unwrap();
+        let latency = summary(
+            samples
+                .iter()
+                .map(|probe| probe["progressLatencyUs"].as_u64()),
+        );
+        p99.insert(family, latency["p99Us"].as_u64().unwrap());
+    }
+    eprintln!(
+        "local lease trial={} held={held} inline={inline} sqlite={} counts={} p99_us={p99:?}",
+        trial["trial"], trial["sqlite"], trial["counts"],
+    );
+}
+
+pub(super) async fn arm_local<'a>(
     gate: &'a Gate<'_>,
     provider: Rc<Provider>,
     cold: &'a TranscriptViewId,
@@ -347,6 +386,29 @@ async fn arm_local<'a>(
     );
     let (source_key, source) = seed_writer(gate, &chat).await;
     let mut source_browser = gate.client.subscribe(&chat, source.as_str(), 1).await;
+    let source_terminals = Rc::new(RefCell::new(Vec::new()));
+    let source_subscription = gate.ledger.subscribe(Rc::new({
+        let source_terminals = source_terminals.clone();
+        let chat = chat.clone();
+        let source = source.clone();
+        move |event| {
+            if let TranscriptCommitEvent::RunEnded {
+                chat_id,
+                view_id,
+                run_id,
+                row,
+                ..
+            } = event.as_ref()
+                && chat_id == &chat
+                && view_id == &source
+            {
+                source_terminals
+                    .borrow_mut()
+                    .push((run_id.clone(), row.ordinal));
+            }
+            TranscriptCommitWork::Complete(Ok(()))
+        }
+    }));
     provider.request_permission.set(true);
     let decisions = provider.decisions.borrow().len();
     let (held_run, source_run) = oneshot::channel();
@@ -377,6 +439,10 @@ async fn arm_local<'a>(
     provider.start.set(Some(child_started));
     let (finish_child, hold_child) = oneshot::channel();
     provider.start_release.set(Some(hold_child));
+    let (child_reply, reply_after_terminal) = oneshot::channel();
+    provider
+        .start_reply_after_terminal
+        .set(Some(reply_after_terminal));
     let source_lease = gate
         .controller
         .chats()
@@ -419,6 +485,7 @@ async fn arm_local<'a>(
             }
         }),
         run: Box::pin(async move {
+            let _source_subscription = source_subscription;
             let before = gate.recorder.loop_io();
             let publish = |content| {
                 garcon_interface::producer::AgentProducerSink::publish(
@@ -448,6 +515,7 @@ async fn arm_local<'a>(
             });
             timeout(WAIT, wait_entered).await.unwrap().unwrap();
             publish(START).unwrap();
+            let before_next = gate.store.high_watermark(&chat).unwrap().ordinal;
             publish(NEXT).unwrap();
             let child = timeout(WAIT, wait_child)
                 .await
@@ -460,11 +528,19 @@ async fn arm_local<'a>(
                 .unwrap()
                 .unwrap();
             let rows = gate.store.current_rows(&child.chat).unwrap();
-            assert!(rows.iter().any(|row| {
-                super::super::notice_value(row)
-                    .is_some_and(|notice| notice["phase"] == "starting-agent")
-            }));
+            let starting = rows
+                .iter()
+                .find(|row| {
+                    super::super::notice_value(row)
+                        .is_some_and(|notice| notice["phase"] == "starting-agent")
+                })
+                .expect("child provider started without a durable progress notice")
+                .ordinal;
             let child_key = gate.store.capture_chat_key(&child.chat).unwrap();
+            let mut child_browser = gate
+                .client
+                .subscribe(&child.chat, child_view.view_id.as_str(), 0)
+                .await;
             gate.store.evict_if_idle(&source_key).await.unwrap();
             gate.store.evict_if_idle(&child_key).await.unwrap();
             drop(gate.store.pin_installed(&source_key).unwrap());
@@ -491,8 +567,9 @@ async fn arm_local<'a>(
                 )
                 .await;
             assert!(stop["success"].as_bool().unwrap());
-            let next_ordinal = timeout(WAIT, async {
+            let (next_ordinal, source_frontier) = timeout(WAIT, async {
                 let mut next_ordinal = None;
+                let mut frontier = 1;
                 loop {
                     let event = source_browser
                         .next_matching(&["chat-messages", "chat-session-stopped"])
@@ -501,11 +578,15 @@ async fn arm_local<'a>(
                         continue;
                     }
                     if event["type"] == "chat-session-stopped" {
-                        break next_ordinal.expect("Stop fanout overtook the following row");
+                        break (
+                            next_ordinal.expect("Stop fanout overtook the following row"),
+                            frontier,
+                        );
                     }
+                    assert_eq!(event["transcriptViewId"], source.as_str());
+                    frontier = event["lastOrdinal"].as_u64().unwrap();
                     for row in event["messages"].as_array().unwrap() {
                         if row["message"]["content"] == NEXT {
-                            assert_eq!(event["transcriptViewId"], source.as_str());
                             assert!(
                                 next_ordinal
                                     .replace(row["ordinal"].as_u64().unwrap())
@@ -517,6 +598,23 @@ async fn arm_local<'a>(
             })
             .await
             .unwrap();
+            assert_eq!(next_ordinal, before_next + 1);
+            source_run.finish().unwrap();
+            gate.ledger
+                .capture_after_commit_dispatch(&chat, || ())
+                .await;
+            let stopped_ordinal = {
+                let terminals = source_terminals.borrow();
+                let matching: Vec<_> = terminals.iter().filter(|(id, _)| id == &run).collect();
+                let [(_, ordinal)] = matching.as_slice() else {
+                    panic!("expected exactly one committed terminal for {run}, got {terminals:?}");
+                };
+                *ordinal
+            };
+            assert!(
+                stopped_ordinal <= source_frontier,
+                "Stop preceded its durable terminal at {stopped_ordinal}; socket had {source_frontier}"
+            );
             let db =
                 Connection::open_with_flags(gate.database(&chat), OpenFlags::SQLITE_OPEN_READ_ONLY)
                     .unwrap();
@@ -535,7 +633,17 @@ async fn arm_local<'a>(
                 .unwrap()
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
+            assert_eq!(suffix.first().unwrap().0, 1);
             assert!(suffix.windows(2).all(|pair| pair[1].0 == pair[0].0 + 1));
+            let permission_ordinals: Vec<_> = suffix
+                .iter()
+                .filter(|(_, kind)| kind == "permission-resolved")
+                .map(|(ordinal, _)| *ordinal)
+                .collect();
+            let [resolved_ordinal] = permission_ordinals.as_slice() else {
+                panic!("expected one committed permission resolution: {suffix:?}");
+            };
+            assert!(next_ordinal < *resolved_ordinal && *resolved_ordinal < stopped_ordinal);
             let persisted_next: String = db
                 .query_row(
                     "SELECT json_extract(payload_json, '$.value.content') FROM transcript_rows
@@ -545,15 +653,63 @@ async fn arm_local<'a>(
                 )
                 .unwrap();
             assert_eq!(persisted_next, NEXT);
-            assert!(
-                suffix.ends_with(&[
-                    (suffix.last().unwrap().0 - 1, "permission-resolved".into()),
-                    (suffix.last().unwrap().0, "run-ended".into()),
-                ]),
-                "{suffix:?}"
-            );
+            let (outcome, origin): (String, String) = db
+                .query_row(
+                    "SELECT json_extract(payload_json, '$.value.outcome'), json_extract(payload_json, '$.value.origin')
+                     FROM transcript_rows WHERE view_id = ? AND ordinal = ? AND kind = 'run-ended'",
+                    (source.as_str(), i64::try_from(stopped_ordinal).unwrap()),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((outcome.as_str(), origin.as_str()), ("interrupted", "core"));
             drop(statement);
             db.close().unwrap();
+            finish_child.send(()).unwrap();
+            child_reply.send(Ok(())).unwrap();
+            let child_frontier = timeout(WAIT, async {
+                let mut frontier = 0;
+                loop {
+                    let event = child_browser
+                        .next_matching(&["chat-messages", "agent-run-finished", "agent-run-failed"])
+                        .await;
+                    if event["chatId"] != child.chat {
+                        continue;
+                    }
+                    if event["type"] != "chat-messages" {
+                        assert_eq!(event["type"], "agent-run-finished", "{event}");
+                        assert_eq!(event["turnId"], child.run, "{event}");
+                        break frontier;
+                    }
+                    assert_eq!(event["transcriptViewId"], child_view.view_id.as_str());
+                    frontier = event["lastOrdinal"].as_u64().unwrap();
+                }
+            })
+            .await
+            .expect("delegated child terminal did not arrive");
+            let child_db = Connection::open_with_flags(
+                gate.database(&child.chat),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            let (first, head, count, session, terminal, ends): (i64, i64, i64, i64, i64, i64) = child_db
+                .query_row(
+                    "SELECT min(ordinal), max(ordinal), count(*), max(CASE WHEN kind = 'session' THEN ordinal END),
+                     max(CASE WHEN kind = 'run-ended' AND json_extract(payload_json, '$.value.outcome') = 'finished'
+                     AND json_extract(payload_json, '$.value.origin') = 'provider'
+                     THEN ordinal END), count(CASE WHEN kind = 'run-ended' THEN 1 END)
+                     FROM transcript_rows WHERE view_id = ?",
+                    [child_view.view_id.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                )
+                .unwrap();
+            assert_eq!((first, head, count, ends), (1, terminal, terminal, 1));
+            assert!(starting < u64::try_from(session).unwrap());
+            assert!(session < terminal && u64::try_from(terminal).unwrap() <= child_frontier);
+            child_db.close().unwrap();
+            eprintln!(
+                "local lease rows: source next={next_ordinal} permission={resolved_ordinal} stop={stopped_ordinal} socket_head={source_frontier} all_terminals={} child starting={starting} session={session} terminal={terminal} socket_head={child_frontier}",
+                source_terminals.borrow().len()
+            );
             if spec.held && !spec.force_inline {
                 assert!(
                     !released.load(Ordering::Acquire),
@@ -574,8 +730,6 @@ async fn arm_local<'a>(
             );
             assert_eq!(after.closes_on_loop, before.closes_on_loop);
             assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
-            finish_child.send(()).unwrap();
-            source_run.finish().unwrap();
             assert_eq!(
                 gate.store
                     .existing_current_view(&child.chat)
