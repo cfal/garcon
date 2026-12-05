@@ -314,6 +314,11 @@ impl ReviewRunner {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn timer_armed_for_test(&self, id: &str) -> bool {
+        self.timers.borrow().contains_key(id)
+    }
+
     fn arm_timer(self: &Rc<Self>, id: String, chat: String, delay: Duration) {
         let timer = self.abort.child_token();
         self.timers.borrow_mut().insert(id.clone(), timer.clone());

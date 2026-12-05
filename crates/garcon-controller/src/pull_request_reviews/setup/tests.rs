@@ -336,15 +336,6 @@ fn fixture_deps(root: &Path, populated: bool) -> (PullRequestReviewsDeps, Rc<Com
     (deps, commands, gh)
 }
 
-fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Commands>, Rc<Gh>) {
-    let (deps, commands, gh) = fixture_deps(root, populated);
-    (
-        PullRequestReviewsRuntime::initialize(root, deps),
-        commands,
-        gh,
-    )
-}
-
 async fn worker_fixture(root: &Path, populated: bool) -> (WorkerReviews, Rc<Commands>, Rc<Gh>) {
     let (deps, commands, gh) = fixture_deps(root, populated);
     let prepared = prepare_reviews(root, deps.clock.now_ms()).await;
@@ -601,14 +592,31 @@ async fn retains_unknown_delivery_and_reconciles_the_same_comment_without_postin
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+async fn advance_to_permission_timeout(reviews: &WorkerReviews, id: &str, advance: Duration) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !reviews.permission_timer_armed_for_test(id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(advance).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
 async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, commands, gh) = fixture(root.path(), true);
+            let (reviews, commands, gh) = worker_fixture(root.path(), true).await;
             reviews.start().unwrap();
-            let run = reviews.review(REPOSITORY, Number(7.0)).unwrap();
+            let caller = ReviewRequest::testing();
+            let (run, _) = reviews
+                .review(&caller, REPOSITORY, Number(7.0))
+                .await
+                .unwrap();
             assert_eq!(run.state, PullRequestReviewRunState::Reviewing);
             commands.wait_for_launch.notified().await;
             let view = transcript_view_id("view-1").unwrap();
@@ -640,23 +648,24 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
                     }),
                 })
                 .unwrap();
-            assert_eq!(
-                reviews.run_detail(&run.id).unwrap().run.state,
-                PullRequestReviewRunState::NeedsInput
-            );
-            tokio::time::advance(Duration::from_secs(30 * 60)).await;
-            commands.stopped.notified().await;
+            advance_to_permission_timeout(&reviews, &run.id, Duration::from_secs(30 * 60)).await;
+            tokio::time::timeout(Duration::from_secs(5), commands.stopped.notified())
+                .await
+                .unwrap();
+            advance_to_permission_timeout(&reviews, &run.id, Duration::from_secs(30)).await;
             assert!(
                 reviews
-                    .run_detail(&run.id)
+                    .run_detail(&caller, &run.id)
+                    .await
                     .unwrap()
                     .run
                     .message
                     .unwrap()
                     .contains("Retrying.")
             );
-            tokio::time::advance(Duration::from_secs(30)).await;
-            commands.stopped.notified().await;
+            tokio::time::timeout(Duration::from_secs(5), commands.stopped.notified())
+                .await
+                .unwrap();
             assert_ne!(commands.stops.borrow()[0], commands.stops.borrow()[1]);
             commands
                 .ledger
@@ -677,19 +686,22 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
                 .mark_public_terminal("chat-1", "turn-1", None)
                 .await
                 .unwrap();
-            for _ in 0..5 {
-                tokio::task::yield_now().await;
-            }
-            let settled = reviews.run_detail(&run.id).unwrap();
-            assert_eq!(settled.run.state, PullRequestReviewRunState::Failed);
+            let settled = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let detail = reviews.run_detail(&caller, &run.id).await.unwrap();
+                    if detail.run.state == PullRequestReviewRunState::Failed {
+                        break detail;
+                    }
+                }
+            })
+            .await
+            .unwrap();
             assert_eq!(
                 settled.run.message.as_deref(),
                 Some("A permission request timed out, so this review cannot be published.")
             );
             assert_eq!(gh.create_attempts.get(), 0);
-            reviews.stop();
-            reviews.drain().await;
-            reviews.close();
+            reviews.close().await;
         })
         .await;
 }

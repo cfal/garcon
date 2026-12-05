@@ -114,6 +114,11 @@ impl PullRequestReviewsRuntime {
         &self.service().unwrap().store
     }
 
+    #[cfg(test)]
+    pub(super) fn permission_timer_armed_for_test(&self, run: &str) -> bool {
+        self.service().unwrap().runner.timer_armed_for_test(run)
+    }
+
     pub fn start(&self) -> ExecutorResult<()> {
         if let Some(service) = &self.service {
             if service.store.db().is_sealed() {
