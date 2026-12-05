@@ -86,6 +86,7 @@ impl Harness {
                     let malformed = malformed.clone();
                     move |line| malformed.borrow_mut().push(line.to_owned())
                 }),
+                on_stdout_overflow: Rc::new(|_| {}),
             },
         );
         Self {

@@ -319,11 +319,14 @@ impl TranscriptSearchService {
         else {
             return Err(SearchServiceError::InvalidResponse);
         };
+        if !current {
+            // The counts refresh can publish inline before this call returns.
+            self.set_progress(indexed_through, request.target_through);
+        }
         self.note_durable();
         if current {
             return Ok(());
         }
-        self.set_progress(indexed_through, request.target_through);
         let stream = self.stream_sync(&session, request, indexed_through, stale_rows);
         let result = contain_future("search.ingest_stream", stream)
             .await

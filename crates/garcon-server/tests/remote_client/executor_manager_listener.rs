@@ -1,4 +1,9 @@
-use std::{cell::RefCell, io, net::SocketAddr, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    net::SocketAddr,
+    rc::Rc,
+};
 
 use bytes::Bytes;
 use garcon_base::{executor_connection_url::executor_connection_url, log::Logger};
@@ -8,19 +13,28 @@ use garcon_contract::{
 };
 use garcon_execution::{
     directory::ExecutionIntegrationDirectory,
-    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
+    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
     remote_client::RemoteExecutorClientFactory,
 };
 use garcon_executor::testing::WorkerFixture;
 use garcon_http::{file_response::buffered_body, listener::Listener};
-use garcon_interface::execution_runtime::ExecutorAvailability;
+use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
+    execution_runtime::ExecutorAvailability,
+    host::AgentResolvedCredential,
+    resources::ExecutorResult,
+};
+use garcon_js::json::Opaque;
 use garcon_link::{
     link_handshake::LinkRole,
     noise_ws::{
         NoiseClientOptions, NoiseConnection, NoiseMessage, NoiseServer, NoiseServerOptions,
         connect_noise_web_socket, create_noise_server,
     },
+    rpc::{ExecutorRpc, RpcHandler},
     rpc_lane::RpcLane,
+    rpc_protocol::{ExecutorRpcRequest, method},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
@@ -32,7 +46,7 @@ use tempfile::TempDir;
 use tokio::{
     io::AsyncReadExt,
     net::TcpStream,
-    sync::Notify,
+    sync::{Notify, mpsc},
     task::{JoinHandle, LocalSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -74,6 +88,21 @@ struct SharedListener {
 
 impl SharedListener {
     async fn start(connections: usize, pending: usize) -> Self {
+        Self::start_with(
+            connections,
+            pending,
+            Rc::new(RemoteExecutorClientFactory),
+            Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+        )
+        .await
+    }
+
+    async fn start_with(
+        connections: usize,
+        pending: usize,
+        remote_factory: Rc<dyn RemoteExecutorFactory>,
+        resolve_credential: ResolveExecutorCredential,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
         let config = json!({"version":1,"executors":[
@@ -98,8 +127,8 @@ impl SharedListener {
         let manager = ExecutorManager::start(ExecutorManagerOptions {
             local: None,
             config: ExecutorConfigStore::open(dir).await.unwrap(),
-            remote_factory: Rc::new(RemoteExecutorClientFactory),
-            resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+            remote_factory,
+            resolve_credential,
             logger: warnings.clone(),
         })
         .await
@@ -235,6 +264,87 @@ impl SharedListener {
         self.stop.cancel();
         self.serving.await.unwrap();
     }
+}
+
+struct CaptureReverseHandler(mpsc::UnboundedSender<(Rc<ExecutorRpc>, RpcHandler)>);
+
+impl RemoteExecutorFactory for CaptureReverseHandler {
+    fn create(
+        &self,
+        mut options: CreateRemoteExecutor,
+    ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
+        let bind = options.bind_reverse_requests;
+        let observed = self.0.clone();
+        options.bind_reverse_requests = Rc::new(move |rpc| {
+            bind(rpc.clone());
+            rpc.wrap_test_handler(|handler| {
+                observed.send((rpc.clone(), handler.clone())).unwrap();
+                handler
+            });
+        });
+        RemoteExecutorClientFactory.create(options)
+    }
+}
+
+remote_fault_test! {
+async fn reverse_credentials_require_the_current_primary_endpoint() {
+    LocalSet::new().run_until(async {
+        let (capture, mut endpoints) = mpsc::unbounded_channel();
+        let calls = Rc::new(Cell::new(0));
+        let f = SharedListener::start_with(8, 4, Rc::new(CaptureReverseHandler(capture)), Rc::new({
+            let calls = calls.clone();
+            move |executor, _, request| {
+                assert_eq!(executor, FIRST);
+                assert_eq!(request.reference.api_provider_id, "synthetic_provider");
+                calls.update(|count| count + 1);
+                Box::pin(async { Ok(Some(AgentResolvedCredential { kind: "api-key".into(), value: "synthetic".into() })) })
+            }
+        })).await;
+        let (worker, _) = f.worker(FIRST, FIRST_KEY).await;
+        let link = f.manager.inbound_link(FIRST).unwrap();
+        let (primary, primary_handler) = endpoints.recv().await.unwrap();
+        assert!(Rc::ptr_eq(&primary.transport, &link.current().unwrap()));
+        let (bulk, bulk_handler) = endpoints.recv().await.unwrap();
+        assert_eq!(bulk.transport.lane, RpcLane::Bulk);
+        assert_eq!(bulk.transport.primary_session_id, primary.transport.id);
+        // Exercise the authority guard itself, not RPC lane routing or socket closure.
+        let resolve = |handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
+            id: "synthetic".into(),
+            seq: 1,
+            integration_id: AGENT.into(),
+            method: method::CREDENTIALS_RESOLVE.into(),
+            request: Opaque::from_value(json!({"reference":{
+                "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
+            }})),
+            prompt_had_unpaired_surrogate: false,
+            controller_cli_raw_body: None,
+        }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
+        let assert_denied = |error: garcon_link::message_session::SessionError| {
+            let error = error.downcast_ref::<AgentCallError>().unwrap();
+            assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
+            assert_eq!(error.message, "Operation is not permitted on the controller");
+        };
+        assert_eq!(resolve(&primary_handler).await.unwrap().unwrap()["value"], "synthetic");
+        assert_denied(resolve(&bulk_handler).await.unwrap_err());
+        assert_eq!(calls.get(), 1);
+
+        let ready = Rc::new(Notify::new());
+        let _availability = f.manager.on_availability_changed(Rc::new({
+            let ready = ready.clone();
+            move |id, phase| if id == FIRST && phase == ExecutorAvailability::Ready { ready.notify_one(); }
+        }));
+        primary.transport.close(None);
+        let (replacement, replacement_handler) = endpoints.recv().await.unwrap();
+        ready.notified().await;
+        assert_ne!(replacement.transport.id, primary.transport.id);
+        assert!(Rc::ptr_eq(&replacement.transport, &link.current().unwrap()));
+        assert_denied(resolve(&primary_handler).await.unwrap_err());
+        assert_eq!(resolve(&replacement_handler).await.unwrap().unwrap()["value"], "synthetic");
+        assert_eq!(calls.get(), 2);
+        worker.dispose().await;
+        f.stop().await;
+    }).await;
+}
 }
 
 async fn closed(mut wire: TokioIo<Upgraded>) {

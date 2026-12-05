@@ -2,7 +2,8 @@ import { GIT_NAME_LIMIT, isGenerateGitNameRequest, type GenerateGitNameResponse 
 import { jsonError } from '../../common/http-error.js';
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import { withJsonBody } from '../lib/json-route.js';
-import { resolveTitleModelQuery, type TitleModelAgents } from '../settings/title-model.js';
+import type { GenerationDiscoveryAgents } from '../settings/generation-config-source.js';
+import { resolveOnDemandTitleModelQuery, type TitleModelAgents } from '../settings/title-model.js';
 import { gitRouteFailure } from './git-executor-service.js';
 import { assertGitBodyUrl } from './git-request-fields.js';
 
@@ -13,14 +14,15 @@ function parseSuggestedName(answer: string, previousName: string): string | null
   return name === previousName.toLowerCase() ? null : name;
 }
 
-type GitNameAgents = TitleModelAgents & Pick<AgentRegistryServiceContract, 'singleQueryRunsToolsWithoutPermission'>;
+type GitNameAgents = GenerationDiscoveryAgents & Pick<TitleModelAgents, 'runSingleQuery'>
+  & Pick<AgentRegistryServiceContract, 'singleQueryRunsToolsWithoutPermission'>;
 
 export function createGitNameRoute(agents: GitNameAgents, settings: { getUiSettings(): { chatTitle?: unknown } | undefined }) {
   return withJsonBody<unknown>(async (body, request) => {
     try {
       assertGitBodyUrl(request);
       if (!isGenerateGitNameRequest(body)) return jsonError('Invalid Git name suggestion request.', 400);
-      const query = await resolveTitleModelQuery(agents, settings.getUiSettings()?.chatTitle, 'on-demand', request.signal);
+      const query = await resolveOnDemandTitleModelQuery(agents, settings.getUiSettings()?.chatTitle, request.signal);
       if (!query) return jsonError('No title generation model is configured or ready.', 409);
       if (agents.singleQueryRunsToolsWithoutPermission(query.agentId, query.executorId)) {
         return jsonError('This agent can run tools without permission and cannot suggest Git names.', 422, 'UNSUPPORTED_AGENT');

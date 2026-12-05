@@ -9,7 +9,9 @@ wait_for_release() {
 }
 case "$1" in
   models)
+    printf 'models\n' >> models-calls
     if test -f signed-in; then printf 'new-model\tNew Model\n'; else
+      if test -f fail-models; then exit 1; fi
       touch models-started
       wait_for_release
     fi ;;

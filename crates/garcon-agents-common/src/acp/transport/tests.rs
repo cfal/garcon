@@ -1553,18 +1553,114 @@ fn decodes_byte_streams_as_textdecoder_does() {
     for case in cases {
         let chunks = case["chunks"].as_array().unwrap();
         let mut buffer = LineBuffer::new();
-        let mut text = String::new();
-        for (index, chunk) in chunks.iter().enumerate() {
+        let mut lines = Vec::new();
+        for chunk in chunks {
             let bytes: Vec<u8> = chunk
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|byte| byte.as_u64().unwrap() as u8)
                 .collect();
-            text.push_str(&buffer.decode(&bytes, index + 1 == chunks.len()));
+            buffer
+                .receive(Some(&bytes), MAX_OUTPUT_LINE_BYTES, &mut lines)
+                .unwrap();
         }
-        assert_eq!(text, case["text"].as_str().unwrap(), "{case}");
+        buffer
+            .receive(None, MAX_OUTPUT_LINE_BYTES, &mut lines)
+            .unwrap();
+        let expected: Vec<_> = case["text"]
+            .as_str()
+            .unwrap()
+            .split('\n')
+            .map(trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(lines, expected, "{case}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_oversized_acp_line_rejects_the_request_and_kills_the_process() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let at_limit = br#"{"jsonrpc":"2.0","id":1,"result":"at limit"}"#;
+            let (process, control) = FakeAcpProcess::create();
+            let process = RefCell::new(Some(process));
+            let transport = AcpTransport::with_line_limit(
+                AcpTransportOptions {
+                    spawn: Some(Rc::new(move |_| Ok(process.borrow_mut().take().unwrap()))),
+                    request_timeout_ms: None,
+                },
+                at_limit.len(),
+            );
+            transport
+                .connect(&spec("agent", &[], BTreeMap::new()))
+                .unwrap();
+            let first = transport.request("test", None, AcpRequestOptions::default());
+            control.write_stdout(at_limit);
+            control.write_stdout(b"\n");
+            assert_eq!(within(first).await.unwrap(), json!("at limit"));
+
+            let second = transport.request("test", None, AcpRequestOptions::default());
+            control.write_stdout(at_limit);
+            control.write_stdout(b" ");
+            let error = within(second).await.unwrap_err();
+            let error = error
+                .source()
+                .unwrap()
+                .downcast_ref::<AcpLineTooLarge>()
+                .unwrap();
+            assert_eq!(error.pipe, "stdout");
+            assert_eq!(error.limit, at_limit.len());
+            assert!(!transport.is_connected());
+            assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+            assert!(transport.0.stdout_lines.borrow().pending.is_empty());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_oversized_stderr_line_is_rejected_even_while_a_send_holds_output() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (process, control) = FakeAcpProcess::create();
+            let process = RefCell::new(Some(process));
+            let flush = Rc::new(Deferred::<Report>::new());
+            control.on_flush({
+                let flush = flush.clone();
+                move || flush.report()
+            });
+            let transport = AcpTransport::with_line_limit(
+                AcpTransportOptions {
+                    spawn: Some(Rc::new(move |_| Ok(process.borrow_mut().take().unwrap()))),
+                    request_timeout_ms: None,
+                },
+                4,
+            );
+            transport
+                .connect(&spec("agent", &[], BTreeMap::new()))
+                .unwrap();
+            let request = transport.request(
+                "test",
+                None,
+                AcpRequestOptions {
+                    on_sent: Some(Rc::new(|| panic!("overflow must not confirm the send"))),
+                    ..Default::default()
+                },
+            );
+            control.write_stderr(b"1234");
+            control.write_stderr(b"5\n");
+            let error = within(request).await.unwrap_err();
+            let error = error
+                .source()
+                .unwrap()
+                .downcast_ref::<AcpLineTooLarge>()
+                .unwrap();
+            assert_eq!(error.pipe, "stderr");
+            assert!(!transport.is_connected());
+            assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+        })
+        .await;
 }
 
 local_tests! {

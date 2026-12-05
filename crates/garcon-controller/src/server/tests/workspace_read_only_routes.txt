@@ -8,6 +8,7 @@ GET /api/v1/agents/readiness | Reads integration readiness.
 GET /api/v1/api-provider-assignments | Reads configured assignments.
 GET /api/v1/api-providers | Lists provider profiles without updating them.
 GET /api/v1/app/folders | Lists folders from settings.
+GET /api/v1/app/generation/effective | Reads effective generation settings without mutating the workspace.
 GET /api/v1/app/saved-searches | Lists saved searches from settings.
 GET /api/v1/app/settings | Projects a settings snapshot.
 GET /api/v1/auth/status | Reads the account snapshot.
@@ -18,7 +19,6 @@ GET /api/v1/chats | Projects the chat list without repairing order.
 GET /api/v1/chats/details | Projects stored chat metadata.
 GET /api/v1/chats/preambles | Reads chat preamble selections.
 GET /api/v1/chats/queue | Reads the in-memory queue.
-GET /api/v1/chats/running | Projects execution state.
 GET /api/v1/chats/search/status | Reads index status.
 GET /api/v1/chats/share/status | Reads share index state.
 GET /api/v1/chats/turn-receipt | Reads a turn receipt.

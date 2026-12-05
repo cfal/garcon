@@ -2,15 +2,14 @@ import { expect, test } from 'bun:test';
 import { existsSync, watch } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 
-// Stops a deadlocked test before model discovery's own deadline can end the hold.
 const PROBE_WATCHDOG_MS = 8_000;
 
 interface SettingsProbe {
-  hold(chatId: string, cursor: number): Promise<void>;
-  release(): Promise<void>;
+  hold(cursor: number): Promise<void>;
   assertHeld(): void;
   stop(): Promise<void>;
 }
@@ -23,80 +22,92 @@ async function withSettingsProbe(
   await withIntegrationFixture(name, async (fixture) => {
     const root = fixture.dirs.root;
     const enteredPath = join(root, 'probe-entered');
+    const armedPath = join(root, 'probe-armed');
     const returnedPath = join(root, 'probe-returned');
-    const release = () => writeFile(join(root, 'probe-release'), '');
+    const releasePath = join(root, 'probe-release');
     const assertHeld = () => {
-      if (existsSync(returnedPath)) throw new Error('Settings discovery returned before the fixture released it');
+      if (existsSync(releasePath) || existsSync(returnedPath)) {
+        throw new Error('Effective generation probe was not held through the shutdown checkpoint');
+      }
     };
     let stopping: Promise<void> | undefined;
+    let request: Promise<Response> | undefined;
     try {
       await run(fixture, {
-        async hold(chatId, cursor) {
+        async hold(cursor) {
           await fixture.client.waitForStartupPreferences();
+          const startupRevision = fixture.setupSettingsVersion + 1;
           await fixture.client.waitForEvent(
-            (event) => event.type === 'settings-changed',
-            'initial chat settings published',
+            (event): event is SettingsChangedMessage => event.type === 'settings-changed' && event.settings.version === startupRevision,
+            `startup settings revision ${startupRevision}`,
             { afterIndex: cursor },
           );
           const entered = new Deferred<void>();
-          const watcher = watch(root, () => {
+          const checkEntered = () => {
             if (existsSync(enteredPath)) entered.resolve();
-          });
+          };
+          const watcher = watch(root, checkEntered);
           try {
-            await writeFile(join(root, 'probe-armed'), '');
-            await fixture.client.put('/api/v1/chats/pin', { chatId, isPinned: true });
-            await withTimeout(entered.promise, PROBE_WATCHDOG_MS, () => 'The settings snapshot never started Local model discovery');
+            await writeFile(armedPath, '');
+            request = fixture.client.fetch('/api/v1/app/generation/effective');
+            const settled = request.then(
+              response => { throw new Error(`Effective generation GET returned HTTP ${response.status} before shutdown`); },
+              error => { throw new Error('Effective generation GET failed before shutdown', { cause: error }); },
+            );
+            checkEntered();
+            await withTimeout(Promise.race([entered.promise, settled]), PROBE_WATCHDOG_MS,
+              () => 'Effective generation GET never entered the controller-Local Amp probe');
             assertHeld();
           } finally {
             watcher.close();
           }
         },
-        release() {
-          assertHeld();
-          return release();
-        },
         assertHeld,
-        stop: () => stopping ??= fixture.garcon.stop(),
+        stop() {
+          if (!stopping) {
+            expect(fixture.garcon.isRunning).toBe(true);
+            stopping = fixture.garcon.stop();
+          }
+          return stopping;
+        },
       });
+      await fixture.client.close();
     } finally {
-      await release();
+      await writeFile(releasePath, '');
       await stopping?.catch(() => undefined);
+      await request?.catch(() => undefined);
     }
   }, {
     executionBackend: 'remote-executor-dials',
     serverEnvironment,
-    executorEnvironment: { GARCON_ANTIGRAVITY_BINARY: '/does-not-exist/agy' },
+    executorEnvironment: { AMP_BINARY: '/does-not-exist/amp' },
     async prepareControllerWorkspace(dirs) {
-      const binary = join(dirs.root, 'probe-agy');
-      serverEnvironment.GARCON_ANTIGRAVITY_BINARY = binary;
-      // The pin must trigger real Local discovery without using a live provider.
+      const binary = join(dirs.root, 'probe-amp');
+      serverEnvironment.AMP_BINARY = binary;
+      // Auto generation consults Amp auth, but a signed-out result leaves the settings projection unchanged.
       await writeFile(binary, `#!${process.execPath}
-import { existsSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, watch, writeFileSync } from 'node:fs';
 const marker = name => new URL('probe-' + name, import.meta.url);
-if (process.argv[2] === 'models' && existsSync(marker('armed'))) {
-  try {
-    await new Promise(resolve => {
-      const released = () => {
-        if (!existsSync(marker('release'))) return;
-        watcher.close();
-        resolve();
-      };
-      const watcher = watch(new URL('.', import.meta.url), released);
-      writeFileSync(marker('entered'), '');
-      released();
-    });
-  } finally {
-    writeFileSync(marker('returned'), '');
-  }
+if (process.argv[2] === 'usage' && existsSync(marker('armed'))) {
+  await new Promise(resolve => {
+    const released = () => {
+      if (!existsSync(marker('release'))) return;
+      watcher.close();
+      resolve();
+    };
+    const watcher = watch(new URL('.', import.meta.url), released);
+    appendFileSync(marker('entered'), process.pid + '\\n');
+    released();
+  });
+  writeFileSync(marker('returned'), '');
 }
-console.error('Synthetic model listing unavailable');
 process.exit(1);
 `, { mode: 0o700 });
     },
   });
 }
 
-test.skipIf(process.platform === 'win32')('shutdown aborts an active turn before waiting on a dependent settings snapshot', async () => {
+test.skipIf(process.platform === 'win32')('shutdown aborts an active turn while the Local generation GET is held', async () => {
   await withSettingsProbe('shutdown-abort-before-settings', async (fixture, probe) => {
     const content = 'Synthetic held shutdown turn';
     const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
@@ -107,14 +118,15 @@ test.skipIf(process.platform === 'win32')('shutdown aborts an active turn before
       chatId, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi, content,
     });
     await held.received;
-    await probe.hold(chatId, cursor);
+    await probe.hold(cursor);
     const abort = withTimeout(held.expectAbort(), PROBE_WATCHDOG_MS,
-      () => 'Shutdown did not abort the active turn while settings discovery was held');
-    await Promise.all([abort.then(() => probe.release()), probe.stop()]);
+      () => 'Shutdown did not abort the active turn while the Local generation GET was held');
+    await Promise.all([abort, probe.stop()]);
+    probe.assertHeld();
   });
 }, 30_000);
 
-test.skipIf(process.platform === 'win32')('shutdown abandons a held Local settings probe when no turn is running', async () => {
+test.skipIf(process.platform === 'win32')('idle shutdown exits while the Local generation GET is held', async () => {
   await withSettingsProbe('shutdown-idle-settings', async (fixture, probe) => {
     const chatId = fixture.newChatId();
     const cursor = fixture.client.markEvents();
@@ -125,9 +137,10 @@ test.skipIf(process.platform === 'win32')('shutdown abandons a held Local settin
     const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor });
     expect(terminal.type).toBe('agent-run-finished');
     await fixture.client.waitForProcessing(chatId, false, { afterIndex: cursor });
-    await probe.hold(chatId, cursor);
+    await probe.hold(cursor);
     await withTimeout(probe.stop(), PROBE_WATCHDOG_MS,
-      () => 'Idle shutdown did not finish while settings discovery was held');
+      () => 'Idle shutdown did not finish while the Local generation GET was held');
+    expect(fixture.garcon.isRunning).toBe(false);
     probe.assertHeld();
   });
 }, 30_000);

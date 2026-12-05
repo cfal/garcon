@@ -4,9 +4,11 @@ import { parseArgs } from 'node:util';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import { parseRemovalSpec, type RemovalSpec } from './check-recording-field-removal.js';
 import { committedBlobs, recordingRoots, withGitBlobs } from './git-blobs.js';
+import { hasEffectiveSettings, headLengthKey, settingsHeadResponse } from './settings-head-lengths.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { traceCaptureOutcomes, type OriginalOnlyTest } from './suite-outcomes.js';
 import { scopedOriginalOnlyTraceTitles } from './suite-trace-check.js';
+import { traceOccurrences, traceRepeatEvidence, type RepeatEvidence } from './trace-occurrences.js';
 import { decodeTraceTests } from './trace-storage.js';
 import { isUnstableOriginal, parseTraceExclusions } from './trace-unstable.js';
 import { RAW_CAPTURE_PROOF, readRawCaptureEvidence, readTraces, unfurledTracePayloads } from './traces.js';
@@ -22,9 +24,9 @@ const own = (value: Json | undefined, path: readonly string[]) => {
 
 const lines = (text: string): Json[] => text.trimEnd().split('\n').filter(Boolean).map(line => JSON.parse(line));
 const groupFor = ({ chat, type }: RemovalSpec['frames'][number]) => JSON.stringify([chat, type]);
-type CapturedFrame = { order: number; value: Json };
-type Sockets = Map<string, CapturedFrame[]>;
-type PayloadView = (title: string, golden: Json) => [Json | undefined, Json | undefined];
+type Sockets = Map<string, Json[]>;
+type PayloadView = (title: string, golden: Json, occurrenceOrdered: Record<string, Json> | undefined) =>
+  [Json | undefined, Json | undefined];
 const framesAt = (trace: Json | undefined, group: string, socket: string) => {
   const sockets = isObject(trace) && isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined;
   const frames = isObject(sockets) ? sockets[socket] : undefined;
@@ -32,84 +34,86 @@ const framesAt = (trace: Json | undefined, group: string, socket: string) => {
 };
 
 // This never runs republication folding, legacy receive projection or suite allowances.
-export function auditCapturedFrames(goldens: Record<string, Json>, records: Json[], spec: RemovalSpec, payloadView?: PayloadView) {
-  const problems: string[] = [];
+export function auditCapturedFrames(goldens: Record<string, Json>, records: Json[], spec: RemovalSpec, payloadView?: PayloadView,
+  repeatEvidence: RepeatEvidence = new Map()) {
+  const { captures, problems } = traceOccurrences(records, repeatEvidence);
   const observed = new Map<string, Map<string, Sockets>>();
-  const observedTitles = new Set<string>();
   let frames = 0;
   let rawFrames = 0;
   let unrecordedFrames = 0;
   let responses = 0;
-  for (const row of records) {
-    if (!isObject(row) || typeof row.test !== 'string') throw new Error('malformed raw trace row');
-    observedTitles.add(row.test);
-    if (row.stream === 'http') {
-      const result = auditHttpPayload(row.value, spec);
-      responses += Number(result.selected);
-      if (result.problem) problems.push(`${row.test} at $.http[${row.order}]${result.problem.slice(1)}: unexpected HTTP response field`);
-    }
-    if (row.stream !== 'broadcasts') continue;
-    const shape = spec.frames.find(entry => row.group === groupFor(entry));
-    if (!shape) {
-      const wire = row.value;
-      if (isObject(wire) && spec.frames.some(entry => entry.type === wire.type && entry.chat === (wire.chatId ?? null))) {
-        problems.push(`${row.test} at $.broadcasts: selected wire frame is recorded in the wrong group`);
+  for (const [title, occurrences] of captures) {
+    const groups = new Map<string, Sockets>();
+    observed.set(title, groups);
+    // Frames are ordered within each occurrence; socket numbers restart at each fixture.
+    for (const { rows } of occurrences) {
+      for (const row of rows) {
+        if (row.stream === 'http') {
+          const result = auditHttpPayload(row.value, spec);
+          responses += Number(result.selected);
+          if (result.problem) problems.push(`${title} at $.http[${row.order}]${result.problem.slice(1)}: unexpected HTTP response field`);
+        }
+        if (row.stream !== 'broadcasts') continue;
+        const shape = spec.frames.find(entry => row.group === groupFor(entry));
+        if (!shape) {
+          const wire = row.value;
+          if (isObject(wire) && spec.frames.some(entry => entry.type === wire.type && entry.chat === (wire.chatId ?? null))) {
+            problems.push(`${title} at $.broadcasts: selected wire frame is recorded in the wrong group`);
+          }
+          continue;
+        }
+        if (typeof row.socket !== 'number' || !Number.isSafeInteger(row.socket) || row.socket <= 0
+          || !isObject(row.value) || row.value.type !== shape.type) {
+          problems.push(`${title} at $.broadcasts: invalid selected broadcast trace row`);
+          continue;
+        }
+        const socket = String(row.socket);
+        const group = groupFor(shape);
+        const sockets = groups.get(group) ?? new Map<string, Json[]>();
+        const items = sockets.get(socket) ?? [];
+        const path = childPath(childPath('$.broadcasts', group), socket);
+        if (own(row.value, shape.field)) {
+          problems.push(`${title} at ${shape.field.reduce<string>(childPath, childPath(path, items.length))}: selected field is still present on the wire`);
+        }
+        items.push(row.value);
+        rawFrames++;
+        unrecordedFrames += Number(!Object.hasOwn(goldens, title));
+        sockets.set(socket, items);
+        groups.set(group, sockets);
       }
-      continue;
     }
-    if (typeof row.socket !== 'number' || !Number.isSafeInteger(row.socket) || row.socket <= 0 || typeof row.order !== 'number'
-      || !Number.isSafeInteger(row.order) || row.order < 0 || !isObject(row.value) || row.value.type !== shape.type) {
-      problems.push(`${row.test} at $.broadcasts: invalid selected broadcast trace row`);
-      continue;
-    }
-    const socket = String(row.socket);
-    const group = groupFor(shape);
-    const groups = observed.get(row.test) ?? new Map<string, Sockets>();
-    const sockets = groups.get(group) ?? new Map<string, CapturedFrame[]>();
-    const items = sockets.get(socket) ?? [];
-    const path = childPath(childPath('$.broadcasts', group), socket);
-    if (own(row.value, shape.field)) {
-      problems.push(`${row.test} at ${shape.field.reduce<string>(childPath, childPath(path, items.length))}: selected field is still present on the wire`);
-    }
-    items.push({ order: row.order, value: row.value });
-    rawFrames++;
-    unrecordedFrames += Number(!Object.hasOwn(goldens, row.test));
-    sockets.set(socket, items);
-    groups.set(group, sockets);
-    observed.set(row.test, groups);
   }
   for (const [title, golden] of Object.entries(goldens)) {
-    if (!observedTitles.has(title)) { problems.push(`${title} at $: no raw title`); continue; }
-    const projected = payloadView?.(title, golden);
+    const groups = observed.get(title);
+    if (!groups) { problems.push(`${title} at $: no raw title`); continue; }
+    const occurrenceOrdered = captures.get(title)!.length > 1
+      ? Object.fromEntries([...groups].map(([group, sockets]) => [group, Object.fromEntries(sockets)]))
+      : undefined;
+    const projected = payloadView?.(title, golden, occurrenceOrdered);
     for (const shape of spec.frames) {
       const group = groupFor(shape);
       const path = childPath('$.broadcasts', group);
       const value = isObject(golden) && isObject(golden.broadcasts) ? golden.broadcasts[group] : undefined;
       const expected = value === undefined ? {} : value;
-      const actual = observed.get(title)?.get(group) ?? new Map<string, CapturedFrame[]>();
+      const actual = groups.get(group) ?? new Map<string, Json[]>();
       if (!isObject(expected)) { problems.push(`${title} at ${path}: expected socket-indexed broadcasts`); continue; }
       for (const socket of new Set([...Object.keys(expected), ...actual.keys()])) {
         const at = childPath(path, socket);
         const got = actual.get(socket);
         const wanted = Object.hasOwn(expected, socket) ? expected[socket] : undefined;
         if (!got || !Array.isArray(wanted)) { problems.push(`${title} at ${at}: settings recipient differs`); continue; }
-        const sorted = got.sort((a, b) => a.order - b.order);
-        frames += sorted.length;
-        if (sorted.some(({ order }, i) => i > 0 && order === sorted[i - 1]!.order)) {
-          problems.push(`${title} at ${at}: duplicate receive ordinal`);
-          continue;
-        }
-        if (wanted.length !== sorted.length) {
-          problems.push(`${title} at ${at}.length: expected ${wanted.length}, got ${sorted.length}`);
+        frames += got.length;
+        if (wanted.length !== got.length) {
+          problems.push(`${title} at ${at}.length: expected ${wanted.length}, got ${got.length}`);
           continue;
         }
         const before = projected ? framesAt(projected[0], group, socket) : wanted;
-        const after = projected ? framesAt(projected[1], group, socket) : sorted.map(frame => frame.value);
-        if (before.length !== wanted.length || after.length !== sorted.length) {
+        const after = projected ? framesAt(projected[1], group, socket) : got;
+        if (before.length !== wanted.length || after.length !== got.length) {
           problems.push(`${title} at ${at}.length: payload projection changed the unfurled frame count`);
           continue;
         }
-        for (const [i, { value }] of sorted.entries()) {
+        for (const [i, value] of got.entries()) {
           const field = childPath(at, i);
           // These version coordinates must be exact even if another leaf is a recorded wildcard.
           const version = (item: Json | undefined) => isObject(item) && isObject(item.settings) ? item.settings.version : undefined;
@@ -128,7 +132,7 @@ export function auditCapturedFrames(goldens: Record<string, Json>, records: Json
       }
     }
   }
-  const unrecordedTitles = [...observedTitles].filter(title => !Object.hasOwn(goldens, title)).sort();
+  const unrecordedTitles = [...observed.keys()].filter(title => !Object.hasOwn(goldens, title)).sort();
   return { frames, rawFrames, unrecordedFrames, responses, unrecordedTitles, problems };
 }
 
@@ -172,7 +176,7 @@ async function verifiedCapture(directory: string, lane: Lane, stack: 'original' 
     || (!allOriginalOnly && (!launches.has(`controller:${stack}`) || (lane !== 'local' && !launches.has(`worker:${stack}`))))) {
     throw new Error('launch evidence does not match the lane and stack');
   }
-  return { trace, traceFiles, allOriginalOnly };
+  return { trace, traceFiles, allOriginalOnly, outcomes };
 }
 
 function traceRunInventory(report: string, lane: Lane, stack: 'original' | 'rust') {
@@ -233,7 +237,7 @@ export async function auditLane(repo: string, head: string, raw: string, report:
       try {
         const directory = join(rawLane, suite, manifest.sample);
         const declarations = originalOnly.filter(entry => `integration-tests/${entry.file}` === suite);
-        const { trace, traceFiles, allOriginalOnly } = await verifiedCapture(directory, lane, stack, declarations);
+        const { trace, traceFiles, allOriginalOnly, outcomes } = await verifiedCapture(directory, lane, stack, declarations);
         const rawRecords = traceFiles ? lines(await readFile(join(trace, suite + '.jsonl'), 'utf8')) : [];
         const actual = (await readTraces(trace, 'jsonl', true, undefined, stack)).get(suite) ?? {};
         const expected = blob ? decodeTraceTests(await read(blob.oid)) : {};
@@ -242,8 +246,13 @@ export async function auditLane(repo: string, head: string, raw: string, report:
         if (skipped.size || allOriginalOnly) {
           skippedOriginalOnly.push({ suite, titles: [...skipped.keys()], nativeNotExercised: allOriginalOnly });
         }
-        const result = auditCapturedFrames(compared, rawRecords, spec,
-          (title, golden) => unfurledTracePayloads(suite, title, golden, actual[title], exclusions));
+        const result = auditCapturedFrames(compared, rawRecords, spec, (title, golden, occurrenceOrdered) => {
+          const trace = actual[title];
+          const ordered = occurrenceOrdered && isObject(trace) && isObject(trace.broadcasts)
+            ? { ...trace, broadcasts: { ...trace.broadcasts, ...occurrenceOrdered } }
+            : trace;
+          return unfurledTracePayloads(suite, title, golden, ordered, exclusions);
+        }, traceRepeatEvidence(suite, outcomes, declarations));
         problems.push(...result.problems.map(problem => `${lane} :: ${suite} :: ${problem}`));
         if (!blob || result.unrecordedTitles.length) {
           withoutGolden.push({ suite, suiteHasGolden: Boolean(blob), titles: result.unrecordedTitles, frames: result.unrecordedFrames });
@@ -261,15 +270,56 @@ export async function auditLane(repo: string, head: string, raw: string, report:
   return { suites, frames, rawFrames, responses, withoutGolden, skippedOriginalOnly, problems };
 }
 
-async function auditScenarioHttp(repo: string, head: string, path: string, spec: RemovalSpec) {
-  const captures = new Map<string, Json>();
+function auditHeadLength(expected: Json | undefined, actual: Json, evidence: Json | undefined): string | undefined {
+  const head = settingsHeadResponse(expected);
+  const response = settingsHeadResponse(actual);
+  if (!head || !response) return '$.expected: not an identity HEAD 200 with an empty body and decimal length';
+  const request = firstDifference(head.request, response.request, '$.expected.request');
+  if (request) return `${request.path}: replay HEAD request differs`;
+  const compareHeaders = (headers: Json | undefined, path: string) => {
+    if (!isObject(headers)) return path;
+    for (const key of new Set([...Object.keys(head.headers), ...Object.keys(headers)])) {
+      if (!Object.hasOwn(headers, key) || !Object.hasOwn(head.headers, key) || head.headers[key] !== headers[key]) return childPath(path, key);
+    }
+  };
+  const recorded = compareHeaders(response.headers, '$.expected.headers');
+  if (recorded) return `${recorded}: replay HEAD header differs`;
+  if (!isObject(evidence)) return '$.headLengthEvidence: missing wire capture';
+  for (const kind of ['head', 'identityHead'] as const) {
+    const wire = evidence[kind];
+    const path = `$.headLengthEvidence.${kind}`;
+    if (!isObject(wire) || wire.status !== 200 || wire.bodyBytes !== 0) return `${path}: expected HEAD 200 and zero wire body bytes`;
+    const header = compareHeaders(wire.headers, `${path}.headers`);
+    if (header) return `${header}: wire HEAD header differs`;
+  }
+  const get = evidence.identityGet;
+  const path = '$.headLengthEvidence.identityGet';
+  if (!isObject(get) || get.status !== 200 || !isObject(get.headers) || Object.hasOwn(get.headers, 'content-encoding')
+    || typeof get.bodyBase64 !== 'string') return `${path}: expected identity GET 200 with wire representation bytes`;
+  const bytes = Buffer.from(get.bodyBase64, 'base64');
+  if (bytes.toString('base64') !== get.bodyBase64 || String(bytes.length) !== head.length
+    || (Object.hasOwn(get.headers, 'content-length') && get.headers['content-length'] !== head.length)) {
+    return `${path}.bodyBase64: GET wire length ${bytes.length} differs from predicted HEAD length ${head.length}`;
+  }
+  try {
+    const body: Json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!isObject(body) || hasEffectiveSettings(body)) return `${path}.body.uiEffective: GET wire body is not a settings object without uiEffective`;
+  } catch {
+    return `${path}.bodyBase64: GET wire bytes are not UTF-8 JSON`;
+  }
+}
+
+export async function auditScenarioHttp(repo: string, head: string, path: string, spec: RemovalSpec) {
+  const captures = new Map<string, { value: Json; evidence: Json | undefined }>();
   const problems: string[] = [];
   for (const row of lines(await readFile(path, 'utf8'))) {
     if (!isObject(row) || typeof row.scenario !== 'string' || typeof row.case !== 'string') throw new Error('invalid HTTP capture row');
-    const key = JSON.stringify([row.scenario, row.case]);
+    const key = headLengthKey(row.scenario, row.case);
     if (!Object.hasOwn(row, 'value') || captures.has(key)) throw new Error(`missing or duplicate HTTP capture at ${key}`);
-    captures.set(key, row.value!);
+    captures.set(key, { value: row.value!, evidence: row.headLengthEvidence });
   }
+  const pins = new Map(spec.headLengths?.cases.map(pin => [headLengthKey(pin.scenario, pin.case), pin]));
+  let headLengths = 0;
   let responses = 0;
   const goldens = committedBlobs(repo, head, [recordingRoots.goldens]);
   await withGitBlobs(repo, async read => {
@@ -279,9 +329,17 @@ async function auditScenarioHttp(repo: string, head: string, path: string, spec:
       for (const row of document.cases) {
         if (!isObject(row)) throw new Error(`invalid case: ${file}`);
         const wanted = auditHttpPayload(row.expected, spec);
-        const key = JSON.stringify([document.scenario, row.name]);
-        const got = captures.get(key);
+        const key = headLengthKey(document.scenario, row.name);
+        const captured = captures.get(key);
         captures.delete(key);
+        if (pins.delete(key)) {
+          const problem = captured ? auditHeadLength(row.expected, captured.value, captured.evidence) : '$.expected: missing HEAD capture';
+          if (problem) problems.push(`${file} :: ${row.name} at ${problem}`);
+          else headLengths++;
+        } else if (captured?.evidence !== undefined) {
+          problems.push(`${file} :: ${row.name} at $.headLengthEvidence: evidence outside pinned HEAD cases`);
+        }
+        const got = captured?.value;
         if (got === undefined) {
           if (wanted.selected) problems.push(`${file} :: ${row.name} at $.expected: missing HTTP capture`);
           continue;
@@ -295,11 +353,14 @@ async function auditScenarioHttp(repo: string, head: string, path: string, spec:
       }
     }
   });
-  for (const [key, capture] of captures) {
-    if (auditHttpPayload(capture, spec).selected) problems.push(`${key} at $: selected HTTP capture has no committed case`);
+  for (const pin of pins.values()) {
+    problems.push(`${recordingRoots.goldens}${pin.scenario}.json :: ${pin.case} at $.expected: pinned HEAD case has no committed recording`);
+  }
+  for (const [key, { value, evidence }] of captures) {
+    if (evidence !== undefined || auditHttpPayload(value, spec).selected) problems.push(`${key} at $: selected HTTP capture has no committed case`);
   }
   if (!responses) problems.push('No selected HTTP scenario responses checked');
-  return { responses, problems };
+  return { responses, headLengths, problems };
 }
 
 if (import.meta.main) {

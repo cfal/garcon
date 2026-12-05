@@ -30,23 +30,40 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     antigravity_models::{
-        AntigravityCliResult, MODELS_TIMEOUT, antigravity_cli_failure, run_antigravity_models,
+        AntigravityCliResult, AntigravityModelsTimeout, MODELS_TIMEOUT, antigravity_cli_failure,
+        run_antigravity_models,
     },
     config::{AntigravityConfig, child_environment, classify_launch_error, integration_error},
 };
 
 const AUTHENTICATE_PROBE_TIMEOUT_MS: u64 = 10_000;
 pub const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
+const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 struct Listing {
-    result: AntigravityCliResult,
+    result: Result<AntigravityCliResult, AntigravityModelsTimeout>,
     listed_at: Instant,
 }
 
 impl Listing {
+    fn successful(&self) -> bool {
+        self.result
+            .as_ref()
+            .is_ok_and(|result| result.exit_code == Some(0))
+    }
+
     fn recent(&self) -> bool {
-        self.listed_at.elapsed() < MODEL_LISTING_REUSE
+        let limit = if self.successful() {
+            MODEL_LISTING_REUSE
+        } else {
+            MODEL_LISTING_FAILURE_COOLDOWN
+        };
+        self.listed_at.elapsed() < limit
+    }
+
+    fn outcome(&self) -> ExecutorResult<AntigravityCliResult> {
+        self.result.clone().map_err(Into::into)
     }
 }
 
@@ -77,7 +94,7 @@ impl AntigravityProbes {
         ))?)
     }
 
-    fn refresh_listing(&self, key: &str) -> SharedProbe<AntigravityCliResult> {
+    fn refresh_listing(&self, key: &str, deadline: Duration) -> SharedProbe<AntigravityCliResult> {
         shared_probe(&self.models, key, || {
             let key = key.to_owned();
             let config = self.config.clone();
@@ -88,16 +105,22 @@ impl AntigravityProbes {
                     .as_ref()
                     .map(AcpShutdown::admit)
                     .transpose()?;
-                let result = run_antigravity_models(&config, MODELS_TIMEOUT).await;
+                let result = run_antigravity_models(&config, deadline).await;
                 microtask_hop().await;
                 let mut listings = listings.borrow_mut();
-                if let Ok(listing) = &result
-                    && listing.exit_code == Some(0)
-                {
+                let reusable = match &result {
+                    Ok(listing) if listing.exit_code.is_some() => Some(Ok(listing.clone())),
+                    Err(error) => error
+                        .downcast_ref::<AntigravityModelsTimeout>()
+                        .copied()
+                        .map(Err),
+                    _ => None,
+                };
+                if let Some(result) = reusable {
                     listings.insert(
                         key,
                         Listing {
-                            result: listing.clone(),
+                            result,
                             listed_at: Instant::now(),
                         },
                     );
@@ -117,11 +140,14 @@ impl AntigravityProbes {
         let listing = self.listings.borrow().get(&key).cloned();
         if let Some(listing) = listing {
             if !listing.recent() {
-                drop(self.refresh_listing(&key));
+                if !listing.successful() {
+                    return self.refresh_listing(&key, MODELS_TIMEOUT).await;
+                }
+                drop(self.refresh_listing(&key, MODELS_TIMEOUT));
             }
-            return Ok(listing.result);
+            return listing.outcome();
         }
-        self.refresh_listing(&key).await
+        self.refresh_listing(&key, MODELS_TIMEOUT).await
     }
 
     async fn run_models(&self, signal: &CancellationToken) -> ExecutorResult<AntigravityCliResult> {
@@ -132,9 +158,12 @@ impl AntigravityProbes {
             .get(&key)
             .filter(|listing| listing.recent())
             .cloned();
-        let refreshed = self.refresh_listing(&key);
+        if let Some(failed) = recent.as_ref().filter(|listing| !listing.successful()) {
+            return failed.outcome();
+        }
+        let refreshed = self.refresh_listing(&key, MODELS_TIMEOUT);
         if let Some(recent) = recent {
-            return Ok(recent.result);
+            return recent.outcome();
         }
         wait_unless_aborted(refreshed, Some(signal)).await
     }

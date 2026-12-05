@@ -1,5 +1,5 @@
 import { describe, expect, it, setSystemTime } from 'bun:test';
-import { mkdtemp, mkdtempDisposable, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdtempDisposable, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, normalize, relative } from 'node:path';
 import type { AgentEnvironmentReader, AgentLogger } from '@garcon/server-agent-interface';
@@ -12,7 +12,7 @@ import {
   MODEL_LISTING_REUSE_MS,
   validateAntigravityLoginCode,
 } from '../antigravity-auth.ts';
-import { antigravityCliFailure, createAntigravityCatalog, parseAntigravityModels, runAntigravityModels } from '../antigravity-models.ts';
+import { AntigravityModelsTimeout, antigravityCliFailure, createAntigravityCatalog, parseAntigravityModels, runAntigravityModels } from '../antigravity-models.ts';
 import { createAntigravityAccount } from '../antigravity-account.ts';
 
 const silentLogger = { debug() {}, info() {}, warn() {}, error() {} } satisfies AgentLogger;
@@ -157,17 +157,19 @@ describe('parseAntigravityModels', () => {
 });
 
 describe('createAntigravityProbes model listing reuse', () => {
-  async function fakeAgy(root: string) {
+  async function fakeAgy(root: string, timeoutMs?: number) {
     const binary = join(root, 'agy');
     await writeFile(binary, `#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 echo run >> runs
+if test -f hold; then exec sleep 15; fi
 if test -f fail; then echo "Error: Please sign in to view available models." >&2; exit 1; fi
 printf '%s\\tModel\\n' "$(cat model)"
 `, { mode: 0o700 });
     await writeFile(join(root, 'model'), 'model-a');
     const runs = async () => (await Bun.file(join(root, 'runs')).text().catch(() => '')).split('\n').filter(Boolean).length;
-    return { probes: createAntigravityProbes(config({ binary: () => binary })), runs };
+    const probes = createAntigravityProbes(config({ binary: () => binary }), current => runAntigravityModels(current, timeoutMs));
+    return { binary, probes, runs };
   }
 
   it('reuses a successful catalog listing instead of running agy for every caller', async () => {
@@ -201,14 +203,59 @@ printf '%s\\tModel\\n' "$(cat model)"
     }
   });
 
-  it('runs agy again after a failed listing so sign-in changes surface', async () => {
+  it('retries a failed listing after a short cooldown so external sign-in surfaces', async () => {
     await using dir = await mkdtempDisposable(join(tmpdir(), 'agy-models-failure-'));
     const { probes, runs } = await fakeAgy(dir.path);
-    await writeFile(join(dir.path, 'fail'), '');
-    expect((await probes.listModels()).exitCode).toBe(1);
-    await rm(join(dir.path, 'fail'));
+    const start = Date.now();
+    try {
+      setSystemTime(start);
+      await writeFile(join(dir.path, 'fail'), '');
+      expect((await probes.listModels()).exitCode).toBe(1);
+      await rm(join(dir.path, 'fail'));
+      setSystemTime(start + 14_999);
+      expect((await probes.listModels()).exitCode).toBe(1);
+      expect((await probes.runModels()).exitCode).toBe(1);
+      expect(await runs()).toBe(1);
+      setSystemTime(start + 15_000);
+      expect((await probes.listModels()).stdout).toBe('model-a\tModel\n');
+      expect(await runs()).toBe(2);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  it.skipIf(process.platform !== 'linux')('retries immediately when the executable is no longer busy', async () => {
+    await using dir = await mkdtempDisposable(join(tmpdir(), 'agy-models-busy-'));
+    const { binary, probes, runs } = await fakeAgy(dir.path);
+    const writer = await open(binary, 'a');
+    try {
+      await expect(probes.listModels()).rejects.toMatchObject({ code: 'ETXTBSY' });
+      expect(await runs()).toBe(0);
+    } finally {
+      await writer.close();
+    }
     expect((await probes.listModels()).stdout).toBe('model-a\tModel\n');
-    expect(await runs()).toBe(2);
+    expect(await runs()).toBe(1);
+  });
+
+  it('reuses a post-spawn timeout until the failure cooldown expires', async () => {
+    await using dir = await mkdtempDisposable(join(tmpdir(), 'agy-models-timeout-reuse-'));
+    const { probes, runs } = await fakeAgy(dir.path, 1_000);
+    const start = Date.now();
+    try {
+      setSystemTime(start);
+      await writeFile(join(dir.path, 'hold'), '');
+      await expect(probes.listModels()).rejects.toBeInstanceOf(AntigravityModelsTimeout);
+      await rm(join(dir.path, 'hold'));
+      setSystemTime(start + 14_999);
+      await expect(probes.listModels()).rejects.toBeInstanceOf(AntigravityModelsTimeout);
+      expect(await runs()).toBe(1);
+      setSystemTime(start + 15_000);
+      expect((await probes.listModels()).stdout).toBe('model-a\tModel\n');
+      expect(await runs()).toBe(2);
+    } finally {
+      setSystemTime();
+    }
   });
 
   it('reports a sign-out within the reuse window after at most one stale status', async () => {

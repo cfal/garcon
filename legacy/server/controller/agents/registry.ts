@@ -127,7 +127,6 @@ export interface AgentRegistryServiceContract {
     prepareDelivery: () => Promise<void>,
     deadline: number | null,
   ): Promise<AgentSteerResult>;
-  getRunningSessions(): Record<string, Array<{ id: string; [key: string]: unknown }>>;
   getRunningChatIdsSnapshot(): string[];
   startSession(chatId: string, command: string, opts?: StartSessionOptions): Promise<void>;
   forkAgentSession(args: {
@@ -139,8 +138,9 @@ export interface AgentRegistryServiceContract {
   }): Promise<ForkedAgentSessionOutcome | null>;
   discardForkedAgentSession(cleanup: NativeForkCleanup): Promise<void>;
   compactSession(chatId: string, opts?: CompactSessionOptions): Promise<void>;
-  getAgentAuthStatusMap(executorId?: string | null): Promise<Record<string, unknown>>;
-  getAgentReadinessMap(authByAgent?: Record<string, unknown>, executorId?: string | null): Promise<Record<string, unknown>>;
+  getAgentAuthStatusMap(executorId?: string | null, agentIds?: ReadonlySet<string>): Promise<Record<string, unknown>>;
+  getAgentReadinessMap(authByAgent?: Record<string, unknown>, executorId?: string | null, agentIds?: ReadonlySet<string>): Promise<Record<string, unknown>>;
+  localGenerationInventory(): ReadonlyMap<string, AgentCatalogEntry['generation']>;
   getAgentAuthStatus(agentId: string, executorId?: string | null): Promise<unknown | null>;
   getAgentCatalogEntries(executorId?: string | null, confirmingAgents?: readonly string[]): Promise<AgentCatalogEntry[]>;
   getAgentCatalogEntry(agentId: string, query?: AgentModelQuery): Promise<AgentCatalogEntry | null>;
@@ -384,7 +384,6 @@ export class AgentRegistry implements AgentRegistryServiceContract {
   isAgentSessionRunning(agentId: string, agentSessionId: string | null | undefined, executorId?: string | null): boolean {
     return this.#runtime.isAgentSessionRunning(agentId, agentSessionId, executorId);
   }
-  getRunningSessions() { return this.#runtime.getRunningSessions(); }
   getRunningChatIdsSnapshot(): string[] { return this.#runtime.getRunningChatIdsSnapshot(); }
   getRunningSessionCount(): number { return this.#runtime.getRunningSessionCount(); }
   onPermissionRetired(listener: (control: RetiredPermissionControl) => void): void {
@@ -535,15 +534,20 @@ export class AgentRegistry implements AgentRegistryServiceContract {
     const integration = this.#directory.list(executorId).find(integration => integration.descriptor.id === agentId);
     return integration ? getIntegrationAuthStatus(integration) : null;
   }
-  async getAgentAuthStatusMap(executorId?: string | null): Promise<Record<string, unknown>> {
-    return Object.fromEntries(await Promise.all(this.#directory.list(executorId).map(async (integration) => [
+  localGenerationInventory(): ReadonlyMap<string, AgentCatalogEntry['generation']> {
+    return new Map(this.#directory.list().map(({ descriptor, catalog }) => [descriptor.id, catalog.generation ?? null]));
+  }
+  async getAgentAuthStatusMap(executorId?: string | null, agentIds?: ReadonlySet<string>): Promise<Record<string, unknown>> {
+    const integrations = this.#directory.list(executorId).filter(({ descriptor }) => !agentIds || agentIds.has(descriptor.id));
+    return Object.fromEntries(await Promise.all(integrations.map(async (integration) => [
       integration.descriptor.id,
       await getIntegrationAuthStatus(integration),
     ])));
   }
-  async getAgentReadinessMap(authByAgent?: Record<string, unknown>, executorId?: string | null) {
-    const auth = authByAgent ?? await this.getAgentAuthStatusMap(executorId);
-    return Object.fromEntries(await Promise.all(this.#directory.list(executorId).map(async (integration) => {
+  async getAgentReadinessMap(authByAgent?: Record<string, unknown>, executorId?: string | null, agentIds?: ReadonlySet<string>) {
+    const auth = authByAgent ?? await this.getAgentAuthStatusMap(executorId, agentIds);
+    const integrations = this.#directory.list(executorId).filter(({ descriptor }) => !agentIds || agentIds.has(descriptor.id));
+    return Object.fromEntries(await Promise.all(integrations.map(async (integration) => {
       if (integration.readiness) {
         const availability = await integration.readiness.status(new AbortController().signal);
         return [integration.descriptor.id, { ...availability, nativeReady: availability.ready, endpointReady: false }];

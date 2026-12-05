@@ -35,8 +35,6 @@ use garcon_interface::{
     transcript::AgentNativeSessionRef,
 };
 use garcon_ledger::producer_lease::ProducerLease;
-use indexmap::IndexMap;
-use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -72,7 +70,6 @@ pub trait RuntimeRouterIntegrations {
         agent_id: &str,
         executor_id: Option<&str>,
     ) -> ExecutionOperationResult<Option<Rc<dyn AgentSteering>>>;
-    fn local_agent_ids(&self) -> ExecutionOperationResult<Vec<String>>;
     fn find_commands(
         &self,
         agent_id: &str,
@@ -94,13 +91,6 @@ impl RuntimeRouterIntegrations for AgentDirectory {
         executor_id: Option<&str>,
     ) -> ExecutionOperationResult<Option<Rc<dyn AgentSteering>>> {
         Ok(self.require(agent_id, executor_id)?.steering.clone())
-    }
-    fn local_agent_ids(&self) -> ExecutionOperationResult<Vec<String>> {
-        Ok(self
-            .list(None)?
-            .iter()
-            .map(|integration| integration.descriptor.id.clone())
-            .collect())
     }
     fn find_commands(
         &self,
@@ -192,18 +182,6 @@ pub struct AgentRuntimeRouter {
     options: AgentRuntimeRouterOptions,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RunningSession {
-    pub id: String,
-    pub status: RunningSessionStatus,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RunningSessionStatus {
-    Running,
-}
-
 #[derive(Debug, thiserror::Error)]
 enum PermissionRoutingError {
     #[error("Permission occurrence ID is required")]
@@ -284,34 +262,6 @@ impl AgentRuntimeRouter {
                     && effective_executor_id(entry.execution.executor_id.as_deref()) == executor
             })
         })
-    }
-
-    pub fn get_running_sessions(
-        &self,
-    ) -> ExecutionOperationResult<IndexMap<String, Vec<RunningSession>>> {
-        let active = self.options.ledger.active_chat_ids();
-        Ok(self
-            .options
-            .directory
-            .local_agent_ids()?
-            .into_iter()
-            .map(|agent_id| {
-                let sessions = active
-                    .iter()
-                    .filter(|chat| {
-                        self.options
-                            .registry
-                            .get_chat(chat)
-                            .is_some_and(|entry| entry.agent_id == agent_id)
-                    })
-                    .map(|chat| RunningSession {
-                        id: chat.clone(),
-                        status: RunningSessionStatus::Running,
-                    })
-                    .collect();
-                (agent_id, sessions)
-            })
-            .collect())
     }
 
     pub fn get_running_chat_ids_snapshot(&self) -> Vec<String> {

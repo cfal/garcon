@@ -12,19 +12,20 @@ use garcon_contract::{
         DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS, parse_agent_switch_context_window_tokens,
     },
     settings::{
+        EffectiveGenerationProjection, EffectiveGenerationSettingsWireResponse,
         GENERATION_UI_SETTING_KEYS, RemotePathSettings, parse_executor_project_preferences,
     },
 };
 use garcon_execution::{
     directory::AgentDirectory,
     generation_config_source::{
-        GenerationDiscoveryAgents, resolve_generation_contexts_for_selections,
+        AgentGenerationSource, GenerationContext, SettingsGenerationDiscovery,
+        resolve_generation_contexts_for_selections, resolve_settings_generation_contexts,
     },
     generation_effective::{resolve_effective_generation_config, resolve_generation_ui_snapshot},
 };
 use garcon_http::routes::app_settings::{
-    AppSettingsHost, AppSettingsSnapshot, EffectiveSettings, RemoteSettingsSource,
-    SearchSettingsError,
+    AppSettingsHost, AppSettingsSnapshot, RemoteSettingsSource, SearchSettingsError,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::{
@@ -44,7 +45,7 @@ pub(crate) struct WorkspaceSettings {
     pub settings: Rc<SettingsStore>,
     pub telegram: Rc<TelegramSettingsStore>,
     pub project_base_path: String,
-    pub discovery: Rc<dyn GenerationDiscoveryAgents>,
+    pub discovery: Rc<AgentGenerationSource>,
     pub directory: Rc<AgentDirectory>,
     pub search: Rc<TranscriptSearchSettingsCoordinator>,
 }
@@ -59,7 +60,7 @@ impl RemoteSettingsSource for WorkspaceSettings {
             version: snapshot.remote_settings_version,
             features: snapshot.features,
             ui: ui.as_object().cloned().unwrap_or_default(),
-            ui_effective: effective_settings(ui, self.discovery.clone()).await?,
+            ui_effective: effective_settings(ui, self.discovery.as_ref()).await?,
             paths: RemotePathSettings {
                 pinned_project_paths: sorted_pinned_project_paths(&paths["pinnedProjectPaths"]),
                 browse_start_path: paths["browseStartPath"].as_str().unwrap_or_default().into(),
@@ -85,13 +86,29 @@ impl RemoteSettingsSource for WorkspaceSettings {
 
 async fn effective_settings(
     ui: &Value,
-    discovery: Rc<dyn GenerationDiscoveryAgents>,
-) -> ExecutorResult<EffectiveSettings> {
+    discovery: &dyn SettingsGenerationDiscovery,
+) -> ExecutorResult<EffectiveGenerationProjection> {
+    let contexts = resolve_settings_generation_contexts(discovery, ui).await?;
+    effective_settings_from_context(ui, &contexts)
+}
+
+async fn read_effective_generation_settings(
+    settings: &SettingsStore,
+    discovery: &dyn SettingsGenerationDiscovery,
+) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+    let snapshot = settings.snapshot();
+    Ok(EffectiveGenerationSettingsWireResponse {
+        settings_version: snapshot.remote_settings_version,
+        effective: effective_settings(snapshot.ui.as_value(), discovery).await?,
+    })
+}
+
+fn effective_settings_from_context(
+    ui: &Value,
+    contexts: &[GenerationContext; GENERATION_UI_SETTING_KEYS.len()],
+) -> ExecutorResult<EffectiveGenerationProjection> {
     let selections = GENERATION_UI_SETTING_KEYS.map(|key| &ui[key]);
-    let contexts = resolve_generation_contexts_for_selections(discovery, &selections, None).await?;
-    let [title, compaction, commit, refinement] = contexts.as_slice() else {
-        return Err("Generation discovery returned the wrong number of contexts".into());
-    };
+    let [title, compaction, commit, refinement] = contexts;
     let mut effective_compaction = resolve_generation_ui_snapshot(selections[1], compaction)?;
     if let Some(Value::Object(fields)) = &mut effective_compaction {
         fields.insert(
@@ -111,7 +128,7 @@ async fn effective_settings(
             fields.shift_remove("enabled");
         }
     }
-    Ok(EffectiveSettings {
+    Ok(EffectiveGenerationProjection {
         chat_title: resolve_generation_ui_snapshot(selections[0], title)?,
         agent_switch_compaction: effective_compaction,
         commit_message: commit,
@@ -121,6 +138,12 @@ async fn effective_settings(
 
 #[async_trait(?Send)]
 impl AppSettingsHost for WorkspaceSettings {
+    async fn effective_generation_settings(
+        &self,
+    ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+        read_effective_generation_settings(&self.settings, self.discovery.as_ref()).await
+    }
+
     async fn assert_thinking_modes_supported(
         &self,
         patch: &Map<String, Value>,

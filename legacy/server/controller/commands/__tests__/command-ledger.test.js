@@ -158,7 +158,7 @@ describe('CommandLedger', () => {
     });
     expect((await ledger.getTurnRecord('chat-1', 'turn-1')).publicTerminalAt).toBeUndefined();
 
-    await ledger.markChatInterrupted('chat-1', 'chat-deleted');
+    await ledger.settleChatDeletion(ledger.captureChatDeletion('chat-1'));
     expect(await ledger.getTurnRecord('chat-1', 'turn-1')).toMatchObject({
       status: 'finished',
       interruptionReason: 'chat-deleted',

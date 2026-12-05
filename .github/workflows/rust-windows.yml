@@ -61,8 +61,37 @@ jobs:
       - name: Test the controller
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'controller-smoke.log'
-          cargo test --locked -p garcon-controller --lib -- --show-output *> $log
-          $result = $LASTEXITCODE
+          $defaultVolume = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+          $runnerVolume = [IO.Path]::GetPathRoot($env:RUNNER_TEMP)
+          $originalTemp = $env:TEMP
+          $originalTmp = $env:TMP
+          $testTemp = $null
+          try {
+            if ($runnerVolume -ine $defaultVolume) {
+              try {
+                $path = Join-Path $env:RUNNER_TEMP ("garcon-controller-" + [guid]::NewGuid())
+                $testTemp = (New-Item -ItemType Directory -Path $path).FullName
+                $env:TEMP = $testTemp
+                $env:TMP = $testTemp
+              } catch {
+                Write-Output "Alternate controller test temp unavailable: $_"
+              }
+            }
+            $effectiveVolume = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+            Write-Output "Controller test temp volume: original=$defaultVolume effective=$effectiveVolume"
+            cargo test --locked -p garcon-controller --lib -- --show-output *> $log
+            $result = $LASTEXITCODE
+          } finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+            if ($testTemp) {
+              try {
+                Remove-Item -LiteralPath $testTemp -Recurse -Force
+              } catch {
+                Write-Output "Could not remove controller test temp directory: $_"
+              }
+            }
+          }
           try {
             $diagnostics = [ordered]@{
               'slow ledger opens' = [pscustomobject]@{count = 0; over1s = 0; over5s = 0; max = 0; test = 'n/a'}

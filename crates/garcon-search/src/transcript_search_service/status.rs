@@ -305,7 +305,7 @@ impl TranscriptSearchService {
                         return;
                     }
                     // Do not let the later ChatStates reply overtake this snapshot.
-                    reply = self.request_indexer(IndexerRequest::StatusSnapshot) => reply,
+                    reply = self.read_status_snapshot() => reply,
                 };
                 test_fault::maybe_panic("search.status_refresh");
                 let Ok(IndexerEvent::Status { counts }) = event else {
@@ -330,6 +330,14 @@ impl TranscriptSearchService {
                 break;
             }
         }
+    }
+
+    async fn read_status_snapshot(&self) -> SearchResult<IndexerEvent> {
+        #[cfg(test)]
+        if let Some(counts) = tests::take_inline_counts() {
+            return Ok(IndexerEvent::Status { counts });
+        }
+        self.request_indexer(IndexerRequest::StatusSnapshot).await
     }
 
     fn schedule_retry(self: &Rc<Self>) {

@@ -221,9 +221,6 @@ impl RuntimeRouterIntegrations for Directory {
         self.0.push(json!(["require", agent, executor]));
         Ok((self.0.mode != "unsupported").then(|| self.0.clone() as Rc<dyn AgentSteering>))
     }
-    fn local_agent_ids(&self) -> ExecutionOperationResult<Vec<String>> {
-        Ok(vec!["test".into(), "other".into()])
-    }
     fn find_commands(
         &self,
         _: &str,
@@ -496,7 +493,6 @@ fn running_trace(active: bool) -> Value {
         "agent":registry.is_agent_session_running("test",Some("session-1"),Some(REMOTE)),
         "local":registry.is_agent_session_running("test",Some("session-1"),None),
         "missing":registry.is_agent_session_running("test",Some(""),Some(REMOTE)),
-        "sessions":registry.get_running_sessions().unwrap(),
         "chats":registry.get_running_chat_ids_snapshot(),
         "count":registry.get_running_session_count(),
     })

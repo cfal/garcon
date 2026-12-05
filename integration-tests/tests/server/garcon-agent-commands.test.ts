@@ -5,20 +5,25 @@ import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/cha
 import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
-import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
+import { garconCommandResultContent, parseGarconCommandResult, type AgentCommandOutcomeNoticeDetail } from '../../../contract/garcon-command-results.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.js';
 
-async function waitForOutcome(fixture: IntegrationFixture, chatId: string, type: 'agent-start-outcome' | 'agent-schedule-outcome', cursor: number) {
+async function waitForOutcome(
+  fixture: IntegrationFixture, chatId: string, type: 'agent-start-outcome' | 'agent-schedule-outcome', cursor: number,
+  matches?: (detail: AgentCommandOutcomeNoticeDetail, viewId: string) => boolean,
+) {
+  const outcome = (event: ChatMessagesMessage) => messagesOfType(event.messages, 'transcript-notice')
+    .find(({ detail }) => detail?.type === type && (!matches || matches(detail, event.transcriptViewId)))?.detail;
   const event = await fixture.client.waitForEvent(
-    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-      && event.messages.some(({ message }) => message.type === 'transcript-notice' && message.detail?.type === type),
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId && outcome(event) !== undefined,
     type, { afterIndex: cursor },
   );
-  const notice = messagesOfType(event.messages, 'transcript-notice').find((message) => message.detail?.type === type);
-  if (!notice?.detail || notice.detail.type !== type) throw new Error('Missing action outcome');
-  return notice.detail;
+  const detail = outcome(event);
+  if (detail?.type !== type) throw new Error('Missing action outcome');
+  return detail;
 }
 
 async function waitForAssistantTerminal(fixture: IntegrationFixture, chatId: string, content: string, cursor: number) {
@@ -220,12 +225,27 @@ describe('assistant start and schedule commands', () => {
       const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
       const child = fixture.fakeProviders.openAi.holdNext({ lastUserText: childPrompt });
       const firstAcknowledgment = holdAcknowledgment ? fixture.fakeProviders.openAi.holdNext({}) : null;
+      const scheduleAcknowledgment = holdAcknowledgment ? null : fixture.fakeProviders.openAi.holdNext({
+        matchesLastUserText: (text) => {
+          const result = parseGarconCommandResult(text);
+          return result?.type === 'agent-schedule-outcome' && result.status === 'created' && result.requestOrdinal === 4;
+        },
+      });
       const cursor = fixture.client.markEvents();
       const started = await fixture.client.startDirectChat({ chatId: source, content: prompt, projectPath: fixture.dirs.project, agent });
       await held.received;
       held.releaseText(`<garcon-start-agent ref="task" async="true" agent="${agent.agentId}" provider="${agent.provider.providerId}" model="${agent.provider.model}">${childPrompt}</garcon-start-agent>\n<garcon-schedule every="5m">Review task {{chat_id}} &amp; report.</garcon-schedule>`);
+      const startObserved = scheduleAcknowledgment
+        ? waitForOutcome(fixture, source, 'agent-start-outcome', cursor, (detail, viewId) =>
+          detail.type === 'agent-start-outcome' && detail.status === 'accepted' && detail.ref === 'task'
+          && detail.requestOrdinal === 3 && detail.requestViewId === viewId).then((outcome) => {
+          // The independent schedule echo can otherwise commit before the accepted notice.
+          scheduleAcknowledgment.releaseEcho();
+          return outcome;
+        })
+        : waitForOutcome(fixture, source, 'agent-start-outcome', cursor);
       const [startOutcome, scheduleOutcome, childRequest] = await Promise.all([
-        waitForOutcome(fixture, source, 'agent-start-outcome', cursor),
+        startObserved,
         waitForOutcome(fixture, source, 'agent-schedule-outcome', cursor),
         child.received,
       ]);
@@ -267,15 +287,12 @@ describe('assistant start and schedule commands', () => {
       ]);
       expect(startResult.lastUserText).toBe(expectedStartResult);
       expect(scheduleResult.lastUserText).toBe(expectedScheduleResult);
-      if (!holdAcknowledgment && process.env.GARCON_TEST_TRACE_DIR) {
-        const acknowledgments = await Promise.all([expectedStartResult, expectedScheduleResult].map((result) =>
-          fixture.client.waitForEvent(
-            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
-              && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === `echo:${result}`),
-            'private action result acknowledged', { afterIndex: cursor },
-          )));
-        const afterIndex = Math.max(...acknowledgments.map((event) => fixture.client.events().lastIndexOf(event))) + 1;
-        await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex });
+      if (scheduleAcknowledgment) {
+        const heldResult = await withTimeout(scheduleAcknowledgment.received, 10_000, () => 'Missing held schedule result request');
+        expect(heldResult.lastUserText).toBe(expectedScheduleResult);
+        const [startTerminal, scheduleTerminal] = await Promise.all([expectedStartResult, expectedScheduleResult].map((result) =>
+          waitForNamedProviderTerminal(fixture, source, `echo:${result}`, cursor, 'parent private-result follow-up', started.turnId)));
+        expect(startTerminal.turnId).not.toBe(scheduleTerminal.turnId);
         await fixture.client.ping();
       }
       await fixture.restartGarcon();

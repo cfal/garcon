@@ -68,6 +68,7 @@ async function fixture(options: {
       supportsImages: unused, fileAttachmentAdmission: unused, modelSupportsImages: unused,
       startSession: unused, resolvePermission: unused, getAgentAuthStatusMap: unused,
       getAgentReadinessMap: unused, getAgentCatalogEntries: unused,
+      getAgentCatalogEntry: unused, localGenerationInventory: unused,
       assertExecutionModeSelectionSupported: unused, validateConfiguration: unused,
       normalizeThinkingModeForAgent: unused, runSingleQuery: unused, supportsFork: unused,
       supportsForkAtMessage: unused, supportsForkWhileRunning: unused, steeringSupport: unused,

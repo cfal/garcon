@@ -81,7 +81,7 @@ describe('CommandLedger terminal observation', () => {
     await ledger.settleTerminal(record.key, 'finished');
     await ledger.markPublicTerminal(CHILD, record.turnId, 'chat-deleted');
     expect(settled).toBe(false);
-    if (mode === 'delete') await ledger.markChatInterrupted(CHILD, 'chat-deleted');
+    if (mode === 'delete') await ledger.settleChatDeletion(ledger.captureChatDeletion(CHILD));
     else await ledger.cancelChatDeletion(CHILD);
     expect((await pending).interruptionReason).toBe(mode === 'delete' ? 'chat-deleted' : 'user-stop');
   });

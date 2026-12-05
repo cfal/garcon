@@ -474,6 +474,26 @@ async fn retries_native_discovery_after_the_executable_is_no_longer_busy() {
 }
 
 #[cfg(target_os = "linux")]
+async fn complete_login(account: &AntigravityAccount) {
+    let login = account.auth.login_capabilities();
+    let launch = login.launch_login.unwrap();
+    let complete = login.complete_login.unwrap();
+    let status = login.login_status.unwrap();
+    let session_id = launch.launch_login().await.unwrap().session_id;
+    complete
+        .complete_login(&session_id, "synthetic-code")
+        .await
+        .unwrap();
+    loop {
+        match status.login_status(Some(&session_id)).await.unwrap() {
+            AgentAuthLoginStatus::Running { .. } => sleep(Duration::from_millis(5)).await,
+            AgentAuthLoginStatus::Succeeded { .. } => break,
+            outcome => panic!("unexpected login outcome: {outcome:?}"),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn fences_unfinished_model_and_headless_auth_probes_across_successful_login() {
     bounded(async {
@@ -495,22 +515,7 @@ async fn fences_unfinished_model_and_headless_auth_probes_across_successful_logi
                 sleep(Duration::from_millis(5)).await;
             }
         }
-        let login = account.auth.login_capabilities();
-        let launch = login.launch_login.unwrap();
-        let complete = login.complete_login.unwrap();
-        let status = login.login_status.unwrap();
-        let session_id = launch.launch_login().await.unwrap().session_id;
-        complete
-            .complete_login(&session_id, "synthetic-code")
-            .await
-            .unwrap();
-        loop {
-            match status.login_status(Some(&session_id)).await.unwrap() {
-                AgentAuthLoginStatus::Running { .. } => sleep(Duration::from_millis(5)).await,
-                AgentAuthLoginStatus::Succeeded { .. } => break,
-                outcome => panic!("unexpected login outcome: {outcome:?}"),
-            }
-        }
+        complete_login(&account).await;
         let snapshot = account
             .catalog
             .snapshot(catalog_request(false, false))
@@ -535,6 +540,7 @@ async fn fences_unfinished_model_and_headless_auth_probes_across_successful_logi
         fs::write(root.path().join("release"), "").await.unwrap();
         assert!(!old_auth.await.unwrap().unwrap().authenticated);
         before.await.unwrap().unwrap();
+        let launch = account.auth.login_capabilities().launch_login.unwrap();
         launch.launch_login().await.unwrap();
         assert!(
             account
@@ -543,6 +549,51 @@ async fn fences_unfinished_model_and_headless_auth_probes_across_successful_logi
                 .await
                 .unwrap()
                 .authenticated
+        );
+        account.stop();
+    })
+    .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn clears_the_model_listing_cooldown_on_successful_in_app_sign_in() {
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        executable(&binary, include_str!("../fixtures/account-login.sh"));
+        let config = AntigravityConfig::new(environment(&binary, None, None));
+        let account = AntigravityAccount::new(config, logger(root.path()));
+        fs::write(root.path().join("fail-models"), "")
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let error = account
+                .catalog
+                .snapshot(catalog_request(true, true))
+                .await
+                .unwrap_err();
+            assert_eq!(error_code(error), Code::UNAVAILABLE);
+        }
+        let calls = root.path().join("models-calls");
+        assert_eq!(fs::read_to_string(&calls).await.unwrap(), "models\n");
+        complete_login(&account).await;
+        let snapshot = account
+            .catalog
+            .snapshot(catalog_request(true, true))
+            .await
+            .unwrap();
+        assert_eq!(
+            snapshot
+                .models
+                .iter()
+                .map(|model| model.value.as_str())
+                .collect::<Vec<_>>(),
+            ["default", "new-model"]
+        );
+        assert_eq!(
+            fs::read_to_string(&calls).await.unwrap(),
+            "models\nmodels\n"
         );
         account.stop();
     })

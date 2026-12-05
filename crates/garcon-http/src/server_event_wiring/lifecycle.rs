@@ -166,7 +166,9 @@ impl ServerEventWiring {
                     }
                 }
                 wiring.deps.feeds.delete_chat(chat);
-                let (chat, reason, commands) = (chat.clone(), *reason, commands.clone());
+                let receipts = (*reason == ChatRemovalReason::UserDeletion)
+                    .then(|| commands.capture_chat_deletion(chat.as_str()));
+                let (chat, commands) = (chat.clone(), commands.clone());
                 drop(
                     wiring
                         .queue
@@ -177,8 +179,8 @@ impl ServerEventWiring {
                                 (wiring.deps.publish)(ServerWsMessage::ChatSessionDeleted(
                                     ChatSessionDeletedWsMessage::new(chat.to_string()),
                                 ))?;
-                                if reason == ChatRemovalReason::UserDeletion {
-                                    commands.mark_chat_interrupted(&chat).await?;
+                                if let Some(receipts) = receipts {
+                                    commands.settle_chat_deletion(receipts)?;
                                 }
                                 Ok(())
                             }

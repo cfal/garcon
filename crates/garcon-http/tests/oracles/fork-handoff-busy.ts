@@ -13,7 +13,7 @@ export async function busyCommandResponse(command: Command) {
     readChatExecutionControl: async () => emptyStoredChatExecutionControl('fixture-instance'),
   };
   const unused = (): never => { throw new Error('Unexpected command fixture call'); };
-  const agents = { getRunningSessions: unused, updateSessionSettings: unused };
+  const agents = { updateSessionSettings: unused };
   const rejectBusy = async (): Promise<never> => {
     throw await withCurrentExecutionControl({
       chatId,

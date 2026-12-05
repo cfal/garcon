@@ -4,7 +4,8 @@ import { parseArgs } from 'node:util';
 import { findNodeAtLocation, parseTree } from 'jsonc-parser';
 import { parseRemovalSpec, type RemovalSpec } from './check-recording-field-removal.js';
 import { committedBlobs, recordingRoots, withGitBlobs } from './git-blobs.js';
-import { assertScenario, type ScenarioStep } from './scenario.js';
+import { assertScenario, type Scenario, type ScenarioStep } from './scenario.js';
+import { deriveSettingsHeadLengths, headLengthKey } from './settings-head-lengths.js';
 import { laneBackends } from './suite-lanes.js';
 import { expandTraps } from './traps.js';
 import { childPath, isObject, type Json } from './wildcard.js';
@@ -45,12 +46,17 @@ function scopedPath(file: string, base: Json, title: string, parts: Json[], spec
   }
 }
 
-function restore(base: string, head: string, edits: Json, file: string, spec: RemovalSpec, steps: readonly ScenarioStep[]): string {
+function restore(base: string, head: string, edits: Json, file: string, spec: RemovalSpec, definition: Scenario | undefined,
+  restoredHeads: Set<string>): string {
   if (!Array.isArray(edits) || !edits.length) throw new Error('empty removal inventory');
   const original: Json = JSON.parse(base);
   const tree = parseTree(base);
   if (!tree) throw new Error('invalid base recording');
   const document: Json = JSON.parse(head);
+  const steps = definition ? expandTraps(definition) : [];
+  const expectedHeads = new Map(definition ? deriveSettingsHeadLengths(definition, original, spec.headLengths)
+    .map(entry => [entry.case, entry]) : []);
+  const headTree = expectedHeads.size ? parseTree(head) : undefined;
   const seen = new Set<string>();
   const output: string[] = [];
   let previous = 0;
@@ -61,6 +67,26 @@ function restore(base: string, head: string, edits: Json, file: string, spec: Re
       || !Array.isArray(edit.parts) || !edit.parts.length || typeof edit.parts.at(-1) !== 'string'
       || typeof edit.case !== 'string' || typeof edit.path !== 'string') throw new Error('invalid removal inventory entry');
     const location = `${edit.case} at ${edit.path}`;
+    if (Object.hasOwn(edit, 'replacement')) {
+      const entry = expectedHeads.get(edit.case);
+      if (!entry || edit.path !== entry.path || JSON.stringify(edit.parts) !== JSON.stringify(entry.parts)
+        || edit.replacement !== JSON.stringify(entry.length)) {
+        throw new Error(`${location}: replacement is not a declared settings HEAD length adjustment`);
+      }
+      const before = findNodeAtLocation(tree, entry.parts);
+      const after = headTree && findNodeAtLocation(headTree, entry.parts);
+      if (before?.value !== entry.oldLength || after?.value !== entry.length || before.offset !== edit.offset + inserted
+        || after.offset !== edit.offset || base.slice(before.offset, before.offset + before.length) !== edit.text
+        || head.slice(after.offset, after.offset + after.length) !== edit.replacement) {
+        throw new Error(`${location}: inventory is not confined to the exact HEAD length strings`);
+      }
+      output.push(head.slice(previous, edit.offset), edit.text);
+      previous = after.offset + after.length;
+      inserted += before.length - after.length;
+      expectedHeads.delete(edit.case);
+      restoredHeads.add(headLengthKey(entry.scenario, entry.case));
+      continue;
+    }
     if (scopedPath(file, original, edit.case, edit.parts, spec, steps) !== edit.path) {
       throw new Error(`${location}: removal is outside the declared shapes`);
     }
@@ -99,7 +125,7 @@ function restore(base: string, head: string, edits: Json, file: string, spec: Re
   return output.join('');
 }
 
-/** Restores only inventoried property bytes into the installed blobs; never calls the projection or emitter. */
+/** Restores only inventoried property and HEAD length bytes; never calls the projection or emitter. */
 export async function reverseRecordingRemoval(repo: string, base: string, head: string, inventory: Json, spec: RemovalSpec) {
   if (!isObject(inventory) || !Object.keys(inventory).length) throw new Error('expected a nonempty removal inventory');
   const { suites, goldens, scenarios, policies } = recordingRoots;
@@ -107,6 +133,7 @@ export async function reverseRecordingRemoval(repo: string, base: string, head: 
   const left = committedBlobs(repo, base, paths);
   const right = committedBlobs(repo, head, paths);
   const problems: string[] = [];
+  const restoredHeads = new Set<string>();
   let restored = 0;
   await withGitBlobs(repo, async read => {
     for (const file of new Set([...left.keys(), ...right.keys(), ...Object.keys(inventory)])) {
@@ -120,18 +147,18 @@ export async function reverseRecordingRemoval(repo: string, base: string, head: 
       }
       if (!file.startsWith(suites) && !file.startsWith(goldens)) { fail('not a recording at $'); continue; }
       try {
-        let steps: ScenarioStep[] = [];
+        let definition: Scenario | undefined;
         if (file.startsWith(goldens)) {
           const definitionFile = scenarios + file.slice(goldens.length);
           const blob = left.get(definitionFile);
           if (!blob) throw new Error('scenario definition is missing');
-          const definition: unknown = JSON.parse(await read(blob.oid));
-          assertScenario(definition, definitionFile);
+          const parsed: unknown = JSON.parse(await read(blob.oid));
+          assertScenario(parsed, definitionFile);
+          definition = parsed;
           if (definitionFile !== scenarios + definition.name + '.json') throw new Error('scenario name does not match the file');
-          steps = expandTraps(definition);
         }
         const original = await read(a.oid);
-        const inverted = restore(original, await read(b.oid), inventory[file]!, file, spec, steps);
+        const inverted = restore(original, await read(b.oid), inventory[file]!, file, spec, definition, restoredHeads);
         if (original !== inverted) fail('inserting the inventoried bytes does not recover the base blob at $');
         else restored++;
       } catch (error) {
@@ -139,6 +166,11 @@ export async function reverseRecordingRemoval(repo: string, base: string, head: 
       }
     }
   });
+  for (const pin of spec.headLengths?.cases ?? []) {
+    if (!restoredHeads.has(headLengthKey(pin.scenario, pin.case))) {
+      problems.push(`${goldens}${pin.scenario}.json :: ${pin.case} at $.expected.headers: pinned HEAD length was not restored`);
+    }
+  }
   return { restored, problems };
 }
 

@@ -1,4 +1,7 @@
-import { resolveTitleModelQuery, TITLE_MODEL_UNAVAILABLE_MESSAGE, type TitleModelAgents, type TitleModelUse } from '../settings/title-model.js';
+import {
+  resolveAutomaticTitleModelQuery, resolveOnDemandTitleModelQuery,
+  TITLE_MODEL_UNAVAILABLE_MESSAGE, type TitleModelAgents, type TitleModelUse,
+} from '../settings/title-model.js';
 import { createLogger } from '../../common/log.js';
 import { errorMessage } from '../../common/errors.js';
 import { DomainError } from '../../common/domain-error.js';
@@ -97,7 +100,9 @@ async function runTitleGeneration(
   if (!normalizedSource) return null;
   try {
     const ui = await settings.getUiSettings();
-    const query = await resolveTitleModelQuery(agents, ui?.chatTitle, use, signal);
+    const query = await (use === 'automatic'
+      ? resolveAutomaticTitleModelQuery(agents, ui?.chatTitle, signal)
+      : resolveOnDemandTitleModelQuery(agents, ui?.chatTitle, signal));
     if (!query) {
       if (use === 'automatic') return null;
       throw new TitleGenerationError('TITLE_GENERATION_UNAVAILABLE', TITLE_MODEL_UNAVAILABLE_MESSAGE, 409);

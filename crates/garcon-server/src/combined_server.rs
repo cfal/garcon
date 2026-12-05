@@ -36,10 +36,13 @@ async fn start_local(
                 let credentials = context.credentials.clone();
                 Box::pin(async move {
                     credentials
-                        .resolve_credential(AgentResolveCredentialRequest {
-                            reference: request.reference,
-                            signal: request.signal,
-                        })
+                        .resolve_credential(
+                            &request.agent_id,
+                            AgentResolveCredentialRequest {
+                                reference: request.reference,
+                                signal: request.signal,
+                            },
+                        )
                         .await
                 })
             }),

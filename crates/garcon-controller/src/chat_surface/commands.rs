@@ -75,7 +75,6 @@ pub(super) fn chat_command_routes(
         &create_chat_start_routes(execution.start_commands.clone()),
         &create_chat_command_read_routes(
             chats.clone(),
-            execution.runtime.registry.clone(),
             execution.runtime.directory.clone(),
             execution.runtime.manager.clone(),
         ),

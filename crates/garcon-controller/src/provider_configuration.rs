@@ -1,6 +1,11 @@
 //! Joins the two provider files to the controller's executor configuration.
 
-use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    error::Error,
+    path::Path,
+    rc::{Rc, Weak},
+};
 
 use garcon_base::{reference_retention::RetainReferences, subscription::Subscription};
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
@@ -12,8 +17,10 @@ use garcon_http::{
     ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::{
-    host::{AgentApiProviderReader, AgentResolveCredentialRequest, AgentResolvedCredential},
-    resources::ExecutorResult,
+    errors::{AgentCallError, AgentDeliveryOutcome},
+    execution_runtime::ExecutionRuntimeApi,
+    host::{AgentResolveCredentialRequest, AgentResolvedCredential},
+    resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_stores::{
     api_providers::{
@@ -67,8 +74,11 @@ impl ProviderConfiguration {
         })
     }
 
-    pub(crate) fn local_credentials(&self) -> Rc<dyn AgentApiProviderReader> {
-        Rc::new(LocalCredentials(self.access.clone()))
+    pub(crate) fn local_credentials(&self) -> Rc<LocalCredentials> {
+        Rc::new(LocalCredentials {
+            access: self.access.clone(),
+            executor: OnceCell::new(),
+        })
     }
 
     pub(crate) fn settings_options(&self) -> SettingsStoreOptions {
@@ -141,20 +151,47 @@ impl ProviderConfiguration {
     }
 }
 
-struct LocalCredentials(Rc<ApiProviderAccess>);
+pub struct LocalCredentials {
+    access: Rc<ApiProviderAccess>,
+    // The installed integrations hold this resolver through their hosts.
+    executor: OnceCell<Weak<dyn ExecutionRuntimeApi>>,
+}
 
-#[async_trait::async_trait(?Send)]
-impl AgentApiProviderReader for LocalCredentials {
-    async fn resolve_credential(
+impl LocalCredentials {
+    pub(crate) fn bind(&self, executor: &Rc<dyn ExecutionRuntimeApi>) {
+        assert!(self.executor.set(Rc::downgrade(executor)).is_ok());
+    }
+
+    pub async fn resolve_credential(
         &self,
+        agent_id: &str,
         request: AgentResolveCredentialRequest,
     ) -> ExecutorResult<Option<AgentResolvedCredential>> {
         if request.signal.is_cancelled() {
             return Err(garcon_base::errors::abort_error());
         }
-        Ok(Some(self.0.resolve_credential(
+        let executor = self.executor.get().and_then(Weak::upgrade).ok_or_else(|| {
+            AgentCallError::new(
+                AgentDeliveryOutcome::Rejected,
+                "Local executor is unavailable",
+            )
+        })?;
+        let integration = executor
+            .get_agent_integration(
+                agent_id,
+                Some(ExecutorCallOptions {
+                    signal: Some(request.signal.clone()),
+                    ..Default::default()
+                }),
+            )
+            .await?;
+        if request.signal.is_cancelled() {
+            return Err(garcon_base::errors::abort_error());
+        }
+        Ok(Some(self.access.resolve_integration_credential(
             LOCAL_EXECUTOR_ID,
             &request.reference,
+            &integration.descriptor.supported_endpoint_protocols,
         )?))
     }
 }

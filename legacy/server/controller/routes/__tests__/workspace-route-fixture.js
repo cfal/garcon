@@ -63,6 +63,7 @@ export function createWorkspaceFixture() {
       reorderSavedSearches: mock(() => Promise.resolve({ success: true })),
     },
     agents: {
+      localGenerationInventory: mock(() => new Map()),
       getAgentAuthStatusMap: mock(() => Promise.resolve({
         claude: { authenticated: false },
         codex: { authenticated: false },
@@ -70,6 +71,7 @@ export function createWorkspaceFixture() {
       })),
       getAgentReadinessMap: mock(() => Promise.resolve({})),
       getAgentCatalogEntries: mock(() => Promise.resolve([])),
+      getAgentCatalogEntry: mock(() => Promise.resolve(null)),
       getModels: mock(() => Promise.resolve([])),
       runSingleQuery: mock(() => Promise.resolve('OK')),
       singleQueryRunsToolsWithoutPermission: mock(() => false),

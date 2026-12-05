@@ -46,7 +46,7 @@ use garcon_execution::{
 };
 use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
-    http_route_types::Route,
+    http_route_types::{Route, WorkspaceWriteFence},
     routes::{
         chat_commands::ForkHandoffRoutes, chat_order::ChatOrderRoutes,
         chat_read::create_chat_read_routes, shares::SharedPageOptions,
@@ -171,7 +171,7 @@ pub(crate) struct StartedChatSurface {
     metadata_changes: Subscription,
     order_tasks: TaskTracker,
     cancel_order_lock_waits: CancellationToken,
-    pub(crate) http_workspace_writes: TaskTracker,
+    pub(crate) http_workspace_writes: WorkspaceWriteFence,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
@@ -243,15 +243,17 @@ pub(crate) async fn start_chat_surface(
         executor_config: config.clone(),
         provider_access: provider_access.clone(),
         local,
-        resolve_credential: Rc::new(move |executor, _, request| {
+        resolve_credential: Rc::new(move |executor, protocols, request| {
             let access = provider_access.clone();
             Box::pin(async move {
                 if request.signal.is_cancelled() {
                     return Err(abort_error());
                 }
-                Ok(Some(
-                    access.resolve_credential(&executor, &request.reference)?,
-                ))
+                Ok(Some(access.resolve_integration_credential(
+                    &executor,
+                    &request.reference,
+                    &protocols,
+                )?))
             })
         }),
     })
@@ -656,7 +658,7 @@ pub(crate) async fn start_chat_surface(
         metadata_changes,
         order_tasks,
         cancel_order_lock_waits,
-        http_workspace_writes: TaskTracker::new(),
+        http_workspace_writes: WorkspaceWriteFence::default(),
         startup_tasks,
         logger,
     })

@@ -4,8 +4,10 @@ use std::rc::Rc;
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_contract::{
-    agent_execution::AgentCredentialReference, api_providers::is_api_provider_id,
-    error_codes::ErrorCode, executors::is_executor_id,
+    agent_execution::AgentCredentialReference,
+    api_providers::{ApiProtocol, is_api_provider_id},
+    error_codes::ErrorCode,
+    executors::is_executor_id,
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
@@ -111,10 +113,11 @@ impl ApiProviderAccess {
         Ok((profile, selected))
     }
 
-    pub fn resolve_credential(
+    pub fn resolve_integration_credential(
         &self,
         executor: &str,
         reference: &AgentCredentialReference,
+        supported_protocols: &[ApiProtocol],
     ) -> Result<AgentResolvedCredential> {
         if !is_valid_id(&reference.api_provider_id)
             || !is_valid_id(&reference.endpoint_id)
@@ -136,6 +139,14 @@ impl ApiProviderAccess {
                 Some(reference.revision),
             )
             .map_err(credential_error)?;
+        if !supported_protocols.contains(&endpoint.protocol) {
+            return Err(AgentCallError::with_code(
+                AgentDeliveryOutcome::Rejected,
+                "This integration does not support the provider endpoint protocol.",
+                AgentIntegrationErrorCode::INVALID_ENDPOINT,
+            )
+            .into());
+        }
         Ok(AgentResolvedCredential {
             kind: "api-key".into(),
             value: endpoint.api_key,

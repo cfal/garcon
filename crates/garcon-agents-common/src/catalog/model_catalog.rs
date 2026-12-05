@@ -49,6 +49,10 @@ pub struct ModelCatalog {
 
 #[async_trait(?Send)]
 impl AgentCatalog for ModelCatalog {
+    fn generation(&self) -> Option<&AgentGenerationModel> {
+        self.generation.as_ref()
+    }
+
     async fn snapshot(&self, request: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
         check_signal(Some(&request.signal))?;
         let mut models = if let Some(discover) = &self.discover {
