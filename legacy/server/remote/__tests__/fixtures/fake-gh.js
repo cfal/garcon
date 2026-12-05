@@ -93,6 +93,7 @@ else if (command === 'api' && action === 'graphql') {
     const requested = pulls.filter(pull => pull.state === 'OPEN' && (pull.teamReviewRequested || pull.reviewRequests.includes(login))).map(pull => ({ number: pull.number }));
     print({ data: { viewer: actor, requested: { ...page(requested), issueCount: requested.length } } });
   } else {
+    if (config.holdListReply) await holdReply('list');
     print({ data: {
       viewer: actor,
       repository: { ...repo,

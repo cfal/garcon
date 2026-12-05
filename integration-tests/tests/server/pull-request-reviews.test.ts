@@ -116,7 +116,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
           target: repository.target,
           settings: {
             ...repository.settings, autoReview: true, debounceMinutes: 0, autoPost: false,
-            prompt: `while [ ! -f review-release ]; do sleep 0.05; done\nprintf 'Reviewed commit: ${NEXT_HEAD}\\n'`,
+            prompt: `printf 'started\\n' >> review-starts\nwhile [ ! -f review-release ]; do sleep 0.05; done\nprintf 'Reviewed commit: ${NEXT_HEAD}\\n'`,
           },
         },
       });
@@ -124,13 +124,35 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       expect(running).toMatchObject({ state: 'reviewing', headSha: NEXT_HEAD });
       const pushedHead = 'c'.repeat(40);
       await writeFile(fixturePath, JSON.stringify({ label: 'synthetic-worker', pulls: [
-        { number: 7, headRefOid: pushedHead }, { number: 8, headRefOid: NEXT_HEAD },
+        { number: 7, headRefOid: pushedHead }, { number: 8, headRefOid: NEXT_HEAD }, { number: 9, headRefOid: NEXT_HEAD },
       ] }));
       await fixture.client.post('/api/v1/pull-request-reviews/scan', { repositoryId: repository.id });
       expect(await latestRun(fixture, (run) => run !== null, 8)).toMatchObject({ state: 'queued', chatId: null });
+      const queued = await latestRun(fixture, (run) => run?.state === 'queued', 9);
+      expect(queued?.state).toBe('queued');
+      await fixture.client.post('/api/v1/pull-request-reviews/runs/stop', { runId: queued!.id });
+      expect(await latestRun(fixture, () => true, 9)).toMatchObject({ id: queued!.id, state: 'stopped', chatId: null });
       expect(await latestRun(fixture, () => true)).toMatchObject({ id: running!.id, state: 'reviewing' });
       await writeFile(join(project, 'review-release'), 'ready');
       expect(await latestRun(fixture, (run) => run?.state === 'completed', 8)).toMatchObject({ state: 'completed' });
+      expect(await readFile(join(project, 'review-starts'), 'utf8')).toBe('started\nstarted\n');
+      expect(await latestRun(fixture, () => true, 9)).toMatchObject({ id: queued!.id, state: 'stopped', chatId: null });
+
+      const listStarted = join(project, 'gh-list-started');
+      await writeFile(listStarted, '');
+      await writeFile(fixturePath, JSON.stringify({ label: 'synthetic-worker', holdListReply: true, pulls: [
+        { number: 7, headRefOid: 'd'.repeat(40) },
+      ] }));
+      await fixture.client.post('/api/v1/pull-request-reviews/scan', { repositoryId: repository.id });
+      try {
+        await waitForFileText(listStarted, text => text === 'ready', AbortSignal.timeout(10_000));
+        await fixture.client.delete('/api/v1/pull-request-reviews/repositories', { id: repository.id });
+      } finally {
+        await writeFile(join(project, 'gh-list-release'), 'ready');
+      }
+      const removed = await fixture.client.get<PullRequestReviewsSnapshot>('/api/v1/pull-request-reviews');
+      expect(removed.repositories).toEqual([]);
+      expect(removed.inbox).toEqual([]);
     }, {
       executionBackend, projectRoots: 'separate',
       resolveServerEnvironment: dirs => ({ PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}` }),
