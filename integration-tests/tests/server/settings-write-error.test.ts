@@ -12,6 +12,7 @@ const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const settingsFileName = 'project-settings.json';
 const initial = 'Fixture before the failed write';
 const changed = 'Fixture after the failed write';
+const ignoreFileSizeSignal = fileURLToPath(new URL('../../support/ignore-file-size-signal.ts', import.meta.url));
 const events = {
   closeWrite: 0x0008,
   open: 0x0020,
@@ -73,7 +74,7 @@ function watchCandidates(directory: string) {
 }
 
 async function processLimit(pid: number) {
-  const line = /^Max file size\s+(\S+)\s+(\S+)\s+bytes$/m.exec(await readFile(`/proc/${pid}/limits`, 'utf8'));
+  const line = /^Max file size\s+(\S+)\s+(\S+)\s+bytes[ \t]*$/m.exec(await readFile(`/proc/${pid}/limits`, 'utf8'));
   if (!line) throw new Error('Controller file-size limit is missing');
   return { soft: line[1]!, hard: line[2]! };
 }
@@ -112,13 +113,17 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
     const prlimit = Bun.which('prlimit');
     if (!prlimit) throw new Error('The Linux settings write-error test needs prlimit');
     const root = await mkdtemp(join(tmpdir(), 'garcon-settings-write-error-'));
+    const launchPrefix = process.env.GARCON_TEST_CONTROLLER === 'rust'
+      ? ['/bin/sh', '-ec', 'trap "" XFSZ; exec "$@"', 'garcon-fsize']
+      : ['/bin/sh', '-ec', 'trap "" XFSZ; preload=$1; bun=$2; shift 2; exec "$bun" --preload "$preload" "$@"',
+        'garcon-fsize', ignoreFileSizeSignal];
     const dirs = {
       repoRoot,
       configDir: join(root, 'config'),
       workspaceDir: join(root, 'workspace'),
       projectDir: join(root, 'project'),
       homeDir: join(root, 'home'),
-      launchPrefix: ['/bin/sh', '-c', 'trap "" XFSZ; exec "$@"', 'garcon-fsize'],
+      launchPrefix,
     };
     const settingsFile = join(dirs.workspaceDir, settingsFileName);
     const leftovers = async () => (await readdir(dirs.workspaceDir)).filter(name =>
