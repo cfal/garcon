@@ -548,40 +548,60 @@ async fn scan_started_before_a_review_write_cannot_invalidate_the_review() {
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn retains_unknown_delivery_and_reconciles_the_same_comment_without_posting_twice() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
-            let store = &reviews.service().unwrap().store;
-            store
-                .update_run(
-                    "run-1",
-                    |mut run| {
-                        run.state = PullRequestReviewRunState::Completed;
-                        run.payload.reviewed_sha = Some(run.head_sha.clone());
-                        Some(run)
-                    },
-                    Some(Some("Synthetic review.")),
-                )
-                .unwrap();
+            let (deps, _, gh) = fixture_deps(root.path(), true);
+            {
+                let store = PullRequestReviewStore::open(root.path()).unwrap();
+                store
+                    .update_run(
+                        "run-1",
+                        |mut run| {
+                            run.state = PullRequestReviewRunState::Completed;
+                            run.payload.reviewed_sha = Some(run.head_sha.clone());
+                            Some(run)
+                        },
+                        Some(Some("Synthetic review.")),
+                    )
+                    .unwrap();
+            }
+            let prepared = prepare_reviews(root.path(), deps.clock.now_ms()).await;
+            let reviews = WorkerReviews::bind(prepared, deps);
+            let caller = ReviewRequest::testing();
             gh.deliveries
                 .borrow_mut()
                 .push_back(GitServiceErrorCode::GIT_MUTATION_OUTCOME_UNKNOWN);
-            let initial = reviews.post_run("run-1").await.unwrap();
+            let (initial, readback) = reviews.post_run(&caller, "run-1").await.unwrap();
             assert_eq!(initial.post.status, PullRequestReviewPostStatus::Unknown);
             assert_eq!(initial.post.actor.as_ref(), Some(&gh.actor));
-            assert_eq!(reviews.recovery_runs(None).unwrap().runs.len(), 1);
-            assert!(reviews.remove(REPOSITORY).is_err());
-            let confirmed = reviews.post_run("run-1").await.unwrap();
+            assert_eq!(readback.recent_runs[0].post, initial.post);
+            assert_eq!(
+                reviews
+                    .recovery_runs(&caller, None)
+                    .await
+                    .unwrap()
+                    .runs
+                    .len(),
+                1
+            );
+            assert!(reviews.remove(&caller, REPOSITORY).await.is_err());
+            let (confirmed, readback) = reviews.post_run(&caller, "run-1").await.unwrap();
             assert_eq!(confirmed.post.status, PullRequestReviewPostStatus::Posted);
             assert!(confirmed.post.comment_url.is_some());
-            assert!(reviews.recovery_runs(None).unwrap().runs.is_empty());
+            assert_eq!(readback.recent_runs[0].post, confirmed.post);
+            assert!(
+                reviews
+                    .recovery_runs(&caller, None)
+                    .await
+                    .unwrap()
+                    .runs
+                    .is_empty()
+            );
             assert_eq!(gh.create_attempts.get(), 1);
-            reviews.stop();
-            reviews.drain().await;
-            reviews.close();
+            reviews.close().await;
         })
         .await;
 }
