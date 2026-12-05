@@ -12,7 +12,7 @@ use super::{
     LOGGER, LedgerKey, TranscriptLedgerStore,
     residency::{
         CheckoutReason, DrainMode,
-        checkout::{CheckoutTicket, DrainTicket},
+        checkout::{CheckoutTakeFailure, CheckoutTicket, DrainTicket},
     },
 };
 
@@ -91,14 +91,24 @@ impl TranscriptLedgerStore {
         &self,
         ticket: CheckoutTicket,
     ) -> LedgerResult<(CheckoutTicket, Option<ConnectionEntry>)> {
+        self.take_reserved_writer_classified(ticket)
+            .await
+            .map_err(CheckoutTakeFailure::into_error)
+    }
+
+    pub(super) async fn take_reserved_writer_classified(
+        &self,
+        ticket: CheckoutTicket,
+    ) -> Result<(CheckoutTicket, Option<ConnectionEntry>), CheckoutTakeFailure> {
         let take = match self.wait_checkout(&ticket).await {
-            Ok(()) => self.take_entry(&ticket),
-            Err(error) => Err(error),
+            Ok(()) => self.take_entry_classified(&ticket),
+            Err(error) => Err(CheckoutTakeFailure::Other(error)),
         };
         match take {
             Ok(entry) => Ok((ticket, entry)),
             Err(error) => {
-                self.cancel_checkout(ticket)?;
+                self.cancel_checkout(ticket)
+                    .map_err(CheckoutTakeFailure::Other)?;
                 Err(error)
             }
         }
@@ -187,10 +197,15 @@ impl TranscriptLedgerStore {
                     .begin_drain_checkout(drain, &key)
                     .map_err(WriterDrainFailure::Unlocalized)?;
                 let _readers = self.retire_activity_readers(key.chat_id()).await;
-                let (ticket, entry) = self
-                    .take_reserved_writer(ticket)
-                    .await
-                    .map_err(WriterDrainFailure::Unlocalized)?;
+                let (ticket, entry) =
+                    self.take_reserved_writer_classified(ticket)
+                        .await
+                        .map_err(|failure| match failure {
+                            CheckoutTakeFailure::Custody(error) => WriterDrainFailure::Close(error),
+                            CheckoutTakeFailure::Other(error) => {
+                                WriterDrainFailure::Unlocalized(error)
+                            }
+                        })?;
                 self.close_taken_writer(opener, key.clone(), &ticket, entry)
                     .await
                     .map_err(WriterDrainFailure::Close)

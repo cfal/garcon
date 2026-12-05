@@ -11,7 +11,8 @@ use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 use crate::{directories::private_directory_builder, sqlite_operations::LedgerResult};
 
 use super::{
-    LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name, residency::CheckoutReason,
+    LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name,
+    residency::{CheckoutReason, checkout::CheckoutTakeFailure},
     validate_chat_directory_name,
 };
 
@@ -128,7 +129,15 @@ impl TranscriptLedgerStore {
         self.lifecycle_tasks()
             .spawn_local(async move {
                 let _readers = store.retire_activity_readers(&chat).await;
-                let (ticket, entry) = store.take_reserved_writer(ticket).await?;
+                let (ticket, entry) = store
+                    .take_reserved_writer_classified(ticket)
+                    .await
+                    .map_err(|failure| match failure {
+                        CheckoutTakeFailure::Custody(error) => {
+                            PhysicalRetirementFailure::Close(error).into()
+                        }
+                        CheckoutTakeFailure::Other(error) => error,
+                    })?;
                 store
                     .close_taken_writer(&opener, key, &ticket, entry)
                     .await

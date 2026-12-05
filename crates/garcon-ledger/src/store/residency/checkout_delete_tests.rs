@@ -62,12 +62,24 @@ async fn assert_healthy_reset(store: &Rc<TranscriptLedgerStore>, a: &LedgerKey, 
         .await
         .unwrap()
         .unwrap();
-    assert!(
-        store
-            .current_view_for_pin(&fresh_b, &pin)
-            .unwrap()
-            .is_some()
-    );
+    let view = store.current_view_for_pin(&fresh_b, &pin).unwrap().unwrap();
+    let rows = store
+        .append(
+            b.chat_id(),
+            &view.view_id,
+            &[crate::contracts::LedgerRowDraft {
+                at: "2026-01-01T00:00:00.000Z".into(),
+                provider_meta: None,
+                data: crate::contracts::LedgerRowData::Notice {
+                    message: "Healthy writer readmitted after Reset".into(),
+                    detail: crate::contracts::LedgerNoticeDetail::Other(
+                        serde_json::json!({}).into(),
+                    ),
+                },
+            }],
+        )
+        .unwrap();
+    assert_eq!(rows[0].ordinal, 1);
 }
 
 #[tokio::test]
