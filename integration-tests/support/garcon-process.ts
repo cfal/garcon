@@ -25,6 +25,7 @@ export interface GarconProcessOptions {
   probeListener?: boolean;
   onListenerReady?: (baseUrl: string) => void;
   launchPrefix?: readonly string[];
+  onLogLine?: (line: string) => void;
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
@@ -188,6 +189,7 @@ export class GarconProcess {
     ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
     private readonly configDir: string,
+    onLogLine?: (line: string) => void,
   ) {
     this.#child = child;
     let readinessText = '';
@@ -201,7 +203,9 @@ export class GarconProcess {
       }
     };
     const captureLine = (line: string) => {
-      this.#logs.push(redactSensitiveEnvironmentText(line, redactedEnvironment));
+      const safeLine = redactSensitiveEnvironmentText(line, redactedEnvironment);
+      this.#logs.push(safeLine);
+      onLogLine?.(safeLine);
     };
     this.#stdoutPump = pumpLines(child.stdout, 'stdout', inspectText, captureLine);
     this.#stderrPump = pumpLines(child.stderr, 'stderr', inspectText, captureLine);
@@ -249,6 +253,7 @@ export class GarconProcess {
       ready,
       options.redactEnvironmentValues ? options.environment ?? {} : {},
       options.configDir,
+      options.onLogLine,
     );
 
     try {

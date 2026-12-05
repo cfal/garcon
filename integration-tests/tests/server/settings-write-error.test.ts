@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import { Deferred, withTimeout } from '../../support/deferred.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -113,10 +114,12 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
     const prlimit = Bun.which('prlimit');
     if (!prlimit) throw new Error('The Linux settings write-error test needs prlimit');
     const root = await mkdtemp(join(tmpdir(), 'garcon-settings-write-error-'));
-    const launchPrefix = process.env.GARCON_TEST_CONTROLLER === 'rust'
+    const native = process.env.GARCON_TEST_CONTROLLER === 'rust';
+    const launchPrefix = native
       ? ['/bin/sh', '-ec', 'trap "" XFSZ; exec "$@"', 'garcon-fsize']
       : ['/bin/sh', '-ec', 'trap "" XFSZ; preload=$1; bun=$2; shift 2; exec "$bun" --preload "$preload" "$@"',
         'garcon-fsize', ignoreFileSizeSignal];
+    const signalArmed = new Deferred<void>();
     const dirs = {
       repoRoot,
       configDir: join(root, 'config'),
@@ -124,6 +127,9 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
       projectDir: join(root, 'project'),
       homeDir: join(root, 'home'),
       launchPrefix,
+      onLogLine: (line: string) => {
+        if (line.includes('Fixture armed SIGXFSZ ignore')) signalArmed.resolve();
+      },
     };
     const settingsFile = join(dirs.workspaceDir, settingsFileName);
     const leftovers = async () => (await readdir(dirs.workspaceDir)).filter(name =>
@@ -146,6 +152,10 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
       const executable = await readlink(`/proc/${pid}/exe`);
       const argv = (await readFile(`/proc/${pid}/cmdline`, 'utf8')).split('\0');
       expect(argv).toContain(dirs.workspaceDir);
+      if (!native) {
+        process.kill(pid, 'SIGUSR2');
+        await withTimeout(signalArmed.promise, 5_000, () => 'Bun did not arm the fixture signal disposition');
+      }
       const status = await readFile(`/proc/${pid}/status`, 'utf8');
       const ignored = /^SigIgn:\s+([0-9a-f]+)$/m.exec(status);
       if (!ignored) throw new Error('Controller ignored-signal mask is missing');
