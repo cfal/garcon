@@ -135,10 +135,21 @@ impl TranscriptLedgerStore {
                     .map_err(PhysicalRetirementFailure::Close)?;
                 store.staging.abandon(&chat);
                 let result = async {
-                    if let Some(target) =
-                        tokio::task::spawn_blocking(move || rename_chat_to_trash(&root, &chat))
-                            .await??
-                    {
+                    #[cfg(feature = "test-support")]
+                    let inline = crate::storage_gate::is_inline_io_armed(
+                        crate::storage_gate::InlineIoKind::TrashRename,
+                        &root.join(&chat),
+                    );
+                    let rename = move || rename_chat_to_trash(&root, &chat);
+                    #[cfg(feature = "test-support")]
+                    let renamed = if inline {
+                        rename()
+                    } else {
+                        tokio::task::spawn_blocking(rename).await?
+                    };
+                    #[cfg(not(feature = "test-support"))]
+                    let renamed = tokio::task::spawn_blocking(rename).await?;
+                    if let Some(target) = renamed? {
                         store.remove_trash_in_background(target);
                     }
                     Ok(())
