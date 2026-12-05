@@ -370,24 +370,27 @@ async fn assert_boundary_applied(gate: &Gate<'_>, chat: &str, tail: &Tail) {
 
 async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectionEvidence {
     let tail = seed_tail(gate, chat).await;
-    let _pin = gate.store.pin_installed(&tail.key).unwrap();
-    let replacement = if stale {
+    let mut replacement = if stale {
         let view = transcript_view_id(&format!("replacement-{chat}")).unwrap();
-        gate.store
-            .stage_view(
-                chat,
-                StageViewInput {
-                    view_id: view.clone(),
-                    content_start_ordinal: 1,
-                    rows: &[notice(), notice()],
-                },
-            )
-            .await
-            .unwrap();
-        Some(view)
+        Some(
+            gate.store
+                .stage_view_for_key(
+                    &tail.key,
+                    &tail.view,
+                    StageViewInput {
+                        view_id: view,
+                        content_start_ordinal: 1,
+                        rows: &[notice(), notice()],
+                    },
+                    None,
+                )
+                .await
+                .unwrap(),
+        )
     } else {
         None
     };
+    let pin = gate.store.pin_installed(&tail.key).unwrap();
     let TailScanObservation {
         entered, release, ..
     } = gate
@@ -400,10 +403,12 @@ async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectio
         result = &mut scan => panic!("tail scan settled before its held first page: {result:?}"),
     };
     assert_page(entry.page, &tail);
-    if let Some(view) = &replacement {
-        gate.store
-            .replace_current_view(chat, &tail.view, view)
-            .unwrap();
+    let successor = if let Some(staged) = &mut replacement {
+        Some(
+            gate.ledger
+                .replace_managed_current_view(staged, &pin)
+                .unwrap(),
+        )
     } else {
         let db =
             Connection::open_with_flags(gate.database(chat), OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -422,15 +427,18 @@ async fn rejected_tail(gate: &Gate<'_>, chat: &str, stale: bool) -> ScanRejectio
             .unwrap(),
             1
         );
-    }
+        None
+    };
     let (before, head_before) = durable_boundary(gate, chat).await;
     release.unwrap().send(()).unwrap();
     let error = timeout(WAIT, scan).await.unwrap().unwrap_err();
-    let rejection = if let Some(view) = replacement {
+    let rejection = if let Some(view) = successor {
         assert!(matches!(error.downcast_ref(),
             Some(LedgerError::StaleView { requested_view_id, current_view_id, .. })
-                if requested_view_id == tail.view.as_str() && current_view_id == view.as_str()));
-        assert_eq!(before.view_id, view.as_str());
+                if requested_view_id == tail.view.as_str() && current_view_id == view.view_id.as_str()));
+        assert_eq!(before.view_id, view.view_id.as_str());
+        assert_eq!(before.ordinal, 1);
+        assert_eq!(head_before, 2);
         ScanRejection::StaleView
     } else {
         assert_eq!(
