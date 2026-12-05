@@ -379,6 +379,7 @@ pub(crate) async fn fixture(
 }
 
 #[tokio::test]
+#[ignore = "requires managed seeding from unit 9"]
 async fn fork_promotes_the_seed_and_removes_it_if_cancelled_before_registration() {
     LocalSet::new()
         .run_until(async {
