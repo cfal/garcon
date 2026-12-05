@@ -53,7 +53,12 @@ export interface BackendReadinessProcess {
   readonly stdout: ReadableStream<Uint8Array>;
 }
 
-interface TransportDirective {
+export interface OpenCodePermissionReplyIdentity {
+  sessionID: string;
+  requestID: string;
+}
+
+export interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
     | 'hold-response' | 'release-response' | 'drop-response' | 'refuse-session-creation';
@@ -64,13 +69,15 @@ interface TransportDirective {
   startMarker?: string;
   endMarker?: string;
   refusal?: string;
+  omitPermissionReply?: OpenCodePermissionReplyIdentity;
+  replacementStatus?: 500;
 }
 
 interface TransportDirectives {
   directives: TransportDirective[];
 }
 
-interface GlobalConnectionObservation {
+export interface GlobalConnectionObservation {
   id: number;
   path: string;
   held: boolean;
@@ -79,15 +86,17 @@ interface GlobalConnectionObservation {
   endMarkerObserved: boolean;
   reset: boolean;
   closed: boolean;
+  omittedPermissionReplies?: number;
 }
 
-interface HeldResponseObservation {
+export interface HeldResponseObservation {
   id: number;
   path: string;
   held: boolean;
   released: boolean;
   closed: boolean;
   status: number;
+  replacementStatus?: 500;
 }
 
 // Live per-connection proxy state; directives act on it immediately instead of waiting for
@@ -102,13 +111,13 @@ interface GlobalConnectionRuntime {
   } | null;
   buffered: Buffer[];
   holdThroughMarkers(startMarker: string, endMarker: string): void;
-  release(): void;
+  release(omitPermissionReply?: OpenCodePermissionReplyIdentity): void;
   reset(): void;
 }
 
 interface HeldResponseRuntime {
   observation: HeldResponseObservation;
-  release(): void;
+  release(replacementStatus?: 500): void;
   drop(): void;
 }
 
@@ -119,7 +128,7 @@ export interface OpenCodeRequestObservation {
   ledger?: { rows: ProbedTranscriptRow[] } | { error: string };
 }
 
-interface TransportObservations {
+export interface TransportObservations {
   appliedSeq: number;
   requests: OpenCodeRequestObservation[];
   connections: GlobalConnectionObservation[];
@@ -736,6 +745,37 @@ export function waitForBackendReady(backend: BackendReadinessProcess): Promise<s
   });
 }
 
+function omitBufferedPermissionReply(
+  buffered: Buffer[],
+  identity: OpenCodePermissionReplyIdentity,
+  write: (bytes: Buffer) => void,
+): number {
+  const bytes = Buffer.concat(buffered);
+  // Latin-1 keeps delimiter offsets in bytes, including when the last chunk ends mid-character.
+  const delimiters = /\r?\n\r?\n/g;
+  const framed = bytes.toString('latin1');
+  let offset = 0;
+  let omitted = 0;
+  for (let match = delimiters.exec(framed); match; match = delimiters.exec(framed)) {
+    const frame = bytes.subarray(offset, delimiters.lastIndex);
+    const data = frame.toString('utf8').split(/\r?\n/)
+      .filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    const payload = data.includes('"permission.replied"') ? (JSON.parse(data) as {
+      payload?: { type: string; properties?: Partial<OpenCodePermissionReplyIdentity> };
+    })?.payload : undefined;
+    if (payload?.type === 'permission.replied'
+      && payload.properties?.sessionID === identity.sessionID
+      && payload.properties.requestID === identity.requestID) {
+      omitted++;
+    } else {
+      write(frame);
+    }
+    offset = delimiters.lastIndex;
+  }
+  write(bytes.subarray(offset));
+  return omitted;
+}
+
 function startTransportProxy(input: {
   backendUrl: string;
   listen: { hostname: string; port: number };
@@ -809,7 +849,7 @@ function startTransportProxy(input: {
       } else if (directive.action === 'hold-response' && typeof directive.path === 'string') {
         heldResponsePaths.set(directive.path, directive.beforeHeaders === true);
       } else if (directive.action === 'release-response') {
-        responseRuntimes.get(directive.responseId ?? -1)?.release();
+        responseRuntimes.get(directive.responseId ?? -1)?.release(directive.replacementStatus);
       } else if (directive.action === 'drop-response') {
         responseRuntimes.get(directive.responseId ?? -1)?.drop();
       } else {
@@ -820,7 +860,7 @@ function startTransportProxy(input: {
             && typeof directive.startMarker === 'string'
             && typeof directive.endMarker === 'string'
           ) runtime.holdThroughMarkers(directive.startMarker, directive.endMarker);
-          if (directive.action === 'release') runtime.release();
+          if (directive.action === 'release') runtime.release(directive.omitPermissionReply);
           if (directive.action === 'reset') runtime.reset();
         }
       }
@@ -896,9 +936,18 @@ function startTransportProxy(input: {
         let upstreamEnded = false;
         const runtime: HeldResponseRuntime = {
           observation,
-          release() {
+          release(replacementStatus) {
             if (observation.released || observation.closed) return;
+            if (replacementStatus && !beforeHeaders) return;
             observation.released = true;
+            if (replacementStatus) {
+              observation.replacementStatus = replacementStatus;
+              buffered.length = 0;
+              response.writeHead(replacementStatus, { 'content-type': 'application/json' });
+              response.end(JSON.stringify({ name: 'UnknownError', data: { message: 'Injected permission reply failure' } }));
+              markObservationsDirty();
+              return;
+            }
             if (beforeHeaders) response.writeHead(observation.status, backendResponse.headers);
             for (const chunk of buffered) response.write(chunk);
             buffered.length = 0;
@@ -914,13 +963,13 @@ function startTransportProxy(input: {
         };
         responseRuntimes.set(observation.id, runtime);
         backendResponse.on('data', (chunk: Buffer) => {
-          if (observation.closed) return;
+          if (observation.closed || observation.replacementStatus) return;
           if (observation.released) response.write(chunk);
           else buffered.push(chunk);
         });
         backendResponse.on('end', () => {
           upstreamEnded = true;
-          if (observation.released && !observation.closed) response.end();
+          if (observation.released && !observation.closed && !observation.replacementStatus) response.end();
         });
         backendResponse.on('error', () => {
           observation.closed = true;
@@ -958,11 +1007,17 @@ function startTransportProxy(input: {
           connection.endMarkerObserved = false;
           markObservationsDirty();
         },
-        release() {
+        release(omitPermissionReply) {
           if (connection.released || connection.closed) return;
           capture(connection.id, { kind: 'release' });
           connection.released = true;
-          for (const held of runtime.buffered) response.write(held);
+          if (omitPermissionReply) {
+            connection.omittedPermissionReplies = omitBufferedPermissionReply(
+              runtime.buffered, omitPermissionReply, bytes => response.write(bytes),
+            );
+          } else {
+            for (const held of runtime.buffered) response.write(held);
+          }
           runtime.buffered = [];
           runtime.markerHold = null;
           markObservationsDirty();

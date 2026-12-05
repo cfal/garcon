@@ -9,13 +9,16 @@ import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live-agent.js';
 import { withApprovalTools } from '../../support/opencode-approval-fixture.js';
-import { OPENCODE_GLOBAL_EVENT_CAPTURE } from '../../support/opencode-process-supervisor.js';
+import { OPENCODE_GLOBAL_EVENT_CAPTURE, type OpenCodePermissionReplyIdentity } from '../../support/opencode-process-supervisor.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { openCodePaths, scriptedOpenCodeStartRequest, startScriptedOpenCodeTestEnvironment } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-const FORMS = ['deny', 'always allow', 'racing 404', 'missing HTTP response', 'missing response before stream reply'] as const;
+const FORMS = [
+  'deny', 'always allow', 'racing 404', 'missing HTTP response', 'missing response before stream reply',
+  'HTTP 500 without a stream reply through settlement',
+] as const;
 const MARKERS = ['first-approval', 'second-approval', 'third-approval'];
 const CALL = 'call_parallel_approvals';
 const DONE = 'SCRIPTED_OPENCODE_PERMISSION_REPLIES_DONE';
@@ -41,12 +44,14 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
         const snapshot = await client.getChatSnapshot(chatId, 0);
         expect(occurrences(snapshot.transientFeed.rows.map(row => row.message))).toEqual(occurrences(approvals.map(row => row.message)));
         const transport = OpenCodeTransportController.forFixture(fixture);
-        const paths = await nativeReplyPaths(fixture);
-        const firstPath = paths.get(MARKERS[0]!)!;
-        const siblingPath = paths.get(MARKERS[1]!)!;
+        const requests = await nativePermissionRequests(fixture);
+        const firstRequest = requests.get(MARKERS[0]!)!;
+        const firstPath = `/permission/${firstRequest.requestID}/reply`;
+        const siblingPath = `/permission/${requests.get(MARKERS[1]!)!.requestID}/reply`;
         const replyArrivesLate = form === 'missing response before stream reply';
-        const missingResponse = replyArrivesLate || form === 'missing HTTP response';
-        const allow = replyArrivesLate || form === 'always allow';
+        const settlesWithoutReply = form === 'HTTP 500 without a stream reply through settlement';
+        const expectsUnknown = replyArrivesLate || settlesWithoutReply || form === 'missing HTTP response';
+        const allow = replyArrivesLate || settlesWithoutReply || form === 'always allow';
         const reason = allow ? 'provider-replied-always' : 'provider-replied-reject';
         const answer = (row: typeof first, value: boolean, alwaysAllow = false) => client.sendPermissionDecision({
           chatId, clientRequestId: crypto.randomUUID(), permissionOccurrenceId: row.permissionOccurrenceId,
@@ -74,9 +79,10 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
           }
           expect(await refused).toMatchObject(notActionable);
           expect(cancelledBeforeResponse).toEqual([other.permissionOccurrenceId]);
-        } else if (replyArrivesLate) {
+        } else if (replyArrivesLate || settlesWithoutReply) {
           const connection = await transport.activeGlobalConnectionId();
           await transport.holdGlobalStreamThroughMarkers(connection, 'permission.replied', CALL);
+          let omitted: number | undefined;
           try {
             await transport.holdNextResponse(firstPath, { beforeHeaders: true });
             const unknown = rejectionOf(answer(first, true, true));
@@ -84,12 +90,15 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
             const response = await transport.heldResponse(firstPath);
             expect(response.status).toBe(200);
             await transport.waitForEndMarkerBuffered(connection);
-            await transport.dropResponse(response.id);
+            if (settlesWithoutReply) await transport.replaceResponseWithServerError(response.id);
+            else await transport.dropResponse(response.id);
             expect(await unknown).toMatchObject(outcomeUnknown);
             expect(cancelled(await client.getMessages(chatId))).toEqual([]);
           } finally {
-            await transport.releaseGlobalConnection(connection);
+            if (settlesWithoutReply) omitted = await transport.releaseWithoutPermissionReply(connection, firstRequest);
+            else await transport.releaseGlobalConnection(connection);
           }
+          if (settlesWithoutReply) expect(omitted).toBe(1);
           await waitForToolResult(client, chatId, cursor);
           expect(cancelled(await client.getMessages(chatId))).toEqual(occurrences([sibling.message, other.message]));
         } else {
@@ -130,11 +139,12 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
           `the OpenCode cancellation of ${id}`, { ...WAIT, afterIndex: cursor },
         )));
         expect((await client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
-        const rows = probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId));
+        const ledgerPath = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+        const rows = probeTranscriptLedger(ledgerPath);
         expect(rows.filter(row => row.kind === 'permission-cancelled').map(row => row.value)
           .sort((a, b) => String(a.incarnation).localeCompare(String(b.incarnation))))
           .toEqual(expected.map(incarnation => ({ kind: 'cancelled', incarnation, reason })));
-        const resolved = missingResponse ? [] : [
+        const resolved = expectsUnknown ? [] : [
           expect.objectContaining({ permissionOccurrenceId: first.permissionOccurrenceId, allowed: allow }),
         ];
         expect(messagesOfType((await client.getMessages(chatId)).messages, 'permission-resolved')).toEqual(resolved);
@@ -156,6 +166,18 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
 
         step.release();
         await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: DONE, afterIndex: cursor });
+        if (settlesWithoutReply) {
+          const id = first.permissionOccurrenceId;
+          const ledger = probeTranscriptLedger(ledgerPath)
+            .filter(row => (row.kind === 'permission-cancelled' || row.kind === 'permission-resolved') && row.value.incarnation === id)
+            .map(row => row.value);
+          const socket = client.eventsSince(cursor).flatMap(event =>
+            event.type === 'chat-messages' && event.chatId === chatId ? event.messages : [])
+            .map(({ message }) => message)
+            .filter(message => (message.type === 'permission-cancelled' || message.type === 'permission-resolved')
+              && message.permissionOccurrenceId === id);
+          expect({ ledger, socket }).toEqual({ ledger: [], socket: [] });
+        }
         const transcript = await client.getMessages(chatId);
         expect(cancelled(transcript)).toEqual(expected);
         expect(messagesOfType(transcript.messages, 'permission-resolved')).toEqual(resolved);
@@ -196,22 +218,24 @@ async function waitForToolResult(client: GarconTestClient, chatId: string, curso
   );
 }
 
-async function nativeReplyPaths(fixture: IntegrationFixture): Promise<Map<string, string>> {
+async function nativePermissionRequests(fixture: IntegrationFixture): Promise<Map<string, OpenCodePermissionReplyIdentity>> {
   const pid = [...fixture.executionProcessIds].at(-1);
   const capture = await readFile(join(openCodePaths(fixture.executionDirs).proxy, String(pid), OPENCODE_GLOBAL_EVENT_CAPTURE), 'utf8');
   const chunks = capture.trimEnd().split('\n').flatMap(line => {
     const frame = JSON.parse(line) as { kind: string; data?: string };
     return frame.kind === 'upstream' && frame.data ? [Buffer.from(frame.data, 'base64')] : [];
   });
-  const paths = new Map<string, string>();
+  const requests = new Map<string, OpenCodePermissionReplyIdentity>();
   for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
     if (!line.startsWith('data: ')) continue;
-    const { payload } = JSON.parse(line.slice(6)) as { payload?: { type: string; properties?: { id: string; patterns: string[] } } };
+    const { payload } = JSON.parse(line.slice(6)) as {
+      payload?: { type: string; properties?: { id: string; sessionID: string; patterns: string[] } };
+    };
     if (payload?.type === 'permission.asked' && payload.properties) {
-      const { id, patterns } = payload.properties;
-      paths.set(patterns[0]!, `/permission/${id}/reply`);
+      const { id, sessionID, patterns } = payload.properties;
+      requests.set(patterns[0]!, { requestID: id, sessionID });
     }
   }
-  expect([...paths.keys()].sort()).toEqual([...MARKERS].sort());
-  return paths;
+  expect([...requests.keys()].sort()).toEqual([...MARKERS].sort());
+  return requests;
 }

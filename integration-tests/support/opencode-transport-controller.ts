@@ -7,50 +7,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { openCodePaths, openCodeStateOwner } from './scripted-opencode.js';
-import { readJsonFile, writeJsonAtomic, type OpenCodeRequestObservation } from './opencode-process-supervisor.js';
-
-interface TransportDirective {
-  seq: number;
-  action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response' | 'drop-response' | 'refuse-session-creation';
-  connectionId?: number;
-  responseId?: number;
-  path?: string;
-  beforeHeaders?: boolean;
-  startMarker?: string;
-  endMarker?: string;
-  refusal?: string;
-}
+import {
+  readJsonFile, writeJsonAtomic, type GlobalConnectionObservation, type HeldResponseObservation,
+  type OpenCodePermissionReplyIdentity, type OpenCodeRequestObservation, type TransportDirective,
+  type TransportObservations,
+} from './opencode-process-supervisor.js';
 
 interface TransportDirectives {
   directives: TransportDirective[];
-}
-
-export interface GlobalConnectionObservation {
-  id: number;
-  path: string;
-  held: boolean;
-  released: boolean;
-  markerHeld: boolean;
-  endMarkerObserved: boolean;
-  reset: boolean;
-  closed: boolean;
-}
-
-export interface HeldResponseObservation {
-  id: number;
-  path: string;
-  held: boolean;
-  released: boolean;
-  closed: boolean;
-  status: number;
-}
-
-interface TransportObservations {
-  appliedSeq: number;
-  requests: OpenCodeRequestObservation[];
-  connections: GlobalConnectionObservation[];
-  responses: HeldResponseObservation[];
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -139,8 +103,20 @@ export class OpenCodeTransportController {
   }
 
   async releaseGlobalConnection(connectionId: number): Promise<void> {
-    await this.#append({ action: 'release', connectionId });
-    await this.#waitForObservation(
+    await this.#releaseGlobalConnection(connectionId);
+  }
+
+  async releaseWithoutPermissionReply(connectionId: number, identity: OpenCodePermissionReplyIdentity): Promise<number> {
+    const observation = await this.#releaseGlobalConnection(connectionId, identity);
+    return observation.omittedPermissionReplies ?? 0;
+  }
+
+  async #releaseGlobalConnection(
+    connectionId: number,
+    omitPermissionReply?: OpenCodePermissionReplyIdentity,
+  ): Promise<GlobalConnectionObservation> {
+    await this.#append({ action: 'release', connectionId, omitPermissionReply });
+    return this.#waitForObservation(
       (observations) => observations.connections.find(
         (entry) => entry.id === connectionId && entry.released,
       ),
@@ -217,6 +193,15 @@ export class OpenCodeTransportController {
         (entry) => entry.id === responseId && entry.released,
       ),
       `response ${responseId} was never released`,
+      DEFAULT_TIMEOUT_MS,
+    );
+  }
+
+  async replaceResponseWithServerError(responseId: number): Promise<void> {
+    await this.#append({ action: 'release-response', responseId, replacementStatus: 500 });
+    await this.#waitForObservation(
+      observations => observations.responses.find(entry => entry.id === responseId && entry.replacementStatus === 500),
+      `response ${responseId} was never replaced with HTTP 500`,
       DEFAULT_TIMEOUT_MS,
     );
   }
