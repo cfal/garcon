@@ -1,9 +1,13 @@
+mod local_credentials;
+
 use std::cell::RefCell;
 
+use garcon_contract::agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind};
 use garcon_http::{
     file_response::buffered_body,
     listener::{HttpRequest, Listener},
 };
+use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use hyper::{Response, header::AUTHORIZATION};
 use serde_json::json;
 use tokio::task::JoinHandle;
@@ -132,6 +136,68 @@ impl Fixture {
 fn saved_request(profile: &Value, base: &str, mode: &str) -> Value {
     json!({"protocol":"openai-compatible","baseUrl":base,"modelDiscovery":mode,
         "apiProviderId":profile["id"],"endpointId":profile["endpoints"][0]["id"],"revision":profile["revision"]})
+}
+
+#[tokio::test]
+async fn local_credential_release_requires_the_installed_agents_endpoint_protocol() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let mut owner = None;
+            let mut credentials = None;
+            let server = Controller::start_with_local(config, async |context| {
+                credentials = Some(context.credentials.clone());
+                start_local(&mut owner, context).await
+            })
+            .await
+            .unwrap();
+            let f = Fixture {
+                _root: root,
+                server,
+                _executor: owner.unwrap(),
+            };
+            let credentials = credentials.unwrap();
+            let profile = f
+                .profile(
+                    "https://example.invalid/v1",
+                    "synthetic-key",
+                    "openai-models",
+                )
+                .await;
+            let request = || AgentResolveCredentialRequest {
+                reference: AgentCredentialReference {
+                    kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                    api_provider_id: profile["id"].as_str().unwrap().into(),
+                    endpoint_id: profile["endpoints"][0]["id"].as_str().unwrap().into(),
+                    revision: profile["revision"].as_i64().unwrap(),
+                },
+                signal: CancellationToken::new(),
+            };
+            let allowed = credentials
+                .resolve_credential("direct-openai-compatible", request())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(allowed.value, "synthetic-key");
+            let denied = credentials
+                .resolve_credential("direct-anthropic-compatible", request())
+                .await
+                .err()
+                .expect("unmatched protocols must not release a credential");
+            let denied = denied.downcast_ref::<AgentCallError>().unwrap();
+            assert_eq!(denied.outcome, AgentDeliveryOutcome::Rejected);
+            assert_eq!(denied.code, AgentIntegrationErrorCode::INVALID_ENDPOINT);
+            assert!(
+                credentials
+                    .resolve_credential("not-installed", request())
+                    .await
+                    .is_err()
+            );
+            f.server.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

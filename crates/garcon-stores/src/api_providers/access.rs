@@ -113,28 +113,11 @@ impl ApiProviderAccess {
         Ok((profile, selected))
     }
 
-    pub fn resolve_credential(
-        &self,
-        executor: &str,
-        reference: &AgentCredentialReference,
-    ) -> Result<AgentResolvedCredential> {
-        self.resolve_credential_with_protocols(executor, reference, None)
-    }
-
     pub fn resolve_integration_credential(
         &self,
         executor: &str,
         reference: &AgentCredentialReference,
         supported_protocols: &[ApiProtocol],
-    ) -> Result<AgentResolvedCredential> {
-        self.resolve_credential_with_protocols(executor, reference, Some(supported_protocols))
-    }
-
-    fn resolve_credential_with_protocols(
-        &self,
-        executor: &str,
-        reference: &AgentCredentialReference,
-        supported_protocols: Option<&[ApiProtocol]>,
     ) -> Result<AgentResolvedCredential> {
         if !is_valid_id(&reference.api_provider_id)
             || !is_valid_id(&reference.endpoint_id)
@@ -156,7 +139,7 @@ impl ApiProviderAccess {
                 Some(reference.revision),
             )
             .map_err(credential_error)?;
-        if supported_protocols.is_some_and(|protocols| !protocols.contains(&endpoint.protocol)) {
+        if !supported_protocols.contains(&endpoint.protocol) {
             return Err(AgentCallError::with_code(
                 AgentDeliveryOutcome::Rejected,
                 "This integration does not support the provider endpoint protocol.",

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use garcon_base::{domain_error::as_domain_error, json_file_store::JsonFileStore};
 use garcon_contract::{
     agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
-    api_providers::ApiProviderAssignmentStatus,
+    api_providers::{ApiProtocol, ApiProviderAssignmentStatus},
     error_codes::ErrorCode,
 };
 use garcon_interface::errors::{AgentCallError, AgentIntegrationErrorCode};
@@ -312,12 +312,13 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
             kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
             api_provider_id: id.clone(), endpoint_id: created.entry.endpoints[0].id.clone(), revision: 1,
         };
-        assert_eq!(access.resolve_credential("local", &reference).unwrap().value, "RustSyntheticKey");
-        let denied = access.resolve_credential(REMOTE, &reference).err().unwrap();
+        let resolve = |executor, reference: &AgentCredentialReference| access.resolve_integration_credential(executor, reference, &[ApiProtocol::OpenAiCompatible]);
+        assert_eq!(resolve("local", &reference).unwrap().value, "RustSyntheticKey");
+        let denied = resolve(REMOTE, &reference).err().unwrap();
         assert_eq!(denied.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_UNAVAILABLE);
         let mut wrong_endpoint = reference.clone();
         wrong_endpoint.endpoint_id = "other_openai".into();
-        assert!(access.resolve_credential("local", &wrong_endpoint).is_err());
+        assert!(resolve("local", &wrong_endpoint).is_err());
 
         let discovery = json!({"protocol":"openai-compatible","baseUrl":"https://different.example.invalid/",
             "apiProviderId":id,"endpointId":reference.endpoint_id,"revision":1});
@@ -331,13 +332,13 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
 
         let updated = service.update(id.clone(), json!({"revision":1,"endpoint":{"clearApiKey":true}})).await.unwrap();
         assert_eq!(updated.entry.revision, 2);
-        let stale = access.resolve_credential("local", &reference).err().unwrap();
+        let stale = resolve("local", &reference).err().unwrap();
         assert_eq!(stale.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED);
         let mut reference = reference;
         reference.revision = 2;
-        assert!(access.resolve_credential("local", &reference).unwrap().value.is_empty());
+        assert!(resolve("local", &reference).unwrap().value.is_empty());
         service.unassign("local".into(), id, None).await.unwrap();
-        assert!(access.resolve_credential("local", &reference).is_err());
+        assert!(resolve("local", &reference).is_err());
     }).await;
 }
 

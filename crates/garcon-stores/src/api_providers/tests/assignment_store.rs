@@ -76,7 +76,11 @@ impl Fixture {
     fn credential(&self, executor: &str) -> Result<String> {
         Ok(self
             .access
-            .resolve_credential(executor, &self.reference)?
+            .resolve_integration_credential(
+                executor,
+                &self.reference,
+                &[ApiProtocol::OpenAiCompatible],
+            )?
             .value)
     }
 }

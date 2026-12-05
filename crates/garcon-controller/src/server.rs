@@ -65,7 +65,6 @@ use garcon_http::ws::{
     BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
 };
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
-use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::SystemClock;
 use garcon_stores::auth::passwords::BunPasswords;
@@ -89,6 +88,7 @@ use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_feat
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
+pub use super::provider_configuration::LocalCredentials;
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
 pub use runtime_environment::{ControllerStartup, install as install_runtime_environment};
@@ -96,7 +96,7 @@ pub use runtime_environment::{ControllerStartup, install as install_runtime_envi
 pub struct LocalExecutorContext<'a> {
     pub config: &'a ServerConfig,
     pub workspace_dir: &'a Path,
-    pub credentials: Rc<dyn AgentApiProviderReader>,
+    pub credentials: Rc<LocalCredentials>,
 }
 
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -531,12 +531,16 @@ async fn bind_controller(
         auth_disabled: config.auth_disabled,
         shutting_down: Rc::clone(&shutting_down),
     };
+    let credentials = providers.local_credentials();
     let local = start_local(LocalExecutorContext {
         config,
         workspace_dir: lease.workspace_dir(),
-        credentials: providers.local_credentials(),
+        credentials: credentials.clone(),
     })
     .await?;
+    if let Some(local) = &local {
+        credentials.bind(local);
+    }
     let chats = resources.chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -882,6 +886,7 @@ async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
 mod tests {
     mod agent_command_faults;
     mod event_loop_monitor;
+    mod local_credentials;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
