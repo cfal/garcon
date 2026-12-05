@@ -369,6 +369,45 @@ async fn both_implementations_read_each_others_writes() {
     .unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_backup_write_leaves_the_original_and_no_partial_backup() {
+    use garcon_cases::child_test::{file_size_limited_test_dir, run_file_size_limited_test};
+
+    const SOURCE: &[u8] = b"{ \"version\": 3, \"prompts\": [] }\n";
+    if let Some(dir) = file_size_limited_test_dir() {
+        let store = ScheduledPromptStore::new(
+            dir.to_str().unwrap(),
+            Default::default(),
+            Rc::new(ManualClock::new(CLAIM_TIME)),
+        );
+        let result = backup_file(&store.file_path, SOURCE, 3, CLAIM_TIME, Uuid::nil()).await;
+        assert!(
+            matches!(&result, Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::FileTooLarge)),
+            "expected the backup write error, got {result:?}"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(store.init().await.is_err());
+        assert_eq!(fs::read(&store.file_path).await.unwrap(), SOURCE);
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    fs::write(&store.file_path, SOURCE).await.unwrap();
+    run_file_size_limited_test(
+        "scheduled_prompts::store::tests::failed_backup_write_leaves_the_original_and_no_partial_backup",
+        dir.path(),
+    )
+    .await;
+    store.init().await.unwrap();
+    let backup = find_existing_backup(&store.file_path, SOURCE, 3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(backup).await.unwrap(), SOURCE);
+}
+
 #[tokio::test]
 async fn failed_migration_leaves_its_original_and_reuses_the_private_backup() {
     let workspace = tempfile::tempdir().unwrap();

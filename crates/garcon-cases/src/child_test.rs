@@ -29,6 +29,11 @@ pub async fn run_child_test(command: Command) -> Output {
 /// successfully in libtest, but does not count as a passing test.
 pub async fn run_passing_child_test(command: Command) -> Output {
     let output = run_child_test(command).await;
+    assert_one_passing_test(&output);
+    output
+}
+
+fn assert_one_passing_test(output: &Output) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let summary = stdout
         .lines()
@@ -43,7 +48,36 @@ pub async fn run_passing_child_test(command: Command) -> Output {
         output.status,
         String::from_utf8_lossy(&output.stderr),
     );
-    output
+}
+
+#[cfg(target_os = "linux")]
+const FILE_SIZE_LIMIT_TEST_DIR: &str = "GARCON_FILE_SIZE_LIMIT_TEST_DIR";
+
+#[cfg(target_os = "linux")]
+pub fn file_size_limited_test_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os(FILE_SIZE_LIMIT_TEST_DIR).map(Into::into)
+}
+
+/// Runs one Linux test with file growth forbidden but open, sync and rename available.
+#[cfg(target_os = "linux")]
+pub async fn run_file_size_limited_test(name: &str, directory: &std::path::Path) {
+    let mut child = Command::new("/bin/sh");
+    child
+        .args([
+            "-ec",
+            "trap '' XFSZ; ulimit -S -f 0; exec \"$@\"",
+            "garcon-file-size-limit-test",
+        ])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(FILE_SIZE_LIMIT_TEST_DIR, directory)
+        .kill_on_drop(true);
+    // Regular-file captures would hit the child's limit too.
+    let output = timeout(CHILD_TEST_BUDGET, child.output())
+        .await
+        .expect("the file-size-limited child finishes")
+        .expect("the file-size-limited child starts");
+    assert_one_passing_test(&output);
 }
 
 async fn run_child_test_within(mut command: Command, budget: Duration) -> Output {
