@@ -3,11 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parseJunit } from '../../compare-junit.js';
 import { auditCapturedFrames, auditHttpPayload, auditLane } from '../audit-recording-field-removal.js';
 import { checkRecordingRemoval, parseRemovalSpec, type RemovalInventory, type RemovalSpec } from '../check-recording-field-removal.js';
 import { PROJECTION_VERSION } from '../chat-order.js';
 import { reverseRecordingRemoval } from '../reverse-recording-field-removal.js';
 import type { Scenario } from '../scenario.js';
+import { traceRepeatEvidence } from '../trace-occurrences.js';
 import { serializeTraceTests } from '../trace-storage.js';
 import { readRawCaptureEvidence } from '../traces.js';
 import { expandTraps } from '../traps.js';
@@ -365,6 +367,42 @@ test('unfurled frame audit rejects an extra identical revision and a retained nu
   expect(extra.problems[0]).toContain('["1"].length: expected 1, got 2');
   const retained = auditCapturedFrames(golden, [{ ...trace, value: { ...frame, snapshot: { other: 1, derived: null } } }], spec);
   expect(retained.problems[0]).toContain('.snapshot.derived: selected field is still present on the wire');
+});
+
+test('legacy occurrence boundaries need complete blocks, executed JUnit rows, and a matching declaration', () => {
+  const file = 'tests/server/repeated.test.ts';
+  const classname = 'suite';
+  const name = 'reuse a socket ordinal %s';
+  const title = `${classname} > ${name}`;
+  const testcase = `<testcase file="${file}" classname="${classname}" name="${name}"`;
+  const executed = parseJunit(`<testsuites>${testcase} />${testcase} /></testsuites>`);
+  const skipped = parseJunit(`<testsuites>${testcase} />${testcase}><skipped /></testcase></testsuites>`);
+  const declaration = { file, classname, name, occurrences: 2, reason: 'test', nativeCounterpart: 'native test' };
+  const evidence = traceRepeatEvidence(`integration-tests/${file}`, executed, [declaration]);
+  const frame = { type: 'snapshot', settings: { version: 1 }, snapshot: { other: 1 } };
+  const row = { test: title, stream: 'broadcasts', group, socket: 1, order: 1, value: frame };
+  const pong = { test: title, stream: 'replies', socket: 1, order: 0, value: { type: 'ws-pong' } };
+  const records = [pong, row, pong, row];
+  const golden = { [title]: { broadcasts: { [group]: { '1': [frame, frame] } } } };
+  const audit = (capture: Json[], proof = evidence) => auditCapturedFrames(golden, capture, spec, undefined, proof);
+  expect(audit(records)).toMatchObject({ frames: 2, problems: [] });
+  expect(audit([pong, row, { ...row, order: 2 }, pong, row]).problems[0]).toContain('expected 2, got 3');
+  expect(audit([pong, row, row, pong, row]).problems[0]).toContain('duplicate receive ordinal 1 in occurrence 1');
+  expect(audit([pong, { ...row, order: 2 }, pong, row]).problems[0]).toContain('incomplete legacy capture-order block');
+  expect(audit(records, traceRepeatEvidence(`integration-tests/${file}`, skipped, [declaration])).problems[0]).toContain('matching executed JUnit');
+  expect(audit(records, traceRepeatEvidence(`integration-tests/${file}`, executed, [])).problems[0]).toContain('matching executed JUnit');
+  expect(audit([pong, row]).problems[0]).toContain('expected 2 executed occurrences, got 1 capture blocks');
+});
+
+test('explicit occurrence receipts preserve occurrence order and reject a duplicate within it', () => {
+  const frame = { type: 'snapshot', settings: { version: 1 }, snapshot: { other: 1 } };
+  const next = { ...frame, settings: { version: 2 } };
+  const first = { test: 'named', occurrence: 1, stream: 'broadcasts', group, socket: 1, order: 3, value: frame };
+  const second = { ...first, occurrence: 2, order: 1, value: next };
+  const golden = { named: { broadcasts: { [group]: { '1': [frame, next] } } } };
+  expect(auditCapturedFrames(golden, [second, first], spec)).toMatchObject({ frames: 2, problems: [] });
+  expect(auditCapturedFrames(golden, [first, first, second], spec).problems[0]).toContain('duplicate receive ordinal 3 in occurrence 1');
+  expect(auditCapturedFrames(golden, [first, { ...first, order: 4 }, second], spec).problems[0]).toContain('expected 2, got 3');
 });
 
 test('lane audit reconciles the traced-run manifest and checks retained fields in a goldenless suite', async () => {
