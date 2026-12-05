@@ -239,17 +239,20 @@ mod tests {
         configure(dir, Rc::new(Settings), &[]).await
     }
 
+    const REMOTE: &str = "33333333-3333-4333-8333-333333333333";
+
     async fn configure(
         dir: &std::path::Path,
         settings: Rc<dyn ChatListSettings>,
         first_messages: &[(&str, &str)],
     ) -> ChatListRoutes {
-        let entry = |path| {
+        let entry = |path, executor| {
             json!({
                 "agentId": "shell",
                 "agentOwnershipEpoch": "fixture-epoch",
                 "agentSettingsById": {},
                 "projectPath": path,
+                "executorId": executor,
                 "carryOverSegments": [],
                 "nativeSeedReceipt": null,
                 "carryOverMigrationQuarantine": null,
@@ -260,9 +263,9 @@ mod tests {
         std::fs::write(
             dir.join("chats.json"),
             json!({"version": 6, "sessions": {
-                (A): entry("/fixture/path-does-not-exist-a"),
-                (B): entry("/fixture/path-does-not-exist-b"),
-                (C): entry("/fixture/path-does-not-exist-c"),
+                (A): entry("/fixture/path-does-not-exist-a", "local"),
+                (B): entry("/fixture/path-does-not-exist-b", REMOTE),
+                (C): entry("/fixture/path-does-not-exist-c", "local"),
             }})
             .to_string(),
         )
@@ -400,7 +403,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_chats_without_resolving_project_paths() {
+    async fn lists_mixed_owner_chats_without_resolving_project_paths() {
         let dir = tempfile::tempdir().unwrap();
         let settings = seeded_settings(dir.path()).await;
         settings.ensure_in_normal(A).await.unwrap();
@@ -415,6 +418,8 @@ mod tests {
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
         assert_eq!(normal, settings.snapshot().normal_chat_ids);
+        assert_eq!(for_chat(&reply, A)["executorId"], "local");
+        assert_eq!(for_chat(&reply, B)["executorId"], REMOTE);
         for (id, path) in [
             (A, "/fixture/path-does-not-exist-a"),
             (B, "/fixture/path-does-not-exist-b"),

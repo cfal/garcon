@@ -18,7 +18,7 @@ import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 // Controller authority inventory (API paths relative to /api/v1).
-// Workspace-wide: /executors and executors-changed; /chats, /chats/details,
+// Workspace-wide: /executors and executors-changed; /chats, /chats/details registry facts,
 // /chats/{snapshot,messages,rows,combined-messages,export,handoff-artifact,turn-receipt},
 // /chats/search{,/status,/navigate,/rebuild}; chat-subscribe, ws-pong, reconnect-state,
 // chat list and processing events. /chats/queue and queue edits don't need an executor
@@ -31,6 +31,9 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 // run,stop,interrupt-and-send,steer,permissions/decision,compact,clear,fork,fork-run,
 // handoff-run,agent-handoff,execution-settings,model,project-path}, queue dispatch/steer,
 // DELETE /chats, chat-reload, and scheduled starts/continues use the named or captured target.
+// /chats/details transcriptSource uses the captured chat owner's integration, not a query target.
+// Delegated agent start uses its explicit executor or the parent's executor for strict catalog
+// selection and child admission; unlike an unqualified fresh start, it does not default to Local.
 // /projects/resolve, /preambles/selection-preview, /tickets/project-default,
 // /files/{tree,browse,directories,list,identity,
 // revision,content,text}, all /git repository operations, /gh/{status,pull-requests,pull-request},

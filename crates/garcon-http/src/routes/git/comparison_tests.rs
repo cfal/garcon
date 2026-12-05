@@ -12,6 +12,7 @@ use super::*;
 
 const SNAPSHOT: &str = "/api/v1/git/comparisons/snapshot";
 const FRESHNESS: &str = "/api/v1/git/comparisons/freshness";
+const REMOTE: &str = "33333333-3333-4333-8333-333333333333";
 
 async fn post(
     routes: &RouteMap<Route>,
@@ -64,7 +65,7 @@ async fn assert_dispatch(path: &str, input: Value, expected_method: GitMethod, r
         let signal = signal.clone();
         let response = response.clone();
         async move |executor: &str, forwarded: &CancellationToken, call: ExecutionGitRequests| {
-            assert_eq!(executor, "local");
+            assert_eq!(executor, REMOTE);
             assert_eq!(call.method(), expected_method);
             assert_eq!(
                 serde_json::to_value(call).unwrap()["request"],
@@ -76,6 +77,8 @@ async fn assert_dispatch(path: &str, input: Value, expected_method: GitMethod, r
             Ok(json_response(StatusCode::OK, &response)?)
         }
     });
+    let mut input = input;
+    input["executorId"] = json!(REMOTE);
     let (status, body) = post(&routes, path, input, signal.clone()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, response);
@@ -85,8 +88,44 @@ async fn assert_dispatch(path: &str, input: Value, expected_method: GitMethod, r
     );
 }
 
+async fn dispatches_repository_query_to_the_named_executor() {
+    let routes = create_git_routes_with(async |executor, _, call: ExecutionGitRequests| {
+        assert_eq!(executor, REMOTE);
+        assert_eq!(call.method(), GitMethod::GetStatus);
+        assert_eq!(
+            serde_json::to_value(call).unwrap()["request"]["projectPath"],
+            "/remote/project"
+        );
+        Ok(json_response(
+            StatusCode::OK,
+            &json!({"executorId":REMOTE}),
+        )?)
+    });
+    let path = "/api/v1/git/status";
+    let url = Url::parse(&format!(
+        "http://localhost{path}?executorId={REMOTE}&project=/remote/project"
+    ))
+    .unwrap();
+    let request = Request::get(url.as_str())
+        .body(RequestBody::buffered(
+            Default::default(),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(
+        &routes[path][&Method::GET],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+}
+
 #[tokio::test]
-async fn forwards_a_typed_snapshot_request_and_its_abort_signal() {
+async fn forwards_query_and_body_targets_to_git_dispatch() {
+    dispatches_repository_query_to_the_named_executor().await;
     let mut request = snapshot_request();
     request["context"] = json!(7);
     request["bodyCandidateCount"] = json!(4);
