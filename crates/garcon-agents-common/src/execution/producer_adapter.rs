@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     error::Error,
     future::Future,
     rc::{Rc, Weak},
@@ -47,7 +48,9 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use super::{
     admission::{assert_execution_open, check_options},
     resolve_endpoint::call_error,
-    resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT, stale},
+    resource_table::{
+        AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT, MAX_PENDING_PERMISSIONS_PER_CHAT, stale,
+    },
     runtime_events::{
         AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
         AgentRuntimePublisher, AgentRuntimeResumeRequest, AgentRuntimeStartRequest,
@@ -77,6 +80,8 @@ pub(super) struct Operation {
     aborted_session_on_close: RefCell<Option<String>>,
     ended: Cell<bool>,
     handle: AgentExecutionHandle,
+    rejected_permissions: RefCell<HashSet<String>>,
+    permission_limit_noticed: Cell<bool>,
 }
 
 impl Operation {
@@ -107,6 +112,11 @@ impl Drop for Operation {
 struct PermissionResponse {
     operation: Rc<Operation>,
     capability: Rc<dyn RuntimePermissionResponse>,
+}
+
+enum PermissionLimit {
+    Chat,
+    Integration,
 }
 
 struct State {
@@ -601,6 +611,8 @@ impl State {
             agent_session_id: RefCell::default(),
             aborted_session_on_close: RefCell::default(),
             ended: Cell::new(false),
+            rejected_permissions: RefCell::default(),
+            permission_limit_noticed: Cell::new(false),
         });
         operation
             .binding
@@ -656,6 +668,7 @@ impl State {
 
     fn retire(&self, operation: &Rc<Operation>) {
         operation.ended.set(true);
+        operation.rejected_permissions.borrow_mut().clear();
         if self.is_active(operation) {
             self.active
                 .borrow_mut()
@@ -685,6 +698,88 @@ impl State {
                 );
             }
         });
+    }
+
+    fn deny_permission_at_limit(
+        &self,
+        operation: &Rc<Operation>,
+        occurrence: &str,
+        capability: Rc<dyn RuntimePermissionResponse>,
+        limit: PermissionLimit,
+    ) -> ExecutorResult<()> {
+        operation
+            .rejected_permissions
+            .borrow_mut()
+            .insert(occurrence.to_owned());
+        let publish_notice = !operation.permission_limit_noticed.replace(true);
+        let (limit, title, content) = match limit {
+            PermissionLimit::Chat => (
+                MAX_PENDING_PERMISSIONS_PER_CHAT,
+                "Pending permission limit reached",
+                "A permission or question request was automatically denied because this chat already has 16 pending requests. Resolve any remaining pending requests or continue once the turn settles.",
+            ),
+            PermissionLimit::Integration => (
+                DEFAULT_AGENT_RESOURCE_LIMIT,
+                "Integration permission limit reached",
+                "A permission or question request was automatically denied because this integration has reached its limit of 4,096 pending requests. Resolve an existing request and try again.",
+            ),
+        };
+        let binding = &operation.binding;
+        spawn_local(binding.pending.track_future({
+            let (operation, logger, occurrence) = (
+                operation.clone(),
+                self.logger.clone(),
+                occurrence.to_owned(),
+            );
+            async move {
+                let decision = PermissionDecisionPayload {
+                    allow: false,
+                    always_allow: None,
+                    response: None,
+                };
+                match capability.respond(decision).await {
+                    Ok(()) => {
+                        operation
+                            .rejected_permissions
+                            .borrow_mut()
+                            .remove(&occurrence);
+                    }
+                    // A failed reply can leave the provider occurrence pending until teardown.
+                    Err(error) => warn(
+                        &*logger,
+                        "Failed to deny permission at the pending limit",
+                        [
+                            ("chatId", operation.binding.chat_id.clone()),
+                            ("runId", operation.run_id.clone()),
+                            ("permissionOccurrenceId", occurrence),
+                            ("limit", limit.to_string()),
+                            ("reason", error.to_string()),
+                        ],
+                    ),
+                }
+            }
+        }));
+        warn(
+            &*self.logger,
+            "Automatically denied permission at the pending limit",
+            [
+                ("chatId", binding.chat_id.clone()),
+                ("runId", operation.run_id.clone()),
+                ("permissionOccurrenceId", occurrence.to_owned()),
+                ("limit", limit.to_string()),
+            ],
+        );
+        if publish_notice {
+            self.emit(
+                binding,
+                provider(AgentProducerEvent::Notice {
+                    run_id: operation.run_id.clone(),
+                    title: Some(title.to_owned()),
+                    content: content.to_owned(),
+                }),
+            )?;
+        }
+        Ok(())
     }
 
     fn claim_closed_abort(&self, operation: &Rc<Operation>) -> Option<String> {
@@ -851,13 +946,33 @@ impl State {
                             return Ok(());
                         }
                         let response = if !operation.ended.get() && self.is_active(operation) {
-                            self.responses.add(
+                            if self.responses.count_where(|entry| {
+                                entry.operation.binding.chat_id == binding.chat_id
+                            }) >= MAX_PENDING_PERMISSIONS_PER_CHAT
+                            {
+                                return self.deny_permission_at_limit(
+                                    operation,
+                                    permission_occurrence_id,
+                                    capability,
+                                    PermissionLimit::Chat,
+                                );
+                            }
+                            let Some(response) = self.responses.try_add(
                                 PermissionResponse {
                                     operation: operation.clone(),
-                                    capability,
+                                    capability: capability.clone(),
                                 },
                                 self.new_id.as_ref(),
                             )?
+                            else {
+                                return self.deny_permission_at_limit(
+                                    operation,
+                                    permission_occurrence_id,
+                                    capability,
+                                    PermissionLimit::Integration,
+                                );
+                            };
+                            response
                         } else {
                             create_agent_resource_ref(
                                 self.responses.scope.clone(),
@@ -884,6 +999,13 @@ impl State {
                                 permission_occurrence_id,
                             } => permission_occurrence_id,
                         };
+                        if operation
+                            .rejected_permissions
+                            .borrow_mut()
+                            .remove(occurrence)
+                        {
+                            return Ok(());
+                        }
                         self.responses.remove_where(|entry| {
                             Rc::ptr_eq(&entry.operation, operation)
                                 && entry.capability.permission_occurrence_id() == occurrence
@@ -910,6 +1032,12 @@ impl State {
                     working_directory,
                 }
             }
+            AgentRuntimeEvent::PublicationGap => {
+                if binding.closed.get() || binding.detached.get() {
+                    return Ok(());
+                }
+                return self.emit(binding, control(AgentProducerControlEvent::PublicationGap));
+            }
             AgentRuntimeEvent::Steerable => {
                 if operation.ended.get() || !self.is_active(operation) {
                     return Ok(());
@@ -934,6 +1062,7 @@ fn event_type(event: &AgentRuntimeEvent) -> &'static str {
         AgentRuntimeEvent::Permission { .. } => "permission",
         AgentRuntimeEvent::RunEnded { .. } => "run-ended",
         AgentRuntimeEvent::Steerable => "steerable",
+        AgentRuntimeEvent::PublicationGap => "publication-gap",
     }
 }
 

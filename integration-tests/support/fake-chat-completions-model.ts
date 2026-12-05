@@ -49,6 +49,13 @@ export interface HeldChatCompletionsTurn {
   release(): void;
 }
 
+interface SplitChatCompletionsTurn {
+  readonly kind: 'split-turn';
+  readonly leading: ChatCompletionsBlock[];
+  readonly trailing: ChatCompletionsBlock[];
+  readonly until: Promise<void>;
+}
+
 export interface RecordedChatCompletionsRequest {
   readonly id: number;
   readonly sessionIdHeader: string | null;
@@ -163,6 +170,7 @@ function chunk(model: string, requestId: number, choice: Record<string, unknown>
 function turnChunks(
   blocks: ChatCompletionsBlock[],
   request: RecordedChatCompletionsRequest,
+  afterBlock?: (blockIndex: number, nextChunk: number) => void,
 ): Chunk[] {
   const model = String(request.body.model ?? 'scripted');
   const chunks: Chunk[] = [chunk(model, request.id, {
@@ -171,13 +179,14 @@ function turnChunks(
     finish_reason: null,
   })];
   let toolIndex = 0;
-  for (const block of blocks) {
+  for (const [blockIndex, block] of blocks.entries()) {
     if (block.kind === 'text') {
       chunks.push(chunk(model, request.id, {
         index: 0,
         delta: { content: block.text },
         finish_reason: null,
       }));
+      afterBlock?.(blockIndex, chunks.length);
       continue;
     }
     chunks.push(chunk(model, request.id, {
@@ -203,6 +212,7 @@ function turnChunks(
       }));
     }
     toolIndex += 1;
+    afterBlock?.(blockIndex, chunks.length);
   }
   const finishReason = blocks.some((block) => block.kind === 'tool_use') ? 'tool_calls' : 'stop';
   const usage = blocks.findLast((block) => block.usage !== undefined)?.usage ?? {
@@ -219,17 +229,26 @@ function turnChunks(
   return chunks;
 }
 
-function sseResponse(chunks: Chunk[], options: { truncated?: boolean } = {}): Response {
+function sseResponse(chunks: Chunk[], options: {
+  truncated?: boolean;
+  hold?: { beforeChunk: number; until: Promise<void> };
+} = {}): Response {
   const encoder = new TextEncoder();
+  let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
-    start(controller) {
+    async start(controller) {
       const emitted = options.truncated ? chunks.slice(0, 1) : chunks;
-      for (const payload of emitted) {
+      for (const [index, payload] of emitted.entries()) {
+        if (index === options.hold?.beforeChunk) {
+          await options.hold.until;
+          if (cancelled) return;
+        }
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
       }
       if (!options.truncated) controller.enqueue(encoder.encode('data: [DONE]\n\n'));
       controller.close();
     },
+    cancel() { cancelled = true; },
   }), {
     status: 200,
     headers: {
@@ -283,7 +302,7 @@ function stalledSseResponse(chunks: Chunk[], signal: AbortSignal): Response {
 
 export class FakeChatCompletionsModel {
   readonly #server: Bun.Server<undefined>;
-  readonly #turns: Array<ChatCompletionsTurn | ChatCompletionsFault> = [];
+  readonly #turns: Array<ChatCompletionsTurn | ChatCompletionsFault | SplitChatCompletionsTurn> = [];
   readonly #requests: RecordedChatCompletionsRequest[] = [];
   readonly #violations: string[] = [];
   readonly #otherRequests: string[] = [];
@@ -310,6 +329,10 @@ export class FakeChatCompletionsModel {
 
   scriptTurn(turn: ChatCompletionsTurn): void {
     this.#turns.push(turn);
+  }
+
+  scriptSplitTurn(leading: ChatCompletionsBlock[], trailing: ChatCompletionsBlock[], until: Promise<void>): void {
+    this.#turns.push({ kind: 'split-turn', leading, trailing, until });
   }
 
   scriptHeldTurn(turn: ChatCompletionsTurn): HeldChatCompletionsTurn {
@@ -452,6 +475,14 @@ export class FakeChatCompletionsModel {
       }, { status: 500 });
     }
     if (!Array.isArray(turn) && typeof turn !== 'function') {
+      if (turn.kind === 'split-turn') {
+        let beforeChunk = 1;
+        const chunks = turnChunks([...turn.leading, ...turn.trailing], recorded, (index, nextChunk) => {
+          if (index === turn.leading.length - 1) beforeChunk = nextChunk;
+        });
+        recorded.responseStartedAt = Date.now();
+        return sseResponse(chunks, { hold: { beforeChunk, until: turn.until } });
+      }
       if (turn.kind === 'http-error') {
         return Response.json({
           error: {

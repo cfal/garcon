@@ -939,6 +939,7 @@ impl OpenCodeRuntime {
             AgentRuntimeEvent::Permission { .. } => "permission",
             AgentRuntimeEvent::RunEnded { .. } => "run-ended",
             AgentRuntimeEvent::Steerable => "steerable",
+            AgentRuntimeEvent::PublicationGap => "publication-gap",
         };
         if let Err(report) = contain_sync("opencode.publish", || (operation.publish)(event)) {
             report.warn_agent(
