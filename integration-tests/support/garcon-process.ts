@@ -24,6 +24,7 @@ export interface GarconProcessOptions {
   port?: number;
   probeListener?: boolean;
   onListenerReady?: (baseUrl: string) => void;
+  launchPrefix?: readonly string[];
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
@@ -225,6 +226,7 @@ export class GarconProcess {
     const spawnedAt = performance.now();
     const child = Bun.spawn({
       cmd: [
+        ...(options.launchPrefix ?? []),
         ...launch.command,
         '--port',
         String(options.port ?? 0),
