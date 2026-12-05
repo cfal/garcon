@@ -429,6 +429,15 @@ async fn lost_checkout_return_settles_without_proving_a_close_or_admitting_reuse
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters() {
+    const CHILD: &str = "GARCON_TEST_MANAGED_LEDGER_HOLD_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "store::residency::tests::held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters"])
+            .env(CHILD, "1");
+        garcon_cases::child_test::run_passing_child_test(child).await;
+        return;
+    }
     let recorder = crate::storage_gate::Recorder::install();
     managed(async |root, store| {
         let key = store.register_chat_key("target").unwrap();
