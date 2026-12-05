@@ -83,16 +83,26 @@ impl TicketCommandController {
             GarconTicketCommand::Mutation(command) => command,
             GarconTicketCommand::Read(command) => {
                 return self
-                    .locked(source, address, &store_id, signal, |service| {
-                        let data = service.read_command(
-                            &command.payload,
-                            &TicketAuthority::Chat {
-                                chat_id: source.chat_id.clone(),
-                            },
-                            &|data| garcon_ticket_result_content(&success(identity, data)).len(),
-                        )?;
-                        Ok(success(identity, serde_json::to_value(data)?))
-                    })
+                    .locked(
+                        source,
+                        address,
+                        &store_id,
+                        signal,
+                        async |service, check| {
+                            let data = service
+                                .reader(signal, check)
+                                .await?
+                                .read_command(
+                                    command.payload.clone(),
+                                    TicketAuthority::Chat {
+                                        chat_id: source.chat_id.clone(),
+                                    },
+                                    identity.clone(),
+                                )
+                                .await?;
+                            Ok(success(identity, serde_json::to_value(data)?))
+                        },
+                    )
                     .await;
             }
         };
@@ -107,35 +117,53 @@ impl TicketCommandController {
             &command.reference,
             &command.payload,
         )?;
-        let mut payload = serde_json::to_value(&command.payload)?;
         let resolve = matches!(&command.payload, TicketMutationPayload::Create { input } if input.project.project.is_none());
         if !resolve {
             return self
-                .locked(source, address, &store_id, signal, |service| {
-                    if let Some(previous) = service.lookup_operation(&context)? {
-                        return mutation_success(identity, &previous);
-                    }
-                    let parsed = validate_ticket_input(|| parse_ticket_mutation_payload(&payload))?;
-                    mutation_success(identity, &service.execute(parsed, context)?)
-                })
+                .locked(
+                    source,
+                    address,
+                    &store_id,
+                    signal,
+                    async |service, check| {
+                        let parse = || {
+                            let payload = serde_json::to_value(&command.payload)?;
+                            validate_ticket_input(|| parse_ticket_mutation_payload(&payload))
+                        };
+                        mutation_success(
+                            identity,
+                            &service
+                                .write_or_replay(parse, context, signal, check)
+                                .await?,
+                        )
+                    },
+                )
                 .await;
         }
         let prepared = self
-            .locked(source, address, &store_id, signal, |service| {
-                if let Some(previous) = service.lookup_operation(&context)? {
-                    return Ok(PreparedCreate::Complete(mutation_success(
-                        identity, &previous,
-                    )?));
-                }
-                let chat = self
-                    .chats
-                    .get_chat(&source.chat_id)
-                    .ok_or_else(source_unavailable)?;
-                Ok(PreparedCreate::Resolve {
-                    directory: chat.project_path,
-                    executor: effective_executor_id(chat.executor_id.as_deref()),
-                })
-            })
+            .locked(
+                source,
+                address,
+                &store_id,
+                signal,
+                async |service, check| {
+                    if let Some(previous) =
+                        service.lookup_operation(&context, signal, check).await?
+                    {
+                        return Ok(PreparedCreate::Complete(mutation_success(
+                            identity, &previous,
+                        )?));
+                    }
+                    let chat = self
+                        .chats
+                        .get_chat(&source.chat_id)
+                        .ok_or_else(source_unavailable)?;
+                    Ok(PreparedCreate::Resolve {
+                        directory: chat.project_path,
+                        executor: effective_executor_id(chat.executor_id.as_deref()),
+                    })
+                },
+            )
             .await?;
         let (directory, executor) = match prepared {
             PreparedCreate::Complete(result) => return Ok(result),
@@ -145,23 +173,34 @@ impl TicketCommandController {
             } => (directory, executor),
         };
         let project = self.resolve_project(&directory, &executor, signal).await;
-        self.locked(source, address, &store_id, signal, |service| {
-            if let Some(previous) = service.lookup_operation(&context)? {
-                return mutation_success(identity, &previous);
-            }
-            let chat = self
-                .chats
-                .get_chat(&source.chat_id)
-                .ok_or_else(source_unavailable)?;
-            if chat.project_path != directory
-                || effective_executor_id(chat.executor_id.as_deref()) != executor
-            {
-                return Err(source_unavailable());
-            }
-            payload["input"]["project"] = json!(project?);
-            let parsed = validate_ticket_input(|| parse_ticket_mutation_payload(&payload))?;
-            mutation_success(identity, &service.execute(parsed, context)?)
-        })
+        self.locked(
+            source,
+            address,
+            &store_id,
+            signal,
+            async |service, check| {
+                let prepare = || {
+                    let chat = self
+                        .chats
+                        .get_chat(&source.chat_id)
+                        .ok_or_else(source_unavailable)?;
+                    if chat.project_path != directory
+                        || effective_executor_id(chat.executor_id.as_deref()) != executor
+                    {
+                        return Err(source_unavailable());
+                    }
+                    let mut payload = serde_json::to_value(&command.payload)?;
+                    payload["input"]["project"] = json!(project?);
+                    validate_ticket_input(|| parse_ticket_mutation_payload(&payload))
+                };
+                mutation_success(
+                    identity,
+                    &service
+                        .write_or_replay(prepare, context, signal, check)
+                        .await?,
+                )
+            },
+        )
         .await
     }
 
@@ -187,7 +226,7 @@ impl TicketCommandController {
         address: &ReplySource,
         store_id: &str,
         signal: &CancellationToken,
-        operation: impl FnOnce(&TicketService) -> LedgerResult<T>,
+        operation: impl AsyncFnOnce(&TicketService, &dyn Fn() -> LedgerResult<()>) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
         self.context
             .replies
@@ -195,18 +234,22 @@ impl TicketCommandController {
             .run_exclusive(
                 &format!("chat:{}", source.chat_id),
                 || async {
-                    if signal.is_cancelled() {
-                        return Err(abort_error());
-                    }
-                    if !self.replies.current(address, signal)? {
-                        return Err(source_unavailable());
-                    }
-                    if !(self.context.is_enabled)() {
-                        return Err(ticket_error(
-                            ErrorCode::TICKET_COMMANDS_DISABLED,
-                            "Agent ticket commands are disabled.",
-                        ));
-                    }
+                    let check = || {
+                        if signal.is_cancelled() {
+                            return Err(abort_error());
+                        }
+                        if !self.replies.current(address, signal)? {
+                            return Err(source_unavailable());
+                        }
+                        if !(self.context.is_enabled)() {
+                            return Err(ticket_error(
+                                ErrorCode::TICKET_COMMANDS_DISABLED,
+                                "Agent ticket commands are disabled.",
+                            ));
+                        }
+                        Ok(())
+                    };
+                    check()?;
                     let service = self.tickets.service()?;
                     if service.store_id() != store_id {
                         return Err(ticket_error(
@@ -214,7 +257,7 @@ impl TicketCommandController {
                             "Ticket storage changed before this command completed.",
                         ));
                     }
-                    operation(service)
+                    operation(service, &check).await
                 },
                 None,
             )

@@ -2,9 +2,15 @@
 //! log one line each, and leave the connection and the listener serving.
 #![cfg(unix)]
 
-use std::{process::Stdio, time::Duration};
+use std::{path::Path, process::Stdio, time::Duration};
 
 use bytes::Bytes;
+use futures::{SinkExt, StreamExt};
+use garcon_interface::{producer::AgentEstablishedSession, transcript::AgentNativeSessionRef};
+use garcon_ledger::{
+    contracts::{LedgerRowData, LedgerRowDraft},
+    store::{InitializeViewInput, TranscriptLedgerStore},
+};
 use http_body_util::{BodyExt, Full};
 use hyper::{
     Request,
@@ -19,6 +25,7 @@ use tokio::{
     process::{Child, Command},
     task::JoinHandle,
 };
+use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 struct Server {
     child: Child,
@@ -29,9 +36,19 @@ struct Server {
 
 impl Server {
     async fn start(fault: &str) -> Self {
+        Self::start_seeded(fault, None).await
+    }
+
+    async fn start_seeded(fault: &str, seed: Option<fn(&Path)>) -> Self {
         let root = tempfile::tempdir().unwrap();
         for directory in ["config", "workspace", "project", "home"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
+        }
+        if let Some(seed) = seed {
+            garcon_controller::workspace_version::open_workspace(&root.path().join("workspace"))
+                .await
+                .unwrap();
+            seed(root.path());
         }
         let mut child = Command::new(env!("CARGO_BIN_EXE_garcon-server"))
             .env_clear()
@@ -68,11 +85,9 @@ impl Server {
         let mut output = String::new();
         let port = loop {
             let start = output.len();
-            assert_ne!(
-                stdout.read_line(&mut output).await.unwrap(),
-                0,
-                "controller exited: {output}"
-            );
+            if stdout.read_line(&mut output).await.unwrap() == 0 {
+                panic!("controller exited: {output}{}", errors.await.unwrap());
+            }
             if let Some((_, address)) = output[start..].split_once("Started at ") {
                 break url::Url::parse(address.trim()).unwrap().port().unwrap();
             }
@@ -106,6 +121,123 @@ impl Server {
         let errors = self.errors.await.unwrap();
         assert!(exit.success(), "{exit:?}: {errors}");
         errors
+    }
+}
+
+const RELOAD_CHAT: &str = "1000000000000001";
+
+fn seed_reload(root: &Path) {
+    const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+    const AT: &str = "2026-01-01T00:00:00.000Z";
+    let source = root.join(format!("home/.claude/projects/fixture/{SESSION}.jsonl"));
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(
+        &source,
+        json!({
+            "type": "user", "uuid": "fixture-input", "parentUuid": null,
+            "sessionId": SESSION, "timestamp": AT,
+            "message": {"role": "user", "content": "Synthetic prompt"},
+        })
+        .to_string()
+            + "\n",
+    )
+    .unwrap();
+    let workspace = root.join("workspace");
+    std::fs::write(
+        workspace.join("chats.json"),
+        json!({
+            "version": 6, "sessions": {(RELOAD_CHAT): {
+                "agentId": "claude", "agentOwnershipEpoch": "fixture", "agentSettingsById": {},
+                "model": "sonnet", "projectPath": root.join("project"), "carryOverSegments": [],
+                "parentChatId": null, "lineage": null, "nativeSeedReceipt": null,
+                "carryOverMigrationQuarantine": null,
+            }},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let store = TranscriptLedgerStore::new(
+        &workspace.join("transcript-ledgers").to_string_lossy(),
+        Default::default(),
+    )
+    .unwrap();
+    store.initialize_current_view(RELOAD_CHAT, InitializeViewInput {
+        view_id: None, content_start_ordinal: 1, rows: &[LedgerRowDraft {
+            at: AT.into(), provider_meta: None,
+            data: LedgerRowData::Session { detail: AgentEstablishedSession {
+                agent_session_id: SESSION.into(), native_seed_receipt: None,
+                native_session: Some(AgentNativeSessionRef {
+                    owner_id: "claude".into(), schema_version: 1,
+                    value: json!({"path": source, "agentSessionId": SESSION, "modelEndpointId": "fixture"}).into(),
+                }),
+            } },
+        }],
+    }).unwrap();
+    store.close().unwrap();
+}
+
+#[tokio::test]
+async fn reload_panic_correlates_failure_and_allows_a_second_reload() {
+    for (site, cutover) in [
+        ("ledger.reload.staged", false),
+        ("ws.chat.reload.readback", true),
+    ] {
+        tokio::time::timeout(Duration::from_secs(25), async {
+            let server = Server::start_seeded(site, Some(seed_reload)).await;
+            let (mut ws, _) = connect_async(format!("ws://127.0.0.1:{}/ws", server.port)).await.unwrap();
+            let request = Message::Text(json!({
+                "type":"chat-reload", "clientRequestId":"fixture-reload", "chatId":RELOAD_CHAT,
+            }).to_string().into());
+            ws.send(request.clone()).await.unwrap();
+            let mut preparing = false;
+            let mut replaced = false;
+            loop {
+                let msg = ws.next().await.unwrap().unwrap().into_text().unwrap();
+                let frame: Value = garcon_js::json::from_str(&msg).unwrap();
+                match frame["type"].as_str() {
+                    Some("chat-reload-progress") => {
+                        assert_eq!(frame["clientRequestId"], "fixture-reload");
+                        if !preparing {
+                            assert_eq!((frame["phase"].as_str(), frame["rows"].as_u64()), (Some("preparing"), Some(0)));
+                            preparing = true;
+                        }
+                    }
+                    Some("chat-transcript-replaced") => replaced = true,
+                    Some("client-request-error" | "ws-fault" | "chat-reloaded" | "chat-activity-updated") => {
+                        assert!(preparing);
+                        assert_eq!(replaced, cutover);
+                        assert_eq!(frame, json!({
+                            "type":"client-request-error", "clientRequestId":"fixture-reload",
+                            "requestType":"chat-reload", "chatId":RELOAD_CHAT,
+                            "code":"HISTORY_LOAD_FAILED", "retryable":true, "message":"Failed to reload chat",
+                        }));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            ws.send(request).await.unwrap();
+            let mut activity = false;
+            loop {
+                let msg = ws.next().await.unwrap().unwrap().into_text().unwrap();
+                let frame: Value = garcon_js::json::from_str(&msg).unwrap();
+                match frame["type"].as_str() {
+                    Some("chat-activity-updated") if frame["chatId"] == RELOAD_CHAT => activity = true,
+                    Some("chat-reloaded") => {
+                        assert_eq!(frame["clientRequestId"], "fixture-reload");
+                        assert!(!cutover || activity, "replacement activity did not follow the error");
+                        break;
+                    }
+                    Some("ws-fault" | "client-request-error") => panic!("second reload failed: {frame}"),
+                    _ => {}
+                }
+            }
+            drop(ws);
+            let errors = server.stop().await;
+            assert_eq!(errors.matches(&format!("test fault at {site}")).count(), 1, "{errors}");
+            assert!(errors.contains(r#""clientRequestId":"fixture-reload""#), "{errors}");
+            assert!(errors.contains(&format!(r#""chatId":"{RELOAD_CHAT}""#)), "{errors}");
+        }).await.unwrap();
     }
 }
 

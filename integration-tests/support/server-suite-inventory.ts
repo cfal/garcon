@@ -1,5 +1,9 @@
 import type { ExecutionBackend } from './execution-backend.js';
 
+export const DISTRIBUTION_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
+  'standalone-remote-capabilities': 'Requires packaged standalone and combined controllers plus the standalone worker.',
+});
+
 export const PI_SCHEDULE_RESULT_TITLE = 'pi accepts a schedule with explicit selection and receives its private result through its real binary';
 
 export const SERVER_TITLE_PLATFORM_LIMITS = Object.freeze({
@@ -16,13 +20,16 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',
   'cli-ipc-grants': 'Exercises the delegated CLI grant and revocation in both remote dial directions.',
   'cli-row-admission-policy': 'Exercises Local validation and CLI row publication through both worker gateways.',
+  'executor-cli-native-session': 'Exercises both CLI origins and both remote dial directions in one suite.',
   'settings-generation-discovery': 'Uses worker-dials for Local discovery and browser-only generation route checks.',
   'settings-write-error': 'Uses a Linux Local controller and restart to verify failed settings persistence.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
+  'executor-git-generation-routing': 'Exercises commit generation with held Local discovery in both remote dial directions.',
   'workspace-writes-shutdown': 'Native-only controlled shutdown across the private listener and both gateway dial directions.',
   'remote-provider-credential-release': 'Uses a controller without Local Direct Chat Completions in both remote dial directions.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
+  'permission-delivery-cleanup-precedence': 'Exercises a claimed permission and a history read fence on a scripted remote worker.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',
   'claude-scripted-steering-protocol': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
   'codex-schema-compatibility': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
@@ -84,5 +91,9 @@ export function scanServerSuiteFiles(cwd: string): string[] {
 }
 
 export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {
-  return files.filter(file => backend === 'in-process' || !SINGLE_RUN_SUITES[serverSuiteName(file)]).sort();
+  return files.filter(file => {
+    const name = serverSuiteName(file);
+    return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
+      && (backend === 'in-process' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
+  }).sort();
 }

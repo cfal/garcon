@@ -257,6 +257,31 @@ async fn responds_through_the_exact_claimed_permission_occurrence_capability() {
 }
 
 #[tokio::test]
+async fn failed_claim_restoration_does_not_make_the_permission_actionable() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new("lost").await;
+            let release = f.delay_response();
+            let (result, ()) = tokio::join!(f.resolve(FIRST), async {
+                f.ports.response_started.notified().await;
+                f.store.close_chat(CHAT).unwrap();
+                std::fs::write(
+                    f._root.path().join(CHAT).join("ledger.sqlite"),
+                    b"invalid synthetic ledger",
+                )
+                .unwrap();
+                release.send(()).unwrap();
+            });
+            let error = result.unwrap_err();
+            assert!(error.is::<ExecutorSessionLostError>(), "{error}");
+            assert_eq!(*f.actions.borrow(), ["claimed"]);
+            assert_not_actionable(f.resolve(FIRST).await.unwrap_err());
+            assert_eq!(f.responses().len(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_perm_05_routes_a_response_only_to_the_occurrence_left_live_by_a_delayed_terminal() {
     LocalSet::new()
         .run_until(async {

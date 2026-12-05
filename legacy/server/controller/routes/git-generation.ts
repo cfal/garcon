@@ -1,13 +1,15 @@
 import type { AgentRegistryServiceContract } from '../agents/registry.js';
 import type { SettingsStore } from '../settings/store.js';
-import type { ApiProtocol } from '../../../../contract/api-providers.js';
+import { isApiProviderId, type ApiProtocol } from '../../../../contract/api-providers.js';
 import { isAgentId } from '../../../../contract/agents.js';
 import { isThinkingMode } from '../../../../contract/chat-modes.js';
+import { isExecutorId, LOCAL_EXECUTOR_ID } from '../../../../contract/executors.js';
 import { validateGitRequest } from '../../../../contract/git-request-validation.js';
 import { generateCommitMessageForFiles } from '../git/commit-generation.js';
 import { resolveEffectiveGenerationUiConfig } from '../settings/generation-effective.js';
 import { resolveGenerationContextForSelection } from '../settings/generation-config-source.js';
 import { createGenerationRequestSignal } from '../settings/generation-limits.js';
+import { DomainError } from '../../common/domain-error.js';
 import { withJsonBody } from '../lib/json-route.js';
 import { jsonError, jsonErrorFromUnknown } from '../../common/http-error.js';
 import { asJsonBody, type JsonBody } from './route-helpers.js';
@@ -22,7 +24,7 @@ function hasOwn(source: unknown, key: string): source is Record<string, unknown>
 }
 
 function optionalId(value: unknown): string | null {
-  return typeof value === 'string' && /^[a-z][a-z0-9_-]{1,63}$/.test(value) ? value : null;
+  return isApiProviderId(value) ? value : null;
 }
 
 function optionalProtocol(value: unknown): ApiProtocol | null {
@@ -33,13 +35,25 @@ function hasGenerationRoutingOverride(input: Record<string, unknown>): boolean {
   return ['generationExecutorId', 'agentId', 'model', 'apiProviderId', 'modelEndpointId', 'modelProtocol'].some((key) => hasOwn(input, key));
 }
 
-async function resolveCommitMessageConfig(settings: SettingsStore, agents: AgentRegistryServiceContract, signal?: AbortSignal) {
-  const ui = (await settings?.getUiSettings?.()) ?? {};
-  const generationContext = await resolveGenerationContextForSelection(agents, ui?.commitMessage, signal);
-  return resolveEffectiveGenerationUiConfig({
-    persisted: ui?.commitMessage,
-    ...generationContext,
-  });
+function completeGenerationOverride(input: Record<string, unknown>, executorId: string) {
+  const { agentId, model, apiProviderId, modelEndpointId } = input;
+  if (!isAgentId(agentId) || typeof model !== 'string' || !model.trim()
+    || (apiProviderId != null && !isApiProviderId(apiProviderId))
+    || (modelEndpointId != null && !isApiProviderId(modelEndpointId))
+    || ((apiProviderId != null) !== (modelEndpointId != null))) {
+    throw new DomainError(
+      'VALIDATION_FAILED',
+      'An explicit generation target requires an agent, a model, and both provider and endpoint IDs if either is set.',
+      400,
+    );
+  }
+  return {
+    executorId, agentId, model,
+    apiProviderId: apiProviderId ?? null,
+    modelEndpointId: modelEndpointId ?? null,
+    modelProtocol: optionalProtocol(input.modelProtocol),
+    thinkingMode: 'none' as const,
+  };
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -64,6 +78,12 @@ export function createGitGenerationRoute(agents: AgentRegistryServiceContract, s
       }
       validateGitHttpFields('collectCommitMessageContext', input, GENERATION_FIELDS);
       validateGitRequest('collectCommitMessageContext', { projectPath: project, files });
+      const routingExecutor = hasGenerationRoutingOverride(input) ? executorIdFromValue(input.generationExecutorId) : null;
+      const persisted = (await settings?.getUiSettings?.())?.commitMessage;
+      const savedIsRemote = isExecutorId(persisted?.executorId) && persisted.executorId !== LOCAL_EXECUTOR_ID;
+      const explicit = routingExecutor !== null && (routingExecutor !== LOCAL_EXECUTOR_ID || savedIsRemote)
+        ? completeGenerationOverride(input, routingExecutor)
+        : null;
       if (hasOwn(input, 'agentId') && !isAgentId(input.agentId)) {
         return gitRouteError('Invalid agent.', 400);
       }
@@ -72,26 +92,29 @@ export function createGitGenerationRoute(agents: AgentRegistryServiceContract, s
       }
 
       const generationSignal = createGenerationRequestSignal(request.signal);
-      const persistedConfig = await resolveCommitMessageConfig(settings, agents, generationSignal);
-      const executorId = hasGenerationRoutingOverride(input) ? executorIdFromValue(input.generationExecutorId) : persistedConfig.executorId;
-      const agentId = hasOwn(input, 'agentId') && isAgentId(input.agentId) ? input.agentId : persistedConfig.agentId;
-      const model = hasOwn(input, 'model') ? (typeof input.model === 'string' ? input.model : '') : typeof persistedConfig.model === 'string' ? persistedConfig.model : '';
-      const apiProviderId = hasOwn(input, 'apiProviderId') ? optionalId(input.apiProviderId) : (persistedConfig.apiProviderId ?? null);
-      const modelEndpointId = hasOwn(input, 'modelEndpointId') ? optionalId(input.modelEndpointId) : (persistedConfig.modelEndpointId ?? null);
-      const modelProtocol = hasOwn(input, 'modelProtocol') ? optionalProtocol(input.modelProtocol) : (persistedConfig.modelProtocol ?? null);
+      const modelConfig = explicit ?? resolveEffectiveGenerationUiConfig({
+        persisted,
+        ...await resolveGenerationContextForSelection(agents, persisted, generationSignal),
+      });
+      const executorId = routingExecutor ?? modelConfig.executorId;
+      const agentId = hasOwn(input, 'agentId') && isAgentId(input.agentId) ? input.agentId : modelConfig.agentId;
+      const model = hasOwn(input, 'model') ? (typeof input.model === 'string' ? input.model : '') : typeof modelConfig.model === 'string' ? modelConfig.model : '';
+      const apiProviderId = hasOwn(input, 'apiProviderId') ? optionalId(input.apiProviderId) : (modelConfig.apiProviderId ?? null);
+      const modelEndpointId = hasOwn(input, 'modelEndpointId') ? optionalId(input.modelEndpointId) : (modelConfig.modelEndpointId ?? null);
+      const modelProtocol = hasOwn(input, 'modelProtocol') ? optionalProtocol(input.modelProtocol) : (modelConfig.modelProtocol ?? null);
       const customPrompt = hasOwn(input, 'customPrompt')
         ? typeof input.customPrompt === 'string'
           ? input.customPrompt
           : ''
-        : typeof persistedConfig.customPrompt === 'string'
-          ? persistedConfig.customPrompt
+        : typeof persisted?.customPrompt === 'string'
+          ? persisted.customPrompt
           : '';
-      const useCommonDirPrefix = persistedConfig.useCommonDirPrefix === true;
+      const useCommonDirPrefix = persisted?.useCommonDirPrefix === true;
       const selectedThinkingMode = hasOwn(input, 'thinkingMode') && isThinkingMode(input.thinkingMode)
         ? input.thinkingMode
-        : hasGenerationRoutingOverride(input)
+        : routingExecutor !== null
           ? 'none'
-          : persistedConfig.thinkingMode;
+          : modelConfig.thinkingMode;
       let thinkingMode = selectedThinkingMode;
       if (agentId) {
         try {

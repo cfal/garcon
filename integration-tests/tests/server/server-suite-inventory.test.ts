@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import fixtureOnlySuites from '../../../parity/suite-fixture-only.json';
 import nativeCounterparts from '../../../parity/suite-native-counterparts.json';
-import { selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
+import { DISTRIBUTION_SERVER_SUITES, selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
 import { STARTUP_PREFERENCES_EXCEPTIONS } from '../../support/startup-preferences-inventory.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -21,7 +21,7 @@ test('startup preference exceptions are owned by traced server suites', async ()
 test('server lanes share one inventory and new suites default to runtime parity', () => {
   const local = selectServerSuites(files, 'in-process');
   const remote = selectServerSuites(files, 'remote-controller-dials');
-  expect(local).toEqual([...files].sort());
+  expect(local).toEqual(files.filter(file => !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, serverSuiteName(file))).sort());
   expect(selectServerSuites(files, 'remote-executor-dials')).toEqual(remote);
   expect(selectServerSuites(['tests/server/new-runtime.test.ts'], 'remote-controller-dials'))
     .toEqual(['tests/server/new-runtime.test.ts']);
@@ -44,6 +44,20 @@ test('server lanes share one inventory and new suites default to runtime parity'
   for (const name of ['chat-lifecycle', 'delegated-start-progress', 'garcon-cli', 'garcon-cli-add-row', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
     'shell-authoring', 'shell-continuity', 'shell-review-regressions']) {
     expect(remote).toContain(`tests/server/${name}.test.ts`);
+  }
+});
+
+test('distribution-only server suites are wired to the packaged roles, not the ordinary lanes', async () => {
+  const workflow = await readFile(`${root}/../.github/workflows/rust-dist.yml`, 'utf8');
+  const { jobs } = Bun.YAML.parse(workflow) as { jobs: { 'rust-dist': { steps: { run?: string }[] } } };
+  for (const [name, reason] of Object.entries(DISTRIBUTION_SERVER_SUITES)) {
+    const file = `tests/server/${name}.test.ts`;
+    expect(files).toContain(file);
+    expect(reason.length).toBeGreaterThan(20);
+    for (const lane of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+      expect(selectServerSuites(files, lane)).not.toContain(file);
+    }
+    expect(jobs['rust-dist'].steps.some(({ run }) => run?.includes(file))).toBe(true);
   }
 });
 

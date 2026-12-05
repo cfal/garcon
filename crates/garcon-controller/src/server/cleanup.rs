@@ -10,7 +10,7 @@ use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription:
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
-    tickets::setup::TicketRuntime,
+    tickets::setup::TicketRuntimeOwner,
 };
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +24,7 @@ use crate::{
 #[cfg(test)]
 pub(super) type ObserveStores = Box<
     dyn FnOnce(
-        Rc<TicketRuntime>,
+        Rc<garcon_stores::tickets::setup::TicketRuntime>,
         Rc<crate::pull_request_reviews::setup::PullRequestReviewsRuntime>,
     ),
 >;
@@ -57,7 +57,7 @@ pub(super) struct ControllerResources {
     pub executor_sockets: Option<Rc<ExecutorSockets>>,
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
-    pub tickets: Option<Rc<TicketRuntime>>,
+    pub tickets: Option<TicketRuntimeOwner>,
     pub shutting_down: Rc<Cell<bool>>,
     #[cfg(test)]
     pub closed: Rc<std::cell::RefCell<Vec<&'static str>>>,
@@ -91,9 +91,7 @@ impl Drop for ControllerResources {
             features.stop();
             features.close();
         }
-        if let Some(tickets) = &self.tickets {
-            tickets.close();
-        }
+        drop(self.tickets.take());
     }
 }
 
@@ -285,7 +283,7 @@ impl ControllerResources {
             writes.wait().await;
         }
         close!(features, |features| features.close());
-        close!(tickets, |tickets| tickets.close());
+        close!(tickets, |tickets| tickets.close().await);
         for owner in persistence {
             owner.wait().await;
         }

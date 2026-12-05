@@ -174,6 +174,7 @@ impl DescribeTranscriptSource for NativeSource {
         chat_id: &str,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
         assert_eq!(chat_id, A);
+        assert_eq!(session.executor_id.as_deref(), Some(REMOTE));
         assert_eq!(session.agent_session_id.as_deref(), Some("native-session"));
         Ok(Some(AgentTranscriptSourceLocation::FilesystemPath {
             value: "/synthetic/transcript.jsonl".into(),
@@ -190,6 +191,7 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
             let captured_at = "2026-02-20T09:00:00.000Z";
             let segment = "11111111-1111-4111-8111-111111111111";
             seed(dir.path(), A, json!({
+                "executorId":REMOTE,
                 "agentSessionId":"native-session",
                 "carryOverSegments":[{
                     "id":segment, "agentId":"claude", "model":"opus", "capturedAt":captured_at,
@@ -218,7 +220,7 @@ async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
                 },
             }));
             let path = "/api/v1/chats/details";
-            let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}")).unwrap();
+            let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}&executorId=local")).unwrap();
             let request = http::Request::get(url.as_str())
                 .body(RequestBody::buffered(Default::default(), Default::default()))
                 .unwrap();

@@ -12,6 +12,7 @@ use garcon_contract::{
     chat_search::{TranscriptSearchPhase, TranscriptSearchStatusV1},
     ws_events::{ServerWsMessage, TranscriptSearchStatusMessage, parse_server_ws_message},
 };
+use garcon_stores::tickets::{setup::use_store_options_for_next_open, store::TicketStoreOptions};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -21,7 +22,7 @@ use tokio::{
 };
 
 use super::config;
-use crate::server::Controller;
+use crate::{config::ServerConfig, server::Controller};
 
 const SEARCH_STATUS: &str = TranscriptSearchStatusMessage::TYPE;
 const PING: &[u8] = br#"{"type":"ws-ping","clientRequestId":"probe","sentAt":1}"#;
@@ -172,15 +173,63 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
 
 #[tokio::test(start_paused = true)]
 async fn sends_the_startup_status_only_to_sockets_attached_before_its_publication() {
+    assert_startup_status_order(false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_ticket_open_cannot_consume_the_startup_search_publication() {
+    assert_startup_status_order(true).await;
+}
+
+async fn start_with_held_ticket_open(config: ServerConfig) -> (Controller, TcpStream) {
+    let (opened, opening) = std::sync::mpsc::sync_channel(1);
+    let (release, held) = std::sync::mpsc::sync_channel(1);
+    let bound = Duration::from_secs(10);
+    let _options = use_store_options_for_next_open(TicketStoreOptions {
+        after_database_open: Some(Box::new(move || {
+            opened.send(())?;
+            held.recv_timeout(bound)?;
+            Ok(())
+        })),
+        ..Default::default()
+    });
+    // Keep Tokio's clock from auto-advancing until the first browser is attached.
+    let (address, target) = oneshot::channel();
+    let browser =
+        tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
+    let startup = tokio::task::spawn_local(Controller::start_without_local(config));
+    tokio::task::spawn_blocking(move || opening.recv_timeout(bound))
+        .await
+        .unwrap()
+        .expect("the real SQLite open entered its hold");
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    release.send(()).unwrap();
+    let controller = startup.await.unwrap().unwrap();
+    address
+        .send(SocketAddr::from((
+            [127, 0, 0, 1],
+            controller.address.port(),
+        )))
+        .unwrap();
+    let browser = TcpStream::from_std(browser.await.unwrap()).unwrap();
+    (controller, browser)
+}
+
+async fn assert_startup_status_order(hold_ticket_open: bool) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
-            // Time stays paused, so the startup publication waits for the test to advance the clock.
-            let controller = Controller::start_without_local(config).await.unwrap();
+            let (controller, mut before) = if hold_ticket_open {
+                start_with_held_ticket_open(config).await
+            } else {
+                let controller = Controller::start_without_local(config).await.unwrap();
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                (controller, attach(address).await)
+            };
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let mut before = attach(address).await;
             tokio::time::advance(Duration::from_millis(300)).await;
             let status = within_paused_time(read_search_status(&mut before))
                 .await

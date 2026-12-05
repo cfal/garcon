@@ -1208,15 +1208,20 @@ async fn native_routes_cover_the_original_inventory() {
         ))
         .await
         .unwrap();
-    let tickets = Rc::new(initialize_tickets(
-        config.path(),
-        TicketServiceOptions {
-            chat_exists: Rc::new(|_| false),
-            commands_enabled: Rc::new(|| false),
-            on_invalidated: None,
-            clock: Rc::new(garcon_js::SystemClock),
-        },
-    ));
+    let ticket_local = LocalSet::new();
+    let tickets = Rc::new(
+        ticket_local
+            .run_until(initialize_tickets(
+                config.path(),
+                TicketServiceOptions {
+                    chat_exists: Rc::new(|_| false),
+                    commands_enabled: Rc::new(|| false),
+                    on_invalidated: None,
+                    clock: Rc::new(garcon_js::SystemClock),
+                },
+            ))
+            .await,
+    );
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(

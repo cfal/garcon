@@ -85,7 +85,7 @@ async fn registry(
 #[tokio::test]
 async fn returns_the_unique_current_binding_with_an_optional_agent_filter() {
     let route = native_session_lookup_route(
-        |agent, executor| matches!((agent, executor), ("codex", None | Some(REMOTE))),
+        |agent, executor| Some(matches!((agent, executor), ("codex", None | Some(REMOTE)))),
         |session, agent, executor| {
             assert_eq!(session, SESSION);
             assert!(matches!(
@@ -118,7 +118,7 @@ async fn returns_exact_not_found_and_ambiguity_responses_without_candidate_detai
     )
     .await;
     let route = native_session_lookup_route(
-        |_, _| true,
+        |_, _| Some(true),
         move |session, agent, executor| registry.lookup_native_session(session, agent, executor),
     );
     assert_eq!(
@@ -189,7 +189,7 @@ async fn rejects_syntactically_valid_unsupported_agents_before_lookup() {
     let route = native_session_lookup_route(
         |agent, executor| {
             assert_eq!((agent, executor), ("cursor", None));
-            false
+            Some(false)
         },
         |_, _, _| panic!("unsupported agent attempted lookup"),
     );
@@ -210,7 +210,7 @@ async fn uses_only_the_registry_supplied_for_the_connected_workspace() {
     let second_registry = registry(second.path(), &[(OTHER_CHAT, "codex", None)]).await;
     let make_route = |registry: Rc<ChatRegistry>| {
         native_session_lookup_route(
-            |_, _| true,
+            |_, _| None,
             move |session, agent, executor| {
                 registry.lookup_native_session(session, agent, executor)
             },
@@ -218,10 +218,15 @@ async fn uses_only_the_registry_supplied_for_the_connected_workspace() {
     };
     let first = make_route(first_registry);
     let second = make_route(second_registry);
-    assert_eq!(
-        post(&first, json!({"nativeSessionId":SESSION})).await,
-        (StatusCode::OK, json!({"chatId":CHAT}))
-    );
+    for input in [
+        json!({"nativeSessionId":SESSION}),
+        json!({"nativeSessionId":SESSION,"agent":"codex"}),
+    ] {
+        assert_eq!(
+            post(&first, input).await,
+            (StatusCode::OK, json!({"chatId":CHAT}))
+        );
+    }
     assert_eq!(
         post(&second, json!({"nativeSessionId":SESSION})).await,
         (StatusCode::OK, json!({"chatId":OTHER_CHAT}))

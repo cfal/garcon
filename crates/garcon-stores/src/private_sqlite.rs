@@ -108,3 +108,4 @@ pub fn configure_durable_sqlite(database: &Connection) -> Result<(), BoxError> {
     }
     Ok(())
 }
+pub(crate) mod worker;

@@ -20,6 +20,7 @@ use tokio::{
     task::LocalSet,
     time::timeout,
 };
+use tokio_util::sync::CancellationToken;
 
 use super::{
     Controller, ControllerResources, Subscription, TEST_SHUTDOWN_TIMEOUT, build_server_runtime,
@@ -97,18 +98,13 @@ fn check_lease_on_drop(
     let observe_stores = {
         let stores = stores.clone();
         move |tickets: Rc<TicketRuntime>, reviews: Rc<PullRequestReviewsRuntime>| {
-            assert!(
-                tickets
-                    .service()
-                    .and_then(|service| service.list(&serde_json::json!({})))
-                    .is_ok()
-            );
+            assert!(tickets.service().is_ok());
             assert!(reviews.snapshot().is_ok());
             stores.replace(Some((tickets, reviews)));
         }
     };
     if let (Some(tickets), Some(features)) = (&resources.tickets, &resources.features) {
-        observe_stores(tickets.clone(), features.reviews());
+        observe_stores(tickets.runtime_for_test(), features.reviews());
     } else {
         resources.before_listener_bind = Some(Box::new(observe_stores));
     }
@@ -121,12 +117,15 @@ fn check_lease_on_drop(
             let code = |error: Box<dyn std::error::Error>| {
                 as_domain_error(error.as_ref()).map(|error| error.code)
             };
+            let ticket_error = match tickets.service() {
+                Err(error) => Some(error),
+                Ok(service) => service
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .now_or_never()
+                    .and_then(Result::err),
+            };
             [
-                tickets
-                    .service()
-                    .and_then(|service| service.list(&serde_json::json!({})))
-                    .err()
-                    .and_then(code),
+                ticket_error.and_then(code),
                 reviews.snapshot().err().and_then(code),
             ]
         });

@@ -1,8 +1,11 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::DomainError, event_loop::EventLoopSteps, keyed_lock::KeyedLock,
+    domain_error::DomainError,
+    event_loop::EventLoopSteps,
+    keyed_lock::KeyedLock,
+    panic_containment::{PanicReport, contain_future},
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
@@ -80,6 +83,13 @@ pub struct TranscriptReloadOptions {
     pub signal: CancellationToken,
     pub on_progress: Option<Rc<ReloadProgress>>,
     pub on_cutover: Option<Box<ReloadCutover>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Failed to reload chat")]
+pub struct ReloadWorkPanic {
+    pub report: PanicReport,
+    pub producer_restore_error: Option<Box<dyn Error>>,
 }
 
 pub struct TranscriptReloadService<C> {
@@ -251,9 +261,13 @@ impl<C: 'static> TranscriptReloadService<C> {
                 .ok_or_else(session_not_found)?;
         }
         self.options.registry.flush().await?;
-        ledger.close_producer(chat_id)?;
         let mut staging = None;
-        let result = async {
+        let mut restore_producer = true;
+        let result = contain_future("ledger.reload.mutation", async {
+            if let Err(error) = ledger.close_producer(chat_id) {
+                restore_producer = false;
+                return Err(error);
+            }
             let content_start_ordinal = frozen.len() as u64 + 1;
             frozen.push(LedgerRowDraft {
                 at: session.at,
@@ -312,6 +326,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                 )
                 .await?;
             staging = Some(staged.view_id.clone());
+            garcon_base::panic_containment::test_fault::maybe_panic("ledger.reload.staged");
             let replacement =
                 ledger.replace_current_view(chat_id, &current.view_id, &staged.view_id)?;
             staging = None;
@@ -319,12 +334,24 @@ impl<C: 'static> TranscriptReloadService<C> {
                 on_cutover(&replacement);
             }
             Ok(replacement)
-        }
+        })
         .await;
         if let Some(staging_id) = staging {
             store.discard_staging_view(chat_id, &staging_id).await;
         }
-        (self.options.reopen_producer)(chat_id).and(result)
+        let restored = if restore_producer {
+            (self.options.reopen_producer)(chat_id)
+        } else {
+            Ok(())
+        };
+        match result {
+            Ok(result) => restored.and(result),
+            Err(report) => Err(ReloadWorkPanic {
+                report,
+                producer_restore_error: restored.err(),
+            }
+            .into()),
+        }
     }
 
     fn chat_reference(

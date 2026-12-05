@@ -650,7 +650,14 @@ garcon-cli lookup-native-session session-123
 garcon-cli lookup-native-session session-123 --agent codex
 ```
 
-The optional `--agent` filter uses an exact agent ID. Without it, every current agent binding in the connected workspace is searched. Exactly one match prints only the 16-digit Garcon chat ID and a newline. No match or multiple matches fails without writing to stdout. Historical, replaced, handed-off, cleared, and deleted bindings are not searched.
+Lookup searches current bindings on the selected executor. The optional
+`--agent` filter uses an exact agent ID. If the controller knows that
+executor's installed agents, an ID outside that inventory is refused as
+unsupported. Without an inventory, the filter still applies to the stored
+bindings. The executor does not have to be online. Exactly one match prints
+only the 16-digit Garcon chat ID and a newline. No match or multiple matches
+fails without writing to stdout. Historical, replaced, handed-off, cleared,
+and deleted bindings are not searched.
 
 ## Message Presentation
 

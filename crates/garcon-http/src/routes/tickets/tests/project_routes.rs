@@ -192,27 +192,40 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn keeps_invalid_executor_selectors_inside_the_ticket_error_contract() {
+async fn rejects_invalid_and_unavailable_targets_without_probing_local() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::start().await;
             let routes = f.project_routes();
-            let (status, body) = call(
-                &routes[PROJECT][&Method::POST],
-                Method::POST,
-                PROJECT,
-                json!({"directory":"/project","executorId":"invalid"})
-                    .to_string()
-                    .into(),
-                Some(ServerPrincipal::Local),
-                None,
-            )
-            .await;
-            assert_eq!(status, StatusCode::BAD_REQUEST);
-            assert_eq!(
-                garcon_js::json::from_slice::<Value>(&body).unwrap()["errorCode"],
-                "TICKET_VALIDATION_FAILED"
-            );
+            for (executor, expected_status, code) in [
+                (
+                    "invalid",
+                    StatusCode::BAD_REQUEST,
+                    "TICKET_VALIDATION_FAILED",
+                ),
+                (
+                    "33333333-3333-4333-8333-333333333333",
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "TICKET_PROJECT_UNAVAILABLE",
+                ),
+            ] {
+                let (status, body) = call(
+                    &routes[PROJECT][&Method::POST],
+                    Method::POST,
+                    PROJECT,
+                    json!({"directory":"/project","executorId":executor})
+                        .to_string()
+                        .into(),
+                    Some(ServerPrincipal::Local),
+                    None,
+                )
+                .await;
+                assert_eq!(status, expected_status);
+                assert_eq!(
+                    garcon_js::json::from_slice::<Value>(&body).unwrap()["errorCode"],
+                    code,
+                );
+            }
             assert_eq!(f.probe.lookups.get(), 0);
             assert!(f.probe.directories.borrow().is_empty());
             f.manager.dispose().await.unwrap();
@@ -271,7 +284,7 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
  {
     LocalSet::new().run_until(async {
         let f = Fixture::start().await;
-        let runtime = runtime(f.root.path());
+        let runtime = runtime(f.root.path()).await;
         let routes = compose_routes([&create_ticket_routes(&runtime), &f.project_routes()]).unwrap();
         let bootstrap = parse_ticket_bootstrap(&get(&routes, &format!("{ROOT}/bootstrap")).await).unwrap();
         assert_eq!(bootstrap.version.store_id, runtime.service().unwrap().store_id());
