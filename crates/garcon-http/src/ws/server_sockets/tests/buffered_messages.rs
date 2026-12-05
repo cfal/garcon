@@ -9,14 +9,23 @@ use garcon_chats::{
     store::ChatRegistry,
 };
 use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
+    chat_types::{AssistantMessage, ChatMessage},
     executors::LOCAL_EXECUTOR_ID,
     terminal::TerminalCreateRequest,
     ws_events::{ChatProcessingSnapshotResult, SessionWsMessage},
     ws_requests::ReconnectStateQueryRequest,
 };
 use garcon_execution::transcript_mutation::TranscriptMutationRegistry;
+use garcon_interface::{
+    native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream},
+    producer::{AgentEstablishedSession, AgentProducedRow, AgentProducerEvent, AgentRunOutcome},
+    resources::AgentInstanceCallOptions,
+    versioned_settings::VersionedSettings,
+};
 use garcon_ledger::{
-    contracts::{TranscriptView, transcript_view_id},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, transcript_view_id},
+    producer_lease::ProducerLease,
     reload::{
         NativeHistoryIntegration, TranscriptReloadIntegrations, TranscriptReloadService,
         TranscriptReloadServiceOptions,
@@ -162,12 +171,12 @@ async fn buffered_dispatch_matches_buns_first_hop_before_the_second_message() {
         .await;
 }
 
-async fn reply(client: &mut DuplexStream) -> Value {
+async fn reply(client: &mut (impl tokio::io::AsyncRead + Unpin)) -> Value {
     let (opcode, body) = tokio::time::timeout(Duration::from_secs(3), server_frame(client))
         .await
         .expect("browser reply did not arrive");
     assert_eq!(opcode, 0x81);
-    garcon_js::json::from_slice(&body).unwrap()
+    serde_json::from_slice(&body).unwrap()
 }
 
 struct ReloadHold {
@@ -178,6 +187,7 @@ struct ReloadHold {
 struct ReadyView {
     store: Rc<TranscriptLedgerStore>,
     reload_hold: RefCell<Option<ReloadHold>>,
+    reloadable: bool,
 }
 
 impl TranscriptViewAdoption for ReadyView {
@@ -187,7 +197,7 @@ impl TranscriptViewAdoption for ReadyView {
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
-            if signal.is_some() {
+            if signal.is_some() && !self.reloadable {
                 let hold = self.reload_hold.borrow_mut().take();
                 if let Some(hold) = hold {
                     let _ = hold.entered.send(());
@@ -243,32 +253,66 @@ impl ChatSessionState for Unused {
     }
 }
 
-impl TranscriptReloadIntegrations for Unused {
-    fn require(&self, _: &str, _: Option<&str>) -> LedgerResult<NativeHistoryIntegration> {
-        unreachable!()
+struct History;
+
+impl AgentHistoryImport for History {
+    fn load(
+        &self,
+        _: AgentHistoryImportRequest,
+        _: Option<AgentInstanceCallOptions>,
+    ) -> AgentHistoryStream<'_> {
+        Box::pin(futures::stream::empty())
     }
 }
 
-impl TranscriptMutationExecution for Unused {
+impl TranscriptReloadIntegrations for History {
+    fn require(&self, _: &str, _: Option<&str>) -> LedgerResult<NativeHistoryIntegration> {
+        Ok(NativeHistoryIntegration {
+            agent_id: "shell".into(),
+            settings: Rc::new(VersionedSettings::new(
+                AgentSettingsEnvelope {
+                    owner_id: "shell".into(),
+                    schema_version: 1,
+                    values: json!({}).into(),
+                },
+                vec![],
+                None,
+            )),
+            native_history_import: Some(Rc::new(History)),
+        })
+    }
+}
+
+impl TranscriptMutationExecution for History {
     fn reserve_transcript_snapshot(&self, _: &str) -> LedgerResult<ReleaseTranscriptSnapshot> {
-        unreachable!()
+        Ok(Box::new(|| Box::pin(async { Ok(()) })))
     }
 
     fn has_pending_turn_input<'a>(&'a self, _: &'a str) -> LocalBoxFuture<'a, LedgerResult<bool>> {
-        unreachable!()
+        Box::pin(async { Ok(false) })
     }
 }
 
-async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
-    chat_replies_with_reload_hold(first, Some(second), count, None).await
+struct ChatFixture {
+    _roots: [tempfile::TempDir; 2],
+    browser: Fixture,
+    metadata: Rc<MetadataIndex>,
+    ledger: Rc<TranscriptLedgerService>,
+    store: Rc<TranscriptLedgerStore>,
+    producer: Rc<RefCell<Option<Rc<ProducerLease>>>>,
 }
 
-async fn chat_replies_with_reload_hold(
-    first: Value,
-    second: Option<Value>,
-    count: usize,
-    hold: Option<(ReloadHold, oneshot::Receiver<()>, oneshot::Sender<()>)>,
-) -> Vec<Value> {
+impl ChatFixture {
+    async fn stop(self) {
+        self.browser.stop().await;
+        self.metadata.close().await;
+        self.store.close().unwrap();
+    }
+}
+
+const AT: &str = "2026-01-01T00:00:00.000Z";
+
+async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> ChatFixture {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
         root.path().join("chats.json"),
@@ -288,13 +332,27 @@ async fn chat_replies_with_reload_hold(
         )
         .unwrap(),
     );
+    let rows: Vec<_> = reloadable
+        .then(|| LedgerRowDraft {
+            at: AT.into(),
+            provider_meta: None,
+            data: LedgerRowData::Session {
+                detail: AgentEstablishedSession {
+                    agent_session_id: "fixture-session".into(),
+                    native_session: None,
+                    native_seed_receipt: None,
+                },
+            },
+        })
+        .into_iter()
+        .collect();
     store
         .initialize_current_view(
             CHAT,
             InitializeViewInput {
                 view_id: Some(transcript_view_id(VIEW).unwrap()),
                 content_start_ordinal: 1,
-                rows: &[],
+                rows: &rows,
             },
         )
         .unwrap();
@@ -302,13 +360,10 @@ async fn chat_replies_with_reload_hold(
         store.clone(),
         Default::default(),
     ));
-    let (reload_hold, held) = match hold {
-        Some((hold, entered, release)) => (Some(hold), Some((entered, release))),
-        None => (None, None),
-    };
     let adoption = Rc::new(ReadyView {
         store: store.clone(),
         reload_hold: RefCell::new(reload_hold),
+        reloadable,
     });
     let reader = Rc::new(TranscriptViewReader::new(store.clone(), adoption.clone()));
     let processing = Rc::new(ChatProcessingActivity {
@@ -323,6 +378,11 @@ async fn chat_replies_with_reload_hold(
         Default::default(),
     )
     .await;
+    let producer = Rc::new(RefCell::new(if reloadable {
+        Some(ledger.open_producer(CHAT, "shell").unwrap())
+    } else {
+        None
+    }));
     let reload = Rc::new(ChatReloadHandler::new(
         registry.clone(),
         Rc::new(TranscriptReloadService::new(
@@ -330,10 +390,16 @@ async fn chat_replies_with_reload_hold(
                 ledger: ledger.clone(),
                 adoption,
                 registry: Rc::new(TranscriptMutationRegistry::new(registry.clone())),
-                integrations: Rc::new(Unused),
-                execution: Rc::new(Unused),
-                reopen_producer: Rc::new(|_| unreachable!()),
-                carryover_revision: Rc::new(|_, _| unreachable!()),
+                integrations: Rc::new(History),
+                execution: Rc::new(History),
+                reopen_producer: Rc::new({
+                    let (ledger, producer) = (ledger.clone(), producer.clone());
+                    move |chat| {
+                        producer.replace(Some(ledger.open_producer(chat, "shell")?));
+                        Ok(())
+                    }
+                }),
+                carryover_revision: Rc::new(|_, _| String::new()),
                 chat_mutation_lock: Rc::new(KeyedLock::default()),
                 unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
                     create_logger("same-read"),
@@ -345,7 +411,7 @@ async fn chat_replies_with_reload_hold(
     ));
     reload.bind_event_wiring(ServerEventWiring::new(ServerEventWiringDeps {
         registry: registry.clone(),
-        ledger,
+        ledger: ledger.clone(),
         metadata: metadata.clone(),
         processing: processing.clone(),
         feeds: feeds.clone(),
@@ -356,7 +422,7 @@ async fn chat_replies_with_reload_hold(
         publish: Rc::new(|_| unreachable!()),
         publish_execution_control: Rc::new(|_| unreachable!()),
     }));
-    let (_terminal_root, controller, _) = stream_fixture().await;
+    let (terminal_root, controller, _) = stream_fixture().await;
     let clock: Rc<dyn Clock> = Rc::new(SystemClock);
     let handler = PrimaryHandler::new(
         "same-read".into(),
@@ -375,7 +441,7 @@ async fn chat_replies_with_reload_hold(
         TerminalStreams::new(controller, clock),
         Rc::new(ActivityTracker::default()),
     );
-    let fixture = Fixture::with_primary(
+    let browser = Fixture::with_primary(
         true,
         "",
         1,
@@ -383,9 +449,35 @@ async fn chat_replies_with_reload_hold(
         Rc::new(handler),
     )
     .await;
+    ChatFixture {
+        _roots: [root, terminal_root],
+        browser,
+        metadata,
+        ledger,
+        store,
+        producer,
+    }
+}
+
+async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
+    chat_replies_with_reload_hold(first, Some(second), count, None).await
+}
+
+async fn chat_replies_with_reload_hold(
+    first: Value,
+    second: Option<Value>,
+    count: usize,
+    hold: Option<(ReloadHold, oneshot::Receiver<()>, oneshot::Sender<()>)>,
+) -> Vec<Value> {
+    let (reload_hold, held) = match hold {
+        Some((hold, entered, release)) => (Some(hold), Some((entered, release))),
+        None => (None, None),
+    };
+    let fixture = chat_fixture(false, reload_hold).await;
     let first = serde_json::to_vec(&first).unwrap();
     let second = second.map(|frame| serde_json::to_vec(&frame).unwrap());
-    let (mut client, driver) = buffered_frames(&fixture.sockets, &first, second.as_deref()).await;
+    let (mut client, driver) =
+        buffered_frames(&fixture.browser.sockets, &first, second.as_deref()).await;
     let driver = tokio::task::spawn_local(driver);
     let mut replies = Vec::new();
     if let Some((entered, release)) = held {
@@ -414,13 +506,83 @@ async fn chat_replies_with_reload_hold(
     drop(client);
     driver.await.unwrap();
     fixture.stop().await;
-    metadata.close().await;
-    store.close().unwrap();
     replies
 }
 
 fn reload() -> Value {
     json!({"type":"chat-reload","chatId":CHAT,"clientRequestId":"reload"})
+}
+
+async fn reload_progress(client: &mut (impl tokio::io::AsyncRead + Unpin)) {
+    for phase in ["preparing", "reading", "saving"] {
+        assert_eq!(
+            reply(client).await,
+            json!({
+                "type": "chat-reload-progress", "clientRequestId": "reload", "chatId": CHAT,
+                "phase": phase, "rows": 0,
+            })
+        );
+    }
+}
+
+async fn reload_survives_fault(site: &'static str, cutover_committed: bool) {
+    LocalSet::new().run_until(async {
+        let fixture = chat_fixture(true, None).await;
+        let (mut client, head) = upgrade_wire(fixture.browser.address, "/ws", HANDSHAKE).await;
+        assert!(head.starts_with("HTTP/1.1 101 "));
+        let request = client_frame(1, &serde_json::to_vec(&reload()).unwrap());
+        let armed = test_fault::arm_once(site);
+        client.write_all(&request).await.unwrap();
+        reload_progress(&mut client).await;
+        let failure = reply(&mut client).await;
+        drop(armed);
+        let ledger = &fixture.ledger;
+        let store = &fixture.store;
+        let view = store.current_view(CHAT).unwrap().unwrap().view_id;
+        assert_eq!(view.as_str() != VIEW, cutover_committed);
+        if !cutover_committed {
+            assert_eq!(store.retained_staging_count_for_test(CHAT), 0, "staging view retained");
+        }
+        assert_eq!(failure, json!({
+            "type": "client-request-error", "clientRequestId": "reload", "requestType": "chat-reload",
+            "chatId": CHAT, "code": "HISTORY_LOAD_FAILED", "message": "Failed to reload chat", "retryable": true,
+        }));
+        if !cutover_committed {
+            let run_id = ledger.begin_run(CHAT, Some("after-failure")).unwrap();
+            let sink = fixture.producer.borrow().as_ref().unwrap().sink();
+            sink.publish(AgentProducerEvent::Rows { rows: vec![AgentProducedRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    content: "Synthetic row after failure".into(), timestamp: AT.into(), questions: None,
+                }),
+                provider_meta: None,
+            }] }).unwrap();
+            let stored = store.page(CHAT, &view, 10, None).unwrap();
+            assert!(stored.rows.iter().any(|row| matches!(&row.data,
+                LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) }
+                    if message.content == "Synthetic row after failure")));
+            sink.publish(AgentProducerEvent::RunEnded {
+                run_id, working_directory: None, outcome: AgentRunOutcome::Finished { final_response: None },
+            }).unwrap();
+        }
+        client.write_all(&request).await.unwrap();
+        reload_progress(&mut client).await;
+        let success = reply(&mut client).await;
+        assert_eq!(success["type"], "chat-reloaded");
+        assert_eq!(success["clientRequestId"], "reload");
+        assert_ne!(success["transcriptViewId"], view.as_str());
+        drop(client);
+        fixture.stop().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn staged_reload_panic_cleans_up_and_correlates_failure() {
+    reload_survives_fault("ledger.reload.staged", false).await;
+}
+
+#[tokio::test]
+async fn reload_readback_panic_keeps_cutover_and_correlates_failure() {
+    reload_survives_fault("ws.chat.reload.readback", true).await;
 }
 
 #[tokio::test]
