@@ -37,8 +37,13 @@ use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     imported_drafts::{ImportedRow, imported_drafts},
     sqlite_operations::LedgerResult,
-    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
-    view_reader::{TranscriptHistoryUnavailableError, TranscriptViewReader},
+    store::{
+        InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+        TranscriptReadSignal,
+    },
+    view_reader::{
+        TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
+    },
 };
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -376,6 +381,7 @@ fn fixture_with(
         clock: Some(Rc::new(ManualClock::new(1_795_856_400_000))),
     };
     configure(&registry, &mut options);
+    let store = options.store.clone();
     let adoption = TranscriptAdoptionService::new(options);
     Fixture {
         store,
@@ -385,6 +391,130 @@ fn fixture_with(
         adoption,
         adopted,
     }
+}
+
+#[tokio::test]
+async fn managed_adoption_notifies_then_repairs_even_when_the_request_is_cancelled_at_promotion() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let cancellation = CancellationToken::new();
+            let f = fixture_with(root.path(), false, |registry, options| {
+                options.store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let registry = registry.clone();
+                let store = options.store.clone();
+                let cancellation = cancellation.clone();
+                let notify = options.on_adopted.take().unwrap();
+                options.on_adopted = Some(Rc::new(move |chat| {
+                    assert!(
+                        store.existing_current_view(chat)?.is_some(),
+                        "promotion must precede notification"
+                    );
+                    assert_eq!(registry.repairs.get(), 0);
+                    registry.entry.borrow_mut().session.agent_session_id =
+                        Some("stale-cache".into());
+                    cancellation.cancel();
+                    notify(chat)
+                }));
+            });
+            f.frozen.extra_rows.set(520);
+            let key = f.store.register_chat_key(CHAT).unwrap();
+            let adoption: &dyn TranscriptViewAdoption = &f.adoption;
+            let view = adoption
+                .ensure(&key, Some(TranscriptReadSignal::new(&cancellation)))
+                .await
+                .unwrap();
+            assert!(cancellation.is_cancelled());
+            assert_eq!(f.adopted.get(), 1);
+            assert_eq!(f.registry.repairs.get(), 1);
+            assert_eq!(
+                f.registry
+                    .entry
+                    .borrow()
+                    .session
+                    .agent_session_id
+                    .as_deref(),
+                Some("session-one")
+            );
+            assert_eq!(adoption.ensure(&key, None).await.unwrap(), view);
+            assert_eq!(f.adopted.get(), 1);
+            assert_eq!(f.registry.repairs.get(), 1);
+            garcon_ledger::service::TranscriptLedgerService::new(
+                f.store.clone(),
+                Default::default(),
+            )
+            .drain_managed_for_shutdown()
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_adoption_held_in_import_cannot_seed_notify_or_repair_a_same_id_successor() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture_with(root.path(), false, |_, options| {
+                options.store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+            });
+            let old = f.store.register_chat_key(CHAT).unwrap();
+            let (resume, held) = oneshot::channel();
+            f.frozen.hold_next.replace(Some(held));
+            let adoption: &dyn TranscriptViewAdoption = &f.adoption;
+            let mut importing = Box::pin(adoption.ensure(&old, None));
+            assert!(futures::poll!(&mut importing).is_pending());
+            tokio::select! {
+                biased;
+                result = &mut importing => panic!("import settled before release: {result:?}"),
+                () = async {
+                    while f.frozen.calls.get() == 0 { tokio::task::yield_now().await; }
+                } => {}
+            }
+            f.store.delete_chat(&old).await.unwrap();
+            // Keep the registry epoch unchanged: the ledger incarnation is what rejects old work.
+            let successor = f.store.register_chat_key(CHAT).unwrap();
+            let view = f
+                .store
+                .seed_current_view(
+                    &successor,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id("same-id-successor").unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            resume.send(()).unwrap();
+            assert!(matches!(
+                importing.await.unwrap_err().downcast_ref(),
+                Some(garcon_ledger::store::LedgerAdmissionError::Retired)
+            ));
+            assert_eq!(f.adopted.get(), 0);
+            assert_eq!(f.registry.repairs.get(), 0);
+            assert_eq!(f.store.existing_current_view(CHAT).unwrap(), Some(view));
+            garcon_ledger::service::TranscriptLedgerService::new(
+                f.store.clone(),
+                Default::default(),
+            )
+            .drain_managed_for_shutdown()
+            .await
+            .unwrap();
+        })
+        .await;
 }
 
 fn bun(root: &Path, mode: &str) -> String {
