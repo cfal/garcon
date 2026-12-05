@@ -1,4 +1,5 @@
 import { controllerSafetyDependencies, localIntegrationDirectory } from "./safety-dependencies.js";
+import { testSameIdRemovalReceipts } from './same-id-removal-receipts.js';
 import { resolveFileMentionsInCommand } from "../../runtime/projects/file-mentions.ts";
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -246,7 +247,8 @@ function createFixture(overrides = {}) {
     settleTerminal: mock(async () => undefined),
     markPublicTerminal: mock(async () => undefined),
     markInterruptedWithoutRunTerminal: mock(async () => undefined),
-    markChatInterrupted: mock(async () => undefined),
+    captureChatDeletion: mock(() => ({ marker: Symbol(), keys: [] })),
+    settleChatDeletion: mock(async () => undefined),
     ...overrides.commandLedger,
   };
   const searchIndex = {
@@ -1889,11 +1891,13 @@ describe('server event wiring', () => {
     expect(fixture.searchIndex.deleteChat).toHaveBeenCalledWith('chat-1');
     expect(fixture.shareStore.revokeShareByChatId).toHaveBeenCalledWith('chat-1');
     expect(fixture.published).toEqual([{ type: 'chat-session-deleted', chatId: 'chat-1' }]);
-    expect(fixture.commandLedger.markChatInterrupted).toHaveBeenCalledWith(
-      'chat-1',
-      'chat-deleted',
-    );
+    expect(fixture.commandLedger.captureChatDeletion).toHaveBeenCalledWith('chat-1');
+    expect(fixture.commandLedger.settleChatDeletion.mock.calls).toEqual([
+      [fixture.commandLedger.captureChatDeletion.mock.results[0].value],
+    ]);
   });
+
+  testSameIdRemovalReceipts(createFixture);
 
   it('notifies review snapshots when an idle completed review chat is removed', async () => {
     const handleChatRemoved = mock(() => undefined);
@@ -1905,7 +1909,8 @@ describe('server event wiring', () => {
 
     expect(handleChatRemoved).toHaveBeenCalledWith('chat-1');
     expect(handleChatRemoved).toHaveBeenCalledTimes(1);
-    expect(fixture.commandLedger.markChatInterrupted).toHaveBeenCalledWith('chat-1', 'chat-deleted');
+    expect(fixture.commandLedger.captureChatDeletion).toHaveBeenCalledWith('chat-1');
+    expect(fixture.commandLedger.settleChatDeletion).toHaveBeenCalledTimes(1);
   });
 
   it('broadcasts operational notices without entering transcript sequence space', () => {

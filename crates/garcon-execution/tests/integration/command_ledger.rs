@@ -207,7 +207,9 @@ async fn trace(options: &Value, steps: &Value) -> Result<Value, CaseError> {
                 wire(Value::Null)
             }
             "cancelChatDeletion" => result_wire(ledger.cancel_chat_deletion(a(1)?).await),
-            "markChatInterrupted" => result_wire(ledger.mark_chat_interrupted(a(1)?).await),
+            "markChatInterrupted" => {
+                result_wire(ledger.settle_chat_deletion(ledger.capture_chat_deletion(a(1)?)))
+            }
             "unsettledQueueReceiptKeys" => wire(
                 ledger
                     .unsettled_queue_receipt_keys(a(1)?)
@@ -440,7 +442,9 @@ async fn keeps_terminal_turns_private_until_chat_deletion_is_committed() {
         );
         assert_eq!(private.status, CommandLedgerStatus::Finished);
         let expected = if confirmed {
-            ledger.mark_chat_interrupted("chat").await.unwrap();
+            ledger
+                .settle_chat_deletion(ledger.capture_chat_deletion("chat"))
+                .unwrap();
             InterruptionReason::ChatDeleted
         } else {
             ledger.cancel_chat_deletion("chat").await.unwrap();
@@ -451,6 +455,116 @@ async fn keeps_terminal_turns_private_until_chat_deletion_is_committed() {
         assert_eq!(published.status, CommandLedgerStatus::Finished);
         assert!(published.public_terminal_at().is_some());
     }
+}
+
+#[tokio::test]
+async fn deletion_publication_does_not_disarm_a_later_deletions_fence() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    accept(&ledger, "first").await;
+    ledger.begin_chat_deletion("chat");
+    let removed = ledger.capture_chat_deletion("chat");
+    accept(&ledger, "second").await;
+    ledger.begin_chat_deletion("chat");
+    ledger.settle_chat_deletion(removed).unwrap();
+    assert_eq!(
+        ledger
+            .get_turn_record("chat", "first")
+            .await
+            .unwrap()
+            .interruption_reason(),
+        Some(&InterruptionReason::ChatDeleted)
+    );
+    let next = ledger
+        .mark_public_terminal("chat", "second", Some(InterruptionReason::ChatDeleted))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(next.public_terminal_at().is_none());
+    ledger.cancel_chat_deletion("chat").await.unwrap();
+    let next = ledger.get_turn_record("chat", "second").await.unwrap();
+    assert!(next.public_terminal_at().is_some());
+    assert_eq!(
+        next.interruption_reason(),
+        Some(&InterruptionReason::UserStop)
+    );
+}
+
+#[tokio::test]
+async fn captured_deletion_does_not_retarget_a_pre_schedule_retry() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    let first = accept(&ledger, "first").await;
+    ledger
+        .update(
+            &first.key,
+            [
+                Change::Status(CommandLedgerStatus::Failed),
+                Change::Detail(Detail::ErrorCode(Some(
+                    PRE_SCHEDULE_FAILURE_ERROR_CODE.into(),
+                ))),
+            ],
+        )
+        .await
+        .unwrap();
+    ledger.begin_chat_deletion("chat");
+    let removed = ledger.capture_chat_deletion("chat");
+    // A re-admission invalidates the captured record even if its request and turn IDs match.
+    assert!(matches!(
+        ledger
+            .accept(&input("agent-run", "first", Some("first")))
+            .await
+            .unwrap(),
+        LedgerAcceptResult::Accepted { .. }
+    ));
+    ledger.settle_chat_deletion(removed).unwrap();
+    let retry = ledger.get_record(&first.key).await.unwrap();
+    assert_eq!(retry.status, CommandLedgerStatus::Accepted);
+    assert_eq!(retry.interruption_reason(), None);
+    assert!(retry.public_terminal_at().is_none());
+}
+
+#[tokio::test]
+async fn captured_deletion_does_not_retarget_an_evicted_private_terminal() {
+    let ledger = ledger(CommandLedgerOptions {
+        record_limit: Some(0.0),
+        ..Default::default()
+    });
+    let old = accept(&ledger, "first").await;
+    ledger.begin_chat_deletion("chat");
+    let removed = ledger.capture_chat_deletion("chat");
+    // A retained private terminal can be trimmed without public settlement.
+    ledger
+        .update(
+            &old.key,
+            [
+                Change::Status(CommandLedgerStatus::Failed),
+                Change::Detail(Detail::RetainedPrivateTerminal(Some(true))),
+            ],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ledger.get_record(&old.key).await.is_none());
+
+    let successor = accept(&ledger, "first").await;
+    assert_eq!(successor.key, old.key);
+    ledger.settle_chat_deletion(removed).unwrap();
+    assert_eq!(ledger.get_record(&old.key).await, Some(successor));
+}
+
+#[tokio::test]
+async fn captured_deletion_does_not_retarget_an_updated_turn_identity() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    let old = accept(&ledger, "first").await;
+    ledger.begin_chat_deletion("chat");
+    let removed = ledger.capture_chat_deletion("chat");
+    let replacement = ledger
+        .update(&old.key, [Change::TurnId(Some("replacement".into()))])
+        .await
+        .unwrap()
+        .unwrap();
+
+    ledger.settle_chat_deletion(removed).unwrap();
+    assert_eq!(ledger.get_record(&old.key).await, Some(replacement));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -510,7 +624,9 @@ async fn chat_deletion_publishes_all_receipts_before_later_io_reads_them() {
                 tokio::task::spawn_local(async move {
                     peer.write_all(b"x").unwrap();
                     if confirmed {
-                        ledger.mark_chat_interrupted("chat").await.unwrap();
+                        ledger
+                            .settle_chat_deletion(ledger.capture_chat_deletion("chat"))
+                            .unwrap();
                     } else {
                         ledger.cancel_chat_deletion("chat").await.unwrap();
                     }
