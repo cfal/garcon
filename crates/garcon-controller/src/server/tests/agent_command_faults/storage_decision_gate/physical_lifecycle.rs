@@ -479,6 +479,10 @@ async fn delete_keeps_same_id_fenced_through_reader_join_and_trash_rename() {
             }
             assert!(gate.store.register_chat_key(CHAT).is_err());
             assert!(gate.store.reserve_prospective_chat(CHAT).await.is_err());
+            assert_eq!(
+                gate.store.last_run_outcome(CHAT, &old_view).await.unwrap_err().to_string(),
+                "Ledger activity read was retired",
+            );
             release_reader.send(()).unwrap();
             assert!(timeout(WAIT, reader).await.unwrap().unwrap().is_err());
 

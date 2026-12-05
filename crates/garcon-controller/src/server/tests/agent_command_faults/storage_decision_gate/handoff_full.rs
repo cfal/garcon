@@ -76,6 +76,10 @@ async fn prove_handoff_full(disconnect: bool) {
             }
             assert!(!controller.chats().ownership.has_pending(CHAT));
             assert_eq!(std::fs::read(&journal).ok(), journal_before);
+            assert_eq!(
+                gate.store.last_run_outcome(CHAT, &view).await.unwrap_err().to_string(),
+                "Ledger activity read was retired",
+            );
             release_reader.send(()).unwrap();
             assert!(timeout(WAIT, reader).await.unwrap().unwrap().is_err());
 
