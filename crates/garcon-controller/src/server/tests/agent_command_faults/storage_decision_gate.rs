@@ -8,6 +8,7 @@ mod lease_admission;
 mod lifecycle_report;
 mod physical_lifecycle;
 mod sqlite_observer;
+mod stock_warm_writer;
 mod warm;
 mod wire;
 
