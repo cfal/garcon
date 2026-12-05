@@ -376,9 +376,68 @@ async fn failed_physical_close_retains_the_writer_through_delete_retry() {
     .await;
 }
 
+#[tokio::test]
+async fn lost_checkout_return_settles_without_proving_a_close_or_admitting_reuse() {
+    let root = tempfile::tempdir().unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("lost").unwrap();
+            drop(store.ensure_open_pinned(&key).await.unwrap());
+            let ticket = store
+                .begin_checkout(&key, CheckoutReason::HandoffFull)
+                .unwrap();
+            store.wait_checkout(&ticket).await.unwrap();
+            let entry = store.take_entry(&ticket).unwrap().unwrap();
+            let lost = tokio::task::spawn_blocking(move || {
+                drop(entry);
+                panic!("synthetic loss after taking the writer")
+            })
+            .await
+            .unwrap_err();
+            let failure = store.finish_return_lost(ticket, lost).unwrap_err();
+            assert!(failure.is::<LedgerError>());
+            let mut causes = failure.source();
+            assert!(
+                std::iter::from_fn(|| {
+                    let current = causes?;
+                    causes = current.source();
+                    Some(current)
+                })
+                .any(|cause| cause.is::<tokio::task::JoinError>())
+            );
+            assert!(error(store.existing_current_view("lost")).is::<LedgerError>());
+            assert!(error(store.ensure_open_pinned(&key).await).is::<LedgerError>());
+            let drain = store.begin_ledger_drain(DrainMode::Shutdown).unwrap();
+            store.wait_for_ledger_transfers(&drain).await.unwrap();
+            assert_eq!(store.ledger_drain_keys(&drain).unwrap(), [key.clone()]);
+            let close = store.begin_drain_checkout(&drain, &key).unwrap();
+            store.wait_checkout(&close).await.unwrap();
+            assert!(error(store.take_entry(&close)).is::<LedgerError>());
+            store.cancel_checkout(close).unwrap();
+            assert!(store.finish_ledger_drain(drain, Ok(())).is_err());
+        })
+        .await;
+}
+
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters() {
+    const CHILD: &str = "GARCON_TEST_MANAGED_LEDGER_HOLD_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "store::residency::tests::held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters"])
+            .env(CHILD, "1");
+        garcon_cases::child_test::run_passing_child_test(child).await;
+        return;
+    }
     let recorder = crate::storage_gate::Recorder::install();
     managed(async |root, store| {
         let key = store.register_chat_key("target").unwrap();
