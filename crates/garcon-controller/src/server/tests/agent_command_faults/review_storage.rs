@@ -182,6 +182,7 @@ fn seed_two_review_repositories(workspace: &Path, project: &str) -> String {
     let PullRequestReviewNewChatTarget::NewChat(target) = &mut repo.input.target;
     target.agent_id = AGENT.into();
     target.model = MODEL.into();
+    target.permission_mode = garcon_contract::chat_modes::PermissionMode::Default;
     target.project_path = project.into();
     target.agent_settings_by_id = json!({(AGENT): settings()}).into();
     store.update_repository(&repo).unwrap();
@@ -301,7 +302,7 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
             target["apiProviderId"] = json!(new);
             let input = json!({"id":REPOSITORY, "repository":{"target":target,"settings":repo["settings"]}}).to_string();
             let address = controller.address;
-            let request = tokio::task::spawn_local(async move {
+            let mut request = tokio::task::spawn_local(async move {
                 let mut stream = TcpStream::connect(address).await.unwrap();
                 let wire = format!(
                     "PUT /fixture/api/v1/pull-request-reviews/repositories HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{input}",
@@ -312,7 +313,13 @@ async fn provider_deletion_checks_both_review_references_until_a_detached_update
                 stream.read_to_string(&mut reply).await.unwrap();
                 reply
             });
-            timeout(WAIT, entered).await.expect("the review update must reach its real commit").unwrap();
+            tokio::select! {
+                biased;
+                result = timeout(WAIT, entered) => {
+                    result.expect("the review update must reach its real commit").unwrap();
+                }
+                reply = &mut request => panic!("provider update answered before entering the transaction: {}", reply.unwrap()),
+            }
             request.abort();
             assert!(request.await.unwrap_err().is_cancelled());
             let delete = async |id: &str| {
