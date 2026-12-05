@@ -1033,6 +1033,17 @@ describe('OpenCode operation routing', () => {
       requestID: 'provider-child-permission',
       reply: 'once',
     });
+    eventStream.push({
+      id: 'event-child-sibling', type: 'permission.asked',
+      properties: { id: 'per_sibling', sessionID: 'session-child', permission: 'bash', patterns: ['sibling'] },
+    });
+    for (const [sessionID, id, reply] of [
+      ['session-1', 'unrelated-reply', 'reject'],
+      ['session-child', 'child-reply', 'once'],
+      ['session-child', 'duplicate-reply', 'once'],
+    ]) {
+      eventStream.push({ id, type: 'permission.replied', properties: { sessionID, requestID: 'per_sibling', reply } });
+    }
     expect(JSON.stringify(events)).not.toContain('CHILD_OUTPUT_MUST_STAY_HIDDEN');
     expect(diagnostics.warnings).toEqual([]);
 
@@ -1043,6 +1054,12 @@ describe('OpenCode operation routing', () => {
       sessionId: 'session-1',
     });
     await waitFor(() => events.some((event) => event.type === 'run-ended'));
+    const permissions = events.filter(event => event.type === 'permission');
+    expect(permissions.map(event => event.lifecycle.kind)).toEqual(['requested', 'requested', 'cancelled']);
+    expect(permissions[2]).toMatchObject({ runId: 'run-a', lifecycle: {
+      kind: 'cancelled', permissionOccurrenceId: permissions[1].lifecycle.permissionOccurrenceId, reason: 'provider-replied-once',
+    } });
+    expect(permissionReply).toHaveBeenCalledTimes(1);
     eventStream.close();
     await runtime.shutdown();
   });

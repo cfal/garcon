@@ -43,23 +43,26 @@ export function hasOpenCodeResultError(result: unknown): boolean {
   return Boolean(asRecord(result).error);
 }
 
+export function openCodeResultStatus(result: unknown): number | null {
+  const status = asRecord(asRecord(result).response).status;
+  return typeof status === 'number' ? status : null;
+}
+
 export function isOpenCodeNotFoundResult(result: unknown): boolean {
   const record = asRecord(result);
   const error = asRecord(record.error);
   if (error.name === 'NotFoundError') return true;
 
-  const response = asRecord(record.response);
-  if (response.status !== 404) return false;
+  if (openCodeResultStatus(result) !== 404) return false;
 
   return openCodeResultErrorMessage(result, '').toLowerCase().includes('not found');
 }
 
 export function throwOpenCodeResultError(result: unknown, fallback: string): void {
   if (hasOpenCodeResultError(result)) {
-    const response = asRecord(asRecord(result).response);
     throw new OpenCodeSdkResultError(
       openCodeResultErrorMessage(result, fallback),
-      typeof response.status === 'number' ? response.status : null,
+      openCodeResultStatus(result),
     );
   }
 }
