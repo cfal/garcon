@@ -391,8 +391,13 @@ async fn arm_remote_trial<'a>(
             assert_eq!(snapshot["instanceId"], peer.instance);
             assert_eq!(snapshot["availability"], "ready");
 
+            if spec.held && !spec.force_inline {
+                assert!(
+                    !released.load(Ordering::Acquire) && !lookup.is_finished(),
+                    "{direction:?}: remote callback settlements escaped the cold-open hold"
+                );
+            }
             if let Some(settled) = settled {
-                assert!(!released.load(Ordering::Acquire) && !lookup.is_finished());
                 settled.send(()).unwrap();
             }
             assert_eq!(
