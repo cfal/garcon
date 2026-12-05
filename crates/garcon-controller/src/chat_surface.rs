@@ -80,7 +80,7 @@ use garcon_ledger::{
     store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptWatermark},
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
-use garcon_stores::settings::{LocalSettingsStore, LocalSettingsStoreOptions};
+use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
 
 use crate::execution::ExecutionAdoption;
 
@@ -88,7 +88,7 @@ use self::artifacts::TranscriptArtifactRoutes;
 
 pub(crate) struct ChatReadStorage {
     pub registry: Rc<ChatRegistry>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub transcript: TranscriptStorage,
 }
 
@@ -96,13 +96,12 @@ impl ChatReadStorage {
     pub(crate) async fn open(
         workspace: &Path,
         registry_options: ChatRegistryOptions,
-        settings_options: LocalSettingsStoreOptions,
+        settings_options: SettingsStoreOptions,
         ledger_options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
-        let settings =
-            LocalSettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
+        let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
         let transcript =
             TranscriptStorage::open(workspace, &registry, ledger_options, activities).await?;
         Ok(Self {
@@ -208,7 +207,7 @@ pub(crate) struct ChatReadStartup {
     artifacts: Rc<TranscriptArtifactRoutes>,
     fitting: Rc<TokenFittingWorker>,
     pub registry: Rc<ChatRegistry>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub transcript: TranscriptStorage,
     pub adoption: Rc<dyn TranscriptViewAdoption>,
     pub metadata: Rc<MetadataIndex>,
@@ -571,7 +570,7 @@ impl MetadataOutcomeReader for LedgerOutcomes {
     }
 }
 
-struct ListSettings(Rc<LocalSettingsStore>);
+struct ListSettings(Rc<SettingsStore>);
 
 impl ChatListSettings for ListSettings {
     fn pinned_chat_ids(&self) -> Vec<String> {

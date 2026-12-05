@@ -9,10 +9,10 @@ use garcon_contract::ws_events::{
     is_chat_list_invalidation_reason,
 };
 use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
-use garcon_stores::settings::{LocalSettingsStore, SettingsChange};
+use garcon_stores::settings::{SettingsChange, SettingsStore};
 
 pub(super) fn wire_settings_changes(
-    settings: &Rc<LocalSettingsStore>,
+    settings: &Rc<SettingsStore>,
     sockets: &Rc<BrowserSockets>,
 ) -> Subscription {
     let sockets = Rc::downgrade(sockets);

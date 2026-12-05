@@ -172,7 +172,7 @@ mod tests {
         registry_contracts::ChatRegistryEntry,
     };
     use garcon_contract::chat_id::ChatId;
-    use garcon_stores::settings::LocalSettingsStore;
+    use garcon_stores::settings::SettingsStore;
     use serde_json::json;
 
     const A: &str = "1000000000000001";
@@ -199,7 +199,7 @@ mod tests {
         }
     }
 
-    struct StoredSettings(Rc<LocalSettingsStore>);
+    struct StoredSettings(Rc<SettingsStore>);
 
     impl ChatListSettings for StoredSettings {
         fn pinned_chat_ids(&self) -> Vec<String> {
@@ -332,8 +332,8 @@ mod tests {
         garcon_js::json::from_slice(body).unwrap()
     }
 
-    async fn seeded_settings(dir: &std::path::Path) -> Rc<LocalSettingsStore> {
-        LocalSettingsStore::open(dir.to_str().unwrap(), Default::default())
+    async fn seeded_settings(dir: &std::path::Path) -> Rc<SettingsStore> {
+        SettingsStore::open(dir.to_str().unwrap(), Default::default())
             .await
             .unwrap()
     }

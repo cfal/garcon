@@ -68,7 +68,7 @@ use garcon_stores::{
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
     preambles::store::PreambleStore,
-    settings::LocalSettingsStore,
+    settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -142,7 +142,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) routes: RouteMap<Route>,
     pub(crate) fork_handoff: ForkHandoffRoutes,
     pub(crate) search_routes: RouteMap<Route>,
-    pub(crate) settings: Rc<LocalSettingsStore>,
+    pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) boards: Rc<ChatBoardService>,

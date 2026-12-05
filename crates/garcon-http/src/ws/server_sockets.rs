@@ -16,7 +16,7 @@ use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_base::subscription::Subscription;
 use garcon_contract::ws_events::{SessionWsMessage, WsFaultMessage};
 use garcon_js::{Clock, Number, json};
-use garcon_stores::auth::service::LocalAuthService;
+use garcon_stores::auth::service::AuthService;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
 use tokio::time::{Instant, sleep_until};
@@ -153,7 +153,7 @@ pub struct BrowserSockets {
 impl BrowserSockets {
     pub fn new_with_chat_services(
         options: BrowserSocketOptions,
-        auth: Rc<LocalAuthService>,
+        auth: Rc<AuthService>,
         instance_id: String,
         clock: Rc<dyn Clock>,
         chat: BrowserChatServices,
@@ -175,13 +175,13 @@ impl BrowserSockets {
 
     pub(crate) fn with_handler(
         options: BrowserSocketOptions,
-        auth: Rc<LocalAuthService>,
+        auth: Rc<AuthService>,
         primary: Rc<dyn PrimaryRequests>,
     ) -> Result<Rc<Self>, Box<dyn Error>> {
         let admission = WebSocketAdmissionController::new(options.max_clients)?;
         let sockets = Rc::new(Self {
             auth: BrowserAuth {
-                service: auth.shared(),
+                service: auth,
                 disabled: options.auth_disabled,
             },
             delivery: PrimarySocketDelivery::new(options.limits.backpressure_bytes),
@@ -195,7 +195,7 @@ impl BrowserSockets {
             server_logger: Rc::new(create_logger("server")),
         });
         let weak = Rc::downgrade(&sockets);
-        let stop = auth.on_change(Rc::new(move |_| {
+        let stop = sockets.auth.service.store.on_change(Rc::new(move |_| {
             if let Some(sockets) = weak.upgrade() {
                 sockets
                     .delivery
@@ -594,7 +594,7 @@ mod tests {
     struct Fixture {
         address: SocketAddr,
         sockets: Rc<BrowserSockets>,
-        auth: Rc<LocalAuthService>,
+        auth: Rc<AuthService>,
         shutdown: CancellationToken,
         listener: JoinHandle<()>,
         _root: tempfile::TempDir,
@@ -606,7 +606,7 @@ mod tests {
                 auth_disabled,
                 base_path,
                 max_clients,
-                std::sync::Arc::new(JsonFileStore::default()),
+                Rc::new(JsonFileStore::default()),
             )
             .await
         }
@@ -615,7 +615,7 @@ mod tests {
             auth_disabled: bool,
             base_path: &str,
             max_clients: usize,
-            writer: std::sync::Arc<dyn AuthWriter>,
+            writer: Rc<dyn AuthWriter>,
         ) -> Self {
             Self::with_primary(
                 auth_disabled,
@@ -631,7 +631,7 @@ mod tests {
             auth_disabled: bool,
             base_path: &str,
             max_clients: usize,
-            writer: std::sync::Arc<dyn AuthWriter>,
+            writer: Rc<dyn AuthWriter>,
             primary: Rc<dyn PrimaryRequests>,
         ) -> Self {
             Self::with_routes(
@@ -650,13 +650,13 @@ mod tests {
             auth_disabled: bool,
             base_path: &str,
             max_clients: usize,
-            writer: std::sync::Arc<dyn AuthWriter>,
+            writer: Rc<dyn AuthWriter>,
             primary: Rc<dyn PrimaryRequests>,
             executor: Option<Rc<ExecutorSockets>>,
             max_message_bytes: usize,
         ) -> Self {
             let root = tempfile::tempdir().unwrap();
-            let clock = std::sync::Arc::new(SystemClock);
+            let clock: Rc<dyn Clock> = Rc::new(SystemClock);
             let store = AuthAccountStore::open_with_writer(
                 root.path().join("auth.json").to_string_lossy().into_owned(),
                 clock.clone(),
@@ -664,10 +664,10 @@ mod tests {
             )
             .await
             .unwrap();
-            let auth = Rc::new(LocalAuthService::new(
+            let auth = Rc::new(AuthService::new(
                 store,
                 AuthTokens::new("30d".into(), clock.clone()),
-                std::sync::Arc::new(BunPasswords),
+                Rc::new(BunPasswords),
                 clock,
             ));
             let closing = Rc::new(Cell::new(false));
@@ -696,7 +696,7 @@ mod tests {
                     server_instance_id: None,
                     shutting_down: closing,
                 },
-                Rc::new(HttpAuthentication::new(auth.shared())),
+                Rc::new(HttpAuthentication::new(auth.clone())),
             )
             .with_browser_sockets(sockets.clone());
             if let Some(executor) = executor {
@@ -750,6 +750,7 @@ mod tests {
 
         async fn revoke(&self, claims: &VerifiedAuthClaims) -> Result<(), Box<dyn Error>> {
             self.auth
+                .store
                 .revoke_session(&claims.identity.owner_key, &claims.identity.session_id)
                 .await
         }
@@ -942,7 +943,7 @@ mod tests {
                     true,
                     "",
                     1,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     Rc::new(handler),
                 )
                 .await;
@@ -997,7 +998,7 @@ mod tests {
             true,
             "",
             1,
-            std::sync::Arc::new(JsonFileStore::default()),
+            Rc::new(JsonFileStore::default()),
             Rc::new(CompressionProbe),
         )
         .await;
@@ -1087,7 +1088,7 @@ mod tests {
             auth_disabled,
             base_path,
             1,
-            std::sync::Arc::new(JsonFileStore::default()),
+            Rc::new(JsonFileStore::default()),
             primary,
             Some(executor),
             1024,
@@ -1308,7 +1309,7 @@ mod tests {
                     true,
                     "",
                     1,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     handler.clone(),
                 )
                 .await;
@@ -1416,7 +1417,7 @@ mod tests {
                     true,
                     "",
                     1,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     Rc::new(primary),
                 )
                 .await;
@@ -1576,7 +1577,7 @@ mod tests {
                     true,
                     "",
                     1,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     handler.clone(),
                 )
                 .await;
@@ -1679,7 +1680,7 @@ mod tests {
                     true,
                     "",
                     2,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     handler.clone(),
                 )
                 .await;
@@ -1736,7 +1737,7 @@ mod tests {
                     true,
                     "",
                     1,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     handler.clone(),
                 )
                 .await;
@@ -1830,7 +1831,7 @@ mod tests {
                     true,
                     "",
                     1,
-                    std::sync::Arc::new(JsonFileStore::default()),
+                    Rc::new(JsonFileStore::default()),
                     Rc::new(LocalEcho),
                 )
                 .await;
@@ -2095,7 +2096,7 @@ mod tests {
 
     #[derive(Default)]
     struct UncertainSessionWriter {
-        armed: std::sync::atomic::AtomicBool,
+        armed: Cell<bool>,
         inner: JsonFileStore,
     }
 
@@ -2103,9 +2104,7 @@ mod tests {
     impl AuthWriter for UncertainSessionWriter {
         async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
             AuthWriter::write(&self.inner, path, value).await?;
-            if self.armed.load(std::sync::atomic::Ordering::Relaxed)
-                && path.ends_with("auth-sessions.json")
-            {
+            if self.armed.get() && path.ends_with("auth-sessions.json") {
                 return Err(AuthWriteFailure { renamed: true });
             }
             Ok(())
@@ -2118,15 +2117,13 @@ mod tests {
 
         LocalSet::new()
             .run_until(async {
-                let writer = std::sync::Arc::new(UncertainSessionWriter::default());
+                let writer = Rc::new(UncertainSessionWriter::default());
                 let fixture = Fixture::with_writer(false, "", 1, writer.clone()).await;
                 let (token, claims) = fixture.register().await;
                 let headers = format!("{HANDSHAKE}Authorization: Bearer {token}\r\n");
                 let (mut stream, head) = upgrade_wire(fixture.address, "/ws", &headers).await;
                 assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
-                writer
-                    .armed
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                writer.armed.set(true);
                 assert!(fixture.revoke(&claims).await.is_err());
                 let expected = b"\x88\x1a\x0f\xa2AUTH_STORAGE_UNAVAILABLE";
                 let mut frame = [0; 28];
@@ -2149,7 +2146,7 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 for at_open in [true, false] {
-                    let writer = std::sync::Arc::new(UncertainSessionWriter::default());
+                    let writer = Rc::new(UncertainSessionWriter::default());
                     let fixture = Fixture::with_writer(false, "", 1, writer.clone()).await;
                     let (token, claims) = fixture.register().await;
                     let expected = (0x88, b"\x0f\xa2AUTH_STORAGE_UNAVAILABLE".to_vec());
@@ -2159,9 +2156,7 @@ mod tests {
                             .admission
                             .try_reserve(Uuid::new_v4())
                             .unwrap();
-                        writer
-                            .armed
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        writer.armed.set(true);
                         assert!(fixture.revoke(&claims).await.is_err());
                         let (server, mut client) = tokio::io::duplex(1024);
                         let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
@@ -2183,9 +2178,7 @@ mod tests {
                         let (mut stream, head) =
                             upgrade_wire(fixture.address, "/ws", &headers).await;
                         assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
-                        writer
-                            .armed
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        writer.armed.set(true);
                         assert!(fixture.revoke(&claims).await.is_err());
                         stream
                             .write_all(&client_frame(1, b"must not echo"))

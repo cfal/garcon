@@ -134,9 +134,7 @@ impl Fixture {
         })
         .await
         .unwrap();
-        let settings = LocalSettingsStore::open(root, Default::default())
-            .await
-            .unwrap();
+        let settings = SettingsStore::open(root, Default::default()).await.unwrap();
         ApiProviderAssignmentStore::initialize_fresh_workspace(workspace.path())
             .await
             .unwrap();

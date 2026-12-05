@@ -1,13 +1,13 @@
 //! Ports `legacy/server/controller/settings/saved-search-store.ts`.
 
-use std::{collections::HashMap, error::Error};
+use std::{collections::HashMap, error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 use serde_json::Value;
 
 use super::{
-    SavedChatSearch,
+    SavedChatSearch, SettingsStore,
     order_helpers::{apply_window_reorder, validate_window_reorder},
     store::Mutation,
 };
@@ -24,13 +24,13 @@ pub struct SavedSearchPatch {
     pub updated_at: Option<String>,
 }
 
-impl_settings! { [Owner]
+impl SettingsStore {
     pub fn saved_searches(&self) -> Vec<SavedChatSearch> {
         self.snapshot().saved_chat_searches.clone()
     }
 
     pub async fn add_saved_search(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         search: SavedChatSearch,
     ) -> Result<SavedChatSearch> {
         self.mutate_detached(move |settings| {
@@ -54,7 +54,7 @@ impl_settings! { [Owner]
     }
 
     pub async fn update_saved_search(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         id: String,
         patch: SavedSearchPatch,
     ) -> Result<SavedChatSearch> {
@@ -98,7 +98,7 @@ impl_settings! { [Owner]
         .await
     }
 
-    pub async fn remove_saved_search(self: &Owner<Self>, id: String) -> Result<bool> {
+    pub async fn remove_saved_search(self: &Rc<Self>, id: String) -> Result<bool> {
         self.mutate_detached(move |settings| {
             let before = settings.saved_chat_searches.len();
             settings.saved_chat_searches.retain(|entry| entry.id != id);
@@ -111,7 +111,7 @@ impl_settings! { [Owner]
     }
 
     pub async fn reorder_saved_searches(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         old_order: &Value,
         new_order: &Value,
     ) -> Result<std::result::Result<(), &'static str>> {
@@ -147,14 +147,12 @@ impl_settings! { [Owner]
 
 #[cfg(test)]
 mod tests {
-    use crate::settings::LocalSettingsStore;
-    use std::rc::Rc;
     use std::{path::Path, process::Command};
 
     use serde_json::json;
 
     use super::*;
-    use crate::settings::LocalSettingsStoreOptions;
+    use crate::settings::SettingsStoreOptions;
 
     fn bun(action: &str, path: &Path) -> Value {
         let result = Command::new("bun")
@@ -180,9 +178,9 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let before = bun("write", root.path());
-                let store = LocalSettingsStore::open(
+                let store = SettingsStore::open(
                     root.path().to_str().unwrap(),
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                 )
                 .await
                 .unwrap();
@@ -256,8 +254,8 @@ mod tests {
         }
     }
 
-    async fn open(root: &Path) -> Rc<LocalSettingsStore> {
-        LocalSettingsStore::open(root.to_str().unwrap(), LocalSettingsStoreOptions::default())
+    async fn open(root: &Path) -> Rc<SettingsStore> {
+        SettingsStore::open(root.to_str().unwrap(), SettingsStoreOptions::default())
             .await
             .unwrap()
     }

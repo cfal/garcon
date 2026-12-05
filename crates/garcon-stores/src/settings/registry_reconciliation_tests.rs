@@ -1,4 +1,3 @@
-use crate::settings::LocalSettingsStore;
 use std::{cell::Cell, path::Path, process::Command, rc::Rc};
 
 use garcon_cases::{CaseError, replay};
@@ -7,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::fs;
 
 use super::*;
-use crate::settings::LocalSettingsStoreOptions;
+use crate::settings::SettingsStoreOptions;
 
 const ORACLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -94,9 +93,9 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
     let [a, b, c, d] = IDS;
     let known = IDS.map(str::to_owned);
     let bun_before = run_bun("write", bun_root.path());
-    let store = LocalSettingsStore::open(
+    let store = SettingsStore::open(
         bun_root.path().to_str().unwrap(),
-        LocalSettingsStoreOptions::default(),
+        SettingsStoreOptions::default(),
     )
     .await
     .unwrap();
@@ -126,7 +125,7 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
     assert_eq!(persisted["remoteSettingsVersion"], 8);
 
     let directory = rust_root.path().to_str().unwrap();
-    let store = LocalSettingsStore::open(directory, LocalSettingsStoreOptions::default())
+    let store = SettingsStore::open(directory, SettingsStoreOptions::default())
         .await
         .unwrap();
     store.save_settings(&json!({
@@ -135,7 +134,7 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
     })).await.unwrap();
     assert_eq!(settings_order(&store.snapshot()), bun_before);
     assert_eq!(run_bun("reconcile", rust_root.path()), expected);
-    let reopened = LocalSettingsStore::open(directory, LocalSettingsStoreOptions::default())
+    let reopened = SettingsStore::open(directory, SettingsStoreOptions::default())
         .await
         .unwrap();
     assert_eq!(settings_order(&reopened.snapshot()), expected);
@@ -144,9 +143,9 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
 #[tokio::test]
 async fn duplicates_within_one_group_do_not_alone_trigger_a_write() {
     let root = tempfile::tempdir().unwrap();
-    let store = LocalSettingsStore::open(
+    let store = SettingsStore::open(
         root.path().to_str().unwrap(),
-        LocalSettingsStoreOptions::default(),
+        SettingsStoreOptions::default(),
     )
     .await
     .unwrap();

@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    sync::Arc,
     time::Duration,
 };
 
@@ -11,9 +10,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, SystemClock};
-use garcon_stores::{
-    settings::LocalSettingsStoreOptions, telegram_settings_store::TelegramBotIdentity,
-};
+use garcon_stores::{settings::SettingsStoreOptions, telegram_settings_store::TelegramBotIdentity};
 use serde_json::{Value, json};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -22,7 +19,7 @@ use tokio::{
 
 use super::*;
 
-struct Source(Rc<LocalTelegramSettingsStore>);
+struct Source(Rc<TelegramSettingsStore>);
 
 #[async_trait(?Send)]
 impl RemoteSettingsSource for Source {
@@ -53,16 +50,16 @@ impl RemoteSettingsSource for Source {
 async fn setup(
     dir: &std::path::Path,
 ) -> (
-    Rc<LocalSettingsStore>,
-    Rc<LocalTelegramSettingsStore>,
+    Rc<SettingsStore>,
+    Rc<TelegramSettingsStore>,
     Rc<TelegramNotifier>,
 ) {
     let dir = dir.to_str().unwrap();
-    let settings = LocalSettingsStore::open(dir, LocalSettingsStoreOptions::default())
+    let settings = SettingsStore::open(dir, SettingsStoreOptions::default())
         .await
         .unwrap();
     let telegram = Rc::new(
-        LocalTelegramSettingsStore::open(dir, Arc::new(SystemClock))
+        TelegramSettingsStore::open(dir, Rc::new(SystemClock))
             .await
             .unwrap(),
     );

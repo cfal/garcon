@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::rc::Rc;
 
 use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::get_token_from_request;
@@ -15,11 +15,11 @@ use crate::http_route_types::{
 use crate::listener::HttpRequest;
 
 pub struct HttpAuthentication {
-    service: Arc<AuthService>,
+    service: Rc<AuthService>,
 }
 
 impl HttpAuthentication {
-    pub fn new(service: Arc<AuthService>) -> Self {
+    pub fn new(service: Rc<AuthService>) -> Self {
         Self { service }
     }
 }
@@ -112,7 +112,6 @@ pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use std::rc::Rc;
     use std::task::Poll;
 
     use bytes::Bytes;
@@ -133,14 +132,14 @@ mod tests {
     const CAPABILITY: &str = "garcon_local_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     async fn authentication(root: &std::path::Path) -> HttpAuthentication {
-        let clock = Arc::new(ManualClock::new(1_700_000_000_000));
+        let clock = Rc::new(ManualClock::new(1_700_000_000_000));
         let store = AuthAccountStore::open(root.to_str().unwrap(), clock.clone())
             .await
             .unwrap();
-        HttpAuthentication::new(Arc::new(AuthService::new(
+        HttpAuthentication::new(Rc::new(AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
-            Arc::new(BunPasswords),
+            Rc::new(BunPasswords),
             clock,
         )))
     }

@@ -1,5 +1,7 @@
 //! Ports `legacy/server/controller/lib/websocket-auth.ts`.
 
+use std::rc::Rc;
+
 use garcon_base::domain_error::DomainError;
 use garcon_base::http_body::{fetch_header_value, get_token_from_request};
 use garcon_contract::ws_auth::{
@@ -24,7 +26,7 @@ pub(crate) struct BrowserClose {
 }
 
 pub(crate) struct BrowserAuth {
-    pub(crate) service: std::sync::Arc<AuthService>,
+    pub(crate) service: Rc<AuthService>,
     pub(crate) disabled: bool,
 }
 

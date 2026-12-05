@@ -1,4 +1,4 @@
-use std::{error::Error, future::ready, pin::pin, task::Poll};
+use std::{cell::RefCell, error::Error, future::ready, pin::pin, task::Poll};
 
 use garcon_base::json_file_store::JsonFileStore;
 use garcon_contract::auth::{AuthSessionResponse, parse_auth_session_response};
@@ -23,8 +23,6 @@ use crate::{
     listener::RequestBody,
 };
 
-use std::sync::{Arc, Mutex};
-
 use super::*;
 
 const PEER: ([u8; 4], u16) = ([127, 0, 0, 1], 12345);
@@ -48,12 +46,12 @@ struct WriteGate {
 }
 
 #[derive(Default)]
-struct Writer(Mutex<Option<WriteGate>>);
+struct Writer(RefCell<Option<WriteGate>>);
 
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for Writer {
     async fn write(&self, path: &str, data: &Value) -> Result<(), AuthWriteFailure> {
-        let gate = self.0.lock().unwrap().take();
+        let gate = self.0.borrow_mut().take();
         AuthWriter::write(&JsonFileStore::default(), path, data).await?;
         if let Some(gate) = gate {
             gate.persisted.send(()).unwrap();
@@ -66,8 +64,8 @@ impl AuthWriter for Writer {
 
 struct Fixture {
     root: tempfile::TempDir,
-    writer: Arc<Writer>,
-    service: Rc<LocalAuthService>,
+    writer: Rc<Writer>,
+    service: Rc<AuthService>,
     auth_routes: Rc<AuthRoutes>,
     routes: RouteMap<Route>,
     auth: HttpAuthentication,
@@ -76,8 +74,8 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let clock = Arc::new(ManualClock::new(1_700_000_000_000));
-        let writer = Arc::new(Writer::default());
+        let clock = Rc::new(ManualClock::new(1_700_000_000_000));
+        let writer = Rc::new(Writer::default());
         let store = AuthAccountStore::open_with_writer(
             root.path().join("auth.json").to_str().unwrap().to_owned(),
             clock.clone(),
@@ -85,15 +83,15 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let service = Rc::new(LocalAuthService::new(
+        let service = Rc::new(AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
-            Arc::new(FixturePasswords),
+            Rc::new(FixturePasswords),
             clock,
         ));
         let auth_routes = AuthRoutes::new(service.clone(), false, false).unwrap();
         let routes = create_auth_routes(&auth_routes);
-        let auth = HttpAuthentication::new(service.shared());
+        let auth = HttpAuthentication::new(service.clone());
         Self {
             root,
             writer,
@@ -181,10 +179,10 @@ async fn auth_reads_that_straddle_an_uncertain_write_preserve_the_storage_fence(
             let claims = browser_claims(Some(principal.clone())).unwrap();
             let (persisted, persisted_rx) = oneshot::channel();
             let (settle, settle_rx) = oneshot::channel();
-            *fixture.writer.0.lock().unwrap() = Some(WriteGate {
+            fixture.writer.0.replace(Some(WriteGate {
                 persisted,
                 settle: settle_rx,
-            });
+            }));
             let (fenced, fence) = oneshot::channel();
             let change =
                 async {
@@ -280,10 +278,10 @@ async fn logout_takes_the_guard_inline_but_awaits_before_starting_the_write() {
             let registered = fixture.register().await;
             let (persisted, written) = oneshot::channel();
             let (settle, outcome) = oneshot::channel();
-            *fixture.writer.0.lock().unwrap() = Some(WriteGate {
+            fixture.writer.0.replace(Some(WriteGate {
                 persisted,
                 settle: outcome,
-            });
+            }));
             let logout =
                 || fixture.call(Method::POST, "logout", None, Some(&registered.token), b"");
             let mut first = pin!(logout());
@@ -293,7 +291,7 @@ async fn logout_takes_the_guard_inline_but_awaits_before_starting_the_write() {
                 "logout must take the guard before a later request can enter"
             );
             assert!(
-                fixture.writer.0.lock().unwrap().is_some(),
+                fixture.writer.0.borrow().is_some(),
                 "logout must suspend at token verification before entering the writer"
             );
             let (status, body) = logout().await;

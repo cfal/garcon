@@ -37,13 +37,13 @@ use garcon_ledger::{
     service::TranscriptLedgerService,
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 
 use crate::execution::ExecutionHandles;
 
 pub(super) struct ChatControlServices<'a> {
     pub ownership: &'a Rc<AgentOwnershipJournal>,
-    pub settings: &'a Rc<LocalSettingsStore>,
+    pub settings: &'a Rc<SettingsStore>,
     pub feeds: &'a Rc<ChatTransientFeedStore>,
     pub last_selected: &'a Rc<InMemoryLastSelectedChatState>,
     pub clear: &'a Rc<TranscriptClearService>,

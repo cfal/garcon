@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use garcon_stores::auth::passwords::{BunPasswords, Passwords};
 use garcon_stores::auth::sessions::{
@@ -95,7 +95,7 @@ async fn original_and_rust_share_auth_and_session_files_passwords_and_tokens() {
         .await
         .unwrap();
     let fixture: FromBun = garcon_js::json::from_slice(&bytes).unwrap();
-    let clock = Arc::new(ManualClock::new(1_700_000_000_000));
+    let clock = Rc::new(ManualClock::new(1_700_000_000_000));
     let store = AuthAccountStore::open(root.path().to_str().unwrap(), clock.clone())
         .await
         .unwrap();
