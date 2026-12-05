@@ -1125,7 +1125,7 @@ mod close_tests {
         let healthy = initialize(&store, "healthy");
 
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        let error = store.delete_chat("evicted").unwrap_err();
+        let error = store.delete_chat_unmanaged("evicted").unwrap_err();
         assert_eq!(
             error
                 .downcast_ref::<SqliteError>()
@@ -1139,7 +1139,7 @@ mod close_tests {
         assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
 
         drop(held);
-        store.delete_chat("evicted").unwrap();
+        store.delete_chat_unmanaged("evicted").unwrap();
         assert_eq!(attempts.load(Ordering::Relaxed), 3);
         assert!(!root.path().join("evicted").exists());
     }
@@ -1264,7 +1264,7 @@ mod close_tests {
         initialize(&store, "deleted");
         let attempts = deny_passive_checkpoint(&store, "deleted");
 
-        store.delete_chat("deleted").unwrap();
+        store.delete_chat_unmanaged("deleted").unwrap();
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
         assert!(!root.path().join("deleted").exists());
     }

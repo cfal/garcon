@@ -2,13 +2,18 @@ use std::{
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 
-use crate::{directories::private_directory_builder, sqlite_operations::LedgerResult};
+use crate::{
+    directories::private_directory_builder, errors::LedgerError, sqlite_operations::LedgerResult,
+};
 
-use super::{LOGGER, TranscriptLedgerStore, is_chat_directory_name, validate_chat_directory_name};
+use super::{
+    LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name, validate_chat_directory_name,
+};
 
 const TRASH_DIRECTORY: &str = ".trash";
 
@@ -75,7 +80,16 @@ impl TranscriptLedgerStore {
         result
     }
 
-    pub fn delete_chat(&self, chat_id: &str) -> LedgerResult<()> {
+    pub async fn delete_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
+        self.delete_chat_unmanaged(key.chat_id())
+    }
+
+    pub fn delete_chat_unmanaged(&self, chat_id: &str) -> LedgerResult<()> {
+        if self.uses_managed_residency() {
+            return Err(
+                LedgerError::Ledger("Managed ledger deletion is unavailable".into()).into(),
+            );
+        }
         self.require_open()?;
         validate_chat_directory_name(chat_id)?;
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);

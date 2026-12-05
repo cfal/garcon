@@ -254,7 +254,7 @@ async fn keeps_a_deleted_chat_sink_fenced_when_the_same_chat_id_is_recreated() {
         let f = Fixture::new();
         f.sink.publish(rows("deleted output")).unwrap();
         f.service.close_chat(CHAT).unwrap();
-        f.store.delete_chat(CHAT).unwrap();
+        f.store.delete_chat_unmanaged(CHAT).unwrap();
         initialize(&f.store, CHAT, VIEW, &[]);
         let replacement = f.service.open_producer(CHAT, OWNER).unwrap().sink();
 
@@ -1031,7 +1031,7 @@ async fn assert_permission_fenced(fence: PermissionFence) {
         }
         PermissionFence::ChatDeletion => {
             fixture.service.close_chat(CHAT).unwrap();
-            fixture.store.delete_chat(CHAT).unwrap();
+            fixture.store.delete_chat_unmanaged(CHAT).unwrap();
             &[]
         }
         PermissionFence::RunEnded => {
