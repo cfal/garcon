@@ -139,6 +139,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       assert.equal(cellSummary.trials, cellTrials.length, `${path}: wrong summary trial count`);
       const reports = record(cellSummary.probes, `${path}/reported probes`);
       keys(Object.keys(reports), [...families], path);
+      const inlineBaseline = lifecycle?.expectedInline.includes(kind) === true;
       const trialScores = cellTrials.map(({ raw: trial, id }) => {
         const label = `${path}/${id}`;
         const entry = integer(trial.enteredUs, `${label}/enteredUs`);
@@ -153,7 +154,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
         const enteredOnLoop = !historical && flag(sqlite.enteredOnLoop, `${label}/sqlite/enteredOnLoop`);
         const forcedInline = !historical && flag(sqlite.forcedInline, `${label}/sqlite/forcedInline`);
         assert(!forcedInline || (enteredOnLoop && held && kind === inline), `${label}: contradictory inline dispatch receipt`);
-        const wrongThread = enteredOnLoop && kind !== 'warm_writer' && !forcedInline;
+        const wrongThread = inlineBaseline ? !enteredOnLoop : enteredOnLoop && kind !== 'warm_writer' && !forcedInline;
         const samples = record(trial.probes, `${label}/probes`);
         const claimed = record(trial.counts, `${label}/counts`);
         keys(Object.keys(samples), [...families], label);
@@ -223,7 +224,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const stockWriterWaitTrials = trialScores.filter(trial => trial.stockWriterWait).map(trial => trial.trial);
       const pass = stalls.length === 0 && wrongThreadTrials.length === 0 && probes.every(probe => probe.pass);
       const expectedRed = isStockWriterCell({ kind, held }) ? 'stock-writer-lock'
-        : held && lifecycle?.expectedInline.includes(kind) ? 'inline-baseline' : null;
+        : held && inlineBaseline ? 'inline-baseline' : null;
       const accepted = expectedRed === 'stock-writer-lock' ? !pass && stockWriterWaitTrials.length === 10
         : expectedRed === 'inline-baseline' ? !pass && trialScores.every(trial => trial.inlineBlock && !trial.forcedInline)
         : pass;

@@ -272,7 +272,7 @@ function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Pla
   const report = fixture(os, sample => plant?.(sample) ?? (sample.held && inventory.expectedInline.includes(sample.kind)
     ? { completedUs: sample.release + 1000 } : undefined), true, inventory.kinds);
   for (const trial of report.held_io) {
-    if (trial.held && inventory.expectedInline.includes(trial.kind)) trial.sqlite.enteredOnLoop = true;
+    if (inventory.expectedInline.includes(trial.kind)) trial.sqlite.enteredOnLoop = true;
   }
   const shutdownLease = inventory.shutdown ? ['normal', 'dropped-waiter', 'startup-unwind', 'terminal-close-failure'].map(scenario => ({
     scenario, enteredUs: 1, deniedUs: 3, releasedUs: 4, retiredUs: 5, acquiredUs: 6, reopenedUs: 7, denial: 'in-use',
@@ -329,6 +329,8 @@ test('an integrated operation cannot retain its inline baseline classification',
   expect(baseline.results[0]!.cells.find(cell => cell.held && cell.kind === 'Idle eviction')).toMatchObject({
     pass: false, expectedRed: 'inline-baseline', accepted: true,
   });
+  const unlocked = baseline.results[0]!.cells.find(cell => !cell.held && cell.kind === 'Idle eviction');
+  expect(unlocked).toMatchObject({ pass: true, expectedRed: null, inlineTrials: [1, 2, 3] });
   expect(scoreServingPair(linux, windows, false, null, integrated).lifecyclePass).toBe(false);
   const healthy = lifecycleFixture('linux', integrated);
   const lostProbe = lifecycleFixture('windows', before, sample => sample.held && sample.kind === 'Idle eviction' &&
