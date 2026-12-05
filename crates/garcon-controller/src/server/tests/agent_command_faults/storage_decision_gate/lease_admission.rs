@@ -277,8 +277,10 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
         .await;
 }
 
-const COLD: &str = "1111111111111113";
+pub(super) const COLD: &str = "1111111111111180";
 const NEXT: &str = "Synthetic row immediately after the embedded start command";
+pub(super) mod remote;
+
 pub(super) const LEASE_CELL: &str = "Lease and synchronous callback admission";
 const LOCAL: &[TrialVariant] = &[TrialVariant {
     name: "local",
