@@ -21,6 +21,7 @@ const KIB: usize = 1024;
 pub struct ReviewCommit {
     pub revision: u64,
     pub references: Option<ReferenceDelta>,
+    pub defer_scan_invalidation: bool,
 }
 
 pub enum ReferenceDelta {
@@ -231,6 +232,23 @@ impl ReviewPermit {
         + Send
         + 'static,
     ) -> Result<impl Future<Output = Result<T>>> {
+        self.write_with_publication(false, write)
+    }
+
+    pub fn write_scan<T: Send + 'static>(
+        self,
+        write: impl FnOnce(&PullRequestReviewStore) -> Result<T> + Send + 'static,
+    ) -> Result<impl Future<Output = Result<T>>> {
+        self.write_with_publication(true, move |store, _| write(store))
+    }
+
+    fn write_with_publication<T: Send + 'static>(
+        self,
+        defer_scan_invalidation: bool,
+        write: impl FnOnce(&PullRequestReviewStore, &mut Option<ReferenceDelta>) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<impl Future<Output = Result<T>>> {
         self.submit(move |store| {
             let before = match store.revision() {
                 Ok(revision) => revision,
@@ -247,6 +265,7 @@ impl ReviewPermit {
                 .map(|revision| ReviewCommit {
                     revision,
                     references,
+                    defer_scan_invalidation,
                 });
             (result, committed)
         })

@@ -160,3 +160,88 @@ async fn provider_predicate_fails_closed_on_projection_unwind_and_worker_loss() 
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_read_during_a_scan_does_not_consume_the_final_status_revision() {
+    use garcon_contract::pull_request_reviews::{
+        PullRequestAutoReviewStatus as Status, PullRequestReviewScanStatus,
+    };
+    use garcon_stores::pull_request_reviews::store::PullRequestReviewStore;
+
+    LocalSet::new()
+        .run_until(async {
+            for observe in [None, Some(false), Some(true)] {
+                let root = tempfile::tempdir().unwrap();
+                let storage = ReviewStorage::open(root.path(), NOW).await.unwrap();
+                connect(&storage, "repo").await;
+                let notices = Rc::new(RefCell::new(Vec::new()));
+                let status = Rc::new(Cell::new(Status::Off));
+                storage.bind_invalidation(Rc::new({
+                    let (notices, status) = (notices.clone(), status.clone());
+                    move |revision| {
+                        notices.borrow_mut().push((revision, status.get()));
+                        Ok(())
+                    }
+                }));
+                storage
+                    .db
+                    .reserve_settlement(NormalPayload::Small)
+                    .await
+                    .unwrap()
+                    .write_scan(|store| {
+                        let mut captured = scan(None);
+                        captured.status = PullRequestReviewScanStatus::Pending;
+                        store.record_scan("repo", &captured, None)
+                    })
+                    .unwrap()
+                    .await
+                    .unwrap();
+                assert!(notices.borrow().is_empty());
+
+                let read = async || {
+                    let rows = storage
+                        .db
+                        .reserve_settlement(NormalPayload::Snapshot)
+                        .await
+                        .unwrap()
+                        .read(PullRequestReviewStore::snapshot_rows)
+                        .unwrap()
+                        .await
+                        .unwrap();
+                    (storage.serve_snapshot_revision(rows.revision), status.get())
+                };
+                let before = if let Some(mutate) = observe {
+                    let interim = tokio::time::timeout(std::time::Duration::from_secs(10), read())
+                        .await
+                        .unwrap();
+                    assert_eq!(interim, (2, Status::Off));
+                    if mutate {
+                        connect(&storage, "other").await;
+                        assert_eq!(notices.borrow_mut().pop(), Some((3, Status::Off)));
+                        assert_eq!(read().await, (3, Status::Off));
+                        3
+                    } else {
+                        2
+                    }
+                } else {
+                    1
+                };
+                status.set(Status::Eligible);
+                storage.scan_projection_installed();
+                assert_eq!(*notices.borrow(), [(before + 1, Status::Eligible)]);
+                assert_eq!(read().await, (before + 1, Status::Eligible));
+                let db_revision = storage
+                    .db
+                    .reserve_settlement(NormalPayload::Small)
+                    .await
+                    .unwrap()
+                    .read(PullRequestReviewStore::revision)
+                    .unwrap()
+                    .await
+                    .unwrap();
+                assert_eq!(db_revision, if observe == Some(true) { 3 } else { 2 });
+                storage.close().await;
+            }
+        })
+        .await;
+}

@@ -214,6 +214,7 @@ async fn run_credit_outlives_publication_until_the_lifecycle_slot_is_returned() 
                                 Some(ReviewCommit {
                                     revision,
                                     references: None,
+                                    defer_scan_invalidation: false,
                                 }),
                             )
                         })

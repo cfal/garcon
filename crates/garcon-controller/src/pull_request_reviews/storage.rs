@@ -1,5 +1,5 @@
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     path::Path,
     rc::Rc,
@@ -28,6 +28,9 @@ type Invalidate = Rc<dyn Fn(u64) -> ExecutorResult<()>>;
 struct Publication {
     references: RefCell<ProviderReferences>,
     invalidated: OnceCell<Invalidate>,
+    committed_revision: Cell<u64>,
+    projection_epoch: Cell<u64>,
+    last_served: Cell<u64>,
 }
 
 impl Publication {
@@ -54,15 +57,39 @@ impl Publication {
     }
 
     fn publish(&self, commit: ReviewCommit) {
+        self.committed_revision.set(commit.revision);
         if let Some(delta) = commit.references {
             self.install(delta);
         }
-        if let Some(invalidate) = self.invalidated.get()
-            && let Err(error) = invalidate(commit.revision)
-        {
-            create_logger("pull-request-reviews")
-                .warn(&format!("Review publication failed: {error}"));
+        if !commit.defer_scan_invalidation {
+            self.invalidate();
         }
+    }
+
+    fn invalidate(&self) {
+        if let Some(invalidate) = self.invalidated.get() {
+            let revision = self.serve_revision(self.committed_revision.get());
+            if let Err(error) = invalidate(revision) {
+                create_logger("pull-request-reviews")
+                    .warn(&format!("Review publication failed: {error}"));
+            }
+        }
+    }
+
+    fn serve_revision(&self, db_revision: u64) -> u64 {
+        let revision = db_revision + self.projection_epoch.get();
+        self.last_served.set(self.last_served.get().max(revision));
+        revision
+    }
+
+    fn scan_projection_installed(&self) {
+        let epoch = self.projection_epoch.get();
+        let committed = self.committed_revision.get();
+        if committed + epoch <= self.last_served.get() {
+            self.projection_epoch
+                .set(self.last_served.get() - committed + 1);
+        }
+        self.invalidate();
     }
 
     fn is_ready(&self) -> bool {
@@ -82,19 +109,27 @@ impl ReviewStorage {
         let publication = Rc::new(Publication {
             references: RefCell::new(ProviderReferences::Unavailable),
             invalidated: OnceCell::new(),
+            committed_revision: Cell::new(0),
+            projection_epoch: Cell::new(0),
+            last_served: Cell::new(0),
         });
         let (db, opened) = ReviewDb::open(workspace, now, {
             let publication = publication.clone();
             move |commit| publication.publish(commit)
         })
         .await?;
-        let Some(OpenedReviews { references, .. }) = opened else {
+        let Some(OpenedReviews {
+            references,
+            revision,
+        }) = opened
+        else {
             db.close().await;
             return Err(review_storage_unavailable().into());
         };
         publication
             .references
             .replace(ProviderReferences::Ready(references));
+        publication.committed_revision.set(revision);
         Ok(Rc::new(Self {
             db: Rc::new(db),
             publication,
@@ -112,6 +147,14 @@ impl ReviewStorage {
 
     pub fn db(&self) -> &Rc<ReviewDb> {
         &self.db
+    }
+
+    pub fn scan_projection_installed(&self) {
+        self.publication.scan_projection_installed();
+    }
+
+    pub fn serve_snapshot_revision(&self, db_revision: u64) -> u64 {
+        self.publication.serve_revision(db_revision)
     }
 
     pub fn settlements(&self) -> &TaskTracker {

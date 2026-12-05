@@ -6,6 +6,7 @@ mod permission_commands;
 pub mod readback;
 pub mod repository_commands;
 pub mod run_commands;
+pub mod scan_commands;
 mod schema;
 pub mod selection;
 pub mod store;

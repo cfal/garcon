@@ -267,6 +267,13 @@ impl PullRequestReviewStore {
         })
     }
 
+    pub(super) fn repository_updated_at(&self, id: &str) -> Result<Option<String>> {
+        self.read(|db| Ok(db.query_row(
+            "SELECT json_extract(payload_json, '$.updatedAt') FROM review_repositories WHERE id = ?",
+            [id], |row| row.get(0),
+        ).optional()?))
+    }
+
     pub fn insert_repository(
         &self,
         repository: &StoredRepository,
