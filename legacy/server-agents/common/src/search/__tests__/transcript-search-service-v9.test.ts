@@ -440,9 +440,24 @@ describe('transcript search service v9', () => {
       }),
     });
     await service.enable(new AbortController().signal);
+    const initial = service.beginResync(1);
     await build(service, 'chat-recreated', 'view-recreated', 20, 'oldreadermarker');
+    initial.chatSettled();
+    initial.complete();
+    await waitFor(() => service.status().phase === 'ready');
+    expect(service.status().chats.indexed).toBe(1);
+
+    const observed: Array<[string, number]> = [];
+    const unsubscribe = service.onStatusChanged(status => observed.push([status.phase, status.chats.indexed]));
+    const entry = Promise.withResolvers<Array<[string, number]>>();
+    const release = Promise.withResolvers<void>();
     service.setResyncHandler(async () => {
+      entry.resolve([...observed]);
+      await release.promise;
+      const resync = service.beginResync(1);
       await build(service, 'chat-recreated', 'view-recreated', 20, 'newreadermarker');
+      resync.chatSettled();
+      resync.complete();
       rebuilt = true;
     });
 
@@ -455,9 +470,21 @@ describe('transcript search service v9', () => {
     const dbPath = join(root, 'transcript-search', 'index.sqlite');
     for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) rmSync(file, { force: true });
 
-    await waitFor(() => rebuilt && records.filter((record) => (
-      (record.fields as { code?: string } | undefined)?.code === 'SEARCH_READER_RESTARTED'
-    )).length === 2, 10_000);
+    try {
+      expect(await entry.promise).toEqual([['degraded', 1]]);
+      await waitFor(() => service.status().chats.indexed === 0 && records.filter((record) => (
+        (record.fields as { code?: string } | undefined)?.code === 'SEARCH_READER_RESTARTED'
+      )).length === 2, 10_000);
+      expect(service.status()).toMatchObject({ phase: 'degraded', chats: { indexed: 0, unindexed: 1 } });
+    } catch (error) {
+      release.resolve();
+      await service.close();
+      throw error;
+    } finally {
+      unsubscribe();
+    }
+    release.resolve();
+    await waitFor(() => rebuilt && service.status().phase === 'ready');
     searchReaders.length = 0;
     const results = await Promise.all([
       service.search(searchRequest(
