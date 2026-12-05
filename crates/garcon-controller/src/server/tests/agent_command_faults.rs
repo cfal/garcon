@@ -18,6 +18,8 @@ mod read_fold_matrix;
 mod registry_session_cache;
 mod resend_restart;
 mod scheduled_start;
+#[cfg(any(target_os = "linux", windows))]
+mod storage_decision_gate;
 mod tickets;
 mod transcript_publication;
 
