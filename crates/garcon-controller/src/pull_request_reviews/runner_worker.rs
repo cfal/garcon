@@ -589,3 +589,6 @@ fn warn(message: &str, error: &(dyn std::error::Error + 'static)) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod queue_tests;

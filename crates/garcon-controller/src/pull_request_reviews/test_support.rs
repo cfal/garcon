@@ -42,6 +42,7 @@ use garcon_http::{
     http_route_types::{HttpRouteContext, Route, RouteBody, ServerPrincipal},
     listener::{HttpRequest, HttpResponse, Listener},
     routes::pull_request_reviews::{PullRequestReviewRoutes, create_pull_request_review_routes},
+    routes::pull_request_reviews_worker::{PullRequestReviewRoutes as WorkerRoutes, ReviewRequest},
 };
 use garcon_interface::{
     git::ExecutionGhService,
@@ -70,6 +71,10 @@ use super::{
     host::ReviewRepositoryHost,
     scanner_worker::ArchiveReviewChat,
     setup::{PullRequestReviewsDeps, PullRequestReviewsRuntime},
+    setup_worker::{
+        PullRequestReviewsDeps as WorkerDeps, PullRequestReviewsRuntime as WorkerReviews,
+        prepare_reviews,
+    },
 };
 
 pub(super) const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1106,4 +1111,86 @@ pub(super) async fn service_at(
 
 pub(super) fn routes(reviews: Rc<PullRequestReviewsRuntime>) -> RouteMap<Route> {
     create_pull_request_review_routes(reviews)
+}
+
+pub(super) struct WorkerService {
+    pub clock: Rc<ManualClock>,
+    pub github: Rc<GitHub>,
+    pub gh: Rc<Gh>,
+    pub commands: Rc<Commands>,
+    pub host: Rc<Host>,
+    pub archive: Rc<Archive>,
+    pub invalidated: Rc<RefCell<Vec<u64>>>,
+    pub reviews: Rc<WorkerReviews>,
+}
+
+pub(super) async fn worker_service(
+    directory: &Path,
+    now: i64,
+    pulls: Vec<PullRequestSummary>,
+) -> WorkerService {
+    let prepared = prepare_reviews(directory, now).await;
+    let clock = Rc::new(ManualClock::new(now));
+    let ledger = ledger(clock.clone());
+    let commands = Commands::new(ledger.clone());
+    let host = Host::new();
+    let archive = Archive::new();
+    let github = GitHub::new(pulls);
+    let gh = Rc::new(github.service());
+    let invalidated = Rc::new(RefCell::new(Vec::new()));
+    let reviews = Rc::new(WorkerReviews::bind(
+        prepared,
+        WorkerDeps {
+            executors: Rc::new(Executors(gh.clone())),
+            host: host.clone(),
+            commands: commands.clone(),
+            turns: ledger,
+            archive: archive.clone(),
+            retain_executor_references: None,
+            on_invalidated: Rc::new({
+                let invalidated = invalidated.clone();
+                move |revision| {
+                    invalidated.borrow_mut().push(revision);
+                    Ok(())
+                }
+            }),
+            clock: clock.clone(),
+        },
+    ));
+    WorkerService {
+        clock,
+        github,
+        gh,
+        commands,
+        host,
+        archive,
+        invalidated,
+        reviews,
+    }
+}
+
+pub(super) async fn worker_service_at(
+    now: i64,
+    pulls: Vec<PullRequestSummary>,
+) -> (tempfile::TempDir, WorkerService) {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let service = worker_service(root.path(), now, pulls).await;
+    (root, service)
+}
+
+pub(super) async fn connect_worker(
+    reviews: &WorkerReviews,
+    changes: Value,
+) -> PullRequestReviewRepository {
+    let mut settings = default_settings();
+    settings["debounceMinutes"] = json!(0);
+    extend(&mut settings, changes);
+    reviews
+        .connect(
+            &ReviewRequest::testing(),
+            &json!({ "target": target(None, "/work/app"), "settings": settings }),
+        )
+        .await
+        .expect("the repository connects")
+        .0
 }

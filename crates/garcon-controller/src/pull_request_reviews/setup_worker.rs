@@ -110,7 +110,7 @@ impl PullRequestReviewsRuntime {
     }
 
     #[cfg(test)]
-    pub(super) fn storage_for_test(&self) -> &ReviewStorage {
+    pub(crate) fn storage_for_test(&self) -> &ReviewStorage {
         &self.service().unwrap().store
     }
 
@@ -468,3 +468,6 @@ mod tests;
 
 #[cfg(test)]
 mod scenario_tests;
+
+#[cfg(test)]
+mod service_tests;

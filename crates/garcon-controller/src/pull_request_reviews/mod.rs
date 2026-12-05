@@ -31,8 +31,6 @@ pub mod storage;
 
 #[cfg(test)]
 mod test_support;
-#[cfg(test)]
-mod tests;
 
 #[async_trait(?Send)]
 pub trait GhServiceSource {
