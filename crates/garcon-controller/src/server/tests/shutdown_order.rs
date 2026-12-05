@@ -72,13 +72,6 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
         .await;
 }
 
-fn lease_options() -> WorkspaceLeaseOptions {
-    WorkspaceLeaseOptions {
-        retries: Some(0),
-        ..Default::default()
-    }
-}
-
 fn check_lease_on_drop(resources: &mut ControllerResources, path: &Path) -> Rc<Cell<Option<bool>>> {
     let refused = Rc::new(Cell::new(None));
     let result = refused.clone();
@@ -89,7 +82,11 @@ fn check_lease_on_drop(resources: &mut ControllerResources, path: &Path) -> Rc<C
                 build_server_runtime()
                     .unwrap()
                     .block_on(LocalSet::new().run_until(async {
-                        match acquire_workspace_lease(path, lease_options()).await {
+                        // Run the production retry policy without holding the
+                        // dropping thread until its lease could go stale.
+                        tokio::time::pause();
+                        match acquire_workspace_lease(path, WorkspaceLeaseOptions::default()).await
+                        {
                             Err(AcquireWorkspaceLeaseError::InUse(_)) => true,
                             Ok(lease) => {
                                 lease.release().await.unwrap();
@@ -112,7 +109,8 @@ async fn assert_claim_after_drop(refused: Rc<Cell<Option<bool>>>, workspace: &Pa
         Some(true),
         "second claimant acquired the workspace during resource drop"
     );
-    acquire_workspace_lease(workspace, lease_options())
+    // A Windows heartbeat may still have the deleted lock directory open.
+    acquire_workspace_lease(workspace, WorkspaceLeaseOptions::default())
         .await
         .unwrap()
         .release()
