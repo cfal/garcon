@@ -40,7 +40,7 @@ pub(super) async fn capture_cold_existing_only(
     cold_existing_trials(gate, healthy, |trial| capture.save_trial(trial)).await;
 }
 
-pub(super) async fn capture_checkout(
+pub(super) async fn capture_checkout_producer_pin(
     gate: &Gate<'_>,
     healthy: &TranscriptViewId,
     capture: &mut LifecycleCapture,
@@ -71,7 +71,7 @@ fn physical_opens(gate: &Gate<'_>) -> u64 {
     counts["onLoop"].as_u64().unwrap_or(0) + counts["offLoop"].as_u64().unwrap_or(0)
 }
 
-fn admission(error: &dyn std::error::Error, expected: LedgerAdmissionError) {
+fn admission(error: &(dyn std::error::Error + 'static), expected: LedgerAdmissionError) {
     assert_eq!(
         error.downcast_ref::<LedgerAdmissionError>(),
         Some(&expected)
@@ -253,12 +253,14 @@ fn initialize_empty(gate: &Gate<'_>, chat: &str) -> TranscriptViewId {
 
 fn disk_current(database: &Path) -> (String, u64) {
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    db.query_row(
-        "SELECT view_id, content_start_ordinal FROM transcript_views WHERE status = 'current'",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .unwrap()
+    let (view, boundary) = db
+        .query_row(
+            "SELECT view_id, content_start_ordinal FROM transcript_views WHERE status = 'current'",
+            [],
+            |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)),
+        )
+        .unwrap();
+    (view, u64::try_from(boundary).unwrap())
 }
 
 async fn evict_under_pressure(gate: &Gate<'_>, victim: &LedgerKey, pressure: &LedgerKey) {
