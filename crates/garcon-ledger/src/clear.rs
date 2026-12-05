@@ -244,7 +244,7 @@ impl TranscriptClearService {
                                 ClearStage::Managed(staged) => ledger
                                     .replace_managed_current_view(
                                         staged,
-                                        pin.as_ref().expect("managed clear has its source pin"),
+                                        pin.as_ref().ok_or("Managed clear has no source pin")?,
                                     )?,
                                 ClearStage::Unmanaged(staged) => ledger.replace_current_view(
                                     chat_id,
