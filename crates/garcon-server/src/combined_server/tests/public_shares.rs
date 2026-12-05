@@ -14,7 +14,7 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use garcon_stores::{
-    settings::{SettingsStore, SettingsStoreOptions},
+    settings::{LocalSettingsStore, LocalSettingsStoreOptions},
     shares::{SharePublication, ShareStore, ShareStoreOptions},
 };
 use serde_json::json;
@@ -88,7 +88,7 @@ async fn live(
         registry.flush().await.unwrap();
         registry.drain().await;
         if let Some(app_title) = app_title {
-            let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
+            let settings = LocalSettingsStore::open(&config.workspace_dir, LocalSettingsStoreOptions::default()).await.unwrap();
             settings.set_ui_settings(json!({"appIdentity":{"title":app_title}}).as_object().unwrap()).await.unwrap();
         }
         let token = publish(workspace, large).await;

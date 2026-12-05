@@ -28,7 +28,7 @@ impl Fixture {
             garcon_controller::workspace_version::open_workspace(workspace)
                 .await
                 .unwrap();
-            let settings = garcon_stores::settings::SettingsStore::open(
+            let settings = garcon_stores::settings::LocalSettingsStore::open(
                 &config.workspace_dir,
                 Default::default(),
             )

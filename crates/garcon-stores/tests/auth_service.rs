@@ -1,7 +1,9 @@
-use std::cell::RefCell;
 use std::error::Error;
 use std::future::ready;
-use std::rc::Rc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::json_file_store::JsonFileStore;
@@ -17,6 +19,188 @@ use tokio_util::sync::CancellationToken;
 
 type PasswordError = Box<dyn Error>;
 
+const THREAD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn thread_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn threaded_auth_write_rejects_a_stale_snapshot_and_fences_uncertain_authority() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<AuthAccountStore>();
+    assert_send_sync::<AuthService>();
+    assert_send_sync::<AuthTokens>();
+    assert_send_sync::<garcon_stores::auth::store::AuthSnapshot>();
+
+    let fixture = thread_runtime().block_on(Fixture::new());
+    let claims = thread_runtime().block_on(fixture.register());
+    let store = &fixture.service.store;
+    let expected = thread_runtime().block_on(store.snapshot()).unwrap();
+    let (persisting, release) = Gate::install(&fixture.writer.gate);
+    let (published, events) = std::sync::mpsc::channel();
+    let _changes = store.on_change(Arc::new({
+        let store = Arc::downgrade(store);
+        move |change| {
+            let store = store.upgrade().unwrap();
+            assert_eq!(
+                store.is_unavailable(),
+                change == AuthChange::StorageUnavailable
+            );
+            published.send(change).unwrap();
+            Ok(())
+        }
+    }));
+    let prepared = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            thread_runtime().block_on(async {
+                let operation = store.commit(&expected, || {
+                    let mut account = expected.account.clone().unwrap();
+                    account.credential_revision += 1;
+                    Ok((account, ()))
+                });
+                tokio::time::timeout(THREAD_WAIT, operation)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+        });
+        thread_runtime().block_on(async {
+            tokio::time::timeout(THREAD_WAIT, persisting)
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        let (queued, waiting) = std::sync::mpsc::channel();
+        let captured = &expected;
+        let prepare = &prepared;
+        let contender = scope.spawn(move || {
+            thread_runtime().block_on(async {
+                let operation = store.commit(captured, || {
+                    prepare.store(true, Ordering::Relaxed);
+                    Ok((captured.account.clone().unwrap(), ()))
+                });
+                let mut operation = std::pin::pin!(operation);
+                assert!(
+                    std::future::poll_fn(|cx| std::task::Poll::Ready(operation.as_mut().poll(cx)))
+                        .await
+                        .is_pending()
+                );
+                queued.send(()).unwrap();
+                let error = tokio::time::timeout(THREAD_WAIT, operation)
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+                assert!(error.is::<garcon_stores::auth::store::AuthSnapshotChangedError>());
+            })
+        });
+        waiting.recv_timeout(THREAD_WAIT).unwrap();
+        assert!(Arc::ptr_eq(
+            &expected,
+            &thread_runtime().block_on(store.snapshot()).unwrap()
+        ));
+        assert!(AuthTokens::is_current_browser_principal(store, &claims));
+        assert!(events.try_recv().is_err());
+        release.send(()).unwrap();
+        first.join().unwrap();
+        contender.join().unwrap();
+        assert!(!prepared.load(Ordering::Relaxed));
+    });
+    assert!(!AuthTokens::is_current_browser_principal(store, &claims));
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [AuthChange::Credentials]
+    );
+    let committed = thread_runtime().block_on(store.snapshot()).unwrap();
+    assert_eq!(committed.account.as_ref().unwrap().credential_revision, 2);
+    fixture.writer.uncertain.store(true, Ordering::Relaxed);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                thread_runtime().block_on(async {
+                    let error = store
+                        .commit(&committed, || {
+                            let mut account = committed.account.clone().unwrap();
+                            account.credential_revision += 1;
+                            Ok((account, ()))
+                        })
+                        .await
+                        .unwrap_err();
+                    assert_eq!(code(&*error), ErrorCode::AUTH_STORAGE_UNAVAILABLE);
+                })
+            })
+            .join()
+            .unwrap();
+    });
+    assert!(thread_runtime().block_on(store.snapshot()).is_err());
+    assert_eq!(
+        events.try_iter().collect::<Vec<_>>(),
+        [AuthChange::StorageUnavailable]
+    );
+}
+
+#[test]
+fn threaded_auth_admission_is_shared_and_released_when_a_waiter_is_dropped() {
+    let fixture = thread_runtime().block_on(Fixture::new());
+    thread_runtime().block_on(fixture.register());
+    let service = &fixture.service;
+    let cancel = &fixture.cancel;
+    std::thread::scope(|scope| {
+        let (entered, _hold_first) = Gate::install(&fixture.passwords.0);
+        let (cancel_first, drop_first) = oneshot::channel();
+        let first = scope.spawn(move || {
+            thread_runtime().block_on(async {
+                let body = login();
+                let result = tokio::time::timeout(THREAD_WAIT, async {
+                    tokio::select! {
+                        _ = drop_first => true,
+                        _ = service.login(&body, cancel) => false,
+                    }
+                })
+                .await
+                .unwrap();
+                assert!(result);
+            })
+        });
+        thread_runtime().block_on(async {
+            tokio::time::timeout(THREAD_WAIT, entered)
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        let (entered, release_second) = Gate::install(&fixture.passwords.0);
+        let second = scope.spawn(|| {
+            thread_runtime().block_on(async {
+                tokio::time::timeout(THREAD_WAIT, service.login(&login(), cancel))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+        });
+        thread_runtime().block_on(async {
+            tokio::time::timeout(THREAD_WAIT, entered)
+                .await
+                .unwrap()
+                .unwrap()
+        });
+        let error = thread_runtime()
+            .block_on(service.login(&login(), cancel))
+            .unwrap_err();
+        assert_eq!(code(&*error), ErrorCode::AUTH_BUSY);
+        cancel_first.send(()).unwrap();
+        first.join().unwrap();
+        thread_runtime()
+            .block_on(service.login(&login(), cancel))
+            .unwrap();
+        release_second.send(()).unwrap();
+        second.join().unwrap();
+    });
+}
+
 struct Gate {
     entered: oneshot::Sender<()>,
     release: oneshot::Receiver<()>,
@@ -28,21 +212,21 @@ impl Gate {
         self.release.await.unwrap();
     }
 
-    fn install(slot: &RefCell<Option<Self>>) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+    fn install(slot: &Mutex<Option<Self>>) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (entered, entered_rx) = oneshot::channel();
         let (release_tx, release) = oneshot::channel();
-        slot.replace(Some(Self { entered, release }));
+        *slot.lock().unwrap() = Some(Self { entered, release });
         (entered_rx, release_tx)
     }
 }
 
 #[derive(Default)]
-struct FixturePasswords(RefCell<Option<Gate>>);
+struct FixturePasswords(Mutex<Option<Gate>>);
 
 #[async_trait::async_trait(?Send)]
 impl Passwords for FixturePasswords {
     async fn verify(&self, password: &str, hash: &str) -> Result<bool, PasswordError> {
-        let gate = self.0.borrow_mut().take();
+        let gate = self.0.lock().unwrap().take();
         if let Some(gate) = gate {
             gate.wait().await;
         }
@@ -56,23 +240,23 @@ impl Passwords for FixturePasswords {
 
 #[derive(Default)]
 struct FixtureWriter {
-    gate: RefCell<Option<Gate>>,
-    reject_before_rename: std::cell::Cell<bool>,
-    uncertain: std::cell::Cell<bool>,
+    gate: Mutex<Option<Gate>>,
+    reject_before_rename: AtomicBool,
+    uncertain: AtomicBool,
 }
 
 #[async_trait::async_trait(?Send)]
 impl AuthWriter for FixtureWriter {
     async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
-        let gate = self.gate.borrow_mut().take();
+        let gate = self.gate.lock().unwrap().take();
         if let Some(gate) = gate {
             gate.wait().await;
         }
-        if self.reject_before_rename.get() {
+        if self.reject_before_rename.load(Ordering::Relaxed) {
             return Err(AuthWriteFailure { renamed: false });
         }
         AuthWriter::write(&JsonFileStore::default(), path, value).await?;
-        if self.uncertain.get() {
+        if self.uncertain.load(Ordering::Relaxed) {
             return Err(AuthWriteFailure { renamed: true });
         }
         Ok(())
@@ -82,8 +266,8 @@ impl AuthWriter for FixtureWriter {
 struct Fixture {
     _dir: tempfile::TempDir,
     service: AuthService,
-    passwords: Rc<FixturePasswords>,
-    writer: Rc<FixtureWriter>,
+    passwords: Arc<FixturePasswords>,
+    writer: Arc<FixtureWriter>,
     cancel: CancellationToken,
 }
 
@@ -91,8 +275,8 @@ impl Fixture {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("auth.json");
-        let clock = Rc::new(ManualClock::new(1_700_000_000_000));
-        let writer = Rc::new(FixtureWriter::default());
+        let clock = Arc::new(ManualClock::new(1_700_000_000_000));
+        let writer = Arc::new(FixtureWriter::default());
         let store = AuthAccountStore::open_with_writer(
             path.to_string_lossy().into_owned(),
             clock.clone(),
@@ -100,7 +284,7 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let passwords = Rc::new(FixturePasswords::default());
+        let passwords = Arc::new(FixturePasswords::default());
         let service = AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
@@ -180,7 +364,7 @@ async fn failed_login_verification_preserves_a_concurrent_storage_fence() {
     let input = json!({"username": "owner-before", "password": "wrong-password"});
     let rotate = async {
         entered.await.unwrap();
-        f.writer.uncertain.set(true);
+        f.writer.uncertain.store(true, Ordering::Relaxed);
         let result = f.rename(&principal, &f.cancel).await;
         release.send(()).unwrap();
         result
@@ -322,10 +506,10 @@ async fn cancelled_verification_retains_admission_until_actual_settlement() {
 async fn cancellation_after_persistence_begins_still_publishes_and_retires_authority() {
     let f = Fixture::new().await;
     let principal = f.register().await;
-    let changes = Rc::new(RefCell::new(Vec::new()));
-    let recorded = Rc::clone(&changes);
-    let _subscription = f.service.store.on_change(Rc::new(move |change| {
-        recorded.borrow_mut().push(change);
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&changes);
+    let _subscription = f.service.store.on_change(Arc::new(move |change| {
+        recorded.lock().unwrap().push(change);
         Ok(())
     }));
     let (entered, release) = Gate::install(&f.writer.gate);
@@ -365,16 +549,16 @@ async fn cancellation_after_persistence_begins_still_publishes_and_retires_autho
     assert_eq!(new.identity.credential_revision, 2);
     assert_eq!(new.identity.session_id, principal.identity.session_id);
     assert_eq!(new.expires_at_ms, principal.expires_at_ms);
-    assert_eq!(*changes.borrow(), [AuthChange::Credentials]);
+    assert_eq!(*changes.lock().unwrap(), [AuthChange::Credentials]);
 }
 
 #[tokio::test]
 async fn credential_admission_precedes_upload_and_is_shared_between_both_operations() {
     let f = Fixture::new().await;
     let principal = f.register().await;
-    let slot = RefCell::new(None);
+    let slot = Mutex::new(None);
     let (entered, release) = Gate::install(&slot);
-    let gate = slot.into_inner().unwrap();
+    let gate = slot.into_inner().unwrap().unwrap();
     let first = f.service.change_credentials(
         CredentialOperation::Username,
         &principal,
@@ -422,12 +606,12 @@ async fn revision_exhaustion_cannot_sign_write_or_wrap() {
     let disk = tokio::fs::read(f._dir.path().join("auth.json"))
         .await
         .unwrap();
-    f.writer.uncertain.set(true);
+    f.writer.uncertain.store(true, Ordering::Relaxed);
     assert_eq!(
         code(&*f.rename(&principal, &f.cancel).await.unwrap_err()),
         ErrorCode::AUTH_REVISION_EXHAUSTED
     );
-    assert!(Rc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
+    assert!(Arc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
     assert_eq!(
         tokio::fs::read(f._dir.path().join("auth.json"))
             .await
@@ -476,7 +660,7 @@ async fn wrong_password_no_op_local_principal_and_expired_sessions_cannot_commit
             .await
             .unwrap_err();
         assert_eq!(code(&*rejected), expected);
-        assert!(Rc::ptr_eq(&store.snapshot().await.unwrap(), &before));
+        assert!(Arc::ptr_eq(&store.snapshot().await.unwrap(), &before));
     }
 }
 
@@ -499,7 +683,7 @@ async fn only_current_hs256_owner_revision_tokens_authenticate_including_after_r
 
     let reopened = AuthAccountStore::open(
         f._dir.path().to_str().unwrap(),
-        Rc::new(ManualClock::new(1_700_000_000_000)),
+        Arc::new(ManualClock::new(1_700_000_000_000)),
     )
     .await
     .unwrap();
@@ -615,32 +799,34 @@ async fn write_failure_preserves_the_correct_authority() {
         let principal = f.register().await;
         let store = &f.service.store;
         let snapshot = store.snapshot().await.unwrap();
-        let changes = Rc::new(RefCell::new(Vec::new()));
-        let observed = Rc::clone(&changes);
-        let _subscription = store.on_change(Rc::new(move |change| {
-            observed.borrow_mut().push(change);
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&changes);
+        let _subscription = store.on_change(Arc::new(move |change| {
+            observed.lock().unwrap().push(change);
             Ok(())
         }));
-        f.writer.reject_before_rename.set(!renamed);
-        f.writer.uncertain.set(renamed);
+        f.writer
+            .reject_before_rename
+            .store(!renamed, Ordering::Relaxed);
+        f.writer.uncertain.store(renamed, Ordering::Relaxed);
         let failure = f.rename(&principal, &f.cancel).await.unwrap_err();
         let error = failure.downcast_ref::<DomainError>().unwrap();
         assert!(!error.retryable);
         assert_eq!(store.is_current(&principal.identity.owner_key, 1), !renamed);
         if renamed {
             assert_eq!(error.code, ErrorCode::AUTH_STORAGE_UNAVAILABLE);
-            assert_eq!(*changes.borrow(), [AuthChange::StorageUnavailable]);
+            assert_eq!(*changes.lock().unwrap(), [AuthChange::StorageUnavailable]);
             assert_eq!(store.snapshot().await.err().unwrap().code, error.code);
             let original = f.service.login(&login(), &f.cancel).await.unwrap_err();
             assert_eq!(code(&*original), error.code);
         } else {
             assert_eq!(error.code, ErrorCode::AUTH_SAVE_FAILED);
-            assert!(changes.borrow().is_empty());
-            assert!(Rc::ptr_eq(&snapshot, &store.snapshot().await.unwrap()));
+            assert!(changes.lock().unwrap().is_empty());
+            assert!(Arc::ptr_eq(&snapshot, &store.snapshot().await.unwrap()));
         }
         let restarted = AuthAccountStore::open(
             f._dir.path().to_str().unwrap(),
-            Rc::new(ManualClock::new(1_700_000_000_000)),
+            Arc::new(ManualClock::new(1_700_000_000_000)),
         )
         .await
         .unwrap();
@@ -654,12 +840,12 @@ async fn pre_writer_failures_retain_the_previous_snapshot() {
     let principal = f.register().await;
     let store = &f.service.store;
     let previous = store.snapshot().await.unwrap();
-    f.writer.reject_before_rename.set(true);
+    f.writer.reject_before_rename.store(true, Ordering::Relaxed);
 
     let failure = f.rename(&principal, &f.cancel).await.unwrap_err();
 
     assert_eq!(code(&*failure), ErrorCode::AUTH_SAVE_FAILED);
-    assert!(Rc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
+    assert!(Arc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
 }
 
 #[tokio::test]

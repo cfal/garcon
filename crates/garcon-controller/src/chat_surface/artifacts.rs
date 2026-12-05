@@ -27,7 +27,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_ledger::view_reader::TranscriptViewReader;
 use garcon_stores::{
-    settings::SettingsStore,
+    settings::LocalSettingsStore,
     shares::{ShareStore, ShareStoreOptions},
 };
 use tokio_util::task::TaskTracker;
@@ -76,7 +76,7 @@ impl TranscriptArtifactRoutes {
     pub(super) fn routes(
         &self,
         registry: &Rc<ChatRegistry>,
-        settings: &Rc<SettingsStore>,
+        settings: &Rc<LocalSettingsStore>,
         metadata: &Rc<MetadataIndex>,
         projector: &Rc<ChatListProjector>,
         reader: &Rc<TranscriptViewReader>,

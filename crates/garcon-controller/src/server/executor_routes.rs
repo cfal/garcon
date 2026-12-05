@@ -10,7 +10,7 @@ use garcon_contract::ws_events::ExecutorsChangedMessage;
 use garcon_execution::executor_manager::ExecutorManager;
 use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
 use garcon_stores::{
-    api_providers::assignments::ApiProviderAssignmentStore, settings::SettingsStore,
+    api_providers::assignments::ApiProviderAssignmentStore, settings::LocalSettingsStore,
 };
 use tokio_util::task::TaskTracker;
 
@@ -23,7 +23,7 @@ impl ExecutorChanges {
     pub(super) fn observe(
         manager: &Rc<ExecutorManager>,
         sockets: &Rc<BrowserSockets>,
-        settings: Rc<SettingsStore>,
+        settings: Rc<LocalSettingsStore>,
         assignments: Rc<ApiProviderAssignmentStore>,
         ownership: Rc<AgentOwnershipJournal>,
     ) -> Self {

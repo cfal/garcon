@@ -72,7 +72,7 @@ use garcon_ledger::{
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, endpoint_resolver::ApiProviderEndpointResolver},
     executors::config_store::ExecutorConfigStore,
-    settings::SettingsStore,
+    settings::LocalSettingsStore,
 };
 
 pub struct ExecutionStartup {
@@ -110,7 +110,7 @@ pub struct ExecutionRuntimeBindings {
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub launch_context: Rc<dyn LaunchContext>,
-    pub settings: Rc<SettingsStore>,
+    pub settings: Rc<LocalSettingsStore>,
     pub on_settings_committed: Option<Rc<SettingsCommitCallback>>,
     pub max_sessions: f64,
 }

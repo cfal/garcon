@@ -18,7 +18,7 @@ pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
     pub(super) routes: RouteMap<Route>,
     pub(super) list: ChatListRoutes,
-    pub(super) settings: Rc<SettingsStore>,
+    pub(super) settings: Rc<LocalSettingsStore>,
 }
 
 impl Fixture {
@@ -176,7 +176,7 @@ async fn set_desired_state(path: &str, key: &str, group: &str) {
     ];
     changes.sort();
     assert_eq!(changes, [false, true]);
-    let settings = SettingsStore::open(f.root.path().to_str().unwrap(), Default::default())
+    let settings = LocalSettingsStore::open(f.root.path().to_str().unwrap(), Default::default())
         .await
         .unwrap();
     let snapshot = settings.snapshot();

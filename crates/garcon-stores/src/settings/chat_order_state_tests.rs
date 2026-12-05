@@ -11,7 +11,7 @@ use garcon_contract::chat_order_contracts::{
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-use super::super::{SettingsChange, SettingsStore, SettingsStoreOptions};
+use super::super::{LocalSettingsStore, LocalSettingsStoreOptions, SettingsChange};
 use super::{ChatOrderStateMutationResult, FailedChatReorder};
 
 fn order(pinned: &[&str], normal: &[&str], archived: &[&str]) -> Value {
@@ -21,8 +21,8 @@ fn order(pinned: &[&str], normal: &[&str], archived: &[&str]) -> Value {
     })
 }
 
-async fn ordered_store(workspace: &str, order: Value) -> Rc<SettingsStore> {
-    let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+async fn ordered_store(workspace: &str, order: Value) -> Rc<LocalSettingsStore> {
+    let store = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
         .await
         .unwrap();
     store.save_settings(&order).await.unwrap();
@@ -33,7 +33,7 @@ fn is_known(chat_id: &str) -> bool {
     ["a", "b", "c"].contains(&chat_id)
 }
 
-fn order_events(store: &SettingsStore) -> (Rc<RefCell<Vec<String>>>, Subscription) {
+fn order_events(store: &LocalSettingsStore) -> (Rc<RefCell<Vec<String>>>, Subscription) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let stop = store.on_change({
         let events = events.clone();
@@ -49,18 +49,18 @@ fn order_events(store: &SettingsStore) -> (Rc<RefCell<Vec<String>>>, Subscriptio
     (events, stop)
 }
 
-async fn empty_store() -> (tempfile::TempDir, Rc<SettingsStore>) {
+async fn empty_store() -> (tempfile::TempDir, Rc<LocalSettingsStore>) {
     let root = tempfile::tempdir().unwrap();
-    let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+    let store = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
         .await
         .unwrap();
     (root, store)
 }
 
-async fn seeded_store(data: Value) -> (tempfile::TempDir, Rc<SettingsStore>) {
+async fn seeded_store(data: Value) -> (tempfile::TempDir, Rc<LocalSettingsStore>) {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("project-settings.json"), data.to_string()).unwrap();
-    let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+    let store = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
         .await
         .unwrap();
     (root, store)
@@ -407,9 +407,10 @@ async fn archives_once_leaves_pinned_state_and_unarchives_only_archived_chats() 
             drop(store);
             drop(_stop);
 
-            let reopened = SettingsStore::open(workspace, SettingsStoreOptions::default())
-                .await
-                .unwrap();
+            let reopened =
+                LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+                    .await
+                    .unwrap();
             assert!(reopened.is_archived("a"));
             assert_eq!(reopened.snapshot().normal_chat_ids, ["c", "b"]);
         })

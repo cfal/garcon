@@ -276,14 +276,14 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
                 .map(move |method| (path.clone(), method.clone()))
         })
         .collect();
-    let clock = Rc::new(garcon_js::ManualClock::new(1000));
+    let clock = std::sync::Arc::new(garcon_js::ManualClock::new(1000));
     let store = AuthAccountStore::open(root.path().to_str().unwrap(), clock.clone())
         .await
         .unwrap();
-    let auth = Rc::new(AuthService::new(
+    let auth = std::sync::Arc::new(AuthService::new(
         store,
         AuthTokens::new("30d".into(), clock.clone()),
-        Rc::new(BunPasswords),
+        std::sync::Arc::new(BunPasswords),
         clock,
     ));
     let router = HttpRouter::new(

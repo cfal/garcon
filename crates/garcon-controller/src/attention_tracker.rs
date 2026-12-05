@@ -52,8 +52,8 @@ pub trait AttentionHost {
 }
 
 pub struct WorkspaceAttentionHost {
-    pub settings: Rc<SettingsStore>,
-    pub telegram_settings: Rc<TelegramSettingsStore>,
+    pub settings: std::sync::Arc<SettingsStore>,
+    pub telegram_settings: std::sync::Arc<TelegramSettingsStore>,
     pub chats: Rc<ChatRegistry>,
     pub metadata: Rc<MetadataIndex>,
     pub agents: Rc<AgentDirectory>,

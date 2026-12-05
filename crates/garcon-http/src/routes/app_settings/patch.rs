@@ -21,7 +21,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{trim, utf16};
-use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
+use garcon_stores::settings::{LocalSettingsStore, SettingsFeaturePatch};
 use http::StatusCode;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -58,7 +58,7 @@ struct Patch {
 }
 
 pub(super) async fn apply(
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     host: Rc<dyn AppSettingsHost>,
     input: Value,
     disable_idle_timeout: impl FnOnce(),

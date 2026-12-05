@@ -154,7 +154,7 @@ async fn post_with_reply(
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+            let settings = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
                 .await
                 .unwrap();
             settings

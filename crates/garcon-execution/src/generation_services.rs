@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_js::json::Opaque;
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 
 use crate::{
     generation_config_source::GenerationDiscoveryAgents,
@@ -43,9 +43,9 @@ pub trait GenerationUiSettings {
     fn ui_settings(&self) -> Opaque;
 }
 
-impl GenerationUiSettings for SettingsStore {
+impl GenerationUiSettings for LocalSettingsStore {
     fn ui_settings(&self) -> Opaque {
-        SettingsStore::ui_settings(self)
+        LocalSettingsStore::ui_settings(self)
     }
 }
 

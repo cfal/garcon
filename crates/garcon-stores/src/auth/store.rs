@@ -1,7 +1,9 @@
-use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::io;
-use std::rc::Rc;
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::microtask_hop;
@@ -9,7 +11,7 @@ use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileErr
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::persistence::Persistence;
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{listener_set::SendListenerSet, subscription::SendSubscription};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, is_safe_integer, json::as_number, path::native};
 use serde::Serialize;
@@ -148,16 +150,16 @@ pub struct AuthWriteFailure {
     pub renamed: bool,
 }
 
-struct PendingWrite<'a>(&'a Cell<bool>);
+struct PendingWrite<'a>(&'a AtomicBool);
 
 impl Drop for PendingWrite<'_> {
     fn drop(&mut self) {
-        self.0.set(false);
+        self.0.store(false, Ordering::Relaxed);
     }
 }
 
 #[async_trait::async_trait(?Send)]
-pub trait AuthWriter {
+pub trait AuthWriter: Send + Sync {
     async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure>;
 }
 
@@ -180,23 +182,25 @@ impl AuthWriter for JsonFileStore {
 }
 
 struct StoredState {
-    snapshot: Rc<AuthSnapshot>,
+    snapshot: Arc<AuthSnapshot>,
     sessions: Vec<AuthBrowserSession>,
     unavailable: bool,
 }
 
-type AuthListener = dyn Fn(AuthChange) -> Result<(), BoxError>;
+pub(super) type AuthListener = dyn Fn(AuthChange) -> Result<(), BoxError>;
+type SendAuthListener = dyn Fn(AuthChange) -> Result<(), BoxError> + Send + Sync;
 
 pub struct AuthAccountStore {
     file_path: String,
     pub sessions_file_path: String,
-    state: RefCell<StoredState>,
+    state: Mutex<StoredState>,
     lock: KeyedLock,
     persistence: Persistence,
-    writer: Rc<dyn AuthWriter>,
-    write_in_flight: Cell<bool>,
-    clock: Rc<dyn Clock>,
-    listeners: ListenerSet<AuthListener>,
+    writer: Arc<dyn AuthWriter>,
+    write_in_flight: AtomicBool,
+    requires_local_effects: AtomicBool,
+    clock: Arc<dyn Clock + Send + Sync>,
+    listeners: SendListenerSet<SendAuthListener>,
     logger: ScopedLogger,
 }
 
@@ -205,16 +209,19 @@ impl AuthAccountStore {
         self.persistence.clone()
     }
 
-    pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Rc<Self>, BoxError> {
+    pub async fn open(
+        config_dir: &str,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Result<Arc<Self>, BoxError> {
         let file_path = native::join(&[config_dir, "auth.json"]);
-        Self::open_with_writer(file_path, clock, Rc::new(JsonFileStore::default())).await
+        Self::open_with_writer(file_path, clock, Arc::new(JsonFileStore::default())).await
     }
 
     pub async fn open_with_writer(
         file_path: String,
-        clock: Rc<dyn Clock>,
-        writer: Rc<dyn AuthWriter>,
-    ) -> Result<Rc<Self>, BoxError> {
+        clock: Arc<dyn Clock + Send + Sync>,
+        writer: Arc<dyn AuthWriter>,
+    ) -> Result<Arc<Self>, BoxError> {
         let sessions_file_path =
             native::join(&[&native::dirname(&file_path), "auth-sessions.json"]);
         let disk = JsonFileStore::default();
@@ -234,50 +241,254 @@ impl AuthAccountStore {
                 Ok(parse_stored_sessions(&value)?)
             })
             .await?;
-        let snapshot = Rc::new(AuthSnapshot {
+        let snapshot = Arc::new(AuthSnapshot {
             jwt_secret: match parsed.jwt_secret {
                 Some(secret) => secret,
                 None => random_hex()?,
             },
             account: parsed.account,
         });
-        let store = Rc::new(Self {
+        let store = Arc::new(Self {
             file_path,
             sessions_file_path,
-            state: RefCell::new(StoredState {
-                snapshot: Rc::clone(&snapshot),
+            state: Mutex::new(StoredState {
+                snapshot: Arc::clone(&snapshot),
                 sessions,
                 unavailable: false,
             }),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
             writer,
-            write_in_flight: Cell::new(false),
+            write_in_flight: AtomicBool::new(false),
+            requires_local_effects: AtomicBool::new(false),
             clock,
-            listeners: ListenerSet::default(),
+            listeners: SendListenerSet::default(),
             logger: create_logger("auth:store"),
         });
         if parsed.initialize {
-            store.persist(&snapshot).await?;
+            store
+                .mutate_with_local_hooks(None, None, async |write| write.persist(&snapshot).await)
+                .await?;
         }
         Ok(store)
     }
 
-    pub async fn snapshot(&self) -> Result<Rc<AuthSnapshot>, DomainError> {
+    pub async fn snapshot(&self) -> Result<Arc<AuthSnapshot>, DomainError> {
         // A pending publication can fence the snapshot on the next microtask.
-        if self.write_in_flight.get() {
+        if self.write_in_flight.load(Ordering::Relaxed) {
             microtask_hop().await;
         }
         self.cached_snapshot()
     }
 
-    pub(super) fn cached_snapshot(&self) -> Result<Rc<AuthSnapshot>, DomainError> {
-        self.assert_healthy()?;
-        Ok(Rc::clone(&self.state.borrow().snapshot))
+    pub(super) fn cached_snapshot(&self) -> Result<Arc<AuthSnapshot>, DomainError> {
+        let state = self.state();
+        state.assert_healthy()?;
+        Ok(state.snapshot.clone())
     }
 
     pub fn assert_healthy(&self) -> Result<(), DomainError> {
-        if self.is_unavailable() {
+        self.state().assert_healthy()
+    }
+
+    pub fn is_unavailable(&self) -> bool {
+        self.state().unavailable
+    }
+
+    pub fn is_current(&self, owner_key: &str, revision: u64) -> bool {
+        self.state().is_current(owner_key, revision)
+    }
+
+    pub fn is_session_current(
+        &self,
+        owner_key: &str,
+        session_id: &str,
+        expires_at_ms: u64,
+    ) -> bool {
+        self.after_now(expires_at_ms)
+            && self
+                .state()
+                .is_session_current(owner_key, session_id, expires_at_ms)
+    }
+
+    pub fn on_change(&self, listener: Arc<SendAuthListener>) -> SendSubscription {
+        self.listeners.subscribe_unique(listener)
+    }
+
+    pub(super) fn is_current_browser(
+        &self,
+        owner_key: &str,
+        revision: u64,
+        session_id: &str,
+        expires_at_ms: u64,
+    ) -> bool {
+        if !self.after_now(expires_at_ms) {
+            return false;
+        }
+        let state = self.state();
+        state.is_current(owner_key, revision)
+            && state.is_session_current(owner_key, session_id, expires_at_ms)
+    }
+
+    pub(super) fn bind_local_effects(&self) {
+        assert!(
+            !self.requires_local_effects.swap(true, Ordering::Release),
+            "auth effects already bound"
+        );
+    }
+
+    fn state(&self) -> MutexGuard<'_, StoredState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub async fn open_session<T>(
+        &self,
+        expected: &Arc<AuthSnapshot>,
+        prepare: impl FnOnce() -> Result<(AuthBrowserSession, T), BoxError>,
+    ) -> Result<T, BoxError> {
+        self.open_session_with_hooks(expected, None, prepare).await
+    }
+
+    pub(super) async fn open_session_with_hooks<T>(
+        &self,
+        expected: &Arc<AuthSnapshot>,
+        local: Option<&LocalAuthListeners>,
+        prepare: impl FnOnce() -> Result<(AuthBrowserSession, T), BoxError>,
+    ) -> Result<T, BoxError> {
+        self.mutate_with_local_hooks(Some(expected), local, async move |write| {
+            let (session, result) = prepare()?;
+            write.add_session(session).await?;
+            Ok(result)
+        })
+        .await
+    }
+
+    pub async fn register<T>(
+        &self,
+        expected: &Arc<AuthSnapshot>,
+        prepare: impl FnOnce() -> Result<(AuthAccount, AuthBrowserSession, T), BoxError>,
+    ) -> Result<T, BoxError> {
+        self.register_with_hooks(expected, None, prepare).await
+    }
+
+    pub(super) async fn register_with_hooks<T>(
+        &self,
+        expected: &Arc<AuthSnapshot>,
+        local: Option<&LocalAuthListeners>,
+        prepare: impl FnOnce() -> Result<(AuthAccount, AuthBrowserSession, T), BoxError>,
+    ) -> Result<T, BoxError> {
+        self.mutate_with_local_hooks(Some(expected), local, async move |write| {
+            let (account, session, result) = prepare()?;
+            write.add_session(session).await?;
+            write.commit(expected, account).await?;
+            Ok(result)
+        })
+        .await
+    }
+
+    pub async fn commit<T>(
+        &self,
+        expected: &Arc<AuthSnapshot>,
+        prepare: impl FnOnce() -> Result<(AuthAccount, T), BoxError>,
+    ) -> Result<T, BoxError> {
+        self.commit_with_hooks(expected, None, prepare).await
+    }
+
+    pub(super) async fn commit_with_hooks<T>(
+        &self,
+        expected: &Arc<AuthSnapshot>,
+        local: Option<&LocalAuthListeners>,
+        prepare: impl FnOnce() -> Result<(AuthAccount, T), BoxError>,
+    ) -> Result<T, BoxError> {
+        self.mutate_with_local_hooks(Some(expected), local, async move |write| {
+            let (account, result) = prepare()?;
+            write.commit(expected, account).await?;
+            Ok(result)
+        })
+        .await
+    }
+
+    pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> Result<(), BoxError> {
+        self.revoke_session_with_hooks(owner_key, session_id, None)
+            .await
+    }
+
+    pub(super) async fn revoke_session_with_hooks(
+        &self,
+        owner_key: &str,
+        session_id: &str,
+        local: Option<&LocalAuthListeners>,
+    ) -> Result<(), BoxError> {
+        self.mutate_with_local_hooks(None, local, async |write| {
+            let mut candidate = {
+                let state = write.store.state();
+                if !state
+                    .snapshot
+                    .account
+                    .as_ref()
+                    .is_some_and(|account| account.owner_key == owner_key)
+                {
+                    return Err(DomainError::new(
+                        ErrorCode::AUTH_SESSION_INVALID,
+                        "Invalid session.",
+                        401,
+                        false,
+                    )
+                    .into());
+                }
+                if !state
+                    .sessions
+                    .iter()
+                    .any(|session| session.session_id == session_id)
+                {
+                    return Ok(());
+                }
+                state.sessions.clone()
+            };
+            candidate.retain(|session| {
+                session.session_id != session_id && write.store.after_now(session.expires_at_ms)
+            });
+            write.persist_sessions(candidate).await?;
+            write.publish(AuthChange::Sessions);
+            Ok(())
+        })
+        .await
+    }
+
+    async fn mutate_with_local_hooks<T>(
+        &self,
+        expected: Option<&Arc<AuthSnapshot>>,
+        local: Option<&LocalAuthListeners>,
+        work: impl AsyncFnOnce(AuthWrite<'_>) -> Result<T, BoxError>,
+    ) -> Result<T, BoxError> {
+        self.persistence
+            .run_exclusive(&self.lock, &self.file_path, || async {
+                if self.requires_local_effects.load(Ordering::Acquire) && local.is_none() {
+                    return Err(
+                        "Controller-bound authentication must be written through the local binding"
+                            .into(),
+                    );
+                }
+                {
+                    let state = self.state();
+                    state.assert_healthy()?;
+                    if expected.is_some_and(|expected| !Arc::ptr_eq(&state.snapshot, expected)) {
+                        return Err(AuthSnapshotChangedError.into());
+                    }
+                }
+                work(AuthWrite { store: self, local }).await
+            })
+            .await?
+    }
+
+    fn after_now(&self, expires_at_ms: u64) -> bool {
+        i128::from(expires_at_ms) > i128::from(self.clock.now_ms())
+    }
+}
+
+impl StoredState {
+    fn assert_healthy(&self) -> Result<(), DomainError> {
+        if self.unavailable {
             Err(DomainError::new(
                 ErrorCode::AUTH_STORAGE_UNAVAILABLE,
                 "Credential durability is unknown. Resolve storage and restart the controller.",
@@ -289,149 +500,45 @@ impl AuthAccountStore {
         }
     }
 
-    pub fn is_unavailable(&self) -> bool {
-        self.state.borrow().unavailable
-    }
-
-    pub fn is_current(&self, owner_key: &str, revision: u64) -> bool {
-        let state = self.state.borrow();
-        !state.unavailable
-            && state.snapshot.account.as_ref().is_some_and(|account| {
+    fn is_current(&self, owner_key: &str, revision: u64) -> bool {
+        !self.unavailable
+            && self.snapshot.account.as_ref().is_some_and(|account| {
                 account.owner_key == owner_key && account.credential_revision == revision
             })
     }
 
-    pub fn is_session_current(
-        &self,
-        owner_key: &str,
-        session_id: &str,
-        expires_at_ms: u64,
-    ) -> bool {
-        let state = self.state.borrow();
-        !state.unavailable
-            && self.after_now(expires_at_ms)
-            && state.sessions.iter().any(|session| {
+    fn is_session_current(&self, owner_key: &str, session_id: &str, expires_at_ms: u64) -> bool {
+        !self.unavailable
+            && self.sessions.iter().any(|session| {
                 session.owner_key == owner_key
                     && session.session_id == session_id
                     && session.expires_at_ms == expires_at_ms
             })
     }
+}
 
-    pub fn on_change(&self, listener: Rc<AuthListener>) -> Subscription {
-        self.listeners.subscribe_unique(listener)
-    }
+pub(super) type LocalAuthListeners = garcon_base::listener_set::ListenerSet<AuthListener>;
 
-    pub async fn open_session<T>(
-        &self,
-        expected: &Rc<AuthSnapshot>,
-        prepare: impl FnOnce() -> Result<(AuthBrowserSession, T), BoxError>,
-    ) -> Result<T, BoxError> {
-        self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
-                self.assert_snapshot(expected)?;
-                let (session, result) = prepare()?;
-                self.add_session(session).await?;
-                Ok(result)
-            })
-            .await?
-    }
+struct AuthWrite<'a> {
+    store: &'a AuthAccountStore,
+    local: Option<&'a LocalAuthListeners>,
+}
 
-    pub async fn register<T>(
-        &self,
-        expected: &Rc<AuthSnapshot>,
-        prepare: impl FnOnce() -> Result<(AuthAccount, AuthBrowserSession, T), BoxError>,
-    ) -> Result<T, BoxError> {
-        self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
-                self.assert_snapshot(expected)?;
-                let (account, session, result) = prepare()?;
-                let candidate = Rc::new(AuthSnapshot {
-                    jwt_secret: expected.jwt_secret.clone(),
-                    account: Some(account),
-                });
-                self.add_session(session).await?;
-                self.persist(&candidate).await?;
-                self.state.borrow_mut().snapshot = candidate;
-                self.publish(AuthChange::Credentials);
-                Ok(result)
-            })
-            .await?
-    }
-
-    pub async fn commit<T>(
-        &self,
-        expected: &Rc<AuthSnapshot>,
-        prepare: impl FnOnce() -> Result<(AuthAccount, T), BoxError>,
-    ) -> Result<T, BoxError> {
-        self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
-                self.assert_snapshot(expected)?;
-                let (account, result) = prepare()?;
-                let candidate = Rc::new(AuthSnapshot {
-                    jwt_secret: expected.jwt_secret.clone(),
-                    account: Some(account),
-                });
-                self.persist(&candidate).await?;
-                self.state.borrow_mut().snapshot = candidate;
-                self.publish(AuthChange::Credentials);
-                Ok(result)
-            })
-            .await?
-    }
-
-    pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> Result<(), BoxError> {
-        self.persistence
-            .run_exclusive(&self.lock, &self.file_path, || async {
-                self.assert_healthy()?;
-                let candidate = {
-                    let state = self.state.borrow();
-                    if !state
-                        .snapshot
-                        .account
-                        .as_ref()
-                        .is_some_and(|account| account.owner_key == owner_key)
-                    {
-                        return Err(DomainError::new(
-                            ErrorCode::AUTH_SESSION_INVALID,
-                            "Invalid session.",
-                            401,
-                            false,
-                        )
-                        .into());
-                    }
-                    if !state
-                        .sessions
-                        .iter()
-                        .any(|session| session.session_id == session_id)
-                    {
-                        return Ok(());
-                    }
-                    state
-                        .sessions
-                        .iter()
-                        .filter(|session| {
-                            session.session_id != session_id
-                                && self.after_now(session.expires_at_ms)
-                        })
-                        .cloned()
-                        .collect()
-                };
-                self.persist_sessions(candidate).await?;
-                self.publish(AuthChange::Sessions);
-                Ok(())
-            })
-            .await?
+impl AuthWrite<'_> {
+    async fn commit(&self, expected: &AuthSnapshot, account: AuthAccount) -> Result<(), BoxError> {
+        let candidate = Arc::new(AuthSnapshot {
+            jwt_secret: expected.jwt_secret.clone(),
+            account: Some(account),
+        });
+        self.persist(&candidate).await?;
+        self.store.state().snapshot = candidate;
+        self.publish(AuthChange::Credentials);
+        Ok(())
     }
 
     async fn add_session(&self, session: AuthBrowserSession) -> Result<(), BoxError> {
-        let mut candidate: Vec<_> = self
-            .state
-            .borrow()
-            .sessions
-            .iter()
-            .filter(|entry| self.after_now(entry.expires_at_ms))
-            .cloned()
-            .collect();
+        let mut candidate = self.store.state().sessions.clone();
+        candidate.retain(|entry| self.store.after_now(entry.expires_at_ms));
         if candidate.len() >= AUTH_SESSION_LIMIT {
             return Err(DomainError::new(
                 ErrorCode::AUTH_BUSY,
@@ -451,14 +558,18 @@ impl AuthAccountStore {
 
     async fn persist_sessions(&self, candidate: Vec<AuthBrowserSession>) -> Result<(), BoxError> {
         let data = json!({ "version": 1, "sessions": &candidate });
-        match self.write(&self.sessions_file_path, &data).await {
-            Ok(()) => self.state.borrow_mut().sessions = candidate,
+        match self.write(&self.store.sessions_file_path, &data).await {
+            Ok(()) => self.store.state().sessions = candidate,
             Err(error) if error.renamed => {
-                self.state.borrow_mut().sessions = candidate;
-                self.mark_unavailable(
+                {
+                    let mut state = self.store.state();
+                    state.sessions = candidate;
+                    state.unavailable = true;
+                }
+                self.report_unavailable(
                     "Session write durability is unknown; browser authentication fenced.",
                 );
-                self.assert_healthy()?;
+                self.store.assert_healthy()?;
             }
             Err(_) => {
                 return Err(DomainError::new(
@@ -473,19 +584,25 @@ impl AuthAccountStore {
         Ok(())
     }
 
-    async fn persist(&self, candidate: &Rc<AuthSnapshot>) -> Result<(), BoxError> {
+    async fn persist(&self, candidate: &Arc<AuthSnapshot>) -> Result<(), BoxError> {
         let data = serde_json::to_value(&**candidate)?;
-        match self.write(&self.file_path, &data).await {
+        match self.write(&self.store.file_path, &data).await {
             Ok(()) => Ok(()),
             Err(error) if error.renamed => {
-                self.state.borrow_mut().snapshot = Rc::clone(candidate);
-                self.mark_unavailable(
+                {
+                    let mut state = self.store.state();
+                    state.snapshot = candidate.clone();
+                    state.unavailable = true;
+                }
+                self.report_unavailable(
                     "Auth write durability is unknown; browser authentication fenced.",
                 );
-                self.assert_healthy().map_err(Into::into)
+                self.store.assert_healthy().map_err(Into::into)
             }
             Err(_) => {
-                self.logger.error("Auth write failed before publication.");
+                self.store
+                    .logger
+                    .error("Auth write failed before publication.");
                 Err(DomainError::new(
                     ErrorCode::AUTH_SAVE_FAILED,
                     "Credentials were not changed.",
@@ -498,34 +615,30 @@ impl AuthAccountStore {
     }
 
     async fn write(&self, path: &str, data: &Value) -> Result<(), AuthWriteFailure> {
-        self.write_in_flight.set(true);
-        let _pending = PendingWrite(&self.write_in_flight);
-        self.writer.write(path, data).await
+        self.store.write_in_flight.store(true, Ordering::Relaxed);
+        let _pending = PendingWrite(&self.store.write_in_flight);
+        self.store.writer.write(path, data).await
     }
 
-    fn after_now(&self, expires_at_ms: u64) -> bool {
-        i128::from(expires_at_ms) > i128::from(self.clock.now_ms())
-    }
-
-    fn assert_snapshot(&self, expected: &Rc<AuthSnapshot>) -> Result<(), BoxError> {
-        self.assert_healthy()?;
-        if !Rc::ptr_eq(&self.state.borrow().snapshot, expected) {
-            return Err(AuthSnapshotChangedError.into());
-        }
-        Ok(())
-    }
-
-    fn mark_unavailable(&self, message: &str) {
-        self.state.borrow_mut().unavailable = true;
+    fn report_unavailable(&self, message: &str) {
         self.publish(AuthChange::StorageUnavailable);
-        self.logger.error(message);
+        self.store.logger.error(message);
     }
 
     fn publish(&self, change: AuthChange) {
-        let listeners = self.listeners.snapshot();
-        for listener in listeners {
-            if listener(change).is_err() {
-                self.logger.error("Browser authorization cleanup failed.");
+        let report = |result: Result<(), BoxError>| {
+            if result.is_err() {
+                self.store
+                    .logger
+                    .error("Browser authorization cleanup failed.");
+            }
+        };
+        for listener in self.store.listeners.snapshot() {
+            report(listener(change));
+        }
+        if let Some(local) = self.local {
+            for listener in local.snapshot() {
+                report(listener(change));
             }
         }
     }
@@ -533,7 +646,6 @@ impl AuthAccountStore {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
     use std::path::Path;
 
     use garcon_base::json_file_store::ReadJsonStateError;
@@ -561,7 +673,7 @@ mod tests {
     }
 
     async fn assert_corrupt_on_both_opens(directory: &str, file: &Path, raw: &[u8]) {
-        let clock = Rc::new(ManualClock::new(1_000));
+        let clock = Arc::new(ManualClock::new(1_000));
         fs::write(file, raw).await.unwrap();
         for _ in 0..2 {
             let error = AuthAccountStore::open(directory, clock.clone())
@@ -598,7 +710,7 @@ mod tests {
     async fn corrupt_registries_remain_fail_closed_after_quarantine_and_restart() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
-        let store = AuthAccountStore::open(dir, Rc::new(ManualClock::new(1_000)))
+        let store = AuthAccountStore::open(dir, Arc::new(ManualClock::new(1_000)))
             .await
             .unwrap();
         store
@@ -620,7 +732,7 @@ mod tests {
     async fn repeated_logout_needs_no_write_even_when_unrelated_registry_rows_have_expired() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
-        let clock = Rc::new(ManualClock::new(1_000));
+        let clock = Arc::new(ManualClock::new(1_000));
         let store = AuthAccountStore::open(dir, clock.clone()).await.unwrap();
         store
             .register(&store.snapshot().await.unwrap(), || {
@@ -635,8 +747,8 @@ mod tests {
         )
         .await
         .unwrap();
-        let writer = Rc::new(FixtureWriter {
-            failure: Cell::new(Some(false)),
+        let writer = Arc::new(FixtureWriter {
+            failure: Mutex::new(Some(false)),
         });
         let reopened = AuthAccountStore::open_with_writer(store.file_path.clone(), clock, writer)
             .await
@@ -652,7 +764,7 @@ mod tests {
     async fn registry_admission_prunes_expired_sessions_and_never_evicts_unrelated_live_sessions() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
-        let clock = Rc::new(ManualClock::new(1_000));
+        let clock = Arc::new(ManualClock::new(1_000));
         let initial = AuthAccountStore::open(dir, clock.clone()).await.unwrap();
         initial
             .register(&initial.snapshot().await.unwrap(), || {
@@ -709,7 +821,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
         let file = root.path().join("auth.json");
-        let clock = Rc::new(ManualClock::new(1000));
+        let clock = Arc::new(ManualClock::new(1000));
         let fresh = AuthAccountStore::open(dir, clock.clone()).await.unwrap();
         let initial = fresh.snapshot().await.unwrap();
         assert!(initial.account.is_none());
@@ -764,7 +876,7 @@ mod tests {
      {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
-        let clock = Rc::new(ManualClock::new(1000));
+        let clock = Arc::new(ManualClock::new(1000));
         let store = AuthAccountStore::open(dir, clock.clone()).await.unwrap();
         let first = session('a', 50_000);
         let second = session('b', 50_000);
@@ -780,7 +892,7 @@ mod tests {
             .await
             .unwrap();
         assert!(store.is_session_current(&first.owner_key, &first.session_id, first.expires_at_ms));
-        let identical_fields = Rc::new((*snapshot).clone());
+        let identical_fields = Arc::new((*snapshot).clone());
         let error = store
             .open_session(&identical_fields, || Ok((session('c', 50_000), ())))
             .await
@@ -816,13 +928,14 @@ mod tests {
     }
 
     struct FixtureWriter {
-        failure: Cell<Option<bool>>,
+        failure: Mutex<Option<bool>>,
     }
 
     #[async_trait::async_trait(?Send)]
     impl AuthWriter for FixtureWriter {
         async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure> {
-            if let Some(renamed) = self.failure.get()
+            let failure = *self.failure.lock().unwrap();
+            if let Some(renamed) = failure
                 && path.ends_with("auth-sessions.json")
             {
                 if renamed {
@@ -839,9 +952,9 @@ mod tests {
         for renamed in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let file = root.path().join("auth.json");
-            let clock = Rc::new(ManualClock::new(1000));
-            let writer = Rc::new(FixtureWriter {
-                failure: Cell::new(None),
+            let clock = Arc::new(ManualClock::new(1000));
+            let writer = Arc::new(FixtureWriter {
+                failure: Mutex::new(None),
             });
             let store = AuthAccountStore::open_with_writer(
                 file.to_string_lossy().into_owned(),
@@ -857,13 +970,13 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            let observed = Rc::new(RefCell::new(Vec::new()));
-            let events = Rc::clone(&observed);
-            let stop = store.on_change(Rc::new(move |event| {
-                events.borrow_mut().push(event);
+            let observed = Arc::new(Mutex::new(Vec::new()));
+            let events = Arc::clone(&observed);
+            let stop = store.on_change(Arc::new(move |event| {
+                events.lock().unwrap().push(event);
                 Ok(())
             }));
-            writer.failure.set(Some(renamed));
+            *writer.failure.lock().unwrap() = Some(renamed);
             let error = store
                 .revoke_session(&first.owner_key, &first.session_id)
                 .await
@@ -894,7 +1007,7 @@ mod tests {
                 !renamed
             );
             assert_eq!(
-                &*observed.borrow(),
+                &*observed.lock().unwrap(),
                 if renamed {
                     &[AuthChange::StorageUnavailable][..]
                 } else {

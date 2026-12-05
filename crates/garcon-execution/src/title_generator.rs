@@ -10,7 +10,7 @@ use garcon_base::{
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::trim;
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
@@ -67,9 +67,9 @@ pub trait TitleGenerationSettings: GenerationUiSettings {
 }
 
 #[async_trait(?Send)]
-impl TitleGenerationSettings for SettingsStore {
+impl TitleGenerationSettings for LocalSettingsStore {
     fn chat_name(&self, chat_id: &str) -> Option<String> {
-        SettingsStore::chat_name(self, chat_id)
+        LocalSettingsStore::chat_name(self, chat_id)
     }
     async fn set_title(&self, chat_id: &str, title: &str) -> ExecutionOperationResult<()> {
         self.set_session_name(chat_id, title).await?;

@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
 
 use garcon_chats::chat_title::resolve_chat_title;
 use garcon_contract::chat_id::ChatId;
-use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
+use garcon_stores::settings::{LocalSettingsStore, LocalSettingsStoreOptions};
 
 const SOURCE: &str = "1000000000000001";
 const TARGET: &str = "1000000000000002";
@@ -16,7 +16,7 @@ const FIFTH: &str = "1000000000000005";
 
 /// The original's `chatIds` registry and `firstMessages` metadata.
 struct Names {
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     chat_ids: RefCell<Vec<ChatId>>,
     first_messages: RefCell<HashMap<ChatId, String>>,
 }
@@ -67,8 +67,8 @@ impl Names {
     }
 }
 
-async fn reopen(root: &Path) -> Rc<SettingsStore> {
-    SettingsStore::open(root.to_str().unwrap(), SettingsStoreOptions::default())
+async fn reopen(root: &Path) -> Rc<LocalSettingsStore> {
+    LocalSettingsStore::open(root.to_str().unwrap(), LocalSettingsStoreOptions::default())
         .await
         .unwrap()
 }
