@@ -247,22 +247,26 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
             for chat in [MISSING, UNKNOWN] {
                 assert!(!gate.database(chat).parent().unwrap().exists());
             }
+            let mut first_failure = None;
             cold_lookup_trials(&gate, &healthy, TARGET, &target, |trial| {
                 for family in ["auth", "ping", "append"] {
                     let counts = &trial["counts"][family];
-                    assert_eq!(counts["refusals"], 0, "{family}: {counts}");
-                    assert_eq!(counts["timeouts"], 0, "{family}: {counts}");
-                    if trial["held"] == true {
-                        assert!(
-                            counts["beforeRelease"].as_u64().unwrap() > 0,
-                            "{family}: {counts}"
-                        );
+                    if counts["refusals"] != 0
+                        || counts["timeouts"] != 0
+                        || (trial["held"] == true && counts["beforeRelease"] == 0)
+                    {
+                        first_failure.get_or_insert_with(|| format!("{family}: {counts}"));
                     }
                 }
             })
             .await;
             check_retired_lookup(&gate, &target).await;
             controller.shutdown().await.unwrap();
+            assert!(
+                first_failure.is_none(),
+                "Unrelated serving stalled: {}",
+                first_failure.unwrap_or_default()
+            );
         })
         .await;
 }
