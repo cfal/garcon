@@ -32,7 +32,10 @@ use garcon_ledger::{
     },
     service::TranscriptCommitEvent,
 };
-use garcon_stores::pull_request_reviews::store::{PullRequestReviewStore, ReviewRunCursor};
+use garcon_stores::pull_request_reviews::{
+    database::NormalPayload,
+    store::{PullRequestReviewStore, ReviewRunCursor},
+};
 use serde_json::{Value, json};
 
 use super::{super::test_support::*, PullRequestReviewsRuntime};
@@ -87,6 +90,27 @@ async fn shutdown(reviews: &PullRequestReviewsRuntime) {
 async fn wait_for_scan_to_settle(reviews: &PullRequestReviewsRuntime) {
     let scanner = &reviews.service().unwrap().scanner;
     until(|| scanner.is_idle_for_test()).await;
+}
+
+async fn start(reviews: &PullRequestReviewsRuntime) {
+    reviews.start().unwrap();
+    wait_for_scan_to_settle(reviews).await;
+}
+
+async fn read_storage<T: Send + 'static>(
+    reviews: &PullRequestReviewsRuntime,
+    read: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+) -> T {
+    reviews
+        .storage_for_test()
+        .db()
+        .reserve_settlement(NormalPayload::Small)
+        .await
+        .unwrap()
+        .read(read)
+        .unwrap()
+        .await
+        .unwrap()
 }
 
 fn update(repository: &PullRequestReviewRepository, destination: Value, changes: Value) -> Value {
@@ -496,7 +520,7 @@ async fn starts_enterprise_reviews_with_code_links_to_the_saved_repository_host(
             "https://git.example.invalid/acme/app",
         )));
         connect_worker(&fixture.reviews, json!({"autoReview": true})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         until(|| fixture.commands.started("chat-1")).await;
         {
             let starts = fixture.commands.starts.borrow();
@@ -521,7 +545,7 @@ async fn reviews_a_new_pull_request_automatically_and_posts_the_review_as_a_comm
             json!({"autoReview": true, "autoPost": true}),
         )
         .await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         until(|| fixture.commands.started("chat-1")).await;
         {
             let starts = fixture.commands.starts.borrow();
@@ -561,7 +585,7 @@ async fn invalidates_a_completed_review_immediately_when_its_chat_is_deleted() {
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         let text = format!("No findings.\n\n{}", review(HEAD));
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &text).await;
@@ -686,7 +710,7 @@ async fn tracks_a_permission_committed_before_startup_returns_and_arms_its_timeo
                 .replace(Some(Box::new(move |chat| {
                     request_permission(&reviews.upgrade().unwrap(), chat, PERMISSION_A, 1);
                 })));
-            fixture.reviews.start().unwrap();
+            start(&fixture.reviews).await;
             let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
             wait_for_permission_timer(&fixture.reviews, &run.id).await;
             assert_eq!(run_state(&fixture).await, Some(State::NeedsInput));
@@ -710,7 +734,7 @@ async fn gives_an_overlapping_permission_its_own_timeout_after_the_older_request
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         request_permission(&fixture.reviews, "chat-1", PERMISSION_A, 1);
         wait_for_permission_timer(&fixture.reviews, &run.id).await;
@@ -757,7 +781,7 @@ async fn surfaces_a_resolved_failed_stop_and_permits_a_fresh_manual_retry() {
             .stop_once
             .borrow_mut()
             .push_back(StopAnswer::Outcome(ChatStopOutcome::Failed));
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         assert_error(
             fixture.reviews.stop_run(&access(), &run.id).await,
@@ -780,7 +804,7 @@ async fn permission_timeout_stop(failure: StopAnswer) {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
         fixture.commands.stop_once.borrow_mut().push_back(failure);
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         request_permission(&fixture.reviews, "chat-1", PERMISSION_A, 1);
         wait_for_permission_timer(&fixture.reviews, &run.id).await;
@@ -831,7 +855,7 @@ async fn retains_a_repository_and_its_review_while_a_comment_is_being_delivered(
         let repository = connect_worker(&fixture.reviews, json!({})).await;
         let (answer, pending) = deferred();
         fixture.gh.create.once(answer);
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         let posting = tokio::task::spawn_local({
@@ -932,7 +956,7 @@ async fn keeps_an_unknown_post_on_its_original_executor_until_reconciliation() {
             GitServiceErrorCode::GIT_MUTATION_OUTCOME_UNKNOWN,
             "Reply lost",
         )));
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         assert_eq!(
@@ -1022,8 +1046,8 @@ async fn retries_failed_archival_on_the_next_successful_scan() {
         let repository = connect_worker(&fixture.reviews, json!({})).await;
         let first_attempt = fixture.archive.gated(Some("Transient archive failure"));
         let retry = fixture.archive.gated(None);
-        fixture.reviews.start().unwrap();
-        wait_for_scan_to_settle(&fixture.reviews).await;
+        start(&fixture.reviews).await;
+
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         fixture.github.pulls.borrow_mut().clear();
@@ -1037,19 +1061,8 @@ async fn retries_failed_archival_on_the_next_successful_scan() {
         wait_for_scan_to_settle(&fixture.reviews).await;
         let archived = async || {
             let id = run.id.clone();
-            fixture
-                .reviews
-                .storage_for_test()
-                .db()
-                .reserve_settlement(
-                    garcon_stores::pull_request_reviews::database::NormalPayload::Small,
-                )
+            read_storage(&fixture.reviews, move |store| store.run(&id))
                 .await
-                .unwrap()
-                .read(move |store| store.run(&id))
-                .unwrap()
-                .await
-                .unwrap()
                 .unwrap()
                 .payload
                 .chat_archived
@@ -1078,7 +1091,7 @@ async fn keeps_an_unpublished_review_until_it_is_posted_and_refuses_to_post_afte
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoPost": false})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         assert!(fixture.github.bodies().is_empty());
@@ -1100,7 +1113,7 @@ async fn keeps_reviews_unpublished_by_default_and_allows_an_explicit_manual_post
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         assert_eq!(latest_run(&fixture).await.unwrap().post.status, Post::None);
@@ -1121,7 +1134,7 @@ async fn does_not_automatically_post_when_the_repository_checkbox_is_cleared_dur
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         fixture
             .reviews
@@ -1149,7 +1162,7 @@ async fn fails_a_review_whose_response_names_no_commit() {
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         fixture.commands.finish_turn("chat-1", "Looks fine.").await;
         until_async(async || run_state(&fixture).await == Some(State::Failed)).await;
@@ -1173,12 +1186,12 @@ async fn marks_reviews_that_were_running_when_the_controller_stopped_as_interrup
     on_local_set(async {
         let (root, first) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&first.reviews, json!({})).await;
-        first.reviews.start().unwrap();
+        start(&first.reviews).await;
         start_review(&first, &repository.id, FIRST, "chat-1").await;
         assert_eq!(run_state(&first).await, Some(State::Reviewing));
         shutdown(&first.reviews).await;
         let restarted = worker_service(root.path(), NOW, vec![pull(json!({}))]).await;
-        restarted.reviews.start().unwrap();
+        start(&restarted.reviews).await;
         assert_eq!(run_state(&restarted).await, Some(State::Interrupted));
         shutdown(&restarted.reviews).await;
     })
@@ -1190,11 +1203,11 @@ async fn reopens_saved_repositories_and_review_text_without_schema_version_metad
     on_local_set(async {
         let (root, first) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&first.reviews, json!({})).await;
-        first.reviews.start().unwrap();
+        start(&first.reviews).await;
         let run = start_review(&first, &repository.id, FIRST, "chat-1").await;
         let text = format!("No findings.\n\n{}", review(HEAD));
         finish_review(&first, &repository.id, FIRST, "chat-1", &text).await;
-        let revision = first.reviews.snapshot(&access()).await.unwrap().revision;
+        let revision = read_storage(&first.reviews, PullRequestReviewStore::revision).await;
         shutdown(&first.reviews).await;
         let user_version: u32 = database(root.path())
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -1235,7 +1248,7 @@ async fn runs_one_review_per_repository_within_the_workspace_concurrency_limit()
             .await
             .unwrap()
             .0;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let first = fixture
             .reviews
             .review(&access(), &local.id, FIRST)
@@ -1293,7 +1306,7 @@ async fn posts_a_review_of_the_live_head_even_when_the_scanner_cached_the_preced
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         *fixture.github.pulls.borrow_mut() = vec![pull(json!({"headRefOid": NEXT_HEAD}))];
         fixture
@@ -1320,7 +1333,7 @@ async fn continues_scanning_other_pull_requests_when_a_push_arrives_during_a_rev
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoReview": true})).await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         until(|| fixture.commands.started("chat-1")).await;
         *fixture.github.pulls.borrow_mut() = vec![
             pull(json!({"headRefOid": NEXT_HEAD})),
