@@ -17,6 +17,7 @@ use garcon_agents_common::lifecycle::process_control::{TerminationSignal, termin
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_group::ProcessGroupChild;
+use garcon_agents_common::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 use garcon_agents_common::spawn_failure::spawn_failure_in;
 #[cfg(unix)]
 use garcon_base::log::Logger;
@@ -66,6 +67,7 @@ pub const CODEX_STEER_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(15
 const LOG_SCOPE: &str = "codex-app-server";
 const STDOUT_READER_SITE: &str = "codex.app_server.stdout_reader";
 const STDOUT_LINE_SITE: &str = "codex.app_server.stdout_line";
+const MAX_STDOUT_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const STDERR_LINE_SITE: &str = "codex.app_server.stderr_line";
 const EXIT_SITE: &str = "codex.app_server.exit";
 const START_SITE: &str = "codex.app_server.start";
@@ -271,12 +273,134 @@ mod tests {
         let client = idle_client();
         let (_subscription, seen) = recorder(&client, "first");
         let stdout: &[u8] = b"{\"method\":\"first\"}\n{\"method\":\"second\"}\n";
-        client.read_stdout(stdout, 0).await;
+        client
+            .read_stdout(stdout, 0, MAX_STDOUT_FRAME_BYTES)
+            .await
+            .unwrap();
         assert_eq!(*seen.borrow(), ["second"]);
         let _fault = test_fault::arm_once(STDOUT_LINE_SITE);
         let stdout: &[u8] = b"{\"method\":\"third\"}\n{\"method\":\"fourth\"}\n";
-        client.read_stdout(stdout, 0).await;
+        client
+            .read_stdout(stdout, 0, MAX_STDOUT_FRAME_BYTES)
+            .await
+            .unwrap();
         assert_eq!(*seen.borrow(), ["second", "fourth"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn oversized_stdout_fails_pending_calls_and_reaps_the_process() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let client = idle_client();
+                let (_notification, seen) = recorder(&client, "not emitted");
+                let exited = Rc::new(Cell::new(None));
+                let _exit = client.on_event(Rc::new({
+                    let exited = exited.clone();
+                    move |event| {
+                        if let CodexAppServerEvent::Exit(code) = event {
+                            exited.set(Some(*code));
+                        }
+                        Ok(())
+                    }
+                }));
+                let frame = r#"{"method":"within_limit"}"#;
+                let output = format!("{frame}\n{}", "x".repeat(frame.len() + 1));
+                let script = format!(
+                    "process.stdout.write({}); await Bun.stdin.text();",
+                    json!(output)
+                );
+                client
+                    .spawn_with_stdout_cap("bun", &["-e".into(), script], frame.len())
+                    .unwrap();
+                let process = client.0.state.borrow().process.clone().unwrap();
+                let request = client.pending_request(1, "thread/start", None, None);
+
+                let error = tokio::time::timeout(Duration::from_secs(5), request)
+                    .await
+                    .unwrap_or_else(|_| panic!(
+                        "Codex app-server did not fail the pending call after {} oversized frame bytes without LF",
+                        frame.len() + 1
+                    ))
+                    .unwrap()
+                    .unwrap_err();
+                let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                let message = "Codex app-server emitted an oversized JSON frame";
+                assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+                assert_eq!(error.message, message);
+                assert!(!error.retryable);
+                assert_eq!(*seen.borrow(), ["within_limit"]);
+                process
+                    .exit_by(Instant::now() + Duration::from_secs(5))
+                    .await
+                    .expect("Codex app-server was not reaped after stdout overflow");
+                assert_eq!(client.exit_message(exited.get().unwrap()), message);
+                assert!(client.0.state.borrow().process.is_none());
+                assert_eq!(client.connect().await.unwrap_err().to_string(), message);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn exit_preserves_stdout_failure_for_a_request_preparing_delivery() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let client = idle_client();
+                let (_exit, exited) = watch::channel(None);
+                let (stdin, mut writes) = mpsc::unbounded_channel();
+                client.0.state.borrow_mut().process = Some(Rc::new(CodexAppServerProcess {
+                    #[cfg(unix)]
+                    pid: u32::MAX,
+                    stdin,
+                    exited,
+                    #[cfg(windows)]
+                    signals: mpsc::unbounded_channel().0,
+                }));
+                let (prepared, preparing) = oneshot::channel();
+                let params = json!({});
+                let mut request = std::pin::pin!(
+                    client.send_strict_request(
+                        "turn/steer",
+                        &params,
+                        CodexSteerRequestOptions {
+                            prepare_delivery: async move {
+                                preparing.await?;
+                                Ok(())
+                            }
+                            .boxed_local(),
+                            acknowledgement_timeout: None,
+                        },
+                    )
+                );
+                assert!(futures::poll!(&mut request).is_pending());
+                assert!(client.0.state.borrow().pending.is_empty());
+                client.fail_stdout(0, StdoutFrameTooLarge);
+                prepared.send(()).unwrap();
+                assert!(futures::poll!(&mut request).is_pending());
+                assert!(matches!(
+                    writes.try_recv().unwrap(),
+                    WriterMessage::Frame { .. }
+                ));
+                client.watch_exit(1);
+                let error = request.await.unwrap_err();
+                let delivery = error.downcast_ref::<CodexAppServerDeliveryError>().unwrap();
+                assert_eq!(delivery.outcome, CodexDeliveryOutcome::Unknown);
+                let failure = delivery
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<AgentIntegrationError>();
+                assert_eq!(
+                    failure.map(|error| (error.code, error.message.as_str(), error.retryable)),
+                    Some((
+                        AgentIntegrationErrorCode::PROVIDER_FAILURE,
+                        "Codex app-server emitted an oversized JSON frame",
+                        false,
+                    )),
+                    "actual cause: {}",
+                    delivery.source().unwrap()
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -342,6 +466,7 @@ struct ClientState {
     process: Option<Rc<CodexAppServerProcess>>,
     process_generation: u64,
     pending: IndexMap<u64, PendingRequest>,
+    stdout_failure: Option<AgentIntegrationError>,
     ready: Option<SharedTask<Opaque>>,
     initialized: bool,
     shutdown: Option<SharedTask<()>>,
@@ -408,6 +533,9 @@ impl CodexAppServerClient {
             let mut state = self.0.state.borrow_mut();
             if state.shutdown_requested {
                 return Err(message("Codex app-server client is shut down"));
+            }
+            if let Some(error) = &state.stdout_failure {
+                return Err(error.clone().into());
             }
             if let Some(ready) = &state.ready {
                 ready.clone()
@@ -810,9 +938,11 @@ impl CodexAppServerClient {
     }
 
     fn stdin(&self) -> ExecutorResult<mpsc::UnboundedSender<WriterMessage>> {
-        self.0
-            .state
-            .borrow()
+        let state = self.0.state.borrow();
+        if let Some(error) = &state.stdout_failure {
+            return Err(error.clone().into());
+        }
+        state
             .process
             .as_ref()
             .map(|proc| proc.stdin.clone())
@@ -828,6 +958,15 @@ impl CodexAppServerClient {
     }
 
     fn spawn(&self, executable: &str, args: &[String]) -> ExecutorResult<()> {
+        self.spawn_with_stdout_cap(executable, args, MAX_STDOUT_FRAME_BYTES)
+    }
+
+    fn spawn_with_stdout_cap(
+        &self,
+        executable: &str,
+        args: &[String],
+        max_bytes: usize,
+    ) -> ExecutorResult<()> {
         let mut command = Command::new(executable);
         command
             .args(args)
@@ -879,8 +1018,11 @@ impl CodexAppServerClient {
         });
         let client = self.clone();
         tokio::task::spawn_local(async move {
-            let read =
-                contain_future(STDOUT_READER_SITE, client.read_stdout(stdout, generation)).await;
+            let read = contain_future(
+                STDOUT_READER_SITE,
+                client.read_stdout(stdout, generation, max_bytes),
+            )
+            .await;
             // Armed only once the reader has returned, so a task dropped while it
             // reads, as at runtime teardown, leaves the process to end as it does
             // without containment. A dead reader leaves every pending call and
@@ -890,7 +1032,8 @@ impl CodexAppServerClient {
             });
             test_fault::maybe_panic(STDOUT_READER_SITE);
             match read {
-                Ok(()) => abandon.disarm(),
+                Ok(Ok(())) => abandon.disarm(),
+                Ok(Err(error)) => client.fail_stdout(generation, error),
                 Err(report) => {
                     report.log(&create_logger(LOG_SCOPE), "Codex app-server stdout reader")
                 }
@@ -949,26 +1092,31 @@ impl CodexAppServerClient {
         }
     }
 
-    async fn read_stdout(&self, mut stream: impl AsyncRead + Unpin, generation: u64) {
+    async fn read_stdout(
+        &self,
+        mut stream: impl AsyncRead + Unpin,
+        generation: u64,
+        max_bytes: usize,
+    ) -> Result<(), StdoutFrameTooLarge> {
         let mut buffer = [0; 8192];
         let mut pending = Vec::new();
         let mut first = true;
         loop {
             let read = stream.read(&mut buffer).await;
             if self.0.state.borrow().process_generation != generation {
-                return;
+                return Ok(());
             }
             let count = match read {
-                Ok(0) => return,
+                Ok(0) => return Ok(()),
                 Ok(count) => count,
                 Err(error) => {
                     self.warn(format!("Codex app-server stdout read failed: {error}"));
-                    return;
+                    return Ok(());
                 }
             };
             test_fault::maybe_panic(STDOUT_READER_SITE);
             for piece in buffer[..count].split_inclusive(|byte| *byte == b'\n') {
-                pending.extend_from_slice(piece);
+                append_stdout_frame(&mut pending, piece, max_bytes)?;
                 if !piece.ends_with(b"\n") {
                     continue;
                 }
@@ -1103,21 +1251,52 @@ impl CodexAppServerClient {
         }
     }
 
-    fn watch_exit(&self, code: i32) {
+    fn fail_stdout(&self, generation: u64, error: StdoutFrameTooLarge) {
+        let failure = AgentIntegrationError::new(
+            AgentIntegrationErrorCode::PROVIDER_FAILURE,
+            format!("Codex app-server {error}"),
+            false,
+            None,
+        );
         let pending = {
+            let mut state = self.0.state.borrow_mut();
+            if state.process_generation != generation || state.process.is_none() {
+                return;
+            }
+            state.stdout_failure = Some(failure.clone());
+            std::mem::take(&mut state.pending)
+        };
+        for (_, request) in pending {
+            reject_pending(request, failure.clone().into());
+        }
+    }
+
+    pub(super) fn exit_message(&self, code: i32) -> String {
+        self.0.state.borrow().stdout_failure.as_ref().map_or_else(
+            || format!("Codex app-server exited with code {code}"),
+            |error| error.message.clone(),
+        )
+    }
+
+    fn watch_exit(&self, code: i32) {
+        let (pending, stdout_failure) = {
             let mut state = self.0.state.borrow_mut();
             state.process = None;
             // Keeps startup single-flight until its initialize request has settled.
             if std::mem::take(&mut state.initialized) {
                 state.ready = None;
             }
-            std::mem::take(&mut state.pending)
+            (
+                std::mem::take(&mut state.pending),
+                state.stdout_failure.clone(),
+            )
         };
         for (_, request) in pending {
-            reject_pending(
-                request,
-                message(format!("Codex app-server exited with code {code}")),
+            let error = stdout_failure.as_ref().map_or_else(
+                || message(format!("Codex app-server exited with code {code}")),
+                |failure| failure.clone().into(),
             );
+            reject_pending(request, error);
         }
         self.emit_exit(code);
     }

@@ -13,10 +13,12 @@ async fn arms_the_response_timeout_as_the_write_settles() {
                 options: PiRpcClientOptions {
                     on_event: Rc::new(|_| {}),
                     on_malformed: Rc::new(|_| {}),
+                    on_stdout_overflow: Rc::new(|_| {}),
                 },
                 pending: RefCell::default(),
                 next_id: Cell::new(0),
                 disposed: Cell::new(false),
+                stdout_overflow: Cell::new(false),
                 killed: Rc::default(),
             });
             let (response, receiver) = oneshot::channel();
@@ -66,10 +68,12 @@ async fn a_panicking_observer_rejects_its_request_and_the_reader_continues() {
                 move |event| events.borrow_mut().push(event["type"].clone())
             }),
             on_malformed: Rc::new(|_| {}),
+            on_stdout_overflow: Rc::new(|_| {}),
         },
         pending: RefCell::default(),
         next_id: Cell::new(0),
         disposed: Cell::new(false),
+        stdout_overflow: Cell::new(false),
         killed: Rc::default(),
     };
     let (response, receiver) = oneshot::channel();
@@ -105,10 +109,12 @@ async fn a_panicking_malformed_output_handler_does_not_unwind_the_reader() {
                 move |event| events.borrow_mut().push(event["type"].clone())
             }),
             on_malformed: Rc::new(|_| {}),
+            on_stdout_overflow: Rc::new(|_| {}),
         },
         pending: RefCell::default(),
         next_id: Cell::new(0),
         disposed: Cell::new(false),
+        stdout_overflow: Cell::new(false),
         killed: Rc::default(),
     };
     let fault = test_fault::arm_once("pi_rpc_client.on_malformed");

@@ -35,13 +35,10 @@ describe('settleShutdownCleanups', () => {
 });
 
 describe('abortRunningSessionsWithTimeout', () => {
-  it('awaits all running session aborts before completing', async () => {
+  it('awaits each active or reserved chat abort once before completing', async () => {
     const aborted = [];
     const result = await abortRunningSessionsWithTimeout({
-      runningSessions: {
-        claude: [{ id: 'chat-1' }],
-        codex: [{ id: 'chat-2' }],
-      },
+      chatIds: ['chat-1', 'chat-2', 'chat-1'],
       abortSession: async (chatId) => {
         aborted.push(chatId);
       },
@@ -55,7 +52,7 @@ describe('abortRunningSessionsWithTimeout', () => {
   it('returns after the timeout when an abort does not settle', async () => {
     const startedAt = Date.now();
     const result = await abortRunningSessionsWithTimeout({
-      runningSessions: { claude: [{ id: 'chat-1' }] },
+      chatIds: ['chat-1'],
       abortSession: () => new Promise(() => {}),
       timeoutMs: 5,
     });
@@ -67,7 +64,7 @@ describe('abortRunningSessionsWithTimeout', () => {
   it('reports individual abort errors without rejecting the shutdown wait', async () => {
     const onAbortError = mock(() => undefined);
     const result = await abortRunningSessionsWithTimeout({
-      runningSessions: { claude: [{ id: 'chat-1' }] },
+      chatIds: ['chat-1'],
       abortSession: async () => {
         throw new Error('interrupt failed');
       },
@@ -81,10 +78,10 @@ describe('abortRunningSessionsWithTimeout', () => {
     expect(onAbortError.mock.calls[0][1].message).toBe('interrupt failed');
   });
 
-  it('ignores running session records without usable chat IDs', async () => {
+  it('completes without aborting when no chat is active or reserved', async () => {
     const abortSession = mock(async () => undefined);
     const result = await abortRunningSessionsWithTimeout({
-      runningSessions: { claude: [{ id: null }, { id: '' }, {}] },
+      chatIds: [],
       abortSession,
     });
 

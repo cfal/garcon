@@ -2,8 +2,8 @@
 
 Build: `native`
 
-Passed: 13414/13414 cases
-Mismatching: 0/13414 cases
+Passed: 13409/13409 cases
+Mismatching: 0/13409 cases
 Disk snapshots matched: 129/129 scenarios
 
 ## Scenarios
@@ -47,7 +47,7 @@ Disk snapshots matched: 129/129 scenarios
 | chat-canvases-size-limits | 19/19 | 0 |
 | chat-canvases | 527/527 | 0 |
 | chat-clear-seeded | 9/9 | 0 |
-| chat-controls-seeded | 27/27 | 0 |
+| chat-controls-seeded | 26/26 | 0 |
 | chat-fork-run | 16/16 | 0 |
 | chat-handoff-launch-failure | 8/8 | 0 |
 | chat-ledger-handoff | 39/39 | 0 |
@@ -67,8 +67,8 @@ Disk snapshots matched: 129/129 scenarios
 | chat-start-seeded | 5/5 | 0 |
 | chat-tags | 549/549 | 0 |
 | chat-transcript-seeded | 32/32 | 0 |
-| chat-turn-interrupt | 7/7 | 0 |
-| chat-turn-stop | 21/21 | 0 |
+| chat-turn-interrupt | 6/6 | 0 |
+| chat-turn-stop | 18/18 | 0 |
 | commands | 10/10 | 0 |
 | duplicate-http-headers | 6/6 | 0 |
 | executor-files | 37/37 | 0 |

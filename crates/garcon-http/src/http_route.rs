@@ -17,7 +17,6 @@ use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
 };
 use http::{Method, Response, StatusCode};
-use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::compose_routes::RouteMap;
@@ -26,7 +25,7 @@ use super::file_response::buffered_body;
 use super::http_request::{InvalidRequestUrl, request_url};
 use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
-    RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal,
+    RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal, WorkspaceWriteFence,
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
@@ -47,7 +46,7 @@ pub struct HttpRouter {
     browser_sockets: Option<Rc<BrowserSockets>>,
     executor_sockets: Option<Rc<ExecutorSockets>>,
     activities: Option<Rc<ActivityTracker>>,
-    workspace_writes: Option<TaskTracker>,
+    workspace_writes: Option<WorkspaceWriteFence>,
     logger: ScopedLogger,
 }
 
@@ -105,7 +104,7 @@ impl HttpRouter {
         self
     }
 
-    pub fn with_workspace_writes(mut self, writes: TaskTracker) -> Self {
+    pub fn with_workspace_writes(mut self, writes: WorkspaceWriteFence) -> Self {
         self.workspace_writes = Some(writes);
         self
     }
