@@ -114,6 +114,23 @@ test('every repository test file belongs to exactly one primary lane', () => {
     .toEqual([]);
 });
 
+test('native Linux and Windows CI require the three workspace-write shutdown topologies', () => {
+  for (const [workflow, job, profile, cargoFlags, guards] of [
+    ['rust-parity', 'rust-parity', 'release', ' --release', []],
+    ['rust-windows', 'windows-smoke', 'debug', '', ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }']],
+  ]) {
+    const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${workflow}.yml`), 'utf8'));
+    const commands = [
+      `cargo build --locked${cargoFlags} -p garcon-controller --example workspace-shutdown-process`,
+      ...guards,
+      `bun scripts/test-workspace-writes-shutdown.ts target/${profile}`,
+    ];
+    const steps = jobs[job].steps.filter(step => step.if === undefined
+      && step.run?.trimEnd() === commands.join('\n'));
+    expect(steps, `${workflow}/${job}`).toHaveLength(1);
+  }
+});
+
 test('inventory matching catches unsupported extensions, nesting and overlapping lanes', () => {
   for (const file of ['contract/__tests__/new.test.ts', 'scripts/__tests__/nested/new.test.ts',
     'legacy/cli/__tests__/nested/new.test.ts', 'web/src/new.test.js', 'integration-tests/tests/unknown/new.test.ts']) {
