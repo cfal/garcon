@@ -18,6 +18,7 @@ export { currentTraceTest, installTraceTestContext } from './trace-context.js';
 
 export interface TraceRecord {
   test: string;
+  occurrence?: number;
   order: number;
   stream: 'http' | 'replies' | 'broadcasts' | 'action-reply';
   group?: string;
@@ -31,10 +32,10 @@ export interface TraceRecord {
   value: Json;
 }
 
-function write(directory: string, test: TraceTest, record: Omit<TraceRecord, 'test'>): void {
+function write(directory: string, test: TraceTest, record: Omit<TraceRecord, 'test' | 'occurrence'>): void {
   const file = join(directory, `${test.suite}.jsonl`);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  appendFileSync(file, `${JSON.stringify({ test: test.name, ...record })}\n`, { mode: 0o600 });
+  appendFileSync(file, `${JSON.stringify({ test: test.name, occurrence: test.occurrence, ...record })}\n`, { mode: 0o600 });
 }
 
 const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
