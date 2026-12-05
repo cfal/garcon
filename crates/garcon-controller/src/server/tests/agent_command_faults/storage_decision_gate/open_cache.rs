@@ -3,6 +3,7 @@
 use std::{cell::Cell, future::Future, pin::Pin};
 
 use garcon_ledger::{
+    contracts::transcript_view_id,
     storage_gate::{InlineIoKind, IoKind},
     store::{LedgerAdmissionError, LedgerKey, LedgerPin, StageViewInput},
 };
@@ -36,6 +37,7 @@ const PRESSURE: &str = "1111111111111173";
 const RETIRED: &str = "1111111111111174";
 const MISSING: &str = "1111111111111175";
 const STAGED: &str = "1111111111111176";
+const CACHE_TARGET: &str = "1111111111111177";
 
 pub(super) async fn capture_cold_open(
     gate: &Gate<'_>,
@@ -240,7 +242,7 @@ fn public_create_trial<'a>(gate: &'a Gate<'_>, trial: TrialSpec) -> CellTrial<'a
             let count: i64 = db.query_row(
                 "SELECT count(*) FROM transcript_rows WHERE view_id = ?1 AND
                  ((kind = 'user-input' AND client_message_id = ?2) OR (kind = 'session' AND ordinal = ?3))",
-                rusqlite::params![session_view.as_str(), request, session_ordinal], |row| row.get(0),
+                rusqlite::params![session_view.as_str(), request, i64::try_from(session_ordinal).unwrap()], |row| row.get(0),
             ).unwrap();
             assert_eq!(
                 count, 2,
@@ -392,7 +394,7 @@ async fn evict_under_pressure(gate: &Gate<'_>, victim: &LedgerKey, pressure: &Le
     let pressure_pin = gate.store.ensure_open_pinned(pressure).await.unwrap();
     let mut hold = gate
         .store
-        .hold_next_physical_close_for_test(TARGET)
+        .hold_next_physical_close_for_test(victim.chat_id())
         .unwrap();
     drop(victim_pin);
     drop(pressure_pin);
@@ -504,12 +506,15 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
         );
     };
     stage_intact();
-    let (key, view) = seed_writer(gate, TARGET).await;
+    let (key, view) = seed_writer(gate, CACHE_TARGET).await;
     let pin = gate.store.pin_installed(&key).unwrap();
-    let expected = gate.store.advance_content_start(TARGET, &view, 2).unwrap();
+    let expected = gate
+        .store
+        .advance_content_start(CACHE_TARGET, &view, 2)
+        .unwrap();
     drop(pin);
     let pressure = gate.store.register_chat_key(PRESSURE).unwrap();
-    let database = gate.database(TARGET);
+    let database = gate.database(CACHE_TARGET);
     run_cell(
         gate,
         healthy.as_str(),
@@ -519,7 +524,7 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
             evict_under_pressure(gate, &key, &pressure).await;
             stage_intact();
             assert_eq!(
-                gate.store.existing_current_view(TARGET).unwrap(),
+                gate.store.existing_current_view(CACHE_TARGET).unwrap(),
                 Some(expected.clone())
             );
             assert_eq!(
@@ -537,7 +542,7 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
                 1,
                 "producer lost its pinned writer"
             );
-            let entered = cold_hold(gate, TARGET, trial);
+            let entered = cold_hold(gate, CACHE_TARGET, trial);
             let (key, expected, database) = (&key, &expected, &database);
             CellTrial {
                 entered,
@@ -554,7 +559,10 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
                         Some(expected)
                     );
                     assert_eq!(
-                        gate.store.existing_current_view(TARGET).unwrap().as_ref(),
+                        gate.store
+                            .existing_current_view(CACHE_TARGET)
+                            .unwrap()
+                            .as_ref(),
                         Some(expected)
                     );
                     assert_eq!(
@@ -562,7 +570,7 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
                         (expected.view_id.to_string(), expected.content_start_ordinal)
                     );
                     gate.store
-                        .with_storage_gate_connection(TARGET, |db| {
+                        .with_storage_gate_connection(CACHE_TARGET, |db| {
                             let journal: String =
                                 db.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
                             assert_eq!(journal, "wal");
@@ -654,7 +662,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "uses the exclusive storage gate recorder"]
-    async fn public_existing_and_create_share_cold_writers_with_joined_waiters() {
+    async fn qualifies_cold_open_and_checkout_on_one_managed_controller() {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -674,6 +682,13 @@ mod tests {
                 })
                 .await;
                 assert_eq!(counts, [2, 1, 5, 5]);
+                let mut counts = [0; 2];
+                checkout_trials(&gate, &healthy, |trial| {
+                    counts[usize::from(trial["held"] == true)] += 1;
+                    check_trial(trial);
+                })
+                .await;
+                assert_eq!(counts, [3, 10]);
                 controller.shutdown().await.unwrap();
             })
             .await;
@@ -750,22 +765,6 @@ mod tests {
                 assert_eq!(receipts.len(), 1);
                 assert_eq!(receipts[0].kind, IoKind::ColdOpen);
                 assert!(receipts[0].success && !receipts[0].entered_on_loop);
-                controller.shutdown().await.unwrap();
-            })
-            .await;
-    }
-
-    #[tokio::test]
-    #[ignore = "uses the exclusive storage gate recorder"]
-    async fn checkout_preserves_producer_and_retained_staging_under_lru_pressure() {
-        LocalSet::new()
-            .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                let _loop_marker = Recorder::shared().mark_controller_loop();
-                let controller = start_managed_controller(root.path(), 1).await;
-                let gate = serving_gate(&controller, root.path()).await;
-                let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
-                checkout_trials(&gate, &healthy, check_trial).await;
                 controller.shutdown().await.unwrap();
             })
             .await;
