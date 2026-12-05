@@ -211,11 +211,7 @@ async fn run_credit_outlives_publication_until_the_lifecycle_slot_is_returned() 
                             let revision = store.revision().unwrap();
                             (
                                 Ok(()),
-                                Some(ReviewCommit {
-                                    revision,
-                                    references: None,
-                                    notify: true,
-                                }),
+                                Some(ReviewCommit { revision }),
                             )
                         })
                         .unwrap(),
