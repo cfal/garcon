@@ -70,6 +70,12 @@ impl Gate<'_> {
     }
 
     async fn seed(&self, chat: &str) -> TranscriptViewId {
+        let _setup_pin = if self.store.uses_managed_residency() {
+            let key = self.store.register_chat_key(chat).unwrap();
+            Some(self.store.ensure_open_pinned(&key).await.unwrap())
+        } else {
+            None
+        };
         let mut entry = NewChatRegistryEntry::new(
             ChatId::parse_str(chat).unwrap(),
             AGENT.into(),
@@ -108,6 +114,30 @@ impl Gate<'_> {
             )
             .unwrap()
             .view_id
+    }
+
+    async fn fixture_ordinal(&self, chat: &str) -> u64 {
+        let _pin = if self.store.uses_managed_residency() {
+            let key = self.store.capture_chat_key(chat).unwrap();
+            Some(
+                self.store
+                    .probe_existing_pinned(&key)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            )
+        } else {
+            None
+        };
+        self.store.high_watermark(chat).unwrap().ordinal
+    }
+
+    async fn close_fixture_writer(&self, chat: &str) {
+        if self.store.uses_managed_residency() {
+            self.ledger.close_managed_chat(chat).await.unwrap();
+        } else {
+            self.store.close_chat(chat).unwrap();
+        }
     }
 }
 
@@ -312,6 +342,99 @@ async fn captures_storage_decision_gate() {
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+}
+
+#[tokio::test]
+#[ignore = "runs the physical lifecycle leaves with the shared collector"]
+async fn collects_physical_lifecycle_cells() {
+    use physical_lifecycle::{collector, seed_writer, serving_gate, start_managed_with_logs};
+
+    LocalSet::new()
+        .run_until(async {
+            let recorder = Recorder::shared();
+            let loop_marker = recorder.mark_controller_loop();
+            let control = std::env::var("GARCON_GATE_LIFECYCLE_INLINE_CONTROL").ok();
+            let selected = |cell| control.as_deref().is_none_or(|target| target == cell);
+            let mut cells = std::collections::BTreeMap::<String, [usize; 2]>::new();
+            let mut observe = |row: Value| {
+                let cell = row["kind"].as_str().unwrap();
+                let held = row["held"].as_bool().unwrap();
+                cells.entry(cell.into()).or_default()[usize::from(held)] += 1;
+                let sqlite = &row["sqlite"];
+                let kind = match (cell, row["variant"].as_str()) {
+                    ("Idle eviction" | "Explicit last close", None) => "physical_close",
+                    ("Delete and recreate" | "Handoff FULL", Some("live-reader")) => {
+                        "activity_between_pages"
+                    }
+                    ("Delete and recreate", Some("pending-open")) => "cold_open",
+                    ("Delete and recreate", Some("trash-rename")) => "trash_rename",
+                    ("Handoff FULL", Some("full")) => "full_checkpoint",
+                    _ => panic!("unexpected fixture row: {row}"),
+                };
+                assert_eq!(sqlite["kind"], kind);
+                assert_eq!(sqlite["success"], true);
+                assert_eq!(sqlite["enteredOnLoop"], sqlite["forcedInline"]);
+                for family in ["auth", "ping", "append"] {
+                    assert_eq!(row["probes"][family].as_array().unwrap().len(), 24);
+                    assert_eq!(row["counts"][family]["refusals"], 0, "{cell}/{family}");
+                    assert_eq!(row["counts"][family]["timeouts"], 0, "{cell}/{family}");
+                    if sqlite["forcedInline"] == true {
+                        assert_eq!(row["counts"][family]["beforeRelease"], 0, "{cell}/{family}");
+                    } else if held {
+                        assert!(
+                            row["counts"][family]["beforeRelease"].as_u64().unwrap() > 0,
+                            "{cell}/{family}"
+                        );
+                    }
+                }
+            };
+            for limit in [1, 10] {
+                let root = tempfile::tempdir().unwrap();
+                let logs = Logs::default();
+                let controller = start_managed_with_logs(root.path(), limit, logs.clone()).await;
+                let mut gate = serving_gate(&controller, root.path()).await;
+                gate.logs = logs;
+                let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
+                if limit == 1 && selected("Idle eviction") {
+                    collector::idle_eviction(&gate, healthy.as_str(), &mut observe).await;
+                } else if limit == 10 {
+                    if selected("Explicit last close") {
+                        collector::explicit_last_close(&gate, healthy.as_str(), &mut observe).await;
+                    }
+                    if selected("Delete and recreate") {
+                        collector::delete_and_recreate(&gate, healthy.as_str(), &mut observe).await;
+                    }
+                    if selected("Handoff FULL") {
+                        handoff_full::capture_full_cell(&gate, healthy.as_str(), &mut observe)
+                            .await;
+                    }
+                }
+                controller.shutdown().await.unwrap();
+            }
+            assert_eq!(cells.len(), if control.is_some() { 1 } else { 4 });
+            assert!(cells.values().all(|&counts| counts == [3, 10]));
+            drop(loop_marker);
+            if control.is_some() {
+                return;
+            }
+            let mut shutdown_cases = 0;
+            physical_lifecycle::capture_shutdown(|evidence| {
+                assert!(evidence.entered <= evidence.denied);
+                assert!(evidence.denied < evidence.released);
+                assert!(evidence.released <= evidence.retired);
+                assert!(evidence.retired <= evidence.acquired);
+                assert!(evidence.acquired <= evidence.reopened);
+                if let lifecycle_report::ShutdownScenario::TerminalCloseFailure { error_dropped } =
+                    evidence.scenario
+                {
+                    assert!(evidence.entered <= error_dropped && error_dropped <= evidence.denied);
+                }
+                shutdown_cases += 1;
+            })
+            .await;
+            assert_eq!(shutdown_cases, 4);
+        })
+        .await;
 }
 
 fn elapsed_us(duration: Duration) -> u64 {

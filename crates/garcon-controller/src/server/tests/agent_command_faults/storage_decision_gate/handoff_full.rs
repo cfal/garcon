@@ -3,12 +3,113 @@ use garcon_ledger::storage_gate::{IoKind, hold_io_for_test};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
+    held::{TrialVariant, run_cell},
     physical_lifecycle::{
         assert_completed_hold, fail_delete_at_trash_rename, hold_activity_reader, seed_writer,
         serving_gate, start_managed_controller, witness_lifecycle_hold,
     },
     *,
 };
+
+const FULL_VARIANTS: &[TrialVariant] = &[
+    TrialVariant {
+        name: "live-reader",
+        inline_control: false,
+    },
+    TrialVariant {
+        name: "full",
+        inline_control: true,
+    },
+];
+
+pub(super) async fn capture_full_cell(
+    gate: &Gate<'_>,
+    healthy_view: &str,
+    save: impl FnMut(Value),
+) {
+    use physical_lifecycle::collector::{append_activity_pages, delete, trial};
+
+    run_cell(gate, healthy_view, "Handoff FULL", FULL_VARIANTS, async |spec| {
+        let (key, view) = seed_writer(gate, CHAT).await;
+        append_activity_pages(gate, &key, &view);
+        let pin = gate.store.pin_installed(&key).unwrap();
+        let head = gate.store.high_watermark(CHAT).unwrap();
+        drop(pin);
+        let live_reader = spec.variant == Some("live-reader");
+        let kind = if live_reader { IoKind::ActivityBetweenPages } else { IoKind::FullCheckpoint };
+        let journal = gate.root.join("workspace/agent-ownership-journal.json");
+        let journal_before = std::fs::read(&journal).ok();
+        trial(gate, spec, kind, async move |entered| {
+            let id = format!("cell-handoff-{}-{}", spec.held, spec.number);
+            let mut handoff = Box::pin(gate.client.exchange("POST", "chats/agent-handoff", json!({
+                "chatId": CHAT, "clientRequestId": id,
+                "handoff": super::super::http_runs::handoff_target(),
+            })));
+            let reader = if live_reader {
+                let store = gate.store.clone();
+                let view = view.clone();
+                let reader = tokio::task::spawn_local(async move { store.last_run_outcome(CHAT, &view).await });
+                entered.await.unwrap();
+                if spec.held {
+                    tokio::select! {
+                        result = &mut handoff => panic!("handoff finished with a live reader: {result:?}"),
+                        () = wait_for_full_checkout(gate, &key) => {}
+                    }
+                    assert_eq!(gate.store.last_run_outcome(CHAT, &view).await.unwrap_err().to_string(),
+                        "Ledger activity read was retired");
+                }
+                Some(reader)
+            } else {
+                if spec.held && !spec.force_inline {
+                    tokio::select! {
+                        result = &mut handoff => panic!("handoff finished before FULL: {result:?}"),
+                        at = entered => { at.unwrap(); }
+                    }
+                }
+                None
+            };
+            let pin = if spec.held && !spec.force_inline {
+                assert!(!gate.controller.chats().ownership.has_pending(CHAT));
+                assert_eq!(std::fs::read(&journal).ok(), journal_before);
+                let mut reopen = Box::pin(gate.store.probe_existing_pinned(&key));
+                assert!(futures::poll!(&mut reopen).is_pending());
+                let (pin, (status, reply)) = tokio::join!(reopen, handoff);
+                assert_eq!(status, 200, "{reply}");
+                pin.unwrap().unwrap()
+            } else {
+                let (status, reply) = handoff.await;
+                assert_eq!(status, 200, "{reply}");
+                gate.store.probe_existing_pinned(&key).await.unwrap().unwrap()
+            };
+            if let Some(reader) = reader {
+                let result = reader.await.unwrap();
+                if spec.held {
+                    assert_eq!(result.unwrap_err().to_string(), "Ledger activity read was retired");
+                }
+            }
+            assert_eq!(gate.store.high_watermark(CHAT).unwrap().view_id, head.view_id);
+            let rows = gate.store.current_rows(CHAT).unwrap();
+            assert!(matches!(rows[head.ordinal as usize].data, LedgerRowData::AgentSwitch { .. }));
+            drop(pin);
+            delete(gate, CHAT).await;
+        })
+    }, save).await;
+}
+
+async fn wait_for_full_checkout(gate: &Gate<'_>, key: &garcon_ledger::store::LedgerKey) {
+    loop {
+        match gate.store.pin_installed(key) {
+            Err(error) => {
+                assert_eq!(
+                    error.downcast_ref(),
+                    Some(&garcon_ledger::store::LedgerAdmissionError::CheckoutBusy)
+                );
+                return;
+            }
+            Ok(_) => tokio::task::yield_now().await,
+        }
+    }
+}
 
 #[tokio::test]
 #[ignore = "opt-in physical ledger lifecycle gate"]
