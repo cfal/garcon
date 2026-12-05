@@ -2,7 +2,7 @@
 
 use std::{future::Future, path::PathBuf, pin::Pin};
 
-use garcon_ledger::storage_gate::StorageIoHold;
+use garcon_ledger::storage_gate::{IoReceipt, StorageIoHold};
 use rusqlite::params;
 use serde::Serialize;
 
@@ -241,6 +241,41 @@ struct AppendWitness {
     durable: Instant,
 }
 
+fn sqlite_hold_receipt(
+    receipts: &[IoReceipt],
+    cell: &str,
+    trial: TrialSpec,
+    entered: u64,
+    released: u64,
+) -> Value {
+    let [receipt] = receipts else {
+        panic!("expected exactly one SQLite hold receipt for {cell}")
+    };
+    assert_eq!(
+        receipt.entered_us, entered,
+        "hold and SQLite receipt differ for {cell}"
+    );
+    let mut sqlite = serde_json::to_value(receipt).unwrap();
+    if trial.variant == Some("live-reader")
+        && matches!(cell, "Delete and recreate" | "Handoff FULL")
+    {
+        assert_eq!(
+            sqlite["kind"], "activity_between_pages",
+            "wrong live-reader hold for {cell}"
+        );
+        assert!(
+            receipt.success && !receipt.entered_on_loop && !trial.force_inline,
+            "{cell} did not witness the live reader on its blocking worker"
+        );
+        assert!(
+            receipt.completed_us >= if trial.held { released } else { entered },
+            "{cell} activity-reader boundary finished too early"
+        );
+    }
+    sqlite["forcedInline"] = json!(trial.force_inline);
+    sqlite
+}
+
 async fn measure(
     client: Client,
     view: String,
@@ -394,17 +429,8 @@ impl ResultSet {
                     "afterOrdinal": scan.page.after_ordinal, "lastOrdinal": scan.page.last_ordinal, "throughOrdinal": scan.page.through_ordinal}});
             }
             evidence => {
-                let [receipt] = receipts.as_slice() else {
-                    panic!("expected exactly one SQLite hold receipt for {cell}")
-                };
-                assert_eq!(
-                    receipt.entered_us,
-                    at(self.entered),
-                    "hold and SQLite receipt differ for {cell}"
-                );
-                let mut sqlite = serde_json::to_value(receipt).unwrap();
-                sqlite["forcedInline"] = json!(trial.force_inline);
-                report["sqlite"] = sqlite;
+                report["sqlite"] =
+                    sqlite_hold_receipt(&receipts, cell, trial, at(self.entered), released);
                 if let CellEvidence::WarmWriter {
                     settings,
                     competing_writer,
