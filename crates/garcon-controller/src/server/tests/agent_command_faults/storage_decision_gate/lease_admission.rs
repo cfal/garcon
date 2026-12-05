@@ -30,7 +30,19 @@ async fn reports_a_definitely_undelivered_permission_when_pinned_claim_restorati
 
     LocalSet::new()
         .run_until(async {
-            let f = Fixture::open(true).await;
+            let mut resources = ControllerResources::default();
+            resources.startup_observer.store_constructor =
+                Some(Box::new(TranscriptLedgerStore::new_managed));
+            let f = Fixture::open_with_resources(
+                tempfile::tempdir().unwrap(),
+                true,
+                Rc::new(Provider::default()),
+                None,
+                None,
+                resources,
+            )
+            .await;
+            assert!(f.store.uses_managed_residency());
             f.provider.request_permission.set(true);
             let (turn, finish_run) = http_queue::start_held_run(&f).await;
             let occurrence = "synthetic-permission";

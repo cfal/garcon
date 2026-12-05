@@ -84,6 +84,7 @@ pub struct Turns {
     registry: Rc<AgentRegistry>,
     ledger: Rc<TranscriptLedgerService>,
     store: Rc<TranscriptLedgerStore>,
+    key: LedgerKey,
     changed: Rc<Notify>,
     _subscriptions: Vec<Subscription>,
 }
@@ -209,6 +210,7 @@ impl Turns {
             registry,
             ledger,
             store,
+            key,
             changed,
             _subscriptions: subscriptions,
         })
@@ -252,9 +254,15 @@ impl Turns {
         self.ledger.active_run_id(CHAT).unwrap()
     }
 
-    pub fn rows(&self) -> Vec<LedgerRowData> {
+    pub async fn rows(&self) -> Vec<LedgerRowData> {
+        let _pin = self
+            .store
+            .probe_existing_pinned(&self.key)
+            .await
+            .unwrap()
+            .expect("the fixture's original ledger must exist");
         self.store
-            .current_rows(CHAT)
+            .current_rows(self.key.chat_id())
             .unwrap()
             .into_iter()
             .map(|row| row.data)
@@ -272,8 +280,9 @@ impl Turns {
             .unwrap();
     }
 
-    pub fn ends(&self) -> Vec<(RunOutcome, RunOrigin, Option<AgentRunFailureDetail>)> {
+    pub async fn ends(&self) -> Vec<(RunOutcome, RunOrigin, Option<AgentRunFailureDetail>)> {
         self.rows()
+            .await
             .into_iter()
             .filter_map(|row| match row {
                 LedgerRowData::RunEnded {
@@ -289,7 +298,7 @@ impl Turns {
     pub async fn wait_for_ends(&self, count: usize) {
         mark(format!("waiting for {count} run-ended ledger rows"));
         loop {
-            let ended = self.ends().len();
+            let ended = self.ends().await.len();
             if ended >= count {
                 assert_eq!(ended, count);
                 return;
