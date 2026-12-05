@@ -504,6 +504,10 @@ impl PullRequestReviewStore {
         self.read(|db| has_active_run(db, repository_id, number))
     }
 
+    pub(super) fn has_running_review(&self, id: &str) -> Result<bool> {
+        self.read(|db| exists(db, "SELECT 1 FROM review_runs WHERE repository_id = ? AND state IN ('reviewing', 'needs-input') LIMIT 1", [id]))
+    }
+
     pub fn has_unknown_post(&self, repository_id: &str) -> Result<bool> {
         self.read(|db| exists(db, "SELECT 1 FROM review_runs WHERE repository_id = ? AND json_extract(payload_json, '$.post.status') = 'unknown' LIMIT 1", [repository_id]))
     }

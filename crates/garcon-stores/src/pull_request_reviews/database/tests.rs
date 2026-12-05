@@ -105,7 +105,7 @@ async fn bytes_are_held_until_publication_even_when_the_reply_is_abandoned() {
             })
             .await
             .unwrap();
-            assert_eq!(ready, Some(0));
+            assert_eq!(ready.unwrap().revision, 0);
             let (entered, hold) = oneshot::channel();
             let (release, held) = std::sync::mpsc::sync_channel(1);
             let cancel = CancellationToken::new();
@@ -211,7 +211,10 @@ async fn run_credit_outlives_publication_until_the_lifecycle_slot_is_returned() 
                             let revision = store.revision().unwrap();
                             (
                                 Ok(()),
-                                Some(ReviewCommit { revision }),
+                                Some(ReviewCommit {
+                                    revision,
+                                    references: None,
+                                }),
                             )
                         })
                         .unwrap(),

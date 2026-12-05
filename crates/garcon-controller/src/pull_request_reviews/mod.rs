@@ -17,6 +17,7 @@ pub mod scanner;
 pub mod selection;
 pub mod service;
 pub mod setup;
+pub mod storage;
 
 #[cfg(test)]
 mod test_support;

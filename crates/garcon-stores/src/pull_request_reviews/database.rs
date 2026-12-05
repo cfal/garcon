@@ -1,4 +1,4 @@
-use std::{error::Error, path::Path, sync::Arc};
+use std::{collections::HashMap, error::Error, path::Path, sync::Arc};
 
 use garcon_base::{
     domain_error::{DomainError, DomainErrorKind, as_domain_error},
@@ -20,6 +20,22 @@ const KIB: usize = 1024;
 
 pub struct ReviewCommit {
     pub revision: u64,
+    pub references: Option<ReferenceDelta>,
+}
+
+pub enum ReferenceDelta {
+    Set {
+        repository: String,
+        provider: Option<String>,
+    },
+    Remove {
+        repository: String,
+    },
+}
+
+pub struct OpenedReviews {
+    pub revision: u64,
+    pub references: HashMap<String, Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +74,7 @@ impl ReviewDb {
         workspace: &Path,
         now_ms: i64,
         publish: impl FnMut(ReviewCommit) + 'static,
-    ) -> Result<(Self, Option<u64>)> {
+    ) -> Result<(Self, Option<OpenedReviews>)> {
         let workspace = workspace.to_owned();
         let (worker, ready) = Worker::open(
             "garcon-reviews-db",
@@ -69,7 +85,23 @@ impl ReviewDb {
                     .interrupt_active_runs(&to_iso_string(now_ms).ok()?)
                     .ok()?;
                 let revision = store.revision().ok()?;
-                Some((store, revision))
+                let references = store
+                    .list_repositories()
+                    .ok()?
+                    .into_iter()
+                    .map(super::store::StoredRepository::from_repository)
+                    .map(|repo| {
+                        let provider = repo.target().api_provider_id.clone();
+                        (repo.id, provider)
+                    })
+                    .collect();
+                Some((
+                    store,
+                    OpenedReviews {
+                        revision,
+                        references,
+                    },
+                ))
             },
             PullRequestReviewStore::available,
             publish,
@@ -190,19 +222,32 @@ impl ReviewPermit {
         self,
         write: impl FnOnce(&PullRequestReviewStore) -> Result<T> + Send + 'static,
     ) -> Result<impl Future<Output = Result<T>>> {
+        self.write_references(move |store, _| write(store))
+    }
+
+    pub fn write_references<T: Send + 'static>(
+        self,
+        write: impl FnOnce(&PullRequestReviewStore, &mut Option<ReferenceDelta>) -> Result<T>
+        + Send
+        + 'static,
+    ) -> Result<impl Future<Output = Result<T>>> {
         self.submit(move |store| {
             let before = match store.revision() {
                 Ok(revision) => revision,
                 Err(error) => return (Err(error), None),
             };
-            let result = write(store);
+            let mut references = None;
+            let result = write(store, &mut references);
             // Some commands preserve multiple commits. An error in a later
             // logical step does not undo an earlier revision.
             let committed = store
                 .revision()
                 .ok()
                 .filter(|&revision| revision != before)
-                .map(|revision| ReviewCommit { revision });
+                .map(|revision| ReviewCommit {
+                    revision,
+                    references,
+                });
             (result, committed)
         })
     }
