@@ -455,3 +455,26 @@ test('a Handoff FULL inverse moves only FULL, leaving its live reader variant he
   liveReader.sqlite.enteredOnLoop = true;
   expect(run().inlineControl?.verified).toBe(false);
 });
+
+test.each(['Delete and recreate', 'Handoff FULL', 'last_run_outcome'])('%s requires an off-loop activity between-pages receipt', kind => {
+  const linux = lifecycleFixture('linux');
+  const windows = lifecycleFixture('windows');
+  const trial = linux.held_io.find(trial => trial.held && trial.kind === kind &&
+    (trial.variant === 'live-reader' || kind === 'last_run_outcome'))!;
+  const score = () => scoreServingPair(linux, windows, false, null, decisionInventory);
+  expect(trial.sqlite.kind).toBe('activity_between_pages');
+  expect(score().lifecyclePass).toBe(true);
+
+  const receipt = trial.sqlite;
+  Reflect.deleteProperty(trial, 'sqlite');
+  expect(score).toThrow('/sqlite: missing object');
+  trial.sqlite = receipt;
+  receipt.kind = kind === 'Handoff FULL' ? 'full_checkpoint' : 'trash_rename';
+  expect(score).toThrow('required activity_between_pages operation did not settle');
+  receipt.kind = 'activity_between_pages';
+  receipt.completedUs = trial.releasedUs - 1;
+  expect(score).toThrow('required activity_between_pages operation did not settle');
+  receipt.completedUs = trial.releasedUs;
+  receipt.enteredOnLoop = true;
+  expect(score().lifecyclePass).toBe(false);
+});

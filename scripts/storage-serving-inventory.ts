@@ -21,13 +21,14 @@ const ledgerCells = [
 export const shutdownCell = 'Shutdown and exceptional exit';
 export const shutdownCases = ['normal', 'dropped-waiter', 'startup-unwind', 'terminal-close-failure'] as const;
 const lifecycleStops = new Set<string>(ledgerCells.map(cell => cell.integratedAt));
+const activityHoldKind = 'activity_between_pages';
 
 const requiredVariants: Readonly<Record<string, { holds: Readonly<Record<string, string>>; inverseHold: string }>> = {
   'Cold open / probe': { holds: { 'existing-only': 'cold_open', create: 'cold_open' }, inverseHold: 'cold_open' },
   'Lease and synchronous callback admission': { holds: { local: 'cold_open', remote: 'cold_open' }, inverseHold: 'cold_open' },
-  'Delete and recreate': { holds: { 'live-reader': 'activity_reader', 'pending-open': 'cold_open', 'trash-rename': 'trash_rename' },
+  'Delete and recreate': { holds: { 'live-reader': activityHoldKind, 'pending-open': 'cold_open', 'trash-rename': 'trash_rename' },
     inverseHold: 'trash_rename' },
-  'Handoff FULL': { holds: { 'live-reader': 'activity_reader', full: 'full_checkpoint' }, inverseHold: 'full_checkpoint' },
+  'Handoff FULL': { holds: { 'live-reader': activityHoldKind, full: 'full_checkpoint' }, inverseHold: 'full_checkpoint' },
 };
 
 export function ledgerLifecycleInventory(integrated: unknown = [...lifecycleStops]) {
@@ -63,7 +64,7 @@ export function lifecycleHoldKind(kind: string, inventory?: LedgerLifecycleInven
     case 'Idle eviction': return inventory.expectedInline.includes(kind) ? 'eviction_close' : 'physical_close';
     case 'Explicit last close': return inventory.expectedInline.includes(kind) ? 'explicit_close' : 'physical_close';
     case 'Bulk staging': return 'bulk_stage';
-    case 'last_run_outcome': return 'activity_reader';
+    case 'last_run_outcome': return activityHoldKind;
     case 'rows_after': return 'between-pages';
     default: return kind;
   }
