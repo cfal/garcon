@@ -1348,6 +1348,52 @@ async fn a_run_update_during_a_list_read_repeats_the_scan_without_losing_its_pos
 }
 
 #[tokio::test]
+async fn a_stale_first_evaluation_read_does_not_reforce_a_superseded_scan() {
+    on_local_set(async {
+        let fixture = Fixture::new().await;
+        let repository = fixture.repository(REPOSITORY).await;
+        let checkpoint = fixture
+            .read({
+                let version = repository.updated_at.clone();
+                move |store| store.prepare_scan(REPOSITORY, version)
+            })
+            .await
+            .unwrap();
+        fixture
+            .edit(|run| run.payload.message = Some("Intervening run write".into()))
+            .await;
+
+        let scanning = fixture.scanner(unused());
+        scanning.state.borrow_mut().timer = Some(CancellationToken::new());
+        scanning
+            .state
+            .borrow_mut()
+            .scan_generation
+            .insert(REPOSITORY.into(), 0);
+        scanning.forget(REPOSITORY);
+        {
+            let mut state = scanning.state.borrow_mut();
+            let generation = state.generation;
+            state.scan_generation.insert(REPOSITORY.into(), generation);
+        }
+        let revision = fixture.read(PullRequestReviewStore::revision).await;
+        scanning
+            .evaluate(&repository, vec![scan_pull(NEXT_HEAD)], checkpoint, 0)
+            .await
+            .unwrap();
+        assert!(scanning.state.borrow().forced.is_empty());
+        assert!(scanning.auto_review_status(REPOSITORY, NUMBER).is_none());
+        assert_eq!(
+            fixture.read(PullRequestReviewStore::revision).await,
+            revision
+        );
+        scanning.stop();
+        fixture.store.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn accepts_a_case_only_repository_rename_and_refreshes_its_display_identity() {
     on_local_set(async {
         let fixture = Fixture::new().await;

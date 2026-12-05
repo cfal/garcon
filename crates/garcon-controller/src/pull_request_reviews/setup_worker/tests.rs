@@ -6,17 +6,19 @@ use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteBody, ServerPrincipal},
     listener::{HttpRequest, RequestBody},
-    routes::pull_request_reviews_worker::create_pull_request_review_routes,
+    routes::pull_request_reviews_worker::{
+        PullRequestReviewRoutes, create_pull_request_review_routes,
+    },
 };
-use garcon_js::clock::ManualClock;
+use garcon_js::{Number, clock::ManualClock};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::*;
 use crate::pull_request_reviews::test_support::{
-    Archive, Commands, Executors, GitHub, Host, NOW, REMOTE, ledger, on_local_set, pull, scan,
-    stored_repository,
+    Archive, Commands, Executors, Gh, GitHub, Host, NOW, REMOTE, deferred, ledger, list_result,
+    on_local_set, pull, scan, scoped, stored_repository,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -26,7 +28,7 @@ const BODY: &str = r#"{"runId":"review","confirm":true}"#;
 
 async fn runtime(
     workspace: &Path,
-    github: Rc<GitHub>,
+    gh: Rc<Gh>,
     invalidate: impl Fn(u64) -> ExecutorResult<()> + 'static,
 ) -> Rc<PullRequestReviewsRuntime> {
     let clock = Rc::new(ManualClock::new(NOW));
@@ -34,7 +36,7 @@ async fn runtime(
     Rc::new(PullRequestReviewsRuntime::bind(
         prepare_reviews(workspace, NOW).await,
         PullRequestReviewsDeps {
-            executors: Rc::new(Executors(Rc::new(github.service()))),
+            executors: Rc::new(Executors(gh)),
             host: Host::new(),
             commands: Commands::new(turns.clone()),
             turns,
@@ -78,7 +80,12 @@ async fn request(
 async fn review_routes_recheck_revoked_authority_and_wake_queued_reads_and_writes_on_stop() {
     on_local_set(async {
         let root = tempfile::tempdir().unwrap();
-        let runtime = runtime(root.path(), GitHub::new(Vec::new()), |_| Ok(())).await;
+        let runtime = runtime(
+            root.path(),
+            Rc::new(GitHub::new(Vec::new()).service()),
+            |_| Ok(()),
+        )
+        .await;
         let routes = create_pull_request_review_routes(runtime.clone());
         let db = runtime.service().unwrap().store.db();
         let mut held = Vec::new();
@@ -203,9 +210,12 @@ async fn an_independent_get_between_scan_apply_and_evaluation_cannot_consume_the
         let (published, mut notices) = tokio::sync::mpsc::unbounded_channel();
         let runtime = runtime(
             root.path(),
-            GitHub::new(vec![pull(json!({
-                "title": "After scan", "isDraft": true,
-            }))]),
+            Rc::new(
+                GitHub::new(vec![pull(json!({
+                    "title": "After scan", "isDraft": true,
+                }))])
+                .service(),
+            ),
             move |revision| {
                 published.send(revision).unwrap();
                 Ok(())
@@ -242,6 +252,101 @@ async fn an_independent_get_between_scan_apply_and_evaluation_cannot_consume_the
         assert_eq!(status, 200);
         assert_eq!(after["revision"], revision);
         assert_eq!(after["inbox"][0]["autoReview"]["kind"], "skipped");
+        runtime.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_run_write_between_scan_apply_and_first_evaluation_read_retries_without_waiting_for_the_tick()
+ {
+    use serde_json::json;
+
+    on_local_set(async {
+        let root = tempfile::tempdir().unwrap();
+        let github = GitHub::new(vec![pull(json!({"title": "Committed before run write"}))]);
+        let gh = Rc::new(github.service());
+        let (publish, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        let runtime = runtime(root.path(), gh.clone(), move |revision| {
+            publish.send(revision).unwrap();
+            Ok(())
+        })
+        .await;
+        let service = runtime.service().unwrap();
+        let db = service.store.db();
+        let run_id = db
+            .reserve_settlement(NormalPayload::Small)
+            .await
+            .unwrap()
+            .write(|store| {
+                store.insert_repository(
+                    &stored_repository(
+                        "repo",
+                        "acme/app",
+                        "https://github.com/acme/app",
+                        "/work/app",
+                        &json!({}),
+                    ),
+                    &scan(None),
+                    &[pull(json!({}))],
+                )?;
+                let run = store.queue_review("repo", Number(7.0), NOW)?;
+                assert!(store.claim_review(&run.id, "chat-1", NOW)?.is_some());
+                Ok(run.id)
+            })
+            .unwrap()
+            .await
+            .unwrap();
+        notices.try_recv().unwrap();
+        let (entered, release) = service.scanner.hold_before_evaluation();
+        runtime.start().unwrap();
+        timeout(WAIT, entered)
+            .await
+            .expect("ApplyScan must commit before the test changes the run")
+            .unwrap();
+        assert_eq!(gh.list.calls.get(), 1);
+        assert!(
+            notices.try_recv().is_err(),
+            "the held scan must not emit a final invalidation"
+        );
+        let request = ReviewRequest::testing();
+        let before = runtime.snapshot(&request).await.unwrap();
+        assert_eq!(before.inbox[0].pull.title, "Committed before run write");
+        db.reserve_settlement(NormalPayload::Small)
+            .await
+            .unwrap()
+            .write(move |store| store.record_turn_id(&run_id, "chat-1", "intervening-turn".into()))
+            .unwrap()
+            .await
+            .unwrap();
+        let run_write = notices.try_recv().unwrap();
+        let (next, retry) = deferred();
+        gh.list.once(next);
+        release.send(()).unwrap();
+
+        timeout(WAIT, retry.started())
+            .await
+            .expect("the stale first evaluation read did not immediately rescan");
+        assert_eq!(gh.list.calls.get(), 2);
+        assert!(
+            notices.try_recv().is_err(),
+            "the stale checkpoint must not publish a final status"
+        );
+        retry.release(scoped(list_result(
+            vec![pull(json!({"title": "Evaluated after the retry"}))],
+            "acme/app",
+            "https://github.com/acme/app",
+        )));
+        let scan_revision = timeout(WAIT, notices.recv()).await.unwrap().unwrap();
+        let after = runtime.snapshot(&request).await.unwrap();
+        assert!(scan_revision > run_write);
+        assert_eq!(after.revision, scan_revision);
+        assert_eq!(after.inbox[0].pull.title, "Evaluated after the retry");
+        assert_eq!(
+            service.scanner.auto_review_status("repo", Number(7.0)),
+            Some(garcon_contract::pull_request_reviews::PullRequestAutoReviewStatus::Off),
+            "the retry must install a real status, not just the new list",
+        );
         runtime.close().await;
     })
     .await;

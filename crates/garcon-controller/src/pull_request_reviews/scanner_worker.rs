@@ -462,6 +462,9 @@ impl PullRequestReviewScanner {
             })
             .await?;
         let Some(mut started) = started else {
+            if self.generation_is_current(id, generation) {
+                self.state.borrow_mut().forced.insert(id.clone());
+            }
             return Ok(());
         };
         let mut observed_now = HashMap::new();
