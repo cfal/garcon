@@ -1,10 +1,19 @@
-use std::mem;
+use std::{mem, rc::Rc};
 
-use crate::sqlite_operations::LedgerResult;
+use crate::{errors::LedgerError, sqlite_operations::LedgerResult};
 
-use super::TranscriptLedgerStore;
+use super::{LedgerKey, TranscriptLedgerStore};
 
 impl TranscriptLedgerStore {
+    pub async fn evict_if_idle(self: &Rc<Self>, _key: &LedgerKey) -> LedgerResult<()> {
+        if self.uses_managed_residency() {
+            return Err(
+                LedgerError::Ledger("Managed ledger eviction is unavailable".into()).into(),
+            );
+        }
+        Ok(())
+    }
+
     pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
         self.activity_reads.retire(chat_id);
         self.staging.abandon(chat_id);
