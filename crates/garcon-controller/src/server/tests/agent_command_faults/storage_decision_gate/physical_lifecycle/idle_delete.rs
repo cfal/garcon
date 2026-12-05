@@ -84,9 +84,10 @@ async fn exercise(refuse_close: bool) {
     .await;
 
     // Unpinning this writer crosses the real idle limit and makes A the oldest idle writer.
-    let (pressure, _) = seed_writer(&gate, PRESSURE).await;
-    let pressure_pin = gate.store.pin_installed(&pressure).unwrap();
+    seed_writer(&gate, PRESSURE).await;
     let entered = timeout(WAIT, entered).await.unwrap().unwrap();
+    let pressure = gate.store.capture_chat_key(PRESSURE).unwrap();
+    let pressure_pin = gate.store.pin_installed(&pressure).unwrap();
     assert_eq!(gate.store.capture_chat_key(CHAT).unwrap(), key);
     assert!(matches!(gate.store.pin_installed(&key), Err(error)
         if error.downcast_ref() == Some(&LedgerAdmissionError::CheckoutBusy)));
@@ -123,6 +124,9 @@ async fn exercise(refuse_close: bool) {
     let mut rename = witness.followup;
     if let Some((status, body)) = escaped {
         assert_success(status, &body);
+        if refuse_close {
+            observed_physical_close(recorder, false).await;
+        }
         assert!(
             matches!(fenced_at_close, Err(ref error)
             if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)),
