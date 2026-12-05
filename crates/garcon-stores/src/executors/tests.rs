@@ -248,13 +248,10 @@ async fn retains_legacy_grant_defaults_and_quarantines_retired_schema_without_ex
             #[cfg(unix)]
             options.mode(0o600);
             use tokio::io::AsyncWriteExt;
-            options
-                .open(&path)
-                .await
-                .unwrap()
-                .write_all(stored.to_string().as_bytes())
-                .await
-                .unwrap();
+            let mut file = options.open(&path).await.unwrap();
+            file.write_all(stored.to_string().as_bytes()).await.unwrap();
+            file.flush().await.unwrap();
+            drop(file);
             assert_eq!(
                 ExecutorConfigStore::open(workspace)
                     .await

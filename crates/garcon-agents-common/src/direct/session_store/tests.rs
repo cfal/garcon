@@ -295,6 +295,7 @@ async fn reparses_after_an_external_file_mutation_before_appending() {
             file.write_all(format!("{}\n", serde_json::to_string(&external).unwrap()).as_bytes())
                 .await
                 .unwrap();
+            file.flush().await.unwrap();
             drop(file);
             let external_answer = fixture
                 .store
