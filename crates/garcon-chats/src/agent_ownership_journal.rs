@@ -566,8 +566,14 @@ impl AgentOwnershipJournal {
         else {
             return Ok(());
         };
-        self.registry
-            .remove_chat(chat_id, ChatRemovalReason::UserDeletion)?;
+        if !self
+            .registry
+            .remove_chat_prepared(chat_id, ChatRemovalReason::UserDeletion)
+            .await?
+            && self.registry.has_chat(chat_id)
+        {
+            return Err(format!("Agent delete journal target changed for chat {chat_id}").into());
+        }
         self.registry.flush().await?;
         self.finish_controller_delete(&stored, &intent, "Delete cleanup scheduling failed")
             .await
@@ -586,8 +592,18 @@ impl AgentOwnershipJournal {
                 )
                 .into());
             }
-            self.registry
-                .remove_chat(&intent.chat_id, ChatRemovalReason::UserDeletion)?;
+            if !self
+                .registry
+                .remove_chat_prepared(&intent.chat_id, ChatRemovalReason::UserDeletion)
+                .await?
+                && self.registry.has_chat(&intent.chat_id)
+            {
+                return Err(format!(
+                    "Agent delete journal target changed for chat {}",
+                    intent.chat_id
+                )
+                .into());
+            }
             self.registry.flush().await?;
         }
         self.finish_controller_delete(stored, intent, "Recovered delete cleanup failed")

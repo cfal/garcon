@@ -1,6 +1,6 @@
 //! Ports `legacy/server/controller/pull-request-reviews/__tests__/poster.test.ts`.
 
-use std::{fmt::Debug, rc::Rc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
 use garcon_base::tracked_tasks::TrackedTasks;
 use garcon_contract::{
@@ -23,14 +23,16 @@ use garcon_stores::pull_request_reviews::store::{
     PullRequestReviewStore, RunPayload, StoredRun, StoredRunDetail,
 };
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use super::super::{
-    runner::{PullRequestReviewRunner, PullRequestReviewRunnerDeps},
-    scanner::{PullRequestReviewScanner, PullRequestReviewScannerDeps},
-    service::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
+    GhServiceSource,
+    scanner_worker::{PullRequestReviewScanner, PullRequestReviewScannerDeps},
+    service_worker::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
+    storage::ReviewStorage,
     test_support::*,
 };
-use super::PullRequestReviewPoster;
+use super::{NormalPayload, PostAuthority, PullRequestReviewPoster};
 
 const HOST: &str = "github.invalid";
 const REPOSITORY: &str = "repository";
@@ -75,17 +77,66 @@ fn stored_run(id: &str) -> StoredRun {
 }
 
 struct Fixture {
-    _root: tempfile::TempDir,
-    store: Rc<PullRequestReviewStore>,
+    store: Rc<ReviewStorage>,
     poster: Rc<PullRequestReviewPoster>,
     gh: Rc<Gh>,
     repositories: PullRequestReviewRepositories,
+    _root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let store = Rc::new(PullRequestReviewStore::open(root.path()).unwrap());
+        Self::seed(root.path());
+        let store = ReviewStorage::open(root.path(), MARCH).await.unwrap();
+        let gh = Rc::new(Gh::new(
+            unused(),
+            resolve(review_target(
+                PullRequestState::Open,
+                HEAD,
+                actor_a(),
+                Vec::new(),
+            )),
+            resolve(created_comment()),
+            resolve(PullRequestCommentMinimized { minimized: true }),
+        ));
+        let clock = Rc::new(ManualClock::new(MARCH));
+        let executors = Rc::new(Executors(gh.clone()));
+        let poster = Rc::new(PullRequestReviewPoster::new(
+            store.clone(),
+            executors.clone(),
+            clock.clone(),
+        ));
+        let scanner = Rc::new(PullRequestReviewScanner::new(
+            PullRequestReviewScannerDeps {
+                store: store.clone(),
+                executors: executors.clone(),
+                pump: Rc::new(|| {}),
+                archive: Archive::new(),
+                clock: clock.clone(),
+                tasks: TrackedTasks::default(),
+            },
+        ));
+        let repositories = PullRequestReviewRepositories::new(PullRequestReviewRepositoriesDeps {
+            store: store.clone(),
+            executors,
+            host: Host::new(),
+            scanner,
+            poster: poster.clone(),
+            retain_executor_references: None,
+            clock,
+        });
+        Self {
+            store,
+            poster,
+            gh,
+            repositories,
+            _root: root,
+        }
+    }
+
+    fn seed(workspace: &std::path::Path) {
+        let store = PullRequestReviewStore::open(workspace).unwrap();
         store
             .insert_repository(
                 &stored_repository(
@@ -103,80 +154,34 @@ impl Fixture {
         store
             .update_run(RUN, Some, Some(Some(&format!("Reviewed commit: {HEAD}"))))
             .unwrap();
-        let gh = Rc::new(Gh::new(
-            unused(),
-            resolve(review_target(
-                PullRequestState::Open,
-                HEAD,
-                actor_a(),
-                Vec::new(),
-            )),
-            resolve(created_comment()),
-            resolve(PullRequestCommentMinimized { minimized: true }),
-        ));
-        let clock = Rc::new(ManualClock::new(MARCH));
-        let tasks = TrackedTasks::default();
-        let changed: Rc<dyn Fn()> = Rc::new(|| {});
-        let executors = Rc::new(Executors(gh.clone()));
-        let poster = Rc::new(PullRequestReviewPoster::new(
-            store.clone(),
-            executors.clone(),
-            changed.clone(),
-            clock.clone(),
-            tasks.clone(),
-        ));
-        let turns = ledger(clock.clone());
-        let runner = Rc::new(PullRequestReviewRunner::new(PullRequestReviewRunnerDeps {
-            store: store.clone(),
-            poster: poster.clone(),
-            commands: Commands::new(turns.clone()),
-            turns,
-            changed: changed.clone(),
-            clock: clock.clone(),
-            tasks: tasks.clone(),
-        }));
-        let scanner = Rc::new(PullRequestReviewScanner::new(
-            PullRequestReviewScannerDeps {
-                store: store.clone(),
-                executors: executors.clone(),
-                runner: runner.clone(),
-                archive: Archive::new(),
-                changed: changed.clone(),
-                clock: clock.clone(),
-                tasks,
-            },
-        ));
-        let repositories = PullRequestReviewRepositories::new(PullRequestReviewRepositoriesDeps {
-            store: store.clone(),
-            executors,
-            host: Host::new(),
-            scanner,
-            poster: poster.clone(),
-            runner,
-            retain_executor_references: None,
-            changed,
-            clock,
-        });
-        Self {
-            _root: root,
-            store,
-            poster,
-            gh,
-            repositories,
-        }
     }
 
-    fn detail(&self) -> StoredRunDetail {
-        self.store.get_run(RUN).unwrap().unwrap()
+    async fn detail(&self) -> StoredRunDetail {
+        read(&self.store, |store| store.get_run(RUN)).await.unwrap()
     }
 
-    fn post(&self) -> PullRequestReviewPost {
-        self.detail().run.payload.post
+    async fn post(&self) -> PullRequestReviewPost {
+        self.detail().await.run.payload.post
     }
 
-    fn edit(&self, change: impl FnOnce(&mut StoredRun)) {
+    async fn write<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+    ) -> T {
         self.store
-            .update_run(
+            .db()
+            .reserve_settlement(NormalPayload::Small)
+            .await
+            .unwrap()
+            .write(write)
+            .unwrap()
+            .await
+            .unwrap()
+    }
+
+    async fn edit(&self, change: impl FnOnce(&mut StoredRun) + Send + 'static) {
+        self.write(move |store| {
+            store.update_run(
                 RUN,
                 |mut run| {
                     change(&mut run);
@@ -184,17 +189,21 @@ impl Fixture {
                 },
                 None,
             )
-            .unwrap();
+        })
+        .await;
     }
 
-    fn assert_post(&self, status: Post) {
-        let actual = self.post();
+    async fn assert_post(&self, status: Post) {
+        let actual = self.post().await;
         assert_eq!(actual.status, status);
         assert_eq!(actual.actor, Some(actor_a()));
     }
 
-    fn assert_locked(&self) {
-        assert_error(self.repositories.remove(REPOSITORY), "unconfirmed post");
+    async fn assert_locked(&self) {
+        assert_error(
+            self.repositories.remove(&authority(), REPOSITORY).await,
+            "unconfirmed post",
+        );
     }
 
     async fn lose_reply(&self) {
@@ -202,9 +211,31 @@ impl Fixture {
             Code::GIT_MUTATION_OUTCOME_UNKNOWN,
             "Reply lost",
         )));
-        self.poster.post(RUN).await.unwrap();
-        self.assert_post(Post::Unknown);
+        self.poster.post(None, RUN).await.unwrap();
+        self.assert_post(Post::Unknown).await;
     }
+}
+
+fn authority() -> PostAuthority {
+    PostAuthority {
+        signal: CancellationToken::new(),
+        assert_current: Rc::new(|| Ok(())),
+    }
+}
+
+async fn read<T: Send + 'static>(
+    storage: &ReviewStorage,
+    read: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+) -> T {
+    storage
+        .db()
+        .reserve_settlement(NormalPayload::Small)
+        .await
+        .unwrap()
+        .read(read)
+        .unwrap()
+        .await
+        .unwrap()
 }
 
 fn actor_a() -> GhActorIdentity {
@@ -250,8 +281,8 @@ fn comment(id: &str, sha: &str, url: &str, author: GhActorIdentity) -> PullReque
     }
 }
 
-fn assert_error<T: Debug>(result: ExecutorResult<T>, expected: &str) {
-    let failure = result.unwrap_err().to_string();
+fn assert_error<T>(result: ExecutorResult<T>, expected: &str) {
+    let failure = result.err().expect("the post must be rejected").to_string();
     assert!(
         failure.contains(expected),
         "expected {expected:?} in {failure:?}"
@@ -265,14 +296,14 @@ async fn entered<T>(pending: &Deferred<T>) {
 }
 
 #[tokio::test]
-async fn enters_executor_lookup_before_posting_yields() {
+async fn holds_the_post_claim_while_waiting_for_executor_lookup() {
     struct HeldExecutor {
         gate: Rc<Gate>,
         service: Rc<Gh>,
     }
 
     #[async_trait::async_trait(?Send)]
-    impl super::GhServiceSource for HeldExecutor {
+    impl GhServiceSource for HeldExecutor {
         async fn gh(
             &self,
             _: &str,
@@ -283,7 +314,7 @@ async fn enters_executor_lookup_before_posting_yields() {
     }
 
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let gate = Gate::new();
         let poster = Rc::new(PullRequestReviewPoster::new(
             fixture.store.clone(),
@@ -291,19 +322,20 @@ async fn enters_executor_lookup_before_posting_yields() {
                 gate: gate.clone(),
                 service: fixture.gh.clone(),
             }),
-            Rc::new(|| {}),
             Rc::new(ManualClock::new(MARCH)),
-            TrackedTasks::default(),
         ));
-        let mut post = std::pin::pin!(poster.post(RUN));
-        assert!(futures::poll!(&mut post).is_pending());
-        let mut entered = std::pin::pin!(gate.started());
-        assert!(futures::poll!(&mut entered).is_ready());
+        let post = tokio::task::spawn_local({
+            let poster = poster.clone();
+            async move { poster.post(None, RUN).await }
+        });
+        tokio::time::timeout(Duration::from_secs(5), gate.started())
+            .await
+            .unwrap();
         assert!(poster.is_posting_repository(REPOSITORY));
         assert_eq!(fixture.gh.target.calls.get(), 0);
         gate.release();
-        post.await.unwrap();
-        assert_eq!(fixture.post().status, Post::Posted);
+        post.await.unwrap().unwrap();
+        assert_eq!(fixture.post().await.status, Post::Posted);
     })
     .await;
 }
@@ -311,12 +343,12 @@ async fn enters_executor_lookup_before_posting_yields() {
 #[tokio::test]
 async fn does_not_post_head_a_when_head_b_is_scanned_during_the_executor_actor_preflight() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let (answer, pending) = deferred();
         fixture.gh.create.once(answer);
         let job = tokio::task::spawn_local({
             let poster = fixture.poster.clone();
-            async move { poster.post(RUN).await }
+            async move { poster.post(None, RUN).await }
         });
         entered(&pending).await;
         {
@@ -324,16 +356,16 @@ async fn does_not_post_head_a_when_head_b_is_scanned_during_the_executor_actor_p
             assert_eq!(requests[0].actor, actor_a());
             assert_eq!(requests[0].expected.head_ref_oid, HEAD);
         }
-        fixture.edit(|run| run.state = State::Outdated);
+        fixture.edit(|run| run.state = State::Outdated).await;
         pending.release(Err(GitServiceError::new(
             Code::GH_STALE_PULL_REQUEST,
             "Pull request head changed",
         )
         .into()));
         job.await.unwrap().unwrap();
-        assert_eq!(fixture.detail().run.state, State::Outdated);
-        assert_eq!(fixture.post().status, Post::Stale);
-        assert!(!fixture.store.has_unknown_post(REPOSITORY).unwrap());
+        assert_eq!(fixture.detail().await.run.state, State::Outdated);
+        assert_eq!(fixture.post().await.status, Post::Stale);
+        assert!(!read(&fixture.store, |store| store.has_unknown_post(REPOSITORY)).await);
     })
     .await;
 }
@@ -341,7 +373,7 @@ async fn does_not_post_head_a_when_head_b_is_scanned_during_the_executor_actor_p
 #[tokio::test]
 async fn retains_a_delivered_comment_after_a_network_error_and_reconciles_after_push_and_closure() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let delivered = Rc::new(std::cell::RefCell::new(Vec::new()));
         fixture.gh.create.once({
             let delivered = delivered.clone();
@@ -356,19 +388,19 @@ async fn retains_a_delivered_comment_after_a_network_error_and_reconciles_after_
                 })
             }
         });
-        fixture.poster.post(RUN).await.unwrap();
-        fixture.assert_post(Post::Unknown);
-        fixture.assert_locked();
-        fixture.edit(|run| run.state = State::Outdated);
+        fixture.poster.post(None, RUN).await.unwrap();
+        fixture.assert_post(Post::Unknown).await;
+        fixture.assert_locked().await;
+        fixture.edit(|run| run.state = State::Outdated).await;
         fixture.gh.target.once(resolve(review_target(
             PullRequestState::Closed,
             NEXT_HEAD,
             actor_a(),
             vec![comment("new", HEAD, COMMENT_URL, actor_a())],
         )));
-        fixture.poster.post(RUN).await.unwrap();
-        assert_eq!(fixture.detail().run.state, State::Outdated);
-        fixture.assert_post(Post::Posted);
+        fixture.poster.post(None, RUN).await.unwrap();
+        assert_eq!(fixture.detail().await.run.state, State::Outdated);
+        fixture.assert_post(Post::Posted).await;
         assert_eq!(fixture.gh.create.calls.get(), 1);
         assert_eq!(delivered.borrow().len(), 1);
         assert!(
@@ -381,15 +413,19 @@ async fn retains_a_delivered_comment_after_a_network_error_and_reconciles_after_
 #[tokio::test]
 async fn records_a_definite_http_rejection_as_failed_and_allows_disconnecting() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.gh.create.once(reject(GitServiceError::new(
             Code::GH_MUTATION_REJECTED,
             "gh: Resource not accessible by integration (HTTP 403)",
         )));
-        fixture.poster.post(RUN).await.unwrap();
-        fixture.assert_post(Post::Failed);
+        fixture.poster.post(None, RUN).await.unwrap();
+        fixture.assert_post(Post::Failed).await;
         assert_eq!(fixture.gh.create.calls.get(), 1);
-        fixture.repositories.remove(REPOSITORY).unwrap();
+        fixture
+            .repositories
+            .remove(&authority(), REPOSITORY)
+            .await
+            .unwrap();
     })
     .await;
 }
@@ -402,19 +438,23 @@ async fn preserves_the_executors_delivery_outcome_when_posting() {
             AgentDeliveryOutcome::Rejected,
             AgentDeliveryOutcome::Unknown,
         ] {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.gh.create.once(reject(AgentCallError::new(
                 outcome,
                 "Executor delivery failed",
             )));
-            fixture.poster.post(RUN).await.unwrap();
+            fixture.poster.post(None, RUN).await.unwrap();
             assert_eq!(fixture.gh.create.calls.get(), 1);
             if outcome == AgentDeliveryOutcome::Unknown {
-                fixture.assert_post(Post::Unknown);
-                fixture.assert_locked();
+                fixture.assert_post(Post::Unknown).await;
+                fixture.assert_locked().await;
             } else {
-                fixture.assert_post(Post::Failed);
-                fixture.repositories.remove(REPOSITORY).unwrap();
+                fixture.assert_post(Post::Failed).await;
+                fixture
+                    .repositories
+                    .remove(&authority(), REPOSITORY)
+                    .await
+                    .unwrap();
             }
         }
     })
@@ -429,25 +469,30 @@ async fn does_not_lock_the_connection_when_runtime_preflight_rejects_a_missing_c
             (Code::GIT_NOT_REPO, "Missing checkout"),
             (Code::GIT_INVALID_INPUT, "Invalid comment"),
         ] {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             if code == Code::GIT_INVALID_INPUT {
                 fixture
-                    .store
-                    .update_run(
-                        RUN,
-                        Some,
-                        Some(Some(&format!("Reviewed commit: {HEAD}\n\0"))),
-                    )
-                    .unwrap();
+                    .write(|store| {
+                        store.update_run(
+                            RUN,
+                            Some,
+                            Some(Some(&format!("Reviewed commit: {HEAD}\n\0"))),
+                        )
+                    })
+                    .await;
             }
             fixture
                 .gh
                 .create
                 .once(reject(GitServiceError::new(code, message)));
-            fixture.poster.post(RUN).await.unwrap();
-            assert_eq!(fixture.post().status, Post::Failed);
+            fixture.poster.post(None, RUN).await.unwrap();
+            assert_eq!(fixture.post().await.status, Post::Failed);
             assert_eq!(fixture.gh.create.calls.get(), 1);
-            fixture.repositories.remove(REPOSITORY).unwrap();
+            fixture
+                .repositories
+                .remove(&authority(), REPOSITORY)
+                .await
+                .unwrap();
         }
     })
     .await;
@@ -456,14 +501,14 @@ async fn does_not_lock_the_connection_when_runtime_preflight_rejects_a_missing_c
 #[tokio::test]
 async fn preserves_an_earlier_unknown_outcome_when_the_recovery_read_is_rejected() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.lose_reply().await;
         fixture
             .gh
             .target
             .once(reject(GitServiceError::new(Code::GH_FORBIDDEN, "HTTP 403")));
-        fixture.poster.post(RUN).await.unwrap();
-        fixture.assert_post(Post::Unknown);
+        fixture.poster.post(None, RUN).await.unwrap();
+        fixture.assert_post(Post::Unknown).await;
         assert_eq!(fixture.gh.create.calls.get(), 1);
     })
     .await;
@@ -473,7 +518,7 @@ async fn preserves_an_earlier_unknown_outcome_when_the_recovery_read_is_rejected
 async fn explicitly_abandons_an_unresolved_post_without_resending_or_deleting_its_audit() {
     on_local_set(async {
         for deleted in [false, true] {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.lose_reply().await;
             if deleted {
                 fixture.gh.target.once(reject(GitServiceError::new(
@@ -488,19 +533,28 @@ async fn explicitly_abandons_an_unresolved_post_without_resending_or_deleting_it
                     vec![comment("other", HEAD, "", actor_b())],
                 )));
             }
-            fixture.poster.post(RUN).await.unwrap();
-            fixture.assert_locked();
-            fixture.poster.abandon(RUN).unwrap();
-            fixture.assert_post(Post::Abandoned);
+            fixture.poster.post(None, RUN).await.unwrap();
+            fixture.assert_locked().await;
+            fixture.poster.abandon(&authority(), RUN).await.unwrap();
+            fixture.assert_post(Post::Abandoned).await;
             assert_eq!(
-                fixture.post().abandoned_at.as_deref(),
+                fixture.post().await.abandoned_at.as_deref(),
                 Some("2026-03-01T00:00:00.000Z")
             );
-            assert!(fixture.detail().review.unwrap().contains(HEAD));
-            assert!(fixture.store.recovery_runs(None).unwrap().runs.is_empty());
-            assert_error(fixture.poster.post(RUN).await, "abandoned");
+            assert!(fixture.detail().await.review.unwrap().contains(HEAD));
+            assert!(
+                read(&fixture.store, |store| store.recovery_runs(None))
+                    .await
+                    .runs
+                    .is_empty()
+            );
+            assert_error(fixture.poster.post(None, RUN).await, "abandoned");
             assert_eq!(fixture.gh.create.calls.get(), 1);
-            fixture.repositories.remove(REPOSITORY).unwrap();
+            fixture
+                .repositories
+                .remove(&authority(), REPOSITORY)
+                .await
+                .unwrap();
         }
     })
     .await;
@@ -509,19 +563,25 @@ async fn explicitly_abandons_an_unresolved_post_without_resending_or_deleting_it
 #[tokio::test]
 async fn cannot_abandon_a_post_while_its_executor_call_is_in_flight() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let (answer, pending) = deferred();
         fixture.gh.create.once(answer);
         let job = tokio::task::spawn_local({
             let poster = fixture.poster.clone();
-            async move { poster.post(RUN).await }
+            async move { poster.post(None, RUN).await }
         });
         entered(&pending).await;
-        assert_error(fixture.poster.abandon(RUN), "being posted");
+        assert_error(
+            fixture.poster.abandon(&authority(), RUN).await,
+            "being posted",
+        );
         pending.release(scoped(created_comment()));
         job.await.unwrap().unwrap();
-        fixture.assert_post(Post::Posted);
-        assert_error(fixture.poster.abandon(RUN), "unresolved");
+        fixture.assert_post(Post::Posted).await;
+        assert_error(
+            fixture.poster.abandon(&authority(), RUN).await,
+            "unresolved",
+        );
     })
     .await;
 }
@@ -530,7 +590,7 @@ async fn cannot_abandon_a_post_while_its_executor_call_is_in_flight() {
 async fn coordinates_connections_on_different_executors_for_each_host() {
     on_local_set(async {
         for host in [HOST, "enterprise.invalid"] {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             let mut other = stored_repository(
                 "other-repository",
                 "acme/app",
@@ -540,21 +600,19 @@ async fn coordinates_connections_on_different_executors_for_each_host() {
             );
             let PullRequestReviewNewChatTarget::NewChat(target) = &mut other.input.target;
             target.executor_id = OptionalNullable::some(REMOTE.into());
-            fixture
-                .store
-                .insert_repository(&other, &scan(None), &[])
-                .unwrap();
-            let original = fixture.detail();
+            let original = fixture.detail().await;
             let other_run = StoredRun {
                 id: OTHER_RUN.into(),
                 repository_id: other.id.clone(),
                 ..original.run
             };
-            fixture.store.insert_run(&other_run).unwrap();
             fixture
-                .store
-                .update_run(OTHER_RUN, Some, Some(original.review.as_deref()))
-                .unwrap();
+                .write(move |store| {
+                    store.insert_repository(&other, &scan(None), &[])?;
+                    store.insert_run(&other_run)?;
+                    store.update_run(OTHER_RUN, Some, Some(original.review.as_deref()))
+                })
+                .await;
             fixture.gh.target.always(|request| {
                 Box::pin(async move {
                     let mut target =
@@ -567,18 +625,21 @@ async fn coordinates_connections_on_different_executors_for_each_host() {
             fixture.gh.create.once(answer);
             let first = tokio::task::spawn_local({
                 let poster = fixture.poster.clone();
-                async move { poster.post(RUN).await }
+                async move { poster.post(None, RUN).await }
             });
             entered(&first_pending).await;
             let expected = if host == HOST {
-                assert_error(fixture.poster.post(OTHER_RUN).await, "already being posted");
+                assert_error(
+                    fixture.poster.post(None, OTHER_RUN).await,
+                    "already being posted",
+                );
                 1
             } else {
                 let (answer, second_pending) = deferred();
                 fixture.gh.create.once(answer);
                 let second = tokio::task::spawn_local({
                     let poster = fixture.poster.clone();
-                    async move { poster.post(OTHER_RUN).await }
+                    async move { poster.post(None, OTHER_RUN).await }
                 });
                 entered(&second_pending).await;
                 assert_eq!(fixture.gh.create.calls.get(), 2);
@@ -597,12 +658,10 @@ async fn coordinates_connections_on_different_executors_for_each_host() {
             );
             target.repository.host = host.into();
             fixture.gh.target.once(resolve(target));
-            fixture.poster.post(OTHER_RUN).await.unwrap();
+            fixture.poster.post(None, OTHER_RUN).await.unwrap();
             assert_eq!(
-                fixture
-                    .store
-                    .get_run(OTHER_RUN)
-                    .unwrap()
+                read(&fixture.store, |store| store.get_run(OTHER_RUN))
+                    .await
                     .unwrap()
                     .run
                     .payload
@@ -619,14 +678,14 @@ async fn coordinates_connections_on_different_executors_for_each_host() {
 #[tokio::test]
 async fn does_not_overwrite_durable_admission_when_the_executor_returns_an_unclassified_failure() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture
             .gh
             .create
             .once(reject(std::io::Error::other("The executor reply was lost")));
-        fixture.poster.post(RUN).await.unwrap();
-        fixture.assert_post(Post::Unknown);
-        fixture.assert_locked();
+        fixture.poster.post(None, RUN).await.unwrap();
+        fixture.assert_post(Post::Unknown).await;
+        fixture.assert_locked().await;
     })
     .await;
 }
@@ -634,15 +693,15 @@ async fn does_not_overwrite_durable_admission_when_the_executor_returns_an_uncla
 #[tokio::test]
 async fn does_not_publish_a_delayed_target_after_a_newer_scan_invalidates_the_review() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let (answer, pending) = deferred();
         fixture.gh.target.once(answer);
         let job = tokio::task::spawn_local({
             let poster = fixture.poster.clone();
-            async move { poster.post(RUN).await }
+            async move { poster.post(None, RUN).await }
         });
         entered(&pending).await;
-        fixture.edit(|run| run.state = State::Outdated);
+        fixture.edit(|run| run.state = State::Outdated).await;
         pending.release(scoped(review_target(
             PullRequestState::Open,
             HEAD,
@@ -651,7 +710,7 @@ async fn does_not_publish_a_delayed_target_after_a_newer_scan_invalidates_the_re
         )));
         job.await.unwrap().unwrap();
         assert_eq!(fixture.gh.create.calls.get(), 0);
-        assert_eq!(fixture.detail().run.state, State::Outdated);
+        assert_eq!(fixture.detail().await.run.state, State::Outdated);
     })
     .await;
 }
@@ -660,20 +719,23 @@ async fn does_not_publish_a_delayed_target_after_a_newer_scan_invalidates_the_re
 async fn reconciles_an_unknown_post_after_the_pull_request_moves_to_another_head_or_closes() {
     on_local_set(async {
         for state in [PullRequestState::Open, PullRequestState::Closed] {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             fixture.lose_reply().await;
-            fixture.edit(|run| run.state = State::Outdated);
+            fixture.edit(|run| run.state = State::Outdated).await;
             fixture.gh.target.once(resolve(review_target(
                 state,
                 NEXT_HEAD,
                 actor_a(),
                 vec![comment("already-posted", HEAD, EXISTING_URL, actor_a())],
             )));
-            fixture.poster.post(RUN).await.unwrap();
+            fixture.poster.post(None, RUN).await.unwrap();
             assert_eq!(fixture.gh.create.calls.get(), 1);
-            assert_eq!(fixture.detail().run.state, State::Outdated);
-            fixture.assert_post(Post::Posted);
-            assert_eq!(fixture.post().comment_url.as_deref(), Some(EXISTING_URL));
+            assert_eq!(fixture.detail().await.run.state, State::Outdated);
+            fixture.assert_post(Post::Posted).await;
+            assert_eq!(
+                fixture.post().await.comment_url.as_deref(),
+                Some(EXISTING_URL)
+            );
         }
     })
     .await;
@@ -683,7 +745,7 @@ async fn reconciles_an_unknown_post_after_the_pull_request_moves_to_another_head
 async fn retries_throw_or_false_minimization_without_posting_a_second_comment() {
     on_local_set(async {
         for throws in [false, true] {
-            let fixture = Fixture::new();
+            let fixture = Fixture::new().await;
             let older = comment("old", NEXT_HEAD, "", actor_a());
             let newer_sha = "c".repeat(40);
             fixture.gh.target.always(resolve(review_target(
@@ -703,9 +765,9 @@ async fn retries_throw_or_false_minimization_without_posting_a_second_comment() 
                     .minimize
                     .once(resolve(PullRequestCommentMinimized { minimized: false }));
             }
-            fixture.poster.post(RUN).await.unwrap();
-            assert_eq!(fixture.post().status, Post::Posted);
-            assert!(fixture.post().message.unwrap().contains("older"));
+            fixture.poster.post(None, RUN).await.unwrap();
+            assert_eq!(fixture.post().await.status, Post::Posted);
+            assert!(fixture.post().await.message.unwrap().contains("older"));
             fixture.gh.target.once(resolve(review_target(
                 PullRequestState::Open,
                 HEAD,
@@ -716,11 +778,11 @@ async fn retries_throw_or_false_minimization_without_posting_a_second_comment() 
                     comment("later", &newer_sha, "", actor_a()),
                 ],
             )));
-            fixture.poster.post(RUN).await.unwrap();
+            fixture.poster.post(None, RUN).await.unwrap();
             assert_eq!(fixture.gh.create.calls.get(), 1);
             assert_eq!(fixture.gh.minimize.calls.get(), 2);
-            assert_eq!(fixture.post().status, Post::Posted);
-            assert!(fixture.post().message.is_none());
+            assert_eq!(fixture.post().await.status, Post::Posted);
+            assert!(fixture.post().await.message.is_none());
         }
     })
     .await;
@@ -729,24 +791,27 @@ async fn retries_throw_or_false_minimization_without_posting_a_second_comment() 
 #[tokio::test]
 async fn keeps_cleanup_failure_visible_if_the_posted_marker_disappears() {
     on_local_set(async {
-        let fixture = Fixture::new();
-        fixture.edit(|run| {
-            run.payload.post.status = Post::Posted;
-            run.payload.post.comment_url = Some(COMMENT_URL.into());
-            run.payload.post.posted_at = Some(String::new());
-            run.payload.post.message = Some("Older comments need cleanup.".into());
-        });
+        let fixture = Fixture::new().await;
+        fixture
+            .edit(|run| {
+                run.payload.post.status = Post::Posted;
+                run.payload.post.comment_url = Some(COMMENT_URL.into());
+                run.payload.post.posted_at = Some(String::new());
+                run.payload.post.message = Some("Older comments need cleanup.".into());
+            })
+            .await;
         fixture.gh.target.once(resolve(review_target(
             PullRequestState::Open,
             HEAD,
             actor_a(),
             vec![comment("later", NEXT_HEAD, "", actor_a())],
         )));
-        fixture.poster.post(RUN).await.unwrap();
-        assert_eq!(fixture.post().status, Post::Posted);
+        fixture.poster.post(None, RUN).await.unwrap();
+        assert_eq!(fixture.post().await.status, Post::Posted);
         assert!(
             fixture
                 .post()
+                .await
                 .message
                 .unwrap()
                 .contains("could not be found")
@@ -757,65 +822,82 @@ async fn keeps_cleanup_failure_visible_if_the_posted_marker_disappears() {
     .await;
 }
 
-#[test]
-fn keeps_unknown_or_posted_recovery_visible_beyond_the_recent_run_limit() {
-    for status in [Post::Unknown, Post::Posted] {
-        let fixture = Fixture::new();
-        let run = fixture.detail().run;
-        fixture.edit(|run| {
-            run.payload.post.status = status;
-            run.payload.post.message = Some("Needs recovery".into());
-        });
-        for index in 1..=2 {
+#[tokio::test]
+async fn keeps_unknown_or_posted_recovery_visible_beyond_the_recent_run_limit() {
+    on_local_set(async {
+        for status in [Post::Unknown, Post::Posted] {
+            let fixture = Fixture::new().await;
+            let run = fixture.detail().await.run;
             fixture
-                .store
-                .insert_run(&StoredRun {
-                    id: format!("newer-{index}"),
-                    created_at: format!("2026-03-0{index}T00:00:00Z"),
-                    ..run.clone()
+                .edit(move |run| {
+                    run.payload.post.status = status;
+                    run.payload.post.message = Some("Needs recovery".into());
                 })
-                .unwrap();
-        }
-        let recent = || {
+                .await;
             fixture
-                .store
-                .recent_runs(2)
-                .unwrap()
-                .into_iter()
-                .map(|run| run.id)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(recent(), [RUN, "newer-2"]);
-        fixture.edit(|run| {
-            run.payload.post.status = Post::Posted;
-            run.payload.post.message = None;
-        });
-        assert_eq!(recent(), ["newer-2", "newer-1"]);
-    }
+                .write(move |store| {
+                    for index in 1..=2 {
+                        store.insert_run(&StoredRun {
+                            id: format!("newer-{index}"),
+                            created_at: format!("2026-03-0{index}T00:00:00Z"),
+                            ..run.clone()
+                        })?;
+                    }
+                    Ok(())
+                })
+                .await;
+            let recent = || {
+                read(&fixture.store, |store| {
+                    Ok(store
+                        .recent_runs(2)?
+                        .into_iter()
+                        .map(|run| run.id)
+                        .collect::<Vec<_>>())
+                })
+            };
+            assert_eq!(recent().await, [RUN, "newer-2"]);
+            fixture
+                .edit(|run| {
+                    run.payload.post.status = Post::Posted;
+                    run.payload.post.message = None;
+                })
+                .await;
+            assert_eq!(recent().await, ["newer-2", "newer-1"]);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn persists_the_posting_actor_before_dispatching_a_comment() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.gh.create.once({
             let store = fixture.store.clone();
             move |request| {
-                let previous = store.get_run(RUN).unwrap().unwrap().run.payload.post;
-                assert_eq!(previous.status, Post::Unknown);
-                assert_eq!(previous.actor, Some(actor_a()));
-                assert_eq!(request.repository, identity(HOST, "acme/app"));
-                assert_eq!(request.actor, actor_a());
-                assert_eq!(
-                    request.expected.state,
-                    garcon_contract::gh::PullRequestReviewState::Open
-                );
-                assert_eq!(request.expected.head_ref_oid, HEAD);
-                Box::pin(async { scoped(created_comment()) })
+                let store = store.clone();
+                Box::pin(async move {
+                    let previous = read(&store, |store| store.get_run(RUN))
+                        .await
+                        .unwrap()
+                        .run
+                        .payload
+                        .post;
+                    assert_eq!(previous.status, Post::Unknown);
+                    assert_eq!(previous.actor, Some(actor_a()));
+                    assert_eq!(request.repository, identity(HOST, "acme/app"));
+                    assert_eq!(request.actor, actor_a());
+                    assert_eq!(
+                        request.expected.state,
+                        garcon_contract::gh::PullRequestReviewState::Open
+                    );
+                    assert_eq!(request.expected.head_ref_oid, HEAD);
+                    scoped(created_comment())
+                })
             }
         });
-        fixture.poster.post(RUN).await.unwrap();
-        fixture.assert_post(Post::Posted);
+        fixture.poster.post(None, RUN).await.unwrap();
+        fixture.assert_post(Post::Posted).await;
     })
     .await;
 }
@@ -823,7 +905,7 @@ async fn persists_the_posting_actor_before_dispatching_a_comment() {
 #[tokio::test]
 async fn does_not_resend_an_unknown_post_after_switching_github_accounts() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.lose_reply().await;
         fixture.gh.target.once(resolve(review_target(
             PullRequestState::Open,
@@ -831,10 +913,10 @@ async fn does_not_resend_an_unknown_post_after_switching_github_accounts() {
             actor_b(),
             Vec::new(),
         )));
-        fixture.poster.post(RUN).await.unwrap();
+        fixture.poster.post(None, RUN).await.unwrap();
         assert_eq!(fixture.gh.create.calls.get(), 1);
-        fixture.assert_post(Post::Unknown);
-        assert!(fixture.post().message.unwrap().contains("viewer"));
+        fixture.assert_post(Post::Unknown).await;
+        assert!(fixture.post().await.message.unwrap().contains("viewer"));
     })
     .await;
 }
@@ -842,7 +924,7 @@ async fn does_not_resend_an_unknown_post_after_switching_github_accounts() {
 #[tokio::test]
 async fn recovers_the_attempted_actor_marker_under_a_different_viewer_without_mutating_comments() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.lose_reply().await;
         fixture.gh.target.once(resolve(review_target(
             PullRequestState::Closed,
@@ -853,12 +935,15 @@ async fn recovers_the_attempted_actor_marker_under_a_different_viewer_without_mu
                 comment("new", HEAD, EXISTING_URL, actor_a()),
             ],
         )));
-        fixture.poster.post(RUN).await.unwrap();
+        fixture.poster.post(None, RUN).await.unwrap();
         assert_eq!(fixture.gh.create.calls.get(), 1);
         assert_eq!(fixture.gh.minimize.calls.get(), 0);
-        fixture.assert_post(Post::Posted);
-        assert_eq!(fixture.post().comment_url.as_deref(), Some(EXISTING_URL));
-        assert!(fixture.post().message.unwrap().contains("viewer"));
+        fixture.assert_post(Post::Posted).await;
+        assert_eq!(
+            fixture.post().await.comment_url.as_deref(),
+            Some(EXISTING_URL)
+        );
+        assert!(fixture.post().await.message.unwrap().contains("viewer"));
     })
     .await;
 }
@@ -866,23 +951,30 @@ async fn recovers_the_attempted_actor_marker_under_a_different_viewer_without_mu
 #[tokio::test]
 async fn does_not_resend_an_unknown_attempt_when_its_marker_appears_under_another_actor() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.gh.create.once(reject(GitServiceError::new(
             Code::GIT_MUTATION_OUTCOME_UNKNOWN,
             "Author changed after preflight",
         )));
-        fixture.poster.post(RUN).await.unwrap();
+        fixture.poster.post(None, RUN).await.unwrap();
         fixture.gh.target.once(resolve(review_target(
             PullRequestState::Open,
             HEAD,
             actor_a(),
             vec![comment("new", HEAD, EXISTING_URL, actor_b())],
         )));
-        fixture.poster.post(RUN).await.unwrap();
+        fixture.poster.post(None, RUN).await.unwrap();
         assert_eq!(fixture.gh.create.calls.get(), 1);
         assert_eq!(fixture.gh.minimize.calls.get(), 0);
-        fixture.assert_post(Post::Unknown);
-        assert!(fixture.post().message.unwrap().contains("another author"));
+        fixture.assert_post(Post::Unknown).await;
+        assert!(
+            fixture
+                .post()
+                .await
+                .message
+                .unwrap()
+                .contains("another author")
+        );
     })
     .await;
 }

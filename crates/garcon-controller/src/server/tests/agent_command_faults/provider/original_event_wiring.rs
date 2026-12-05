@@ -645,7 +645,7 @@ async fn notifies_review_snapshots_when_an_idle_completed_review_chat_is_removed
             }).await.unwrap();
             let receipt = commands.wait_for_turn_terminal(CHAT, "review-turn", &CancellationToken::new(), || "canceled");
             assert!(!fixture.execution().owns_execution(CHAT));
-            assert!(registry.remove_chat(CHAT, ChatRemovalReason::UserDeletion).unwrap());
+            assert!(registry.remove_chat_prepared(CHAT, ChatRemovalReason::UserDeletion).await.unwrap());
             let event = browser.next_matching(&["pull-request-reviews-invalidated"]).await;
             assert_eq!(event, json!({"type":"pull-request-reviews-invalidated","revision":before + 1}));
             let run = reviews.get_run("review-run").unwrap().unwrap().run;

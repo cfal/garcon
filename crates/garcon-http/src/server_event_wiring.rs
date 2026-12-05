@@ -238,8 +238,10 @@ impl ServerEventWiring {
             let id = chat.clone();
             move || {
                 let remove_id = id.clone();
-                Some(queue.after_fanout(&id, move || {
-                    registry.remove_chat(&remove_id, ChatRemovalReason::StartCompensation)?;
+                Some(queue.after_fanout_async(&id, async move {
+                    registry
+                        .remove_chat_prepared(&remove_id, ChatRemovalReason::StartCompensation)
+                        .await?;
                     Ok(())
                 }))
             }

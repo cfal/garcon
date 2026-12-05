@@ -8,8 +8,8 @@ written as the original writes them. The rows of the files stand in the table of
 
 ## poster.test.ts
 
-Counterparts in `src/pull_request_reviews/poster/tests.rs` drive the poster
-and its SQLite store through scripted executor outcomes. The executor-side
+Counterparts in `src/pull_request_reviews/poster_worker/scenarios.rs` drive the poster
+and its SQLite worker through scripted executor outcomes. The executor-side
 actor race and lost GitHub reply are separately exercised by
 `garcon-runtime/src/gh/tests.rs` (`fences_changed_repositories_accounts_and_pr_heads_before_posting`
 and `never_confirms_written_comments_after_a_transport_or_identity_failure`).
@@ -38,7 +38,7 @@ and `never_confirms_written_comments_after_a_transport_or_identity_failure`).
 
 ## pull-request-reviews.test.ts
 
-All counterparts are in `src/pull_request_reviews/tests.rs`.
+All counterparts are in `src/pull_request_reviews/setup_worker/service_tests.rs`.
 
 | Original title | Rust counterpart |
 | --- | --- |
@@ -75,7 +75,7 @@ All counterparts are in `src/pull_request_reviews/tests.rs`.
 
 ## queue-policy.test.ts
 
-All counterparts are in `src/pull_request_reviews/runner/tests.rs`.
+All counterparts are in `src/pull_request_reviews/runner_worker/queue_tests.rs`.
 
 | Original title | Rust counterpart |
 | --- | --- |
@@ -89,7 +89,7 @@ All counterparts are in `src/pull_request_reviews/runner/tests.rs`.
 
 ## scanner.test.ts
 
-All counterparts are in `src/pull_request_reviews/scanner/tests.rs`.
+All counterparts are in `src/pull_request_reviews/scanner_worker/tests.rs`.
 
 | Original title | Rust counterpart |
 | --- | --- |

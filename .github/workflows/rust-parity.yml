@@ -109,7 +109,7 @@ jobs:
           test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
           suite='scripted OpenCode pending request limit'
           questions='rejects only the excess question and refills the slot on the same turn'
-          approvals='auto-denies the excess approval and shows the native cascade at turn settlement'
+          approvals='auto-denies the excess approval and frees the cascaded slots before turn settlement'
           for lane in in-process remote-controller-dials remote-executor-dials; do
             log="$RUNNER_TEMP/opencode-permission-limit-$lane.log"
             GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \

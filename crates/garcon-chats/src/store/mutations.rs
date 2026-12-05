@@ -22,8 +22,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, IdLookup, RegistryError, RegistryEvent,
-    State, provider_ids,
+    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, IdLookup, PreparedRemoval,
+    RegistryError, RegistryEvent, State, provider_ids,
 };
 use crate::{
     registry_contracts::{
@@ -420,6 +420,43 @@ impl ChatRegistry {
         chat_id: &str,
         reason: ChatRemovalReason,
     ) -> Result<bool, RegistryError> {
+        self.remove_chat_with(chat_id, reason, None)
+    }
+
+    pub async fn remove_chat_prepared(
+        self: &Rc<Self>,
+        chat_id: &str,
+        reason: ChatRemovalReason,
+    ) -> Result<bool, RegistryError> {
+        let Some(prepare) = self.removal_preparer.get() else {
+            return self.remove_chat(chat_id, reason);
+        };
+        self.persistence.check()?;
+        let Some((id, incarnation)) = self.removal_target(chat_id) else {
+            return Ok(false);
+        };
+        let prepared = prepare(id).await;
+        if self
+            .removal_target(chat_id)
+            .is_none_or(|(_, current)| !Rc::ptr_eq(&current, &incarnation))
+        {
+            return Ok(false);
+        }
+        self.remove_chat_with(chat_id, reason, prepared)
+    }
+
+    fn removal_target(&self, chat_id: &str) -> Option<(ChatId, Rc<()>)> {
+        let state = self.state.borrow();
+        let (id, stored) = state.snapshot.sessions.get_key_value(&IdLookup(chat_id))?;
+        Some((id.clone(), stored.incarnation.clone()))
+    }
+
+    fn remove_chat_with(
+        self: &Rc<Self>,
+        chat_id: &str,
+        reason: ChatRemovalReason,
+        prepared: Option<PreparedRemoval>,
+    ) -> Result<bool, RegistryError> {
         self.persistence.check()?;
         let mut state = self.state.borrow_mut();
         let Some((id, stored)) = state
@@ -450,6 +487,9 @@ impl ChatRegistry {
             }
         }
         drop(state);
+        if let Some(prepared) = prepared {
+            (prepared.0)();
+        }
         self.emit(RegistryEvent::ChatRemoved(id, reason))?;
         self.schedule_save();
         Ok(true)

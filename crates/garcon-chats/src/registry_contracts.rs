@@ -1,5 +1,7 @@
 //! The current `chats.json` format. Transcript rows never live here.
 
+use std::rc::Rc;
+
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
@@ -145,6 +147,7 @@ const ADDED_ORDER: &[EntryField] = {
 #[derive(Debug, Clone)]
 pub(crate) struct StoredEntry {
     pub(crate) entry: ChatRegistryEntry,
+    pub(crate) incarnation: Rc<()>,
     order: Vec<EntryField>,
 }
 
@@ -162,7 +165,11 @@ impl StoredEntry {
         if entry.executor_id.is_absent() {
             order.retain(|key| *key != EntryField::ExecutorId);
         }
-        Self { entry, order }
+        Self {
+            entry,
+            order,
+            incarnation: Rc::new(()),
+        }
     }
 
     pub(crate) fn touch(&mut self, field: EntryField) {

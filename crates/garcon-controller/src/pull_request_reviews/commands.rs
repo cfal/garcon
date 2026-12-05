@@ -11,6 +11,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_stop::ChatStopOutcome,
     preambles::PreambleSelectionChoice,
+    scheduled_prompts::NewChatScheduledPromptTarget,
 };
 use garcon_execution::{
     session_commands::SessionCommands,
@@ -19,7 +20,25 @@ use garcon_execution::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::SettingsStore;
 
-use super::runner::{ReviewCommands, ScheduledReviewStart};
+pub struct ScheduledReviewStart {
+    pub chat_id: String,
+    pub client_request_id: String,
+    pub client_message_id: String,
+    pub command: String,
+    pub target: NewChatScheduledPromptTarget,
+}
+
+#[async_trait(?Send)]
+pub trait ReviewCommands {
+    fn allocate_chat_id(&self) -> ExecutorResult<String>;
+    async fn submit_start(&self, input: ScheduledReviewStart) -> ExecutorResult<Option<String>>;
+    async fn submit_stop(
+        &self,
+        chat_id: &str,
+        client_request_id: &str,
+    ) -> ExecutorResult<ChatStopOutcome>;
+    async fn set_chat_name(&self, chat_id: &str, name: &str) -> ExecutorResult<()>;
+}
 
 pub struct WorkspaceReviewCommands {
     pub start: Rc<StartCommands>,

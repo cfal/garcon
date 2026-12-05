@@ -385,6 +385,10 @@ impl OpenCodeRuntime {
         client: Rc<dyn OpenCodeClient>,
         event: SseEvent,
     ) -> ExecutorResult<()> {
+        if event.kind == "permission.replied" {
+            self.decisions.handle_reply(&event);
+            return Ok(());
+        }
         let session_id = extract_session_id(&event);
         let Some(id) = session_id
             .as_ref()

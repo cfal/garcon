@@ -95,7 +95,7 @@ export class ConversationUiState implements ConversationUiPort {
 
 	constructor(private readonly onExecutionControlChanged?: (
 		chatId: string, control: ChatExecutionControlState | null,
-	) => void) {}
+	) => void, private readonly onSocketInstanceConfirmed?: (serverInstanceId: string) => void) {}
 
 	get pendingPermissionRequests(): PendingPermissionRequest[] {
 		const chatId = this.activeTransientChatId;
@@ -237,6 +237,7 @@ export class ConversationUiState implements ConversationUiPort {
 			this.unassignedPendingPermissionRequests = [];
 			this.unassignedPreviousPermissionMode = null;
 		}
+		this.onSocketInstanceConfirmed?.(serverInstanceId);
 		return true;
 	}
 
