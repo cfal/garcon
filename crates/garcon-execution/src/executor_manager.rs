@@ -28,6 +28,7 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_contract::{
+    api_providers::ApiProtocol,
     error_codes::ErrorCode,
     executors::{
         AgentExecutionTarget, ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorDirection,
@@ -75,7 +76,7 @@ pub type AssertExecutorConfig = Rc<dyn Fn(&str) -> ExecutionOperationResult<()>>
 pub type ResolveExecutorCredential = Rc<
     dyn Fn(
         String,
-        String,
+        Vec<ApiProtocol>,
         AgentResolveCredentialRequest,
     ) -> LocalBoxFuture<'static, ExecutorResult<Option<AgentResolvedCredential>>>,
 >;

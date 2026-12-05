@@ -32,6 +32,9 @@ export async function commandLedgerTrace(
           case 'compact': result = compactCommandPayload(args[0]); break;
           case 'key': result = commandLedgerKey(args[0], args[1], args[2]); break;
           case 'clearFork': result = await ledger.update(args[0], { forkPreparation: undefined }); break;
+          case 'markChatInterrupted':
+            result = await ledger.settleChatDeletion(ledger.captureChatDeletion(args[0]));
+            break;
           case 'unsettledQueueReceiptKeys': result = [...ledger.unsettledQueueReceiptKeys(args[0])]; break;
           case 'startWait': {
             const abort = new AbortController();

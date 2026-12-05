@@ -220,10 +220,11 @@ export async function startServer(): Promise<void> {
       userShell: config.userShell,
       integrations: defaultAgentIntegrations,
       workspaceDir,
-      async resolveCredential({ executorId, reference, signal }) {
+      async resolveCredential({ executorId, agentId, reference, signal }) {
         signal.throwIfAborted();
         if (!providerAccess) throw new AgentCallError('rejected', 'Provider assignments are not ready', 'API_PROVIDER_STORAGE_UNAVAILABLE');
-        return providerAccess.resolveCredential(executorId, reference);
+        const protocols = executors.knownIntegration({ executorId, agentId })?.descriptor.supportedEndpointProtocols ?? [];
+        return providerAccess.resolveCredential(executorId, reference, protocols);
       },
     });
     const retainExecutorReferences = executors.retainReferences;

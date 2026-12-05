@@ -330,8 +330,8 @@ export class ExecutorManager {
           }
           return this.#cliDispatcher.request(call.request, access, guardReply);
         }
-        if (call.method !== 'credentials.resolve' || !this.#current(entry)
-          || !this.options.integrations.some((integration) => integration.integrationId === call.integrationId)) {
+        if (call.method !== 'credentials.resolve' || !this.#current(entry) || link.current !== rpc.transport
+          || !entry.integrations?.has(call.integrationId)) {
           throw new AgentCallError('rejected', 'Operation is not permitted on the controller');
         }
         return this.options.resolveCredential({ executorId: config.id, agentId: call.integrationId, reference: call.request.reference, signal });

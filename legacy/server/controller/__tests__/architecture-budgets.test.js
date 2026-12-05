@@ -32,7 +32,8 @@ const MAX_LINES = 1000;
 // Sidebar activity status adds input-acceptance and turn-start notifications; outcome
 // tracking stays in chat metadata.
 // Reserved-steer guards and honest discard receipts stay with execution ownership.
-const EXECUTION_FOOTPRINT_BUDGET = 9349;
+// Deletion settles only its captured command receipts, never a same-ID successor's; no new scheduler or registry.
+const EXECUTION_FOOTPRINT_BUDGET = 9383;
 
 const GRANDFATHER = {
   'legacy/server/runtime/git/diff-engine.ts': 1575,

@@ -88,6 +88,154 @@ async fn with_chat(check: impl AsyncFnOnce(&Fixture)) {
 }
 
 #[tokio::test]
+async fn delayed_deletion_settles_only_the_removed_chats_command_receipts() {
+    use garcon_execution::command_ledger::{InterruptionReason, command_ledger_key};
+    use garcon_interface::producer::AgentRunOutcome;
+
+    with_chat(async |f| {
+        timeout(WAIT, async {
+            let surface = f.controller.chats();
+            let wiring = surface.wiring_for_test();
+            let commands = &surface.execution.start_commands.ledger;
+            let finish = |run_id: String| {
+                surface
+                    .execution
+                    .runtime
+                    .registry
+                    .runtime_sessions()
+                    .producer(CHAT)
+                    .unwrap()
+                    .sink()
+                    .publish(AgentProducerEvent::RunEnded {
+                        run_id,
+                        outcome: AgentRunOutcome::Finished {
+                            final_response: None,
+                        },
+                        working_directory: None,
+                    })
+                    .unwrap();
+            };
+            let (entered, holding) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            wiring.schedule_chat_task_for_test(CHAT, async move {
+                entered.send(()).unwrap();
+                held.await.unwrap();
+                Ok(())
+            });
+            holding.await.unwrap();
+
+            let (old_entered, old_launch) = oneshot::channel();
+            f.provider.start.set(Some(old_entered));
+            let (status, _, old) = f
+                .http(
+                    "POST",
+                    "run",
+                    json!({
+                        "chatId":CHAT,"transcriptViewId":f.view.as_str(),"command":"Old prompt",
+                        "clientRequestId":"old-run-request","clientMessageId":"old-run-message",
+                    }),
+                )
+                .await;
+            assert_eq!(status, 202, "{old}");
+            let old_run = old_launch.await.unwrap().run;
+            assert_eq!(old["turnId"], old_run);
+            let signal = CancellationToken::new();
+            let mut old_receipt = std::pin::pin!(commands.wait_for_turn_terminal(
+                CHAT,
+                &old_run,
+                &signal,
+                || "old receipt cancelled",
+            ));
+            finish(old_run.clone());
+            f.ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+            assert!(matches!(
+                f.store.current_rows(CHAT).unwrap().last().unwrap().data,
+                LedgerRowData::RunEnded {
+                    outcome: RunOutcome::Finished,
+                    ..
+                }
+            ));
+            let mut old_fanout = std::pin::pin!(wiring.capture_commit_fanout(CHAT));
+            assert!(futures::poll!(&mut old_fanout).is_pending());
+            assert!(futures::poll!(&mut old_receipt).is_pending());
+
+            let (status, _, deleted) = http_runs::request_response_at(
+                &f.controller,
+                "DELETE",
+                "/fixture/api/v1/chats",
+                &json!({"chatId":CHAT}).to_string(),
+            )
+            .await;
+            assert_eq!(status, 200, "{deleted}");
+            assert!(!surface.registry().has_chat(CHAT));
+            assert!(futures::poll!(&mut old_receipt).is_pending());
+
+            let (new_entered, new_launch) = oneshot::channel();
+            f.provider.start.set(Some(new_entered));
+            let mut input = f.start_input();
+            input["chatId"] = json!(CHAT);
+            input["title"] = json!("Replacement chat");
+            let mut successor = std::pin::pin!(f.http("POST", "start", input));
+            let new_run = tokio::select! {
+                new = new_launch => new.unwrap().run,
+                reply = &mut successor => panic!("start replied before provider entry: {reply:?}"),
+            };
+            assert_ne!(new_run, old_run);
+            assert_eq!(
+                f.ledger.active_run_id(CHAT).as_deref(),
+                Some(new_run.as_str())
+            );
+            assert!(futures::poll!(&mut successor).is_pending());
+            release.send(()).unwrap();
+            let (status, _, reply) = successor.await;
+            assert_eq!(status, 202, "{reply}");
+            assert_eq!(reply["turnId"], new_run);
+            old_fanout.await;
+            wiring.capture_commit_fanout(CHAT).await;
+            assert!(f.execution().owns_execution(CHAT));
+            assert_eq!(
+                f.ledger.active_run_id(CHAT).as_deref(),
+                Some(new_run.as_str())
+            );
+
+            let old = old_receipt.await.unwrap().unwrap();
+            assert_eq!(
+                old.interruption_reason(),
+                Some(&InterruptionReason::ChatDeleted)
+            );
+            let new = commands
+                .get_record(&command_ledger_key("chat-start", CHAT, "start-request"))
+                .await
+                .unwrap();
+            assert_eq!(new.turn_id.as_deref(), Some(new_run.as_str()));
+            assert_eq!(
+                new.interruption_reason(),
+                None,
+                "old deletion reached the live successor's receipt"
+            );
+            assert!(new.public_terminal_at().is_none());
+
+            let new_receipt = commands.wait_for_turn_terminal(
+                CHAT,
+                &new_run,
+                &signal,
+                || "new receipt cancelled",
+            );
+            finish(new_run.clone());
+            let settled = new_receipt.await.unwrap().unwrap();
+            assert_eq!(settled.turn_id.as_deref(), Some(new_run.as_str()));
+            assert_eq!(settled.status, CommandLedgerStatus::Finished);
+            assert_eq!(settled.interruption_reason(), None);
+            assert!(settled.public_terminal_at().is_some());
+            assert_eq!(commands.get_turn_record(CHAT, &old_run).await.unwrap(), old);
+        })
+        .await
+        .expect("same-ID recreation did not cross the held publication queue");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn rejects_a_nonexistent_parent_before_creating_the_child() {
     with_chat(async |f| {
         let mut input = f.start_input();
