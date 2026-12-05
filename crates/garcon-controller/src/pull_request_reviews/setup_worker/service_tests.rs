@@ -800,49 +800,86 @@ async fn surfaces_a_resolved_failed_stop_and_permits_a_fresh_manual_retry() {
 }
 
 async fn permission_timeout_stop(failure: StopAnswer) {
+    let tick_origin = tokio::time::Instant::now();
+    tokio::time::resume();
     on_local_set(async {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
         fixture.commands.stop_once.borrow_mut().push_back(failure);
         start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
-        request_permission(&fixture.reviews, "chat-1", PERMISSION_A, 1);
-        wait_for_permission_timer(&fixture.reviews, &run.id).await;
-        advance(&fixture, 30 * MINUTE).await;
-        until(|| fixture.commands.stops.borrow().len() == 1).await;
-        assert!(
-            latest_run(&fixture)
-                .await
-                .unwrap()
-                .message
-                .unwrap()
-                .contains("could not be stopped")
-        );
-        advance(&fixture, 29_999).await;
-        assert_eq!(fixture.commands.stops.borrow().len(), 1);
-        advance(&fixture, 1).await;
-        until(|| fixture.commands.stops.borrow().len() == 2).await;
-        {
-            let stops = fixture.commands.stops.borrow();
-            assert_ne!(stops[0].client_request_id, stops[1].client_request_id);
+
+        // Freeze only the timer exercise. SQLite replies must not let Tokio
+        // auto-advance, and the wall guard must not include open or shutdown.
+        tokio::time::pause();
+        let (done, pending) = std::sync::mpsc::channel();
+        let mut clock_hold =
+            tokio::task::spawn_blocking(move || pending.recv_timeout(Duration::from_secs(5)));
+        // Tokio rounds timer deadlines up to a millisecond from runtime start.
+        let partial_tick = tick_origin.elapsed().subsec_nanos() % 1_000_000;
+        if partial_tick != 0 {
+            tokio::time::advance(Duration::from_nanos(u64::from(1_000_000 - partial_tick))).await;
         }
-        fixture.commands.finish_turn("chat-1", &review(HEAD)).await;
-        until_async(async || run_state(&fixture).await == Some(State::Failed)).await;
-        assert_eq!(latest_run(&fixture).await.unwrap().post.status, Post::None);
-        advance(&fixture, 30_000).await;
-        assert_eq!(fixture.commands.stops.borrow().len(), 2);
+
+        tokio::select! {
+            biased;
+            result = &mut clock_hold => panic!("the fixed-clock fixture did not settle: {result:?}"),
+            () = check_permission_timeout_stop(&fixture, &run.id) => {}
+        }
+        tokio::time::resume();
+        done.send(())
+            .expect("the fixed-clock fixture exceeded its wall-time guard");
+        clock_hold.await.unwrap().unwrap();
         shutdown(&fixture.reviews).await;
     })
     .await;
 }
 
-#[tokio::test]
+async fn check_permission_timeout_stop(fixture: &WorkerService, id: &str) {
+    request_permission(&fixture.reviews, "chat-1", PERMISSION_A, 1);
+    wait_for_permission_timer(&fixture.reviews, id).await;
+    advance_fixed(fixture, 30 * MINUTE).await;
+    until(|| fixture.commands.stops.borrow().len() == 1).await;
+    assert!(
+        latest_run(fixture)
+            .await
+            .unwrap()
+            .message
+            .unwrap()
+            .contains("could not be stopped")
+    );
+    wait_for_permission_timer(&fixture.reviews, id).await;
+    let retry_armed_at = tokio::time::Instant::now();
+    advance_fixed(fixture, 29_999).await;
+    assert_eq!(retry_armed_at.elapsed(), Duration::from_millis(29_999));
+    assert_eq!(fixture.commands.stops.borrow().len(), 1);
+    advance_fixed(fixture, 1).await;
+    until(|| fixture.commands.stops.borrow().len() == 2).await;
+    assert_eq!(retry_armed_at.elapsed(), Duration::from_secs(30));
+    {
+        let stops = fixture.commands.stops.borrow();
+        assert_ne!(stops[0].client_request_id, stops[1].client_request_id);
+    }
+    fixture.commands.finish_turn("chat-1", &review(HEAD)).await;
+    until_async(async || run_state(fixture).await == Some(State::Failed)).await;
+    assert_eq!(latest_run(fixture).await.unwrap().post.status, Post::None);
+    advance_fixed(fixture, 30_000).await;
+    assert_eq!(fixture.commands.stops.borrow().len(), 2);
+}
+
+async fn advance_fixed(fixture: &WorkerService, milliseconds: u64) {
+    fixture.clock.advance(milliseconds.try_into().unwrap());
+    tokio::time::advance(Duration::from_millis(milliseconds)).await;
+    settle().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn retries_permission_timeout_stop_after_failed_outcome_with_a_fresh_identity_until_terminal()
 {
     permission_timeout_stop(StopAnswer::Outcome(ChatStopOutcome::Failed)).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn retries_permission_timeout_stop_after_throw_with_a_fresh_identity_until_terminal() {
     permission_timeout_stop(StopAnswer::Reject("Executor unavailable".into())).await;
 }
