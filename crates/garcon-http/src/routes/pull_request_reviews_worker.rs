@@ -226,15 +226,17 @@ pub fn create_pull_request_review_routes(
                     mutation,
                 };
                 let body = if mutation {
-                    read_json_body(request).await?
+                    tokio::select! {
+                        biased;
+                        () = access.signal.cancelled() => return cancelled_response(),
+                        result = read_json_body(request) => result?,
+                    }
                 } else {
                     Value::Null
                 };
                 match handle(reviews.as_ref(), &access, action, &body, &url).await {
                     Ok(response) => Ok(response),
-                    Err(error) if is_abort_error(error.as_ref()) => Ok(
-                        crate::http_route::response(StatusCode::from_u16(499)?, None),
-                    ),
+                    Err(error) if is_abort_error(error.as_ref()) => cancelled_response(),
                     Err(error) => unknown_error_response(error.as_ref()),
                 }
             }
@@ -250,6 +252,13 @@ pub fn create_pull_request_review_routes(
             .insert(method, route);
     }
     routes
+}
+
+fn cancelled_response() -> RouteResult {
+    Ok(crate::http_route::response(
+        StatusCode::from_u16(499)?,
+        None,
+    ))
 }
 
 async fn handle(

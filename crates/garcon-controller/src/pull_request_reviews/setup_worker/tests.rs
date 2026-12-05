@@ -135,6 +135,14 @@ async fn review_routes_recheck_revoked_authority_and_wake_queued_reads_and_write
         assert!(futures::poll!(&mut cancelled).is_pending());
         signal.cancel();
         assert_eq!(timeout(WAIT, cancelled).await.unwrap().0, 499);
+        let cancelled_body = CancellationToken::new();
+        cancelled_body.cancel();
+        assert_eq!(
+            request(&routes, "POST", ABANDON, "{", local(), cancelled_body)
+                .await
+                .0,
+            499,
+        );
 
         let mut get = std::pin::pin!(request(
             &routes,
