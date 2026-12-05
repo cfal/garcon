@@ -11,6 +11,10 @@ on:
         description: Measure direct SQLite append and page reads on native storage and a Linux container bind mount
         default: false
         type: boolean
+      trace-append-checkpoints:
+        description: Capture three diagnostic runs of the stock writer and its automatic checkpoints
+        default: false
+        type: boolean
       milestone:
         description: Label for a new capture
         default: pre-owner-cutover
@@ -83,7 +87,7 @@ jobs:
           retention-days: 90
 
   capture-storage-evidence:
-    if: github.event_name == 'workflow_dispatch' && (inputs.capture || inputs.capture-direct)
+    if: github.event_name == 'workflow_dispatch' && (inputs.capture || inputs.capture-direct || inputs.trace-append-checkpoints)
     strategy:
       fail-fast: false
       matrix:
@@ -150,6 +154,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $artifact = Get-Content -Raw $env:GARCON_GATE_DIRECT_OUTPUT | ConvertFrom-Json
           if (-not $artifact.complete -or $artifact.rounds.Count -ne 12) { throw 'Incomplete direct SQLite capture' }
+      - name: Trace stock append checkpoints during matched controls
+        if: inputs.trace-append-checkpoints
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -Force -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-append-checkpoint-workspace')
+          $env:GARCON_GATE_APPEND_WAL_TRACE = '1'
+          $env:TEMP = $scratch.FullName
+          $env:TMP = $scratch.FullName
+          if ($IsWindows) {
+            $drive = [IO.Path]::GetPathRoot($scratch.FullName).Substring(0, 1)
+            $env:GARCON_GATE_FILESYSTEM = (Get-Volume -DriveLetter $drive).FileSystem
+          } else {
+            $env:TMPDIR = $scratch.FullName
+            $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
+          }
+          foreach ($number in 1..3) {
+            $env:GARCON_GATE_OUTPUT = Join-Path $evidence.FullName "append-checkpoints-$number.json"
+            cargo test --locked --release -p garcon-controller --lib storage_decision_gate::captures_storage_decision_gate -- --ignored --test-threads=1 --nocapture 2>&1 |
+              Tee-Object -FilePath (Join-Path $evidence.FullName "append-checkpoints-$number.log")
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $artifact = Get-Content -Raw $env:GARCON_GATE_OUTPUT | ConvertFrom-Json
+            if (-not $artifact.complete -or -not $artifact.appendCheckpointDiagnostic -or $artifact.held_io.Count -ne 26) {
+              throw 'Incomplete append-checkpoint trace'
+            }
+          }
       - name: Capture direct SQLite measurements on a bind mount
         if: inputs.capture-direct && runner.os == 'Linux'
         shell: bash

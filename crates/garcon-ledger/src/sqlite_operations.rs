@@ -98,6 +98,8 @@ fn run_transaction_with_timings<T>(
         if let Some(path) = db.path() {
             garcon_base::process_test_gate::hold_at(path.as_ref(), "before-commit");
         }
+        #[cfg(feature = "test-support")]
+        crate::storage_gate::commit_started();
         db.execute_batch("COMMIT").map_err(as_error)?;
         #[cfg(feature = "test-support")]
         crate::storage_gate::committed();

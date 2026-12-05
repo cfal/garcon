@@ -14,7 +14,10 @@ use std::{
 
 use serde::Serialize;
 
-use crate::contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData};
+use crate::{
+    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData},
+    sqlite_operations::LedgerResult,
+};
 
 pub const ROW_PREFIX: &str = "storage-gate-";
 static RECORDER: OnceLock<Recorder> = OnceLock::new();
@@ -31,7 +34,14 @@ pub struct Recorder {
     io: Mutex<Vec<IoReceipt>>,
     slow_opens: Mutex<Vec<serde_json::Value>>,
     sqlite_threads: Mutex<BTreeMap<&'static str, ThreadCounts>>,
+    append_observer: OnceLock<AppendObserver>,
 }
+
+type AppendObserver = fn(
+    &rusqlite::Connection,
+    &Recorder,
+    &mut dyn FnMut() -> LedgerResult<()>,
+) -> (LedgerResult<()>, serde_json::Value);
 
 #[derive(Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,8 +53,10 @@ pub struct ThreadCounts {
 #[derive(Default)]
 pub struct RowStamps {
     pub admission: Option<Instant>,
+    pub commit_start: Option<Instant>,
     pub commit: Option<Instant>,
     pub registration: Option<Instant>,
+    pub checkpoint_trace: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -108,6 +120,7 @@ impl Recorder {
                     io: Mutex::default(),
                     slow_opens: Mutex::default(),
                     sqlite_threads: Mutex::default(),
+                    append_observer: OnceLock::new(),
                 })
                 .is_ok(),
             "storage gate recorder is already installed"
@@ -128,6 +141,22 @@ impl Recorder {
 
     pub fn sqlite_threads(&self) -> BTreeMap<&'static str, ThreadCounts> {
         self.sqlite_threads.lock().unwrap().clone()
+    }
+
+    pub fn observe_appends(&self, observer: AppendObserver) {
+        assert!(self.append_observer.set(observer).is_ok());
+    }
+
+    pub fn observes_appends(&self) -> bool {
+        self.append_observer.get().is_some()
+    }
+
+    pub fn on_loop(&self) -> bool {
+        thread::current().id() == self.loop_thread
+    }
+
+    fn tracks_row(&self, id: &str) -> bool {
+        id.starts_with(ROW_PREFIX) || (self.observes_appends() && id.starts_with("held-"))
     }
 
     pub fn arm(
@@ -193,7 +222,7 @@ pub(crate) fn sqlite_entry(point: &'static str) {
     }
 }
 
-fn measured_id(row: &LedgerRow) -> Option<&str> {
+fn measured_id<'a>(recorder: &Recorder, row: &'a LedgerRow) -> Option<&'a str> {
     let LedgerRowData::Notice {
         detail: LedgerNoticeDetail::CliRow(detail),
         ..
@@ -201,9 +230,8 @@ fn measured_id(row: &LedgerRow) -> Option<&str> {
     else {
         return None;
     };
-    detail
-        .client_message_id
-        .starts_with(ROW_PREFIX)
+    recorder
+        .tracks_row(&detail.client_message_id)
         .then_some(&detail.client_message_id)
 }
 
@@ -213,14 +241,21 @@ pub fn admission_start() -> Option<Instant> {
 
 pub fn admitted(id: &str, started: Option<Instant>) {
     if let (Some(recorder), Some(started)) = (RECORDER.get(), started)
-        && id.starts_with(ROW_PREFIX)
+        && recorder.tracks_row(id)
     {
         recorder.stamp(id, |row| &mut row.admission, started);
     }
 }
 
-pub(crate) fn around_append<T>(row: &LedgerRow, work: impl FnOnce() -> T) -> T {
-    let Some(id) = RECORDER.get().and_then(|_| measured_id(row)) else {
+pub(crate) fn around_append(
+    db: &rusqlite::Connection,
+    row: &LedgerRow,
+    mut work: impl FnMut() -> LedgerResult<()>,
+) -> LedgerResult<()> {
+    let Some((recorder, id)) = RECORDER
+        .get()
+        .and_then(|recorder| measured_id(recorder, row).map(|id| (recorder, id)))
+    else {
         return work();
     };
     struct Reset;
@@ -233,7 +268,33 @@ pub(crate) fn around_append<T>(row: &LedgerRow, work: impl FnOnce() -> T) -> T {
         assert!(context.borrow_mut().replace(id.to_owned()).is_none());
     });
     let _reset = Reset;
-    work()
+    if let Some(observer) = recorder.append_observer.get() {
+        let (result, receipt) = observer(db, recorder, &mut work);
+        let mut rows = recorder.rows.lock().unwrap();
+        assert!(
+            rows.entry(id.to_owned())
+                .or_default()
+                .checkpoint_trace
+                .replace(receipt)
+                .is_none()
+        );
+        result
+    } else {
+        work()
+    }
+}
+
+pub(crate) fn commit_started() {
+    if let Some(recorder) = RECORDER
+        .get()
+        .filter(|recorder| recorder.observes_appends())
+    {
+        APPEND.with(|context| {
+            if let Some(id) = context.borrow().as_deref() {
+                recorder.stamp(id, |row| &mut row.commit_start, Instant::now());
+            }
+        });
+    }
 }
 
 pub(crate) fn committed() {
@@ -249,7 +310,7 @@ pub(crate) fn committed() {
 pub(crate) fn registered(rows: &[LedgerRow]) {
     if let Some(recorder) = RECORDER.get() {
         let at = Instant::now();
-        for id in rows.iter().filter_map(measured_id) {
+        for id in rows.iter().filter_map(|row| measured_id(recorder, row)) {
             recorder.stamp(id, |row| &mut row.registration, at);
         }
     }

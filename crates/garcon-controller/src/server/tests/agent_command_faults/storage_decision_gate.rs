@@ -1,5 +1,6 @@
 mod direct;
 mod held;
+mod sqlite_observer;
 mod warm;
 mod wire;
 
@@ -216,8 +217,10 @@ async fn captures_storage_decision_gate() {
     let output = std::env::var_os("GARCON_GATE_OUTPUT")
         .expect("set GARCON_GATE_OUTPUT to the JSON artifact path");
     let root = tempfile::tempdir().unwrap();
+    let diagnostic = std::env::var("GARCON_GATE_APPEND_WAL_TRACE").as_deref() == Ok("1");
     let mut artifact = json!({
-        "schemaVersion": 1, "releaseBoundary": "before-unlock", "extendedServingGate": true, "metadata": metadata(root.path()), "held_io": [],
+        "schemaVersion": 1, "releaseBoundary": "before-unlock", "extendedServingGate": !diagnostic,
+        "appendCheckpointDiagnostic": diagnostic, "metadata": metadata(root.path()), "held_io": [],
         "warm_latency": [], "warm_read": null, "memory": null,
     });
     let write = |value: &Value| {
@@ -259,13 +262,20 @@ async fn captures_storage_decision_gate() {
         let view = gate.seed(HEALTHY_CHAT).await;
         artifact["healthyProbe"] = json!({"chatId": HEALTHY_CHAT, "viewId": view.as_str()});
         let idle = warm::idle(&gate, view.as_str()).await;
-        held::run(&gate, view.as_str(), |trial| {
+        if diagnostic {
+            recorder.observe_appends(sqlite_observer::append_receipt);
+        }
+        held::run(&gate, view.as_str(), diagnostic, |trial| {
             artifact["held_io"].as_array_mut().unwrap().push(trial);
             write(&artifact);
         })
         .await;
-        artifact["held_io_summary"] = held::summarize(&artifact["held_io"]);
+        artifact["held_io_summary"] = held::summarize(&artifact["held_io"], diagnostic);
         write(&artifact);
+        if diagnostic {
+            controller.shutdown().await.unwrap();
+            return;
+        }
         let (read, loaded) = warm::run(&gate, |round| {
             artifact["warm_latency"].as_array_mut().unwrap().push(round);
             write(&artifact);

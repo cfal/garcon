@@ -1,5 +1,3 @@
-mod file_sync;
-
 use std::{collections::HashSet, sync::mpsc};
 
 use garcon_ledger::{
@@ -9,7 +7,7 @@ use garcon_ledger::{
 };
 use rusqlite::{Connection, OpenFlags, params};
 
-use super::*;
+use super::{sqlite_observer as file_sync, *};
 
 const CHAT: &str = "1111111111112999";
 const VIEW: &str = "55555555-5555-4555-8555-555555555555";
@@ -86,7 +84,10 @@ fn append(db: &Connection, ordinal: i64) {
     .unwrap()
     .execute(params![VIEW, ordinal, AT, ROW])
     .unwrap();
-    db.execute_batch("COMMIT").unwrap();
+    file_sync::commit_phase(true);
+    let result = db.execute_batch("COMMIT");
+    file_sync::commit_phase(false);
+    result.unwrap();
 }
 
 struct Checkpointer {
@@ -201,7 +202,7 @@ fn round(
     install_view(db);
     let path = PathBuf::from(db.path().unwrap());
     let mut worker = candidate.then(|| Checkpointer::start(path.clone(), durability));
-    let ((append_ns, warmup_end), syncs) = file_sync::observe(db, None, || {
+    let ((append_ns, warmup_end), syncs, checkpoint_locks) = file_sync::observe(db, None, || {
         let mut samples = Vec::with_capacity(count as usize);
         let mut warmup_end = None;
         for ordinal in 1..=WARMUP + count {
@@ -252,6 +253,19 @@ fn round(
         candidate,
         "on-writer main-file sync did not distinguish checkpoint policies"
     );
+    assert_eq!(
+        checkpoint_locks.is_empty(),
+        candidate,
+        "on-writer checkpoint lock did not distinguish checkpoint policies"
+    );
+    let checkpoint_locks: Vec<_> = checkpoint_locks
+        .iter()
+        .map(|span| {
+            json!({
+                "ordinal": span.ordinal, "durationNs": nanos(span.finished - span.started),
+            })
+        })
+        .collect();
     let wal = path.with_file_name("ledger.sqlite-wal");
     let wal_bytes_before_close = std::fs::metadata(&wal).unwrap().len();
     let close_ns = finish_writer(entry);
@@ -269,7 +283,8 @@ fn round(
     json!({"round": number, "candidate": candidate, "writerSettings": settings, "reopenedWriterSettings": reopen_settings,
         "sampleWindowNs": mixed_window_ns, "append": distribution(&append_ns), "appendSamplesNs": append_ns,
         "page": distribution(&page_ns), "pageSamplesNs": page_ns, "pageRows": PAGE_ROWS,
-        "onWriterMainFileSyncs": syncs, "checkpointAppend": distribution(&checkpoint_appends), "passiveCheckpointer": passive,
+        "onWriterMainFileSyncs": syncs, "onWriterCheckpointLocks": checkpoint_locks,
+        "checkpointAppend": distribution(&checkpoint_appends), "passiveCheckpointer": passive,
         "lastClose": {"elapsedNs": close_ns, "walBytesBefore": wal_bytes_before_close, "walPresentAfter": false}})
 }
 
@@ -283,7 +298,7 @@ fn slow_sync(root: &Path) -> Value {
         db.query_row("PRAGMA wal_autocheckpoint", [], |row| row.get::<_, i64>(0))
             .unwrap()
     );
-    let (elapsed, syncs) = file_sync::observe(db, Some(HOLD), || {
+    let (elapsed, syncs, locks) = file_sync::observe(db, Some(HOLD), || {
         file_sync::mark_ordinal(1);
         let start = Instant::now();
         append(db, 1);
@@ -295,8 +310,36 @@ fn slow_sync(root: &Path) -> Value {
         "forced checkpoint did not reach the actual file sync"
     );
     assert!(syncs[0].held_ns >= nanos(HOLD));
+    assert_eq!(
+        locks.len(),
+        1,
+        "forced checkpoint did not hold the actual checkpoint lock"
+    );
     finish_writer(entry);
-    json!({"writerSettings": settings, "appendNs": elapsed, "mainFileSync": syncs[0]})
+    json!({"writerSettings": settings, "appendNs": elapsed, "mainFileSync": syncs[0],
+        "checkpointLockNs": nanos(locks[0].finished - locks[0].started)})
+}
+
+#[test]
+fn checkpoint_lock_marker_distinguishes_live_automatic_checkpoint_on_and_off() {
+    let dir = tempfile::tempdir().unwrap();
+    for (auto, expected) in [(1, 1), (0, 0)] {
+        let cell = tempfile::tempdir_in(dir.path()).unwrap();
+        let (entry, _) = writer(cell.path(), LedgerSynchronous::Normal, false);
+        let db = &entry.db;
+        install_view(db);
+        db.pragma_update(None, "wal_autocheckpoint", auto).unwrap();
+        let (_, syncs, locks) = file_sync::observe(db, None, || {
+            file_sync::mark_ordinal(1);
+            append(db, 1);
+        });
+        assert_eq!((syncs.len(), locks.len()), (expected, expected));
+        let rows: i64 = db
+            .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+        finish_writer(entry);
+    }
 }
 
 fn pinned_reader(root: &Path) -> Value {

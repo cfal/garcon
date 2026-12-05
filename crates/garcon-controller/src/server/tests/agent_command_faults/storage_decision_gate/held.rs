@@ -82,8 +82,17 @@ struct HeldResult {
     append: Vec<Probe>,
 }
 
-pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)) {
-    for (group, kind) in KINDS.into_iter().enumerate() {
+fn cell_kinds(diagnostic: bool) -> &'static [IoKind] {
+    if diagnostic { &KINDS[..2] } else { &KINDS }
+}
+
+pub(super) async fn run(
+    gate: &Gate<'_>,
+    view: &str,
+    diagnostic: bool,
+    mut save: impl FnMut(Value),
+) {
+    for (group, &kind) in cell_kinds(diagnostic).iter().enumerate() {
         let mut fillers = Vec::new();
         let trigger_view = if kind == IoKind::EvictionClose {
             let trigger = gate.seed(EVICTION_TRIGGER).await;
@@ -159,6 +168,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             let client = gate.client.clone();
             let driver_view = view.to_owned();
             let prefix = format!("held-{group}-{number}");
+            let probe_prefix = prefix.clone();
             let (sockets_ready, sockets_prepared) = oneshot::channel();
             let driver = tokio::spawn(on_driver(async move {
                 let mut subscriber = client
@@ -311,6 +321,26 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             let auth = records(&result.auth);
             let ping = records(&result.ping);
             let append = records(&result.append);
+            let traced_appends = if diagnostic {
+                let mut rows = gate.recorder.take_rows();
+                let receipts = result.append.iter().enumerate().map(|(index, probe)| {
+                    let id = format!("{probe_prefix}-{index}");
+                    let stamps = rows.remove(&id).unwrap_or_default();
+                    json!({"requestId": id, "ordinal": probe.append.map(|append| append.ordinal),
+                        "admittedUs": stamps.admission.map(|at| gate.recorder.micros(at)),
+                        "commitStartedUs": stamps.commit_start.map(|at| gate.recorder.micros(at)),
+                        "committedUs": stamps.commit.map(|at| gate.recorder.micros(at)),
+                        "registeredUs": stamps.registration.map(|at| gate.recorder.micros(at)),
+                        "trace": stamps.checkpoint_trace})
+                }).collect::<Vec<_>>();
+                assert!(
+                    rows.is_empty(),
+                    "checkpoint trace not joined to its request"
+                );
+                Some(receipts)
+            } else {
+                None
+            };
             let stalls: Vec<_> = gate
                 .logs
                 .0
@@ -332,6 +362,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                 "kind": kind, "held": held, "trial": if held {number + 1} else {number + 1 - HELD_TRIALS},
                 "enteredUs": start_us, "releasedUs": release_us, "unlockCompletedUs": gate.recorder.micros(result.unlocked), "sqlite": receipt,
                 "writerSettings": writer_settings, "warmWriterLock": warm_writer_lock,
+                "appendCheckpointTraces": traced_appends,
                 "slowOpenPhases": open_timings, "stalls": stalls,
                 "counts": {"auth": counts(&auth), "ping": counts(&ping), "append": counts(&append)},
                 "probes": {"auth": auth, "ping": ping, "append": append},
@@ -718,53 +749,63 @@ fn real_readback_rejects_a_wrong_durable_row_beneath_matching_http_and_socket_re
     reconcile_append(&mut probe, 2, "expected-row", arrival);
 }
 
-pub(super) fn summarize(held_io: &Value) -> Value {
+pub(super) fn summarize(held_io: &Value, diagnostic: bool) -> Value {
     let trials = held_io.as_array().unwrap();
-    json!(KINDS.map(|kind| {
-        let kind = json!(kind);
-        let cells = [true, false].map(|held| {
-            let trials: Vec<_> = trials
-                .iter()
-                .filter(|trial| trial["kind"] == kind && trial["held"] == held)
-                .collect();
-            let probes: serde_json::Map<_, _> = FAMILIES
-                .into_iter()
-                .map(|probe| {
-                    let raw: Vec<_> = trials
+    json!(
+        cell_kinds(diagnostic)
+            .iter()
+            .map(|kind| {
+                let kind = json!(kind);
+                let cells = [true, false].map(|held| {
+                    let trials: Vec<_> = trials
                         .iter()
-                        .flat_map(|trial| trial["probes"][probe].as_array().unwrap())
+                        .filter(|trial| trial["kind"] == kind && trial["held"] == held)
                         .collect();
-                    let after: u64 = trials
-                        .iter()
-                        .map(|trial| trial["counts"][probe]["afterRelease"].as_u64().unwrap())
-                        .sum();
-                    let before: u64 = trials
-                        .iter()
-                        .map(|trial| trial["counts"][probe]["beforeRelease"].as_u64().unwrap())
-                        .sum();
-                    let refused = raw.iter().filter(|item| item["refused"] == true).count();
-                    let timed_out = raw.iter().filter(|item| item["timedOut"] == true).count();
-                    let mut progress =
-                        summary(raw.iter().map(|item| item["progressLatencyUs"].as_u64()));
-                    let observed =
-                        summary(raw.iter().map(|item| item["observedLatencyUs"].as_u64()));
-                    progress["timeouts"] = json!(timed_out);
-                    progress["refusals"] = json!(refused);
-                    progress["beforeRelease"] = json!(before);
-                    progress["afterRelease"] = json!(after);
-                    progress["observedIncludingRefusals"] = observed;
-                    progress["meets25MsP99"] = json!(
-                        timed_out == 0
-                            && refused == 0
-                            && progress["p99Us"]
-                                .as_u64()
-                                .is_some_and(|value| value < 25_000)
-                    );
-                    (probe.into(), progress)
-                })
-                .collect();
-            json!({"held": held, "trials": trials.len(), "probes": probes})
-        });
-        json!({"kind": kind, "cells": cells})
-    }))
+                    let probes: serde_json::Map<_, _> = FAMILIES
+                        .into_iter()
+                        .map(|probe| {
+                            let raw: Vec<_> = trials
+                                .iter()
+                                .flat_map(|trial| trial["probes"][probe].as_array().unwrap())
+                                .collect();
+                            let after: u64 = trials
+                                .iter()
+                                .map(|trial| {
+                                    trial["counts"][probe]["afterRelease"].as_u64().unwrap()
+                                })
+                                .sum();
+                            let before: u64 = trials
+                                .iter()
+                                .map(|trial| {
+                                    trial["counts"][probe]["beforeRelease"].as_u64().unwrap()
+                                })
+                                .sum();
+                            let refused = raw.iter().filter(|item| item["refused"] == true).count();
+                            let timed_out =
+                                raw.iter().filter(|item| item["timedOut"] == true).count();
+                            let mut progress =
+                                summary(raw.iter().map(|item| item["progressLatencyUs"].as_u64()));
+                            let observed =
+                                summary(raw.iter().map(|item| item["observedLatencyUs"].as_u64()));
+                            progress["timeouts"] = json!(timed_out);
+                            progress["refusals"] = json!(refused);
+                            progress["beforeRelease"] = json!(before);
+                            progress["afterRelease"] = json!(after);
+                            progress["observedIncludingRefusals"] = observed;
+                            progress["meets25MsP99"] = json!(
+                                timed_out == 0
+                                    && refused == 0
+                                    && progress["p99Us"]
+                                        .as_u64()
+                                        .is_some_and(|value| value < 25_000)
+                            );
+                            (probe.into(), progress)
+                        })
+                        .collect();
+                    json!({"held": held, "trials": trials.len(), "probes": probes})
+                });
+                json!({"kind": kind, "cells": cells})
+            })
+            .collect::<Vec<_>>()
+    )
 }

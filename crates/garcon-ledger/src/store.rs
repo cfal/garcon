@@ -854,7 +854,7 @@ fn append_notice(
         result
     };
     #[cfg(feature = "test-support")]
-    crate::storage_gate::around_append(&rows[0], append)?;
+    crate::storage_gate::around_append(&entry.db, &rows[0], append)?;
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
