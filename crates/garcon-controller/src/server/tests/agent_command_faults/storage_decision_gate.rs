@@ -212,7 +212,7 @@ async fn captures_storage_decision_gate() {
         .expect("set GARCON_GATE_OUTPUT to the JSON artifact path");
     let root = tempfile::tempdir().unwrap();
     let mut artifact = json!({
-        "schemaVersion": 1, "metadata": metadata(root.path()), "held_io": [],
+        "schemaVersion": 1, "releaseBoundary": "before-unlock", "metadata": metadata(root.path()), "held_io": [],
         "warm_latency": [], "warm_read": null, "memory": null,
     });
     let write = |value: &Value| {

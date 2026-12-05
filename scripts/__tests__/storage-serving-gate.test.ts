@@ -1,0 +1,115 @@
+import { expect, test } from 'bun:test';
+import { scoreServingPair } from '../storage-serving-gate.js';
+
+const kinds = ['cold_open', 'full_checkpoint'];
+const families = ['auth', 'ping', 'append'] as const;
+type Family = typeof families[number];
+const byFamily = <T>(fn: (family: Family) => T) =>
+  Object.fromEntries(families.map(family => [family, fn(family)])) as Record<Family, T>;
+
+type Plant = (context: { kind: string; held: boolean; trial: number; family: Family; index: number;
+  scheduledUs: number; release: number }) => { completedUs: number | null; refused?: boolean } | undefined;
+
+function fixture(os: string, plant?: Plant) {
+  const held_io = kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => {
+    const trial = i + 1;
+    const enteredUs = trial * 10_000_000;
+    const releasedUs = enteredUs + 1_200_000;
+    const probes = byFamily(family => Array.from({ length: 24 }, (_, index) => {
+      const scheduledUs = enteredUs + index * 50_000;
+      const planted = plant?.({ kind, held, trial, family, index, scheduledUs, release: releasedUs });
+      const completedUs = planted ? planted.completedUs : scheduledUs + 1000;
+      const refused = planted?.refused ?? false;
+      const timedOut = completedUs === null;
+      const observedLatencyUs = completedUs === null ? null : completedUs - scheduledUs;
+      const progressLatencyUs = refused ? null : observedLatencyUs;
+      const appendWitness = family === 'append' && !refused && completedUs !== null
+        ? { ordinal: index + 1, httpUs: completedUs - 2, socketUs: completedUs - 1, durableUs: completedUs } : null;
+      return { scheduledUs, sentUs: scheduledUs + 10, completedUs, observedLatencyUs, progressLatencyUs, refused, timedOut, appendWitness };
+    }));
+    const counts = byFamily(family => {
+      const samples = probes[family];
+      return { beforeRelease: samples.filter(x => x.progressLatencyUs !== null && x.completedUs! < releasedUs).length,
+        afterRelease: samples.filter(x => x.progressLatencyUs !== null && x.completedUs! >= releasedUs).length,
+        refusals: samples.filter(x => x.refused).length, timeouts: samples.filter(x => x.timedOut).length };
+    });
+    return { kind, held, trial, enteredUs, releasedUs, unlockCompletedUs: releasedUs + 10,
+      sqlite: { kind, success: true, enteredUs, completedUs: releasedUs + 20 }, probes, counts, stalls: [] };
+  })));
+  const distributions = (values: (number | null)[]) => {
+    const observed = values.flatMap(value => value === null ? [] : [value]).sort((a, b) => a - b);
+    const nth = (percent: number) => observed[Math.ceil(percent / 100 * values.length) - 1] ?? null;
+    return { samples: values.length, timeouts: values.length - observed.length, p50Us: nth(50), p95Us: nth(95),
+      p99Us: nth(99), p999Us: nth(99.9), maxUs: nth(100), maxCompletedUs: observed.at(-1) ?? null };
+  };
+  const held_io_summary = kinds.map(kind => ({ kind, cells: [true, false].map(held => {
+    const trials = held_io.filter(trial => trial.kind === kind && trial.held === held);
+    return { held, trials: trials.length, probes: byFamily(family => {
+      const raw = trials.flatMap(trial => trial.probes[family]);
+      const sum = (name: keyof typeof trials[0]['counts'][Family]) => trials.reduce((n, trial) => n + trial.counts[family][name], 0);
+      const stats = distributions(raw.map(x => x.progressLatencyUs));
+      const counts = Object.fromEntries(['beforeRelease', 'afterRelease', 'refusals', 'timeouts'].map(name =>
+        [name, sum(name as Parameters<typeof sum>[0])]));
+      return { ...stats, ...counts, observedIncludingRefusals: distributions(raw.map(x => x.observedLatencyUs)),
+        meets25MsP99: counts.timeouts === 0 && counts.refusals === 0 && stats.p99Us !== null && stats.p99Us < 25_000 };
+    }) };
+  }) }));
+  return { schemaVersion: 1, complete: true, releaseBoundary: 'before-unlock',
+    metadata: { os, commitSha: 'a'.repeat(40), binarySha256: 'b'.repeat(64), sqliteDurability: 'WAL/NORMAL' }, held_io, held_io_summary };
+}
+
+function score(plant?: Plant) {
+  return scoreServingPair(fixture('linux', plant), fixture('windows'));
+}
+
+const cold = ({ kind, held }: Parameters<Plant>[0]) => kind === 'cold_open' && held;
+
+test('requires complete passing witnesses on Linux and Windows', () => {
+  expect(score().pass).toBe(true);
+  expect(() => scoreServingPair(fixture('linux'), null)).toThrow('windows: missing object');
+  const linux = fixture('linux');
+  linux.held_io.pop();
+  expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('linux/trials: missing');
+});
+
+test('one held trial with no pre-release pong fails despite other trials making progress', () => {
+  const results = score(sample => cold(sample) && sample.trial === 4 && sample.family === 'ping'
+    ? { completedUs: sample.release } : undefined);
+  const ping = results.results[0]!.cells[0]!.probes.find(probe => probe.family === 'ping')!;
+  expect(ping.beforeRelease).toBe(216);
+  expect(ping.missingBeforeRelease).toEqual([4]);
+  expect(ping.pass).toBe(false);
+  expect(results.pass).toBe(false);
+});
+
+test.each(['refusal', 'timeout'] as const)('one %s fails even though p99 is below the limit', problem => {
+  const results = score(sample => cold(sample) && sample.trial === 1 && sample.family === 'append' && sample.index === 0
+    ? { completedUs: problem === 'timeout' ? null : sample.scheduledUs + 1000, refused: problem === 'refusal' } : undefined);
+  const append = results.results[0]!.cells[0]!.probes.find(probe => probe.family === 'append')!;
+  expect(append.p99Us).toBe(1000);
+  expect(append[problem === 'timeout' ? 'timeouts' : 'refusals']).toBe(1);
+  expect(results.pass).toBe(false);
+});
+
+test('a p99 exactly at 25 ms fails', () => {
+  const results = score(sample => cold(sample) && sample.trial === 1 && sample.family === 'auth' && sample.index < 3
+    ? { completedUs: sample.scheduledUs + 25_000 } : undefined);
+  expect(results.results[0]!.cells[0]!.probes[0]!.p99Us).toBe(25_000);
+  expect(results.pass).toBe(false);
+});
+
+test('a claimed passing verdict cannot replace absent or inconsistent evidence', () => {
+  const linux = fixture('linux');
+  const first = linux.held_io[0]!;
+  first.probes.append[0]!.appendWitness = null;
+  expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('appendWitness: missing object');
+  const revised = fixture('linux');
+  revised.held_io_summary[0]!.cells[0]!.probes.auth.meets25MsP99 = false;
+  expect(() => scoreServingPair(revised, fixture('windows'))).toThrow('reported verdict disagrees');
+});
+
+test('a repeated scheduled position cannot replace a missing sample', () => {
+  const linux = fixture('linux');
+  linux.held_io[0]!.probes.auth[1] = linux.held_io[0]!.probes.auth[0]!;
+  expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('wrong or duplicate scheduled position');
+});

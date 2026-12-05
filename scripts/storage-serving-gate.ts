@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+
+const platforms = ['linux', 'windows'] as const;
+const kinds = ['cold_open', 'full_checkpoint'] as const;
+const families = ['auth', 'ping', 'append'] as const;
+const sampleCount = 24;
+const tickUs = 50_000;
+const timeoutUs = 5_000_000;
+const p99LimitUs = 25_000;
+
+type RecordValue = Record<string, unknown>;
+const record = (value: unknown, path: string): RecordValue => {
+  assert(value && typeof value === 'object' && !Array.isArray(value), `${path}: missing object`);
+  return value as RecordValue;
+};
+const array = (value: unknown, path: string): unknown[] => {
+  assert(Array.isArray(value), `${path}: missing sample set`);
+  return value;
+};
+const integer = (value: unknown, path: string): number => {
+  assert(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0, `${path}: invalid count or timestamp`);
+  return value;
+};
+const nullableInteger = (value: unknown, path: string) => value === null ? null : integer(value, path);
+const flag = (value: unknown, path: string): boolean => {
+  assert(typeof value === 'boolean', `${path}: invalid flag`);
+  return value;
+};
+
+const keys = (values: unknown[], expected: string[], path: string) =>
+  assert.deepEqual([...values].sort(), [...expected].sort(), `${path}: missing, extra, or duplicate entries`);
+
+function latency(values: (number | null)[]) {
+  const completed = values.filter(value => value !== null).sort((left, right) => left - right);
+  const q = (permille: number) => completed[Math.ceil(values.length * permille / 1000) - 1] ?? null;
+  return { samples: values.length, p50Us: q(500), p95Us: q(950), p99Us: q(990), p999Us: q(999),
+    maxUs: q(1000), maxCompletedUs: completed.at(-1) ?? null };
+}
+
+function totals(samples: ReturnType<typeof scoreSamples>) {
+  return { beforeRelease: samples.filter(sample => sample.before).length,
+    afterRelease: samples.filter(sample => sample.progress !== null && !sample.before).length,
+    refusals: samples.filter(sample => sample.refused).length,
+    timeouts: samples.filter(sample => sample.timedOut).length };
+}
+
+function scoreSamples(values: unknown, family: string, entry: number, release: number, historical: boolean, path: string) {
+  const ordinals = new Set<number>();
+  const raw = array(values, path);
+  assert.equal(raw.length, sampleCount, `${path}: wrong scheduled sample count`);
+  return raw.map((value, index) => {
+    const label = `${path}[${index}]`;
+    const sample = record(value, label);
+    const scheduled = integer(sample.scheduledUs, `${label}/scheduledUs`);
+    const sent = integer(sample.sentUs, `${label}/sentUs`);
+    const completed = nullableInteger(sample.completedUs, `${label}/completedUs`);
+    assert.equal(scheduled, entry + index * tickUs, `${label}: wrong or duplicate scheduled position`);
+    assert(sent >= scheduled && (completed === null || completed >= sent), `${label}: noncausal timestamps`);
+    const refused = flag(sample.refused, `${label}/refused`);
+    assert(!refused || (family === 'append' && completed !== null), `${label}: refusal without an append reply`);
+    if (!historical) {
+      if (family === 'append' && !refused && completed !== null) {
+        const witness = record(sample.appendWitness, `${label}/appendWitness`);
+        const ordinal = integer(witness.ordinal, `${label}/ordinal`);
+        assert(ordinal > 0 && !ordinals.has(ordinal), `${label}: missing or repeated committed ordinal`);
+        ordinals.add(ordinal);
+        const http = integer(witness.httpUs, `${label}/httpUs`);
+        const socket = integer(witness.socketUs, `${label}/socketUs`);
+        const durable = integer(witness.durableUs, `${label}/durableUs`);
+        assert(http >= sent && socket >= sent && durable >= socket && completed === Math.max(http, durable),
+          `${label}: append completion does not include the HTTP reply, socket payload and durable read`);
+      } else {
+        assert(sample.appendWitness === null, `${label}: unexpected append witness`);
+      }
+    }
+    const onTime = completed !== null && completed - scheduled <= timeoutUs;
+    const timedOut = !refused && !onTime;
+    assert.equal(sample.timedOut, timedOut, `${label}: inconsistent timeout verdict`);
+    const observed = nullableInteger(sample.observedLatencyUs, `${label}/observedLatencyUs`);
+    // Historical captures rounded a duration and its two timestamps separately.
+    assert(onTime ? observed !== null && Math.abs(observed - (completed! - scheduled)) <= Number(historical) : observed === null,
+      `${label}: observed latency disagrees with timestamps`);
+    const progress = refused ? null : observed;
+    assert.equal(sample.progressLatencyUs, progress, `${label}: inconsistent progress latency`);
+    return { before: progress !== null && completed! >= entry && completed! < release, progress, observed, refused, timedOut };
+  });
+}
+
+function matches(raw: unknown, computed: RecordValue, path: string) {
+  const reported = record(raw, path);
+  for (const [key, value] of Object.entries(computed)) {
+    assert.deepEqual(reported[key], value, `${path}/${key}: reported verdict disagrees with raw observations`);
+  }
+}
+
+function scoreReport(input: unknown, platform: typeof platforms[number], historical: boolean) {
+  const report = record(input, platform);
+  const metadata = record(report.metadata, `${platform}/metadata`);
+  assert(report.schemaVersion === 1 && report.complete === true, `${platform}: incomplete or unsupported capture`);
+  assert(metadata.os === platform, `${platform}: wrong platform`);
+  assert(typeof metadata.commitSha === 'string' && /^[0-9a-f]{40}$/.test(metadata.commitSha), `${platform}: missing commit identity`);
+  assert(typeof metadata.binarySha256 === 'string' && /^[0-9a-f]{64}$/.test(metadata.binarySha256), `${platform}: missing executable identity`);
+  assert.equal(metadata.sqliteDurability, 'WAL/NORMAL', `${platform}: wrong durability for the serving gate`);
+  if (!historical) assert.equal(report.releaseBoundary, 'before-unlock', `${platform}: no pre-unlock release stamp`);
+
+  const trials = array(report.held_io, `${platform}/held_io`).map(raw => record(raw, `${platform}/trial`));
+  keys(trials.map(trial => `${trial.kind}/${trial.held}/${trial.trial}`), kinds.flatMap(kind =>
+    [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => `${kind}/${held}/${i + 1}`))), `${platform}/trials`);
+  const summaries = array(report.held_io_summary, `${platform}/held_io_summary`).map(raw => record(raw, platform));
+  keys(summaries.map(cell => cell.kind), [...kinds], `${platform}/summary kinds`);
+
+  const cells = kinds.flatMap(kind => {
+    const summariesForKind = array(summaries.find(summary => summary.kind === kind)!.cells, `${platform}/${kind}/summary cells`)
+      .map(value => record(value, platform));
+    keys(summariesForKind.map(cell => String(cell.held)), ['true', 'false'], `${platform}/${kind}/summary cells`);
+    return [true, false].map(held => {
+      const path = `${platform}/${kind}/${held ? 'held' : 'unlocked'}`;
+      const cellSummary = summariesForKind.find(cell => cell.held === held)!;
+      const cellTrials = trials.filter(trial => trial.kind === kind && trial.held === held);
+      assert.equal(cellSummary.trials, cellTrials.length, `${path}: wrong summary trial count`);
+      const reports = record(cellSummary.probes, `${path}/reported probes`);
+      keys(Object.keys(reports), [...families], path);
+      const trialScores = cellTrials.map(trial => {
+        const label = `${path}/${trial.trial}`;
+        const entry = integer(trial.enteredUs, `${label}/enteredUs`);
+        const release = integer(trial.releasedUs, `${label}/releasedUs`);
+        assert(release - entry >= tickUs * sampleCount, `${label}: hold window did not cover the schedule`);
+        if (!historical) assert(integer(trial.unlockCompletedUs, `${label}/unlockCompletedUs`) >= release, `${label}: release stamped after unlock`);
+        const sqlite = record(trial.sqlite, `${label}/sqlite`);
+        assert(sqlite.success === true && sqlite.kind === kind && sqlite.enteredUs === entry &&
+          integer(sqlite.completedUs, `${label}/sqlite/completedUs`) >= (held ? release : entry), `${label}: required SQLite operation did not settle`);
+        const samples = record(trial.probes, `${label}/probes`);
+        const claimed = record(trial.counts, `${label}/counts`);
+        keys(Object.keys(samples), [...families], label);
+        keys(Object.keys(claimed), [...families], label);
+        const probes = families.map(family => {
+          const raw = scoreSamples(samples[family], family, entry, release, historical, `${label}/${family}`);
+          const counts = totals(raw);
+          matches(claimed[family], counts, `${label}/${family}`);
+          return { family, raw, counts };
+        });
+        const stalls = array(trial.stalls, `${label}/stalls`).map(value => {
+          const stall = record(value, `${label}/stall`);
+          const atUs = integer(stall.atUs, `${label}/stall/atUs`);
+          const line = stall.line;
+          assert(atUs >= entry && typeof line === 'string' && /^Event loop stalled, stallMs: (\d+)/.test(line),
+            `${label}: invalid loop warning`);
+          return { atUs, line };
+        });
+        return { trial: trial.trial, probes, stalls };
+      });
+      const probes = families.map(family => {
+        const perTrial = trialScores.flatMap(trial => trial.probes.filter(probe => probe.family === family)
+          .map(probe => ({ trial: trial.trial, ...probe })));
+        const raw = perTrial.flatMap(trial => trial.raw);
+        const totalsForFamily = totals(raw);
+        const duration = latency(raw.map(sample => sample.progress));
+        const observed = { ...latency(raw.map(sample => sample.observed)), timeouts: raw.filter(sample => sample.observed === null).length };
+        const meets25MsP99 = totalsForFamily.refusals === 0 && totalsForFamily.timeouts === 0 &&
+          duration.p99Us !== null && duration.p99Us < p99LimitUs;
+        const reported = record(reports[family], `${path}/${family}/summary`);
+        matches(reported, { ...duration, ...totalsForFamily, meets25MsP99 }, `${path}/${family}`);
+        matches(reported.observedIncludingRefusals, observed, `${path}/${family}/observedIncludingRefusals`);
+        const missingBeforeRelease = perTrial.filter(trial => trial.counts.beforeRelease === 0).map(trial => trial.trial);
+        return { family, ...duration, ...totalsForFamily, missingBeforeRelease,
+          trials: perTrial.map(({ trial, counts }) => ({ trial, ...counts })), pass: meets25MsP99 && missingBeforeRelease.length === 0 };
+      });
+      const stalls = trialScores.flatMap(trial => trial.stalls.map(stall => ({ trial: trial.trial, ...stall })));
+      return { kind, held, probes, stalls, pass: stalls.length === 0 && probes.every(probe => probe.pass) };
+    });
+  });
+  return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells,
+    pass: !historical && cells.every(cell => cell.pass) };
+}
+
+export function scoreServingPair(linux: unknown, windows: unknown, historical = false) {
+  const results = platforms.map((platform, index) => scoreReport([linux, windows][index], platform, historical));
+  assert.equal(results[0]!.commitSha, results[1]!.commitSha, 'Linux and Windows captures are from different commits');
+  return { schemaVersion: 1, historical, results, pass: results.every(result => result.pass) };
+}
+
+if (import.meta.main) {
+  const [first, ...rest] = Bun.argv.slice(2);
+  const historical = first === '--historical';
+  const paths = historical ? rest : [first, ...rest];
+  assert(paths.length === 2 && paths.every(Boolean), 'usage: bun scripts/storage-serving-gate.ts [--historical] LINUX.json WINDOWS.json');
+  const files = await Promise.all(paths.map(path => Bun.file(path!).bytes()));
+  if (historical) {
+    const index = await Bun.file(new URL('./runtime-gate-milestones.json', import.meta.url)).json();
+    const pinned = index.milestones['pre-owner-cutover'];
+    for (const [i, platform] of platforms.entries()) {
+      assert.equal(new Bun.CryptoHasher('sha256').update(files[i]!).digest('hex'), pinned.hosted[platform][0].reportSha256,
+        `${platform}: historical capture does not match its report pin`);
+    }
+  }
+  const pair = files.map(bytes => JSON.parse(new TextDecoder().decode(bytes)) as unknown);
+  const score = scoreServingPair(pair[0], pair[1], historical);
+  console.log(JSON.stringify(score, null, 2));
+  if (!score.pass) process.exitCode = 1;
+}

@@ -6,7 +6,7 @@ use tokio::task::JoinSet;
 
 use super::{
     super::{http_runs::handoff_target, transcript_publication::Browser},
-    wire::{row_content, verify_rows},
+    wire::row_content,
     *,
 };
 
@@ -21,29 +21,43 @@ struct Probe {
     sent: Instant,
     done: Option<Instant>,
     busy: bool,
+    append: Option<AppendWitness>,
+}
+
+#[derive(Clone, Copy)]
+struct AppendWitness {
+    ordinal: u64,
+    http: Instant,
+    socket: Instant,
+    durable: Instant,
 }
 
 impl Probe {
-    fn on_time(self) -> Option<Instant> {
-        self.done
-            .filter(|done| *done <= self.scheduled + SOCKET_TIMEOUT)
-    }
-
     fn receipt(self, recorder: &Recorder) -> Value {
+        let scheduled = recorder.micros(self.scheduled);
+        let completed = self.done.map(|done| recorder.micros(done));
+        let latency = completed
+            .map(|done| done - scheduled)
+            .filter(|elapsed| *elapsed <= elapsed_us(SOCKET_TIMEOUT));
         json!({
-            "scheduledUs": recorder.micros(self.scheduled),
+            "scheduledUs": scheduled,
             "sentUs": recorder.micros(self.sent),
-            "completedUs": self.done.map(|at| recorder.micros(at)),
-            "progressLatencyUs": self.on_time().filter(|_| !self.busy).map(|at| elapsed_us(at - self.scheduled)),
-            "observedLatencyUs": self.on_time().map(|at| elapsed_us(at - self.scheduled)),
+            "completedUs": completed,
+            "progressLatencyUs": latency.filter(|_| !self.busy),
+            "observedLatencyUs": latency,
             "refused": self.busy,
-            "timedOut": self.on_time().is_none() && !self.busy,
+            "timedOut": latency.is_none() && !self.busy,
+            "appendWitness": self.append.map(|append| json!({
+                "ordinal": append.ordinal, "httpUs": recorder.micros(append.http),
+                "socketUs": recorder.micros(append.socket), "durableUs": recorder.micros(append.durable),
+            })),
         })
     }
 }
 
 struct HeldResult {
     release: Instant,
+    unlocked: Instant,
     first: Instant,
     auth: Vec<Probe>,
     ping: Vec<Probe>,
@@ -84,14 +98,17 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     .expect("A never reached its ledger pragma");
                 start.send(at).unwrap();
                 thread::sleep((at + HOLD).saturating_duration_since(Instant::now()));
-                if let Some(holder) = holder {
+                if let Some(holder) = &holder {
                     let pinned: i64 = holder
                         .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
                         .unwrap();
                     assert_eq!(pinned, 1, "the held transaction saw the new WAL frame");
+                }
+                let release = Instant::now();
+                if let Some(holder) = holder {
                     holder.close().unwrap();
                 }
-                Instant::now()
+                (release, Instant::now())
             });
             let client = gate.client.clone();
             let driver_view = view.to_owned();
@@ -102,40 +119,53 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     .subscribe(HEALTHY_CHAT, &driver_view, b_ordinal)
                     .await;
                 let (read, write) = client.socket().await.into_stream().into_split();
+                let reader =
+                    Connection::open_with_flags(b_db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
                 sockets_ready.send(()).unwrap();
                 let first = timeout(WAIT, started)
                     .await
                     .expect("hold did not start")
                     .unwrap();
-                let subscriber_work = receive_rows(&mut subscriber, &driver_view, b_ordinal);
+                let subscriber_work =
+                    receive_rows(&mut subscriber, reader, &driver_view, b_ordinal);
                 let control = run_probes(&client, &driver_view, &prefix, first, read, write);
                 let ((auth, ping, answers), arrivals) = tokio::join!(control, subscriber_work);
                 let mut arrivals = arrivals;
-                let mut durable = Vec::new();
                 let append = answers
                     .into_iter()
                     .map(|(mut probe, answer)| {
                         if let Some((ordinal, id)) = answer {
-                            if let Some((at, content)) = arrivals.remove(&ordinal) {
+                            if let Some(arrival) = arrivals.remove(&ordinal) {
                                 assert_eq!(
-                                    content,
+                                    arrival.content,
                                     row_content(&id),
                                     "wrong row on B's subscribed socket"
                                 );
-                                probe.done = probe.done.map(|http| http.max(at));
+                                assert_eq!(
+                                    arrival.client_message_id, id,
+                                    "socket row differs from the committed row"
+                                );
+                                let http = probe
+                                    .done
+                                    .expect("an append reply supplied an ordinal but no timestamp");
+                                probe.done = Some(http.max(arrival.durable));
+                                probe.append = Some(AppendWitness {
+                                    ordinal,
+                                    http,
+                                    socket: arrival.socket,
+                                    durable: arrival.durable,
+                                });
                             } else {
                                 probe.done = None;
                             }
-                            durable.push((ordinal, id));
                         }
                         probe
                     })
                     .collect();
-                let db =
-                    Connection::open_with_flags(b_db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                verify_rows(&db, &driver_view, &durable);
+                let (release, unlocked) = holder.join().unwrap();
                 HeldResult {
-                    release: holder.join().unwrap(),
+                    release,
+                    unlocked,
                     first,
                     auth,
                     ping,
@@ -202,15 +232,18 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             }
             let release_us = gate.recorder.micros(result.release);
             let start_us = gate.recorder.micros(result.first);
-            let counts = |probes: &[Probe]| {
+            let counts = |probes: &[Value]| {
                 let (mut before, mut after, mut lost, mut refused) = (0, 0, 0, 0);
                 for probe in probes {
-                    if probe.busy {
+                    if probe["refused"] == true {
                         refused += 1;
                         continue;
                     }
-                    match probe.on_time() {
-                        Some(at) if at < result.release => before += 1,
+                    match probe["completedUs"]
+                        .as_u64()
+                        .filter(|_| probe["timedOut"] == false)
+                    {
+                        Some(at) if at < release_us => before += 1,
                         Some(_) => after += 1,
                         None => lost += 1,
                     }
@@ -223,6 +256,9 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     .map(|probe| probe.receipt(gate.recorder))
                     .collect::<Vec<_>>()
             };
+            let auth = records(&result.auth);
+            let ping = records(&result.ping);
+            let append = records(&result.append);
             let stalls: Vec<_> = gate
                 .logs
                 .0
@@ -234,10 +270,10 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             let open_timings = gate.recorder.take_slow_opens();
             save(json!({
                 "kind": kind, "held": held, "trial": if held {number + 1} else {number + 1 - HELD_TRIALS},
-                "enteredUs": start_us, "releasedUs": release_us, "sqlite": receipt,
+                "enteredUs": start_us, "releasedUs": release_us, "unlockCompletedUs": gate.recorder.micros(result.unlocked), "sqlite": receipt,
                 "slowOpenPhases": open_timings, "stalls": stalls,
-                "counts": {"auth": counts(&result.auth), "ping": counts(&result.ping), "append": counts(&result.append)},
-                "probes": {"auth": records(&result.auth), "ping": records(&result.ping), "append": records(&result.append)},
+                "counts": {"auth": counts(&auth), "ping": counts(&ping), "append": counts(&append)},
+                "probes": {"auth": auth, "ping": ping, "append": append},
             }));
         }
     }
@@ -318,6 +354,7 @@ async fn run_probes(
                             sent,
                             done: response.map(|_| Instant::now()),
                             busy: false,
+                            append: None,
                         },
                     )
                 });
@@ -342,6 +379,7 @@ async fn run_probes(
                                 sent,
                                 done: result.map(|_| Instant::now()),
                                 busy: result == Some(None),
+                                append: None,
                             },
                             result.flatten().map(|ordinal| (ordinal, id)),
                         ),
@@ -353,6 +391,7 @@ async fn run_probes(
                 sent: Instant::now(),
                 done: None,
                 busy: false,
+                append: None,
             });
             Browser::send_to(
                 &mut write,
@@ -378,11 +417,19 @@ async fn ordered<T: 'static>(mut set: JoinSet<(usize, T)>) -> Vec<T> {
     items.into_iter().map(|(_, value)| value).collect()
 }
 
+struct Arrival {
+    socket: Instant,
+    durable: Instant,
+    content: String,
+    client_message_id: String,
+}
+
 async fn receive_rows(
     browser: &mut Browser,
+    reader: Connection,
     view: &str,
     mut ordinal: u64,
-) -> HashMap<u64, (Instant, String)> {
+) -> HashMap<u64, Arrival> {
     let mut rows = HashMap::new();
     let deadline = tokio::time::Instant::now() + HOLD + SOCKET_TIMEOUT + Duration::from_secs(1);
     while rows.len() < TICKS {
@@ -391,7 +438,7 @@ async fn receive_rows(
         else {
             break;
         };
-        let at = Instant::now();
+        let socket = Instant::now();
         if frame["chatId"] != HEALTHY_CHAT {
             continue;
         }
@@ -400,9 +447,18 @@ async fn receive_rows(
         for row in frame["messages"].as_array().unwrap() {
             ordinal += 1;
             assert_eq!(row["ordinal"], ordinal);
+            let client_message_id = reader.query_row(
+                "SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = ?",
+                (view, i64::try_from(ordinal).unwrap()), |row| row.get(0),
+            ).expect("socket row was not visible from an independent SQLite connection");
             rows.insert(
                 ordinal,
-                (at, row["message"]["content"].as_str().unwrap().to_owned()),
+                Arrival {
+                    socket,
+                    durable: Instant::now(),
+                    client_message_id,
+                    content: row["message"]["content"].as_str().unwrap().to_owned(),
+                },
             );
         }
         assert_eq!(frame["lastOrdinal"], ordinal);

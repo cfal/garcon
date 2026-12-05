@@ -11,6 +11,10 @@ on:
         description: Label for a new capture
         default: pre-owner-cutover
         type: string
+      score-serving:
+        description: Require the paired Linux and Windows serving gate (also enable capture)
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths:
@@ -121,3 +125,40 @@ jobs:
           name: storage-gate-${{ matrix.platform }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/storage-gate-evidence/
           if-no-files-found: error
+
+  score-serving-evidence:
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.score-serving
+    needs: capture-storage-evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage-gate-ubuntu-latest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/serving-linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage-gate-windows-latest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/serving-windows
+      - name: Score the paired serving captures
+        run: |
+          set -euo pipefail
+          for report in "$RUNNER_TEMP"/serving-{linux,windows}/storage-gate.json; do
+            jq -e --arg sha "$GITHUB_SHA" '.metadata.commitSha == $sha' "$report"
+          done
+          bun scripts/storage-serving-gate.ts \
+            "$RUNNER_TEMP/serving-linux/storage-gate.json" \
+            "$RUNNER_TEMP/serving-windows/storage-gate.json" > "$RUNNER_TEMP/storage-serving-score.json"
+      - name: Retain the serving verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-serving-score-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/storage-serving-score.json
+          if-no-files-found: warn
