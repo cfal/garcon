@@ -113,6 +113,7 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
         reply
     });
     tokio::select! {
+        biased;
         result = timeout(WAIT, entered) => {
             result.expect("the controller did not enter the real review transaction").unwrap();
         }

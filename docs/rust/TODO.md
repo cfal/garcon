@@ -188,7 +188,7 @@ Copied defects to fix:
 
 Checked and kept as the original has it:
 
-- The ticket and pull-request review stores keep a zero SQLite busy timeout. Each database has exactly one connection in a running system, opened once under the controller's exclusive workspace lease. In native, tickets use a dedicated FIFO thread joined before lease release; reviews still use the controller thread. The CLI and executors reach the stores through controller HTTP and never open them. A live backup through the backup API or `VACUUM INTO` only reads, which does not block that connection's writes under WAL, so only an unsupported outside writer can cause `SQLITE_BUSY`, and that fences the store until restart on both stacks.
+- The ticket and pull-request review stores keep a zero SQLite busy timeout. Each database has exactly one connection in a running system, opened once under the controller's exclusive workspace lease. In native, each connection belongs to a dedicated FIFO thread joined before lease release. The CLI and executors reach the stores through controller HTTP and never open them. A live backup through the backup API or `VACUUM INTO` only reads, which does not block that connection's writes under WAL, so only an unsupported outside writer can cause `SQLITE_BUSY`, and that fences the store until restart on both stacks.
 - The rate limiter refreshing an address's position on a rejected attempt, the Shell native store's zero busy timeout, and three places where the port had already declined to copy the original (bounded terminal output, the existing fork target, the Codex startup writer).
 
 Verification changes and remaining constraints:
