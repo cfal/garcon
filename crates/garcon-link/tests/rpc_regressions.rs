@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default)]
 struct Wire {
     blocked: Cell<bool>,
+    fail_next_write: Cell<bool>,
     sent: RefCell<Vec<Value>>,
     peer: RefCell<Option<MessageSessionAttachment>>,
 }
@@ -32,6 +33,9 @@ struct Wire {
 impl SessionSocket for Wire {
     fn send(&self, body: String) -> Result<(), SessionError> {
         self.sent.borrow_mut().push(parse(&body).unwrap());
+        if self.fail_next_write.replace(false) {
+            return Err(Rc::new(std::io::Error::other("fixture reply write failed")));
+        }
         if let Some(peer) = self.peer.borrow().as_ref() {
             peer.receive(body);
         }
@@ -58,6 +62,32 @@ impl Wire {
 
 fn rpc() -> Rc<ExecutorRpc> {
     rpc_with_parked("session", None)
+}
+
+#[tokio::test]
+async fn a_reply_whose_synchronous_write_fails_notifies_once() {
+    LocalSet::new()
+        .run_until(async {
+            let rpc = rpc();
+            let wire = Rc::new(Wire::default());
+            let receiver = rpc.transport.attach(wire.clone()).unwrap();
+            let reports = Rc::new(Cell::new(0));
+            rpc.handle(Rc::new({
+                let reports = reports.clone();
+                move |_, _, _, observe| {
+                    let reports = reports.clone();
+                    observe(Rc::new(move || reports.set(reports.get() + 1)));
+                    Box::pin(async { Ok(Some(Opaque::from_value(json!("completed")))) })
+                }
+            }));
+            wire.fail_next_write.set(true);
+            receiver.receive(json!({"type":"request","id":"reply","seq":1,"integrationId":"","method":"executor.describe","request":null}).to_string());
+            yield_now().await;
+            assert_eq!(*wire.sent.borrow(), vec![json!({"type":"result","id":"reply","value":"completed"})]);
+            assert!(!rpc.transport.connected(), "the write failure must close the captured transport");
+            assert_eq!(reports.get(), 1, "the undelivered-reply observer was skipped");
+        })
+        .await;
 }
 
 fn rpc_with_parked(id: &str, parked: Option<Rc<ParkedRpcCalls>>) -> Rc<ExecutorRpc> {

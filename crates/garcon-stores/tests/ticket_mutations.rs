@@ -26,13 +26,16 @@ use garcon_stores::tickets::{
         TicketAuthority, TicketCaller, TicketPrincipal, derive_ticket_caller,
         markup_ticket_context, ticket_authority_key,
     },
-    service::{TicketService, TicketServiceOptions},
-    store::{TicketStore, TicketStoreOptions},
+    service::TicketServiceOptions,
+    store::TicketStoreOptions,
 };
 use serde_json::{Value, json};
 
 #[path = "support/ticket_records.rs"]
 mod ticket_records;
+#[path = "support/ticket_service.rs"]
+mod ticket_service;
+use ticket_service::TestTicketService as TicketService;
 use tokio_util::sync::CancellationToken;
 
 const CHAT_ID: &str = "1000000000000001";
@@ -100,7 +103,8 @@ impl Fixture {
             date_parse("2026-01-01T00:00:00.000Z").unwrap(),
         ));
         let tickets = TicketService::new(
-            TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap(),
+            root.path(),
+            TicketStoreOptions::default(),
             options(
                 chats.clone(),
                 commands_enabled.clone(),
@@ -246,7 +250,8 @@ impl Fixture {
     fn reopen(&mut self) {
         self.tickets.close();
         self.tickets = TicketService::new(
-            TicketStore::open(self.root.path(), TicketStoreOptions::default()).unwrap(),
+            self.root.path(),
+            TicketStoreOptions::default(),
             options(
                 self.chats.clone(),
                 self.commands_enabled.clone(),

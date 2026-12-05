@@ -12,6 +12,7 @@ use std::{
 use garcon_base::{
     domain_error::as_domain_error,
     log::{Logger, create_logger},
+    panic_containment::contain_future,
 };
 use garcon_chats::{registry_contracts::CarryOverSegmentRef, store::ChatRegistry};
 use garcon_contract::{
@@ -25,7 +26,7 @@ use garcon_contract::{
 };
 use garcon_js::Number;
 use garcon_ledger::{
-    reload::{TranscriptReloadOptions, TranscriptReloadService},
+    reload::{ReloadWorkPanic, TranscriptReloadOptions, TranscriptReloadService},
     sqlite_operations::LedgerResult,
     view_reader::TranscriptViewReader,
 };
@@ -110,8 +111,29 @@ impl ChatReloadHandler {
         });
         let signal = active.signal.clone();
         let (replied, reply) = oneshot::channel();
-        let work = self.read_after_reload(&chat_id, signal.clone(), progress.clone(), reply);
-        match progress.wait(work).await {
+        let (capture, fanout) = oneshot::channel();
+        let work =
+            self.read_after_reload(&chat_id, signal.clone(), progress.clone(), reply, capture);
+        let result = progress
+            .wait(async {
+                let result =
+                    contain_future("ws.chat.reload", work)
+                        .await
+                        .unwrap_or_else(|report| {
+                            Err(ReloadWorkPanic {
+                                report,
+                                producer_restore_error: None,
+                            }
+                            .into())
+                        });
+                // A committed replacement still precedes a failed readback's reply.
+                if let Ok(fanout) = fanout.await {
+                    fanout.await;
+                }
+                result
+            })
+            .await;
+        match result {
             Ok(page) => send(
                 peer,
                 &ChatReloadedMessage::new(
@@ -126,13 +148,29 @@ impl ChatReloadHandler {
                     page.has_more,
                 ),
             ),
-            Err(error) => send_reload_failure(
-                peer,
-                &request_id,
-                &chat_id,
-                signal.is_cancelled(),
-                error.as_ref(),
-            ),
+            Err(error) => {
+                if let Some(panic) = error.downcast_ref::<ReloadWorkPanic>() {
+                    let mut fields = vec![
+                        ("chatId", serde_json::json!(chat_id)),
+                        ("clientRequestId", serde_json::json!(request_id)),
+                    ];
+                    if let Some(error) = &panic.producer_restore_error {
+                        fields.push(("producerRestoreError", serde_json::json!(error.to_string())));
+                    }
+                    panic.report.log_with(
+                        &create_logger("ws:chat"),
+                        "WebSocket chat reload failed",
+                        &fields,
+                    );
+                }
+                send_reload_failure(
+                    peer,
+                    &request_id,
+                    &chat_id,
+                    signal.is_cancelled(),
+                    error.as_ref(),
+                );
+            }
         }
         drop(replied);
     }
@@ -143,6 +181,7 @@ impl ChatReloadHandler {
         signal: CancellationToken,
         progress: Rc<Progress>,
         reply: oneshot::Receiver<()>,
+        capture: oneshot::Sender<futures::future::LocalBoxFuture<'static, ()>>,
     ) -> LedgerResult<TranscriptPage> {
         // INFALLIBLE: the controller binds this handler before serving requests.
         let events = self
@@ -150,7 +189,6 @@ impl ChatReloadHandler {
             .get()
             .expect("reload event wiring is bound")
             .clone();
-        let (capture, fanout) = oneshot::channel();
         let chat = chat_id.to_owned();
         self.reload
             .reload(
@@ -169,16 +207,10 @@ impl ChatReloadHandler {
                 },
             )
             .await?;
-        let page = self
-            .reader
+        garcon_base::panic_containment::test_fault::maybe_panic("ws.chat.reload.readback");
+        self.reader
             .page(chat_id, Number(100.0), None, None, None)
-            .await?;
-        // INFALLIBLE: a successful reload has already called its cutover hook.
-        fanout
             .await
-            .expect("reload captured its replacement fanout")
-            .await;
-        Ok(page)
     }
 
     pub(super) fn cancel(&self, peer: &Rc<PrimaryPeer>, chat_id: &str, request_id: &str) {

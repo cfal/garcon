@@ -31,6 +31,11 @@ struct ViewContext<'a> {
 }
 
 impl TranscriptLedgerStore {
+    #[cfg(feature = "test-support")]
+    pub fn retained_staging_count_for_test(&self, chat_id: &str) -> usize {
+        self.staging.retained(chat_id).len()
+    }
+
     pub async fn seed_current_view(
         self: &Rc<Self>,
         key: &LedgerKey,

@@ -3,6 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::{
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -28,12 +32,15 @@ use garcon_stores::{
             TicketAuthority, TicketCaller, TicketPrincipal, derive_ticket_caller,
             ticket_authority_key, ticket_fingerprint,
         },
-        service::{TicketService, TicketServiceOptions},
+        service::TicketServiceOptions,
         store::{TicketStore, TicketStoreOptions},
     },
 };
 #[path = "support/ticket_records.rs"]
 mod ticket_records;
+#[path = "support/ticket_service.rs"]
+mod ticket_service;
+use ticket_service::TestTicketService as TicketService;
 
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -60,10 +67,7 @@ fn options() -> TicketServiceOptions {
 }
 
 fn service(path: &Path) -> TicketService {
-    TicketService::new(
-        TicketStore::open(path, TicketStoreOptions::default()).unwrap(),
-        options(),
-    )
+    TicketService::new(path, TicketStoreOptions::default(), options())
 }
 
 fn request(
@@ -99,6 +103,83 @@ fn code(error: Box<dyn std::error::Error>) -> ErrorCode {
         .unwrap()
         .code
         .into()
+}
+
+#[tokio::test]
+async fn queued_writes_return_their_own_receipts_and_publish_in_commit_order() {
+    use garcon_stores::tickets::service::TicketService;
+    use std::{future::poll_fn, task::Poll};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let bound = Duration::from_secs(10);
+            let (entered, held) = tokio::sync::oneshot::channel();
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let entered = Cell::new(Some(entered));
+            let revisions = Rc::new(RefCell::new(Vec::new()));
+            let tickets = TicketService::open(
+                root.path(),
+                TicketStoreOptions {
+                    before_commit: Some(Box::new(move || {
+                        if let Some(entered) = entered.take() {
+                            entered.send(()).unwrap();
+                            released.recv_timeout(bound)?;
+                        }
+                        Ok(())
+                    })),
+                    ..Default::default()
+                },
+                TicketServiceOptions {
+                    on_invalidated: Some(Rc::new({
+                        let revisions = revisions.clone();
+                        move |revision| {
+                            revisions.borrow_mut().push(revision);
+                            Ok(())
+                        }
+                    })),
+                    ..options()
+                },
+            )
+            .await
+            .unwrap();
+            let token = CancellationToken::new();
+            let first = request(tickets.store_id(), 1, create_payload(), None);
+            let later = request(
+                tickets.store_id(),
+                2,
+                json!({
+                    "action": "update", "ticketId": "G-1", "expectedRevision": 1,
+                    "patch": {"title": "Later title"},
+                }),
+                None,
+            );
+            let mut first =
+                std::pin::pin!(tickets.execute_http(first, caller(None), &token, || Ok(())));
+            poll_fn(|cx| {
+                assert!(first.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            tokio::time::timeout(bound, held).await.unwrap().unwrap();
+            let mut later =
+                std::pin::pin!(tickets.execute_http(later, caller(None), &token, || Ok(())));
+            poll_fn(|cx| {
+                assert!(later.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            assert!(revisions.borrow().is_empty());
+            release.send(()).unwrap();
+            let later = tokio::time::timeout(bound, later).await.unwrap().unwrap();
+            assert_eq!(later.ticket.title, "Later title");
+            let first = tokio::time::timeout(bound, first).await.unwrap().unwrap();
+            assert_eq!(first.ticket.title, "Fixture");
+            assert_eq!(first.version.collection_revision, 1);
+            assert_eq!(*revisions.borrow(), [1, 2]);
+            tickets.close().await;
+        })
+        .await;
 }
 
 #[test]
@@ -527,21 +608,12 @@ fn packs_a_requested_100_maximum_sized_summaries_into_complete_byte_bounded_page
     let query = parse_ticket_list_query(&json!({"limit":100})).unwrap();
     let error = tickets
         .read_command(
-            &TicketReadPayload::List { query },
+            TicketReadPayload::List { query },
             &caller(None).authority,
-            &|value| encoded_size_with_limit(value, 10),
+            json!({"ref": "x".repeat(TICKET_LIMITS.markup_bytes)}),
         )
         .unwrap_err();
     assert_eq!(code(error), ErrorCode::TICKET_RESULT_TOO_LARGE);
-}
-
-fn encoded_size_with_limit(value: Value, limit: usize) -> usize {
-    let size = serde_json::to_vec(&value).unwrap().len();
-    if size > limit {
-        TICKET_LIMITS.markup_bytes + 1
-    } else {
-        size
-    }
 }
 
 #[test]
@@ -553,20 +625,18 @@ fn packs_comment_continuation_without_skipping_an_overflow_record() {
         write(
             &tickets,
             number,
-            json!({"action":"comment","ticketId":ticket.id,"body":"x".repeat(5000)}),
+            json!({"action":"comment","ticketId":ticket.id,"body":"x".repeat(30_000)}),
         );
     }
     let authority = caller(None).authority;
-    let read = |query: Value, limit| {
+    let read = |query: Value| {
         let query = parse_ticket_read_query(&query).unwrap();
-        tickets.read_command(&TicketReadPayload::Read { query }, &authority, &|value| {
-            encoded_size_with_limit(value, limit)
-        })
+        tickets.read_command(TicketReadPayload::Read { query }, &authority, json!({}))
     };
     let mut query = json!({"ticketId":ticket.id});
     let mut sequences = Vec::new();
     loop {
-        let TicketResultData::Read(detail) = read(query, 7000).unwrap() else {
+        let TicketResultData::Read(detail) = read(query).unwrap() else {
             panic!("expected ticket detail");
         };
         let [comment] = detail.comments.items.as_slice() else {
@@ -581,13 +651,16 @@ fn packs_comment_continuation_without_skipping_an_overflow_record() {
             "expectedCollectionRevision":detail.version.collection_revision});
     }
     assert_eq!(sequences, [3, 2, 1]);
-    let error = read(json!({"ticketId":ticket.id}), 1000).unwrap_err();
+    write(
+        &tickets,
+        5,
+        json!({"action":"comment","ticketId":ticket.id,"body":"x".repeat(TICKET_LIMITS.body_bytes)}),
+    );
+    let error = read(json!({"ticketId":ticket.id})).unwrap_err();
     assert_eq!(code(error), ErrorCode::TICKET_RESULT_TOO_LARGE);
-    let TicketResultData::Read(detail) = read(
-        json!({"ticketId":ticket.id,"includeDescription":false,"commentLimit":0}),
-        1000,
-    )
-    .unwrap() else {
+    let TicketResultData::Read(detail) =
+        read(json!({"ticketId":ticket.id,"includeDescription":false,"commentLimit":0})).unwrap()
+    else {
         panic!("expected ticket detail");
     };
     assert_eq!(detail.ticket.description, None);
@@ -711,7 +784,8 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
     let chat = "1000000000000001";
     let payload = json!({"action":"create","input":{"project":"project","title":"Seeded","assignee":{"kind":"chat","chatId":chat}}});
     let first = TicketService::new(
-        TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap(),
+        root.path(),
+        TicketStoreOptions::default(),
         TicketServiceOptions {
             chat_exists: Rc::new(move |id| id == chat),
             ..options()
@@ -726,8 +800,10 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
 
     let allow_commands = Rc::new(Cell::new(true));
     let events = Rc::new(RefCell::new(Vec::new()));
+    let clock = Rc::new(ManualClock::new(i64::MAX));
     let tickets = TicketService::new(
-        TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap(),
+        root.path(),
+        TicketStoreOptions::default(),
         TicketServiceOptions {
             commands_enabled: Rc::new({
                 let flag = allow_commands.clone();
@@ -740,6 +816,7 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
                     Ok(())
                 }
             })),
+            clock: clock.clone(),
             ..options()
         },
     );
@@ -797,6 +874,7 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
         assert_eq!(database_bytes(root.path()), before);
     }
     assert!(events.borrow().is_empty());
+    clock.set(1_735_776_000_000);
     let next = write(&tickets, 2, create_payload());
     assert_eq!(next.ticket.number, 2);
     assert_eq!(*events.borrow(), [2]);
@@ -805,24 +883,20 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
 #[test]
 fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit_failures() {
     let root = tempfile::tempdir().unwrap();
-    let fail = Rc::new(Cell::new(false));
-    let store = TicketStore::open(
-        root.path(),
-        TicketStoreOptions {
-            before_commit: Some(Box::new({
-                let flag = fail.clone();
-                move || {
-                    if flag.get() {
-                        Err("synthetic commit failure".into())
-                    } else {
-                        Ok(())
-                    }
+    let fail = Arc::new(AtomicBool::new(false));
+    let store = TicketStoreOptions {
+        before_commit: Some(Box::new({
+            let flag = fail.clone();
+            move || {
+                if flag.load(Ordering::Relaxed) {
+                    Err("synthetic commit failure".into())
+                } else {
+                    Ok(())
                 }
-            })),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+            }
+        })),
+        ..Default::default()
+    };
     let invalidations = Rc::new(RefCell::new(Vec::new()));
     let mut options = options();
     options.on_invalidated = Some(Rc::new({
@@ -832,7 +906,7 @@ fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit
             Ok(())
         }
     }));
-    let tickets = TicketService::new(store, options);
+    let tickets = TicketService::new(root.path(), store, options);
     let first = write(&tickets, 1, create_payload());
     let close = request(
         tickets.store_id(),
@@ -841,7 +915,7 @@ fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit
         None,
     );
     let signal = CancellationToken::new();
-    fail.set(true);
+    fail.store(true, Ordering::Relaxed);
     assert_eq!(
         code(
             tickets

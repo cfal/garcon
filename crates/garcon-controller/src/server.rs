@@ -74,7 +74,7 @@ use garcon_stores::auth::token::AuthTokens;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
-use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
+use garcon_stores::tickets::{service::TicketServiceOptions, setup::prepare_tickets};
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
@@ -555,6 +555,8 @@ async fn bind_controller(
     if let Some(local) = &local {
         credentials.bind(local);
     }
+    // A slow ticket open must not consume the chat surface's startup search publication window.
+    let prepared_tickets = prepare_tickets(lease.workspace_dir()).await;
     let chats = resources.chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -718,9 +720,8 @@ async fn bind_controller(
         auth_routes,
     )?;
     let ticket_sockets = Rc::downgrade(&browser_sockets);
-    let tickets = resources.tickets.insert(Rc::new(initialize_tickets(
-        lease.workspace_dir(),
-        TicketServiceOptions {
+    let (tickets, ticket_owner) = prepared_tickets
+        .bind(TicketServiceOptions {
             chat_exists: Rc::new({
                 let registry = chats.registry();
                 move |chat_id| registry.has_chat(chat_id)
@@ -738,8 +739,9 @@ async fn bind_controller(
                 Ok(())
             })),
             clock: clock.clone(),
-        },
-    )));
+        })
+        .into_owned();
+    resources.tickets = Some(ticket_owner);
     chats.bind_agent_commands(
         clock,
         chat_ids,
@@ -768,7 +770,7 @@ async fn bind_controller(
             config.base_path.clone(),
         ),
         &provider_utility_routes,
-        &create_ticket_routes(tickets),
+        &create_ticket_routes(&tickets),
         &create_ticket_project_routes(chats.execution.runtime.manager.clone()),
         &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
         &chats.routes,

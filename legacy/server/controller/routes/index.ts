@@ -202,7 +202,7 @@ export default function createAllRoutes(workspaceDir: string, {
     createChatExportRoutes(transcriptExport),
     createChatClearRoutes(transcriptClear),
     createChatHandoffArtifactRoutes(handoffArtifact),
-    createNativeSessionLookupRoutes(registry, agents),
+    createNativeSessionLookupRoutes(registry, executors),
     createProjectResolutionRoutes({ registry, inspect: inspectProject }),
     createStaticRoutes(settings),
     authRoutes,

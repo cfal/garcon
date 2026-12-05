@@ -4,6 +4,7 @@ import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { observedActionOrder, type ActionObservation } from './action-order.js';
 import { ChatOrderProjection, PROJECTION_VERSION, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
+import { DELEGATED_INTERRUPTION_SUITE, DELEGATED_INTERRUPTION_TITLE, delegatedInterruptionProblems, delegatedObservers } from './delegated-interruption-order.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import { NoticeRows } from './notice-order.js';
 import { alignPiCompactionEstimates } from './pi-compaction-estimates.js';
@@ -612,6 +613,17 @@ function searchStatusGroup(trace: Json | undefined): Json | undefined {
 
 export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusions: readonly TraceExclusion[] = [],
   rebuildProgress: readonly SearchRebuildProgress[] = []) {
+  const delegated = (traces: Traces) => traces.get(DELEGATED_INTERRUPTION_SUITE)?.[DELEGATED_INTERRUPTION_TITLE];
+  const originals = runs.map(delegated);
+  const observers = originals.some(trace => trace !== undefined) ? delegatedObservers(originals) : undefined;
+  const delegatedProblems = (trace: Json | undefined, side: string): TraceDifference[] => observers === undefined ? []
+    : delegatedInterruptionProblems(trace, observers, side).map(difference => ({
+      suite: DELEGATED_INTERRUPTION_SUITE, test: DELEGATED_INTERRUPTION_TITLE, difference,
+    }));
+  const rejected = (problems: TraceDifference[]) => ({ golden: new Map<string, Tests>(), problems, noise: [], unstableBroadcasts: [], unstable: [] });
+  const invalidOriginals = originals.flatMap((trace, run) => delegatedProblems(trace, `original sample ${run + 1}`));
+  if (invalidOriginals.length) return rejected(invalidOriginals);
+
   // Assess the raw runs because the merge can omit a differing group.
   const progressProblems: TraceDifference[] = [];
   for (const run of runs) {
@@ -734,6 +746,9 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
       } else tests[test] = representative;
     }
   }
+  const invalidRepresentative = delegatedProblems(delegated(strict.golden), 'strict representative');
+  if (invalidRepresentative.length) return rejected(invalidRepresentative);
+
   const noise = [...strict.golden].flatMap(([suite, tests]) => Object.entries(tests).flatMap(([test, trace]) =>
     wildcardPaths(trace).map(path => `${suite} > ${test} at ${path}`)));
   return { ...merged, ...strict, problems: [...progressProblems, ...merged.problems], unstable, noise,
@@ -1389,6 +1404,18 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
         continue;
       }
       total += 1;
+      if (suite === DELEGATED_INTERRUPTION_SUITE && test === DELEGATED_INTERRUPTION_TITLE
+        && (isStrictGolden(recorded) || isStrictGolden(received))) {
+        const observers = delegatedObservers([recorded, received]);
+        const invalid = [
+          ...delegatedInterruptionProblems(recorded, observers, 'recorded'),
+          ...delegatedInterruptionProblems(received, observers, 'captured'),
+        ];
+        if (invalid.length) {
+          problems.push(...invalid.map(difference => ({ suite, test, difference })));
+          continue;
+        }
+      }
       let expectedTest = recorded;
       const groups = new Set(declarations.groups.keys());
       if (isObject(expectedTest) && Array.isArray(expectedTest.unstableBroadcasts)) {

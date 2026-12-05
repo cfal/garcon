@@ -10,7 +10,7 @@ import type { RouteMap } from '../lib/http-route-types.js';
 import { withJsonBody } from '../lib/json-route.js';
 
 interface NativeSessionLookupAgents {
-  hasAgent(agentId: string, executorId?: string | null): boolean;
+  knownAgentSupport(agentId: string, executorId?: string): boolean | undefined;
 }
 
 export function createNativeSessionLookupRoutes(
@@ -28,7 +28,7 @@ export function createNativeSessionLookupRoutes(
       throw error;
     }
 
-    if (input.agent !== undefined && !agents.hasAgent(input.agent, input.executorId)) {
+    if (input.agent !== undefined && agents.knownAgentSupport(input.agent, input.executorId) === false) {
       return jsonError(`Unsupported agent: ${input.agent}`, 422, 'UNSUPPORTED_AGENT', false);
     }
 

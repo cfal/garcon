@@ -1,11 +1,11 @@
-//! Applies Git generation overrides after shared generation settings resolution.
+//! Separates complete executor overrides from requests that use saved routing.
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agents::is_agent_id,
     api_providers::is_api_provider_id,
     chat_modes::{ThinkingMode, is_thinking_mode},
-    executors::parse_executor_id,
+    executors::{LOCAL_EXECUTOR_ID, parse_executor_id},
 };
 use garcon_execution::generation_effective::EffectiveGenerationConfig;
 use serde_json::{Map, Value};
@@ -51,21 +51,96 @@ pub(super) fn validate(fields: &Map<String, Value>) -> Result<(), GitInputError>
     Ok(())
 }
 
+pub(super) fn routing_executor(
+    fields: &Map<String, Value>,
+) -> Result<Option<String>, GitInputError> {
+    if !OVERRIDE_FIELDS
+        .iter()
+        .any(|key| !matches!(*key, "thinkingMode" | "customPrompt") && fields.contains_key(*key))
+    {
+        return Ok(None);
+    }
+    parse_executor_id(fields.get("generationExecutorId").unwrap_or(&Value::Null))
+        .map(Some)
+        .ok_or_else(|| {
+            GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
+        })
+}
+
+pub(super) fn explicit_override(
+    persisted: &Value,
+    executor: Option<&str>,
+    fields: &Map<String, Value>,
+) -> Result<Option<CommitModel>, GitInputError> {
+    let Some(executor) = executor else {
+        return Ok(None);
+    };
+    let saved_is_remote =
+        parse_executor_id(&persisted["executorId"]).is_some_and(|id| id != LOCAL_EXECUTOR_ID);
+    if executor == LOCAL_EXECUTOR_ID && !saved_is_remote {
+        return Ok(None);
+    }
+    let incomplete = || {
+        GitInputError::Failure(
+            DomainError::new_validation(
+                "An explicit generation target requires an agent, a model, and both provider and endpoint IDs if either is set.",
+            )
+            .into(),
+        )
+    };
+    let agent_id = fields
+        .get("agentId")
+        .filter(|agent| is_agent_id(agent))
+        .and_then(Value::as_str)
+        .ok_or_else(incomplete)?;
+    let model = fields
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|model| !garcon_js::trim(model).is_empty())
+        .ok_or_else(incomplete)?;
+    let id = |key| match fields.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) if is_api_provider_id(value) => Ok(value.as_str().map(str::to_owned)),
+        _ => Err(incomplete()),
+    };
+    let api_provider_id = id("apiProviderId")?;
+    let model_endpoint_id = id("modelEndpointId")?;
+    if api_provider_id.is_some() != model_endpoint_id.is_some() {
+        return Err(incomplete());
+    }
+    Ok(Some(CommitModel {
+        executor_id: executor.into(),
+        agent_id: agent_id.into(),
+        model: model.into(),
+        api_provider_id,
+        model_endpoint_id,
+        thinking_mode: fields
+            .get("thinkingMode")
+            .and_then(is_thinking_mode)
+            .unwrap_or(ThinkingMode::None),
+        custom_prompt: custom_prompt(persisted, fields),
+        use_common_dir_prefix: persisted["useCommonDirPrefix"].as_bool() == Some(true),
+        explicit_thinking_mode: fields.contains_key("thinkingMode"),
+    }))
+}
+
+fn custom_prompt(persisted: &Value, fields: &Map<String, Value>) -> String {
+    fields
+        .get("customPrompt")
+        .map_or_else(
+            || persisted["customPrompt"].as_str().unwrap_or_default(),
+            |value| value.as_str().unwrap_or_default(),
+        )
+        .to_owned()
+}
+
 pub(super) fn resolve(
     persisted: &Value,
     selection: EffectiveGenerationConfig,
     fields: &Map<String, Value>,
 ) -> Result<CommitModel, GitInputError> {
-    let routing_override = OVERRIDE_FIELDS
-        .iter()
-        .any(|key| !matches!(*key, "thinkingMode" | "customPrompt") && fields.contains_key(*key));
-    let executor_id = if routing_override {
-        parse_executor_id(fields.get("generationExecutorId").unwrap_or(&Value::Null)).ok_or_else(
-            || GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into()),
-        )?
-    } else {
-        selection.executor_id
-    };
+    let routing = routing_executor(fields)?;
+    let routing_override = routing.is_some();
     let string = |key| {
         fields
             .get(key)
@@ -88,18 +163,13 @@ pub(super) fn resolve(
             selection.thinking_mode
         });
     Ok(CommitModel {
-        executor_id,
+        executor_id: routing.unwrap_or(selection.executor_id),
         agent_id: string("agentId").unwrap_or(selection.agent_id),
         model: string("model").unwrap_or(selection.model),
         api_provider_id: optional_id("apiProviderId", selection.api_provider_id.as_deref()),
         model_endpoint_id: optional_id("modelEndpointId", selection.model_endpoint_id.as_deref()),
         thinking_mode,
-        custom_prompt: string("customPrompt").unwrap_or_else(|| {
-            persisted["customPrompt"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned()
-        }),
+        custom_prompt: custom_prompt(persisted, fields),
         use_common_dir_prefix: persisted["useCommonDirPrefix"].as_bool() == Some(true),
         explicit_thinking_mode,
     })
@@ -145,9 +215,11 @@ mod tests {
     }
 
     #[test]
-    fn routing_override_defaults_generation_to_local_and_clears_an_explicit_null_id() {
+    fn local_routing_override_clears_an_explicit_null_id() {
+        let mut local = saved();
+        local.executor_id = LOCAL_EXECUTOR_ID.into();
         let input = json!({"executorId": REPOSITORY, "apiProviderId": null, "model": "override"});
-        let config = resolve(&Value::Null, saved(), input.as_object().unwrap())
+        let config = resolve(&Value::Null, local, input.as_object().unwrap())
             .ok()
             .unwrap();
         assert_eq!(config.executor_id, "local");
