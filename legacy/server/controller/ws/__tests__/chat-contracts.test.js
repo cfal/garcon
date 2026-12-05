@@ -738,7 +738,7 @@ describe('chat WebSocket handler', () => {
 
     sendWebSocketJson.mockImplementation((socket, payload) => socket.send(JSON.stringify(payload)) > 0);
     const server = Bun.serve({
-      hostname: '0.0.0.0', port: 0,
+      hostname: '127.0.0.1', port: 0,
       fetch(request, listener) {
         if (listener.upgrade(request)) return;
         return new Response(null, { status: 400 });

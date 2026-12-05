@@ -34,7 +34,8 @@ record   Runs the original twice per scenario and writes parity/golden/.
          --any-bun is given.
 replay   Runs the original, or the native controller with --build, against
          the recordings. Native replay always applies native approvals.
-         Writes a report with --report and fails on any remaining mismatch.
+         Writes a report with --report (partial if replay aborts) and fails
+         on any remaining mismatch.
          It warns on another Bun.
 
 Suite traces (ADR-020):
@@ -62,28 +63,37 @@ async function record(scenarioName: string | undefined): Promise<void> {
 async function replay(build: ServerBuild, scenarioName: string | undefined, reportPath: string | undefined,
   httpPath: string | undefined, headLengths: SettingsHeadLengths | undefined, reloadPath: string | undefined): Promise<boolean> {
   const results: ScenarioResult[] = [];
-  const known = build.label === 'native'
-    ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), build.label) : [];
-  const scenarios = await loadScenarios(repoRoot, scenarioName);
-  if (!scenarioName) {
-    const names = new Set(scenarios.map((scenario) => scenario.name));
-    const stale = known.find((entry) => !names.has(entry.name));
-    if (stale) throw new Error(`Stale known difference for unknown scenario ${stale.name}`);
-  }
-  await using http = httpPath ? await open(resolve(repoRoot, httpPath), 'wx', 0o600) : undefined;
-  await using reload = reloadPath ? await open(resolve(repoRoot, reloadPath), 'wx', 0o600) : undefined;
-  for (const scenario of scenarios) {
-    const golden = await readGolden(repoRoot, scenario.name);
-    const witnessHeads = new Set(headLengths?.cases.filter(entry => entry.scenario === scenario.name).map(entry => entry.case));
-    const runs = golden ? await runScenario(repoRoot, build, scenario, witnessHeads, reload ? async (step, evidence) => {
-      await reload.writeFile(JSON.stringify({ scenario: scenario.name, step, ...evidence }) + '\n');
-    } : undefined) : [];
-    if (http) {
-      const rows = runs.filter(({ capture }) => isObject(capture) && isObject(capture.request) && Object.hasOwn(capture, 'body'));
-      await http.writeFile(rows.map(({ name, capture, headLengthEvidence }) =>
-        JSON.stringify({ scenario: scenario.name, case: name, value: capture, headLengthEvidence }) + '\n').join(''));
+  try {
+    const known = build.label === 'native'
+      ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), build.label) : [];
+    const scenarios = await loadScenarios(repoRoot, scenarioName);
+    if (!scenarioName) {
+      const names = new Set(scenarios.map((scenario) => scenario.name));
+      const stale = known.find((entry) => !names.has(entry.name));
+      if (stale) throw new Error(`Stale known difference for unknown scenario ${stale.name}`);
     }
-    results.push(compareScenario(golden, runs, scenario.name, known));
+    await using http = httpPath ? await open(resolve(repoRoot, httpPath), 'wx', 0o600) : undefined;
+    await using reload = reloadPath ? await open(resolve(repoRoot, reloadPath), 'wx', 0o600) : undefined;
+    for (const scenario of scenarios) {
+      const golden = await readGolden(repoRoot, scenario.name);
+      const witnessHeads = new Set(headLengths?.cases.filter(entry => entry.scenario === scenario.name).map(entry => entry.case));
+      const runs = golden ? await runScenario(repoRoot, build, scenario, witnessHeads, reload ? async (step, evidence) => {
+        await reload.writeFile(JSON.stringify({ scenario: scenario.name, step, ...evidence }) + '\n');
+      } : undefined) : [];
+      if (http) {
+        const rows = runs.filter(({ capture }) => isObject(capture) && isObject(capture.request) && Object.hasOwn(capture, 'body'));
+        await http.writeFile(rows.map(({ name, capture, headLengthEvidence }) =>
+          JSON.stringify({ scenario: scenario.name, case: name, value: capture, headLengthEvidence }) + '\n').join(''));
+      }
+      results.push(compareScenario(golden, runs, scenario.name, known));
+    }
+  } catch (error) {
+    if (reportPath) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await writeFile(resolve(repoRoot, reportPath), renderReport(build.label, results, reason))
+        .catch((writeError: unknown) => console.error('Could not write the incomplete replay report:', writeError));
+    }
+    throw error;
   }
   const report = renderReport(build.label, results);
   if (reportPath) await writeFile(resolve(repoRoot, reportPath), report);
