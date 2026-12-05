@@ -44,12 +44,24 @@ impl TranscriptLedgerStore {
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 // The residency contract never takes a FULL ticket without a writer.
                 let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
-                let returned = tokio::task::spawn_blocking(move || {
+                #[cfg(feature = "test-support")]
+                let inline = entry.db.path().is_some_and(|path| {
+                    use crate::storage_gate::{InlineIoKind, is_inline_io_armed};
+                    is_inline_io_armed(InlineIoKind::FullCheckpoint, std::path::Path::new(path))
+                });
+                let checkpoint = move || {
                     let read =
                         contain_sync("ledger.handoff.full", || checkpoint_and_read_head(&entry));
                     (entry, read)
-                })
-                .await;
+                };
+                #[cfg(feature = "test-support")]
+                let returned = if inline {
+                    Ok(checkpoint())
+                } else {
+                    tokio::task::spawn_blocking(checkpoint).await
+                };
+                #[cfg(not(feature = "test-support"))]
+                let returned = tokio::task::spawn_blocking(checkpoint).await;
                 let (entry, read) = match returned {
                     Ok(owned) => owned,
                     Err(join) => {

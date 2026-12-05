@@ -13,6 +13,7 @@ const READS: usize = 1000;
 const PAGED_CHAT: &str = "1111111111111113";
 
 pub(super) async fn idle(gate: &Gate<'_>, view: &str) -> WorkingSet {
+    let before = gate.fixture_ordinal(HEALTHY_CHAT).await;
     let client = gate.client.clone();
     let view = view.to_owned();
     on_driver(async move {
@@ -21,7 +22,7 @@ pub(super) async fn idle(gate: &Gate<'_>, view: &str) -> WorkingSet {
             let ordinal = timeout(SOCKET_TIMEOUT, client.append(HEALTHY_CHAT, &view, &id))
                 .await
                 .expect("idle warm-up append timed out");
-            assert_eq!(ordinal, i as u64 + 2);
+            assert_eq!(ordinal, before + i as u64 + 1);
         }
         working_set().unwrap()
     })
@@ -53,7 +54,7 @@ pub(super) async fn run(gate: &Gate<'_>, mut save: impl FnMut(Value)) -> (Value,
             .await;
             save(evidence);
             loaded.extend(memory);
-            gate.store.close_chat(&chat).unwrap();
+            gate.close_fixture_writer(&chat).await;
             eprintln!(
                 "storage gate: {peers} sockets, warm round {} complete",
                 round + 1

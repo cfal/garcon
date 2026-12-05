@@ -1,3 +1,5 @@
+pub(super) mod collector;
+
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
@@ -16,6 +18,7 @@ use std::{
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 
+use super::lifecycle_report::{ShutdownEvidence, ShutdownScenario};
 use super::*;
 
 async fn wait_for_io_entry(hold: &mut StorageIoHold) -> Instant {
@@ -113,6 +116,14 @@ async fn measure(action: impl Future<Output = ()>) -> Duration {
 }
 
 pub(super) async fn start_managed_controller(root: &Path, cache_size: usize) -> Controller {
+    start_managed_with_logs(root, cache_size, Logs::default()).await
+}
+
+pub(super) async fn start_managed_with_logs(
+    root: &Path,
+    cache_size: usize,
+    logs: Logs,
+) -> Controller {
     let mut config = config(root);
     config.project_base_path = root.to_str().unwrap().into();
     let local = Local::new(
@@ -129,7 +140,7 @@ pub(super) async fn start_managed_controller(root: &Path, cache_size: usize) -> 
         config,
         async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
         resources,
-        Rc::new(Logs::default()),
+        Rc::new(logs),
         bind_listener,
     )
     .await
@@ -150,9 +161,8 @@ pub(super) async fn serving_gate<'a>(controller: &'a Controller, root: &'a Path)
 }
 
 pub(super) async fn seed_writer(gate: &Gate<'_>, id: &str) -> (LedgerKey, TranscriptViewId) {
-    let key = gate.store.register_chat_key(id).unwrap();
-    let _pin = gate.store.ensure_open_pinned(&key).await.unwrap();
-    (key, gate.seed(id).await)
+    let view = gate.seed(id).await;
+    (gate.store.capture_chat_key(id).unwrap(), view)
 }
 
 pub(super) async fn fail_delete_at_trash_rename(gate: &Gate<'_>, id: &str) {
@@ -603,20 +613,24 @@ fn witness_shutdown_hold(
     workspace: PathBuf,
     mut hold: StorageIoHold,
     after_shutdown_state: impl Future<Output = ()> + Send + 'static,
-) -> JoinHandle<()> {
+) -> JoinHandle<(Instant, Instant, Instant)> {
     tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         LocalSet::new().block_on(&runtime, async move {
-            wait_for_io_entry(&mut hold).await;
+            let entered = wait_for_io_entry(&mut hold).await;
             timeout(WAIT, after_shutdown_state)
                 .await
                 .expect("shutdown did not reach the requested state while retirement was held");
             assert_lease_held(&workspace).await;
+            let denied = Instant::now();
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            let released = Instant::now();
             hold.release();
-        });
+            (entered, denied, released)
+        })
     })
 }
 
@@ -660,227 +674,318 @@ async fn start_managed_without_binding(
 #[tokio::test]
 #[ignore = "opt-in physical ledger lifecycle gate"]
 async fn failed_startup_keeps_installed_writer_and_workspace_lease_until_physical_close() {
-    LocalSet::new()
-        .run_until(async {
-            let recorder = Recorder::shared();
-            let root = tempfile::tempdir().unwrap();
-            let config = config(root.path());
-            let workspace = PathBuf::from(&config.workspace_dir);
-            register_startup_chat(&workspace, root.path()).await;
-            let ledger_root = workspace.join("transcript-ledgers");
-            let store =
-                TranscriptLedgerStore::new(&ledger_root.to_string_lossy(), Default::default())
-                    .unwrap();
-            store
-                .initialize_current_view(
-                    HEALTHY_CHAT,
-                    InitializeViewInput {
-                        view_id: None,
-                        content_start_ordinal: 1,
-                        rows: &[],
-                    },
-                )
-                .unwrap();
-            store.close().unwrap();
-            let hold = store
-                .hold_next_physical_close_for_test(HEALTHY_CHAT)
-                .unwrap();
-            drop(store);
+    LocalSet::new().run_until(startup_unwind_evidence()).await;
+}
 
-            // The ownership journal opens after bootstrap installs the registered writer,
-            // but before a StartedChatSurface exists to retain it.
-            tokio::fs::write(workspace.join("agent-ownership-journal.json"), b"{broken")
-                .await
-                .unwrap();
-            let _controller_loop = recorder.mark_controller_loop();
-            let before = recorder.loop_io();
-            let witness = witness_shutdown_hold(workspace.clone(), hold, ready(()));
-            let startup = start_managed_without_binding(config);
-            let (result, witnessed) = timeout(WAIT, async { tokio::join!(startup, witness) })
-                .await
-                .expect("startup did not finish after releasing the physical close");
-            witnessed.unwrap();
-            let error = result.err().expect("startup accepted the invalid journal");
-            assert!(
-                error.to_string().contains("agent-ownership-journal.json"),
-                "{error}"
-            );
-            let [receipt] = recorder
-                .take_io()
-                .try_into()
-                .ok()
-                .expect("one observed physical close");
-            assert_eq!(
-                receipt.kind,
-                garcon_ledger::storage_gate::IoKind::PhysicalClose
-            );
-            assert!(receipt.success);
-            let after = recorder.loop_io();
-            assert_eq!(after.closes_on_loop, before.closes_on_loop);
-            assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
-            #[cfg(windows)]
-            assert_sqlite_handle_released(&ledger_root.join(HEALTHY_CHAT).join("ledger.sqlite"));
-            acquire_workspace_lease(&workspace, WorkspaceLeaseOptions::default())
-                .await
-                .unwrap()
-                .release()
-                .await
-                .unwrap();
-        })
-        .await;
+pub(super) async fn startup_unwind_evidence() -> ShutdownEvidence {
+    let recorder = Recorder::shared();
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let workspace = PathBuf::from(&config.workspace_dir);
+    register_startup_chat(&workspace, root.path()).await;
+    let ledger_root = workspace.join("transcript-ledgers");
+    let store =
+        TranscriptLedgerStore::new(&ledger_root.to_string_lossy(), Default::default()).unwrap();
+    store
+        .initialize_current_view(
+            HEALTHY_CHAT,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    store.close().unwrap();
+    let hold = store
+        .hold_next_physical_close_for_test(HEALTHY_CHAT)
+        .unwrap();
+    drop(store);
+
+    // The ownership journal opens after bootstrap installs the registered writer,
+    // but before a StartedChatSurface exists to retain it.
+    tokio::fs::write(workspace.join("agent-ownership-journal.json"), b"{broken")
+        .await
+        .unwrap();
+    let _controller_loop = recorder.mark_controller_loop();
+    let before = recorder.loop_io();
+    let witness = witness_shutdown_hold(workspace.clone(), hold, ready(()));
+    let startup = start_managed_without_binding(config);
+    let (result, witnessed) = timeout(WAIT, async { tokio::join!(startup, witness) })
+        .await
+        .expect("startup did not finish after releasing the physical close");
+    let (entered, denied, released) = witnessed.unwrap();
+    let error = result.err().expect("startup accepted the invalid journal");
+    assert!(
+        error.to_string().contains("agent-ownership-journal.json"),
+        "{error}"
+    );
+    let retired = observed_physical_close(recorder, true).await;
+    let after = recorder.loop_io();
+    assert_eq!(after.closes_on_loop, before.closes_on_loop);
+    assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
+    let db = ledger_root.join(HEALTHY_CHAT).join("ledger.sqlite");
+    let (acquired, reopened) =
+        claim_and_reopen(&workspace, &db, WorkspaceLeaseOptions::default()).await;
+    ShutdownEvidence {
+        scenario: ShutdownScenario::StartupUnwind,
+        entered,
+        denied,
+        released,
+        retired,
+        acquired,
+        reopened,
+    }
 }
 
 #[tokio::test]
 #[ignore = "opt-in physical ledger lifecycle gate"]
 async fn cancelled_shutdown_waiter_does_not_release_the_workspace_lease() {
     LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let workspace = PathBuf::from(config(root.path()).workspace_dir);
-            let recorder = Recorder::shared();
-            let _loop_marker = recorder.mark_controller_loop();
-            let controller = start_managed_controller(root.path(), 10).await;
-            let gate = serving_gate(&controller, root.path()).await;
-            seed_writer(&gate, CHAT).await;
-            let db = gate.database(CHAT);
-            let mut hold = gate.store.hold_next_physical_close_for_test(CHAT).unwrap();
-            drop(gate);
+        .run_until(shutdown_writer_evidence(true))
+        .await;
+}
 
-            let (entered, entrance) = oneshot::channel();
-            let (release, released) = oneshot::channel();
-            let driver = tokio::spawn(on_driver(async move {
-                wait_for_io_entry(&mut hold).await;
-                entered.send(()).unwrap();
-                timeout(WAIT, released).await.unwrap().unwrap();
-                hold.release();
-            }));
-            let shutdown = tokio::task::spawn_local(controller.shutdown());
-            timeout(WAIT, entrance).await.unwrap().unwrap();
-            shutdown.abort();
-            assert!(matches!(
-                timeout(WAIT, shutdown).await.unwrap(),
-                Err(error) if error.is_cancelled()
-            ));
-            assert_lease_held(&workspace).await;
-            release.send(()).unwrap();
-            driver.await.unwrap();
+pub(super) async fn shutdown_writer_evidence(cancel_waiter: bool) -> ShutdownEvidence {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = PathBuf::from(config(root.path()).workspace_dir);
+    let recorder = Recorder::shared();
+    let _loop_marker = recorder.mark_controller_loop();
+    let controller = start_managed_controller(root.path(), 10).await;
+    let gate = serving_gate(&controller, root.path()).await;
+    seed_writer(&gate, CHAT).await;
+    let db = gate.database(CHAT);
+    let mut hold = gate.store.hold_next_physical_close_for_test(CHAT).unwrap();
+    let address = controller.address;
+    drop(gate);
 
-            let successor = timeout(
-                WAIT,
-                acquire_workspace_lease(&workspace, WorkspaceLeaseOptions::default()),
-            )
+    let (entered, entrance) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let driver = tokio::spawn(on_driver(async move {
+        entered.send(wait_for_io_entry(&mut hold).await).unwrap();
+        timeout(WAIT, released).await.unwrap().unwrap();
+        let released = Instant::now();
+        hold.release();
+        released
+    }));
+    let shutdown = tokio::task::spawn_local(controller.shutdown());
+    let entered = timeout(WAIT, entrance).await.unwrap().unwrap();
+    let shutdown = if cancel_waiter {
+        shutdown.abort();
+        assert!(
+            matches!(timeout(WAIT, shutdown).await.unwrap(), Err(error) if error.is_cancelled())
+        );
+        None
+    } else {
+        assert!(!shutdown.is_finished());
+        Some(shutdown)
+    };
+    assert!(
+        timeout(WAIT, tokio::net::TcpStream::connect(address))
             .await
             .unwrap()
-            .unwrap();
+            .is_err()
+    );
+    assert_lease_held(&workspace).await;
+    let denied = Instant::now();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    release.send(()).unwrap();
+    let released = driver.await.unwrap();
+    let retired = observed_physical_close(recorder, true).await;
+    if let Some(shutdown) = shutdown {
+        timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap();
+    }
+    let (acquired, reopened) =
+        claim_and_reopen(&workspace, &db, WorkspaceLeaseOptions::default()).await;
+    let scenario = if cancel_waiter {
+        ShutdownScenario::DroppedWaiter
+    } else {
+        ShutdownScenario::Normal
+    };
+    ShutdownEvidence {
+        scenario,
+        entered,
+        denied,
+        released,
+        retired,
+        acquired,
+        reopened,
+    }
+}
+
+async fn observed_physical_close(recorder: &Recorder, success: bool) -> Instant {
+    timeout(WAIT, async {
+        loop {
             let receipts = recorder.take_io();
-            assert_eq!(receipts.len(), 1);
-            assert_eq!(receipts[0].kind, IoKind::PhysicalClose);
-            assert!(receipts[0].success);
-            #[cfg(windows)]
-            assert_sqlite_handle_released(&db);
-            let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-            db.close().unwrap();
-            successor.release().await.unwrap();
-        })
-        .await;
+            if !receipts.is_empty() {
+                let [receipt]: [_; 1] = receipts
+                    .try_into()
+                    .ok()
+                    .expect("one physical close receipt");
+                assert_eq!(receipt.kind, IoKind::PhysicalClose);
+                assert_eq!(receipt.success, success);
+                assert!(!receipt.entered_on_loop);
+                return Instant::now();
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("physical ledger close did not settle")
+}
+
+async fn claim_and_reopen(
+    workspace: &Path,
+    db: &Path,
+    options: WorkspaceLeaseOptions,
+) -> (Instant, Instant) {
+    let successor = timeout(WAIT, acquire_workspace_lease(workspace, options))
+        .await
+        .expect("a new controller could not claim the drained workspace")
+        .unwrap();
+    let acquired = Instant::now();
+    #[cfg(windows)]
+    assert_sqlite_handle_released(db);
+    let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let version: i64 = db
+        .query_row("PRAGMA schema_version", [], |row| row.get(0))
+        .unwrap();
+    assert!(version > 0);
+    db.close().unwrap();
+    let reopened = Instant::now();
+    successor.release().await.unwrap();
+    (acquired, reopened)
 }
 
 #[tokio::test]
 #[ignore = "opt-in physical ledger lifecycle gate"]
 async fn an_undrained_shutdown_holds_the_workspace_until_process_exit() {
-    const CHILD_ROOT: &str = "GARCON_PHYSICAL_DRAIN_TEST_ROOT";
-    const READY: &str = "undrained-shutdown-error-dropped";
     LocalSet::new()
-        .run_until(async {
-            if let Some(root) = std::env::var_os(CHILD_ROOT) {
-                let root = PathBuf::from(root);
-                let controller = start_managed_controller(&root, 10).await;
-                let gate = serving_gate(&controller, &root).await;
-                let (key, _) = seed_writer(&gate, CHAT).await;
-                let pin = gate.store.pin_installed(&key).unwrap();
-                let _refused = gate.store.hold_writer_statement_for_test(CHAT).unwrap();
-                drop(pin);
-                let error = controller.shutdown().await.unwrap_err();
-                assert!(
-                    error
-                        .to_string()
-                        .starts_with("Managed ledger is not physically drained")
-                );
-                drop(error);
-                println!("{READY}");
-                std::io::stdout().flush().unwrap();
-                let mut line = String::new();
-                std::io::stdin().lock().read_line(&mut line).unwrap();
-                assert_eq!(line.trim(), "exit");
-                std::process::exit(1);
-            }
-
-            let root = tempfile::tempdir().unwrap();
-            let workspace = PathBuf::from(config(root.path()).workspace_dir);
-            let test = concat!(
-                module_path!(),
-                "::an_undrained_shutdown_holds_the_workspace_until_process_exit"
-            )
-            .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
-            .unwrap();
-            let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", test, "--nocapture"])
-                .env(CHILD_ROOT, root.path())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-            timeout(WAIT, async {
-                loop {
-                    let line = lines
-                        .next_line()
-                        .await
-                        .unwrap()
-                        .expect("child exited without reporting undrained shutdown");
-                    if line.contains(READY) {
-                        break;
-                    }
-                }
-            })
-            .await
-            .unwrap();
-            assert_lease_held(&workspace).await;
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(b"exit\n")
-                .await
-                .unwrap();
-            let exit = timeout(WAIT, child.wait()).await.unwrap().unwrap();
-            assert_eq!(exit.code(), Some(1));
-
-            // The lock directory survives exit. Takeover uses the shipping stale-holder rule.
-            let lease = timeout(
-                WAIT,
-                acquire_workspace_lease(
-                    &workspace,
-                    WorkspaceLeaseOptions {
-                        stale_ms: Some(2000),
-                        ..Default::default()
-                    },
-                ),
-            )
-            .await
-            .expect("a new controller could not take over an exited holder")
-            .unwrap();
-            #[cfg(windows)]
-            assert_sqlite_handle_released(
-                &workspace
-                    .join("transcript-ledgers")
-                    .join(CHAT)
-                    .join("ledger.sqlite"),
-            );
-            lease.release().await.unwrap();
-        })
+        .run_until(terminal_close_failure_evidence())
         .await;
+}
+
+pub(super) async fn terminal_close_failure_evidence() -> ShutdownEvidence {
+    const CHILD_ROOT: &str = "GARCON_PHYSICAL_DRAIN_TEST_ROOT";
+    const ENTERED: &str = "undrained-shutdown-entered-close";
+    const READY: &str = "undrained-shutdown-error-dropped";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let root = PathBuf::from(root);
+        let recorder = Recorder::shared();
+        let _loop_marker = recorder.mark_controller_loop();
+        let controller = start_managed_controller(&root, 10).await;
+        let gate = serving_gate(&controller, &root).await;
+        let (key, _) = seed_writer(&gate, CHAT).await;
+        let pin = gate.store.pin_installed(&key).unwrap();
+        let _refused = gate.store.hold_writer_statement_for_test(CHAT).unwrap();
+        drop(pin);
+        let mut hold = gate.store.hold_next_physical_close_for_test(CHAT).unwrap();
+        let driver = tokio::spawn(on_driver(async move {
+            wait_for_io_entry(&mut hold).await;
+            shutdown_child_barrier(ENTERED, "close");
+            hold.release();
+        }));
+        let error = controller.shutdown().await.unwrap_err();
+        driver.await.unwrap();
+        observed_physical_close(recorder, false).await;
+        assert!(
+            error
+                .to_string()
+                .starts_with("Managed ledger is not physically drained")
+        );
+        drop(error);
+        shutdown_child_barrier(READY, "exit");
+        std::process::exit(1);
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let workspace = PathBuf::from(config(root.path()).workspace_dir);
+    let test = concat!(
+        module_path!(),
+        "::an_undrained_shutdown_holds_the_workspace_until_process_exit"
+    )
+    .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+    .unwrap();
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", test, "--nocapture"])
+        .env(CHILD_ROOT, root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut input = child.stdin.take().unwrap();
+    async fn wait_for_child(
+        lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+        marker: &str,
+    ) -> Instant {
+        timeout(WAIT, async {
+            loop {
+                let line = lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("child exited without reporting undrained shutdown");
+                if line.contains(marker) {
+                    return Instant::now();
+                }
+            }
+        })
+        .await
+        .expect("terminal shutdown child did not reach its boundary")
+    }
+    let entered = wait_for_child(&mut lines, ENTERED).await;
+    input.write_all(b"close\n").await.unwrap();
+    let error_dropped = wait_for_child(&mut lines, READY).await;
+    assert_lease_held(&workspace).await;
+    let denied = Instant::now();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let released = Instant::now();
+    input.write_all(b"exit\n").await.unwrap();
+    drop(input);
+    let exit = timeout(WAIT, child.wait()).await.unwrap().unwrap();
+    assert_eq!(exit.code(), Some(1));
+    let retired = Instant::now();
+
+    // The lock directory survives exit. Takeover uses the shipping stale-holder rule.
+    let db = workspace
+        .join("transcript-ledgers")
+        .join(CHAT)
+        .join("ledger.sqlite");
+    let (acquired, reopened) = claim_and_reopen(
+        &workspace,
+        &db,
+        WorkspaceLeaseOptions {
+            stale_ms: Some(2000),
+            ..Default::default()
+        },
+    )
+    .await;
+    ShutdownEvidence {
+        scenario: ShutdownScenario::TerminalCloseFailure { error_dropped },
+        entered,
+        denied,
+        released,
+        retired,
+        acquired,
+        reopened,
+    }
+}
+
+pub(super) async fn capture_shutdown(mut save: impl FnMut(ShutdownEvidence)) {
+    save(shutdown_writer_evidence(false).await);
+    save(shutdown_writer_evidence(true).await);
+    save(startup_unwind_evidence().await);
+    save(terminal_close_failure_evidence().await);
+}
+
+fn shutdown_child_barrier(marker: &str, command: &str) {
+    println!("{marker}");
+    std::io::stdout().flush().unwrap();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), command);
 }
 
 #[tokio::test]
