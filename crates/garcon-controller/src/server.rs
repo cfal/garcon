@@ -113,6 +113,7 @@ pub struct Controller {
     lease: ControllerLease,
     lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
+    shutting_down: Rc<Cell<bool>>,
     logger: Rc<dyn Logger>,
 }
 
@@ -392,6 +393,7 @@ impl Controller {
             lease: startup.lease,
             lease_lost,
             fatal_shutdown,
+            shutting_down,
             logger,
         })
     }
@@ -430,7 +432,7 @@ impl Controller {
     }
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
-        self.resources.shutting_down.set(true);
+        self.shutting_down.set(true);
         self.cli_listener.stop.cancel();
         let cleanup = self
             .resources
