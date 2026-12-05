@@ -15,6 +15,7 @@ mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::store) enum CheckoutReason {
+    EvictIdle,
     Close,
     Delete,
     HandoffFull,
@@ -172,7 +173,7 @@ impl TranscriptLedgerStore {
         }
         cache
             .managed_mut()?
-            .start_checkout(key, CheckoutReason::Close)
+            .start_checkout(key, CheckoutReason::EvictIdle)
             .map(Some)
     }
 
@@ -270,6 +271,7 @@ impl TranscriptLedgerStore {
                 cache
                     .open_failures
                     .get(chat_id)
+                    .or(slot.close_failure.as_ref())
                     .map(|failure| failure.fenced(chat_id))
             }) {
                 return Err(failure);
@@ -375,6 +377,7 @@ impl TranscriptLedgerStore {
         }
         let slot = residency.slot_mut(&ticket.key)?;
         let reason = slot.checkout(ticket)?.reason;
+        let physical_attempt = outcome.is_some();
         let result = match outcome.map(CloseOutcome::into_close_attempt).transpose() {
             Ok(
                 None
@@ -392,10 +395,7 @@ impl TranscriptLedgerStore {
             }
             Ok(Some(ConnectionCloseAttempt::Failed { entry, failure })) => {
                 cache.failed_close.insert(chat_id.into(), *entry);
-                cache.open_failures.insert(
-                    chat_id.into(),
-                    SharedLedgerFailure::new(Box::new(failure.clone())),
-                );
+                slot.close_failure = Some(SharedLedgerFailure::new(Box::new(failure.clone())));
                 Err(Box::new(failure) as Box<dyn std::error::Error>)
             }
             Err(failure) => {
@@ -406,6 +406,9 @@ impl TranscriptLedgerStore {
                 Err(failure.to_error())
             }
         };
+        if result.is_ok() && physical_attempt && reason == CheckoutReason::Close {
+            slot.close_failure = None;
+        }
         if result.is_ok() && reason == CheckoutReason::Delete {
             slot.checkout_mut(ticket)?.phase = CheckoutPhase::Closed;
         } else {

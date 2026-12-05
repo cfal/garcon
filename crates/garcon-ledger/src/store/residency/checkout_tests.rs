@@ -1,5 +1,119 @@
 use super::*;
 use crate::store::residency::tests::managed;
+use crate::{errors::safe_fence_diagnostic, sqlite_operations::SqliteError};
+
+#[tokio::test]
+async fn passive_checkpoint_failure_does_not_leave_a_close_fence() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        store
+            .read(key.chat_id(), |entry| {
+                use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+                entry
+                    .db
+                    .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                        AuthAction::Pragma {
+                            pragma_name: "wal_checkpoint",
+                            pragma_value: Some("PASSIVE"),
+                        } => Authorization::Deny,
+                        _ => Authorization::Allow,
+                    }))?;
+                Ok(())
+            })
+            .unwrap();
+        drop(pin);
+        let ticket = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
+        let entry = store.take_entry(&ticket).unwrap().unwrap();
+        let outcome = store
+            .opener()
+            .unwrap()
+            .close_off_loop(key.clone(), entry)
+            .outcome()
+            .await;
+        assert!(matches!(outcome, CloseOutcome::ClosedCheckpointFailed(_)));
+        store.finish_close(&ticket, Some(outcome)).unwrap();
+        drop(store.ensure_open_pinned(&key).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn explicit_retry_clears_only_its_failed_physical_close_fence() {
+    managed(async |_, store| {
+        for (chat, read_fenced, write_fenced) in [
+            ("healthy", false, false),
+            ("write-fenced", false, true),
+            ("read-fenced", true, false),
+        ] {
+            let key = store.register_chat_key(chat).unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            let statement = store.hold_writer_statement_for_test(chat).unwrap();
+            if read_fenced {
+                store
+                    .read::<()>(chat, |_| Err("independent read fault".into()))
+                    .unwrap_err();
+            }
+            if write_fenced {
+                store
+                    .write::<()>(chat, |_| Err("independent write fault".into()))
+                    .unwrap_err();
+            }
+            drop(pin);
+            let opener = store.opener().unwrap();
+            let eviction = store.try_begin_idle_checkout(&key).unwrap().unwrap();
+            let entry = store.take_entry(&eviction).unwrap().unwrap();
+            let outcome = opener.close_off_loop(key.clone(), entry).outcome().await;
+            assert!(matches!(outcome, CloseOutcome::CloseFailed { .. }));
+            let busy = store.finish_close(&eviction, Some(outcome)).unwrap_err();
+            assert!(busy.is::<SqliteError>());
+            assert_eq!(
+                safe_fence_diagnostic(
+                    store
+                        .state
+                        .borrow()
+                        .connections
+                        .open_failure(chat)
+                        .unwrap()
+                        .as_ref()
+                )
+                .cause_code,
+                "SQLITE_BUSY"
+            );
+            assert!(store.try_begin_idle_checkout(&key).unwrap().is_none());
+
+            drop(statement);
+            let retry = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
+            let entry = store.take_entry(&retry).unwrap().unwrap();
+            let outcome = opener.close_off_loop(key.clone(), entry).outcome().await;
+            assert!(matches!(outcome, CloseOutcome::Closed));
+            store.finish_close(&retry, Some(outcome)).unwrap();
+            assert!(
+                store
+                    .state
+                    .borrow()
+                    .connections
+                    .open_failure(chat)
+                    .is_none()
+            );
+            if read_fenced {
+                assert!(
+                    store
+                        .ensure_open_pinned(&key)
+                        .await
+                        .err()
+                        .unwrap()
+                        .is::<LedgerError>()
+                );
+            } else {
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                assert_eq!(store.current_view_for_pin(&key, &pin).unwrap(), None);
+                assert_eq!(store.write(chat, |_| Ok(())).is_err(), write_fenced);
+            }
+        }
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn a_taken_checkout_cannot_be_cancelled_or_finished_twice() {
