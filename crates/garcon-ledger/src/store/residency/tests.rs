@@ -3,6 +3,7 @@ use std::path::Path;
 use futures::{FutureExt, poll};
 use tokio::task::LocalSet;
 
+use super::checkout::CheckoutTicket;
 use super::*;
 use crate::{
     contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
