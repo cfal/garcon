@@ -3,6 +3,7 @@ use std::{ffi::OsString, future::Future, rc::Rc, thread};
 use garcon_base::{
     log::create_logger,
     panic_containment::{PanicReport, contain_future, contain_sync},
+    runtime_thread::{SERVER_STACK_BYTES, build_server_runtime},
 };
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_executor::{Executor, ExecutorOptions};
@@ -11,7 +12,6 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use tokio::{
-    runtime::Builder,
     sync::{mpsc, oneshot, watch},
     task::{JoinError, JoinSet, LocalSet},
 };
@@ -51,6 +51,7 @@ impl ExecutorFacade {
     }
 
     pub fn subscribe_availability(&self) -> watch::Receiver<ExecutorAvailability> {
+        // Coalescing is valid for Local's single terminal transition, not for remote observers.
         let mut subscription = self.availability.clone();
         subscription.mark_unchanged();
         subscription
@@ -97,7 +98,7 @@ impl LocalIsland {
         options: LocalIslandOptions,
         resolve: CredentialResolver,
     ) -> Result<Self, OwnedExecutorError> {
-        Self::start_with(options, resolve, async |api| {
+        Self::start_with(options, resolve, Executor::start, async |api| {
             api.get_info(None).await.map(|_| ())
         })
         .await
@@ -111,12 +112,15 @@ impl LocalIsland {
         self.shutdown.join().await
     }
 
-    async fn start_with<F, Fut>(
+    async fn start_with<S, Start, F, Fut>(
         options: LocalIslandOptions,
         resolve: CredentialResolver,
+        start: S,
         verify: F,
     ) -> Result<Self, OwnedExecutorError>
     where
+        S: FnOnce(ExecutorOptions) -> Start + Send + 'static,
+        Start: Future<Output = ExecutorResult<Executor>> + 'static,
         F: FnOnce(Rc<dyn ExecutionRuntimeApi>) -> Fut + Send + 'static,
         Fut: Future<Output = ExecutorResult<()>> + 'static,
     {
@@ -136,14 +140,14 @@ impl LocalIsland {
         };
         let thread = thread::Builder::new()
             .name(THREAD_NAME.into())
+            .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
                 let _on_exit = on_exit;
                 contain_sync("local_island.thread", || {
-                    let driver = Builder::new_current_thread()
-                        .enable_all()
-                        .build()
+                    let driver = build_server_runtime()
                         .map_err(|error| OwnedExecutorError::from_local(Box::new(error)))?;
-                    LocalSet::new().block_on(&driver, run(options, reverse_send, inputs, verify))
+                    LocalSet::new()
+                        .block_on(&driver, run(options, reverse_send, inputs, start, verify))
                 })
                 .unwrap_or_else(|report| Err(log_failure(report)))
             })
@@ -178,10 +182,14 @@ struct ThreadInputs {
     work: mpsc::Receiver<Request>,
 }
 
-async fn run<Fut: Future<Output = ExecutorResult<()>>>(
+async fn run<
+    Start: Future<Output = ExecutorResult<Executor>>,
+    Fut: Future<Output = ExecutorResult<()>>,
+>(
     options: LocalIslandOptions,
     reverse: ReverseSender,
     inputs: ThreadInputs,
+    start: impl FnOnce(ExecutorOptions) -> Start,
     verify: impl FnOnce(Rc<dyn ExecutionRuntimeApi>) -> Fut,
 ) -> ShutdownResult {
     let ThreadInputs {
@@ -191,7 +199,7 @@ async fn run<Fut: Future<Output = ExecutorResult<()>>>(
         control,
         work,
     } = inputs;
-    let executor = Executor::start(ExecutorOptions {
+    let executor = start(ExecutorOptions {
         executor_id: LOCAL_EXECUTOR_ID.into(),
         project_base_path: options.project_base_path,
         terminal_runtime_id: None,

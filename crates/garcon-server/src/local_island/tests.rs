@@ -47,6 +47,54 @@ fn no_credentials() -> CredentialResolver {
     Arc::new(|_, _| panic!("unexpected credential lookup"))
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn island_and_blocking_pool_have_server_stack_size() {
+    struct Stacks;
+
+    impl Operation for Stacks {
+        const LANE: Lane = Lane::Control;
+        type Output = (usize, usize);
+
+        async fn run(self, _: Rc<dyn ExecutionRuntimeApi>) -> ExecutorResult<Self::Output> {
+            Ok((stack_size(), tokio::task::spawn_blocking(stack_size).await?))
+        }
+    }
+
+    fn stack_size() -> usize {
+        let mut attrs = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
+        let mut bytes = 0;
+        // SAFETY: pthread_self returns the caller's live thread. The first call
+        // initializes attrs on success; the remaining calls consume that value.
+        unsafe {
+            assert_eq!(
+                libc::pthread_getattr_np(libc::pthread_self(), attrs.as_mut_ptr()),
+                0
+            );
+            let mut attrs = attrs.assume_init();
+            let read = libc::pthread_attr_getstacksize(&attrs, &mut bytes);
+            assert_eq!(libc::pthread_attr_destroy(&mut attrs), 0);
+            assert_eq!(read, 0);
+        }
+        bytes
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let island = LocalIsland::start(options(root.path()).await, no_credentials())
+        .await
+        .unwrap();
+    let (thread, pool) = island.facade().call(Stacks).await.unwrap();
+    island.shutdown().await.unwrap();
+    assert!(
+        thread >= SERVER_STACK_BYTES,
+        "island reported {thread} stack bytes"
+    );
+    assert!(
+        pool >= SERVER_STACK_BYTES,
+        "blocking pool reported {pool} stack bytes"
+    );
+}
+
 #[tokio::test]
 async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
     timeout(LIMIT, async {
@@ -151,6 +199,7 @@ async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
 struct Hold {
     entered: oneshot::Sender<thread::ThreadId>,
     release: oneshot::Receiver<()>,
+    settled: oneshot::Sender<()>,
 }
 
 impl Operation for Hold {
@@ -161,11 +210,16 @@ impl Operation for Hold {
         assert_eq!(thread::current().name(), Some(THREAD_NAME));
         self.entered.send(thread::current().id()).unwrap();
         self.release.await?;
+        let _ = self.settled.send(());
         Ok(())
     }
 }
 
-type HeldCall = (oneshot::Sender<()>, JoinHandle<ShutdownResult>);
+struct HeldCall {
+    open: oneshot::Sender<()>,
+    result: JoinHandle<ShutdownResult>,
+    settled: oneshot::Receiver<()>,
+}
 
 async fn occupy_work(facade: &ExecutorFacade) -> Vec<HeldCall> {
     let mut calls = Vec::with_capacity(WORK_IN_FLIGHT);
@@ -173,12 +227,25 @@ async fn occupy_work(facade: &ExecutorFacade) -> Vec<HeldCall> {
     for _ in 0..WORK_IN_FLIGHT {
         let (entered, ready) = oneshot::channel();
         let (open, release) = oneshot::channel();
+        let (settled, done) = oneshot::channel();
         let facade = facade.clone();
-        let call = tokio::spawn(async move { facade.call(Hold { entered, release }).await });
+        let result = tokio::spawn(async move {
+            facade
+                .call(Hold {
+                    entered,
+                    release,
+                    settled,
+                })
+                .await
+        });
         let id = ready.await.unwrap();
         assert_ne!(id, thread::current().id());
         assert_eq!(*owning_thread.get_or_insert(id), id);
-        calls.push((open, call));
+        calls.push(HeldCall {
+            open,
+            result,
+            settled: done,
+        });
     }
     calls
 }
@@ -205,8 +272,11 @@ async fn saturated_work_does_not_block_control_and_shutdown_drains_before_off_ru
         let root = tempfile::tempdir().unwrap();
         let (arrived, at_exit) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
-        let island =
-            LocalIsland::start_with(options(root.path()).await, no_credentials(), async |_| {
+        let island = LocalIsland::start_with(
+            options(root.path()).await,
+            no_credentials(),
+            Executor::start,
+            async |_| {
                 AT_THREAD_EXIT.with_borrow_mut(|slot| {
                     *slot = Some(ExitWitness {
                         arrived: Some(arrived),
@@ -214,16 +284,17 @@ async fn saturated_work_does_not_block_control_and_shutdown_drains_before_off_ru
                     })
                 });
                 Ok(())
-            })
-            .await
-            .unwrap();
+            },
+        )
+        .await
+        .unwrap();
         let facade = island.facade().clone();
         let mut availability = facade.subscribe_availability();
         assert_eq!(*availability.borrow(), ExecutorAvailability::Ready);
         let mut work = occupy_work(&facade).await;
-        let (abandoned_release, abandoned_waiter) = work.pop().unwrap();
-        abandoned_waiter.abort();
-        assert!(abandoned_waiter.await.unwrap_err().is_cancelled());
+        let abandoned = work.pop().unwrap();
+        abandoned.result.abort();
+        assert!(abandoned.result.await.unwrap_err().is_cancelled());
         assert_eq!(facade.info().await.unwrap().executor_id, LOCAL_EXECUTOR_ID);
 
         let shutdown = tokio::spawn(island.shutdown());
@@ -234,12 +305,19 @@ async fn saturated_work_does_not_block_control_and_shutdown_drains_before_off_ru
             outcome(facade.info().await.unwrap_err()),
             AgentDeliveryOutcome::NotDispatched
         );
-        for (open, call) in work {
-            open.send(()).unwrap();
-            call.await.unwrap().unwrap();
+        for call in work {
+            call.open.send(()).unwrap();
+            call.result.await.unwrap().unwrap();
         }
         assert!(!shutdown.is_finished());
-        abandoned_release.send(()).unwrap();
+        abandoned
+            .open
+            .send(())
+            .expect("abandoned operation must still own its release gate");
+        abandoned
+            .settled
+            .await
+            .expect("the island must settle work after its waiter drops");
         availability.changed().await.unwrap();
         assert_eq!(*availability.borrow(), ExecutorAvailability::Disposed);
         at_exit.await.unwrap();
@@ -256,11 +334,13 @@ async fn post_start_failure_disposes_and_joins_before_returning() {
     timeout(LIMIT, async {
         let root = tempfile::tempdir().unwrap();
         let (disposed, observed) = oneshot::channel();
-        let (arrived, mut at_exit) = oneshot::channel();
+        let (arrived, at_exit) = oneshot::channel();
         let (release, gate) = std::sync::mpsc::channel();
-        release.send(()).unwrap();
-        let error =
-            LocalIsland::start_with(options(root.path()).await, no_credentials(), async |api| {
+        let mut startup = std::pin::pin!(LocalIsland::start_with(
+            options(root.path()).await,
+            no_credentials(),
+            Executor::start,
+            async |api| {
                 assert_eq!(thread::current().name(), Some(THREAD_NAME));
                 assert_eq!(api.availability(), ExecutorAvailability::Ready);
                 AT_THREAD_EXIT.with_borrow_mut(|slot| {
@@ -279,13 +359,63 @@ async fn post_start_failure_disposes_and_joins_before_returning() {
                     pending::<()>().await;
                 });
                 Err("fixture startup verification failed".into())
-            })
-            .await
-            .err()
-            .unwrap();
+            }
+        ));
+        assert!(futures::poll!(&mut startup).is_pending());
         observed.await.unwrap();
-        at_exit.try_recv().unwrap();
+        at_exit.await.unwrap();
+        assert!(
+            futures::poll!(&mut startup).is_pending(),
+            "startup returned before the rollback joined"
+        );
+        release.send(()).unwrap();
+        let error = startup.await.err().unwrap();
         assert_eq!(error.to_string(), "fixture startup verification failed");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn failed_executor_start_never_publishes_and_joins_the_island() {
+    timeout(LIMIT, async {
+        let root = tempfile::tempdir().unwrap();
+        let (arrived, at_exit) = oneshot::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let resolver = no_credentials();
+        let retained = Arc::downgrade(&resolver);
+        let verify =
+            async |_| -> ExecutorResult<()> { panic!("failed executor published readiness") };
+        let fail = async |_| -> ExecutorResult<Executor> {
+            assert_eq!(thread::current().name(), Some(THREAD_NAME));
+            AT_THREAD_EXIT.with_borrow_mut(|slot| {
+                *slot = Some(ExitWitness {
+                    arrived: Some(arrived),
+                    release: gate,
+                });
+            });
+            Err(std::io::Error::other("fixture executor start failed").into())
+        };
+        let mut startup = std::pin::pin!(LocalIsland::start_with(
+            options(root.path()).await,
+            resolver,
+            fail,
+            verify
+        ));
+        assert!(futures::poll!(&mut startup).is_pending());
+        at_exit.await.unwrap();
+        assert!(
+            futures::poll!(&mut startup).is_pending(),
+            "startup returned before the failed thread joined"
+        );
+        release.send(()).unwrap();
+        let error = startup.await.err().unwrap().into_local();
+        assert!(error.is::<std::io::Error>());
+        assert_eq!(error.to_string(), "fixture executor start failed");
+        assert!(
+            retained.upgrade().is_none(),
+            "failed startup left its reverse service alive"
+        );
     })
     .await
     .unwrap();
@@ -328,9 +458,14 @@ async fn a_dispatch_panic_retires_the_island_and_distinguishes_queued_work() {
             outcome(queued.await.unwrap().unwrap_err()),
             AgentDeliveryOutcome::NotDispatched
         );
-        for (_open, call) in work {
+        for HeldCall {
+            open: _release,
+            result,
+            ..
+        } in work
+        {
             assert_eq!(
-                outcome(call.await.unwrap().unwrap_err()),
+                outcome(result.await.unwrap().unwrap_err()),
                 AgentDeliveryOutcome::Unknown
             );
         }
@@ -485,7 +620,7 @@ async fn real_model_discovery_and_reverse_credentials_progress_during_drain() {
             kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
             api_provider_id: "fixture-provider".into(), endpoint_id: "fixture-endpoint".into(), revision: 2,
         };
-        let query = tokio::spawn({
+        let mut query = tokio::spawn({
             let facade = facade.clone();
             async move {
                 facade.call(CredentialedQuery(AgentEndpointSelection {
@@ -501,7 +636,10 @@ async fn real_model_discovery_and_reverse_credentials_progress_during_drain() {
         let shutdown = tokio::spawn(island.shutdown());
         facade.work.closed().await;
         release.send(()).unwrap();
-        inference.entered.await.unwrap();
+        tokio::select! {
+            arrived = inference.entered => arrived.unwrap(),
+            result = &mut query => panic!("credentialed request finished before it reached the model: {result:?}"),
+        }
         inference.release.send(()).unwrap();
         assert_eq!(query.await.unwrap(), "answer");
         assert!(!shutdown.is_finished(), "model discovery is still held");

@@ -286,12 +286,78 @@ mod tests {
     use super::*;
     use garcon_base::executor_disconnect::as_agent_call_error;
     use garcon_contract::{
-        agents::AgentModelOption, git_error::GitServiceErrorCode,
+        agents::AgentModelOption,
+        git_error::GitServiceErrorCode,
         project_resolution::ProjectUnavailableReason,
+        terminal::TerminalErrorCode,
+        tickets::{TicketActor, TicketPriority, TicketStatus},
     };
 
     fn round_trip(error: impl Error + 'static) -> Box<dyn Error> {
         OwnedExecutorError::from_local(Box::new(error)).into_local()
+    }
+
+    #[test]
+    fn ticket_conflicts_keep_the_current_ticket_and_comment() {
+        let actor = TicketActor::Executor {
+            executor_id: "fixture".into(),
+            declared_chat_id: None,
+        };
+        let at = "2030-01-02T09:00:00Z";
+        let ticket = Ticket {
+            id: "fixture-ticket".into(),
+            number: 1,
+            revision: 2,
+            title: "Current title".into(),
+            description: "Fixture".into(),
+            project: "test".into(),
+            status: TicketStatus::Open,
+            resolution: None,
+            priority: TicketPriority::P2,
+            labels: Vec::new(),
+            assignee: None,
+            parent_id: None,
+            created_at: at.into(),
+            updated_at: at.into(),
+            created_by: actor.clone(),
+        };
+        let comment = TicketComment {
+            id: "fixture-comment".into(),
+            ticket_id: ticket.id.clone(),
+            sequence: 1,
+            revision: 2,
+            body: Some("Current comment".into()),
+            deleted_at: None,
+            author: actor,
+            created_at: at.into(),
+            updated_at: at.into(),
+        };
+        let code = TicketErrorCode::try_from(ErrorCode::TICKET_COMMENT_REVISION_CONFLICT).unwrap();
+        let actual = round_trip(TicketDomainError::new(
+            code,
+            "Fixture conflict",
+            Some(ticket.clone()),
+            Some(comment.clone()),
+        ));
+        let actual = actual.downcast_ref::<TicketDomainError>().unwrap();
+        assert_eq!(
+            (actual.code, actual.status, actual.retryable),
+            (code, 409, false)
+        );
+        assert_eq!(actual.message, "Fixture conflict");
+        assert_eq!(actual.current_ticket.as_ref(), Some(&ticket));
+        assert_eq!(actual.current_comment.as_ref(), Some(&comment));
+    }
+
+    #[test]
+    fn terminal_errors_keep_their_concrete_class_and_status() {
+        let original = TerminalError::with_status(
+            TerminalErrorCode::TERMINAL_BACKPRESSURE,
+            "Fixture budget exhausted",
+            429,
+        );
+        let actual = round_trip(original.clone());
+        assert_eq!(actual.downcast_ref::<TerminalError>(), Some(&original));
     }
 
     #[test]

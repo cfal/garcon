@@ -1,6 +1,6 @@
 use std::{future::Future, pin::Pin, rc::Rc, sync::Arc};
 
-use garcon_base::errors::abort_error;
+use garcon_base::{errors::abort_error, log::create_logger, panic_containment::contain_future};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_executor::ExecutorIntegrationOptions;
 use garcon_interface::{
@@ -88,6 +88,8 @@ impl ReverseSender {
 impl ReverseReceiver {
     pub(super) fn service(mut self, resolve: CredentialResolver) -> JoinHandle<()> {
         tokio::spawn(async move {
+            // One lookup runs at a time. Cancellation or a dropped reply releases it;
+            // the queue bounds admission, not the resolver's service time.
             while let Some(mut call) = self.0.recv().await {
                 // This receiver belongs to one Local island. Only the host supplies the integration.
                 let origin = CredentialOrigin {
@@ -98,7 +100,18 @@ impl ReverseReceiver {
                     biased;
                     () = call.reply.closed() => continue,
                     () = signal.cancelled() => Err(OwnedExecutorError::from_local(abort_error())),
-                    result = async { resolve(origin, call.request).await } => result,
+                    result = contain_future("local_island.credential", async {
+                        resolve(origin, call.request).await
+                    }) => match result {
+                        Ok(result) => result,
+                        Err(report) => {
+                            report.log(&create_logger("local-island"), "Local credential lookup failed");
+                            Err(OwnedExecutorError::delivery(
+                                AgentDeliveryOutcome::Unknown,
+                                "Local credential lookup failed.",
+                            ))
+                        }
+                    },
                 };
                 let _ = call.reply.send(result);
             }
@@ -123,10 +136,64 @@ fn lost_reply() -> OwnedExecutorError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_base::executor_disconnect::as_agent_call_error;
     use garcon_contract::agent_execution::{
         AgentCredentialReference, AgentCredentialReferenceKind,
     };
     use std::{future::pending, time::Duration};
+
+    async fn request(send: &ReverseSender, revision: i64) -> oneshot::Receiver<CredentialResult> {
+        let (reply, requested) = oneshot::channel();
+        assert!(
+            send.0
+                .send(CredentialCall {
+                    integration_id: "fixture".into(),
+                    request: AgentResolveCredentialRequest {
+                        reference: AgentCredentialReference {
+                            kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                            api_provider_id: "fixture".into(),
+                            endpoint_id: "endpoint".into(),
+                            revision,
+                        },
+                        signal: Default::default(),
+                    },
+                    reply,
+                })
+                .await
+                .is_ok()
+        );
+        requested
+    }
+
+    #[tokio::test]
+    async fn a_panicking_lookup_only_fails_its_own_request() {
+        let (send, receive) = channel();
+        let servicing = receive.service(Arc::new(|origin, request| {
+            assert_eq!(origin.executor_id(), LOCAL_EXECUTOR_ID);
+            assert_eq!(origin.integration_id(), "fixture");
+            assert_ne!(request.reference.revision, 1, "synthetic resolver panic");
+            Box::pin(async {
+                Ok(Some(AgentResolvedCredential {
+                    kind: "api-key".into(),
+                    value: "fixture-key".into(),
+                }))
+            })
+        }));
+        let first = request(&send, 1)
+            .await
+            .await
+            .unwrap()
+            .err()
+            .unwrap()
+            .into_local();
+        let first = as_agent_call_error(first.as_ref()).unwrap();
+        assert_eq!(first.outcome, AgentDeliveryOutcome::Unknown);
+        assert_eq!(first.message, "Local credential lookup failed.");
+        let second = request(&send, 2).await.await.unwrap().unwrap().unwrap();
+        assert_eq!(second.value, "fixture-key");
+        drop(send);
+        servicing.await.unwrap();
+    }
 
     #[tokio::test]
     async fn losing_the_island_waiter_does_not_leave_reverse_drain_waiting_on_a_read() {
@@ -140,25 +207,7 @@ mod tests {
                 pending().await
             })
         }));
-        let (reply, requested) = oneshot::channel();
-        assert!(
-            send.0
-                .send(CredentialCall {
-                    integration_id: "fixture".into(),
-                    request: AgentResolveCredentialRequest {
-                        reference: AgentCredentialReference {
-                            kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
-                            api_provider_id: "fixture".into(),
-                            endpoint_id: "endpoint".into(),
-                            revision: 1,
-                        },
-                        signal: Default::default(),
-                    },
-                    reply,
-                })
-                .await
-                .is_ok()
-        );
+        let requested = request(&send, 1).await;
         arrived.await.unwrap();
         drop(requested);
         drop(send);
