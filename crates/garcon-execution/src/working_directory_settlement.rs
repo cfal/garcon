@@ -12,7 +12,7 @@ use garcon_contract::{
     project_resolution::ProjectResolution, ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::resources::ExecutorCallOptions;
-use garcon_ledger::contracts::TranscriptViewId;
+use garcon_ledger::{contracts::TranscriptViewId, store::in_ledger_callback};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -181,12 +181,14 @@ impl WorkingDirectorySettlementPort for WorkingDirectorySettler {
             // An uncertain save can publish its candidate path without changing the owner or view.
             if let Some((_, view_id)) = owned_binding()? {
                 // The exact producer is still live, so its pin covers this synchronous append.
-                self.ports.append_failure_notice(
-                    chat_id,
-                    &view_id,
-                    "Working directory not saved",
-                    &failure,
-                )?;
+                in_ledger_callback(|| {
+                    self.ports.append_failure_notice(
+                        chat_id,
+                        &view_id,
+                        "Working directory not saved",
+                        &failure,
+                    )
+                })?;
             }
             Ok(WorkingDirectorySettlement::Failed { message: failure })
         };

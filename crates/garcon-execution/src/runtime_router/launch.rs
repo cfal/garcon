@@ -314,7 +314,8 @@ impl RegisteredTurnRunner {
         let result = async {
             let pin = self.pin_for_launch(&launch).await?;
             Self::assert_admission(&options)?;
-            let current = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
+            let current =
+                require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             if current.agent_ownership_epoch != entry.agent_ownership_epoch
                 || current.agent_id != entry.agent_id
                 || current.executor_id != entry.executor_id
@@ -439,7 +440,9 @@ impl RegisteredTurnRunner {
         launch: &PendingLaunch<'_>,
     ) -> ExecutionOperationResult<Option<LedgerPin>> {
         match &launch.ledger {
-            LaunchLedger::Unpinned(key) => Ok(Some(self.options.ledger.ensure_open_pinned(key).await?)),
+            LaunchLedger::Unpinned(key) => {
+                Ok(Some(self.options.ledger.ensure_open_pinned(key).await?))
+            }
             LaunchLedger::Prepared(_) => Ok(None),
         }
     }
@@ -455,7 +458,8 @@ impl RegisteredTurnRunner {
                 adoption
                     .ensure(
                         key,
-                        admission_signal(options).map(garcon_ledger::store::TranscriptReadSignal::new),
+                        admission_signal(options)
+                            .map(garcon_ledger::store::TranscriptReadSignal::new),
                     )
                     .await?;
             }

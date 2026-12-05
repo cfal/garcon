@@ -74,7 +74,7 @@ async fn fixture(
     behavior: Adoption,
 ) -> (
     CommandSupport,
-    TranscriptLedgerStore,
+    Rc<TranscriptLedgerStore>,
     Rc<Adopter>,
     TranscriptViewId,
 ) {
@@ -95,8 +95,13 @@ async fn fixture(
         }
         chats.add_chat(entry).unwrap();
     }
-    let transcripts =
-        TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap();
+    let transcripts = Rc::new(
+        TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    let parent_key = transcripts.register_chat_key(PARENT).unwrap();
+    let child_key = transcripts.register_chat_key(CHILD).unwrap();
+    assert!(transcripts.probe_existing_pinned(&child_key).await.unwrap().is_none());
+    let _pin = transcripts.ensure_open_pinned(&parent_key).await.unwrap();
     let parent = transcripts
         .initialize_current_view(
             PARENT,

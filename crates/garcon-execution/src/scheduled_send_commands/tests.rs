@@ -101,7 +101,12 @@ impl LockedScheduledSend for Fixture {
     }
 
     async fn current_view(&self, chat: &str) -> ExecutionOperationResult<String> {
-        Ok(self.support.current_transcript_view(chat).await?.view_id.to_string())
+        Ok(self
+            .support
+            .current_transcript_view(chat)
+            .await?
+            .view_id
+            .to_string())
     }
 
     async fn assert_current_view(&self, chat: &str, view: &str) -> ExecutionOperationResult<()> {

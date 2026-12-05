@@ -15,14 +15,100 @@ use garcon_execution::{
     },
 };
 use garcon_interface::resources::ExecutorCallOptions;
-use garcon_ledger::storage_gate::Recorder;
+use garcon_ledger::{service::RetiredPermissionControl, storage_gate::Recorder};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
-    super::{Fixture, START},
+    super::{Fixture, START, http_queue},
     wire::{check_frame, row_content, verify_rows},
     *,
 };
+
+#[tokio::test]
+async fn reports_a_definitely_undelivered_permission_when_pinned_claim_restoration_fails() {
+    use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            f.provider.request_permission.set(true);
+            let (turn, finish_run) = http_queue::start_held_run(&f).await;
+            let occurrence = "synthetic-permission";
+            let instance = http_queue::control(&f).await["serverInstanceId"].clone();
+            f.ledger
+                .fail_next_permission_restore_read_for_test(RetiredPermissionControl {
+                    chat_id: CHAT.into(),
+                    view_id: f.view.clone(),
+                    run_id: turn.clone(),
+                    permission_occurrence_id: occurrence.into(),
+                });
+            let (entered, wait_entered) = oneshot::channel();
+            let (release, wait_release) = oneshot::channel();
+            f.provider
+                .before_permission_response
+                .set(Some(Box::new(move || {
+                    Box::pin(async move {
+                        entered.send(()).unwrap();
+                        wait_release.await?;
+                        Err(AgentCallError::new(
+                            AgentDeliveryOutcome::NotDispatched,
+                            "Synthetic executor refusal before permission delivery",
+                        )
+                        .into())
+                    })
+                })));
+            let request = json!({
+                "clientRequestId": "pinned-permission-decision", "chatId": CHAT,
+                "permissionOccurrenceId": occurrence, "allow": true, "alwaysAllow": false,
+                "control": { "serverInstanceId": instance, "chatId": CHAT,
+                    "runId": turn, "permissionOccurrenceId": occurrence },
+            });
+            let decide = f.http("POST", "permissions/decision", request.clone());
+            let key = f.ledger.capture_chat_key(CHAT).unwrap();
+            let (first, ()) = timeout(WAIT, async {
+                tokio::join!(decide, async {
+                    wait_entered.await.unwrap();
+                    f.store.evict_if_idle(&key).await.unwrap();
+                    drop(f.store.pin_installed(&key).unwrap());
+                    release.send(()).unwrap();
+                })
+            })
+            .await
+            .unwrap();
+            let replay = f.http("POST", "permissions/decision", request).await;
+            assert_eq!(
+                (first.0, &first.2["errorCode"], &first.2["retryable"]),
+                (
+                    503,
+                    &json!("PERMISSION_DECISION_NOT_DELIVERED"),
+                    &json!(true)
+                ),
+                "{}",
+                first.2
+            );
+            assert_eq!(
+                (replay.0, &replay.2["errorCode"]),
+                (409, &json!("PERMISSION_NOT_ACTIONABLE")),
+                "{}",
+                replay.2
+            );
+            assert!(f.provider.decisions.borrow().is_empty());
+            let db = Connection::open_with_flags(&f.db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let permission_rows: String = db
+                .query_row(
+                    "SELECT group_concat(kind, ',') FROM (SELECT kind FROM transcript_rows
+                 WHERE view_id = ? AND kind LIKE 'permission-%' ORDER BY ordinal)",
+                    [f.view.as_str()],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(permission_rows, "permission-requested");
+            db.close().unwrap();
+            finish_run.send(()).unwrap();
+            f.close().await;
+        })
+        .await;
+}
 
 struct CwdPorts {
     store: Rc<TranscriptLedgerStore>,
@@ -35,16 +121,21 @@ struct CwdPorts {
 #[async_trait(?Send)]
 impl WorkingDirectoryPorts for CwdPorts {
     fn get_chat(&self, chat: &str) -> Option<WorkingDirectoryBinding> {
-        self.chats.get_chat(chat).map(|chat| WorkingDirectoryBinding {
-            agent_id: chat.agent_id,
-            executor_id: chat.executor_id.as_option().cloned(),
-            epoch: chat.agent_ownership_epoch,
-            project_path: chat.project_path,
-        })
+        self.chats
+            .get_chat(chat)
+            .map(|chat| WorkingDirectoryBinding {
+                agent_id: chat.agent_id,
+                executor_id: chat.executor_id.as_option().cloned(),
+                epoch: chat.agent_ownership_epoch,
+                project_path: chat.project_path,
+            })
     }
 
     fn existing_view_id(&self, chat: &str) -> ExecutionOperationResult<Option<TranscriptViewId>> {
-        Ok(self.store.existing_current_view(chat)?.map(|view| view.view_id))
+        Ok(self
+            .store
+            .existing_current_view(chat)?
+            .map(|view| view.view_id))
     }
 
     async fn inspect(
@@ -75,12 +166,16 @@ impl WorkingDirectoryPorts for CwdPorts {
         title: &str,
         content: &str,
     ) -> ExecutionOperationResult<()> {
-        self.ledger.append_notice(chat, view, TranscriptNoticeInput {
-            title: Some(title),
-            content,
-            detail: None,
-            at: None,
-        })?;
+        self.ledger.append_notice(
+            chat,
+            view,
+            TranscriptNoticeInput {
+                title: Some(title),
+                content,
+                detail: None,
+                at: None,
+            },
+        )?;
         Ok(())
     }
 }
@@ -161,6 +256,49 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
 const COLD: &str = "1111111111111113";
 const NEXT: &str = "Synthetic row immediately after the embedded start command";
 
+async fn seed(gate: &Gate<'_>, chat: &str) -> TranscriptViewId {
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(chat).unwrap(),
+        AGENT.into(),
+        MODEL.into(),
+        gate.root.to_str().unwrap().into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry.entry.agent_ownership_epoch = format!("synthetic-{chat}");
+    entry
+        .entry
+        .agent_settings_by_id
+        .insert(AGENT.into(), settings());
+    let established = session();
+    entry.entry.agent_session_id = Some(established.agent_session_id.clone());
+    entry.entry.native_session = established.native_session.clone();
+    let registry = gate.controller.chats().registry();
+    assert!(registry.add_chat(entry).unwrap());
+    registry.flush().await.unwrap();
+    let key = gate.store.capture_chat_key(chat).unwrap();
+    let _pin = gate.store.ensure_open_pinned(&key).await.unwrap();
+    gate.store
+        .initialize_current_view(
+            chat,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &[LedgerRowDraft {
+                    at: AT.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Session {
+                        detail: established,
+                    },
+                }],
+            },
+        )
+        .unwrap()
+        .view_id
+}
+
 #[tokio::test]
 #[ignore = "uses the exclusive storage gate recorder"]
 async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
@@ -194,9 +332,9 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
                 client: Client::register(controller.address).await,
                 logs,
             };
-            let source = gate.seed(CHAT).await;
-            let healthy = gate.seed(HEALTHY_CHAT).await;
-            let cold = gate.seed(COLD).await;
+            let source = seed(&gate, CHAT).await;
+            let healthy = seed(&gate, HEALTHY_CHAT).await;
+            let cold = seed(&gate, COLD).await;
             let key = gate.store.capture_chat_key(COLD).unwrap();
             gate.store.evict_if_idle(&key).await.unwrap();
             assert!(gate.store.pin_installed(&key).is_err());
@@ -277,7 +415,10 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
             assert!(rows.iter().any(|row| super::super::notice_value(row)
                 .is_some_and(|notice| notice["phase"] == "starting-agent")));
             let child_key = gate.store.capture_chat_key(&child.chat).unwrap();
+            let source_key = gate.store.capture_chat_key(CHAT).unwrap();
+            gate.store.evict_if_idle(&source_key).await.unwrap();
             gate.store.evict_if_idle(&child_key).await.unwrap();
+            drop(gate.store.pin_installed(&source_key).unwrap());
             drop(gate.store.pin_installed(&child_key).unwrap());
 
             let occurrence = "synthetic-permission";

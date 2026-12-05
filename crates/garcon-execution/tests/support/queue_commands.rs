@@ -199,9 +199,10 @@ async fn command_fixture(
     let coordinator_ids = new_id.clone();
     let (queue, ports) = fixture_with_ids("receipt", move || coordinator_ids());
     ports.ready.set(false);
-    let transcripts = Rc::new(
-        TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default())?,
-    );
+    let transcripts = Rc::new(TranscriptLedgerStore::new_managed(
+        path.to_str().unwrap(),
+        Default::default(),
+    )?);
     transcripts.register_chat_key(CHAT)?;
     let commands = Rc::new(QueueCommands {
         support: CommandSupport {
