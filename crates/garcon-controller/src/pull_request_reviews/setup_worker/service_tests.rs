@@ -84,6 +84,11 @@ async fn shutdown(reviews: &PullRequestReviewsRuntime) {
     reviews.close().await;
 }
 
+async fn wait_for_scan_to_settle(reviews: &PullRequestReviewsRuntime) {
+    let scanner = &reviews.service().unwrap().scanner;
+    until(|| scanner.is_idle_for_test()).await;
+}
+
 fn update(repository: &PullRequestReviewRepository, destination: Value, changes: Value) -> Value {
     let mut settings = serde_json::to_value(&repository.input.settings).unwrap();
     settings
@@ -560,7 +565,7 @@ async fn invalidates_a_completed_review_immediately_when_its_chat_is_deleted() {
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         let text = format!("No findings.\n\n{}", review(HEAD));
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &text).await;
-        settle().await;
+        wait_for_scan_to_settle(&fixture.reviews).await;
         let before = fixture.reviews.snapshot(&access()).await.unwrap().revision;
         assert!(latest_run(&fixture).await.unwrap().chat_available);
         fixture.invalidated.borrow_mut().clear();
@@ -1013,7 +1018,7 @@ async fn keeps_an_unknown_post_on_its_original_executor_until_reconciliation() {
 #[tokio::test]
 async fn retries_failed_archival_on_the_next_successful_scan() {
     on_local_set(async {
-        let (root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({})).await;
         let first_attempt = fixture.archive.gated(Some("Transient archive failure"));
         fixture.reviews.start().unwrap();
@@ -1027,24 +1032,33 @@ async fn retries_failed_archival_on_the_next_successful_scan() {
             .unwrap();
         first_attempt.started().await;
         first_attempt.release();
-        settle().await;
-        let store = PullRequestReviewStore::open(root.path()).unwrap();
-        let archived = || {
-            store
-                .get_run(&run.id)
+        wait_for_scan_to_settle(&fixture.reviews).await;
+        let archived = async || {
+            let id = run.id.clone();
+            fixture
+                .reviews
+                .storage_for_test()
+                .db()
+                .reserve_settlement(
+                    garcon_stores::pull_request_reviews::database::NormalPayload::Small,
+                )
+                .await
+                .unwrap()
+                .read(move |store| store.run(&id))
+                .unwrap()
+                .await
                 .unwrap()
                 .unwrap()
-                .run
                 .payload
                 .chat_archived
         };
-        assert!(!archived());
+        assert!(!archived().await);
         fixture
             .reviews
             .scan(&access(), Some(&repository.id))
             .await
             .unwrap();
-        until(archived).await;
+        until_async(archived).await;
         assert_eq!(*fixture.archive.calls.borrow(), ["chat-1", "chat-1"]);
         shutdown(&fixture.reviews).await;
     })
