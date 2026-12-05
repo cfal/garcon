@@ -6,7 +6,11 @@ use tokio::{task::JoinHandle, time::timeout};
 
 use super::{
     super::{
-        super::endpoint_coordinator::OpenCodeForkOptions, single_query::OpenCodeSingleQueryRequest,
+        super::{
+            endpoint_coordinator::OpenCodeForkOptions,
+            sse_events::{OpenCodeSseFrameTooLarge, read_sdk_events_with_limit},
+        },
+        single_query::OpenCodeSingleQueryRequest,
     },
     abort::{Published, completion, connect, response, stream_for},
     *,
@@ -333,6 +337,90 @@ async fn publishes_exactly_one_failure_when_a_provider_error_terminal_races_the_
             published.assert_terminal("running", Some(EXITED));
             published.assert_text(&[]);
             assert!(retired.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_oversized_event_fails_all_active_turns_and_retires_the_shared_instance() {
+    LocalSet::new()
+        .run_until(async {
+            let mut first = ScriptedEndpoint::new();
+            let mut second = ScriptedEndpoint::new();
+            let runtime = runtime(&[&first.instance, &second.instance]);
+            let connected = br#"data: {"payload":{"type":"server.connected"}}"#;
+            let limit = connected.len();
+            let (chunks, stream) = mpsc::unbounded_channel();
+            let stream = stream::unfold(stream, |mut stream| async move {
+                stream
+                    .recv()
+                    .await
+                    .map(|chunk| (Ok::<Vec<u8>, std::io::Error>(chunk), stream))
+            });
+            first
+                .instance
+                .client
+                .event_stream
+                .set(Some(read_sdk_events_with_limit(
+                    stream,
+                    AbortSignal::new(),
+                    limit,
+                )));
+            chunks
+                .send([connected.as_slice(), b"\n\n"].concat())
+                .unwrap();
+
+            let primary = Published::default();
+            let primary_turn = primary.resume(&runtime, "primary");
+            let primary_prompt = first.request(OpenCodeRequest::SessionPrompt).await;
+            let peer = Published::default();
+            let mut start = peer.start("peer");
+            start.execution.chat_id = "peer-chat".to_owned();
+            let peer_turn = spawn_local({
+                let runtime = runtime.clone();
+                async move {
+                    runtime
+                        .run_turn(OpenCodeResumeRequest {
+                            agent_session_id: "peer-session".to_owned(),
+                            start,
+                        })
+                        .await
+                }
+            });
+            let peer_prompt = first.request(OpenCodeRequest::SessionPrompt).await;
+            assert!(runtime.mark_temporarily_unavailable("synthetic cooldown".to_owned(), None));
+
+            chunks.send(vec![b'x'; limit]).unwrap();
+            chunks.send(vec![b'x']).unwrap();
+            for (published, id, turn, prompt) in [
+                (&primary, "primary", primary_turn, primary_prompt),
+                (&peer, "peer", peer_turn, peer_prompt),
+            ] {
+                let failure = timeout(Duration::from_secs(2), turn)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap_err();
+                assert!(
+                    error_of::<OpenCodeSseFrameTooLarge>(failure.as_ref()).is_some(),
+                    "{failure}"
+                );
+                published.assert_terminal(id, Some(&failure.to_string()));
+                assert!(prompt.signal.aborted());
+            }
+            assert_eq!(first.instance.closed.get(), 1);
+            assert!(runtime.get_client_if_initialized().is_none());
+            assert!(!runtime.is_temporarily_unavailable());
+            assert!(second.instance.client.subscriptions.borrow().is_empty());
+
+            let replacement = Published::default();
+            let successor = replacement.resume(&runtime, "replacement");
+            finish_prompt(second.request(OpenCodeRequest::SessionPrompt).await);
+            successor.await.unwrap().unwrap();
+            replacement.assert_terminal("replacement", None);
+            assert_eq!(primary.terminal_count(), 1);
+            assert_eq!(peer.terminal_count(), 1);
+            runtime.shutdown().await;
         })
         .await;
 }
