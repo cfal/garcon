@@ -421,7 +421,10 @@ async fn lost_checkout_return_settles_without_proving_a_close_or_admitting_reuse
             assert!(error(store.ensure_open_pinned(&key).await).is::<LedgerError>());
             let drain = store.begin_ledger_drain(DrainMode::Shutdown).unwrap();
             store.wait_for_ledger_transfers(&drain).await.unwrap();
-            assert_eq!(store.ledger_drain_keys(&drain).unwrap(), [key.clone()]);
+            assert_eq!(
+                store.ledger_drain_keys(&drain).unwrap(),
+                std::slice::from_ref(&key)
+            );
             let close = store.begin_drain_checkout(&drain, &key).unwrap();
             store.wait_checkout(&close).await.unwrap();
             assert!(error(store.take_entry(&close)).is::<LedgerError>());

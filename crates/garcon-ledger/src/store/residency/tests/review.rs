@@ -145,7 +145,7 @@ async fn reset_reclaims_a_prospect_after_a_failed_release_is_physically_closed()
         let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
         store.wait_for_ledger_transfers(&reset).await.unwrap();
         let keys = store.ledger_drain_keys(&reset).unwrap();
-        assert_eq!(keys, [key.clone()]);
+        assert_eq!(keys, std::slice::from_ref(&key));
         {
             let state = store.state.borrow();
             let cache = &state.connections;

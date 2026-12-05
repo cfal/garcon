@@ -312,9 +312,9 @@ async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
                 .is_none()
         );
         assert!(!store.state.borrow().fences.has_read_failure("prospective"));
-        drop(store.ensure_open_pinned(next.key()).await.unwrap());
+        let pin = store.ensure_open_pinned(next.key()).await.unwrap();
         store.write("prospective", |_| Ok(())).unwrap();
-        drop((old, next, statement));
+        drop((pin, old, next, statement));
         store.close_managed_chat(&retained).await.unwrap();
     })
     .await;
