@@ -1,4 +1,5 @@
 mod bounded_readers;
+mod bulk_staging;
 mod direct;
 mod existing_readers;
 mod handoff_full;
