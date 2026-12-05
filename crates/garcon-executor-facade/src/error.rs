@@ -144,11 +144,12 @@ impl OwnedExecutorError {
         }
     }
 
-    pub(super) fn delivery(outcome: AgentDeliveryOutcome, message: &'static str) -> Self {
+    pub fn delivery(outcome: AgentDeliveryOutcome, message: impl Into<String>) -> Self {
         Self(Box::new(AgentCallError::new(outcome, message)))
     }
 
-    pub(super) fn shared_reason(self: &Arc<Self>) -> SharedDiagnosticError {
+    /// Rebuilds a thread-affine diagnostic on the thread that will consume it.
+    pub fn shared_reason(self: &Arc<Self>) -> SharedDiagnosticError {
         let error = self.0.as_ref();
         let metadata = if let Some(error) = error.downcast_ref::<OwnedDomain>() {
             ErrorMetadata::coded(error.kind.name(), error.code.as_str())

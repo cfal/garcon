@@ -1470,6 +1470,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-executor-facade"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "garcon-base",
+ "garcon-contract",
+ "garcon-interface",
+ "tokio-util",
+]
+
+[[package]]
 name = "garcon-http"
 version = "0.0.0"
 dependencies = [
@@ -1711,6 +1722,7 @@ dependencies = [
  "garcon-controller",
  "garcon-execution",
  "garcon-executor",
+ "garcon-executor-facade",
  "garcon-http",
  "garcon-interface",
  "garcon-ipc",

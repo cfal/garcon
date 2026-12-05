@@ -1,12 +1,11 @@
 mod abort;
-mod error;
+mod model_discovery;
 mod request;
 mod reverse_credentials;
 mod runtime;
 mod services;
 mod shutdown;
 
-pub use abort::ExecutorAbortSignal;
-pub use error::OwnedExecutorError;
-pub use reverse_credentials::{CredentialOrigin, CredentialResolver};
-pub use runtime::{ExecutorFacade, LocalIsland, LocalIslandOptions};
+use garcon_executor_facade::OwnedExecutorError;
+
+pub use runtime::{LocalIsland, LocalIslandOptions};

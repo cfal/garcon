@@ -1,0 +1,17 @@
+[package]
+name = "garcon-executor-facade"
+version = "0.0.0"
+description = "Owned controller-side handles for executor services."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+garcon-base.workspace = true
+garcon-contract.workspace = true
+garcon-interface.workspace = true
+tokio-util.workspace = true

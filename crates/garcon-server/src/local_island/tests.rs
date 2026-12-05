@@ -11,6 +11,9 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
     tickets::TicketProjectKind,
 };
+use garcon_executor_facade::{
+    CredentialFuture, CredentialOrigin, ExecutorAbortSignal, ProjectFacade,
+};
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution_runtime::{
@@ -83,7 +86,7 @@ async fn island_and_blocking_pool_have_server_stack_size() {
     let island = LocalIsland::start(options(root.path()).await, no_credentials())
         .await
         .unwrap();
-    let (thread, pool) = island.facade().call(Stacks).await.unwrap();
+    let (thread, pool) = island.backend.call(Stacks).await.unwrap();
     island.shutdown().await.unwrap();
     assert!(
         thread >= SERVER_STACK_BYTES,
@@ -101,6 +104,9 @@ async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
         fn send_sync<T: Send + Sync>() {}
         fn send<T: Send>(_: T) {}
         send_sync::<ExecutorFacade>();
+        send_sync::<ProjectFacade>();
+        send_sync::<CredentialOrigin>();
+        send_sync::<CredentialResolver>();
         let root = tempfile::tempdir().unwrap();
         let options = options(root.path()).await;
         let project = root.path().join("fixture-project");
@@ -111,34 +117,57 @@ async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
             .unwrap();
         let island = LocalIsland::start(options, no_credentials()).await.unwrap();
         let facade = island.facade();
+        let project = facade.project();
+        assert_eq!(facade.availability(), ExecutorAvailability::Ready);
         send(facade.info());
-        send(facade.inspect_project(
+        send(project.inspect_project(
             ExecutionProjectInspectRequest {
                 project_path: project_path.clone(),
                 include_git_repository: None,
             },
             None,
         ));
+        send(project.ticket_project_default(
+            TicketProjectDefaultRequest {
+                project_path: project_path.clone(),
+            },
+            None,
+        ));
+        send(project.resolve_file_mentions(
+            ResolveFileMentionsRequest {
+                project_path: project_path.clone(),
+                command: "Read @note.txt".into(),
+            },
+            None,
+        ));
         let info = facade.info().await.unwrap();
         assert_eq!(info.executor_id, LOCAL_EXECUTOR_ID);
         assert!(info.integration_ids.iter().any(|agent| agent == DIRECT));
-        let inspect = facade
-            .inspect_project(
-                ExecutionProjectInspectRequest {
-                    project_path: project_path.clone(),
-                    include_git_repository: None,
-                },
-                None,
-            )
-            .await
-            .unwrap();
+        let inspect = tokio::spawn({
+            let project = project.clone();
+            let project_path = project_path.clone();
+            async move {
+                project
+                    .inspect_project(
+                        ExecutionProjectInspectRequest {
+                            project_path,
+                            include_git_repository: None,
+                        },
+                        None,
+                    )
+                    .await
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(
             inspect.resolution,
             ProjectResolution::Available {
                 effective_project_key: project_path.clone(),
             }
         );
-        let default = facade
+        let default = project
             .ticket_project_default(
                 TicketProjectDefaultRequest {
                     project_path: project_path.clone(),
@@ -151,7 +180,7 @@ async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
             (default.project, default.kind),
             ("fixture-project".into(), TicketProjectKind::Folder)
         );
-        let mentions = facade
+        let mentions = project
             .resolve_file_mentions(
                 ResolveFileMentionsRequest {
                     project_path: project_path.clone(),
@@ -163,7 +192,7 @@ async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
             .unwrap();
         assert!(mentions.contains("Synthetic file mention"), "{mentions}");
 
-        let abort = crate::local_island::ExecutorAbortSignal::new();
+        let abort = ExecutorAbortSignal::new();
         abort.abort(OwnedExecutorError::from_local(Box::new(
             garcon_base::errors::NamedError {
                 name: "AbortError".into(),
@@ -171,7 +200,7 @@ async fn real_local_project_calls_use_owned_paths_and_preserve_abort_reason() {
                 message: "Stop ticket scan".into(),
             },
         )));
-        let error = facade
+        let error = project
             .ticket_project_default(
                 TicketProjectDefaultRequest { project_path },
                 Some(garcon_interface::resources::ExecutorCallOptions {
@@ -221,7 +250,7 @@ struct HeldCall {
     settled: oneshot::Receiver<()>,
 }
 
-async fn occupy_work(facade: &ExecutorFacade) -> Vec<HeldCall> {
+async fn occupy_work(facade: &Arc<LocalBackend>) -> Vec<HeldCall> {
     let mut calls = Vec::with_capacity(WORK_IN_FLIGHT);
     let mut owning_thread = None;
     for _ in 0..WORK_IN_FLIGHT {
@@ -289,17 +318,18 @@ async fn saturated_work_does_not_block_control_and_shutdown_drains_before_off_ru
         .await
         .unwrap();
         let facade = island.facade().clone();
-        let mut availability = facade.subscribe_availability();
+        let local = island.backend.clone();
+        let mut availability = island.subscribe_availability();
         assert_eq!(*availability.borrow(), ExecutorAvailability::Ready);
-        let mut work = occupy_work(&facade).await;
+        let mut work = occupy_work(&local).await;
         let abandoned = work.pop().unwrap();
         abandoned.result.abort();
         assert!(abandoned.result.await.unwrap_err().is_cancelled());
         assert_eq!(facade.info().await.unwrap().executor_id, LOCAL_EXECUTOR_ID);
 
         let shutdown = tokio::spawn(island.shutdown());
-        facade.work.closed().await;
-        facade.control.closed().await;
+        local.work.closed().await;
+        local.control.closed().await;
         assert!(!shutdown.is_finished());
         assert_eq!(
             outcome(facade.info().await.unwrap_err()),
@@ -446,12 +476,12 @@ async fn a_dispatch_panic_retires_the_island_and_distinguishes_queued_work() {
             .await
             .unwrap();
         let facade = island.facade().clone();
-        let work = occupy_work(&facade).await;
-        let mut availability = facade.subscribe_availability();
+        let work = occupy_work(&island.backend).await;
+        let mut availability = island.subscribe_availability();
         let (request, queued) = Request::new(DeadLetter);
-        assert!(facade.work.send(request).await.is_ok());
+        assert!(island.backend.work.send(request).await.is_ok());
         assert_eq!(
-            outcome(facade.call(Panic).await.unwrap_err()),
+            outcome(island.backend.call(Panic).await.unwrap_err()),
             AgentDeliveryOutcome::Unknown
         );
         assert_eq!(
@@ -593,7 +623,7 @@ async fn real_model_discovery_and_reverse_credentials_progress_during_drain() {
         let (release, permit) = oneshot::channel();
         let resolver = Arc::new({
             let gate = std::sync::Mutex::new(Some((received, permit)));
-            move |origin: crate::local_island::CredentialOrigin, request: garcon_interface::host::AgentResolveCredentialRequest| {
+            move |origin: CredentialOrigin, request: garcon_interface::host::AgentResolveCredentialRequest| {
                 let (received, permit) = gate.lock().unwrap().take().unwrap();
                 Box::pin(async move {
                     assert_eq!((origin.executor_id(), origin.integration_id()), (LOCAL_EXECUTOR_ID, DIRECT));
@@ -601,29 +631,29 @@ async fn real_model_discovery_and_reverse_credentials_progress_during_drain() {
                     received.send(()).unwrap();
                     permit.await.unwrap();
                     Ok(Some(AgentResolvedCredential { kind: "api-key".into(), value: "synthetic-key".into() }))
-                }) as reverse_credentials::CredentialFuture
+                }) as CredentialFuture
             }
         });
         let island = LocalIsland::start(options(root.path()).await, resolver).await.unwrap();
-        let facade = island.facade().clone();
-        let discover = tokio::spawn({
-            let facade = facade.clone();
-            async move {
-                facade.discover_api_provider_models(ApiProviderDiscoveryRequest {
-                    protocol: ApiProtocol::OpenAiCompatible, base_url: discovery.origin,
-                    api_key: None, model_discovery: ModelDiscoveryKind::OpenAiModels,
-                }, None).await.unwrap()
-            }
-        });
+        let local = island.backend.clone();
+        let discover = tokio::spawn(island.discover_api_provider_models(
+            ApiProviderDiscoveryRequest {
+                protocol: ApiProtocol::OpenAiCompatible,
+                base_url: discovery.origin,
+                api_key: None,
+                model_discovery: ModelDiscoveryKind::OpenAiModels,
+            },
+            None,
+        ));
         discovery.entered.await.unwrap();
         let reference = AgentCredentialReference {
             kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
             api_provider_id: "fixture-provider".into(), endpoint_id: "fixture-endpoint".into(), revision: 2,
         };
         let mut query = tokio::spawn({
-            let facade = facade.clone();
+            let local = local.clone();
             async move {
-                facade.call(CredentialedQuery(AgentEndpointSelection {
+                local.call(CredentialedQuery(AgentEndpointSelection {
                     api_provider_id: reference.api_provider_id.clone(), endpoint_id: reference.endpoint_id.clone(),
                     provider_label: "Fixture".into(), protocol: ApiProtocol::OpenAiCompatible,
                     base_url: inference.origin, model: "fixture".into(), is_local: true,
@@ -634,7 +664,7 @@ async fn real_model_discovery_and_reverse_credentials_progress_during_drain() {
         credential_requested.await.unwrap();
         assert!(!discover.is_finished());
         let shutdown = tokio::spawn(island.shutdown());
-        facade.work.closed().await;
+        local.work.closed().await;
         release.send(()).unwrap();
         tokio::select! {
             arrived = inference.entered => arrived.unwrap(),
@@ -644,7 +674,7 @@ async fn real_model_discovery_and_reverse_credentials_progress_during_drain() {
         assert_eq!(query.await.unwrap(), "answer");
         assert!(!shutdown.is_finished(), "model discovery is still held");
         discovery.release.send(()).unwrap();
-        let models = discover.await.unwrap();
+        let models = discover.await.unwrap().unwrap();
         assert!(models.success);
         assert_eq!(models.models.unwrap()[0].value, "fixture");
         shutdown.await.unwrap().unwrap();

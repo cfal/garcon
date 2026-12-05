@@ -1,25 +1,26 @@
 use std::rc::Rc;
 
-use garcon_contract::{
-    api_providers::ApiProviderModelDiscoveryResponse, tickets::TicketProjectDefault,
-};
+use async_trait::async_trait;
+use garcon_contract::tickets::TicketProjectDefault;
+use garcon_executor_facade::{ExecutorAbortSignal, OwnedExecutorError, backend::ProjectPort};
 use garcon_interface::{
     abort_signal::AbortSignal,
     execution_runtime::{
-        ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
-        ExecutionProjectInspectResponse, ExecutionRuntimeApi, ResolveFileMentionsRequest,
-        TicketProjectDefaultRequest,
+        ExecutionProjectInspectRequest, ExecutionProjectInspectResponse, ExecutionRuntimeApi,
+        ResolveFileMentionsRequest, TicketProjectDefaultRequest,
     },
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 
 use crate::local_island::{
-    ExecutorAbortSignal, ExecutorFacade, OwnedExecutorError,
+    abort::with_local,
     request::{Lane, Operation},
+    runtime::LocalBackend,
 };
 
-impl ExecutorFacade {
-    pub async fn inspect_project(
+#[async_trait]
+impl ProjectPort for LocalBackend {
+    async fn inspect_project(
         &self,
         request: ExecutionProjectInspectRequest,
         options: Option<ExecutorCallOptions>,
@@ -27,7 +28,7 @@ impl ExecutorFacade {
         self.call(Inspect(request, options)).await
     }
 
-    pub async fn resolve_file_mentions(
+    async fn resolve_file_mentions(
         &self,
         request: ResolveFileMentionsRequest,
         options: Option<ExecutorCallOptions>,
@@ -35,20 +36,12 @@ impl ExecutorFacade {
         self.call(FileMentions(request, options)).await
     }
 
-    pub async fn ticket_project_default(
+    async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
         options: Option<ExecutorCallOptions<ExecutorAbortSignal>>,
     ) -> Result<TicketProjectDefault, OwnedExecutorError> {
         self.call(TicketProject(request, options)).await
-    }
-
-    pub async fn discover_api_provider_models(
-        &self,
-        request: ApiProviderDiscoveryRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> Result<ApiProviderModelDiscoveryResponse, OwnedExecutorError> {
-        self.call(DiscoverModels(request, options)).await
     }
 }
 
@@ -112,19 +105,8 @@ impl Operation for TicketProject {
                 .await
         };
         match signal {
-            Some(signal) => signal.with_local(|local| run(Some(local))).await,
+            Some(signal) => with_local(&signal, |local| run(Some(local))).await,
             None => run(None).await,
         }
-    }
-}
-
-struct DiscoverModels(ApiProviderDiscoveryRequest, Option<ExecutorCallOptions>);
-
-impl Operation for DiscoverModels {
-    const LANE: Lane = Lane::Work;
-    type Output = ApiProviderModelDiscoveryResponse;
-
-    async fn run(self, api: Rc<dyn ExecutionRuntimeApi>) -> ExecutorResult<Self::Output> {
-        api.discover_api_provider_models(self.0, self.1).await
     }
 }

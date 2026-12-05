@@ -1,5 +1,6 @@
-use std::{ffi::OsString, future::Future, rc::Rc, thread};
+use std::{ffi::OsString, future::Future, rc::Rc, sync::Arc, thread};
 
+use async_trait::async_trait;
 use garcon_base::{
     log::create_logger,
     panic_containment::{PanicReport, contain_future, contain_sync},
@@ -7,6 +8,7 @@ use garcon_base::{
 };
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_executor::{Executor, ExecutorOptions};
+use garcon_executor_facade::{CredentialResolver, ExecutorFacade, backend::InventoryPort};
 use garcon_interface::{
     execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability, ExecutorInfo},
     resources::ExecutorResult,
@@ -18,7 +20,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    CredentialResolver, OwnedExecutorError,
+    OwnedExecutorError,
     request::{Lane, Operation, Request},
     reverse_credentials::{self, ReverseSender},
     shutdown::{Shutdown, ShutdownResult, island_failed},
@@ -37,30 +39,24 @@ pub struct LocalIslandOptions {
     pub child_environment: Option<Vec<(OsString, OsString)>>,
 }
 
-/// Owned controller handle. Local service trait objects do not leave the island.
-#[derive(Clone)]
-pub struct ExecutorFacade {
+pub(super) struct LocalBackend {
     control: mpsc::Sender<Request>,
     work: mpsc::Sender<Request>,
     availability: watch::Receiver<ExecutorAvailability>,
 }
 
-impl ExecutorFacade {
-    pub fn availability(&self) -> ExecutorAvailability {
+#[async_trait]
+impl InventoryPort for LocalBackend {
+    fn availability(&self) -> ExecutorAvailability {
         *self.availability.borrow()
     }
 
-    pub fn subscribe_availability(&self) -> watch::Receiver<ExecutorAvailability> {
-        // Coalescing is valid for Local's single terminal transition, not for remote observers.
-        let mut subscription = self.availability.clone();
-        subscription.mark_unchanged();
-        subscription
-    }
-
-    pub async fn info(&self) -> Result<ExecutorInfo, OwnedExecutorError> {
+    async fn info(&self) -> Result<ExecutorInfo, OwnedExecutorError> {
         self.call(Inventory).await
     }
+}
 
+impl LocalBackend {
     pub(super) async fn call<O: Operation>(
         &self,
         operation: O,
@@ -90,6 +86,7 @@ impl Operation for Inventory {
 /// Owns the thread independently of its cloneable request handle.
 pub struct LocalIsland {
     facade: ExecutorFacade,
+    pub(super) backend: Arc<LocalBackend>,
     shutdown: Shutdown,
 }
 
@@ -106,6 +103,13 @@ impl LocalIsland {
 
     pub fn facade(&self) -> &ExecutorFacade {
         &self.facade
+    }
+
+    pub fn subscribe_availability(&self) -> watch::Receiver<ExecutorAvailability> {
+        // Coalescing is valid for Local's single terminal transition, not for remote observers.
+        let mut subscription = self.backend.availability.clone();
+        subscription.mark_unchanged();
+        subscription
     }
 
     pub async fn shutdown(self) -> Result<(), OwnedExecutorError> {
@@ -154,14 +158,18 @@ impl LocalIsland {
             .map_err(|error| OwnedExecutorError::from_local(Box::new(error)))?;
         let shutdown = Shutdown::watch(seal, thread, exited, reverse_receive.service(resolve));
         match started.await {
-            Ok(Ok(())) => Ok(Self {
-                facade: ExecutorFacade {
+            Ok(Ok(())) => {
+                let backend = Arc::new(LocalBackend {
                     control,
                     work,
                     availability,
-                },
-                shutdown,
-            }),
+                });
+                Ok(Self {
+                    facade: ExecutorFacade::from_backend(backend.clone()),
+                    backend,
+                    shutdown,
+                })
+            }
             Ok(Err(error)) => {
                 let _ = shutdown.join().await;
                 Err(error)

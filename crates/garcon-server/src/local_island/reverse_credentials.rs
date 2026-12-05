@@ -1,39 +1,16 @@
-use std::{future::Future, pin::Pin, rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use garcon_base::{errors::abort_error, log::create_logger, panic_containment::contain_future};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_executor::ExecutorIntegrationOptions;
-use garcon_interface::{
-    errors::AgentDeliveryOutcome,
-    host::{AgentResolveCredentialRequest, AgentResolvedCredential},
-};
+use garcon_executor_facade::{CredentialOrigin, CredentialResolver, CredentialResult};
+use garcon_interface::{errors::AgentDeliveryOutcome, host::AgentResolveCredentialRequest};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
 
 use super::OwnedExecutorError;
-
-#[derive(Debug)]
-pub struct CredentialOrigin {
-    integration_id: String,
-}
-
-impl CredentialOrigin {
-    pub fn executor_id(&self) -> &'static str {
-        LOCAL_EXECUTOR_ID
-    }
-
-    pub fn integration_id(&self) -> &str {
-        &self.integration_id
-    }
-}
-
-type CredentialResult = Result<Option<AgentResolvedCredential>, OwnedExecutorError>;
-pub(super) type CredentialFuture = Pin<Box<dyn Future<Output = CredentialResult> + Send>>;
-
-pub type CredentialResolver =
-    Arc<dyn Fn(CredentialOrigin, AgentResolveCredentialRequest) -> CredentialFuture + Send + Sync>;
 
 const REVERSE_CAPACITY: usize = 8;
 
@@ -92,9 +69,8 @@ impl ReverseReceiver {
             // servicing only if it performs I/O. The queue bounds admission, not time.
             while let Some(mut call) = self.0.recv().await {
                 // This receiver belongs to one Local island. Only the host supplies the integration.
-                let origin = CredentialOrigin {
-                    integration_id: call.integration_id,
-                };
+                let origin =
+                    CredentialOrigin::from_receiver(LOCAL_EXECUTOR_ID.into(), call.integration_id);
                 let signal = call.request.signal.clone();
                 let result = tokio::select! {
                     biased;
@@ -140,7 +116,8 @@ mod tests {
     use garcon_contract::agent_execution::{
         AgentCredentialReference, AgentCredentialReferenceKind,
     };
-    use std::{future::pending, time::Duration};
+    use garcon_interface::host::AgentResolvedCredential;
+    use std::{future::pending, sync::Arc, time::Duration};
 
     async fn request(send: &ReverseSender, revision: i64) -> oneshot::Receiver<CredentialResult> {
         let (reply, requested) = oneshot::channel();
