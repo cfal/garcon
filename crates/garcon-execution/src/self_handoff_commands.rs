@@ -326,8 +326,8 @@ impl DirectInputPreparation for ContinuationPreparation {
         .await;
         if result.is_err() && !self.registered.get() {
             self.handoffs
-                .delete_continuation_ledger(&self.chat, self.ledgers.as_ref())
-                .await?;
+                .discard_continuation_ledger(&self.chat, self.ledgers.as_ref())
+                .await;
         }
         result
     }

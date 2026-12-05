@@ -569,6 +569,53 @@ async fn managed_complete_pending_reopens_the_writer_evicted_during_journal_flus
         .await;
 }
 
+#[tokio::test]
+async fn managed_continuation_removes_a_failed_seed_before_retrying_the_same_chat_id() {
+    use crate::fork_chat::tests::{TARGET, assert_seed_batch_failure, seed_batch_failure_fixture};
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, _) = service_with_residency(root.path(), true).await;
+            let ledger_root = root.path().join("ledger");
+            let store = &service.deps.store;
+            seed_batch_failure_fixture(store, &ledger_root, CHAT, TARGET).await;
+
+            let ledgers = service
+                .reserve_continuation_ledgers(CHAT, TARGET)
+                .await
+                .unwrap()
+                .unwrap();
+            let error = service
+                .seed_continuation_ledger(CHAT, TARGET, Some(&ledgers), None)
+                .await
+                .unwrap_err();
+            assert_seed_batch_failure(error.as_ref());
+            assert!(!ledger_root.join(TARGET).exists());
+            drop(ledgers);
+
+            let ledgers = service
+                .reserve_continuation_ledgers(CHAT, TARGET)
+                .await
+                .unwrap()
+                .unwrap();
+            let (source, view) = service
+                .seed_continuation_ledger(CHAT, TARGET, Some(&ledgers), None)
+                .await
+                .unwrap();
+            assert_eq!(source.ordinal, 501);
+            let _pin = store
+                .probe_existing_pinned(ledgers.target.key())
+                .await
+                .unwrap()
+                .unwrap();
+            let target = store.high_watermark(TARGET).unwrap();
+            assert_eq!(target.view_id, view);
+            assert_eq!(target.ordinal, 501);
+        })
+        .await;
+}
+
 fn assert_recovered(service: &AgentHandoffService, boundary: u64) {
     let entry = service.deps.registry.get_chat(CHAT).unwrap();
     assert_eq!(entry.executor_id.as_deref(), Some(EXECUTOR));

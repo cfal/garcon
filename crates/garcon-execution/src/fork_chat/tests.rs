@@ -273,6 +273,57 @@ fn assistant(content: &str, position: &str) -> LedgerRowDraft {
     }
 }
 
+const SEED_BATCH_FAILURE: &str = "synthetic second seed batch failure";
+
+pub(crate) fn assert_seed_batch_failure(error: &(dyn Error + 'static)) {
+    let Some(garcon_ledger::errors::LedgerError::Fenced { cause, .. }) = error.downcast_ref()
+    else {
+        panic!("expected a fenced seed failure, got {error}");
+    };
+    assert!(cause.to_string().contains(SEED_BATCH_FAILURE), "{cause}");
+}
+
+pub(crate) async fn seed_batch_failure_fixture(
+    store: &Rc<TranscriptLedgerStore>,
+    root: &Path,
+    source: &str,
+    target: &str,
+) {
+    let source = store.register_chat_key(source).unwrap();
+    let rows = vec![assistant("Synthetic retained reply", "synthetic"); 501];
+    store
+        .seed_current_view(
+            &source,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &rows,
+            },
+        )
+        .await
+        .unwrap();
+
+    let prospective = store.reserve_prospective_chat(target).await.unwrap();
+    let pin = store.ensure_open_pinned(prospective.key()).await.unwrap();
+    assert!(
+        store
+            .current_view_for_pin(prospective.key(), &pin)
+            .unwrap()
+            .is_none()
+    );
+    drop(pin);
+    store.evict_if_idle(prospective.key()).await.unwrap();
+    drop(prospective);
+    let db = rusqlite::Connection::open(root.join(target).join("ledger.sqlite")).unwrap();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER fail_seed_batch BEFORE INSERT ON transcript_rows
+         WHEN NEW.ordinal = 501 AND EXISTS (
+             SELECT 1 FROM transcript_rows WHERE view_id = NEW.view_id AND ordinal = 500
+         ) BEGIN SELECT RAISE(ABORT, '{SEED_BATCH_FAILURE}'); END;"
+    ))
+    .unwrap();
+}
+
 pub(crate) async fn fixture(
     root: &Path,
     mode: ForkMode,
@@ -376,6 +427,54 @@ pub(crate) async fn fixture(
         sessions,
         source,
     )
+}
+
+#[tokio::test]
+async fn managed_fork_removes_a_failed_seed_before_retrying_the_same_chat_id() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut service, _, source) =
+                fixture(root.path(), ForkMode::Unmaterialized, false).await;
+            let ledger_root = root.path().join("managed-ledger");
+            service.ledger = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    ledger_root.to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            seed_batch_failure_fixture(&service.ledger, &ledger_root, SOURCE, TARGET).await;
+
+            let target = parse_chat_id(&json!(TARGET)).unwrap();
+            let token = CancellationToken::new();
+            let create = || {
+                service.create(ForkChatInput {
+                    source: &source.entry,
+                    source_chat_id: &source.id,
+                    target_chat_id: &target,
+                    signal: TranscriptReadSignal::new(&token),
+                    up_to_ordinal: None,
+                    allow_handoff_fork: true,
+                })
+            };
+            let error = create().await.err().unwrap();
+            assert_seed_batch_failure(error.as_ref());
+            assert!(!service.registry.has_chat(&target));
+            assert!(!ledger_root.join(TARGET).exists());
+
+            create().await.unwrap();
+            assert!(service.registry.has_chat(&target));
+            let key = service.ledger.capture_chat_key(TARGET).unwrap();
+            let _pin = service
+                .ledger
+                .probe_existing_pinned(&key)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(service.ledger.high_watermark(TARGET).unwrap().ordinal, 501);
+        })
+        .await;
 }
 
 #[tokio::test]

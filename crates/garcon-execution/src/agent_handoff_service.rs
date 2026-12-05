@@ -293,14 +293,35 @@ impl AgentHandoffService {
             content_start_ordinal: drafts.len() as u64 + 1,
             rows: &drafts,
         };
-        let view = match ledgers {
-            Some(ledgers) => store.seed_current_view(ledgers.target.key(), seed).await?,
-            None => store.seed_current_view_unmanaged(target, seed).await?,
+        let result = match ledgers {
+            Some(ledgers) => store.seed_current_view(ledgers.target.key(), seed).await,
+            None => store.seed_current_view_unmanaged(target, seed).await,
+        };
+        let view = match result {
+            Ok(view) => view,
+            Err(error) => {
+                if ledgers.is_some() || !self.deps.registry.has_chat(target) {
+                    self.discard_continuation_ledger(target, ledgers).await;
+                }
+                return Err(error);
+            }
         };
         Ok((watermark, view.view_id))
     }
 
-    pub(crate) async fn delete_continuation_ledger(
+    pub(crate) async fn discard_continuation_ledger(
+        &self,
+        chat_id: &str,
+        ledgers: Option<&ContinuationLedgers>,
+    ) {
+        if let Err(cleanup) = self.delete_continuation_ledger(chat_id, ledgers).await {
+            create_logger("agents:handoff").warn(&format!(
+                "Failed to remove the continuation ledger for {chat_id}: {cleanup}"
+            ));
+        }
+    }
+
+    async fn delete_continuation_ledger(
         &self,
         chat_id: &str,
         ledgers: Option<&ContinuationLedgers>,
