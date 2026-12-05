@@ -133,7 +133,7 @@ impl Fixture {
             calls: Cell::new(0),
             mode,
         });
-        let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+        let settings = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
             .await
             .unwrap();
         let metadata = MetadataIndex::open(

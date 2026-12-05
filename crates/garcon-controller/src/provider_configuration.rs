@@ -28,7 +28,7 @@ use garcon_stores::{
         service::ApiProviderService, store::ApiProviderStore,
     },
     executors::config_store::ExecutorConfigStore,
-    settings::SettingsStoreOptions,
+    settings::LocalSettingsStoreOptions,
 };
 
 pub(crate) use garcon_stores::api_providers::store::ApiProviderStore as ProviderProfiles;
@@ -81,9 +81,9 @@ impl ProviderConfiguration {
         })
     }
 
-    pub(crate) fn settings_options(&self) -> SettingsStoreOptions {
+    pub(crate) fn settings_options(&self) -> LocalSettingsStoreOptions {
         let profiles = self.access.store.clone();
-        SettingsStoreOptions {
+        LocalSettingsStoreOptions {
             retain_provider_references: Some(Rc::new(move |next, current| {
                 profiles.retain_references(next, current)
             })),

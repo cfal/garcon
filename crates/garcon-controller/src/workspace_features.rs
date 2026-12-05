@@ -33,8 +33,8 @@ use garcon_http::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_stores::{
-    api_providers::store::ApiProviderStore, settings::SettingsStore,
-    telegram_settings_store::TelegramSettingsStore,
+    api_providers::store::ApiProviderStore, settings::LocalSettingsStore,
+    telegram_settings_store::LocalTelegramSettingsStore,
 };
 
 use crate::{
@@ -64,12 +64,12 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub execution: &'a ExecutionHandles,
     pub registry: Rc<ChatRegistry>,
     pub chat_ids: Rc<ChatIdAllocator>,
-    pub settings: Rc<SettingsStore>,
+    pub settings: Rc<LocalSettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
     /// The Telegram settings file. The shell opens it once, before readiness,
     /// and the features own it for the controller's lifetime.
-    pub telegram: Rc<TelegramSettingsStore>,
+    pub telegram: Rc<LocalTelegramSettingsStore>,
     pub providers: Rc<ApiProviderStore>,
     pub clock: Rc<dyn Clock>,
     pub project_base_path: String,
@@ -156,8 +156,8 @@ pub fn compose_workspace_features(
     let notifier = Rc::new(TelegramNotifier::new(telegram.bot_token()));
     let tracker = AttentionTracker::attach(
         WorkspaceAttentionHost {
-            settings: settings.clone(),
-            telegram_settings: telegram.clone(),
+            settings: settings.shared(),
+            telegram_settings: telegram.shared(),
             chats: registry.clone(),
             metadata,
             agents: execution.runtime.directory.clone(),
@@ -167,8 +167,8 @@ pub fn compose_workspace_features(
         &execution.runtime.coordinator,
     );
     let remote_settings = Rc::new(WorkspaceSettings {
-        settings: settings.clone(),
-        telegram: telegram.clone(),
+        settings: settings.shared(),
+        telegram: telegram.shared(),
         project_base_path,
         discovery: Rc::new(AgentGenerationSource {
             directory: execution.runtime.directory.clone(),
@@ -241,7 +241,7 @@ pub fn compose_workspace_features(
 // is not archived yet. The store refuses a chat the registry no longer holds
 // without failing, so the archival still counts as done.
 struct WorkspaceReviewArchive {
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     registry: Rc<ChatRegistry>,
     chat_mutation_lock: Rc<KeyedLock>,
 }

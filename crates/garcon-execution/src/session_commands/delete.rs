@@ -8,7 +8,7 @@ use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::{
     chat_command_contracts::DeleteChatCommandRequest, chat_id::ChatId, error_codes::ErrorCode,
 };
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 use serde::Serialize;
 
 use crate::{
@@ -30,7 +30,7 @@ impl SessionCommands {
         self: &Rc<Self>,
         input: DeleteChatCommandRequest,
         ownership: Rc<AgentOwnershipJournal>,
-        settings: Rc<SettingsStore>,
+        settings: Rc<LocalSettingsStore>,
         cancel_handoff: &dyn Fn(&str),
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         let chat_id = input.chat_id;
@@ -51,7 +51,7 @@ impl SessionCommands {
         &self,
         chat_id: ChatId,
         ownership: &Rc<AgentOwnershipJournal>,
-        settings: &SettingsStore,
+        settings: &LocalSettingsStore,
     ) -> ExecutionOperationResult<DeleteChatCommandResponse> {
         self.support.require_chat(&chat_id)?;
         let logger = create_logger("commands:sessions");

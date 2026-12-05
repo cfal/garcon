@@ -4,6 +4,10 @@
 use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The wall clock the original reads with `Date.now()` and `new Date()`.
@@ -29,27 +33,31 @@ impl Clock for SystemClock {
 
 /// A clock that reads one value until a test moves it.
 #[derive(Debug, Default)]
-pub struct ManualClock(Cell<i64>);
+pub struct ManualClock(AtomicI64);
 
 impl ManualClock {
     pub fn new(now_ms: i64) -> ManualClock {
-        ManualClock(Cell::new(now_ms))
+        ManualClock(AtomicI64::new(now_ms))
     }
 
     /// Moves the clock to `now_ms`.
     pub fn set(&self, now_ms: i64) {
-        self.0.set(now_ms);
+        self.0.store(now_ms, Ordering::Relaxed);
     }
 
     /// Moves the clock forward by `milliseconds`.
     pub fn advance(&self, milliseconds: i64) {
-        self.0.set(self.0.get() + milliseconds);
+        let _ = self
+            .0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |now| {
+                Some(now + milliseconds)
+            });
     }
 }
 
 impl Clock for ManualClock {
     fn now_ms(&self) -> i64 {
-        self.0.get()
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -60,6 +68,12 @@ impl<T: Clock + ?Sized> Clock for &'_ T {
 }
 
 impl<T: Clock + ?Sized> Clock for Rc<T> {
+    fn now_ms(&self) -> i64 {
+        (**self).now_ms()
+    }
+}
+
+impl<T: Clock + ?Sized> Clock for Arc<T> {
     fn now_ms(&self) -> i64 {
         (**self).now_ms()
     }

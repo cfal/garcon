@@ -1,7 +1,7 @@
 use std::{cell::RefCell, time::Duration};
 
 use garcon_base::errors::abort_error;
-use garcon_js::{Clock, SystemClock};
+use garcon_js::SystemClock;
 use garcon_stores::auth::{
     passwords::BunPasswords, service::AuthService, store::AuthAccountStore, token::AuthTokens,
 };
@@ -66,14 +66,14 @@ struct Fixture {
 impl Fixture {
     async fn new(hold: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let clock: Rc<dyn Clock> = Rc::new(SystemClock);
+        let clock = std::sync::Arc::new(SystemClock);
         let store = AuthAccountStore::open(root.path().to_str().unwrap(), clock.clone())
             .await
             .unwrap();
-        let service = Rc::new(AuthService::new(
+        let service = std::sync::Arc::new(AuthService::new(
             store,
             AuthTokens::new("30d".into(), clock.clone()),
-            Rc::new(BunPasswords),
+            std::sync::Arc::new(BunPasswords),
             clock,
         ));
         let browser_token = service

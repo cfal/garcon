@@ -217,6 +217,8 @@ fn decode_page(
             "Carryover page compressed size differs from its manifest",
         ));
     }
+    #[cfg(test)]
+    tests::before_source_open(path);
     let mut source = PageSource {
         file: File::open(path)?,
         failure: None,
@@ -323,7 +325,84 @@ pub(super) fn check_signal(signal: Option<&CancellationToken>) -> Result<(), Loc
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        path::PathBuf,
+        sync::{Mutex, mpsc},
+        time::Duration,
+    };
+
+    use tokio::{sync::oneshot, time::timeout};
+
     use super::*;
+
+    const OPEN_DEADLINE: Duration = Duration::from_secs(5);
+
+    struct SourceOpenBarrier {
+        path: PathBuf,
+        reached: oneshot::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    static SOURCE_OPEN_BARRIER: Mutex<Option<SourceOpenBarrier>> = Mutex::new(None);
+
+    pub(super) fn before_source_open(path: &Path) {
+        let gate = {
+            let mut slot = SOURCE_OPEN_BARRIER.lock().unwrap();
+            slot.as_ref()
+                .is_some_and(|barrier| barrier.path == path)
+                .then(|| slot.take().unwrap())
+        };
+        if let Some(gate) = gate {
+            gate.reached.send(()).unwrap();
+            gate.release
+                .recv_timeout(OPEN_DEADLINE)
+                .expect("source open release");
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_decode_joins_its_pending_source_open() {
+        for remove_source in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("page.json.br");
+            let page = encode_page(b"[".to_vec(), 0, 0, 0, None).unwrap();
+            std::fs::write(&path, &page.bytes).unwrap();
+            let (reached, before_open) = oneshot::channel();
+            let (release, wait) = mpsc::channel();
+            *SOURCE_OPEN_BARRIER.lock().unwrap() = Some(SourceOpenBarrier {
+                path: path.clone(),
+                reached,
+                release: wait,
+            });
+
+            let signal = CancellationToken::new();
+            let decode = decode_carry_over_page(&path, &page.descriptor, Some(&signal));
+            tokio::pin!(decode);
+            tokio::select! {
+                result = &mut decode => panic!("decode settled before source open: {result:?}"),
+                reached = timeout(OPEN_DEADLINE, before_open) => {
+                    reached.expect("source open entry").unwrap();
+                }
+            }
+            signal.cancel();
+            assert!(futures::poll!(&mut decode).is_pending());
+            if remove_source {
+                std::fs::remove_file(&path).unwrap();
+            }
+            release.send(()).unwrap();
+            let result = timeout(OPEN_DEADLINE, decode)
+                .await
+                .expect("cancelled decode settlement");
+            if remove_source {
+                assert!(
+                    matches!(result, Err(CarryOverPageCodecError::Io(error)) if error.kind() == io::ErrorKind::NotFound)
+                );
+            } else {
+                assert!(matches!(result, Err(CarryOverPageCodecError::Aborted(_))));
+                std::fs::remove_file(&path).unwrap();
+            }
+        }
+    }
 
     #[test]
     fn active_decode_observes_cancellation_before_publishing() {

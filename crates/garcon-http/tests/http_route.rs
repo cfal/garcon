@@ -1112,20 +1112,20 @@ fn json_response_preserves_status_content_type_and_json_bytes() {
 }
 
 async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::RouteMap<Route> {
-    use garcon_js::{Clock, SystemClock};
+    use garcon_js::SystemClock;
     use garcon_stores::auth::passwords::BunPasswords;
-    use garcon_stores::auth::service::AuthService;
+    use garcon_stores::auth::service::LocalAuthService;
     use garcon_stores::auth::store::AuthAccountStore;
     use garcon_stores::auth::token::AuthTokens;
 
-    let clock: Rc<dyn Clock> = Rc::new(SystemClock);
+    let clock = std::sync::Arc::new(SystemClock);
     let store = AuthAccountStore::open(config.to_str().unwrap(), clock.clone())
         .await
         .unwrap();
-    let service = Rc::new(AuthService::new(
+    let service = Rc::new(LocalAuthService::new(
         store,
         AuthTokens::new("30d".into(), clock.clone()),
-        Rc::new(BunPasswords),
+        std::sync::Arc::new(BunPasswords),
         clock,
     ));
     let auth = routes::auth::AuthRoutes::new(service, false, false).unwrap();
@@ -1181,7 +1181,7 @@ async fn native_routes_cover_the_original_inventory() {
             Default::default(),
         ))
         .await;
-    let settings = garcon_stores::settings::SettingsStore::open(directory, Default::default())
+    let settings = garcon_stores::settings::LocalSettingsStore::open(directory, Default::default())
         .await
         .unwrap();
     let boards = initialize_chat_board_service(directory, None)

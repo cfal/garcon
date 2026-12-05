@@ -29,7 +29,7 @@ use garcon_stores::{
         store::PreambleStore,
     },
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
-    settings::{SettingsStore, SettingsStoreOptions},
+    settings::{LocalSettingsStore, LocalSettingsStoreOptions},
     snippets::{short_name_coordinator::SnippetShortNameCoordinator, store::SnippetStore},
 };
 use serde_json::json;
@@ -383,9 +383,9 @@ impl Catalog {
         let clock = Rc::new(ManualClock::new(1_000));
         match self {
             Self::Settings => {
-                let store = SettingsStore::open(
+                let store = LocalSettingsStore::open(
                     root,
-                    SettingsStoreOptions {
+                    LocalSettingsStoreOptions {
                         retain_executor_references: Some(retain),
                         ..Default::default()
                     },

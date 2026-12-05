@@ -121,7 +121,7 @@ async fn buffered_dispatch_matches_buns_first_hop_before_the_second_message() {
                 true,
                 "",
                 1,
-                Rc::new(JsonFileStore::default()),
+                std::sync::Arc::new(JsonFileStore::default()),
                 handler.clone(),
             )
             .await;
@@ -346,7 +346,7 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
         true,
         "",
         1,
-        Rc::new(JsonFileStore::default()),
+        std::sync::Arc::new(JsonFileStore::default()),
         Rc::new(handler),
     )
     .await;
@@ -442,7 +442,7 @@ async fn terminal_fixture() -> (tempfile::TempDir, Fixture, Rc<Terminals>, Strin
         true,
         "",
         1,
-        Rc::new(JsonFileStore::default()),
+        std::sync::Arc::new(JsonFileStore::default()),
         Rc::new(handler),
     )
     .await;

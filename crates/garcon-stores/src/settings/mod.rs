@@ -1,3 +1,21 @@
+// Both handles use the same mutations; only the bound effects and owner differ.
+macro_rules! impl_settings {
+    ([$Owner:ident] $($methods:tt)*) => {
+        const _: () = {
+            type $Owner<T> = std::sync::Arc<T>;
+            impl $crate::settings::SettingsStore { $($methods)* }
+        };
+        const _: () = {
+            type $Owner<T> = std::rc::Rc<T>;
+            impl $crate::settings::LocalSettingsStore { $($methods)* }
+        };
+    };
+    ($($methods:tt)*) => {
+        impl $crate::settings::SettingsStore { $($methods)* }
+        impl $crate::settings::LocalSettingsStore { $($methods)* }
+    };
+}
+
 mod chat_name_store;
 mod chat_order_store;
 mod feature_settings_store;
@@ -18,7 +36,10 @@ pub use folder_store::FolderPatch;
 pub use saved_search_store::SavedSearchPatch;
 pub use settings_shared::sanitize_folder_filter;
 pub use startup_recents::sorted_pinned_project_paths;
-pub use store::{SettingsChange, SettingsStore, SettingsStoreOptions};
+pub use store::{
+    LocalSettingsStore, LocalSettingsStoreOptions, SettingsChange, SettingsStore,
+    SettingsStoreOptions,
+};
 pub use types::{ChatFolder, FolderFilter, FolderFilterStatus, ProjectSettings, SavedChatSearch};
 
 #[cfg(test)]

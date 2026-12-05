@@ -453,15 +453,16 @@ async fn copies_a_whole_source_that_grows_during_transformation() {
     let source = dir.path().join("source.jsonl");
     fs::write(&source, b"{\"id\":1}\n").await.unwrap();
     let mut request = request(&source, None);
+    let append_path = source.clone();
     request.transform_entries = Some(Rc::new(move |input| {
-        let source = source.clone();
+        let append_path = append_path.clone();
         Box::pin(async move {
-            fs::OpenOptions::new()
+            let mut file = fs::OpenOptions::new()
                 .append(true)
-                .open(source)
-                .await?
-                .write_all(b"{\"id\":2}\n")
+                .open(append_path)
                 .await?;
+            file.write_all(b"{\"id\":2}\n").await?;
+            file.flush().await?;
             Ok(ForkTranscriptTransformResult {
                 entries: input.selected_entries,
                 expected_semantic_digest: None,
@@ -470,6 +471,7 @@ async fn copies_a_whole_source_that_grows_during_transformation() {
     }));
     let (path, _) = materialized(fork(request).await.unwrap());
     assert_eq!(fs::read(path).await.unwrap(), b"{\"id\":1}\n");
+    assert_eq!(fs::read(source).await.unwrap(), b"{\"id\":1}\n{\"id\":2}\n");
 }
 
 #[tokio::test]

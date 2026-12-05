@@ -106,7 +106,7 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
             true,
             "",
             2,
-            Rc::new(JsonFileStore::default()),
+            std::sync::Arc::new(JsonFileStore::default()),
             handler.clone(),
         )
         .await;

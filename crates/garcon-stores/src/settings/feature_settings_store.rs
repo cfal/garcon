@@ -4,8 +4,8 @@ use garcon_contract::settings::{
     AgentCommandsFeatureSettings, RemoteFeatureSettings, TranscriptSearchFeatureSettings,
 };
 
+use super::SettingsChange;
 use super::store::Mutation;
-use super::{SettingsChange, SettingsStore};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SettingsFeaturePatch {
@@ -13,7 +13,7 @@ pub struct SettingsFeaturePatch {
     pub agent_commands: Option<AgentCommandsFeatureSettings>,
 }
 
-impl SettingsStore {
+impl_settings! {
     pub fn feature_settings(&self) -> RemoteFeatureSettings {
         self.snapshot().features
     }
@@ -42,14 +42,16 @@ impl SettingsStore {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, path::Path, rc::Rc};
+    use crate::settings::LocalSettingsStore;
+    use std::rc::Rc;
+    use std::{cell::RefCell, path::Path};
 
     use serde_json::{Value, json};
 
     use super::*;
 
-    async fn open(root: &Path) -> Rc<SettingsStore> {
-        SettingsStore::open(root.to_str().unwrap(), Default::default())
+    async fn open(root: &Path) -> Rc<LocalSettingsStore> {
+        LocalSettingsStore::open(root.to_str().unwrap(), Default::default())
             .await
             .unwrap()
     }

@@ -33,7 +33,7 @@ use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerSto
 use garcon_search::transcript_search_service::{
     TranscriptSearchService, TranscriptSearchServiceOptions,
 };
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -47,7 +47,7 @@ use super::{
 pub(crate) struct SearchSurfaceOptions<'a> {
     pub workspace: &'a Path,
     pub registry: &'a Rc<ChatRegistry>,
-    pub settings: Rc<SettingsStore>,
+    pub settings: Rc<LocalSettingsStore>,
     pub store: Rc<TranscriptLedgerStore>,
     pub ledger: Rc<TranscriptLedgerService>,
     pub adoption: Rc<dyn TranscriptSearchAdoption>,

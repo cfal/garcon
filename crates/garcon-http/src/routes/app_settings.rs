@@ -8,7 +8,7 @@ use garcon_contract::settings::{
     RemoteExecutionDefaults, RemoteFeatureSettings, RemotePathSettings, RemoteTelegramStatus,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
+use garcon_stores::settings::{LocalSettingsStore, SettingsFeaturePatch};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -67,7 +67,7 @@ pub enum SearchSettingsError {
 }
 
 pub fn create_app_settings_routes(
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     host: Rc<dyn AppSettingsHost>,
 ) -> RouteMap<Route> {
     let get = Route::new(RouteMetadata::default(), {

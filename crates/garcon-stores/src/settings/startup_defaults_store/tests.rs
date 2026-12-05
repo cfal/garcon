@@ -1,3 +1,4 @@
+use crate::settings::LocalSettingsStore;
 use std::{path::Path, rc::Rc};
 
 use garcon_contract::{
@@ -10,8 +11,8 @@ use super::*;
 #[path = "tests/executor_preferences.rs"]
 mod executor_preferences;
 
-async fn open(path: &Path) -> Rc<SettingsStore> {
-    SettingsStore::open(path.to_str().unwrap(), Default::default())
+async fn open(path: &Path) -> Rc<LocalSettingsStore> {
+    LocalSettingsStore::open(path.to_str().unwrap(), Default::default())
         .await
         .unwrap()
 }
@@ -21,7 +22,7 @@ fn codex_startup() -> Value {
         "permissionMode": "bypassPermissions", "thinkingMode": "medium", "agentSettingsById": {}})
 }
 
-fn assert_codex_startup(store: &SettingsStore, project: &str) {
+fn assert_codex_startup(store: &LocalSettingsStore, project: &str) {
     let state = store.snapshot();
     assert_eq!(
         json!(state.recent_agent_settings),
