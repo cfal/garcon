@@ -47,8 +47,8 @@ pub(super) async fn capture_full_cell(
             })));
             let reader = if live_reader {
                 let store = gate.store.clone();
-                let view = view.clone();
-                let reader = tokio::task::spawn_local(async move { store.last_run_outcome(CHAT, &view).await });
+                let read_view = view.clone();
+                let reader = tokio::task::spawn_local(async move { store.last_run_outcome(CHAT, &read_view).await });
                 entered.await.unwrap();
                 if spec.held {
                     tokio::select! {
@@ -106,7 +106,10 @@ async fn wait_for_full_checkout(gate: &Gate<'_>, key: &garcon_ledger::store::Led
                 );
                 return;
             }
-            Ok(_) => tokio::task::yield_now().await,
+            Ok(pin) => {
+                drop(pin);
+                tokio::task::yield_now().await;
+            }
         }
     }
 }

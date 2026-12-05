@@ -373,13 +373,15 @@ async fn collects_physical_lifecycle_cells() {
                 };
                 assert_eq!(sqlite["kind"], kind);
                 assert_eq!(sqlite["success"], true);
-                assert_eq!(sqlite["enteredOnLoop"], sqlite["forcedInline"]);
+                let inline = sqlite["forcedInline"].as_bool().unwrap();
+                assert_eq!(sqlite["enteredOnLoop"].as_bool().unwrap(), inline);
                 for family in ["auth", "ping", "append"] {
                     assert_eq!(row["probes"][family].as_array().unwrap().len(), 24);
                     assert_eq!(row["counts"][family]["refusals"], 0, "{cell}/{family}");
                     assert_eq!(row["counts"][family]["timeouts"], 0, "{cell}/{family}");
-                    if sqlite["forcedInline"] == true {
+                    if inline {
                         assert_eq!(row["counts"][family]["beforeRelease"], 0, "{cell}/{family}");
+                        assert_eq!(row["counts"][family]["afterRelease"], 24, "{cell}/{family}");
                     } else if held {
                         assert!(
                             row["counts"][family]["beforeRelease"].as_u64().unwrap() > 0,

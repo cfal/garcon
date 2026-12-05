@@ -139,10 +139,12 @@ pub(in super::super) async fn explicit_last_close(
     let (key, view) = seed_writer(gate, CHAT).await;
     run_cell(gate, healthy_view, "Explicit last close", &[], async |spec| {
         let (key, view) = (key.clone(), view.clone());
-        // At a low idle limit a previous trial may leave only the mirror installed.
-        drop(gate.store.probe_existing_pinned(&key).await.unwrap().unwrap());
+        // Keep the exact writer installed until the close owns its checkout.
+        let setup = gate.store.probe_existing_pinned(&key).await.unwrap().unwrap();
         trial(gate, spec, IoKind::PhysicalClose, async move |entered| {
             let mut close = Box::pin(gate.ledger.close_managed_chat(CHAT));
+            assert!(futures::poll!(&mut close).is_pending());
+            drop(setup);
             if spec.held && !spec.force_inline {
                 tokio::select! {
                     result = &mut close => panic!("close settled before physical entry: {result:?}"),
