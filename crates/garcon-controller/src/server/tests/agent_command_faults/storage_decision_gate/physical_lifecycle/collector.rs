@@ -102,7 +102,7 @@ pub(in super::super) async fn idle_eviction(
         async |spec| {
             let (key, view) = (key.clone(), view.clone());
             trial(gate, spec, IoKind::PhysicalClose, async move |entered| {
-                let pressure = format!("1111111111112{}{:02}", u8::from(spec.held), spec.number);
+                let pressure = format!("1111111111113{}{:02}", u8::from(spec.held), spec.number);
                 seed_writer(gate, &pressure).await;
                 entered.await.unwrap();
                 let mut reopen = Box::pin(gate.store.probe_existing_pinned(&key));

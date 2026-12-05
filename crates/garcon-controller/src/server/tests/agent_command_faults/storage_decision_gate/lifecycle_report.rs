@@ -46,11 +46,9 @@ pub(super) struct ScanRejectionEvidence {
 }
 
 impl LifecycleCapture {
-    pub fn new(gate: &Gate<'_>, healthy_view: &str) -> Self {
-        let output = std::env::var_os("GARCON_GATE_OUTPUT")
-            .expect("set GARCON_GATE_OUTPUT to the JSON artifact path");
+    pub fn new(gate: &Gate<'_>, healthy_view: &str, output: PathBuf) -> Self {
         let capture = Self {
-            output: output.into(),
+            output,
             recorder: gate.recorder,
             artifact: json!({"schemaVersion": 1, "metadata": metadata(gate.root), "ledgerLifecycleGate": true,
                 "releaseBoundary": "before-unlock", "complete": false,
@@ -111,12 +109,48 @@ impl LifecycleCapture {
         self.write();
     }
 
-    pub fn finish(mut self) {
+    pub fn finish(mut self, required_cells: &[&str]) {
+        let trials = self.artifact["held_io"].as_array().unwrap();
+        let mut pending: std::collections::BTreeSet<_> = required_cells
+            .iter()
+            .flat_map(|&cell| {
+                (1..=10)
+                    .map(move |trial| (cell, true, trial))
+                    .chain((1..=3).map(move |trial| (cell, false, trial)))
+            })
+            .collect();
+        for trial in trials {
+            let key = (
+                trial["kind"].as_str().unwrap(),
+                trial["held"].as_bool().unwrap(),
+                trial["trial"].as_u64().unwrap(),
+            );
+            assert!(
+                pending.remove(&key),
+                "unexpected or duplicate lifecycle trial: {key:?}"
+            );
+        }
+        assert!(pending.is_empty(), "missing lifecycle trials: {pending:?}");
+        assert_eq!(
+            self.artifact["shutdownLease"].as_array().map(Vec::len),
+            Some(4)
+        );
+        assert_eq!(
+            self.artifact["boundedScanRejections"]
+                .as_array()
+                .map(Vec::len),
+            Some(2)
+        );
+        assert_eq!(
+            self.artifact["warm_latency"].as_array().map(Vec::len),
+            Some(9)
+        );
         self.artifact["held_io_summary"] = held::summarize(&self.artifact["held_io"]);
         assert!(
             !self.artifact["warm_read"].is_null(),
             "lifecycle capture is missing warm measurements"
         );
+        self.artifact["sqliteThreads"] = json!(self.recorder.sqlite_threads());
         self.artifact["complete"] = json!(true);
         self.write();
     }

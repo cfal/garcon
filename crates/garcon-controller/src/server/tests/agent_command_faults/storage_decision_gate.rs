@@ -1,5 +1,6 @@
 mod bounded_readers;
 mod bulk_staging;
+mod cumulative;
 mod direct;
 mod existing_readers;
 mod handoff_full;
@@ -346,6 +347,12 @@ async fn captures_storage_decision_gate() {
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
+}
+
+#[tokio::test]
+#[ignore = "opt-in cumulative managed storage serving capture"]
+async fn captures_ledger_lifecycle_gate() {
+    cumulative::capture_gate().await;
 }
 
 #[tokio::test]

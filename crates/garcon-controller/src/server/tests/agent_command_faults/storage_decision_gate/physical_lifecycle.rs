@@ -148,13 +148,27 @@ async fn start_managed(
     logs: Logs,
     configure: impl FnOnce(Local) -> Local,
 ) -> Controller {
+    start_managed_with_provider(
+        root,
+        cache_size,
+        logs,
+        &Rc::new(Provider::default()),
+        configure,
+    )
+    .await
+}
+
+pub(super) async fn start_managed_with_provider(
+    root: &Path,
+    cache_size: usize,
+    logs: Logs,
+    provider: &Rc<Provider>,
+    configure: impl FnOnce(Local) -> Local,
+) -> Controller {
     let mut config = config(root);
     config.project_base_path = root.to_str().unwrap().into();
-    let local = configure(Local::new(
-        config.project_base_path.clone(),
-        &Rc::new(Provider::default()),
-    ))
-    .with_agent(&Rc::new(Provider::default()), "codex");
+    let local = configure(Local::new(config.project_base_path.clone(), provider))
+        .with_agent(&Rc::new(Provider::default()), "codex");
     let mut resources = ControllerResources::default();
     resources.startup_observer.store_constructor = Some(Box::new(move |root, mut options| {
         options.connection_cache_size = Some(cache_size);
