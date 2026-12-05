@@ -108,6 +108,25 @@ pub enum IoKind {
     BulkStage,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InlineIoKind {
+    ColdOpen,
+    FullCheckpoint,
+    TrashRename,
+    PhysicalClose,
+}
+
+impl InlineIoKind {
+    pub(crate) fn io_kind(self) -> IoKind {
+        match self {
+            Self::ColdOpen => IoKind::ColdOpen,
+            Self::FullCheckpoint => IoKind::FullCheckpoint,
+            Self::TrashRename => IoKind::TrashRename,
+            Self::PhysicalClose => IoKind::PhysicalClose,
+        }
+    }
+}
+
 struct ArmedIo {
     path: PathBuf,
     kind: IoKind,
@@ -123,7 +142,7 @@ enum IoSignal {
         id: Arc<()>,
         entered: oneshot::Sender<Instant>,
         release: mpsc::Receiver<()>,
-        force_physical_close_inline: bool,
+        inline: bool,
     },
 }
 
@@ -408,15 +427,14 @@ pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHo
     hold_io(kind, path, false)
 }
 
-pub fn hold_physical_close_on_loop_for_test(path: PathBuf) -> LedgerResult<StorageIoHold> {
-    hold_io(IoKind::PhysicalClose, path, true)
+pub(crate) fn hold_io_on_loop_for_test(
+    kind: InlineIoKind,
+    path: PathBuf,
+) -> LedgerResult<StorageIoHold> {
+    hold_io(kind.io_kind(), path, true)
 }
 
-fn hold_io(
-    kind: IoKind,
-    path: PathBuf,
-    force_physical_close_inline: bool,
-) -> LedgerResult<StorageIoHold> {
+fn hold_io(kind: IoKind, path: PathBuf, inline: bool) -> LedgerResult<StorageIoHold> {
     let recorder = RECORDER
         .get()
         .ok_or("Storage gate recorder is not installed")?;
@@ -434,7 +452,7 @@ fn hold_io(
             id: id.clone(),
             entered,
             release: wait,
-            force_physical_close_inline,
+            inline,
         },
     });
     Ok(StorageIoHold {
@@ -445,26 +463,27 @@ fn hold_io(
     })
 }
 
+/// Chooses placement without consuming the hold. The physical entry consumes it.
+pub(crate) fn is_inline_io_armed(kind: InlineIoKind, path: &Path) -> bool {
+    RECORDER.get().is_some_and(|recorder| {
+        recorder
+            .armed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|armed| {
+                armed.kind == kind.io_kind()
+                    && armed.path == path
+                    && matches!(&armed.signal, IoSignal::Hold { inline: true, .. })
+            })
+    })
+}
+
 pub(crate) fn force_physical_close_inline(db: &rusqlite::Connection) -> bool {
     !CONTROLLER_LOOP.with(Cell::get)
-        && RECORDER.get().is_some_and(|recorder| {
-            recorder
-                .armed
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|armed| {
-                    armed.kind == IoKind::PhysicalClose
-                        && db.path().is_some_and(|path| Path::new(path) == armed.path)
-                        && matches!(
-                            &armed.signal,
-                            IoSignal::Hold {
-                                force_physical_close_inline: true,
-                                ..
-                            }
-                        )
-                })
-        })
+        && db
+            .path()
+            .is_some_and(|path| is_inline_io_armed(InlineIoKind::PhysicalClose, Path::new(path)))
 }
 
 fn loop_count(record: impl FnOnce(&mut LoopIoCounts)) {
