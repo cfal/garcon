@@ -34,12 +34,12 @@ pub(super) async fn capture_full_cell(
         append_activity_pages(gate, &key, &view);
         let pin = gate.store.pin_installed(&key).unwrap();
         let head = gate.store.high_watermark(CHAT).unwrap();
-        drop(pin);
         let live_reader = spec.variant == Some("live-reader");
+        let read_pin = if live_reader { Some(pin) } else { drop(pin); None };
         let kind = if live_reader { IoKind::ActivityBetweenPages } else { IoKind::FullCheckpoint };
         let journal = gate.root.join("workspace/agent-ownership-journal.json");
         let journal_before = std::fs::read(&journal).ok();
-        trial(gate, spec, kind, async move |entered| {
+        trial(gate, spec, kind, async move |mut entered| {
             let id = format!("cell-handoff-{}-{}", spec.held, spec.number);
             let mut handoff = Box::pin(gate.client.exchange("POST", "chats/agent-handoff", json!({
                 "chatId": CHAT, "clientRequestId": id,
@@ -48,17 +48,26 @@ pub(super) async fn capture_full_cell(
             let reader = if live_reader {
                 let store = gate.store.clone();
                 let read_view = view.clone();
-                let reader = tokio::task::spawn_local(async move { store.last_run_outcome(CHAT, &read_view).await });
-                entered.await.unwrap();
+                let mut reader = tokio::task::spawn_local(async move { store.last_run_outcome(CHAT, &read_view).await });
                 if spec.held {
+                    tokio::select! {
+                        at = &mut entered => { at.unwrap(); }
+                        result = &mut reader => panic!("reader settled before its held page boundary: {result:?}"),
+                    }
+                    drop(read_pin);
                     tokio::select! {
                         result = &mut handoff => panic!("handoff finished with a live reader: {result:?}"),
                         () = wait_for_full_checkout(gate, &key) => {}
                     }
                     assert_eq!(gate.store.last_run_outcome(CHAT, &view).await.unwrap_err().to_string(),
                         "Ledger activity read was retired");
+                    Some(reader)
+                } else {
+                    entered.await.unwrap();
+                    reader.await.unwrap().unwrap();
+                    drop(read_pin);
+                    None
                 }
-                Some(reader)
             } else {
                 if spec.held && !spec.force_inline {
                     tokio::select! {

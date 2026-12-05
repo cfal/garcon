@@ -193,9 +193,14 @@ pub(in super::super) async fn delete_and_recreate(
                 "trash-rename" => IoKind::TrashRename,
                 _ => unreachable!(),
             };
-            trial(gate, spec, kind, async move |entered| {
+            let read_pin = if kind == IoKind::ActivityBetweenPages {
+                Some(gate.store.pin_installed(&key).unwrap())
+            } else {
+                None
+            };
+            trial(gate, spec, kind, async move |mut entered| {
                 let store = gate.store.clone();
-                let old = match kind {
+                let mut old = match kind {
                     IoKind::ActivityBetweenPages => {
                         let view = view.clone();
                         Some(tokio::task::spawn_local(async move {
@@ -211,9 +216,13 @@ pub(in super::super) async fn delete_and_recreate(
                     _ => None,
                 };
                 let mut removing = Box::pin(delete(gate, CHAT));
-                if old.is_some() {
-                    entered.await.unwrap();
+                if let Some(read) = &mut old {
                     if spec.held {
+                        tokio::select! {
+                            at = &mut entered => { at.unwrap(); }
+                            result = read => panic!("{kind:?} settled before the held entry: {result:?}"),
+                        }
+                        drop(read_pin);
                         tokio::select! {
                             () = &mut removing => panic!("DELETE finished during {kind:?}"),
                             () = wait_for_delete_fence(gate) => {}
@@ -229,6 +238,10 @@ pub(in super::super) async fn delete_and_recreate(
                                 "Ledger activity read was retired"
                             );
                         }
+                    } else {
+                        entered.await.unwrap();
+                        old.take().unwrap().await.unwrap().unwrap();
+                        drop(read_pin);
                     }
                 } else if spec.held && !spec.force_inline {
                     tokio::select! {
