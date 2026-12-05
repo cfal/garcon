@@ -528,6 +528,7 @@ impl StartCommands {
             settings: self.settings.clone(),
             metadata: self.metadata.clone(),
             transcript_store: self.transcript_store.clone(),
+            transcript_service: self.transcript_service.clone(),
             logger: self.logger.clone(),
             new_id: self.new_id.clone(),
             entry,
@@ -538,7 +539,7 @@ impl StartCommands {
             target,
             signal,
             registered: Cell::new(false),
-            ledger_owned: Cell::new(false),
+            ledger_custody: Cell::new(StartLedgerCustody::Unowned),
             title_owned: Cell::new(false),
             compensated: Cell::new(false),
         });
@@ -694,6 +695,7 @@ struct StartPreparation {
     settings: Rc<SettingsStore>,
     metadata: Rc<MetadataIndex>,
     transcript_store: Rc<TranscriptLedgerStore>,
+    transcript_service: Rc<TranscriptLedgerService>,
     logger: Rc<dyn Logger>,
     new_id: Rc<dyn Fn() -> String>,
     entry: NewChatRegistryEntry,
@@ -704,9 +706,16 @@ struct StartPreparation {
     target: Option<ProspectiveLedger>,
     signal: Option<CancellationToken>,
     registered: Cell<bool>,
-    ledger_owned: Cell<bool>,
+    ledger_custody: Cell<StartLedgerCustody>,
     title_owned: Cell<bool>,
     compensated: Cell<bool>,
+}
+
+#[derive(Clone, Copy)]
+enum StartLedgerCustody {
+    Unowned,
+    Seed,
+    Promoted,
 }
 
 impl StartPreparation {
@@ -729,7 +738,7 @@ impl StartPreparation {
         if self.transcript_store.register_chat_key(&self.entry.id)? != *target.key() {
             return Err(LedgerAdmissionError::Retired.into());
         }
-        self.ledger_owned.set(true);
+        self.ledger_custody.set(StartLedgerCustody::Promoted);
         Ok(())
     }
 
@@ -742,7 +751,7 @@ impl StartPreparation {
             .target
             .as_ref()
             .ok_or("Snapshot target is not reserved")?;
-        self.ledger_owned.set(true);
+        self.ledger_custody.set(StartLedgerCustody::Seed);
         let seeded = self
             .transcript_store
             .seed_current_view(
@@ -829,7 +838,7 @@ impl DirectInputPreparation for StartPreparation {
                 }
                 self.seed_and_register(&rows, &context).await?;
             } else {
-                self.ledger_owned.set(true);
+                self.ledger_custody.set(StartLedgerCustody::Seed);
                 self.transcript_store
                     .seed_current_view_unmanaged(
                         id,
@@ -892,11 +901,24 @@ impl DirectInputPreparation for StartPreparation {
             (self.remove_failed_start)(id.clone()).await?;
             self.chats.flush().await?;
         }
-        if self.ledger_owned.get() {
-            if let Some(target) = &self.target {
-                self.transcript_store.delete_chat(target.key()).await?;
-            } else {
-                self.transcript_store.delete_chat_unmanaged(id)?;
+        match self.ledger_custody.get() {
+            StartLedgerCustody::Unowned => {}
+            StartLedgerCustody::Seed => {
+                if let Some(target) = &self.target {
+                    self.transcript_store.delete_chat(target.key()).await?;
+                } else {
+                    self.transcript_store.delete_chat_unmanaged(id)?;
+                }
+            }
+            StartLedgerCustody::Promoted => {
+                let target = self
+                    .target
+                    .as_ref()
+                    .ok_or("Promoted start has no ledger key")?;
+                // A failed launch can leave its producer holding the writer after registry removal.
+                self.transcript_service
+                    .delete_managed_chat(target.key())
+                    .await?;
             }
         }
         if self.title_owned.get() {
