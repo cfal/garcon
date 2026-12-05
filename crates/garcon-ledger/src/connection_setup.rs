@@ -156,8 +156,18 @@ fn open_connection_timed(
         Ok::<_, Box<dyn std::error::Error>>((directory, database_path, existed))
     })?;
     let db = timings
-        .measure("sqliteOpen", || Connection::open(&database_path))
+        .measure("sqliteOpen", || {
+            #[cfg(feature = "test-support")]
+            crate::storage_gate::sqlite_open_started();
+            Connection::open(&database_path)
+        })
         .map_err(as_error)?;
+    #[cfg(feature = "test-support")]
+    let db = {
+        let mut db = db;
+        crate::storage_gate::track_handle(&mut db);
+        db
+    };
     configure_connection(&db, synchronous, observer, timings)?;
     if existed {
         let version = timings.measure("schema", || check_schema(&db))?;
@@ -432,12 +442,22 @@ pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
 }
 
 pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_close_started();
     let checkpoint_failure = entry
         .db
         .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
         .err()
         .map(as_error);
-    match entry.db.close() {
+    #[cfg(feature = "test-support")]
+    let receipt =
+        crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &entry.db);
+    let closed = entry.db.close();
+    #[cfg(feature = "test-support")]
+    if let Some(receipt) = receipt {
+        receipt.finish(closed.is_ok());
+    }
+    match closed {
         Ok(()) => ConnectionCloseAttempt::Closed { checkpoint_failure },
         Err((db, failure)) => ConnectionCloseAttempt::Failed {
             entry: Box::new(ConnectionEntry { db, ..entry }),
