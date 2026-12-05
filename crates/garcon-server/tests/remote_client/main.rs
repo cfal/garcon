@@ -4,6 +4,7 @@ mod support;
 
 mod auth;
 mod bulk_status;
+mod callback_worker;
 mod cli_allowlist;
 mod cli_mutations;
 mod cli_response_limits;
