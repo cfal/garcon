@@ -585,8 +585,27 @@ impl TranscriptLedgerStore {
             .entries
             .shift_remove(chat_id)
             .or_else(|| cache.failed_close.shift_remove(chat_id));
-        entry.map(|entry| cache.close_entry(entry)).transpose()?;
+        if let Some(entry) = entry {
+            #[cfg(feature = "test-support")]
+            cache.close_entry_observed(entry, crate::storage_gate::IoKind::ExplicitClose)?;
+            #[cfg(not(feature = "test-support"))]
+            cache.close_entry(entry)?;
+        }
         Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn cache_size_for_storage_gate(&self) -> usize {
+        self.state.borrow().connections.cache_size
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_storage_gate_connection<T>(
+        &self,
+        chat_id: &str,
+        work: impl FnOnce(&rusqlite::Connection) -> LedgerResult<T>,
+    ) -> LedgerResult<T> {
+        self.read(chat_id, |entry| work(&entry.db))
     }
 
     pub fn close(&self) -> LedgerResult<()> {
@@ -712,7 +731,12 @@ impl ConnectionCache {
             let Some((id, entry)) = self.entries.shift_remove_index(0) else {
                 break;
             };
-            if let Err(error) = self.close_entry(entry) {
+            #[cfg(feature = "test-support")]
+            let closed =
+                self.close_entry_observed(entry, crate::storage_gate::IoKind::EvictionClose);
+            #[cfg(not(feature = "test-support"))]
+            let closed = self.close_entry(entry);
+            if let Err(error) = closed {
                 LOGGER.error(&format!(
                     "Ledger connection eviction failed; chat is fenced {id} {error}"
                 ));
@@ -740,6 +764,20 @@ impl ConnectionCache {
                 Err(Box::new(failure))
             }
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn close_entry_observed(
+        &mut self,
+        entry: ConnectionEntry,
+        kind: crate::storage_gate::IoKind,
+    ) -> LedgerResult<()> {
+        let io = crate::storage_gate::enter_io(kind, &entry.db);
+        let result = self.close_entry(entry);
+        if let Some(io) = io {
+            io.finish(result.is_ok());
+        }
+        result
     }
 }
 
@@ -803,9 +841,17 @@ fn append_notice(
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
     let append = || {
-        run_transaction(&entry.db, || {
+        #[cfg(feature = "test-support")]
+        let timing =
+            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db);
+        let result = run_transaction(&entry.db, || {
             insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
-        })
+        });
+        #[cfg(feature = "test-support")]
+        if let Some(timing) = timing {
+            timing.finish(result.is_ok());
+        }
+        result
     };
     #[cfg(feature = "test-support")]
     crate::storage_gate::around_append(&rows[0], append)?;

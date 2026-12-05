@@ -19,7 +19,7 @@ const count = (value: unknown) => typeof value === 'number' && Number.isSafeInte
 const size = (value: unknown, length: number): value is unknown[] => Array.isArray(value) && value.length === length;
 const exact = (actual: unknown[], expected: string[], what: string) =>
   assert.deepEqual(actual.sort(), expected.sort(), what);
-const kinds = ['cold_open', 'full_checkpoint'];
+const baselineKinds = ['cold_open', 'full_checkpoint'];
 const probes = ['auth', 'ping', 'append'];
 const rounds = [1, 8, 64].flatMap(sockets => [1, 2, 3].map(round => `${sockets}/${round}`));
 
@@ -28,6 +28,9 @@ function verifyReport(bytes: Uint8Array, pin: ReportPin, commit: string, platfor
   assert.equal(sha256(bytes), pin.reportSha256, 'storage report digest mismatch');
   const report = JSON.parse(new TextDecoder().decode(bytes));
   const { metadata, complete, held_io, held_io_summary, warm_latency, warm_read, memory } = report;
+  const kinds = report.extendedServingGate === true
+    ? [...baselineKinds, 'eviction_close', 'explicit_close', 'warm_writer', 'bulk_stage']
+    : baselineKinds;
   assert(report.schemaVersion === 1 && complete === true, 'incomplete or unsupported storage report');
   assert.equal(metadata.commitSha, commit, 'storage report commit mismatch');
   assert.equal(metadata.os, platform, 'storage report platform mismatch');

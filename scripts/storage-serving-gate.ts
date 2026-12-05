@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 
 const platforms = ['linux', 'windows'] as const;
-const kinds = ['cold_open', 'full_checkpoint'] as const;
-type Kind = typeof kinds[number];
+const baselineKinds = ['cold_open', 'full_checkpoint'] as const;
+const lifecycleKinds = [...baselineKinds, 'eviction_close', 'explicit_close', 'bulk_stage'] as const;
+const allKinds = [...lifecycleKinds, 'warm_writer'] as const;
+type Kind = typeof lifecycleKinds[number];
+const deferredForLifecycle = (cell: { kind: string; held: boolean }) => cell.kind === 'warm_writer' && cell.held;
 const families = ['auth', 'ping', 'append'] as const;
 const sampleCount = 24;
 const tickUs = 50_000;
@@ -106,6 +109,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
     assert.equal(report.releaseBoundary, 'before-unlock', `${platform}: no pre-unlock release stamp`);
     assert.equal(report.inlineControl ?? null, inline, `${platform}: wrong inline control`);
   }
+  const kinds = historical ? baselineKinds : allKinds;
 
   const trials = array(report.held_io, `${platform}/held_io`).map(raw => record(raw, `${platform}/trial`));
   keys(trials.map(trial => `${trial.kind}/${trial.held}/${trial.trial}`), kinds.flatMap(kind =>
@@ -180,7 +184,8 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
     });
   });
   return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells,
-    pass: !historical && cells.every(cell => cell.pass) };
+    pass: !historical && cells.every(cell => cell.pass),
+    lifecyclePass: !historical && cells.every(cell => deferredForLifecycle(cell) || cell.pass) };
 }
 
 export function scoreServingPair(linux: unknown, windows: unknown, historical = false, inline: Kind | null = null) {
@@ -189,18 +194,20 @@ export function scoreServingPair(linux: unknown, windows: unknown, historical = 
   const inlineControl = inline === null ? null : { kind: inline, verified: results.every(result =>
     result.cells.every(cell => cell.held && cell.kind === inline
       ? !cell.pass && cell.forcedInlineTrials.length === 10 && cell.probes.some(probe => probe.missingBeforeRelease.length > 0)
-      : cell.pass && (cell.kind === inline || cell.inlineTrials.length === 0))) };
-  return { schemaVersion: 1, historical, inlineControl, results, pass: results.every(result => result.pass) };
+      : deferredForLifecycle(cell) || (cell.pass && (cell.kind === inline || cell.inlineTrials.length === 0)))) };
+  return { schemaVersion: 1, historical, inlineControl, results, pass: results.every(result => result.pass),
+    lifecyclePass: results.every(result => result.lifecyclePass) };
 }
 
 if (import.meta.main) {
   const [first, ...rest] = Bun.argv.slice(2);
   const historical = first === '--historical';
+  const lifecycle = first === '--lifecycle';
   const control = first === '--inline-control' ? rest.shift() : null;
-  assert(control === null || control === 'cold_open' || control === 'full_checkpoint', 'expected an individual inline control kind');
-  const paths = historical || control ? rest : [first, ...rest];
+  assert(control === null || lifecycleKinds.some(kind => kind === control), 'expected an individual inline control kind');
+  const paths = historical || lifecycle || control ? rest : [first, ...rest];
   assert(paths.length === 2 && paths.every(Boolean),
-    'usage: bun scripts/storage-serving-gate.ts [--historical | --inline-control KIND] LINUX.json WINDOWS.json');
+    'usage: bun scripts/storage-serving-gate.ts [--historical | --lifecycle | --inline-control KIND] LINUX.json WINDOWS.json');
   const files = await Promise.all(paths.map(path => Bun.file(path!).bytes()));
   if (historical) {
     const index = await Bun.file(new URL('./runtime-gate-milestones.json', import.meta.url)).json();
@@ -211,7 +218,7 @@ if (import.meta.main) {
     }
   }
   const pair = files.map(bytes => JSON.parse(new TextDecoder().decode(bytes)) as unknown);
-  const score = scoreServingPair(pair[0], pair[1], historical, control);
+  const score = scoreServingPair(pair[0], pair[1], historical, control as Kind | null);
   console.log(JSON.stringify(score, null, 2));
-  if (!(score.inlineControl?.verified ?? score.pass)) process.exitCode = 1;
+  if (!(score.inlineControl?.verified ?? (lifecycle ? score.lifecyclePass : score.pass))) process.exitCode = 1;
 }

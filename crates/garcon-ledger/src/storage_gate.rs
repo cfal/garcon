@@ -4,9 +4,12 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, mpsc::SyncSender},
+    sync::{
+        Mutex, OnceLock,
+        mpsc::{Receiver, SyncSender},
+    },
     thread::{self, ThreadId},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -49,6 +52,10 @@ pub struct RowStamps {
 pub enum IoKind {
     ColdOpen,
     FullCheckpoint,
+    EvictionClose,
+    ExplicitClose,
+    WarmWriter,
+    BulkStage,
 }
 
 struct ArmedIo {
@@ -56,6 +63,7 @@ struct ArmedIo {
     kind: IoKind,
     entered: SyncSender<Instant>,
     forced_inline: bool,
+    release: Option<Receiver<()>>,
 }
 
 #[derive(Serialize)]
@@ -82,6 +90,9 @@ impl Recorder {
         let inline_control = match std::env::var("GARCON_GATE_INLINE_CONTROL").as_deref() {
             Ok("cold_open") => Some(IoKind::ColdOpen),
             Ok("full_checkpoint") => Some(IoKind::FullCheckpoint),
+            Ok("eviction_close") => Some(IoKind::EvictionClose),
+            Ok("explicit_close") => Some(IoKind::ExplicitClose),
+            Ok("bulk_stage") => Some(IoKind::BulkStage),
             Err(std::env::VarError::NotPresent) => None,
             value => panic!("unknown inline storage control: {value:?}"),
         };
@@ -118,7 +129,13 @@ impl Recorder {
         self.sqlite_threads.lock().unwrap().clone()
     }
 
-    pub fn arm(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
+    pub fn arm(
+        &self,
+        path: PathBuf,
+        kind: IoKind,
+        entered: SyncSender<Instant>,
+        release: Option<Receiver<()>>,
+    ) {
         let mut armed = self.armed.lock().unwrap();
         assert!(
             armed.is_none(),
@@ -129,6 +146,7 @@ impl Recorder {
             kind,
             entered,
             forced_inline: false,
+            release,
         });
     }
 
@@ -254,14 +272,20 @@ pub(crate) fn enter_io(kind: IoKind, db: &rusqlite::Connection) -> Option<IoOper
         return None;
     }
     let started = Instant::now();
-    let armed = armed.take().unwrap();
-    let _ = armed.entered.try_send(started);
+    let target = armed.take().unwrap();
+    drop(armed);
+    let _ = target.entered.try_send(started);
+    if let Some(release) = target.release {
+        release
+            .recv_timeout(Duration::from_secs(10))
+            .expect("storage hold was not released");
+    }
     Some(IoOperation {
         recorder,
         kind,
         started,
         entered_on_loop: thread::current().id() == recorder.loop_thread,
-        forced_inline: armed.forced_inline,
+        forced_inline: target.forced_inline,
     })
 }
 

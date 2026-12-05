@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::mpsc, time::Instant};
 
-use garcon_ledger::storage_gate::IoKind;
+use garcon_ledger::{contracts::transcript_view_id, storage_gate::IoKind, store::StageViewInput};
 use rusqlite::{Connection, OpenFlags};
 use tokio::task::JoinSet;
 
@@ -14,6 +14,23 @@ const HELD_TRIALS: usize = 10;
 const UNLOCKED_TRIALS: usize = 3;
 const TICKS: usize = 24;
 const FAMILIES: [&str; 3] = ["auth", "ping", "append"];
+const KINDS: [IoKind; 6] = [
+    IoKind::ColdOpen,
+    IoKind::FullCheckpoint,
+    IoKind::EvictionClose,
+    IoKind::ExplicitClose,
+    IoKind::WarmWriter,
+    IoKind::BulkStage,
+];
+const EVICTION_TRIGGER: &str = "1111111111112220";
+const STAGED_VIEW: &str = "storage-gate-staging";
+
+fn barrier_at_entry(kind: IoKind) -> bool {
+    matches!(
+        kind,
+        IoKind::EvictionClose | IoKind::ExplicitClose | IoKind::BulkStage
+    )
+}
 
 #[derive(Clone, Copy)]
 struct Probe {
@@ -65,10 +82,15 @@ struct HeldResult {
 }
 
 pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)) {
-    for (group, kind) in [IoKind::ColdOpen, IoKind::FullCheckpoint]
-        .into_iter()
-        .enumerate()
-    {
+    for (group, kind) in KINDS.into_iter().enumerate() {
+        let mut fillers = Vec::new();
+        let trigger_view = if kind == IoKind::EvictionClose {
+            let trigger = gate.seed(EVICTION_TRIGGER).await;
+            gate.store.close_chat(EVICTION_TRIGGER).unwrap();
+            Some(trigger)
+        } else {
+            None
+        };
         for number in 0..HELD_TRIALS + UNLOCKED_TRIALS {
             let held = number < HELD_TRIALS;
             let chat = format!(
@@ -78,37 +100,58 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             let a_view = gate.seed(&chat).await;
             let a_db = gate.database(&chat);
             let b_db = gate.database(HEALTHY_CHAT);
-            let b_ordinal = gate.store.high_watermark(HEALTHY_CHAT).unwrap().ordinal;
-            if kind == IoKind::ColdOpen {
-                gate.store.close_chat(&chat).unwrap();
-            } else {
-                gate.store.checkpoint_for_handoff(&chat).unwrap();
+            if kind == IoKind::EvictionClose {
+                fill_cache(gate, &mut fillers).await;
             }
+            let b_ordinal = gate.store.high_watermark(HEALTHY_CHAT).unwrap().ordinal;
+            match kind {
+                IoKind::ColdOpen => gate.store.close_chat(&chat).unwrap(),
+                IoKind::FullCheckpoint => {
+                    gate.store.checkpoint_for_handoff(&chat).unwrap();
+                }
+                _ => {}
+            }
+            let writer_settings =
+                (kind == IoKind::WarmWriter).then(|| read_writer_settings(gate, &chat));
             let (ready, prepared) = oneshot::channel();
             let (enter, entered) = mpsc::sync_channel(1);
             let (start, started) = oneshot::channel();
+            let (release, wait_release) = mpsc::sync_channel(1);
+            let block_at_entry = held && barrier_at_entry(kind);
             gate.recorder.take_slow_opens();
             gate.logs.0.lock().unwrap().clear();
-            gate.recorder.arm(a_db.clone(), kind, enter);
+            gate.recorder.arm(
+                a_db.clone(),
+                kind,
+                enter,
+                block_at_entry.then_some(wait_release),
+            );
+            let holder_path = a_db.clone();
             let holder = thread::spawn(move || {
-                let holder = held.then(|| acquire(&a_db, kind));
+                let holder = (held && !block_at_entry).then(|| acquire(&holder_path, kind));
                 ready.send(()).unwrap();
                 let at = entered
                     .recv_timeout(WAIT)
                     .expect("A never reached its ledger pragma");
                 start.send(at).unwrap();
                 thread::sleep((at + HOLD).saturating_duration_since(Instant::now()));
+                if block_at_entry {
+                    prove_entered_state(&holder_path, kind);
+                }
                 if let Some(holder) = &holder {
                     let pinned: i64 = holder
                         .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get(0))
                         .unwrap();
                     assert_eq!(pinned, 1, "the held transaction saw the new WAL frame");
                 }
-                let release = Instant::now();
+                let releasing = Instant::now();
                 if let Some(holder) = holder {
                     holder.close().unwrap();
                 }
-                (release, Instant::now())
+                if block_at_entry {
+                    release.send(()).unwrap();
+                }
+                (releasing, Instant::now())
             });
             let client = gate.client.clone();
             let driver_view = view.to_owned();
@@ -174,9 +217,10 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             }));
             timeout(WAIT, prepared).await.unwrap().unwrap();
             timeout(WAIT, sockets_prepared).await.unwrap().unwrap();
-            let response = match kind {
+            match kind {
                 IoKind::ColdOpen => {
-                    gate.client
+                    let response = gate
+                        .client
                         .request(
                             "GET",
                             &format!(
@@ -185,7 +229,9 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                             ),
                             Value::Null,
                         )
-                        .await
+                        .await;
+                    assert_eq!(response["lastOrdinal"], 1);
+                    assert_eq!(response["transcriptViewId"], a_view.as_str());
                 }
                 IoKind::FullCheckpoint => {
                     let producer = gate.ledger.open_producer(&chat, AGENT).unwrap();
@@ -205,17 +251,31 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     assert_eq!(gate.store.high_watermark(&chat).unwrap().ordinal, 2);
                     gate.client.request("POST", "chats/agent-handoff", json!({
                         "chatId": chat, "clientRequestId": "storage-gate-handoff", "handoff": handoff_target(),
-                    })).await
+                    })).await;
+                    assert!(
+                        gate.store.high_watermark(&chat).unwrap().ordinal > 2,
+                        "handoff did not append its boundary"
+                    );
                 }
-            };
-            if kind == IoKind::ColdOpen {
-                assert_eq!(response["lastOrdinal"], 1);
-                assert_eq!(response["transcriptViewId"], a_view.as_str());
-            } else {
-                assert!(
-                    gate.store.high_watermark(&chat).unwrap().ordinal > 2,
-                    "handoff did not append its boundary"
-                );
+                IoKind::EvictionClose => {
+                    let view = trigger_view.as_ref().unwrap();
+                    let answer = gate.client.request("GET", &format!("chats/messages?chatId={EVICTION_TRIGGER}&transcriptViewId={}&limit=1", view.as_str()), Value::Null).await;
+                    assert_eq!(answer["lastOrdinal"], 1);
+                    assert_last_close(&a_db, a_view.as_str());
+                }
+                IoKind::ExplicitClose => {
+                    gate.store.close_chat(&chat).unwrap();
+                    assert_last_close(&a_db, a_view.as_str());
+                }
+                IoKind::WarmWriter => {
+                    let ordinal = gate
+                        .client
+                        .append(&chat, a_view.as_str(), "held-warm-append-a")
+                        .await;
+                    assert_eq!(ordinal, 2);
+                    assert_eq!(gate.store.high_watermark(&chat).unwrap().ordinal, 2);
+                }
+                IoKind::BulkStage => stage(gate, &chat, &a_view).await,
             }
             let result = timeout(WAIT, driver).await.unwrap().unwrap();
             let receipts = gate.recorder.take_io();
@@ -271,10 +331,18 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             save(json!({
                 "kind": kind, "held": held, "trial": if held {number + 1} else {number + 1 - HELD_TRIALS},
                 "enteredUs": start_us, "releasedUs": release_us, "unlockCompletedUs": gate.recorder.micros(result.unlocked), "sqlite": receipt,
+                "writerSettings": writer_settings,
                 "slowOpenPhases": open_timings, "stalls": stalls,
                 "counts": {"auth": counts(&auth), "ping": counts(&ping), "append": counts(&append)},
                 "probes": {"auth": auth, "ping": ping, "append": append},
             }));
+            gate.store.close_chat(&chat).unwrap();
+            if kind == IoKind::EvictionClose {
+                gate.store.close_chat(EVICTION_TRIGGER).unwrap();
+                for filler in &fillers {
+                    gate.store.close_chat(filler).unwrap();
+                }
+            }
         }
     }
 }
@@ -284,6 +352,8 @@ fn acquire(path: &Path, kind: IoKind) -> Connection {
     let begin = match kind {
         IoKind::ColdOpen => "PRAGMA locking_mode = EXCLUSIVE",
         IoKind::FullCheckpoint => "BEGIN",
+        IoKind::WarmWriter => "BEGIN IMMEDIATE",
+        _ => unreachable!("controller-side barrier does not take an external SQLite lock"),
     };
     db.execute_batch(begin).unwrap();
     let seen: i64 = db
@@ -291,6 +361,116 @@ fn acquire(path: &Path, kind: IoKind) -> Connection {
         .unwrap();
     assert_eq!(seen, 1);
     db
+}
+
+async fn fill_cache(gate: &Gate<'_>, fillers: &mut Vec<String>) {
+    if fillers.is_empty() {
+        let slots = gate
+            .store
+            .cache_size_for_storage_gate()
+            .checked_sub(2)
+            .unwrap();
+        for number in 0..slots {
+            let filler = format!("{:016}", 1_111_111_111_125_000_u64 + number as u64);
+            gate.seed(&filler).await;
+            fillers.push(filler);
+        }
+    } else {
+        for filler in fillers {
+            assert_eq!(gate.store.high_watermark(filler).unwrap().ordinal, 1);
+        }
+    }
+}
+
+fn assert_last_close(path: &Path, view: &str) {
+    assert!(
+        !path.with_file_name("ledger.sqlite-wal").exists(),
+        "a live connection retained the WAL after last close"
+    );
+    let renamed = path.with_file_name("closed-ledger.sqlite");
+    std::fs::rename(path, &renamed).expect("last close did not release the database for rename");
+    std::fs::rename(renamed, path).unwrap();
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
+            [view],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        count, 1,
+        "the durable prefix was lost across close and reopen"
+    );
+}
+
+fn prove_entered_state(path: &Path, kind: IoKind) {
+    assert!(
+        path.with_file_name("ledger.sqlite-wal").exists(),
+        "no outstanding WAL at the hold"
+    );
+    if kind == IoKind::BulkStage {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let staged: i64 = db
+            .query_row(
+                "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
+                [STAGED_VIEW],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let old: i64 = db.query_row("SELECT count(*) FROM transcript_rows JOIN transcript_views USING (view_id) WHERE status = 'current'", [], |r| r.get(0)).unwrap();
+        assert_eq!(
+            (staged, old),
+            (0, 1),
+            "an observer saw a half-written or prematurely published staging batch"
+        );
+    }
+}
+
+fn read_writer_settings(gate: &Gate<'_>, chat: &str) -> Value {
+    gate.store.with_storage_gate_connection(chat, |db| {
+        let value = |pragma| db.query_row(pragma, [], |row| row.get::<_, i64>(0));
+        let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        Ok(json!({"journalMode": journal, "busyTimeoutMs": value("PRAGMA busy_timeout")?,
+            "synchronous": value("PRAGMA synchronous")?, "autoCheckpointPages": value("PRAGMA wal_autocheckpoint")?}))
+    }).unwrap()
+}
+
+async fn stage(gate: &Gate<'_>, chat: &str, current: &TranscriptViewId) {
+    let view_id = transcript_view_id(STAGED_VIEW).unwrap();
+    let rows: Vec<_> = (0..4)
+        .map(|_| LedgerRowDraft {
+            at: AT.into(),
+            provider_meta: None,
+            data: LedgerRowData::Session { detail: session() },
+        })
+        .collect();
+    let result = gate
+        .store
+        .stage_view(
+            chat,
+            StageViewInput {
+                view_id: view_id.clone(),
+                content_start_ordinal: 1,
+                rows: &rows,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.view_id, view_id);
+    assert_eq!(gate.store.high_watermark(chat).unwrap().view_id, *current);
+    let database =
+        Connection::open_with_flags(gate.database(chat), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let staged: i64 = database
+        .query_row(
+            "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
+            [STAGED_VIEW],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(staged, 4);
+    drop(database);
+    gate.store.discard_staging_view(chat, &view_id).await;
 }
 
 type Answer = (Probe, Option<(u64, String)>);
@@ -468,7 +648,8 @@ async fn receive_rows(
 
 pub(super) fn summarize(held_io: &Value) -> Value {
     let trials = held_io.as_array().unwrap();
-    json!(["cold_open", "full_checkpoint"].map(|kind| {
+    json!(KINDS.map(|kind| {
+        let kind = json!(kind);
         let cells = [true, false].map(|held| {
             let trials: Vec<_> = trials
                 .iter()

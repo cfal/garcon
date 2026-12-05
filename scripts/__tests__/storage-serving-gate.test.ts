@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { scoreServingPair } from '../storage-serving-gate.js';
 
-const kinds = ['cold_open', 'full_checkpoint'];
+const kinds = ['cold_open', 'full_checkpoint', 'eviction_close', 'explicit_close', 'bulk_stage', 'warm_writer'];
 const families = ['auth', 'ping', 'append'] as const;
 type Family = typeof families[number];
 const byFamily = <T>(fn: (family: Family) => T) =>
@@ -112,6 +112,14 @@ test('a repeated scheduled position cannot replace a missing sample', () => {
   const linux = fixture('linux');
   linux.held_io[0]!.probes.auth[1] = linux.held_io[0]!.probes.auth[0]!;
   expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('wrong or duplicate scheduled position');
+});
+
+test('the lifecycle gate reports rather than hides the deferred competing-writer failure', () => {
+  const result = score(sample => sample.kind === 'warm_writer' && sample.held && sample.family === 'ping'
+    ? { completedUs: sample.release } : undefined);
+  expect(result.lifecyclePass).toBe(true);
+  expect(result.pass).toBe(false);
+  expect(result.results[0]!.cells.find(cell => cell.kind === 'warm_writer' && cell.held)?.pass).toBe(false);
 });
 
 test.each(['cold_open', 'full_checkpoint'] as const)('requires the %s inline control to fail only its own cell', kind => {

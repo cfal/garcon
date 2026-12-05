@@ -19,7 +19,7 @@ on:
         description: Restore only the selected operation to the loop (negative control)
         default: none
         type: choice
-        options: [none, cold_open, full_checkpoint]
+        options: [none, cold_open, full_checkpoint, eviction_close, explicit_close, bulk_stage]
   push:
     branches: [main]
     paths:
@@ -122,7 +122,7 @@ jobs:
           if ($code -ne 0) { exit $code }
           if (-not (Test-Path $env:GARCON_GATE_OUTPUT)) { throw 'Missing storage gate JSON artifact' }
           $artifact = Get-Content -Raw $env:GARCON_GATE_OUTPUT | ConvertFrom-Json
-          if (-not $artifact.complete -or $artifact.held_io.Count -ne 26 -or $artifact.warm_latency.Count -ne 9) {
+          if (-not $artifact.complete -or $artifact.held_io.Count -ne 78 -or $artifact.warm_latency.Count -ne 9) {
             throw 'Incomplete storage gate JSON artifact'
           }
       - name: Retain timing evidence
@@ -161,7 +161,7 @@ jobs:
           for report in "$RUNNER_TEMP"/serving-{linux,windows}/storage-gate.json; do
             jq -e --arg sha "$GITHUB_SHA" '.metadata.commitSha == $sha' "$report"
           done
-          flags=()
+          flags=(--lifecycle)
           if [[ "$INLINE_CONTROL" != none ]]; then flags=(--inline-control "$INLINE_CONTROL"); fi
           bun scripts/storage-serving-gate.ts "${flags[@]}" \
             "$RUNNER_TEMP/serving-linux/storage-gate.json" \
