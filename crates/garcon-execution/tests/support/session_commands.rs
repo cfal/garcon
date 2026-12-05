@@ -82,7 +82,7 @@ pub(super) async fn commands(
     let lock = Rc::new(KeyedLock::new());
     let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
     let transcripts = Rc::new(
-        TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default()).unwrap(),
+        TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
     );
     transcripts.register_chat_key(CHAT).unwrap();
     Rc::new(SessionCommands {
