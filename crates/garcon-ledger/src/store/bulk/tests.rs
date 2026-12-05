@@ -154,10 +154,16 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
 
         drop(stage);
         let mut delete = Box::pin(store.delete_chat(&key));
-        assert!(futures::poll!(&mut delete).is_pending());
+        assert!(futures::poll!(&mut delete).is_pending(), "Delete must join the taken StageBatch");
+        assert_eq!(
+            store.delete_chat(&key).await.unwrap_err().downcast_ref(),
+            Some(&LedgerAdmissionError::CheckoutBusy),
+        );
+        assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
         assert!(store.reserve_prospective_chat("ledger").await.is_err());
+        drop(delete);
         hold.release();
-        tokio::time::timeout(wait, delete).await.unwrap().unwrap();
+        wait_for_removed(&store, "ledger", wait).await;
         let fresh = store.register_chat_key("ledger").unwrap();
         assert_ne!(key, fresh);
         let view = seed_empty(&store, &fresh, "same-view-id").await;
@@ -167,6 +173,118 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
         assert!(!receipt.entered_on_loop);
         assert!(receipt.success);
         store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
+#[cfg(feature = "test-support")]
+async fn wait_for_removed(store: &TranscriptLedgerStore, chat: &str, timeout: std::time::Duration) {
+    tokio::time::timeout(timeout, async {
+        loop {
+            match store.capture_chat_key(chat).unwrap_err().downcast_ref() {
+                Some(LedgerAdmissionError::UnknownChat) => break,
+                Some(LedgerAdmissionError::Retired) => tokio::task::yield_now().await,
+                other => panic!("lost deletion fence waiting for removal: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the tracked Delete must remove the slot after dropping its requester");
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+#[ignore = "runs alone with the shared serving recorder"]
+async fn delete_fences_during_idle_eviction_and_never_inherits_a_failed_close_as_success() {
+    use crate::storage_gate::{IoKind, Recorder};
+    use std::time::Duration;
+
+    let wait = Duration::from_secs(10);
+    tokio::task::LocalSet::new().run_until(async {
+        let recorder = Recorder::shared();
+        let _loop_marker = recorder.mark_controller_loop();
+        for close_refused in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+            let key = store.register_chat_key("ledger").unwrap();
+            seed_empty(&store, &key, "before-delete").await;
+            let statement = close_refused.then(|| {
+                let _pin = store.pin_installed(&key).unwrap();
+                store.hold_writer_statement_for_test("ledger").unwrap()
+            });
+            let mut hold = store.hold_next_physical_close_for_test("ledger").unwrap();
+            let mut eviction = Box::pin(store.evict_if_idle(&key));
+            tokio::select! {
+                result = &mut eviction => panic!("idle eviction returned before entering close: {result:?}"),
+                entered = tokio::time::timeout(wait, hold.entered()) => { entered.unwrap().unwrap(); }
+            }
+            let mut delete = Box::pin(store.delete_chat(&key));
+            let first = futures::poll!(&mut delete);
+            assert!(first.is_pending(), "Delete must join the held idle eviction, got {first:?}");
+            assert_eq!(store.delete_chat(&key).await.unwrap_err().downcast_ref(), Some(&LedgerAdmissionError::CheckoutBusy));
+            assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
+            if close_refused {
+                hold.release();
+                let failure = tokio::time::timeout(wait, delete).await.unwrap().unwrap_err();
+                assert_eq!(safe_fence_diagnostic(failure.as_ref()).cause_code, "SQLITE_BUSY");
+                assert!(tokio::time::timeout(wait, eviction).await.unwrap().is_err());
+                assert!(root.path().join("ledger/ledger.sqlite").is_file(), "failed close must not rename");
+                assert!(store.register_chat_key("ledger").is_err(), "failed close must not allow reuse");
+                drop(statement);
+                store.delete_chat(&key).await.unwrap();
+            } else {
+                drop(delete);
+                hold.release();
+                tokio::time::timeout(wait, eviction).await.unwrap().unwrap();
+                wait_for_removed(&store, "ledger", wait).await;
+            }
+            let [receipt] = <[_; 1]>::try_from(recorder.take_io()).ok().unwrap();
+            assert_eq!(receipt.kind, IoKind::PhysicalClose);
+            assert!(!receipt.entered_on_loop);
+            assert_eq!(receipt.success, !close_refused);
+            assert!(!root.path().join("ledger").exists());
+            let successor = store.register_chat_key("ledger").unwrap();
+            assert_ne!(successor, key);
+            store.close_managed_for_shutdown().await.unwrap();
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn lost_stage_return_cannot_rename_reopen_or_report_a_clean_shutdown() {
+    use crate::store::residency::CheckoutReason;
+    use std::time::Duration;
+
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        seed_empty(&store, &key, "before-loss").await;
+        let pin = store.pin_installed(&key).unwrap();
+        let ticket = store.reserve_staging_checkout(&key, &pin).unwrap().ok().unwrap();
+        drop(pin);
+        let entry = store.take_entry(&ticket).unwrap().unwrap();
+        let mut delete = Box::pin(store.delete_chat(&key));
+        assert!(futures::poll!(&mut delete).is_pending());
+        assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
+
+        let lost = tokio::task::spawn_blocking(move || {
+            let _entry = entry;
+            panic!("synthetic loss of the checked-out writer");
+        }).await.unwrap_err();
+        assert!(store.finish_return_lost(ticket, lost).is_err());
+        let failure = tokio::time::timeout(Duration::from_secs(5), delete).await.unwrap().unwrap_err();
+        assert!(failure.is::<LedgerError>());
+        assert!(root.path().join("ledger/ledger.sqlite").is_file());
+        assert_eq!(
+            store.begin_checkout(&key, CheckoutReason::Close).err().unwrap().downcast_ref(),
+            Some(&LedgerAdmissionError::Retired),
+        );
+        assert!(store.reserve_prospective_chat("ledger").await.is_err());
+        assert!(store.close_managed_for_shutdown().await.is_err());
+        assert_eq!(
+            store.capture_chat_key("ledger").unwrap_err().downcast_ref(),
+            Some(&LedgerAdmissionError::Sealed),
+        );
     }).await;
 }
 
