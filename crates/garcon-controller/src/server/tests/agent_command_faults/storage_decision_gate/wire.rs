@@ -41,7 +41,7 @@ impl Client {
         reply
     }
 
-    async fn exchange(&self, method: &str, route: &str, body: Value) -> (u16, Value) {
+    pub(super) async fn exchange(&self, method: &str, route: &str, body: Value) -> (u16, Value) {
         let body = if body.is_null() {
             String::new()
         } else {
