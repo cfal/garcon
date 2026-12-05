@@ -281,12 +281,12 @@ async fn assert_prepared_reference(gate: &Gate<'_>) {
         .await
         .unwrap();
     let journal: Value = garcon_js::json::from_slice(&file).unwrap();
-    let [intent] = journal["intents"].as_array().unwrap().as_slice() else {
+    let Some([intent]) = journal["ownershipIntents"].as_array().map(Vec::as_slice) else {
         panic!("expected exactly one prepared delete: {journal}")
     };
     assert_eq!(intent["chatId"], CHAT);
     assert_eq!(intent["phase"], "prepared");
-    let [reference] = intent["releaseReferences"].as_array().unwrap().as_slice() else {
+    let Some([reference]) = intent["releaseReferences"].as_array().map(Vec::as_slice) else {
         panic!("lost the native-session reference: {intent}")
     };
     assert_eq!(reference["chatId"], CHAT);
