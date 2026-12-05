@@ -198,7 +198,7 @@ fn metadata(root: &Path) -> Value {
         "runnerImageVersion": std::env::var("ImageVersion").ok(),
         "cpus": thread::available_parallelism().unwrap().get(),
         "sqlite": rusqlite::version(), "rust": command("rustc", &["--version"]),
-        "seed": SEED, "spine": std::env::var("GARCON_GATE_SPINE").unwrap_or_else(|_| "main".into()),
+        "seed": SEED, "milestone": std::env::var("GARCON_GATE_MILESTONE").unwrap_or_else(|_| "pre-owner-cutover".into()),
         "tempVolume": root.components().next().unwrap().as_os_str().to_string_lossy(),
         "filesystem": std::env::var("GARCON_GATE_FILESYSTEM").ok(),
         "sqliteDurability": "WAL/NORMAL",

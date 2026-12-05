@@ -3,29 +3,74 @@ name: Storage Decision Gate
 on:
   workflow_dispatch:
     inputs:
-      spine:
-        description: Measurement label (main, S0, S1, or S2)
-        default: main
+      capture:
+        description: Also capture new measurements on the selected ref
+        default: false
+        type: boolean
+      milestone:
+        description: Label for a new capture
+        default: pre-owner-cutover
         type: string
-  pull_request:
-    paths:
-      - '.github/workflows/storage-decision-gate.yml'
-      - 'crates/garcon-controller/src/server/tests/agent_command_faults/storage_decision_gate*'
-      - 'crates/garcon-controller/src/server/tests/agent_command_faults/storage_decision_gate/**'
-      - 'crates/garcon-ledger/src/storage_gate.rs'
   push:
     branches: [main]
     paths:
-      - '.github/workflows/storage-decision-gate.yml'
-      - 'crates/garcon-controller/src/server/tests/agent_command_faults/storage_decision_gate*'
-      - 'crates/garcon-controller/src/server/tests/agent_command_faults/storage_decision_gate/**'
-      - 'crates/garcon-ledger/src/storage_gate.rs'
+      - 'scripts/runtime-gate-milestones.json'
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  baseline:
+  collect-evidence:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Verify refusal controls and collect pinned evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun test scripts/__tests__/runtime-gate-evidence.test.ts
+          index=scripts/runtime-gate-milestones.json
+          before="${BEFORE:-$(git log -2 --format=%H -- "$index" | tail -n +2)}"
+          previous=-
+          if [[ -n "$before" && "$before" != 0000000000000000000000000000000000000000 ]]; then
+            git cat-file -e "$before^{commit}"
+            if git cat-file -e "$before:$index" 2>/dev/null; then
+              previous="$RUNNER_TEMP/previous-milestones.json"
+              git show "$before:$index" > "$previous"
+            fi
+          fi
+          code=0
+          bun scripts/runtime-gate-evidence.ts "$index" "$previous" > "$RUNNER_TEMP/scorecard.tmp" || code=$?
+          if [[ -s "$RUNNER_TEMP/scorecard.tmp" ]]; then
+            mv "$RUNNER_TEMP/scorecard.tmp" "$RUNNER_TEMP/runtime-gate-scorecard.json"
+          fi
+          exit "$code"
+      - name: Retain scorecard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-gate-scorecard-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runtime-gate-scorecard.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  capture-storage-evidence:
+    if: github.event_name == 'workflow_dispatch' && inputs.capture
     strategy:
       fail-fast: false
       matrix:
@@ -35,11 +80,11 @@ jobs:
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
-      GARCON_GATE_SPINE: ${{ inputs.spine || 'main' }}
+      GARCON_GATE_MILESTONE: ${{ inputs.milestone }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
@@ -73,6 +118,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: storage-gate-${{ matrix.platform }}
+          name: storage-gate-${{ matrix.platform }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/storage-gate-evidence/
           if-no-files-found: error
