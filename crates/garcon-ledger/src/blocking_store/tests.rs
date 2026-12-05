@@ -1,30 +1,30 @@
 use std::{
-    collections::HashMap,
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
     fs,
     future::Future,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
-use futures::{StreamExt, poll, stream::FuturesUnordered};
+use futures::poll;
 use garcon_base::event_loop_stalls::STALL_REPORT_THRESHOLD_MS;
 use serde_json::Value;
 use tokio::{
     runtime::Builder,
     sync::oneshot,
+    task::LocalSet,
     time::{sleep, timeout},
 };
 
 use super::*;
-use crate::{
-    connection_setup::{OpenObserver, ShippingObserver},
-    errors::safe_fence_diagnostic,
-};
+use crate::connection_setup::{OpenObserver, ShippingObserver};
 
 const CHAT: &str = "synthetic-chat";
 const WAIT: Duration = Duration::from_secs(10);
@@ -37,9 +37,9 @@ type Report = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Default)]
 pub(super) struct Probes {
     gates: Mutex<HashMap<String, Gate>>,
-    settlements: Mutex<HashMap<String, Gate>>,
     report: Mutex<Option<Report>>,
     submitted: AtomicUsize,
+    close_panic: AtomicBool,
 }
 
 pub(super) struct OpenProbes {
@@ -70,31 +70,30 @@ impl Probes {
         self.submitted.fetch_add(1, Ordering::SeqCst);
     }
 
-    pub(super) fn before_waking(&self, chat_id: &str) {
-        let gate = self.settlements.lock().unwrap().remove(chat_id);
-        if let Some(gate) = gate {
-            gate.hold();
-        }
+    pub(super) fn take_close_panic(&self) -> bool {
+        self.close_panic.swap(false, Ordering::SeqCst)
     }
 }
 
 impl OpenObserver for OpenProbes {
+    // Each probe runs before the shipping hook, so tests of this crate and the
+    // controller's see the same storage gate instrumentation.
     fn around_journal_mode(
         &mut self,
-        _: &rusqlite::Connection,
+        db: &rusqlite::Connection,
         run: impl FnOnce() -> rusqlite::Result<()>,
     ) -> rusqlite::Result<()> {
         if let Some(gate) = self.gate.take() {
             gate.hold();
         }
-        run()
+        ShippingObserver.around_journal_mode(db, run)
     }
 
     fn slow_open(&mut self, line: &str) {
-        match &self.report {
-            Some(report) => report(line),
-            None => ShippingObserver.slow_open(line),
+        if let Some(report) = &self.report {
+            report(line);
         }
+        ShippingObserver.slow_open(line);
     }
 }
 
@@ -131,7 +130,7 @@ impl Hold {
     }
 }
 
-impl BlockingLedgerStore {
+impl LedgerOpener {
     fn hold_next_open(&self, chat_id: &str) -> Hold {
         self.gate_next_open(chat_id, false)
     }
@@ -143,15 +142,6 @@ impl BlockingLedgerStore {
     fn gate_next_open(&self, chat_id: &str, panic: bool) -> Hold {
         let (gate, hold) = Gate::held(panic);
         self.install_gate(chat_id, gate);
-        hold
-    }
-
-    // Parks the chat's next settlement on its worker thread after its slot is
-    // pruned and before its waiters can see it done.
-    fn hold_next_settlement(&self, chat_id: &str) -> Hold {
-        let (gate, hold) = Gate::held(false);
-        let mut settlements = self.shared.probes.settlements.lock().unwrap();
-        assert!(settlements.insert(chat_id.into(), gate).is_none());
         hold
     }
 
@@ -171,8 +161,7 @@ impl BlockingLedgerStore {
 
     fn install_gate(&self, chat_id: &str, gate: Gate) {
         assert!(
-            self.shared
-                .probes
+            self.probes
                 .gates
                 .lock()
                 .unwrap()
@@ -181,16 +170,143 @@ impl BlockingLedgerStore {
         );
     }
 
-    fn has_chat_state(&self) -> bool {
-        !self.shared.lock().chats.is_empty()
-    }
-
     fn report_slow_opens_to(&self, report: Report) {
-        *self.shared.probes.report.lock().unwrap() = Some(report);
+        *self.probes.report.lock().unwrap() = Some(report);
     }
 
     fn submitted_opens(&self) -> usize {
-        self.shared.probes.submitted.load(Ordering::SeqCst)
+        self.probes.submitted.load(Ordering::SeqCst)
+    }
+
+    fn panic_in_next_close(&self) {
+        self.probes.close_panic.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Stands in for the store: records every outcome and keeps installed entries.
+#[derive(Default)]
+struct Installer {
+    unwanted: Cell<bool>,
+    stale: Cell<bool>,
+    // Leaves a statement unfinalized on each stale entry, so SQLite refuses its close.
+    block_stale_close: Cell<bool>,
+    blocking_statement: Cell<Option<Statement>>,
+    close_failures: RefCell<Vec<OpenFailure>>,
+    watched: RefCell<Option<OpenFlight>>,
+    settled_before_complete: Cell<bool>,
+    outcomes: RefCell<Vec<&'static str>>,
+    entries: RefCell<Vec<ConnectionEntry>>,
+    completed: tokio::sync::Notify,
+}
+
+impl OpenInstaller for Installer {
+    fn wants(&self, _: OpenTicket, _: &LedgerKey) -> bool {
+        !self.unwanted.get()
+    }
+
+    fn stale_close_failed(&self, _: OpenTicket, key: &LedgerKey, failure: &OpenFailure) {
+        assert_eq!(key.incarnation, incarnation());
+        self.close_failures.borrow_mut().push(failure.clone());
+    }
+
+    fn complete(&self, _: OpenTicket, key: &LedgerKey, outcome: OpenOutcome) -> InstallOutcome {
+        assert_eq!(key.incarnation, incarnation());
+        if let Some(flight) = self.watched.borrow().as_ref() {
+            self.settled_before_complete
+                .set(self.settled_before_complete.get() || flight.is_settled());
+        }
+        let kind = match &outcome {
+            OpenOutcome::Opened(_) => "opened",
+            OpenOutcome::Missing => "missing",
+            OpenOutcome::ProbeFailed(_) => "probe-failed",
+            OpenOutcome::Failed(_) => "failed",
+            OpenOutcome::Abandoned => "abandoned",
+        };
+        self.outcomes.borrow_mut().push(kind);
+        self.completed.notify_waiters();
+        match outcome {
+            OpenOutcome::Opened(entry) if self.stale.get() => {
+                if self.block_stale_close.get() {
+                    self.blocking_statement
+                        .set(Some(Statement::prepare(&entry.db)));
+                }
+                InstallOutcome::Stale(Some(entry))
+            }
+            OpenOutcome::Opened(entry) => {
+                self.entries.borrow_mut().push(entry);
+                InstallOutcome::Accepted
+            }
+            _ if self.stale.get() => InstallOutcome::Stale(None),
+            _ => InstallOutcome::Accepted,
+        }
+    }
+}
+
+/// A raw statement left unfinalized, which makes SQLite refuse to close its
+/// connection until it is finalized.
+struct Statement(*mut rusqlite::ffi::sqlite3_stmt);
+
+impl Statement {
+    fn prepare(db: &rusqlite::Connection) -> Self {
+        let mut statement = std::ptr::null_mut();
+        // SAFETY: the connection is open and outlives this call; SQLite writes
+        // a statement handle that stays valid until it is finalized.
+        let code = unsafe {
+            rusqlite::ffi::sqlite3_prepare_v2(
+                db.handle(),
+                c"SELECT 1".as_ptr(),
+                -1,
+                &mut statement,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(code, rusqlite::ffi::SQLITE_OK);
+        Self(statement)
+    }
+
+    /// Finalizes the statement. Its connection must still be open.
+    fn finalize(self) {
+        // SAFETY: the statement was prepared above and is finalized once.
+        unsafe { rusqlite::ffi::sqlite3_finalize(self.0) };
+    }
+}
+
+impl Installer {
+    fn take_entry(&self) -> ConnectionEntry {
+        self.entries.borrow_mut().pop().expect("an installed entry")
+    }
+
+    fn kinds(&self) -> Vec<&'static str> {
+        self.outcomes.borrow().clone()
+    }
+
+    async fn close_all(&self, opener: &Rc<LedgerOpener>) {
+        let entries: Vec<_> = self.entries.borrow_mut().drain(..).collect();
+        for entry in entries {
+            close_entry(opener, entry).await;
+        }
+    }
+}
+
+/// Closes `entry` through the opener and requires SQLite to release it.
+async fn close_entry(opener: &Rc<LedgerOpener>, entry: ConnectionEntry) {
+    let chat_id = entry.chat_id.clone();
+    let outcome = timeout(WAIT, opener.close_off_loop(key(&chat_id), entry).outcome())
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome, CloseOutcome::Closed),
+        "{}",
+        describe(&outcome)
+    );
+}
+
+fn describe(outcome: &CloseOutcome) -> String {
+    match outcome {
+        CloseOutcome::Closed => "closed".into(),
+        CloseOutcome::ClosedCheckpointFailed(failure) => format!("checkpoint failed: {failure}"),
+        CloseOutcome::CloseFailed { failure, .. } => format!("close failed: {failure}"),
+        CloseOutcome::Lost(failure) => format!("lost: {failure}"),
     }
 }
 
@@ -204,54 +320,689 @@ fn on_both_runtimes<F: Future<Output = ()>>(case: impl Fn() -> F) {
             .unwrap(),
     ];
     for runtime in runtimes {
-        runtime.block_on(case());
+        runtime.block_on(LocalSet::new().run_until(case()));
     }
 }
 
-fn store(root: &tempfile::TempDir) -> BlockingLedgerStore {
-    BlockingLedgerStore::new(root.path().to_str().unwrap(), LedgerSynchronous::Normal).unwrap()
+fn incarnation() -> ChatIncarnation {
+    ChatIncarnation::new("synthetic-incarnation")
+}
+
+fn key(chat_id: &str) -> LedgerKey {
+    LedgerKey {
+        epoch: 1,
+        chat_id: chat_id.into(),
+        incarnation: incarnation(),
+    }
+}
+
+fn opener(root: &tempfile::TempDir) -> Rc<LedgerOpener> {
+    LedgerOpener::new(root.path().to_str().unwrap(), LedgerSynchronous::Normal).unwrap()
+}
+
+fn start(
+    opener: &Rc<LedgerOpener>,
+    chat_id: &str,
+    mode: OpenMode,
+    installer: &Rc<Installer>,
+) -> OpenFlight {
+    opener
+        .start(key(chat_id), mode, HashSet::new(), installer.clone())
+        .unwrap()
+}
+
+async fn settle(flight: &OpenFlight) -> FlightResult {
+    timeout(WAIT, flight.settled()).await.unwrap()
+}
+
+async fn drain_clean(opener: &LedgerOpener) {
+    let outcome = timeout(WAIT, opener.drain()).await.unwrap();
+    assert!(matches!(outcome, DrainOutcome::Clean), "{outcome:?}");
 }
 
 fn ledger_path(root: &Path, chat_id: &str) -> PathBuf {
     root.join(chat_id).join("ledger.sqlite")
 }
 
-fn assert_retired<T: fmt::Debug>(result: Result<T, LedgerOpenError>) {
-    assert!(
-        matches!(result, Err(LedgerOpenError::Retired { ref chat_id }) if chat_id == CHAT),
-        "{result:?}"
-    );
+/// Reports whether this process holds a file in the chat's directory open.
+#[cfg(target_os = "linux")]
+fn holds_files_open(root: &Path, chat_id: &str) -> bool {
+    let directory = fs::canonicalize(root.join(chat_id)).unwrap();
+    fs::read_dir("/proc/self/fd").unwrap().any(|descriptor| {
+        fs::read_link(descriptor.unwrap().path()).is_ok_and(|target| target.starts_with(&directory))
+    })
 }
 
-fn fence(result: Result<Option<LedgerDbHandle>, LedgerOpenError>) -> OpenFailure {
-    match result {
-        Err(LedgerOpenError::Fenced { chat_id, failure }) if chat_id == CHAT => failure,
-        other => panic!("Expected a fenced chat: {other:?}"),
+/// Fails if this process still holds a file in the chat's directory open.
+fn assert_physically_closed(root: &Path, chat_id: &str) {
+    let directory = root.join(chat_id);
+    #[cfg(target_os = "linux")]
+    {
+        let directory = fs::canonicalize(&directory).unwrap();
+        for descriptor in fs::read_dir("/proc/self/fd").unwrap() {
+            if let Ok(target) = fs::read_link(descriptor.unwrap().path()) {
+                assert!(
+                    !target.starts_with(&directory),
+                    "{} is still open",
+                    target.display()
+                );
+            }
+        }
     }
+    // Windows refuses to rename a directory while a file in it is open.
+    let moved = root.join(format!("{chat_id}-closed"));
+    fs::rename(&directory, &moved).unwrap();
+    fs::rename(&moved, &directory).unwrap();
+}
+
+fn raw_ledger(root: &Path, chat_id: &str) -> rusqlite::Connection {
+    rusqlite::Connection::open(ledger_path(root, chat_id)).unwrap()
+}
+
+fn write_view(root: &Path, chat_id: &str, view_id: &str, status: &str) {
+    raw_ledger(root, chat_id)
+        .execute(
+            "INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
+             VALUES (?, ?, '2030-01-01T00:00:00.000Z', 1)",
+            [view_id, status],
+        )
+        .unwrap();
+}
+
+fn staging_views(root: &Path, chat_id: &str) -> Vec<String> {
+    let db = raw_ledger(root, chat_id);
+    let mut statement = db
+        .prepare("SELECT view_id FROM transcript_views WHERE status = 'staging' ORDER BY view_id")
+        .unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Creates the chat's ledger and closes it again.
+async fn create_ledger(opener: &Rc<LedgerOpener>, chat_id: &str) {
+    let installer = Rc::new(Installer::default());
+    let flight = start(opener, chat_id, OpenMode::AcquireOrCreate, &installer);
+    assert!(matches!(settle(&flight).await, FlightResult::Installed));
+    close_entry(opener, installer.take_entry()).await;
+}
+
+const _: () = {
+    const fn crosses_threads<T: Send>() {}
+    const fn shared_across_threads<T: Send + Sync>() {}
+    crosses_threads::<ConnectionEntry>();
+    shared_across_threads::<OpenFailure>();
+    shared_across_threads::<ProbeFailure>();
+};
+
+#[test]
+fn an_open_hands_the_hydrated_entry_to_the_installer_before_its_flight_settles() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        *installer.watched.borrow_mut() = Some(flight.clone());
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        assert!(!installer.settled_before_complete.get());
+        let entry = installer.take_entry();
+        assert_eq!((entry.current.as_ref(), entry.next_ordinal), (None, 1));
+        close_entry(&opener, entry).await;
+
+        write_view(root.path(), CHAT, "synthetic-view", "current");
+        let reopened = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
+        assert!(matches!(settle(&reopened).await, FlightResult::Installed));
+        let entry = installer.take_entry();
+        assert_eq!(
+            entry.current.as_ref().map(|view| view.view_id.as_str()),
+            Some("synthetic-view")
+        );
+        assert_eq!(opener.submitted_opens(), 2);
+        close_entry(&opener, entry).await;
+        drain_clean(&opener).await;
+    });
 }
 
 #[test]
-fn every_operation_and_guard_crosses_threads() {
-    fn send<T: Send>(_: T) {}
-    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
-    let _entered = runtime.enter();
-    let root = tempfile::tempdir().unwrap();
-    let store = store(&root);
-    send(store.acquire(CHAT));
-    send(store.acquire_existing(CHAT));
-    send(store.close_chat(CHAT).settled());
-    let retirement = store.retire_chat(CHAT).unwrap();
-    send(retirement.settled());
-    send(store.drain());
+fn every_waiter_on_a_flight_shares_one_open() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let mut hold = opener.hold_next_open(CHAT);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        let joined = flight.clone();
+        let mut first = Box::pin(flight.settled());
+        let mut second = Box::pin(joined.settled());
+        assert!(poll!(&mut first).is_pending());
+        assert!(poll!(&mut second).is_pending());
+        hold.entered().await;
+        hold.release();
+        let (first, second) = timeout(WAIT, async { tokio::join!(first, second) })
+            .await
+            .unwrap();
+        assert!(matches!(first, FlightResult::Installed));
+        assert!(matches!(second, FlightResult::Installed));
+        assert_eq!(opener.submitted_opens(), 1);
+        assert_eq!(installer.entries.borrow().len(), 1);
+        installer.close_all(&opener).await;
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn an_open_reaches_its_installer_when_nothing_waits_for_it() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let mut hold = opener.hold_next_open(CHAT);
+        drop(start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer));
+        hold.entered().await;
+        let completed = installer.completed.notified();
+        hold.release();
+        timeout(WAIT, completed).await.unwrap();
+        assert_eq!(installer.kinds(), ["opened"]);
+        installer.close_all(&opener).await;
+        drain_clean(&opener).await;
+        assert_physically_closed(root.path(), CHAT);
+    });
+}
+
+#[test]
+fn a_stale_entry_closes_physically_before_its_flight_settles() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        installer.stale.set(true);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Stale));
+        assert_eq!(installer.kinds(), ["opened"]);
+        assert!(installer.entries.borrow().is_empty());
+        assert_physically_closed(root.path(), CHAT);
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn a_probe_of_a_missing_or_empty_ledger_creates_nothing() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let missing = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
+        assert!(matches!(settle(&missing).await, FlightResult::Missing));
+        assert!(!root.path().join(CHAT).exists());
+
+        fs::create_dir(root.path().join(CHAT)).unwrap();
+        fs::write(ledger_path(root.path(), CHAT), b"").unwrap();
+        let empty = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
+        assert!(matches!(settle(&empty).await, FlightResult::Missing));
+        assert_eq!(
+            fs::metadata(ledger_path(root.path(), CHAT)).unwrap().len(),
+            0
+        );
+        assert_eq!(fs::read_dir(root.path().join(CHAT)).unwrap().count(), 1);
+        assert_eq!(opener.submitted_opens(), 2);
+        assert_eq!(installer.kinds(), ["missing", "missing"]);
+    });
+}
+
+#[test]
+fn a_probe_opens_an_existing_ledger_that_has_no_view() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        create_ledger(&opener, CHAT).await;
+        let installer = Rc::new(Installer::default());
+        let probe = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
+        assert!(matches!(settle(&probe).await, FlightResult::Installed));
+        let entry = installer.take_entry();
+        assert!(entry.current.is_none());
+        close_entry(&opener, entry).await;
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        // A file where the chat's directory belongs makes the stat fail.
+        fs::write(root.path().join(CHAT), b"not a directory").unwrap();
+        let probe = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
+        let FlightResult::ProbeFailed(failure) = settle(&probe).await else {
+            panic!("expected a probe failure");
+        };
+        assert_eq!(failure.kind(), io::ErrorKind::NotADirectory);
+        assert_eq!(installer.kinds(), ["probe-failed"]);
+        assert!(root.path().join(CHAT).is_file());
+
+        fs::remove_file(root.path().join(CHAT)).unwrap();
+        let retry = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
+        assert!(matches!(settle(&retry).await, FlightResult::Missing));
+    });
+}
+
+#[test]
+fn an_open_spares_only_the_retained_staging_views() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        create_ledger(&opener, CHAT).await;
+        write_view(root.path(), CHAT, "synthetic-abandoned", "staging");
+        write_view(root.path(), CHAT, "synthetic-retained", "staging");
+        let installer = Rc::new(Installer::default());
+        let retained = HashSet::from(["synthetic-retained".to_owned()]);
+        let flight = opener
+            .start(
+                key(CHAT),
+                OpenMode::ProbeExisting,
+                retained,
+                installer.clone(),
+            )
+            .unwrap();
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        assert_eq!(staging_views(root.path(), CHAT), ["synthetic-retained"]);
+        installer.close_all(&opener).await;
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn at_most_four_opens_are_submitted_at_once() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let chats = [
+            "synthetic-a",
+            "synthetic-b",
+            "synthetic-c",
+            "synthetic-d",
+            "synthetic-e",
+        ];
+        let mut holds: Vec<Hold> = chats
+            .iter()
+            .map(|chat| opener.hold_next_open(chat))
+            .collect();
+        let flights: Vec<OpenFlight> = chats
+            .iter()
+            .map(|chat| start(&opener, chat, OpenMode::AcquireOrCreate, &installer))
+            .collect();
+        for hold in &mut holds[..4] {
+            hold.entered().await;
+        }
+        sleep(STILL).await;
+        assert_eq!(opener.submitted_opens(), 4);
+        holds[0].release();
+        holds[4].entered().await;
+        assert_eq!(opener.submitted_opens(), 5);
+        for hold in &holds[1..] {
+            hold.release();
+        }
+        for flight in &flights {
+            assert!(matches!(settle(flight).await, FlightResult::Installed));
+        }
+        installer.close_all(&opener).await;
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn an_open_the_store_no_longer_wants_never_runs() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        installer.unwanted.set(true);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Abandoned));
+        assert_eq!(installer.kinds(), ["abandoned"]);
+        assert_eq!(opener.submitted_opens(), 0);
+        assert!(!root.path().join(CHAT).exists());
+    });
+}
+
+#[test]
+fn a_panicked_open_is_a_typed_failure_and_the_opener_drains() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let mut hold = opener.panic_in_next_open(CHAT);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        hold.entered().await;
+        hold.release();
+        let FlightResult::Failed(failure) = settle(&flight).await else {
+            panic!("expected a failed open");
+        };
+        assert!(failure.to_string().contains("planted ledger open panic"));
+        assert_eq!(installer.kinds(), ["failed"]);
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn sealing_refuses_new_opens_and_drain_waits_for_admitted_ones() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let mut hold = opener.hold_next_open(CHAT);
+        drop(start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer));
+        hold.entered().await;
+        opener.seal();
+        assert!(matches!(
+            opener.start(
+                key("synthetic-other"),
+                OpenMode::AcquireOrCreate,
+                HashSet::new(),
+                installer.clone()
+            ),
+            Err(LedgerOpenerError::Sealed)
+        ));
+        let mut drain = Box::pin(opener.drain());
+        assert!(poll!(&mut drain).is_pending());
+        sleep(STILL).await;
+        assert!(poll!(&mut drain).is_pending());
+        // The admitted open still reaches the installer, whose entry the store closes.
+        let completed = installer.completed.notified();
+        hold.release();
+        timeout(WAIT, completed).await.unwrap();
+        installer.close_all(&opener).await;
+        assert!(matches!(
+            timeout(WAIT, drain).await.unwrap(),
+            DrainOutcome::Clean
+        ));
+        assert_physically_closed(root.path(), CHAT);
+    });
+}
+
+#[test]
+fn a_queued_open_is_abandoned_without_io_once_the_opener_seals() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let fillers = ["synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"];
+        let mut holds: Vec<Hold> = fillers
+            .iter()
+            .map(|chat| opener.hold_next_open(chat))
+            .collect();
+        let flights: Vec<OpenFlight> = fillers
+            .iter()
+            .map(|chat| start(&opener, chat, OpenMode::AcquireOrCreate, &installer))
+            .collect();
+        for hold in &mut holds {
+            hold.entered().await;
+        }
+        let queued = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        opener.seal();
+        for hold in &holds {
+            hold.release();
+        }
+        assert!(matches!(settle(&queued).await, FlightResult::Abandoned));
+        for flight in &flights {
+            assert!(matches!(settle(flight).await, FlightResult::Installed));
+        }
+        assert_eq!(opener.submitted_opens(), 4);
+        assert!(!root.path().join(CHAT).exists());
+        installer.close_all(&opener).await;
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn a_stale_entry_sqlite_refuses_to_close_stays_in_custody_with_its_key_fenced() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        installer.stale.set(true);
+        installer.block_stale_close.set(true);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        let FlightResult::StaleCloseFailed(failure) = settle(&flight).await else {
+            panic!("expected a failed stale close");
+        };
+        // The store slot learns the typed failure and keeps the key fenced.
+        let reported = installer.close_failures.borrow().clone();
+        assert!(matches!(reported.as_slice(), [one] if one.is_same_failure(&failure)));
+        assert!(opener.holds_failed_close(&key(CHAT)));
+        #[cfg(target_os = "linux")]
+        assert!(holds_files_open(root.path(), CHAT));
+        // No incarnation of the chat may open a second connection beside it.
+        let later = LedgerKey {
+            epoch: 2,
+            incarnation: ChatIncarnation::new("synthetic-incarnation-later"),
+            ..key(CHAT)
+        };
+        assert!(matches!(
+            opener.start(
+                later,
+                OpenMode::ProbeExisting,
+                HashSet::new(),
+                installer.clone()
+            ),
+            Err(LedgerOpenerError::HeldFailedClose)
+        ));
+
+        let entry = opener.take_failed_close(&key(CHAT)).unwrap();
+        assert!(!opener.holds_failed_close(&key(CHAT)));
+        installer.blocking_statement.take().unwrap().finalize();
+        close_entry(&opener, entry).await;
+        assert_physically_closed(root.path(), CHAT);
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn drain_closes_a_held_stale_entry_once_sqlite_allows_it() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        installer.stale.set(true);
+        installer.block_stale_close.set(true);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(
+            settle(&flight).await,
+            FlightResult::StaleCloseFailed(_)
+        ));
+        installer.blocking_statement.take().unwrap().finalize();
+        drain_clean(&opener).await;
+        assert!(!opener.holds_failed_close(&key(CHAT)));
+        assert_physically_closed(root.path(), CHAT);
+    });
+}
+
+#[test]
+fn drain_reports_a_held_entry_sqlite_still_refuses_to_close() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        installer.stale.set(true);
+        installer.block_stale_close.set(true);
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(
+            settle(&flight).await,
+            FlightResult::StaleCloseFailed(_)
+        ));
+        let outcome = timeout(WAIT, opener.drain()).await.unwrap();
+        let DrainOutcome::Retained(retained) = outcome else {
+            panic!("expected a retained connection, got {outcome:?}");
+        };
+        let [connection] = retained.as_slice() else {
+            panic!("expected one retained connection, got {retained:?}");
+        };
+        assert_eq!(connection.key, key(CHAT));
+        assert_eq!(connection.handle, RetainedHandle::LeftOpen);
+        assert_eq!(
+            garcon_base::errors::DiagnosticError::diagnostic_metadata(
+                &connection.failure.to_sqlite_error()
+            )
+            .code,
+            Some("SQLITE_BUSY")
+        );
+        assert!(!opener.holds_failed_close(&key(CHAT)));
+        // The handle is left open rather than dropped.
+        #[cfg(target_os = "linux")]
+        assert!(holds_files_open(root.path(), CHAT));
+    });
+}
+
+#[test]
+fn drain_reports_a_lost_close_as_unknown() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        opener.panic_in_next_close();
+        let outcome = timeout(
+            WAIT,
+            opener
+                .close_off_loop(key(CHAT), installer.take_entry())
+                .outcome(),
+        )
+        .await
+        .unwrap();
+        let Err(lost) = outcome.into_close_attempt() else {
+            panic!("expected a lost close");
+        };
+        let outcome = timeout(WAIT, opener.drain()).await.unwrap();
+        let DrainOutcome::Retained(retained) = outcome else {
+            panic!("expected a retained connection, got {outcome:?}");
+        };
+        let [connection] = retained.as_slice() else {
+            panic!("expected one retained connection, got {retained:?}");
+        };
+        assert_eq!(connection.key, key(CHAT));
+        assert_eq!(connection.handle, RetainedHandle::Unknown);
+        assert!(connection.failure.is_same_failure(&lost));
+    });
+}
+
+#[test]
+fn a_close_settles_only_after_the_ledger_files_are_released() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        close_entry(&opener, installer.take_entry()).await;
+        assert_physically_closed(root.path(), CHAT);
+    });
+}
+
+#[test]
+fn a_refused_close_returns_the_open_handle_with_its_typed_failure() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        let entry = installer.take_entry();
+        let statement = Statement::prepare(&entry.db);
+        let outcome = timeout(WAIT, opener.close_off_loop(key(CHAT), entry).outcome())
+            .await
+            .unwrap();
+        let attempt = outcome.into_close_attempt().unwrap();
+        let ConnectionCloseAttempt::Failed { entry, failure } = attempt else {
+            panic!("expected a refused close");
+        };
+        assert_eq!(
+            garcon_base::errors::DiagnosticError::diagnostic_metadata(&failure).code,
+            Some("SQLITE_BUSY")
+        );
+        assert!(!opener.holds_failed_close(&key(CHAT)));
+        #[cfg(target_os = "linux")]
+        assert!(holds_files_open(root.path(), CHAT));
+        statement.finalize();
+        close_entry(&opener, *entry).await;
+        assert_physically_closed(root.path(), CHAT);
+    });
+}
+
+#[test]
+fn a_refused_close_nobody_waits_for_stays_in_custody() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        let entry = installer.take_entry();
+        let statement = Statement::prepare(&entry.db);
+        drop(opener.close_off_loop(key(CHAT), entry));
+        timeout(WAIT, async {
+            while !opener.holds_failed_close(&key(CHAT)) {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let entry = opener.take_failed_close(&key(CHAT)).unwrap();
+        statement.finalize();
+        close_entry(&opener, entry).await;
+        assert_physically_closed(root.path(), CHAT);
+        drain_clean(&opener).await;
+    });
+}
+
+#[test]
+fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let opener = opener(&root);
+        let installer = Rc::new(Installer::default());
+        let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+        assert!(matches!(settle(&flight).await, FlightResult::Installed));
+        let entry = installer.take_entry();
+        let _unfinalized = Statement::prepare(&entry.db);
+        let close = opener.close_off_loop(key(CHAT), entry);
+        // The refusal is buffered in the flight once its close task has ended.
+        timeout(WAIT, async {
+            while !opener.work.is_empty() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!opener.holds_failed_close(&key(CHAT)));
+        // Destroying the handle here would panic in rusqlite's drop, because
+        // SQLite still refuses to close it.
+        drop(close);
+        assert!(opener.holds_failed_close(&key(CHAT)));
+        #[cfg(target_os = "linux")]
+        assert!(holds_files_open(root.path(), CHAT));
+        let outcome = timeout(WAIT, opener.drain()).await.unwrap();
+        let DrainOutcome::Retained(retained) = outcome else {
+            panic!("expected a retained connection, got {outcome:?}");
+        };
+        let [connection] = retained.as_slice() else {
+            panic!("expected one retained connection, got {retained:?}");
+        };
+        assert_eq!(connection.key, key(CHAT));
+        assert_eq!(connection.handle, RetainedHandle::LeftOpen);
+    });
 }
 
 #[test]
 fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
     on_both_runtimes(|| async {
         let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        drop(store.acquire(CHAT).await.unwrap());
-        store.close_chat(CHAT).settled().await;
+        let opener = opener(&root);
+        create_ledger(&opener, CHAT).await;
         let holder = rusqlite::Connection::open(ledger_path(root.path(), CHAT)).unwrap();
         holder
             .execute_batch("PRAGMA locking_mode = EXCLUSIVE")
@@ -263,34 +1014,35 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
             .unwrap();
         let lines = Arc::new(Mutex::new(Vec::new()));
         let sink = lines.clone();
-        store.report_slow_opens_to(Arc::new(move |line| {
+        opener.report_slow_opens_to(Arc::new(move |line| {
             sink.lock().unwrap().push(line.to_owned());
         }));
 
-        let entered = store.observe_next_open(CHAT);
-        let mut held = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut held).is_pending());
+        let installer = Rc::new(Installer::default());
+        let entered = opener.observe_next_open(CHAT);
+        let held = start(&opener, CHAT, OpenMode::ProbeExisting, &installer);
         // The held open is at its journal-mode pragma, which the exclusive lock blocks.
         timeout(WAIT, entered).await.unwrap().unwrap();
         let parked = Instant::now();
-        let other = timeout(WAIT, store.acquire("synthetic-other"))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(other.is_current());
-        assert!(poll!(&mut held).is_pending());
+        let other = start(
+            &opener,
+            "synthetic-other",
+            OpenMode::AcquireOrCreate,
+            &installer,
+        );
+        assert!(matches!(settle(&other).await, FlightResult::Installed));
+        assert!(!held.is_settled());
         sleep(HELD_PRAGMA).await;
-        assert!(poll!(&mut held).is_pending());
+        assert!(!held.is_settled());
         let held_ms = parked.elapsed().as_secs_f64() * 1000.0;
         holder.close().unwrap();
-        let held = timeout(WAIT, held).await.unwrap().unwrap();
-        assert!(held.is_current());
+        assert!(matches!(settle(&held).await, FlightResult::Installed));
 
         // An unheld open can be slow enough to report on its own, so only the
         // held open's report is identified: the hook fires inside its
         // journal-mode phase, which therefore spans the hold, and no open
         // finished within the hold can.
-        let lines = lines.lock().unwrap();
+        let lines = lines.lock().unwrap().clone();
         let phase =
             |phases: &serde_json::Map<String, Value>, name: &str| phases[name].as_f64().unwrap();
         let held_reports: Vec<Value> = lines
@@ -320,469 +1072,11 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
         ] {
             assert!(phases.contains_key(phase), "{phase}");
         }
-        for line in lines.iter() {
+        for line in &lines {
             assert!(!line.contains(CHAT));
             assert!(!line.contains(root.path().to_str().unwrap()));
         }
-    });
-}
-
-#[test]
-fn settled_closes_and_retirements_leave_no_chat_state() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        drop(store.acquire(CHAT).await.unwrap());
-        timeout(WAIT, store.close_chat(CHAT).settled())
-            .await
-            .unwrap();
-        assert!(!store.has_chat_state());
-
-        drop(store.acquire(CHAT).await.unwrap());
-        let retirement = store.retire_chat(CHAT).unwrap();
-        let settled = retirement.settled();
-        drop(retirement);
-        timeout(WAIT, settled).await.unwrap();
-        assert!(!store.has_chat_state());
-    });
-}
-
-#[test]
-fn a_settlement_resolves_only_after_its_chat_state_is_gone() {
-    let runtime = Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        drop(store.acquire(CHAT).await.unwrap());
-        let mut paused = store.hold_next_settlement(CHAT);
-        let mut settled = Box::pin(store.close_chat(CHAT).settled());
-        // The close is parked on a worker thread between its two steps while
-        // this thread waits for it.
-        paused.entered().await;
-        let resolved = poll!(&mut settled).is_ready();
-        let present = store.has_chat_state();
-        assert!(
-            !resolved && !present,
-            "resolved: {resolved}, chat state present: {present}"
-        );
-        paused.release();
-        timeout(WAIT, settled).await.unwrap();
-        assert!(!store.has_chat_state());
-    });
-}
-
-#[test]
-fn a_close_settles_while_four_opens_hold_every_permit() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        drop(store.acquire(CHAT).await.unwrap());
-        let fillers = ["synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"];
-        let mut holds: Vec<Hold> = fillers
-            .iter()
-            .map(|chat| store.hold_next_open(chat))
-            .collect();
-        let mut acquires: Vec<_> = fillers
-            .iter()
-            .map(|chat| Box::pin(store.acquire(chat)))
-            .collect();
-        for acquire in &mut acquires {
-            assert!(poll!(acquire).is_pending());
-        }
-        for hold in &mut holds {
-            hold.entered().await;
-        }
-        timeout(WAIT, store.close_chat(CHAT).settled())
-            .await
-            .unwrap();
-        assert!(!store.shared.lock().chats.contains_key(CHAT));
-        for hold in &holds {
-            hold.release();
-        }
-        for acquire in acquires {
-            assert!(timeout(WAIT, acquire).await.unwrap().unwrap().is_current());
-        }
-    });
-}
-
-#[test]
-fn a_rejected_open_keeps_its_permit_until_its_connection_closes() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let fillers = ["synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"];
-        let mut holds: Vec<Hold> = fillers
-            .iter()
-            .map(|chat| store.hold_next_open(chat))
-            .collect();
-        let mut acquires: Vec<_> = fillers
-            .iter()
-            .map(|chat| Box::pin(store.acquire(chat)))
-            .collect();
-        for acquire in &mut acquires {
-            assert!(poll!(acquire).is_pending());
-        }
-        for hold in &mut holds {
-            hold.entered().await;
-        }
-        let mut waiting = store.hold_next_open(CHAT);
-        let mut queued = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut queued).is_pending());
-
-        let mut closed = Box::pin(store.close_chat(fillers[0]).settled());
-        holds[0].release();
-        // The next open is submitted only once the rejected one's connection has closed.
-        waiting.entered().await;
-        assert!(poll!(&mut closed).is_ready());
-        waiting.release();
-        for hold in &holds[1..] {
-            hold.release();
-        }
-        assert!(timeout(WAIT, queued).await.unwrap().unwrap().is_current());
-        let mut acquires = acquires.into_iter();
-        assert!(matches!(
-            timeout(WAIT, acquires.next().unwrap()).await.unwrap(),
-            Err(LedgerOpenError::Retired { .. })
-        ));
-        for acquire in acquires {
-            assert!(timeout(WAIT, acquire).await.unwrap().unwrap().is_current());
-        }
-    });
-}
-
-#[test]
-fn dropped_waiter_does_not_drop_the_open_or_its_connection() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let mut hold = store.hold_next_open(CHAT);
-        let mut acquire = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut acquire).is_pending());
-        hold.entered().await;
-        drop(acquire);
-        hold.release();
-        let handle = timeout(WAIT, store.acquire(CHAT)).await.unwrap().unwrap();
-        assert!(handle.is_current());
-        assert_eq!(handle.current_view(), None);
-        assert_eq!(store.submitted_opens(), 1);
-    });
-}
-
-#[test]
-fn retired_open_closes_before_deletion_and_cannot_affect_reused_id() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let path = ledger_path(root.path(), CHAT);
-        let mut hold = store.hold_next_open(CHAT);
-        let mut old = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut old).is_pending());
-        hold.entered().await;
-        assert!(path.exists());
-
-        let retirement = store.retire_chat(CHAT).unwrap();
-        let mut settled = Box::pin(retirement.settled());
-        assert!(poll!(&mut settled).is_pending());
-        assert_retired(store.acquire(CHAT).await);
-        assert_retired(store.acquire_existing(CHAT).await);
-        sleep(STILL).await;
-        assert!(poll!(&mut settled).is_pending());
-
-        hold.release();
-        timeout(WAIT, settled).await.unwrap();
-        assert_retired(timeout(WAIT, old).await.unwrap());
-        let trash = root.path().join("trash");
-        fs::rename(root.path().join(CHAT), &trash).unwrap();
-        fs::remove_dir_all(&trash).unwrap();
-        assert!(!path.exists());
-
-        drop(retirement);
-        let reopened = timeout(WAIT, store.acquire(CHAT)).await.unwrap().unwrap();
-        assert!(reopened.is_current());
-        assert!(path.exists());
-        assert_eq!(reopened.current_view(), None);
-        assert_eq!(store.submitted_opens(), 2);
-    });
-}
-
-#[test]
-fn closing_a_chat_drains_the_old_open_before_reopening_it() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let mut hold = store.hold_next_open(CHAT);
-        let mut old = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut old).is_pending());
-        hold.entered().await;
-
-        let closing = store.close_chat(CHAT);
-        let mut new = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut new).is_pending());
-        sleep(STILL).await;
-        assert!(poll!(&mut new).is_pending());
-        assert_eq!(store.submitted_opens(), 1);
-
-        hold.release();
-        let (old, new) = timeout(WAIT, async { tokio::join!(old, new) })
-            .await
-            .unwrap();
-        assert_retired(old);
-        let new = new.unwrap();
-        assert!(new.is_current());
-        assert_eq!(store.submitted_opens(), 2);
-        timeout(WAIT, closing.settled()).await.unwrap();
-    });
-}
-
-#[test]
-fn simultaneous_waiters_share_the_original_open_failure_and_fence() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let path = ledger_path(root.path(), CHAT);
-        fs::create_dir(path.parent().unwrap()).unwrap();
-        rusqlite::Connection::open(&path)
-            .unwrap()
-            .execute_batch("PRAGMA user_version = 999")
-            .unwrap();
-
-        let mut hold = store.hold_next_open(CHAT);
-        let mut first = Box::pin(store.acquire_existing(CHAT));
-        let mut second = Box::pin(store.acquire_existing(CHAT));
-        assert!(poll!(&mut first).is_pending());
-        hold.entered().await;
-        assert!(poll!(&mut second).is_pending());
-        hold.release();
-        let (first, second) = timeout(WAIT, async { tokio::join!(first, second) })
-            .await
-            .unwrap();
-        let (first, second) = (fence(first), fence(second));
-        assert!(first.is_same_failure(&second));
-        assert_eq!(first.diagnostic().cause_name, "LedgerSchemaError");
-
-        let again = fence(store.acquire_existing(CHAT).await);
-        assert!(again.is_same_failure(&first));
-        let error = LedgerOpenError::Fenced {
-            chat_id: CHAT.into(),
-            failure: again,
-        }
-        .into_ledger_error();
-        assert_eq!(safe_fence_diagnostic(error.as_ref()), first.diagnostic());
-        assert_eq!(store.submitted_opens(), 1);
-    });
-}
-
-#[test]
-fn at_most_four_opens_are_submitted_at_once() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let chats = [
-            "synthetic-a",
-            "synthetic-b",
-            "synthetic-c",
-            "synthetic-d",
-            "synthetic-e",
-        ];
-        let (entered, releases): (Vec<_>, Vec<_>) = chats
-            .iter()
-            .map(|chat| {
-                let hold = store.hold_next_open(chat);
-                (hold.entered, hold.release)
-            })
-            .unzip();
-        let mut acquires: Vec<_> = chats
-            .iter()
-            .map(|chat| Box::pin(store.acquire(chat)))
-            .collect();
-        for acquire in &mut acquires {
-            assert!(poll!(acquire).is_pending());
-        }
-        // The open tasks may take the permits in any order.
-        let mut pending: FuturesUnordered<_> = entered
-            .into_iter()
-            .enumerate()
-            .map(|(index, entered)| async move {
-                entered.await.unwrap();
-                index
-            })
-            .collect();
-        let mut admitted = Vec::new();
-        for _ in 0..4 {
-            admitted.push(timeout(WAIT, pending.next()).await.unwrap().unwrap());
-        }
-        assert!(timeout(STILL, pending.next()).await.is_err());
-        assert_eq!(store.submitted_opens(), 4);
-
-        releases[admitted[0]].send(()).unwrap();
-        let last = timeout(WAIT, pending.next()).await.unwrap().unwrap();
-        assert!(!admitted.contains(&last));
-        for (index, release) in releases.iter().enumerate() {
-            if index != admitted[0] {
-                release.send(()).unwrap();
-            }
-        }
-        for acquire in acquires {
-            assert!(timeout(WAIT, acquire).await.unwrap().unwrap().is_current());
-        }
-    });
-}
-
-#[test]
-fn drain_waits_for_a_held_open_whose_requester_was_dropped() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let mut hold = store.hold_next_open(CHAT);
-        let mut acquire = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut acquire).is_pending());
-        hold.entered().await;
-        drop(acquire);
-
-        let mut drain = Box::pin(store.drain());
-        assert!(poll!(&mut drain).is_pending());
-        assert!(matches!(
-            store.acquire(CHAT).await,
-            Err(LedgerOpenError::Closed)
-        ));
-        sleep(STILL).await;
-        assert!(poll!(&mut drain).is_pending());
-
-        hold.release();
-        timeout(WAIT, drain).await.unwrap();
-        fs::remove_dir_all(root.path().join(CHAT)).unwrap();
-        assert_eq!(store.submitted_opens(), 1);
-    });
-}
-
-#[test]
-fn a_transient_probe_failure_is_typed_creates_nothing_and_is_not_cached() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        drop(store.acquire(CHAT).await.unwrap());
-        store.close_chat(CHAT).settled().await;
-        let directory = root.path().join(CHAT);
-        let saved = root.path().join("saved");
-        fs::rename(&directory, &saved).unwrap();
-        fs::write(&directory, b"not a directory").unwrap();
-
-        let probe = store.acquire_existing(CHAT).await;
-        #[cfg(unix)]
-        assert!(
-            matches!(&probe, Err(LedgerOpenError::Probe(failure)) if failure.kind() == std::io::ErrorKind::NotADirectory),
-            "{probe:?}"
-        );
-        #[cfg(not(unix))]
-        assert!(
-            matches!(&probe, Err(LedgerOpenError::Probe(_)) | Ok(None)),
-            "{probe:?}"
-        );
-        assert!(directory.is_file());
-
-        fs::remove_file(&directory).unwrap();
-        fs::rename(&saved, &directory).unwrap();
-        let handle = timeout(WAIT, store.acquire_existing(CHAT))
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert!(handle.is_current());
-    });
-}
-
-#[test]
-fn a_sealed_store_refuses_both_probes_before_touching_the_filesystem() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        fs::write(root.path().join(CHAT), b"not a directory").unwrap();
-        store.seal();
-        let probe = store.acquire_existing(CHAT).await;
-        assert!(matches!(probe, Err(LedgerOpenError::Closed)), "{probe:?}");
-        let readiness = store.acquire("synthetic-fresh").await;
-        assert!(
-            matches!(readiness, Err(LedgerOpenError::Closed)),
-            "{readiness:?}"
-        );
-        assert_eq!(
-            LedgerOpenError::Closed.into_ledger_error().to_string(),
-            "Transcript ledger store is closed"
-        );
-        assert!(!root.path().join("synthetic-fresh").exists());
-        assert_eq!(store.submitted_opens(), 0);
-    });
-}
-
-#[test]
-fn an_open_obsolete_before_its_submission_never_runs() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        let fillers = ["synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"];
-        let mut holds: Vec<Hold> = fillers
-            .iter()
-            .map(|chat| store.hold_next_open(chat))
-            .collect();
-        let mut acquires: Vec<_> = fillers
-            .iter()
-            .map(|chat| Box::pin(store.acquire(chat)))
-            .collect();
-        for acquire in &mut acquires {
-            assert!(poll!(acquire).is_pending());
-        }
-        for hold in &mut holds {
-            hold.entered().await;
-        }
-        let mut target = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut target).is_pending());
-        let closing = store.close_chat(CHAT);
-
-        for hold in &holds {
-            hold.release();
-        }
-        assert_retired(timeout(WAIT, target).await.unwrap());
-        timeout(WAIT, closing.settled()).await.unwrap();
-        assert_eq!(store.submitted_opens(), 4);
-        for acquire in acquires {
-            timeout(WAIT, acquire).await.unwrap().unwrap();
-        }
-        assert!(
-            timeout(WAIT, store.acquire(CHAT))
-                .await
-                .unwrap()
-                .unwrap()
-                .is_current()
-        );
-        assert_eq!(store.submitted_opens(), 5);
-    });
-}
-
-#[test]
-fn a_panicked_open_settles_its_waiters_with_one_fence_and_drains() {
-    on_both_runtimes(|| async {
-        let root = tempfile::tempdir().unwrap();
-        let store = store(&root);
-        drop(store.acquire(CHAT).await.unwrap());
-        store.close_chat(CHAT).settled().await;
-        let mut hold = store.panic_in_next_open(CHAT);
-        let mut first = Box::pin(store.acquire_existing(CHAT));
-        let mut second = Box::pin(store.acquire(CHAT));
-        assert!(poll!(&mut first).is_pending());
-        hold.entered().await;
-        assert!(poll!(&mut second).is_pending());
-        hold.release();
-        let first = fence(timeout(WAIT, first).await.unwrap());
-        let second = fence(timeout(WAIT, second).await.unwrap().map(Some));
-        assert!(first.is_same_failure(&second));
-        assert!(first.to_string().contains("Ledger open panicked"));
-        assert_eq!(first.diagnostic().cause_name, "Error");
-        assert!(fence(store.acquire_existing(CHAT).await).is_same_failure(&first));
-        timeout(WAIT, store.drain()).await.unwrap();
-        assert_eq!(store.submitted_opens(), 2);
+        installer.close_all(&opener).await;
+        drain_clean(&opener).await;
     });
 }

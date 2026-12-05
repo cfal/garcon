@@ -11,6 +11,7 @@ use garcon_base::{
 use garcon_js::path::native;
 use rusqlite::ffi;
 
+use super::{CloseOutcome, OpenOutcome};
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
     connection_setup::{LedgerSynchronous, close_connection, open_connection_observed},
@@ -26,15 +27,10 @@ pub(super) struct OpenRequest {
     pub(super) chat_id: String,
     pub(super) synchronous: LedgerSynchronous,
     pub(super) create: bool,
+    /// Staging views the open's cleanup spares.
+    pub(super) retained_staging: HashSet<String>,
     #[cfg(test)]
     pub(super) probes: super::tests::OpenProbes,
-}
-
-pub(super) enum Opened {
-    Connection(ConnectionEntry),
-    Missing,
-    ProbeFailed(ProbeFailure),
-    Failed(OpenFailure),
 }
 
 /// A failure to stat a ledger for a reason other than its absence.
@@ -88,23 +84,23 @@ enum SqliteCause {
 }
 
 impl OpenRequest {
-    pub(super) fn run(self) -> Opened {
+    pub(super) fn run(self) -> OpenOutcome {
         match contain_sync("ledger.open", move || self.open()) {
             Ok(opened) => opened,
             Err(report) => {
                 report.log(&*LOGGER, "Ledger open panicked");
-                Opened::Failed(OpenFailure::panicked(&report))
+                OpenOutcome::Failed(OpenFailure::panicked(&report))
             }
         }
     }
 
-    fn open(self) -> Opened {
+    fn open(self) -> OpenOutcome {
         if !self.create {
             let path = native::join(&[&self.root_directory, &self.chat_id, "ledger.sqlite"]);
             match stat_size_if_exists(path) {
-                Ok(None | Some(0)) => return Opened::Missing,
+                Ok(None | Some(0)) => return OpenOutcome::Missing,
                 Ok(Some(_)) => {}
-                Err(error) => return Opened::ProbeFailed(ProbeFailure::from_io(&error)),
+                Err(error) => return OpenOutcome::ProbeFailed(ProbeFailure::from_io(&error)),
             }
         }
         #[cfg(test)]
@@ -115,16 +111,16 @@ impl OpenRequest {
             &self.root_directory,
             &self.chat_id,
             self.synchronous,
-            &HashSet::new(),
+            &self.retained_staging,
             &mut observer,
         ) {
-            Ok(entry) => Opened::Connection(entry),
-            Err(error) => Opened::Failed(OpenFailure::capture(error)),
+            Ok(entry) => OpenOutcome::Opened(entry),
+            Err(error) => OpenOutcome::Failed(OpenFailure::capture(error)),
         }
     }
 }
 
-impl Opened {
+impl OpenOutcome {
     pub(super) fn lost(error: tokio::task::JoinError) -> Self {
         Self::Failed(OpenFailure(Arc::new(OpenCause::Named {
             name: "Error".into(),
@@ -134,26 +130,47 @@ impl Opened {
     }
 }
 
-pub(super) fn close(entry: ConnectionEntry) {
+/// Closes `entry` on the calling thread. A refused close returns the entry
+/// with its failure, so the caller keeps it rather than dropping a live handle.
+pub(super) fn close(entry: ConnectionEntry) -> CloseOutcome {
     match close_connection(entry) {
         ConnectionCloseAttempt::Closed {
             checkpoint_failure: None,
-        } => {}
+        } => CloseOutcome::Closed,
         ConnectionCloseAttempt::Closed {
             checkpoint_failure: Some(failure),
-        } => LOGGER.warn(&format!("Ledger checkpoint before close failed: {failure}")),
-        // Dropping the entry leaves SQLite to close it once its statements finish.
+        } => {
+            LOGGER.warn(&format!("Ledger checkpoint before close failed: {failure}"));
+            CloseOutcome::ClosedCheckpointFailed(OpenFailure::capture(failure))
+        }
         ConnectionCloseAttempt::Failed { entry, failure } => {
             LOGGER.error(&format!("Ledger connection close failed: {failure}"));
-            drop(entry);
+            CloseOutcome::CloseFailed {
+                entry: *entry,
+                failure: OpenFailure::capture(Box::new(failure)),
+            }
         }
     }
 }
 
-pub(super) fn log_lost_close(error: &tokio::task::JoinError) {
+/// Leaves open, for the process to release, a handle SQLite still refuses to
+/// close at shutdown: dropping it would panic inside SQLite's close.
+pub(super) fn leak_at_shutdown(entry: ConnectionEntry, failure: &OpenFailure) {
+    LOGGER.error(&format!(
+        "Ledger connection left open at shutdown after a failed close: {failure}"
+    ));
+    std::mem::forget(entry);
+}
+
+pub(super) fn lost_close(error: &tokio::task::JoinError) -> OpenFailure {
     LOGGER.error(&format!(
         "Ledger connection close did not complete: {error}"
     ));
+    OpenFailure(Arc::new(OpenCause::Named {
+        name: "Error".into(),
+        code: None,
+        message: format!("Ledger close did not complete: {error}"),
+    }))
 }
 
 impl ProbeFailure {
@@ -204,6 +221,43 @@ impl OpenFailure {
 
     pub fn is_same_failure(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Rebuilds the SQLite error a refused close carried; any other cause
+    /// becomes a generic SQLite error with its message.
+    pub fn to_sqlite_error(&self) -> SqliteError {
+        match self.0.as_ref() {
+            OpenCause::Sqlite(SqliteCause::Failure {
+                extended_code,
+                message,
+            }) => SqliteError::new(rusqlite::Error::SqliteFailure(
+                ffi::Error::new(*extended_code),
+                message.clone(),
+            )),
+            OpenCause::Sqlite(SqliteCause::Input {
+                extended_code,
+                message,
+                sql,
+                offset,
+            }) => SqliteError::new(rusqlite::Error::SqlInputError {
+                error: ffi::Error::new(*extended_code),
+                msg: message.clone(),
+                sql: sql.clone(),
+                offset: *offset,
+            }),
+            _ => SqliteError::new(rusqlite::Error::SqliteFailure(
+                ffi::Error::new(ffi::SQLITE_ERROR),
+                Some(self.to_string()),
+            )),
+        }
+    }
+
+    pub(super) fn lost_delivery() -> Self {
+        Self(Arc::new(OpenCause::Named {
+            name: "Error".into(),
+            code: None,
+            message: "Ledger close outcome was not delivered".into(),
+        }))
     }
 }
 

@@ -1,716 +1,550 @@
-//! Opens, retires and drains per-chat ledger connections on the blocking
-//! pool, so no SQLite or filesystem work runs on the caller's thread.
+//! Runs per-chat ledger opens and closes on the blocking pool for the
+//! loop-owned store, so no SQLite or filesystem work runs on the loop.
 //!
-//! Each open is one tracked task that owns it until it settles, even when
-//! every requester has gone; requesters for the same chat join it. An open
-//! belongs to a store epoch and a chat generation, and is rejected when either
-//! has moved on before it is submitted, installed or returned. A rejected
-//! connection is closed on the blocking pool before its open settles, and a
-//! chat reopens only after every older connection has closed.
+//! Each started open is one tracked loop task that owns it until it settles,
+//! even when nothing waits for it. It takes one of a fixed number of permits,
+//! runs the open on the blocking pool and hands the outcome, including the
+//! hydrated connection, to the store's [`OpenInstaller`] on the loop. Its
+//! flight settles only after the installer has returned. An entry the
+//! installer refuses as stale is closed on the blocking pool first, under the
+//! same permit, so a later open of the same chat never overlaps it. When
+//! SQLite refuses that close, the opener keeps the handle, reports the failure
+//! to the installer and never signals the key safe to reuse. Draining reports
+//! every connection whose release the opener cannot prove.
 //!
-//! Closing, retiring and sealing spawn their closes, so they must run inside
-//! a Tokio runtime.
-//!
-//! The store runs no SQL against an installed connection, so it is not a
-//! writer. It passes no retained staging views to the open, which discards
-//! every staging view it finds, so it must not open a chat that the serving
-//! store has open.
+//! The opener keeps no installed connection, pin or staging state: the
+//! store's chat slot is the single authority for a chat's flight and entry,
+//! and joins concurrent requesters to one flight.
 
 mod open_job;
 #[cfg(test)]
 mod tests;
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    cell::{Cell, RefCell},
+    collections::HashSet,
     fmt, io,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    rc::Rc,
+    sync::Arc,
 };
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, oneshot};
 use tokio_util::task::TaskTracker;
 
 use crate::{
-    connection_entry::ConnectionEntry,
+    connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
     connection_setup::LedgerSynchronous,
-    contracts::TranscriptView,
     directories::ensure_ledger_root_directory,
-    errors::{LedgerCodecError, LedgerError},
 };
 
+use open_job::OpenRequest;
 pub use open_job::{OpenFailure, ProbeFailure};
-use open_job::{OpenRequest, Opened};
 
 const SIMULTANEOUS_OPENS: usize = 4;
 
-/// A per-chat ledger connection registry whose opens and closes run on the
-/// blocking pool.
-#[derive(Clone)]
-pub struct BlockingLedgerStore {
-    shared: Arc<Shared>,
+/// One lifetime of a chat ID: a deleted chat and a later chat with the same
+/// ID have different incarnations. The caller captures it under its own
+/// authority.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChatIncarnation(Arc<str>);
+
+impl ChatIncarnation {
+    pub fn new(id: impl Into<Arc<str>>) -> Self {
+        Self(id.into())
+    }
 }
 
-struct Shared {
+/// The store epoch, chat and incarnation an open belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LedgerKey {
+    pub epoch: u64,
+    pub chat_id: Arc<str>,
+    pub incarnation: ChatIncarnation,
+}
+
+impl LedgerKey {
+    pub fn chat_id(&self) -> &str {
+        &self.chat_id
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenMode {
+    /// Opens only a ledger that exists and is not empty; never creates one.
+    ProbeExisting,
+    AcquireOrCreate,
+}
+
+/// Identifies one started open; the store accepts its outcome only into the
+/// slot that recorded this ticket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OpenTicket(u64);
+
+/// What one open produced, handed to the installer exactly once.
+pub enum OpenOutcome {
+    /// The hydrated connection: current view, next ordinal, and staging
+    /// views outside the retained set already removed.
+    Opened(ConnectionEntry),
+    /// A probe found no ledger, or an empty one, and created nothing.
+    Missing,
+    /// A probe could not stat the ledger for a reason other than its absence.
+    ProbeFailed(ProbeFailure),
+    Failed(OpenFailure),
+    /// The open was not run: the opener sealed or the store no longer wanted
+    /// it when a permit became free.
+    Abandoned,
+}
+
+/// The loop-owned side that consumes each open's outcome.
+pub trait OpenInstaller {
+    /// Reports whether `ticket` still names the open the store's slot is
+    /// waiting for; checked once a permit is free, before any I/O.
+    fn wants(&self, ticket: OpenTicket, key: &LedgerKey) -> bool;
+    /// Takes the outcome into the slot that recorded `ticket`. Returns the
+    /// entry of an `Opened` outcome the store no longer wants, for the opener
+    /// to close.
+    fn complete(&self, ticket: OpenTicket, key: &LedgerKey, outcome: OpenOutcome)
+    -> InstallOutcome;
+    /// Reports that the stale entry of `ticket` could not be closed: the
+    /// opener holds it until [`LedgerOpener::take_failed_close`], and the key
+    /// must stay fenced until then.
+    fn stale_close_failed(&self, ticket: OpenTicket, key: &LedgerKey, failure: &OpenFailure);
+}
+
+pub enum InstallOutcome {
+    /// The store took the outcome, and any entry, into the matching slot,
+    /// whether to serve or only to hand to a checkout in progress.
+    Accepted,
+    Stale(Option<ConnectionEntry>),
+}
+
+/// What a waiter learns when a flight settles. It never carries the entry.
+#[derive(Debug, Clone)]
+pub enum FlightResult {
+    /// The store took the entry; whether it serves is the slot's state,
+    /// which waiters recheck.
+    Installed,
+    Missing,
+    ProbeFailed(ProbeFailure),
+    Failed(OpenFailure),
+    /// The store refused the outcome; any connection it opened has closed.
+    Stale,
+    /// The store refused the outcome and its connection could not be closed;
+    /// the opener holds the handle.
+    StaleCloseFailed(OpenFailure),
+    Abandoned,
+}
+
+/// One physical close, as the loop receives it from the blocking pool.
+pub enum CloseOutcome {
+    /// SQLite released the ledger's files.
+    Closed,
+    /// SQLite released the files; the passive checkpoint before the close
+    /// failed, which is a diagnostic only.
+    ClosedCheckpointFailed(OpenFailure),
+    /// SQLite refused to close: the handle is returned, still open, for the
+    /// caller to retain and fence.
+    CloseFailed {
+        entry: ConnectionEntry,
+        failure: OpenFailure,
+    },
+    /// The close never returned: it panicked or its task was lost, and no
+    /// handle remains. Whether SQLite released the files is unknown: the
+    /// handle was dropped while unwinding, and a close SQLite refuses there
+    /// leaves the connection open with nothing left to close it. The opener
+    /// reports the key when it drains. A close whose outcome never reaches
+    /// its flight also reads as `Lost`.
+    Lost(OpenFailure),
+}
+
+/// How [`LedgerOpener::drain`] left the connections it closed or held.
+#[must_use]
+#[derive(Debug)]
+pub enum DrainOutcome {
+    /// SQLite released every connection the opener closed or held.
+    Clean,
+    /// Connections whose release is not proven; the ledger files may still
+    /// be held until the process exits.
+    Retained(Vec<RetainedConnection>),
+}
+
+#[derive(Debug)]
+pub struct RetainedConnection {
+    pub key: LedgerKey,
+    pub failure: OpenFailure,
+    pub handle: RetainedHandle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedHandle {
+    /// SQLite refused the shutdown close; the handle is left open, because
+    /// dropping it would panic inside SQLite's close.
+    LeftOpen,
+    /// A close was lost; see [`CloseOutcome::Lost`].
+    Unknown,
+}
+
+/// A tracked close. Dropping it does not stop the close; a handle SQLite
+/// refuses to close stays in the opener's custody under its key, whether the
+/// refusal arrives before or after the drop.
+pub struct CloseFlight {
+    opener: Rc<LedgerOpener>,
+    key: LedgerKey,
+    receiver: oneshot::Receiver<CloseOutcome>,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum LedgerOpenerError {
+    #[error("Transcript ledger opener is closed")]
+    Sealed,
+    #[error("Chat ID is not a safe ledger directory name")]
+    InvalidChatId,
+    /// The opener still holds a connection of this chat that SQLite refused
+    /// to close; a second connection would bypass that handle's fence.
+    #[error("Transcript ledger holds a connection that failed to close")]
+    HeldFailedClose,
+}
+
+/// Starts ledger opens and closes on the blocking pool and tracks them until
+/// they settle.
+pub struct LedgerOpener {
     root_directory: String,
     synchronous: LedgerSynchronous,
     open_permits: Semaphore,
     work: TaskTracker,
-    state: Mutex<StoreState>,
+    next_ticket: Cell<u64>,
+    sealed: Cell<bool>,
+    failed_closes: RefCell<Vec<(LedgerKey, ConnectionEntry)>>,
+    lost_closes: RefCell<Vec<(LedgerKey, OpenFailure)>>,
     #[cfg(test)]
     probes: tests::Probes,
 }
 
-#[derive(Default)]
-struct StoreState {
-    sealed: bool,
-    epoch: u64,
-    last_generation: u64,
-    chats: HashMap<String, ChatSlot>,
-}
-
-struct ChatSlot {
-    generation: u64,
-    opening: Option<Arc<Flight>>,
-    connection: Option<ConnectionEntry>,
-    fence: Option<OpenFailure>,
-    retiring: bool,
-    settling: Vec<Arc<Settled>>,
-    waiters: usize,
-}
-
-struct Flight {
-    epoch: u64,
-    generation: u64,
-    settled: Arc<Settled>,
-    completion: Mutex<Option<Completion>>,
-}
-
+/// A started open. Every clone observes the same settlement.
 #[derive(Clone)]
-enum Completion {
-    Installed,
-    Missing,
-    Fenced,
-    ProbeFailed(ProbeFailure),
-    Retired,
+pub struct OpenFlight {
+    ticket: OpenTicket,
+    key: Rc<LedgerKey>,
+    mode: OpenMode,
+    settled: Rc<Settled>,
 }
 
 #[derive(Default)]
 struct Settled {
-    done: AtomicBool,
+    value: RefCell<Option<FlightResult>>,
     notify: Notify,
 }
 
-/// An installed connection's identity. It stays current until its chat is
-/// closed or retired or the store is sealed.
-#[derive(Clone)]
-pub struct LedgerDbHandle {
-    store: BlockingLedgerStore,
-    chat_id: Arc<str>,
-    epoch: u64,
-    generation: u64,
-    current_view: Option<TranscriptView>,
-}
+impl LedgerOpener {
+    pub fn new(root_directory: &str, synchronous: LedgerSynchronous) -> io::Result<Rc<Self>> {
+        Ok(Rc::new(Self {
+            root_directory: ensure_ledger_root_directory(root_directory)?,
+            synchronous,
+            open_permits: Semaphore::new(SIMULTANEOUS_OPENS),
+            work: TaskTracker::new(),
+            next_ticket: Cell::new(0),
+            sealed: Cell::new(false),
+            failed_closes: RefCell::default(),
+            lost_closes: RefCell::default(),
+            #[cfg(test)]
+            probes: tests::Probes::default(),
+        }))
+    }
 
-/// Resolves when every connection a close detached has closed.
-#[must_use = "dropping the settlement only stops waiting; the close still runs"]
-pub struct ChatSettlement {
-    waits: Vec<Arc<Settled>>,
-}
-
-/// Refuses new opens of a chat while held. Its connections close whether or
-/// not anyone waits for [`ChatRetirement::settled`].
-pub struct ChatRetirement {
-    store: BlockingLedgerStore,
-    chat_id: String,
-    waits: Vec<Arc<Settled>>,
-}
-
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum LedgerOpenError {
-    #[error("Transcript ledger store is closed")]
-    Closed,
-    #[error("Transcript ledger for chat {chat_id} was closed during the open")]
-    Retired { chat_id: String },
-    #[error("Chat ID is not a safe ledger directory name")]
-    InvalidChatId,
-    #[error(transparent)]
-    Probe(ProbeFailure),
-    #[error("Transcript ledger is fenced for chat {chat_id}")]
-    Fenced {
-        chat_id: String,
-        failure: OpenFailure,
-    },
-}
-
-const _: () = {
-    const fn shared_across_threads<T: Send + Sync>() {}
-    shared_across_threads::<BlockingLedgerStore>();
-    shared_across_threads::<LedgerDbHandle>();
-    shared_across_threads::<LedgerOpenError>();
-    shared_across_threads::<ChatSettlement>();
-    shared_across_threads::<ChatRetirement>();
-};
-
-impl LedgerOpenError {
-    /// Rebuilds the error the serving store reports for the same condition.
-    pub fn into_ledger_error(self) -> Box<dyn std::error::Error> {
-        match self {
-            Self::Closed => "Transcript ledger store is closed".into(),
-            Self::Retired { chat_id } => LedgerError::BulkOperationAbandoned { chat_id }.into(),
-            Self::InvalidChatId => {
-                LedgerCodecError::Type("Chat ID is not a safe ledger directory name".into()).into()
-            }
-            Self::Probe(failure) => failure.to_io_error().into(),
-            Self::Fenced { chat_id, failure } => LedgerError::Fenced {
-                chat_id,
-                cause: failure.to_error(),
-            }
-            .into(),
+    /// Starts one tracked open of `key`. It runs to completion and hands its
+    /// outcome to `installer` whether or not anything waits for the flight.
+    /// `retained_staging` names the staging views its cleanup spares.
+    pub fn start(
+        self: &Rc<Self>,
+        key: LedgerKey,
+        mode: OpenMode,
+        retained_staging: HashSet<String>,
+        installer: Rc<dyn OpenInstaller>,
+    ) -> Result<OpenFlight, LedgerOpenerError> {
+        if self.sealed.get() {
+            return Err(LedgerOpenerError::Sealed);
         }
-    }
-}
-
-impl BlockingLedgerStore {
-    pub fn new(root_directory: &str, synchronous: LedgerSynchronous) -> io::Result<Self> {
-        Ok(Self {
-            shared: Arc::new(Shared {
-                root_directory: ensure_ledger_root_directory(root_directory)?,
-                synchronous,
-                open_permits: Semaphore::new(SIMULTANEOUS_OPENS),
-                work: TaskTracker::new(),
-                state: Mutex::default(),
-                #[cfg(test)]
-                probes: tests::Probes::default(),
-            }),
-        })
-    }
-
-    /// Returns the chat's connection, creating its ledger when it is missing.
-    pub async fn acquire(&self, chat_id: &str) -> Result<LedgerDbHandle, LedgerOpenError> {
-        // An open that may create storage never settles as missing.
-        self.acquire_with(chat_id, true)
-            .await?
-            .ok_or_else(|| LedgerOpenError::Retired {
-                chat_id: chat_id.into(),
-            })
-    }
-
-    /// Returns the chat's connection when its ledger exists, without creating
-    /// storage. A failure to stat the ledger other than its absence is
-    /// reported and not cached.
-    pub async fn acquire_existing(
-        &self,
-        chat_id: &str,
-    ) -> Result<Option<LedgerDbHandle>, LedgerOpenError> {
-        self.acquire_with(chat_id, false).await
-    }
-
-    /// Detaches the chat's connection and any open in flight, and closes them
-    /// on the blocking pool. The next acquisition reopens after they close.
-    pub fn close_chat(&self, chat_id: &str) -> ChatSettlement {
-        let mut state = self.shared.lock();
-        let generation = state.next_generation();
-        let waits = match state.chats.get_mut(chat_id) {
-            Some(slot) => self.shared.detach(slot, generation),
-            None => Vec::new(),
+        if !is_chat_directory_name(&key.chat_id) {
+            return Err(LedgerOpenerError::InvalidChatId);
+        }
+        if self
+            .failed_closes
+            .borrow()
+            .iter()
+            .any(|(held, _)| held.chat_id == key.chat_id)
+        {
+            return Err(LedgerOpenerError::HeldFailedClose);
+        }
+        let ticket = OpenTicket(self.next_ticket.get() + 1);
+        self.next_ticket.set(ticket.0);
+        let flight = OpenFlight {
+            ticket,
+            key: Rc::new(key),
+            mode,
+            settled: Rc::new(Settled::default()),
         };
-        ChatSettlement { waits }
+        let request = OpenRequest {
+            root_directory: self.root_directory.clone(),
+            chat_id: flight.key.chat_id.to_string(),
+            synchronous: self.synchronous,
+            create: mode == OpenMode::AcquireOrCreate,
+            retained_staging,
+            #[cfg(test)]
+            probes: self.probes.for_open(&flight.key.chat_id),
+        };
+        let opener = self.clone();
+        let running = flight.clone();
+        self.work
+            .spawn_local(async move { opener.run(running, request, installer).await });
+        Ok(flight)
     }
 
-    /// Closes the chat as [`Self::close_chat`] does, clears its failure
-    /// fence, and refuses new opens until the retirement is dropped.
-    pub fn retire_chat(&self, chat_id: &str) -> Result<ChatRetirement, LedgerOpenError> {
-        let mut state = self.shared.lock();
-        if state.sealed {
-            return Err(LedgerOpenError::Closed);
-        }
-        if !is_chat_directory_name(chat_id) {
-            return Err(LedgerOpenError::InvalidChatId);
-        }
-        let generation = state.next_generation();
-        let slot = state.slot(chat_id);
-        if slot.retiring {
-            return Err(LedgerOpenError::Retired {
-                chat_id: chat_id.into(),
-            });
-        }
-        slot.retiring = true;
-        slot.fence = None;
-        let waits = self.shared.detach(slot, generation);
-        Ok(ChatRetirement {
-            store: self.clone(),
-            chat_id: chat_id.into(),
-            waits,
-        })
+    /// Closes `entry`, an entry of `key`, on the blocking pool and tracks the
+    /// close. Closes take no open permit, so they progress while every
+    /// permit is held, and the opener accepts them after it seals.
+    pub fn close_off_loop(self: &Rc<Self>, key: LedgerKey, entry: ConnectionEntry) -> CloseFlight {
+        let (deliver, receiver) = oneshot::channel();
+        let opener = self.clone();
+        let flight = CloseFlight {
+            opener: self.clone(),
+            key: key.clone(),
+            receiver,
+        };
+        self.work.spawn_local(async move {
+            let outcome = opener.close_on_pool(&key, entry).await;
+            if let Err(CloseOutcome::CloseFailed { entry, .. }) = deliver.send(outcome) {
+                opener.failed_closes.borrow_mut().push((key, entry));
+            }
+        });
+        flight
     }
 
-    /// Refuses every later acquisition and closes every connection on the
-    /// blocking pool.
+    /// Reports whether the opener holds an entry of `key` that SQLite
+    /// refused to close.
+    pub fn holds_failed_close(&self, key: &LedgerKey) -> bool {
+        self.failed_closes
+            .borrow()
+            .iter()
+            .any(|(held, _)| held == key)
+    }
+
+    /// Hands an entry of `key` that SQLite refused to close to the store's
+    /// lifecycle, which owns closing it from then on.
+    pub fn take_failed_close(&self, key: &LedgerKey) -> Option<ConnectionEntry> {
+        let mut held = self.failed_closes.borrow_mut();
+        let index = held.iter().position(|(held, _)| held == key)?;
+        Some(held.remove(index).1)
+    }
+
+    /// Refuses later starts. Opens already holding a permit run; queued ones
+    /// are abandoned without I/O.
     pub fn seal(&self) {
-        let mut state = self.shared.lock();
-        if state.sealed {
-            return;
-        }
-        state.sealed = true;
-        state.epoch += 1;
-        for slot in state.chats.values_mut() {
-            slot.fence = None;
-            let generation = slot.generation;
-            self.shared.detach(slot, generation);
-        }
+        self.sealed.set(true);
     }
 
-    /// Seals the store and waits, without a deadline, for every open and
-    /// close it started.
-    pub async fn drain(&self) {
+    /// Seals the opener, waits without a deadline for every open and close it
+    /// started, then closes, off the loop, every entry it still holds. Reports
+    /// each connection whose release it cannot prove, so shutdown can keep
+    /// the workspace fenced.
+    pub async fn drain(&self) -> DrainOutcome {
         self.seal();
-        self.shared.work.close();
-        self.shared.work.wait().await;
+        self.work.close();
+        self.work.wait().await;
+        let mut retained = Vec::new();
+        for (key, entry) in self.failed_closes.take() {
+            if let CloseOutcome::CloseFailed { entry, failure } =
+                self.close_on_pool(&key, entry).await
+            {
+                open_job::leak_at_shutdown(entry, &failure);
+                retained.push(RetainedConnection {
+                    key,
+                    failure,
+                    handle: RetainedHandle::LeftOpen,
+                });
+            }
+        }
+        retained.extend(self.lost_closes.take().into_iter().map(|(key, failure)| {
+            RetainedConnection {
+                key,
+                failure,
+                handle: RetainedHandle::Unknown,
+            }
+        }));
+        if retained.is_empty() {
+            DrainOutcome::Clean
+        } else {
+            DrainOutcome::Retained(retained)
+        }
     }
 
-    async fn acquire_with(
-        &self,
-        chat_id: &str,
-        create: bool,
-    ) -> Result<Option<LedgerDbHandle>, LedgerOpenError> {
-        let (admitted, _waiting) = {
-            let mut state = self.shared.lock();
-            if state.sealed {
-                return Err(LedgerOpenError::Closed);
-            }
-            if !is_chat_directory_name(chat_id) {
-                return Err(LedgerOpenError::InvalidChatId);
-            }
-            let epoch = state.epoch;
-            let slot = state.slot(chat_id);
-            slot.waiters += 1;
-            let waiting = Waiting {
-                shared: &self.shared,
-                chat_id,
-            };
-            ((epoch, slot.generation), waiting)
+    /// Closes `entry` on the blocking pool, recording a lost close for drain.
+    async fn close_on_pool(&self, key: &LedgerKey, entry: ConnectionEntry) -> CloseOutcome {
+        #[cfg(test)]
+        let planted_panic = self.probes.take_close_panic();
+        let outcome = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            assert!(!planted_panic, "planted ledger close panic");
+            open_job::close(entry)
+        })
+        .await
+        .unwrap_or_else(|error| CloseOutcome::Lost(open_job::lost_close(&error)));
+        if let CloseOutcome::Lost(failure) = &outcome {
+            self.lost_closes
+                .borrow_mut()
+                .push((key.clone(), failure.clone()));
+        }
+        outcome
+    }
+
+    async fn run(
+        self: Rc<Self>,
+        flight: OpenFlight,
+        request: OpenRequest,
+        installer: Rc<dyn OpenInstaller>,
+    ) {
+        // A stale connection is closed under this permit before it is released.
+        let permit = self.open_permits.acquire().await.ok();
+        let wanted =
+            permit.is_some() && !self.sealed.get() && installer.wants(flight.ticket, &flight.key);
+        let outcome = if wanted {
+            #[cfg(test)]
+            self.probes.submitted();
+            tokio::task::spawn_blocking(move || request.run())
+                .await
+                .unwrap_or_else(OpenOutcome::lost)
+        } else {
+            OpenOutcome::Abandoned
         };
-        let retired = || LedgerOpenError::Retired {
-            chat_id: chat_id.into(),
+        let result = match &outcome {
+            OpenOutcome::Opened(_) => FlightResult::Installed,
+            OpenOutcome::Missing => FlightResult::Missing,
+            OpenOutcome::ProbeFailed(failure) => FlightResult::ProbeFailed(failure.clone()),
+            OpenOutcome::Failed(failure) => FlightResult::Failed(failure.clone()),
+            OpenOutcome::Abandoned => FlightResult::Abandoned,
         };
-        loop {
-            let wait = {
-                let mut state = self.shared.lock();
-                if state.sealed {
-                    return Err(LedgerOpenError::Closed);
-                }
-                let epoch = state.epoch;
-                // A slot with a waiter is never pruned; its absence is a retirement.
-                let Some(slot) = state.chats.get_mut(chat_id) else {
-                    return Err(retired());
-                };
-                if slot.retiring || (epoch, slot.generation) != admitted {
-                    return Err(retired());
-                }
-                if let Some(failure) = &slot.fence {
-                    return Err(LedgerOpenError::Fenced {
-                        chat_id: chat_id.into(),
-                        failure: failure.clone(),
-                    });
-                }
-                if let Some(entry) = &slot.connection {
-                    return Ok(Some(LedgerDbHandle {
-                        store: self.clone(),
-                        chat_id: chat_id.into(),
-                        epoch,
-                        generation: slot.generation,
-                        current_view: entry.current.clone(),
-                    }));
-                }
-                slot.settling.retain(|settled| !settled.is_done());
-                let older = slot.settling.first().cloned();
-                let joined = slot.opening.clone();
-                match (older, joined) {
-                    (Some(older), _) => Wait::Older(older),
-                    (None, Some(flight)) => Wait::Flight(flight),
-                    (None, None) => {
-                        Wait::Flight(self.shared.begin_open(&mut state, chat_id, create))
+        let result = match installer.complete(flight.ticket, &flight.key, outcome) {
+            InstallOutcome::Accepted => result,
+            InstallOutcome::Stale(None) => FlightResult::Stale,
+            InstallOutcome::Stale(Some(entry)) => {
+                match self.close_on_pool(&flight.key, entry).await {
+                    CloseOutcome::Closed | CloseOutcome::ClosedCheckpointFailed(_) => {
+                        FlightResult::Stale
+                    }
+                    CloseOutcome::CloseFailed { entry, failure } => {
+                        self.failed_closes
+                            .borrow_mut()
+                            .push(((*flight.key).clone(), entry));
+                        installer.stale_close_failed(flight.ticket, &flight.key, &failure);
+                        FlightResult::StaleCloseFailed(failure)
+                    }
+                    CloseOutcome::Lost(failure) => {
+                        installer.stale_close_failed(flight.ticket, &flight.key, &failure);
+                        FlightResult::StaleCloseFailed(failure)
                     }
                 }
-            };
-            let flight = match wait {
-                Wait::Older(older) => {
-                    older.wait().await;
-                    continue;
-                }
-                Wait::Flight(flight) => flight,
-            };
-            flight.settled.wait().await;
-            let completion = flight.completion();
-            if !create && let Completion::Missing | Completion::ProbeFailed(_) = completion {
-                let state = self.shared.lock();
-                if state.sealed {
-                    return Err(LedgerOpenError::Closed);
-                }
-                let epoch = state.epoch;
-                if !state
-                    .chats
-                    .get(chat_id)
-                    .is_some_and(|slot| !slot.retiring && (epoch, slot.generation) == admitted)
-                {
-                    return Err(retired());
-                }
-                return match completion {
-                    Completion::ProbeFailed(failure) => Err(LedgerOpenError::Probe(failure)),
-                    _ => Ok(None),
-                };
             }
-        }
+        };
+        drop(permit);
+        flight.settled.settle(result);
     }
 }
 
-enum Wait {
-    Older(Arc<Settled>),
-    Flight(Arc<Flight>),
-}
-
-/// Keeps a chat's slot, and with it the generation an acquisition was
-/// admitted under, until the acquisition returns or is dropped.
-struct Waiting<'a> {
-    shared: &'a Shared,
-    chat_id: &'a str,
-}
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        let mut state = self.shared.lock();
-        let idle = state.chats.get_mut(self.chat_id).is_some_and(|slot| {
-            slot.waiters -= 1;
-            slot.is_idle()
-        });
-        if idle {
-            state.chats.remove(self.chat_id);
-        }
-    }
-}
-
-impl fmt::Debug for BlockingLedgerStore {
+impl fmt::Debug for LedgerOpener {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("BlockingLedgerStore")
+            .debug_struct("LedgerOpener")
             .finish_non_exhaustive()
     }
 }
 
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, StoreState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+impl OpenFlight {
+    pub fn ticket(&self) -> OpenTicket {
+        self.ticket
     }
 
-    fn begin_open(
-        self: &Arc<Self>,
-        state: &mut StoreState,
-        chat_id: &str,
-        create: bool,
-    ) -> Arc<Flight> {
-        let epoch = state.epoch;
-        let slot = state.slot(chat_id);
-        let flight = Arc::new(Flight {
-            epoch,
-            generation: slot.generation,
-            settled: Arc::default(),
-            completion: Mutex::default(),
-        });
-        slot.opening = Some(flight.clone());
-        let request = OpenRequest {
-            root_directory: self.root_directory.clone(),
-            chat_id: chat_id.into(),
-            synchronous: self.synchronous,
-            create,
-            #[cfg(test)]
-            probes: self.probes.for_open(chat_id),
-        };
-        let shared = self.clone();
-        let opening = flight.clone();
-        self.work
-            .spawn(async move { shared.run_open(opening, request).await });
-        flight
+    pub fn key(&self) -> &LedgerKey {
+        &self.key
     }
 
-    async fn run_open(self: Arc<Self>, flight: Arc<Flight>, request: OpenRequest) {
-        let chat_id = request.chat_id.clone();
-        let permit = self.open_permits.acquire().await.ok();
-        let opened = if permit.is_some() && self.is_current(&chat_id, &flight) {
-            #[cfg(test)]
-            self.probes.submitted();
-            Some(
-                tokio::task::spawn_blocking(move || request.run())
-                    .await
-                    .unwrap_or_else(Opened::lost),
-            )
-        } else {
-            None
-        };
-        let (completion, obsolete) = self.install(&chat_id, &flight, opened);
-        if let Some(entry) = obsolete {
-            close_on_blocking_pool(entry).await;
-        }
-        *flight
-            .completion
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(completion);
-        self.settle(&chat_id, &flight.settled);
+    pub fn mode(&self) -> OpenMode {
+        self.mode
     }
 
-    fn is_current(&self, chat_id: &str, flight: &Flight) -> bool {
-        let state = self.lock();
-        !state.sealed
-            && state.epoch == flight.epoch
-            && state
-                .chats
-                .get(chat_id)
-                .is_some_and(|slot| slot.generation == flight.generation)
+    pub fn is_settled(&self) -> bool {
+        self.settled.value.borrow().is_some()
     }
 
-    fn install(
-        &self,
-        chat_id: &str,
-        flight: &Arc<Flight>,
-        opened: Option<Opened>,
-    ) -> (Completion, Option<ConnectionEntry>) {
-        let mut state = self.lock();
-        let current = !state.sealed && state.epoch == flight.epoch;
-        let Some(slot) = state.chats.get_mut(chat_id) else {
-            return match opened {
-                Some(Opened::Connection(entry)) => (Completion::Retired, Some(entry)),
-                _ => (Completion::Retired, None),
-            };
-        };
-        if slot
-            .opening
-            .as_ref()
-            .is_some_and(|opening| Arc::ptr_eq(opening, flight))
-        {
-            slot.opening = None;
-        }
-        let Some(opened) = opened else {
-            return (Completion::Retired, None);
-        };
-        if !current || slot.generation != flight.generation {
-            return match opened {
-                Opened::Connection(entry) => (Completion::Retired, Some(entry)),
-                Opened::Missing | Opened::ProbeFailed(_) | Opened::Failed(_) => {
-                    (Completion::Retired, None)
-                }
-            };
-        }
-        match opened {
-            Opened::Connection(entry) => {
-                slot.connection = Some(entry);
-                (Completion::Installed, None)
-            }
-            Opened::Missing => (Completion::Missing, None),
-            Opened::ProbeFailed(failure) => (Completion::ProbeFailed(failure), None),
-            Opened::Failed(failure) => {
-                slot.fence = Some(failure);
-                (Completion::Fenced, None)
-            }
-        }
-    }
-
-    /// Moves the chat to `generation` and closes its connection and any open
-    /// in flight on the blocking pool. Returns everything the chat waits for
-    /// before it can reopen.
-    fn detach(self: &Arc<Self>, slot: &mut ChatSlot, generation: u64) -> Vec<Arc<Settled>> {
-        slot.generation = generation;
-        if let Some(flight) = slot.opening.take() {
-            slot.settling.push(flight.settled.clone());
-        }
-        if let Some(entry) = slot.connection.take() {
-            let settled = Arc::new(Settled::default());
-            slot.settling.push(settled.clone());
-            let shared = self.clone();
-            self.work.spawn(async move {
-                let chat_id = entry.chat_id.clone();
-                close_on_blocking_pool(entry).await;
-                shared.settle(&chat_id, &settled);
-            });
-        }
-        slot.settling.retain(|settled| !settled.is_done());
-        slot.settling.clone()
-    }
-
-    fn prune(&self, chat_id: &str) {
-        let mut state = self.lock();
-        if state.chats.get_mut(chat_id).is_some_and(ChatSlot::is_idle) {
-            state.chats.remove(chat_id);
-        }
-    }
-
-    /// Forgets a finished settlement and prunes its chat's slot if that left
-    /// it idle, then wakes its waiters, so no waiter sees the settlement done
-    /// while the idle slot remains.
-    fn settle(&self, chat_id: &str, settled: &Arc<Settled>) {
-        {
-            let mut state = self.lock();
-            let idle = state.chats.get_mut(chat_id).is_some_and(|slot| {
-                slot.settling
-                    .retain(|pending| !Arc::ptr_eq(pending, settled));
-                slot.is_idle()
-            });
-            if idle {
-                state.chats.remove(chat_id);
-            }
-        }
-        #[cfg(test)]
-        self.probes.before_waking(chat_id);
-        settled.mark();
-    }
-}
-
-async fn close_on_blocking_pool(entry: ConnectionEntry) {
-    if let Err(error) = tokio::task::spawn_blocking(move || open_job::close(entry)).await {
-        open_job::log_lost_close(&error);
-    }
-}
-
-impl StoreState {
-    // Generations come from one store-wide sequence, so a chat whose slot was
-    // pruned and recreated never repeats one that an older open captured.
-    fn next_generation(&mut self) -> u64 {
-        self.last_generation += 1;
-        self.last_generation
-    }
-
-    fn slot(&mut self, chat_id: &str) -> &mut ChatSlot {
-        match self.chats.entry(chat_id.into()) {
-            Entry::Occupied(slot) => slot.into_mut(),
-            Entry::Vacant(slot) => {
-                self.last_generation += 1;
-                slot.insert(ChatSlot {
-                    generation: self.last_generation,
-                    opening: None,
-                    connection: None,
-                    fence: None,
-                    retiring: false,
-                    settling: Vec::new(),
-                    waiters: 0,
-                })
-            }
-        }
-    }
-}
-
-impl ChatSlot {
-    fn is_idle(&mut self) -> bool {
-        self.settling.retain(|settled| !settled.is_done());
-        self.opening.is_none()
-            && self.connection.is_none()
-            && self.fence.is_none()
-            && !self.retiring
-            && self.settling.is_empty()
-            && self.waiters == 0
-    }
-}
-
-impl Flight {
-    // The completion is stored before the flight settles; a missing one is
-    // answered as a retirement, which every waiter rechecks.
-    fn completion(&self) -> Completion {
-        self.completion
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unwrap_or(Completion::Retired)
+    /// Resolves after the installer has taken the outcome and any stale
+    /// connection has closed. Dropping the wait does not stop the open.
+    pub async fn settled(&self) -> FlightResult {
+        self.settled.wait().await
     }
 }
 
 impl Settled {
-    fn mark(&self) {
-        self.done.store(true, Ordering::Release);
+    fn settle(&self, value: FlightResult) {
+        *self.value.borrow_mut() = Some(value);
         self.notify.notify_waiters();
     }
 
-    fn is_done(&self) -> bool {
-        self.done.load(Ordering::Acquire)
-    }
-
-    async fn wait(&self) {
+    async fn wait(&self) -> FlightResult {
         loop {
             let notified = self.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.is_done() {
-                return;
+            if let Some(value) = self.value.borrow().clone() {
+                return value;
             }
             notified.await;
         }
     }
 }
 
-impl LedgerDbHandle {
-    pub fn chat_id(&self) -> &str {
-        &self.chat_id
-    }
-
-    /// The current view the open found.
-    pub fn current_view(&self) -> Option<&TranscriptView> {
-        self.current_view.as_ref()
-    }
-
-    /// Reports whether the connection this handle names is still installed.
-    pub fn is_current(&self) -> bool {
-        let state = self.store.shared.lock();
-        !state.sealed
-            && state.epoch == self.epoch
-            && state
-                .chats
-                .get(&*self.chat_id)
-                .is_some_and(|slot| slot.generation == self.generation && slot.connection.is_some())
+impl CloseFlight {
+    /// Resolves with the close's outcome. A handle SQLite refused to close
+    /// comes back inside it, so the caller now holds that handle.
+    pub async fn outcome(mut self) -> CloseOutcome {
+        (&mut self.receiver)
+            .await
+            .unwrap_or_else(|_| CloseOutcome::Lost(OpenFailure::lost_delivery()))
     }
 }
 
-impl fmt::Debug for LedgerDbHandle {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("LedgerDbHandle")
-            .field("chat_id", &self.chat_id)
-            .field("generation", &self.generation)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ChatSettlement {
-    pub async fn settled(self) {
-        for settled in self.waits {
-            settled.wait().await;
-        }
-    }
-}
-
-impl ChatRetirement {
-    /// Resolves when every connection the retirement detached has closed, so
-    /// the chat's files can be renamed or removed.
-    pub fn settled(&self) -> impl Future<Output = ()> + Send + 'static {
-        let waits = self.waits.clone();
-        async move {
-            for settled in waits {
-                settled.wait().await;
-            }
-        }
-    }
-}
-
-impl Drop for ChatRetirement {
+impl Drop for CloseFlight {
+    // A refused close delivered before the flight was dropped is still
+    // buffered here; dropping it would destroy a live handle on the loop.
     fn drop(&mut self) {
-        let mut state = self.store.shared.lock();
-        if let Some(slot) = state.chats.get_mut(&self.chat_id) {
-            slot.retiring = false;
+        if let Ok(CloseOutcome::CloseFailed { entry, .. }) = self.receiver.try_recv() {
+            self.opener
+                .failed_closes
+                .borrow_mut()
+                .push((self.key.clone(), entry));
         }
-        drop(state);
-        self.store.shared.prune(&self.chat_id);
+    }
+}
+
+impl CloseOutcome {
+    /// Rebuilds the store's close attempt, with typed SQLite errors, on the
+    /// loop. A lost close has no handle to report and returns its failure.
+    pub fn into_close_attempt(self) -> Result<ConnectionCloseAttempt, OpenFailure> {
+        match self {
+            Self::Closed => Ok(ConnectionCloseAttempt::Closed {
+                checkpoint_failure: None,
+            }),
+            Self::ClosedCheckpointFailed(failure) => Ok(ConnectionCloseAttempt::Closed {
+                checkpoint_failure: Some(failure.to_error()),
+            }),
+            Self::CloseFailed { entry, failure } => Ok(ConnectionCloseAttempt::Failed {
+                entry: Box::new(entry),
+                failure: failure.to_sqlite_error(),
+            }),
+            Self::Lost(failure) => Err(failure),
+        }
     }
 }
 
 // The serving store applies the same rule; the two unite when the serving
-// store moves onto this one.
+// store moves onto the opener.
 fn is_chat_directory_name(name: &str) -> bool {
     !name.is_empty()
         && name
