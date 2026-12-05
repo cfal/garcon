@@ -81,6 +81,8 @@ pub fn insert_encoded_rows(
     rows: &[EncodedDraft<'_>],
     first_ordinal: u64,
 ) -> LedgerResult<()> {
+    #[cfg(feature = "test-support")]
+    let mut timing = None;
     let mut statement = db
         .prepare_cached(
             "
@@ -101,6 +103,14 @@ pub fn insert_encoded_rows(
                 row.encoded.payload_json,
             ])
             .map_err(as_error)?;
+        #[cfg(feature = "test-support")]
+        if index == 0 && rows.len() > 1 {
+            timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::BulkStage, db);
+        }
+    }
+    #[cfg(feature = "test-support")]
+    if let Some(timing) = timing {
+        timing.finish(true);
     }
     Ok(())
 }

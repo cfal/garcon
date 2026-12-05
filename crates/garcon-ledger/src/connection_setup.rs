@@ -158,7 +158,10 @@ fn open_connection_timed(
     let db = timings
         .measure("sqliteOpen", || {
             #[cfg(feature = "test-support")]
-            crate::storage_gate::sqlite_open_started();
+            {
+                crate::storage_gate::sqlite_open_started();
+                crate::storage_gate::sqlite_entry("open");
+            }
             Connection::open(&database_path)
         })
         .map_err(as_error)?;
@@ -443,7 +446,10 @@ pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
 
 pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
     #[cfg(feature = "test-support")]
-    crate::storage_gate::sqlite_close_started();
+    {
+        crate::storage_gate::sqlite_close_started();
+        crate::storage_gate::sqlite_entry("passiveCheckpoint");
+    }
     let checkpoint_failure = entry
         .db
         .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
@@ -476,6 +482,7 @@ pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
 #[cfg(feature = "test-support")]
 fn close_sqlite_handle(db: Connection) -> Result<(), (Connection, rusqlite::Error)> {
     let receipt = crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &db);
+    crate::storage_gate::sqlite_entry("closeHandle");
     let result = db.close();
     if let Some(receipt) = receipt {
         receipt.finish(result.is_ok());

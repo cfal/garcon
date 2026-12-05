@@ -88,6 +88,8 @@ fn run_transaction_with_timings<T>(
     };
     let result: LedgerResult<T> = (|| {
         phase(WritePhase::Begin);
+        #[cfg(feature = "test-support")]
+        crate::storage_gate::sqlite_entry("beginTransaction");
         db.execute_batch("BEGIN IMMEDIATE").map_err(as_error)?;
         phase(WritePhase::Statements);
         let result = work().map_err(as_error)?;
@@ -96,6 +98,8 @@ fn run_transaction_with_timings<T>(
         if let Some(path) = db.path() {
             garcon_base::process_test_gate::hold_at(path.as_ref(), "before-commit");
         }
+        #[cfg(feature = "test-support")]
+        crate::storage_gate::commit_started();
         db.execute_batch("COMMIT").map_err(as_error)?;
         #[cfg(feature = "test-support")]
         crate::storage_gate::committed();
@@ -146,6 +150,8 @@ pub struct QueryFailure(#[source] pub Box<dyn Error>);
 pub fn run_query<T, E: Into<Box<dyn Error>>>(
     work: impl FnOnce() -> Result<T, E>,
 ) -> LedgerResult<T> {
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_entry("query");
     work().map_err(|error| Box::new(QueryFailure(as_error(error))) as Box<dyn Error>)
 }
 

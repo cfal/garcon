@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
-import { collect, preserveHistory, type MilestoneIndex } from '../runtime-gate-evidence.js';
+import { collect, preserveHistory, verifyStorageReportInventory, type MilestoneIndex } from '../runtime-gate-evidence.js';
+import { ledgerLifecycleInventory } from '../storage-serving-inventory.js';
 
 const commitSha = 'a'.repeat(40);
 const binarySha256 = 'b'.repeat(64);
 const archiveSha256 = 'c'.repeat(64);
 
-function report() {
-  const kinds = ['cold_open', 'full_checkpoint'];
+function report(kinds = ['cold_open', 'full_checkpoint']) {
   const sample = { scheduledUs: 1, observedLatencyUs: 2, timedOut: false, refused: false };
   return {
     schemaVersion: 1, complete: true, metadata: { commitSha, os: 'linux', binarySha256 },
@@ -76,4 +77,31 @@ test('retains an unsuccessful first result through a linked successful retry', (
   expect(() => collect(index, read)).toThrow('retry must link to the preceding attempt');
   row.hosted.linux = [retry];
   expect(() => preserveHistory(previous, index)).toThrow('prior attempts rewritten or deleted');
+});
+
+test('refuses a lifecycle pin with the samples and summary both missing an integrated cell', () => {
+  const integrated = ['open-probe', 'physical-close'];
+  const kinds = ledgerLifecycleInventory(integrated).kinds.filter(kind => kind !== 'Idle eviction');
+  const value = { ...report(kinds), ledgerLifecycleGate: true };
+  const { index, row, read } = fixture(value);
+  row.integratedStoragePaths = integrated;
+  expect(() => collect(index, read)).toThrow('required held I/O witness missing, duplicated, or filtered');
+  const previous = structuredClone(index);
+  row.integratedStoragePaths = ['open-probe'];
+  expect(() => preserveHistory(previous, index)).toThrow('serving inventory rewritten');
+});
+
+test.each([
+  ['null report', () => null, /^storage report: missing object$/],
+  ['primitive report', () => 42, /^storage report: missing object$/],
+  ['absent held trials', () => ({ ...report(), held_io: undefined }), /^held_io: missing sample set$/],
+  ['null held trial', () => ({ ...report(), held_io: [null] }), /^held_io\[0\]: missing object$/],
+  ['absent summary', () => ({ ...report(), held_io_summary: undefined }), /^held_io_summary: missing sample set$/],
+  ['absent summary cells', () => ({ ...report(), held_io_summary: [{ kind: 'cold_open' }] }), /^held_io_summary\[0\]\/cells: missing sample set$/],
+  ['null summary cell', () => ({ ...report(), held_io_summary: [{ kind: 'cold_open', cells: [null] }] }), /^held_io_summary\[0\]\/cells\[0\]: missing object$/],
+  ['string summary flag', () => ({ ...report(), held_io_summary: [{ kind: 'cold_open', cells: [{ held: 'true', trials: 10 }] }] }), /^held_io_summary\[0\]\/cells\[0\]\/held: invalid flag$/],
+  ['absent warm rounds', () => ({ ...report(), warm_latency: undefined }), /^warm_latency: missing sample set$/],
+  ['null warm round', () => ({ ...report(), warm_latency: [null] }), /^warm_latency\[0\]: missing object$/],
+] as const)('rejects %s as a typed report validation error', (_label, shape, message) => {
+  assert.throws(() => verifyStorageReportInventory(shape()), { name: 'AssertionError', message });
 });

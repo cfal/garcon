@@ -3,7 +3,6 @@
 use std::{future::Future, path::PathBuf, pin::Pin};
 
 use garcon_ledger::storage_gate::{IoReceipt, StorageIoHold};
-use rusqlite::params;
 use serde::Serialize;
 
 use super::*;
@@ -230,15 +229,7 @@ struct ResultSet {
     unlocked: Instant,
     auth: Vec<Probe>,
     ping: Vec<Probe>,
-    append: Vec<(Probe, Option<AppendWitness>)>,
-}
-
-#[derive(Clone, Copy)]
-struct AppendWitness {
-    ordinal: u64,
-    http: Instant,
-    socket: Instant,
-    durable: Instant,
+    append: Vec<Probe>,
 }
 
 fn sqlite_hold_receipt(
@@ -401,15 +392,7 @@ async fn measure(
         release();
         (released, Instant::now())
     };
-    let durable_view = view.clone();
-    let receive =
-        receive_rows(&mut subscriber, &view, ordinal, move |_, ordinal, _| {
-            let durable_id: String = db.query_row(
-            "SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = ?",
-            params![&durable_view, i64::try_from(ordinal).unwrap()], |row| row.get(0),
-        ).expect("socket row was not visible on the independent SQLite connection");
-            (durable_id, Instant::now())
-        });
+    let receive = receive_rows(&mut subscriber, db, &view, ordinal);
     let ((auth, ping, answers), mut arrivals, (released, unlocked)) = tokio::join!(
         run_probes(&client, &view, &prefix, at, read, write),
         receive,
@@ -418,28 +401,14 @@ async fn measure(
     let append = answers
         .into_iter()
         .map(|(mut probe, answer)| {
-            let witness = answer.and_then(|(ordinal, id)| {
-                let (socket, content, (durable_id, durable)) = arrivals.remove(&ordinal)?;
-                assert_eq!(
-                    durable_id, id,
-                    "independent SQLite row differs from the HTTP append"
-                );
-                assert_eq!(
-                    content,
-                    row_content(&id),
-                    "subscribed socket row differs from the HTTP append"
-                );
-                Some(AppendWitness {
-                    ordinal,
-                    http: probe.done.unwrap(),
-                    socket,
-                    durable,
-                })
-            });
-            if !probe.busy {
-                probe.done = witness.map(|row| row.http.max(row.durable));
+            if let Some((ordinal, id)) = answer {
+                if let Some(arrival) = arrivals.remove(&ordinal) {
+                    reconcile_append(&mut probe, ordinal, &id, arrival);
+                } else {
+                    probe.done = None;
+                }
             }
-            (probe, witness)
+            probe
         })
         .collect();
     ResultSet {
@@ -462,33 +431,15 @@ impl ResultSet {
     ) -> Value {
         let at = |instant| gate.recorder.micros(instant);
         let released = at(self.released);
-        let serialize = |probe: Probe, append: Option<AppendWitness>| {
-            let scheduled = at(probe.scheduled);
-            let done = probe.done.map(at);
-            let observed = done
-                .map(|completion| completion - scheduled)
-                .filter(|latency| *latency <= elapsed_us(SOCKET_TIMEOUT));
-            json!({"scheduledUs": scheduled, "sentUs": at(probe.sent), "completedUs": done,
-                "progressLatencyUs": observed.filter(|_| !probe.busy), "observedLatencyUs": observed,
-                "timedOut": observed.is_none() && !probe.busy, "refused": probe.busy,
-                "appendWitness": append.map(|row| json!({"ordinal": row.ordinal, "httpUs": at(row.http),
-                    "socketUs": at(row.socket), "durableUs": at(row.durable)}))})
+        let serialize = |probes: Vec<Probe>| {
+            probes
+                .into_iter()
+                .map(|probe| probe.receipt(gate.recorder))
+                .collect::<Vec<_>>()
         };
-        let auth: Vec<_> = self
-            .auth
-            .into_iter()
-            .map(|probe| serialize(probe, None))
-            .collect();
-        let ping: Vec<_> = self
-            .ping
-            .into_iter()
-            .map(|probe| serialize(probe, None))
-            .collect();
-        let append: Vec<_> = self
-            .append
-            .into_iter()
-            .map(|(probe, row)| serialize(probe, row))
-            .collect();
+        let auth = serialize(self.auth);
+        let ping = serialize(self.ping);
+        let append = serialize(self.append);
         let counts = |probes: &[Value]| {
             let before = probes
                 .iter()

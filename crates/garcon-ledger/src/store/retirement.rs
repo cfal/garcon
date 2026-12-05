@@ -23,7 +23,12 @@ impl TranscriptLedgerStore {
             .entries
             .shift_remove(chat_id)
             .or_else(|| cache.failed_close.shift_remove(chat_id));
-        entry.map(|entry| cache.close_entry(entry)).transpose()?;
+        if let Some(entry) = entry {
+            #[cfg(feature = "test-support")]
+            cache.close_entry_observed(entry, crate::storage_gate::IoKind::ExplicitClose)?;
+            #[cfg(not(feature = "test-support"))]
+            cache.close_entry(entry)?;
+        }
         Ok(())
     }
 
