@@ -161,9 +161,16 @@ impl ForkChatService {
         } = input;
         signal.check()?;
         let started_at = self.clock.now_ms();
+        let source_key = self.ledger.capture_chat_key(source_chat_id)?;
+        let source_pin = self
+            .ledger
+            .probe_existing_pinned(&source_key)
+            .await?
+            .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+        signal.check()?;
         let source_view = self
             .ledger
-            .current_view(source_chat_id)?
+            .current_view_for_pin(&source_key, &source_pin)?
             .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
         let watermark = self.ledger.high_watermark(source_chat_id)?;
         let ordinal = up_to_ordinal.unwrap_or(watermark.ordinal);
@@ -182,6 +189,7 @@ impl ForkChatService {
                 ready(Ok(rows))
             })
             .await?;
+        drop(source_pin);
         signal.check()?;
         if matches!(rows.last().map(|row| &row.data), Some(LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. })
             if is_preamble_application_notice_detail(detail))
@@ -254,19 +262,31 @@ impl ForkChatService {
         }
         let collision =
             || -> Box<dyn Error> { format!("Chat ID collision: {target_chat_id}").into() };
-        match self.ledger.current_view(target_chat_id) {
-            Ok(None) => {}
-            Ok(Some(_)) => {
-                return Err(self
-                    .discard_after_failure(collision(), cleanup.as_ref(), None)
-                    .await);
+        let target = async {
+            if self.registry.has_chat(target_chat_id) {
+                return Err(collision());
             }
+            let target = self.ledger.reserve_prospective_chat(target_chat_id).await?;
+            if let Some(pin) = self.ledger.probe_existing_pinned(target.key()).await?
+                && self
+                    .ledger
+                    .current_view_for_pin(target.key(), &pin)?
+                    .is_some()
+            {
+                return Err(collision());
+            }
+            signal.check()?;
+            Ok(target)
+        }
+        .await;
+        let target = match target {
+            Ok(target) => target,
             Err(error) => {
                 return Err(self
                     .discard_after_failure(error, cleanup.as_ref(), None)
                     .await);
             }
-        }
+        };
         let native_seed = if let Some(fork) = &cleanup {
             let history = async {
                 let mut evidence = PreambleHistoryCollector::default();
@@ -335,9 +355,28 @@ impl ForkChatService {
             if let Some(native_seed) = native_seed {
                 drafts.extend(native_seed);
             }
+            signal.check()?;
+            if self.registry.has_chat(target_chat_id) {
+                return Err(collision());
+            }
+            if self.ledger.capture_chat_key(source_chat_id)? != source_key
+                || self
+                    .ledger
+                    .existing_current_view(source_chat_id)?
+                    .as_ref()
+                    .is_none_or(|view| view.view_id != source_view.view_id)
+                || !self
+                    .registry
+                    .get_chat(source_chat_id)
+                    .is_some_and(|current| {
+                        current.agent_ownership_epoch == source.agent_ownership_epoch
+                    })
+            {
+                return Err(unavailable("Source transcript changed while forking").into());
+            }
             self.ledger
                 .seed_current_view(
-                    target_chat_id,
+                    target.key(),
                     InitializeViewInput {
                         view_id: None,
                         content_start_ordinal: copied_rows as u64 + 1,
@@ -369,7 +408,7 @@ impl ForkChatService {
             let failure = added
                 .err()
                 .map_or_else(collision, |error| Box::new(error) as Box<dyn Error>);
-            self.ledger.delete_chat(target_chat_id)?;
+            self.ledger.delete_chat(target.key()).await?;
             return Err(self
                 .discard_after_failure(failure, cleanup.as_ref(), None)
                 .await);

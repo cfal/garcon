@@ -73,6 +73,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 origin: ChatStartOrigin::Scheduled,
                 command: "synthetic prompt".into(),
                 snapshot: None,
+                snapshot_target: None,
                 signal: None,
                 registered: Cell::new(false),
                 seed_owned: Cell::new(false),
