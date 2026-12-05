@@ -302,7 +302,7 @@ fn an_uncached_head_scan_still_decodes_rows_above_the_open_watermark() {
     let external = Connection::open(root.path().join("chat/ledger.sqlite")).unwrap();
     external
         .execute(
-            "UPDATE transcript_rows SET ordinal = 2, payload_json = 'broken'",
+            "UPDATE transcript_rows SET ordinal = 2, payload_json = '{}'",
             [],
         )
         .unwrap();
@@ -313,45 +313,76 @@ fn an_uncached_head_scan_still_decodes_rows_above_the_open_watermark() {
 
 #[tokio::test]
 async fn cold_corruption_does_not_fail_open_and_non_stops_do_not_hide_it() {
-    LocalSet::new().run_until(async {
-        for corrupt in [notice(), draft(LedgerRowData::UserInput { detail: input(false, false) })] {
-            for compose in [false, true] {
-                let root = tempfile::tempdir().unwrap();
-                let original = unmanaged(&root);
-                let view = initialize(&original);
-                original.append(CHAT, &view, &[terminal(RunOutcome::Finished), corrupt.clone()]).unwrap();
-                original.read(CHAT, |entry| {
-                    entry.db.execute("UPDATE transcript_rows SET payload_json = 'broken' WHERE ordinal = 2", [])?;
-                    Ok(())
-                }).unwrap();
-                original.close().unwrap();
+    LocalSet::new()
+        .run_until(async {
+            for corrupt in [
+                notice(),
+                draft(LedgerRowData::UserInput {
+                    detail: input(false, false),
+                }),
+            ] {
+                for compose in [false, true] {
+                    let root = tempfile::tempdir().unwrap();
+                    let original = unmanaged(&root);
+                    let view = initialize(&original);
+                    original
+                        .append(
+                            CHAT,
+                            &view,
+                            &[terminal(RunOutcome::Finished), corrupt.clone()],
+                        )
+                        .unwrap();
+                    original
+                        .read(CHAT, |entry| {
+                            entry.db.execute(
+                                "UPDATE transcript_rows SET payload_json = '{}' WHERE ordinal = 2",
+                                [],
+                            )?;
+                            Ok(())
+                        })
+                        .unwrap();
+                    original.close().unwrap();
 
-                let original = unmanaged(&root);
-                assert_eq!(original.current_view(CHAT).unwrap().unwrap().view_id, view);
-                assert_eq!(take_rows_visited(), 0, "unmanaged metadata must not hydrate");
-                original.close().unwrap();
+                    let original = unmanaged(&root);
+                    assert_eq!(original.current_view(CHAT).unwrap().unwrap().view_id, view);
+                    assert_eq!(
+                        take_rows_visited(),
+                        0,
+                        "unmanaged metadata must not hydrate"
+                    );
+                    original.close().unwrap();
 
-                let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
-                let key = store.register_chat_key(CHAT).unwrap();
-                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
-                assert_eq!(store.current_view(CHAT).unwrap().unwrap().view_id, view);
-                assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 2);
-                store.append(CHAT, &view, &[notice()]).unwrap();
-                let result = if compose {
-                    append_input(&store, &view, &input(false, false), None).unwrap_err()
-                } else {
-                    store.resend_candidates(CHAT).unwrap_err()
-                };
-                assert!(matches!(result.downcast_ref(), Some(LedgerError::Fenced { .. })));
-                assert!(contains_undecodable(result.as_ref()), "{result:?}");
-                assert_eq!(take_rows_visited(), 2);
-                assert!(store.resend_candidates(CHAT).is_err());
-                assert_eq!(take_rows_visited(), 0);
-                drop(pin);
-                store.close_managed_for_shutdown().await.unwrap();
+                    let store = Rc::new(
+                        TranscriptLedgerStore::new_managed(
+                            root.path().to_str().unwrap(),
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    );
+                    let key = store.register_chat_key(CHAT).unwrap();
+                    let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                    assert_eq!(store.current_view(CHAT).unwrap().unwrap().view_id, view);
+                    assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 2);
+                    store.append(CHAT, &view, &[notice()]).unwrap();
+                    let result = if compose {
+                        append_input(&store, &view, &input(false, false), None).unwrap_err()
+                    } else {
+                        store.resend_candidates(CHAT).unwrap_err()
+                    };
+                    assert!(matches!(
+                        result.downcast_ref(),
+                        Some(LedgerError::Fenced { .. })
+                    ));
+                    assert!(contains_undecodable(result.as_ref()), "{result:?}");
+                    assert_eq!(take_rows_visited(), 2);
+                    assert!(store.resend_candidates(CHAT).is_err());
+                    assert_eq!(take_rows_visited(), 0);
+                    drop(pin);
+                    store.close_managed_for_shutdown().await.unwrap();
+                }
             }
-        }
-    }).await;
+        })
+        .await;
 }
 
 #[test]

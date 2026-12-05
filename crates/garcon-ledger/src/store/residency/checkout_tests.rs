@@ -268,7 +268,7 @@ async fn an_unlocalized_reset_failure_keeps_admission_sealed() {
 async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
     managed(async |_, store| {
         let retained = store.register_chat_key("retained").unwrap();
-        drop(store.ensure_open_pinned(&retained).await.unwrap());
+        let retained_pin = store.ensure_open_pinned(&retained).await.unwrap();
         let statement = store.hold_writer_statement_for_test("retained").unwrap();
         let old = store.reserve_prospective_chat("prospective").await.unwrap();
         let pin = store.ensure_open_pinned(old.key()).await.unwrap();
@@ -287,6 +287,7 @@ async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
                 SharedLedgerFailure::new("old open error".into()),
             );
         }
+        drop(retained_pin);
         let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
         let ticket = store.begin_drain_checkout(&reset, &retained).unwrap();
         let writer = store.take_entry(&ticket).unwrap().unwrap();
