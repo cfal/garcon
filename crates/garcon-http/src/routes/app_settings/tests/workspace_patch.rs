@@ -134,6 +134,12 @@ impl RemoteSettingsSource for SelectionHost {
 
 #[async_trait(?Send)]
 impl AppSettingsHost for SelectionHost {
+    async fn effective_generation_settings(
+        &self,
+    ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+        panic!("validation does not read the generation resource")
+    }
+
     async fn assert_thinking_modes_supported(
         &self,
         patch: &Map<String, Value>,
@@ -260,6 +266,12 @@ impl RemoteSettingsSource for SearchHost {
 
 #[async_trait(?Send)]
 impl AppSettingsHost for SearchHost {
+    async fn effective_generation_settings(
+        &self,
+    ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+        panic!("a search patch does not resolve a generation projection")
+    }
+
     async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
         panic!("the feature patch does not change a generation selection")
     }

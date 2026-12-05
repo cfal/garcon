@@ -6,7 +6,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',
   'cli-ipc-grants': 'Exercises the delegated CLI grant and revocation in both remote dial directions.',
   'cli-row-admission-policy': 'Owns controller-only capacity cases and CLI forwarding through both worker gateways.',
-  'settings-generation-discovery': 'Holds a controller-local model listing while a worker dials and starts a chat.',
+  'settings-generation-discovery': 'Uses worker-dials for Local discovery and browser-only generation route checks.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',

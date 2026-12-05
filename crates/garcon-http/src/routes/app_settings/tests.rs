@@ -36,6 +36,12 @@ impl RemoteSettingsSource for Host {
 
 #[async_trait(?Send)]
 impl AppSettingsHost for Host {
+    async fn effective_generation_settings(
+        &self,
+    ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
+        panic!("this request does not resolve a generation projection")
+    }
+
     async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
         self.validation_calls.set(self.validation_calls.get() + 1);
         Ok(())

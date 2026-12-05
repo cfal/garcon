@@ -5,6 +5,7 @@ import {
 import {
   DEFAULT_REMOTE_FEATURE_SETTINGS,
   parseExecutorProjectPreferences,
+  type EffectiveGenerationSettingsResponse,
   type RemoteSettingsSnapshot,
   type RemoteUiEffectiveSettings,
 } from '../../../../contract/settings.js';
@@ -14,6 +15,7 @@ import { resolveEffectiveGenerationUiConfig, resolveGenerationUiSnapshot } from 
 import { normalizeUiSettings } from './settings-shared.js';
 import { sortedPinnedProjectPaths } from './startup-recents.js';
 import type { SettingsStore } from './store.js';
+import type { UiSettings } from './types.js';
 
 function asPlainObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -42,34 +44,17 @@ function resolveUntoggledGenerationUiConfig<
   return config as NonNullable<RemoteUiEffectiveSettings[T]>;
 }
 
-export async function buildRemoteSettingsSnapshot({
-  settings,
-  agents,
-  telegramSettings,
-  projectBasePath,
-}: {
-  settings: SettingsStore;
-  agents: SettingsGenerationDiscovery;
-  telegramSettings?: TelegramSettingsStore | null;
-  projectBasePath: string;
-}): Promise<RemoteSettingsSnapshot> {
-  const settingsSource = settings.getRemoteSettingsSnapshotSource();
-  const version = settingsSource.version;
-  const features = settingsSource.features ?? structuredClone(DEFAULT_REMOTE_FEATURE_SETTINGS);
-  const ui = normalizeUiSettings(settingsSource.ui);
-  const paths = settingsSource.paths;
-  const pinnedChatIds = settingsSource.pinnedChatIds;
-  const recentAgentSettings = settingsSource.recentAgentSettings;
-  const executionDefaults = settingsSource.executionDefaults;
-  const [chatTitleContext, compactionContext, commitMessageContext, promptRefinementContext] =
-    await resolveSettingsGenerationContexts(agents, ui);
-
+function projectGenerationSettings(
+  ui: UiSettings,
+  [chatTitleContext, compactionContext, commitMessageContext, promptRefinementContext]:
+    Awaited<ReturnType<typeof resolveSettingsGenerationContexts>>,
+): RemoteUiEffectiveSettings {
   const persistedCompaction = asPlainObject(ui?.agentSwitchCompaction);
   const effectiveCompaction = resolveGenerationUiSnapshot({
     persisted: persistedCompaction,
     ...compactionContext,
   });
-  const uiEffective = {
+  return {
     chatTitle: resolveGenerationUiSnapshot({
       persisted: asPlainObject(ui?.chatTitle),
       ...chatTitleContext,
@@ -90,7 +75,39 @@ export async function buildRemoteSettingsSnapshot({
       ...promptRefinementContext,
     }),
   };
+}
 
+export async function readEffectiveGenerationSettings(
+  settings: Pick<SettingsStore, 'getUiSettings' | 'getRemoteSettingsVersion'>,
+  agents: SettingsGenerationDiscovery,
+): Promise<EffectiveGenerationSettingsResponse> {
+  const settingsVersion = settings.getRemoteSettingsVersion();
+  const ui = normalizeUiSettings(settings.getUiSettings());
+  const contexts = await resolveSettingsGenerationContexts(agents, ui);
+  return { settingsVersion, effective: projectGenerationSettings(ui, contexts) };
+}
+
+export async function buildRemoteSettingsSnapshot({
+  settings,
+  agents,
+  telegramSettings,
+  projectBasePath,
+}: {
+  settings: SettingsStore;
+  agents: SettingsGenerationDiscovery;
+  telegramSettings?: TelegramSettingsStore | null;
+  projectBasePath: string;
+}): Promise<RemoteSettingsSnapshot> {
+  const settingsSource = settings.getRemoteSettingsSnapshotSource();
+  const version = settingsSource.version;
+  const features = settingsSource.features ?? structuredClone(DEFAULT_REMOTE_FEATURE_SETTINGS);
+  const ui = normalizeUiSettings(settingsSource.ui);
+  const paths = settingsSource.paths;
+  const pinnedChatIds = settingsSource.pinnedChatIds;
+  const recentAgentSettings = settingsSource.recentAgentSettings;
+  const executionDefaults = settingsSource.executionDefaults;
+  const contexts = await resolveSettingsGenerationContexts(agents, ui);
+  const uiEffective = projectGenerationSettings(ui, contexts);
   return {
     version,
     features,
