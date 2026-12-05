@@ -52,7 +52,7 @@ impl AgentStartProgress {
         signal: CancellationToken,
         tasks: TaskTracker,
     ) -> LedgerResult<Rc<Self>> {
-        let pin = ledger.pin_installed(&ledger.capture_chat_key(chat_id)?)?;
+        let pin = ledger.pin_installed_if_managed(chat_id)?;
         let view_id = notices
             .existing_current_view(chat_id)?
             .ok_or("Accepted child has no transcript view")?;
@@ -67,7 +67,7 @@ impl AgentStartProgress {
             terminal_committed_before_abort: Cell::new(false),
             tasks,
             subscriptions: RefCell::default(),
-            pin: RefCell::new(Some(pin)),
+            pin: RefCell::new(pin),
         });
         let weak = Rc::downgrade(&progress);
         let subscription = ledger.subscribe(Rc::new(move |event| {

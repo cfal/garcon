@@ -20,7 +20,7 @@ pub struct RuntimeTranscriptLedger(pub Rc<TranscriptLedgerService>);
 struct PermissionClaim {
     ledger: Rc<TranscriptLedgerService>,
     claim: Rc<PermissionResolutionClaim>,
-    _pin: Rc<LedgerPin>,
+    _pin: Option<Rc<LedgerPin>>,
 }
 
 impl RouterPermissionClaim for PermissionClaim {
@@ -94,7 +94,7 @@ impl RuntimeRouterLedger for RuntimeTranscriptLedger {
         control: &ChatTransientControlAction,
     ) -> ExecutionOperationResult<Box<dyn RouterPermissionClaim>> {
         let (claim, pin) =
-            in_ledger_callback(|| self.0.claim_permission_resolution_pinned(control))?;
+            in_ledger_callback(|| self.0.claim_permission_resolution_with_pin(control))?;
         Ok(Box::new(PermissionClaim {
             ledger: self.0.clone(),
             claim,
