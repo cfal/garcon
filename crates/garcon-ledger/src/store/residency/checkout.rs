@@ -1,9 +1,17 @@
-use crate::{blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt};
+use std::marker::PhantomData;
+
+use crate::{
+    blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt, errors::LedgerError,
+};
 use garcon_base::log::Logger;
 use tokio_util::task::TaskTracker;
 
 use super::*;
 use crate::store::LOGGER;
+
+#[cfg(test)]
+#[path = "checkout_tests.rs"]
+mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::store) enum CheckoutReason {
@@ -22,6 +30,7 @@ impl CheckoutReason {
 pub(in crate::store) struct CheckoutTicket {
     key: LedgerKey,
     serial: u64,
+    _loop_local: PhantomData<Rc<()>>,
 }
 
 pub(super) struct Checkout {
@@ -47,6 +56,7 @@ pub(in crate::store) enum DrainMode {
 pub(in crate::store) struct DrainTicket {
     mode: DrainMode,
     serial: u64,
+    _loop_local: PhantomData<Rc<()>>,
 }
 
 impl Slot {
@@ -92,6 +102,7 @@ impl Residency {
         Ok(CheckoutTicket {
             key: key.clone(),
             serial,
+            _loop_local: PhantomData,
         })
     }
 
@@ -243,7 +254,16 @@ impl TranscriptLedgerStore {
         }
         let chat_id = ticket.key.chat_id.as_ref();
         if slot.close_unknown {
-            return Err(cache.open_failures[chat_id].fenced(chat_id));
+            return Err(cache.open_failures.get(chat_id).map_or_else(
+                || {
+                    LedgerError::Fenced {
+                        chat_id: chat_id.into(),
+                        cause: "Ledger writer release is unknown".into(),
+                    }
+                    .into()
+                },
+                |failure| failure.fenced(chat_id),
+            ));
         }
         if checkout.reason.returns_writer() {
             if let Some(failure) = fences.write_failure(chat_id).or_else(|| {
@@ -439,7 +459,11 @@ impl TranscriptLedgerStore {
             residency.opener.seal();
         }
         residency.signal();
-        Ok(DrainTicket { mode, serial })
+        Ok(DrainTicket {
+            mode,
+            serial,
+            _loop_local: PhantomData,
+        })
     }
 
     pub(in crate::store) async fn wait_for_ledger_transfers(
@@ -515,8 +539,7 @@ impl TranscriptLedgerStore {
                     slot.transfers_pending()
                         || slot.close_unknown
                         || residency.opener.holds_failed_close(&slot.key)
-                        || (drain.mode == DrainMode::Reset
-                            && (slot.deleting || slot.registration == Registration::ReleaseFailed))
+                        || (drain.mode == DrainMode::Reset && slot.deleting)
                 })
             {
                 return Err(Admission::CheckoutBusy.into());

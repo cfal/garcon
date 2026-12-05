@@ -164,6 +164,16 @@ impl Residency {
         }
     }
 
+    fn is_resetting(&self) -> bool {
+        matches!(
+            self.drain,
+            Drain::Running {
+                mode: DrainMode::Reset,
+                ..
+            }
+        )
+    }
+
     pub(super) fn live_chat(&self, chat_id: &str) -> Result<&Slot, Admission> {
         let slot = self.slots.get(chat_id).ok_or(Admission::UnknownChat)?;
         if slot.registration != Registration::Registered {
@@ -322,7 +332,7 @@ impl ConnectionCache {
             .is_some_and(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
             && slot.opening.is_none()
             && slot.checkout.is_none()
-            && !slot.deleting
+            && slot.require_live().is_ok()
             && !self.staging.has_retained(&slot.key.chat_id)
     }
 }
@@ -406,14 +416,15 @@ impl TranscriptLedgerStore {
                         FlightResult::ProbeFailed(error) => {
                             let state = self.state.borrow();
                             let residency = state.connections.managed()?;
+                            if residency.is_resetting() {
+                                continue;
+                            }
                             residency.require_admitting()?;
-                            residency.slot(key)?.require_live()?;
-                            return Err(error.into());
-                        }
-                        FlightResult::Stale | FlightResult::Abandoned => {
-                            let state = self.state.borrow();
-                            state.connections.managed()?.require_admitting()?;
-                            return Err(Admission::Retired.into());
+                            let slot = residency.slot(key)?;
+                            slot.require_live()?;
+                            if slot.checkout.is_none() {
+                                return Err(error.into());
+                            }
                         }
                         FlightResult::StaleCloseFailed(failure) => {
                             return Err(
@@ -422,7 +433,9 @@ impl TranscriptLedgerStore {
                         }
                         FlightResult::Installed
                         | FlightResult::Missing
-                        | FlightResult::Failed(_) => {}
+                        | FlightResult::Failed(_)
+                        | FlightResult::Stale
+                        | FlightResult::Abandoned => {}
                     }
                 }
             }
@@ -436,13 +449,7 @@ impl TranscriptLedgerStore {
         } = &mut *self.state.borrow_mut();
         let chat_id = key.chat_id.as_ref();
         let residency = cache.managed()?;
-        if matches!(
-            residency.drain,
-            Drain::Running {
-                mode: DrainMode::Reset,
-                ..
-            }
-        ) {
+        if residency.is_resetting() {
             return Ok(Acquire::Wait(residency.changed.clone()));
         }
         residency.require_admitting()?;
@@ -515,6 +522,7 @@ impl TranscriptLedgerStore {
         key: &LedgerKey,
         pin: &LedgerPin,
     ) -> LedgerResult<Option<TranscriptView>> {
+        self.require_open()?;
         let state = self.state.borrow();
         let cache = &state.connections;
         let slot = cache.managed()?.slot(key)?;

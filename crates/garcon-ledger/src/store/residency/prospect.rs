@@ -27,7 +27,7 @@ impl Drop for ProspectiveLedger {
         let Ok(slot) = residency.slot_mut(&self.key) else {
             return;
         };
-        if slot.registration != Registration::Prospective || slot.deleting {
+        if slot.registration != Registration::Prospective {
             return;
         }
         slot.registration = Registration::Releasing;
@@ -52,6 +52,13 @@ impl TranscriptLedgerStore {
                 let cache = &mut state.connections;
                 let residency = cache.managed_mut()?;
                 residency.require_admitting()?;
+                if residency
+                    .slots
+                    .get(chat_id)
+                    .is_some_and(|slot| slot.deleting)
+                {
+                    return Err(Admission::Retired.into());
+                }
                 match residency.slots.get(chat_id).map(|slot| slot.registration) {
                     None => {
                         let key = residency.insert(chat_id, Registration::Prospective);
@@ -115,6 +122,9 @@ impl TranscriptLedgerStore {
                     return Err(Admission::Retired.into());
                 }
                 if slot.checkout.is_none() {
+                    if slot.deleting {
+                        return Err(Admission::Retired.into());
+                    }
                     break residency.start_checkout(key, CheckoutReason::Close)?;
                 }
                 residency.changed.clone()

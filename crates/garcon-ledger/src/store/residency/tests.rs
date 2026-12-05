@@ -11,7 +11,10 @@ use crate::{
     store::InitializeViewInput,
 };
 
-async fn managed(test: impl AsyncFnOnce(&Path, Rc<TranscriptLedgerStore>)) {
+mod review;
+mod review_adoption;
+
+pub(super) async fn managed(test: impl AsyncFnOnce(&Path, Rc<TranscriptLedgerStore>)) {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
@@ -126,6 +129,7 @@ async fn one_writer_survives_idle_pressure_and_preserves_the_full_mirror_after_r
             store.current_view_for_pin(&active, &pin).unwrap(),
             Some(advanced.clone())
         );
+        drop(store.pin_installed(&active).unwrap());
         let fresh = rusqlite::Connection::open_with_flags(
             root.join("active/ledger.sqlite"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
