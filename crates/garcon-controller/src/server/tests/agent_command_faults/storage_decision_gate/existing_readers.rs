@@ -1,3 +1,5 @@
+mod create_fence;
+
 use garcon_chats::store::ChatRemovalReason;
 use garcon_ledger::store::LedgerAdmissionError;
 use rusqlite::{Connection, OpenFlags};
@@ -234,23 +236,17 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
         .await;
 }
 
-async fn open_managed_reply_fixture() -> Fixture {
-    let root = tempfile::tempdir().unwrap();
-    let mut config = config(root.path());
+async fn start_managed_test_controller(root: &Path, provider: &Rc<Provider>) -> Controller {
+    let mut config = config(root);
     config.bind_address = "127.0.0.1".into();
     config.auth_disabled = true;
-    config.project_base_path = root.path().to_str().unwrap().into();
-    let db = PathBuf::from(&config.workspace_dir)
-        .join("transcript-ledgers")
-        .join(CHAT)
-        .join("ledger.sqlite");
-    let provider = Rc::new(Provider::default());
-    let local = Rc::new(Local::new(config.project_base_path.clone(), &provider));
+    config.project_base_path = root.to_str().unwrap().into();
+    let local = Rc::new(Local::new(config.project_base_path.clone(), provider));
     let mut resources = ControllerResources::default();
     resources.startup_observer.store_constructor = Some(Box::new(|root, options| {
         Ok(TranscriptLedgerStore::new_managed(root, options)?)
     }));
-    let controller = Controller::start_with_resources(
+    Controller::start_with_resources(
         config,
         async move |_| Ok(Some(local as Rc<dyn ExecutionRuntimeApi>)),
         resources,
@@ -258,7 +254,17 @@ async fn open_managed_reply_fixture() -> Fixture {
         bind_listener,
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+async fn open_managed_reply_fixture() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let db = PathBuf::from(&config(root.path()).workspace_dir)
+        .join("transcript-ledgers")
+        .join(CHAT)
+        .join("ledger.sqlite");
+    let provider = Rc::new(Provider::default());
+    let controller = start_managed_test_controller(root.path(), &provider).await;
     let surface = controller.chats();
     let commands = &surface.execution.start_commands;
     let store = commands.transcript_store.clone();
