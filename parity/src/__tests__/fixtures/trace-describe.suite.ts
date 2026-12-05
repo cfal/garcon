@@ -23,3 +23,6 @@ describe('properties', () => {
 describe('specifiers', () => {
   test.each([['first', 2, 3.5], [1, 'x', 4]])('%# %s %i %d %j %%', record);
 });
+describe('repeated', () => {
+  test.each([5, 6])('same %s', record);
+});

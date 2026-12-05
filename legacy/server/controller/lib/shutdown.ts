@@ -1,12 +1,5 @@
-export interface RunningSessionRef {
-  id?: unknown;
-}
-
-export type RunningSessionsByAgent = Record<string, RunningSessionRef[]>;
-
 export interface AbortRunningSessionsOptions {
-  runningSessions: RunningSessionsByAgent;
-  additionalChatIds?: readonly string[];
+  chatIds: readonly string[];
   abortSession(chatId: string): Promise<unknown>;
   timeoutMs?: number;
   onAbortError?(chatId: string, error: unknown): void;
@@ -76,32 +69,18 @@ export function shutdownExitCode(options: { abortTimedOut: boolean; cleanupFaile
   return options.abortTimedOut || options.cleanupFailed ? 1 : 0;
 }
 
-function runningChatIds(
-  runningSessions: RunningSessionsByAgent,
-  additionalChatIds: readonly string[] = [],
-): string[] {
-  const ids = new Set(additionalChatIds.filter(Boolean));
-  for (const sessions of Object.values(runningSessions)) {
-    for (const session of sessions) {
-      if (typeof session.id === 'string' && session.id) ids.add(session.id);
-    }
-  }
-  return [...ids];
-}
-
 export async function abortRunningSessionsWithTimeout({
-  runningSessions,
-  additionalChatIds,
+  chatIds,
   abortSession,
   timeoutMs = DEFAULT_ABORT_TIMEOUT_MS,
   onAbortError,
 }: AbortRunningSessionsOptions): Promise<AbortRunningSessionsResult> {
-  const chatIds = runningChatIds(runningSessions, additionalChatIds);
-  if (chatIds.length === 0) {
+  const uniqueChatIds = [...new Set(chatIds)];
+  if (uniqueChatIds.length === 0) {
     return { attempted: 0, completed: true, timedOut: false };
   }
 
-  const aborts = Promise.allSettled(chatIds.map(async (chatId) => {
+  const aborts = Promise.allSettled(uniqueChatIds.map(async (chatId) => {
     try {
       await abortSession(chatId);
     } catch (error) {
@@ -110,5 +89,5 @@ export async function abortRunningSessionsWithTimeout({
   }));
 
   const completed = await waitForShutdownTaskWithTimeout(aborts, timeoutMs);
-  return { attempted: chatIds.length, completed, timedOut: !completed };
+  return { attempted: uniqueChatIds.length, completed, timedOut: !completed };
 }

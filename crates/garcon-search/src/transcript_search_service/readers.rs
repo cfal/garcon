@@ -125,10 +125,14 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn quarantine_reader(self: &Rc<Self>, index: usize) {
+        self.retire_reader(index);
+        self.note_status();
+    }
+
+    pub(super) fn retire_reader(&self, index: usize) {
         let slot = &self.readers.slots[index];
         slot.state.set(State::Quarantined);
         slot.worker.retire();
-        self.note_status();
     }
 
     pub(super) fn reset_reader_slots(&self) {

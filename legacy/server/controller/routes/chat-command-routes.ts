@@ -16,7 +16,6 @@ import type {
   ModelPatchRequest,
   QueueCommandErrorResponse,
   QueueEntrySteerErrorResponse,
-  RunningChatsResponse,
 } from '../../../../contract/chat-command-contracts.ts';
 import {
   parsePermissionDecisionCommandRequest,
@@ -125,7 +124,7 @@ function chatSettingsPatchErrorResponse(error: unknown): Response {
 export function createChatCommandRoutes({ commands, registry, agents, queue }: {
   commands: ChatCommandService;
   registry: Pick<IChatRegistry, 'getChat' | 'hasChat'>;
-  agents: Pick<AgentRegistryServiceContract, 'getRunningSessions' | 'updateSessionSettings'>;
+  agents: Pick<AgentRegistryServiceContract, 'updateSessionSettings'>;
   queue: Pick<ChatExecutionService, 'readChatExecutionControl'>;
 }): RouteMap {
 
@@ -230,13 +229,6 @@ export function createChatCommandRoutes({ commands, registry, agents, queue }: {
     } catch (error: unknown) {
       return commandHttpError(error);
     }
-  }
-
-  async function getRunningChats(): Promise<Response> {
-    const response: RunningChatsResponse = {
-      sessions: agents.getRunningSessions(),
-    };
-    return Response.json(response);
   }
 
   async function getQueue(_request: Request, url: URL): Promise<Response> {
@@ -479,7 +471,6 @@ export function createChatCommandRoutes({ commands, registry, agents, queue }: {
     '/api/v1/chats/fork-run': { POST: withJsonBody(postForkRunChat) },
     '/api/v1/chats/handoff-run': { POST: withJsonBody(postSelfHandoffRunChat) },
     '/api/v1/chats/compact': { POST: withJsonBody(postCompactChat) },
-    '/api/v1/chats/running': { GET: getRunningChats },
     '/api/v1/chats/queue': { GET: getQueue },
     '/api/v1/chats/queue/entries': {
       POST: withJsonBody(postQueueEntryCreate),
