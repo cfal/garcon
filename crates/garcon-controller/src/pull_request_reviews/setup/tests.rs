@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     process::Command,
     time::Duration,
@@ -34,6 +34,9 @@ use garcon_interface::{
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::contracts::{
     LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRow, LedgerRowData, transcript_view_id,
+};
+use garcon_stores::pull_request_reviews::store::{
+    ReviewStoreTestOptions, use_store_options_for_next_open,
 };
 use serde::Deserialize;
 use tokio::{
@@ -347,10 +350,6 @@ async fn worker_fixture(root: &Path, populated: bool) -> (WorkerReviews, Rc<Comm
     (WorkerReviews::bind(prepared, deps), commands, gh)
 }
 
-fn complete_seeded_review(reviews: &PullRequestReviewsRuntime) {
-    complete_review(&reviews.service().unwrap().store);
-}
-
 fn complete_review(store: &PullRequestReviewStore) {
     store
         .update_run(
@@ -377,14 +376,30 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
+            let (commit_entered, committed) = tokio::sync::oneshot::channel();
+            let (commit_release, held) = std::sync::mpsc::sync_channel(1);
+            let commit_entered = Cell::new(Some(commit_entered));
+            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+                before_commit: Some(Box::new(move |tx| {
+                    let status: String = tx.query_row(
+                        "SELECT json_extract(payload_json, '$.post.status') FROM review_runs WHERE id = 'run-1'",
+                        [], |row| row.get(0),
+                    )?;
+                    if status == "posted" && let Some(entered) = commit_entered.take() {
+                        entered.send(()).unwrap();
+                        held.recv_timeout(Duration::from_secs(5))?;
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            });
+            let (reviews, gh) = worker_with_completed_review(root.path()).await;
             let reviews = Rc::new(reviews);
-            complete_seeded_review(&reviews);
             let (release, gate) = tokio::sync::oneshot::channel();
             gh.create_gate.replace(Some(gate));
             let operation = spawn_local({
                 let reviews = reviews.clone();
-                async move { reviews.post_run("run-1").await }
+                async move { reviews.post_run(&ReviewRequest::testing(), "run-1").await }
             });
             tokio::time::timeout(Duration::from_secs(5), gh.create_started.notified())
                 .await
@@ -393,37 +408,27 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
             assert!(operation.await.unwrap_err().is_cancelled());
             assert!(
                 reviews
-                    .service()
-                    .unwrap()
-                    .poster
-                    .is_posting_repository(REPOSITORY)
-            );
-            assert!(
-                reviews
-                    .abandon_post("run-1")
+                    .abandon_post(&ReviewRequest::testing(), "run-1")
+                    .await
                     .unwrap_err()
                     .to_string()
                     .contains("still being posted")
             );
-            reviews.stop();
-            assert!(
-                tokio::time::timeout(Duration::ZERO, reviews.drain())
-                    .await
-                    .is_err()
-            );
-            assert!(reviews.service().unwrap().store.available());
             release.send(()).unwrap();
-            tokio::time::timeout(Duration::from_secs(5), reviews.drain())
+            tokio::time::timeout(Duration::from_secs(5), committed)
                 .await
+                .unwrap()
                 .unwrap();
-            assert!(
-                !reviews
-                    .service()
-                    .unwrap()
-                    .poster
-                    .is_posting_repository(REPOSITORY)
-            );
-            reviews.close();
+            let stopped = reviews.stop_observer_for_test();
+            let close = spawn_local({
+                let reviews = reviews.clone();
+                async move { reviews.close().await }
+            });
+            tokio::time::timeout(Duration::from_secs(5), stopped.cancelled()).await.unwrap();
+            assert!(reviews.check_database().is_ok());
+            assert!(!close.is_finished());
+            commit_release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), close).await.unwrap().unwrap();
             let reopened = PullRequestReviewStore::open(root.path()).unwrap();
             assert_eq!(
                 reopened
