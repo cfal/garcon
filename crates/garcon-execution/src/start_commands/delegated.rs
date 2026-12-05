@@ -122,7 +122,9 @@ impl StartCommands {
                     source_chat_id: parse_start_id(snapshot.source_chat_id, "parentChatId")?,
                     view_id: snapshot.view_id.clone(),
                     ordinal: snapshot.ordinal,
-                    key: self.transcript_store.capture_chat_key(snapshot.source_chat_id)?,
+                    key: self
+                        .transcript_store
+                        .capture_chat_key(snapshot.source_chat_id)?,
                 })
             })
             .transpose()?;
@@ -244,15 +246,21 @@ impl StartSnapshot {
         Ok(())
     }
 
-    async fn pin_source(&self, store: &Rc<TranscriptLedgerStore>) -> ExecutionOperationResult<LedgerPin> {
-        store.probe_existing_pinned(&self.key).await?.ok_or_else(|| {
-            validation(
-                ErrorCode::STALE_TRANSCRIPT_VIEW,
-                "Snapshot is outside the current parent transcript",
-                409,
-            )
-            .into()
-        })
+    async fn pin_source(
+        &self,
+        store: &Rc<TranscriptLedgerStore>,
+    ) -> ExecutionOperationResult<LedgerPin> {
+        store
+            .probe_existing_pinned(&self.key)
+            .await?
+            .ok_or_else(|| {
+                validation(
+                    ErrorCode::STALE_TRANSCRIPT_VIEW,
+                    "Snapshot is outside the current parent transcript",
+                    409,
+                )
+                .into()
+            })
     }
 
     pub(super) fn lineage(&self) -> ChatLineage {
@@ -356,7 +364,9 @@ pub(super) async fn dispatch(
         &owner.transcript_service,
         &chat,
         &progress,
-        owner.runner.start_session_prepared(&command, options, prepared),
+        owner
+            .runner
+            .start_session_prepared(&command, options, prepared),
     )
     .await
 }

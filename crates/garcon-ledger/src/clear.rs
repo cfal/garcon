@@ -19,8 +19,8 @@ use crate::{
     },
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{StageViewInput, TranscriptReadSignal},
     store::LedgerPin,
+    store::{StageViewInput, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };

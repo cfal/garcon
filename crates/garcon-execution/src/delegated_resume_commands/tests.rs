@@ -100,7 +100,13 @@ async fn fixture(
     );
     let parent_key = transcripts.register_chat_key(PARENT).unwrap();
     let child_key = transcripts.register_chat_key(CHILD).unwrap();
-    assert!(transcripts.probe_existing_pinned(&child_key).await.unwrap().is_none());
+    assert!(
+        transcripts
+            .probe_existing_pinned(&child_key)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let _pin = transcripts.ensure_open_pinned(&parent_key).await.unwrap();
     let parent = transcripts
         .initialize_current_view(

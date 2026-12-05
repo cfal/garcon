@@ -996,10 +996,10 @@ impl AcceptedInputHandler {
                 &input.options,
                 input.user_message_presentation.clone(),
             );
-            let duplicate =
-                self.coordinator
-                    .has_matching_input(chat, &input.content, &admission)
-                    .await?;
+            let duplicate = self
+                .coordinator
+                .has_matching_input(chat, &input.content, &admission)
+                .await?;
             // The coordinator first-polls admission inline, but the matching
             // check's settled promise resumes after the caller's prefix.
             microtask_hop().await;

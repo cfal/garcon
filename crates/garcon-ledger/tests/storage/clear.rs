@@ -80,7 +80,11 @@ impl TranscriptViewAdoption for AdoptExisting {
         key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(ready(Ok(self.0.current_view(&key.chat_id).unwrap().unwrap())))
+        Box::pin(ready(Ok(self
+            .0
+            .current_view(&key.chat_id)
+            .unwrap()
+            .unwrap())))
     }
 }
 
