@@ -10,6 +10,7 @@ import {
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { waitForFileText } from '../../support/executor-bulk-fixture.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 const HEAD = 'a'.repeat(40);
 const NEXT_HEAD = 'b'.repeat(40);
@@ -57,9 +58,10 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         const delivered = await latestRun(fixture, () => true);
         expect(delivered).toMatchObject({ state: 'completed', post: { status: 'unknown' } });
         expect(JSON.parse(await readFile(join(project, 'gh-comments.json'), 'utf8'))).toHaveLength(1);
-        await expect(fixture.client.post('/api/v1/pull-request-reviews/runs/abandon', {
+        const abandon = await rejectionOf(fixture.client.post('/api/v1/pull-request-reviews/runs/abandon', {
           runId: delivered!.id, confirm: true,
-        })).rejects.toThrow('The review is still being posted.');
+        }));
+        expect(abandon).toMatchObject({ status: 409, message: expect.stringContaining('The review is still being posted.') });
       } finally {
         await writeFile(join(project, 'gh-comment-release'), 'ready');
       }
