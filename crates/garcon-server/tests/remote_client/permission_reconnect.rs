@@ -585,7 +585,7 @@ async fn output_the_controller_cannot_decode_during_a_short_disconnect_becomes_o
         replay.recv().await.unwrap().release();
         fixture.ready_after(Some(&old.id)).await;
         fixture.round_trip().await;
-        let rows = turns.rows();
+        let rows = turns.rows().await;
         let messages: Vec<_> = rows
             .iter()
             .filter_map(|row| match row {
