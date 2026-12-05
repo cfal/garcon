@@ -1,5 +1,15 @@
 import type { ExecutionBackend } from './execution-backend.js';
 
+export const PI_SCHEDULE_RESULT_TITLE = 'pi accepts a schedule with explicit selection and receives its private result through its real binary';
+
+export const SERVER_TITLE_PLATFORM_LIMITS = Object.freeze({
+  [PI_SCHEDULE_RESULT_TITLE]: {
+    suite: 'scripted-agent-commands',
+    platform: 'linux',
+    reason: 'The schedule save barrier requires a dynamically linked Linux controller and a C compiler.',
+  },
+} as const);
+
 // New server suites join all three lanes unless an explicit exception is recorded here.
 export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
