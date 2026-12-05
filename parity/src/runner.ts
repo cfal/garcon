@@ -1,4 +1,4 @@
-import { captureStep, type Capture, type HeadLengthEvidence } from './capture.js';
+import { captureStep, IncompleteWebSocketCapture, type Capture, type HeadLengthEvidence } from './capture.js';
 import { startServer, type ServerBuild } from './environment.js';
 import { InvalidHttpFraming } from './http-framing.js';
 import { diskNormalizer, normalizeCapture, volatileValues, type Normalization } from './normalize.js';
@@ -96,7 +96,9 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
         }
         capture = normalizeCapture(raw, server, { carried: [...carried], days });
       } catch (error) {
-        if (error instanceof InvalidHttpFraming) throw new Error(`${step.name}: ${error.message}`, { cause: error });
+        if (error instanceof InvalidHttpFraming || error instanceof IncompleteWebSocketCapture) {
+          throw new Error(`${step.name}: ${error.message}`, { cause: error });
+        }
         capture = { error: error instanceof Error ? error.message : String(error) };
       }
       runs.push({ name: step.name, capture, ...(headLengthEvidence && { headLengthEvidence }) });

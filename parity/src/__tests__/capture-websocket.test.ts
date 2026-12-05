@@ -8,7 +8,7 @@ import type { ScenarioStep } from '../scenario.js';
 // A controller stand-in for the WebSocket capture: `/ws-accept` upgrades,
 // answers, and closes; `/ws-keep` upgrades and answers, including the
 // operational notices triggered by the activation endpoint.
-function standIn(): StartedServer {
+function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): StartedServer {
   const activationSocketClosed = Promise.withResolvers<void>();
   const listener = Bun.serve({
     hostname: '127.0.0.1',
@@ -17,6 +17,7 @@ function standIn(): StartedServer {
       const url = new URL(request.url);
       const path = url.pathname;
       if (['/ws-accept', '/ws-keep'].includes(path) && server.upgrade(request, { data: path })) return;
+      if (path === '/ws-reload' && reload && server.upgrade(request, { data: path })) return;
       if (path === '/api/v1/chats/messages' && url.searchParams.get('purpose') === 'activation') {
         const chatId = url.searchParams.get('chatId');
         server.publish('activation', JSON.stringify({ type: 'chat-operational-notice', chatId: 'other' }));
@@ -27,11 +28,12 @@ function standIn(): StartedServer {
     },
     websocket: {
       open(socket: Bun.ServerWebSocket<string>) {
+        if (socket.data === '/ws-reload') return;
         socket.subscribe('activation');
         socket.send(JSON.stringify({ type: 'ws-pong', clientRequestId: 'r1' }));
         if (socket.data === '/ws-accept') socket.close(4001, 'answered');
       },
-      message() {},
+      message(socket) { if (socket.data === '/ws-reload') reload!(socket); },
       close() { activationSocketClosed.resolve(); },
     },
   });
@@ -65,8 +67,8 @@ function standIn(): StartedServer {
 }
 
 // What a step records, and what the recording holds after normalization.
-async function capture(step: ScenarioStep): Promise<{ raw: CapturedSocket; recorded: unknown }> {
-  const server = standIn();
+async function capture(step: ScenarioStep, reload?: Parameters<typeof standIn>[0]): Promise<{ raw: CapturedSocket; recorded: unknown }> {
+  const server = standIn(reload);
   try {
     const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date())) as CapturedSocket;
     return { raw, recorded: normalizeCapture(raw, server) };
@@ -124,5 +126,64 @@ describe('captureStep on a WebSocket step', () => {
       request: { activateChat: '{{username}}' },
       activation: { status: 200, body: { kind: 'json', value: { chatId: 'parity', messages: [] } } },
     });
+  });
+});
+
+const command = { clientRequestId: 'reload', chatId: '1000000000000001' };
+const progress = { ...command, type: 'chat-reload-progress', phase: 'preparing', rows: 0 };
+const success = { ...command, type: 'chat-reloaded' };
+const failure = { ...command, type: 'client-request-error', requestType: 'chat-reload', code: 'HISTORY_LOAD_FAILED' };
+const reloadStep: ScenarioStep = {
+  name: 'reload', ws: { path: '/ws-reload', frames: 2, waitForReloadTerminal: true, send: [{ ...command, type: 'chat-reload' }] },
+};
+
+describe('reload terminal capture', () => {
+  for (const terminal of [success, failure]) {
+    test(`waits past quiet for a correlated ${terminal.type} after progress`, async () => {
+      const { raw } = await capture(reloadStep, socket => {
+        socket.send(JSON.stringify(progress));
+        setTimeout(() => socket.send(JSON.stringify(terminal)), 600);
+      });
+      expect(raw.frames).toEqual([progress, terminal]);
+    });
+  }
+
+  test('refuses a terminal after the frame limit without discarding extra progress', async () => {
+    await expect(capture(reloadStep, socket => {
+      for (const frame of [progress, { ...progress, rows: 1 }, success]) socket.send(JSON.stringify(frame));
+    })).rejects.toThrow('reload frame limit 2 exceeded before terminal: reload request reload');
+  });
+
+  for (const [reason, terminal] of [
+    ['no terminal', null],
+    ['wrong request', { ...success, clientRequestId: 'other' }],
+    ['wrong chat', { ...success, chatId: 'other' }],
+    ['wrong request type', { ...failure, requestType: 'chat-subscribe' }],
+  ] as const) {
+    test(`rejects peer close before the reload terminal: ${reason}`, async () => {
+      await expect(capture(reloadStep, socket => {
+        socket.send(JSON.stringify(progress));
+        if (terminal) socket.send(JSON.stringify(terminal));
+        socket.close(4001, 'no reply');
+      })).rejects.toThrow(/missing chat-reloaded or client-request-error after peer close 4001 \(no reply\).*last phase preparing/);
+    });
+  }
+
+  test('fails at the absolute deadline when the peer remains open without a terminal', async () => {
+    await expect(capture(reloadStep, socket => socket.send(JSON.stringify(progress))))
+      .rejects.toThrow(/missing chat-reloaded or client-request-error after 15000 ms deadline.*last phase preparing/);
+  }, 20_000);
+
+  test('leaves an upgrade refusal on the ordinary capture path', async () => {
+    const { raw } = await capture(reloadStep);
+    expect(raw.frames).toEqual([]);
+    expect(raw.refusal?.status).toBe(401);
+  });
+
+  test('preserves an extra frame within the original quiet tail after a short result', async () => {
+    const { raw } = await capture({ ...reloadStep, ws: { ...reloadStep.ws!, frames: 4 } }, socket => {
+      for (const frame of [progress, failure, failure]) socket.send(JSON.stringify(frame));
+    });
+    expect(raw.frames).toEqual([progress, failure, failure]);
   });
 });

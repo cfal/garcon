@@ -19,7 +19,7 @@
     { "name": "restart-keeps-only-committed-rows", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{ledger-page.body.transcriptViewId}}" } },
     { "name": "warning-does-not-block-append", "http": { "method": "POST", "path": "/api/v1/chats/rows", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{ledger-page.body.transcriptViewId}}", "clientRequestId": "after-warning", "clientMessageId": "after-warning", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "content": "Synthetic ledger-only notice." } } },
     { "name": "still-warns-with-same-native-tail", "ws": { "path": "/ws", "activateChat": "1000000000000001", "frames": 1 } },
-    { "name": "reload-native-only-row", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload-native", "chatId": "1000000000000001" }], "frames": 4 } },
+    { "name": "reload-native-only-row", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload-native", "chatId": "1000000000000001" }], "frames": 4, "waitForReloadTerminal": true } },
     { "name": "old-ledger-cursor-rejected", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{ledger-page.body.transcriptViewId}}" } },
     { "name": "new-ledger-contains-native-row", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001" } }
   ]
