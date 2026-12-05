@@ -516,18 +516,28 @@ impl PullRequestReviewScanner {
                 }
             }
         }
-        let checked_revision = self
-            .read(move |store| {
-                if store.scan_is_current(&checkpoint)? {
-                    Ok(Some(store.revision()?))
-                } else {
-                    Ok(None)
-                }
-            })
-            .await?;
-        // Ordered delivery can publish a later commit before this task resumes.
-        let current = checked_revision
-            .is_some_and(|revision| self.deps.store.scan_validation_is_current(revision));
+        let current = loop {
+            if !self.generation_is_current(id, generation) {
+                break false;
+            }
+            let expected = checkpoint.clone();
+            let Some(revision) = self
+                .read(move |store| {
+                    if store.scan_is_current(&expected)? {
+                        Ok(Some(store.revision()?))
+                    } else {
+                        Ok(None)
+                    }
+                })
+                .await?
+            else {
+                break false;
+            };
+            // A later publication can be unrelated. Recheck SQLite without reissuing the GH read.
+            if self.deps.store.scan_validation_is_current(revision) {
+                break true;
+            }
+        };
         if !current || !self.generation_is_current(id, generation) {
             if self.generation_is_current(id, generation) {
                 self.state.borrow_mut().forced.insert(id.clone());
