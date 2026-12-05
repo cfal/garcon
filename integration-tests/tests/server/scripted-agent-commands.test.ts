@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StartChatCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { AgentStartOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
-import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
 import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
 import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
@@ -19,6 +19,8 @@ import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedPiTestEnvironment, scriptedPiStartRequest } from '../../support/scripted-pi.js';
 import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, openCodeNativeSession, readOpenCodeSessionRows } from '../../support/scripted-opencode.js';
+import { witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
+import { PI_SCHEDULE_RESULT_TITLE, SERVER_TITLE_PLATFORM_LIMITS } from '../../support/server-suite-inventory.js';
 
 type StartInput = { chatId: string; projectPath: string; command: string };
 const heldTool = (path: string) => `while [ ! -f "${path}" ]; do sleep 0.05; done`;
@@ -84,10 +86,7 @@ async function environmentFor(
       },
       settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
   }
-  const environment = startScriptedPiTestEnvironment();
-  return { fixtureOptions: environment, startRequest: scriptedPiStartRequest,
-    script: (reply) => environment.model.scriptTurn(async (request) => [chatCompletionsText(await reply(request.lastUserText))]),
-    settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
+  throw new Error(`Unknown scripted provider: ${agent}`);
 }
 
 async function childOutcome(fixture: IntegrationFixture, chatId: string, status: string, afterIndex: number): Promise<AgentStartOutcomeNoticeDetail> {
@@ -326,7 +325,7 @@ describe('scripted provider agent commands', () => {
     }, 120_000);
   }
 
-  for (const [agent, createsChild] of [['claude', true], ['codex', true], ['claude', false], ['codex', false], ['pi', false]] as const) {
+  for (const [agent, createsChild] of [['claude', true], ['codex', true], ['claude', false], ['codex', false]] as const) {
     for (const selection of createsChild ? ['explicit', 'inherited', 'model-only'] : ['explicit']) {
       test(`${agent} accepts ${createsChild ? 'a child start' : 'a schedule'} with ${selection} selection and receives its private result through its real binary`, async () => {
         const holdScheduleTurn = !createsChild && (agent === 'claude' || agent === 'codex');
@@ -440,23 +439,6 @@ describe('scripted provider agent commands', () => {
               await fixture.client.waitForProcessing(source, false, { afterIndex });
               await fixture.client.ping();
             }
-            if (agent === 'pi' && !createsChild) {
-              const terminalRow = await fixture.client.waitForEvent(
-                (event): event is ChatMessagesMessage & { turnId: string } => event.type === 'chat-messages' && event.chatId === source
-                  && event.turnId !== undefined && event.turnId !== active.turnId,
-                'Pi private-result follow-up terminal row', {
-                  afterIndex: fixture.client.events().lastIndexOf(acknowledgment) + 1,
-                },
-              );
-              expect(await fixture.client.waitForEvent(
-                (event): event is AgentRunFinishedMessage | AgentRunFailedMessage =>
-                  (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
-                  && event.chatId === source && event.turnId === terminalRow.turnId,
-                'Pi private-result follow-up agent-run-finished', {
-                  afterIndex: fixture.client.events().lastIndexOf(terminalRow) + 1,
-                },
-              )).toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
-            }
             environment.settled();
           }, holdCommandTurn || claudeCommandEnd ? {
             ...environment.fixtureOptions,
@@ -470,6 +452,11 @@ describe('scripted provider agent commands', () => {
       }, 120_000);
     }
   }
+
+  // The schedule save barrier relies on Linux dynamic loading.
+  (process.platform === SERVER_TITLE_PLATFORM_LIMITS[PI_SCHEDULE_RESULT_TITLE].platform ? test : test.skip)(
+    PI_SCHEDULE_RESULT_TITLE, witnessPiScheduleResult, 120_000,
+  );
 
   (process.platform === 'linux' ? test : test.skip)('opencode accepts a schedule and consumes its result at an active tool boundary', async () => {
     const environment = startScriptedOpenCodeTestEnvironment();
