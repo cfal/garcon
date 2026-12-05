@@ -74,12 +74,20 @@ impl OwnedExecutorError {
         let error = retain!(error, GitServiceError);
         let error = retain!(error, TerminalError);
         let error = retain!(error, io::Error);
-        if let Some(cause) = error
-            .downcast_ref::<SharedDiagnosticError>()
-            .and_then(Error::source)
-            .and_then(|source| source.downcast_ref::<SharedCause>())
+        if let Some(shared) = error.downcast_ref::<SharedDiagnosticError>()
+            && let Some(source) = shared.source()
         {
-            return Self(Box::new(SharedCause(cause.0.clone())));
+            if let Some(cause) = source.downcast_ref::<SharedCause>() {
+                return Self(Box::new(SharedCause(cause.0.clone())));
+            }
+            if let Some(named) = source.downcast_ref::<NamedError>() {
+                let metadata = shared.diagnostic_metadata();
+                if metadata.name == named.name && metadata.code == named.code.as_deref() {
+                    return Self(Box::new(SharedCause(Arc::new(Self(Box::new(copy_named(
+                        named,
+                    )))))));
+                }
+            }
         }
         Self(Box::new(DiagnosticSnapshot::capture(error.as_ref(), 16)))
     }
@@ -153,14 +161,18 @@ impl OwnedExecutorError {
             error_metadata(error)
         };
         let source: Rc<dyn Error> = match error.downcast_ref::<NamedError>() {
-            Some(error) => Rc::new(NamedError {
-                name: error.name.clone(),
-                code: error.code.clone(),
-                message: error.message.clone(),
-            }),
+            Some(error) => Rc::new(copy_named(error)),
             None => Rc::new(SharedCause(self.clone())),
         };
         SharedDiagnosticError::new(source, metadata)
+    }
+}
+
+fn copy_named(error: &NamedError) -> NamedError {
+    NamedError {
+        name: error.name.clone(),
+        code: error.code.clone(),
+        message: error.message.clone(),
     }
 }
 
@@ -306,7 +318,7 @@ mod tests {
                 thinking_modes: None,
                 is_local: None,
                 api_provider_id: None,
-                model_endpoint_id: None,
+                endpoint_id: None,
                 raw_model: None,
                 protocol: None,
             }],

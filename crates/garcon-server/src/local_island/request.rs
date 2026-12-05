@@ -9,6 +9,7 @@ use super::OwnedExecutorError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lane {
+    // Short control operations never wait on Work or hold its reservations.
     Control,
     Work,
 }

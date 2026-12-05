@@ -3,12 +3,16 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use garcon_interface::abort_signal::AbortSignal;
+use garcon_interface::{
+    abort_signal::AbortSignal,
+    diagnostics::{SharedDiagnosticError, abort_error_with_message},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::OwnedExecutorError;
 
 /// Cross-thread sibling of the local provider signal. The first reason wins.
+/// The local signal remains thread-affine until providers move off the island.
 #[derive(Debug, Clone, Default)]
 pub struct ExecutorAbortSignal {
     token: CancellationToken,
@@ -30,7 +34,7 @@ impl ExecutorAbortSignal {
     }
 
     /// Adapts while the executor owns the operation; no thread-affine reason crosses.
-    pub async fn with_local<T, F: Future<Output = T>>(
+    pub(super) async fn with_local<T, F: Future<Output = T>>(
         &self,
         run: impl FnOnce(AbortSignal) -> F,
     ) -> T {
@@ -51,9 +55,15 @@ impl ExecutorAbortSignal {
     }
 
     fn abort_local(&self, local: &AbortSignal) {
-        // INFALLIBLE: abort publishes the reason before it cancels the private token.
-        let reason = self.reason.get().expect("aborted signal has a reason");
-        local.abort(reason.shared_reason());
+        // Abort publishes the reason before it cancels the private token.
+        local.abort(self.reason.get().map_or_else(
+            || {
+                SharedDiagnosticError::from_diagnostic(abort_error_with_message(
+                    "The operation was aborted.",
+                ))
+            },
+            OwnedExecutorError::shared_reason,
+        ));
     }
 }
 
