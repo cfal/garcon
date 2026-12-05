@@ -49,8 +49,15 @@ impl TranscriptViewAdoption for ExistingView {
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat_id: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(ready((|| {
-            let chat_id = key.chat_id();
             if let Some(signal) = signal {
                 signal.check()?;
             }

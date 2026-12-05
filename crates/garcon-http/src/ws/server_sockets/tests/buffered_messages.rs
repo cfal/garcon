@@ -186,6 +186,14 @@ impl TranscriptViewAdoption for ReadyView {
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat_id: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             if signal.is_some() {
                 let hold = self.reload_hold.borrow_mut().take();
@@ -195,7 +203,7 @@ impl TranscriptViewAdoption for ReadyView {
                 }
                 return Err("synthetic reload adoption failure".into());
             }
-            Ok(self.store.existing_current_view(key.chat_id())?.unwrap())
+            Ok(self.store.existing_current_view(chat_id)?.unwrap())
         })
     }
 }

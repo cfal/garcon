@@ -85,7 +85,7 @@ impl ChatSubscriptions for ChatSubscribeHandler {
             let candidates = if self.processing.phase(chat_id).is_none() {
                 let _pin = self
                     .reader
-                    .pin_current_view(&key, chat_id, &view, None)
+                    .pin_current_view(key.as_ref(), chat_id, &view, None)
                     .await?;
                 if self.processing.phase(chat_id).is_none() {
                     (self.resend_candidates)(chat_id)?
@@ -362,8 +362,15 @@ mod tests {
                 key: &'a garcon_ledger::store::LedgerKey,
                 signal: Option<TranscriptReadSignal<'a>>,
             ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+                self.ensure_unmanaged(key.chat_id(), signal)
+            }
+
+            fn ensure_unmanaged<'a>(
+                &'a self,
+                chat_id: &'a str,
+                signal: Option<TranscriptReadSignal<'a>>,
+            ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
                 Box::pin(ready((|| {
-                    let chat_id = key.chat_id();
                     if let Some(signal) = signal {
                         signal.check()?;
                     }

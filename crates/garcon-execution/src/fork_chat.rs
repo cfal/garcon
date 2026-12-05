@@ -162,17 +162,28 @@ impl ForkChatService {
         } = input;
         signal.check()?;
         let started_at = self.clock.now_ms();
-        let source_key = self.ledger.capture_chat_key(source_chat_id)?;
-        let source_pin = self
+        let source_key = self
             .ledger
-            .probe_existing_pinned(&source_key)
-            .await?
-            .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
-        signal.check()?;
-        let source_view = self
-            .ledger
-            .current_view_for_pin(&source_key, &source_pin)?
-            .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+            .uses_managed_residency()
+            .then(|| self.ledger.capture_chat_key(source_chat_id))
+            .transpose()?;
+        let source_key = source_key.as_ref();
+        let source_pin = if let Some(key) = source_key {
+            let pin = self
+                .ledger
+                .probe_existing_pinned(key)
+                .await?
+                .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+            signal.check()?;
+            Some(pin)
+        } else {
+            None
+        };
+        let source_view = match source_key.zip(source_pin.as_ref()) {
+            Some((key, pin)) => self.ledger.current_view_for_pin(key, pin)?,
+            None => self.ledger.current_view(source_chat_id)?,
+        }
+        .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
         let watermark = self.ledger.high_watermark(source_chat_id)?;
         let ordinal = up_to_ordinal.unwrap_or(watermark.ordinal);
         if ordinal > watermark.ordinal {
@@ -264,6 +275,13 @@ impl ForkChatService {
         let collision =
             || -> Box<dyn Error> { format!("Chat ID collision: {target_chat_id}").into() };
         let target = async {
+            if source_key.is_none() {
+                return if self.ledger.current_view(target_chat_id)?.is_some() {
+                    Err(collision())
+                } else {
+                    Ok(None)
+                };
+            }
             if self.registry.has_chat(target_chat_id) {
                 return Err(collision());
             }
@@ -277,7 +295,7 @@ impl ForkChatService {
                 return Err(collision());
             }
             signal.check()?;
-            Ok(target)
+            Ok(Some(target))
         }
         .await;
         let target = match target {
@@ -356,11 +374,23 @@ impl ForkChatService {
             if let Some(native_seed) = native_seed {
                 drafts.extend(native_seed);
             }
+            let input = InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: copied_rows as u64 + 1,
+                rows: &drafts,
+            };
+            let Some(target) = target.as_ref() else {
+                let seeded = self
+                    .ledger
+                    .seed_current_view_unmanaged(target_chat_id, input)
+                    .await?;
+                return Ok((seeded, copied_rows));
+            };
             signal.check()?;
             if self.registry.has_chat(target_chat_id) {
                 return Err(collision());
             }
-            if self.ledger.capture_chat_key(source_chat_id)? != source_key
+            if Some(&self.ledger.capture_chat_key(source_chat_id)?) != source_key
                 || self
                     .ledger
                     .existing_current_view(source_chat_id)?
@@ -375,17 +405,7 @@ impl ForkChatService {
             {
                 return Err(unavailable("Source transcript changed while forking").into());
             }
-            let seeded = self
-                .ledger
-                .seed_current_view(
-                    target.key(),
-                    InitializeViewInput {
-                        view_id: None,
-                        content_start_ordinal: copied_rows as u64 + 1,
-                        rows: &drafts,
-                    },
-                )
-                .await?;
+            let seeded = self.ledger.seed_current_view(target.key(), input).await?;
             Ok((seeded, copied_rows))
         }
         .await;
@@ -402,18 +422,25 @@ impl ForkChatService {
             .as_ref()
             .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
         let entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
-        if let Err(failure) = self
-            .register_seeded_fork(
-                target.key(),
-                &seeded.view_id,
-                NewChatRegistryEntry {
-                    id: target_chat_id.clone(),
-                    entry,
-                },
-                signal,
-            )
-            .await
-        {
+        let entry = NewChatRegistryEntry {
+            id: target_chat_id.clone(),
+            entry,
+        };
+        let registered = if let Some(target) = target.as_ref() {
+            self.register_seeded_fork(target.key(), &seeded.view_id, entry, signal)
+                .await
+        } else {
+            match self.registry.add_chat(entry) {
+                Ok(true) => Ok(()),
+                result => {
+                    self.ledger.delete_chat_unmanaged(target_chat_id)?;
+                    Err(result
+                        .err()
+                        .map_or_else(collision, |error| Box::new(error) as Box<dyn Error>))
+                }
+            }
+        };
+        if let Err(failure) = registered {
             return Err(self
                 .discard_after_failure(failure, cleanup.as_ref(), None)
                 .await);

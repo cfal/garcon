@@ -34,10 +34,10 @@ struct Adoption {
 impl TranscriptSearchAdoption for Adoption {
     async fn ensure(
         &self,
-        key: &LedgerKey,
+        chat_id: &str,
+        _: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView> {
-        let chat_id = key.chat_id();
         self.calls.borrow_mut().push(chat_id.into());
         self.started.notify_one();
         tokio::select! {
@@ -716,8 +716,7 @@ async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles
                 let result = f.search(&[TARGET], None).await.unwrap();
                 assert_eq!(result.index.failed_chat_count, 0);
                 assert_eq!(result.results[0].chat_id, TARGET);
-                let key = f.store.capture_chat_key(TARGET).unwrap();
-                f.controller.source_available(TARGET, &key).await;
+                f.controller.source_available(TARGET, None).await;
                 assert_eq!(f.adoption.calls.borrow().len(), 2);
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })

@@ -147,7 +147,7 @@ impl AgentScheduleController {
                     )
                     .await??;
                 if let Some(detail) = detail
-                    && replies.current(&address, &signal)?
+                    && replies.can_deliver(&address, &signal)?
                 {
                     replies.deliver(&source, &detail, &signal).await;
                 }
