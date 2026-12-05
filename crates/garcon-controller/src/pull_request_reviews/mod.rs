@@ -10,6 +10,7 @@ pub mod commands;
 pub mod host;
 pub mod poster;
 pub mod runner;
+pub mod runner_dispatch;
 pub mod scanner;
 pub mod selection;
 pub mod service;

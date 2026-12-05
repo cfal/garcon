@@ -1,14 +1,10 @@
 use std::{cell::RefCell, future::poll_fn, pin::Pin, rc::Rc, task::Poll, time::Duration};
 
 use garcon_base::errors::is_abort_error;
-use garcon_contract::pull_request_reviews::{
-    DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRepositoryInput, PullRequestReviewScan,
-    PullRequestReviewScanStatus,
-};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
 use super::*;
-use crate::pull_request_reviews::store::StoredRepository;
+use crate::pull_request_reviews::test_fixtures::{pending_scan, repository};
 
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -118,16 +114,7 @@ async fn bytes_are_held_until_publication_even_when_the_reply_is_abandoned() {
                 .await
                 .unwrap()
                 .write(move |store| {
-                    let repo = repository();
-                    store.insert_repository(
-                        &repo,
-                        &PullRequestReviewScan {
-                            status: PullRequestReviewScanStatus::Pending,
-                            scanned_at: None,
-                            message: None,
-                        },
-                        &[],
-                    )?;
+                    store.insert_repository(&repository("repo"), &pending_scan(), &[])?;
                     entered.send(()).unwrap();
                     held.recv_timeout(BOUND)?;
                     store.revision()
@@ -201,27 +188,6 @@ async fn request_cancellation_and_worker_loss_wake_parked_byte_waiters() {
             db.close().await;
         })
         .await;
-}
-
-fn repository() -> StoredRepository {
-    let input = PullRequestReviewRepositoryInput {
-        settings: DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
-        target: serde_json::from_value(serde_json::json!({
-            "type": "new-chat", "agentId": "shell", "projectPath": "/work/app", "model": "sh",
-            "permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {},
-            "tags": [], "preambleChoice": {"mode": "defaults"}
-        }))
-        .unwrap(),
-    };
-    StoredRepository {
-        id: "repo".to_owned(),
-        input,
-        name_with_owner: "acme/app".to_owned(),
-        url: "https://github.com/acme/app".to_owned(),
-        viewer_login: "viewer".to_owned(),
-        created_at: "2030-01-01T00:00:00.000Z".to_owned(),
-        updated_at: "2030-01-01T00:00:00.000Z".to_owned(),
-    }
 }
 
 #[tokio::test]

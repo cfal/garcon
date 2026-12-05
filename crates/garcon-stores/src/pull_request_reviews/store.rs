@@ -12,10 +12,11 @@ use garcon_contract::{
     gh::{GhRepositoryIdentity, PullRequestSummary},
     gh_identity::gh_repository_identity,
     pull_request_reviews::{
-        PULL_REQUEST_REVIEW_MAX_REPOSITORIES, PULL_REQUEST_REVIEW_RUN_PAGE_SIZE,
-        PullRequestReviewNewChatTarget, PullRequestReviewPost, PullRequestReviewRepository,
-        PullRequestReviewRepositoryInput, PullRequestReviewRun, PullRequestReviewRunState,
-        PullRequestReviewScan, PullRequestReviewTrigger, is_active_pull_request_review_run,
+        PULL_REQUEST_REVIEW_MAX_REPOSITORIES, PULL_REQUEST_REVIEW_MAX_RUNNING,
+        PULL_REQUEST_REVIEW_RUN_PAGE_SIZE, PullRequestReviewNewChatTarget, PullRequestReviewPost,
+        PullRequestReviewRepository, PullRequestReviewRepositoryInput, PullRequestReviewRun,
+        PullRequestReviewRunState, PullRequestReviewScan, PullRequestReviewTrigger,
+        is_active_pull_request_review_run,
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
@@ -341,6 +342,16 @@ impl PullRequestReviewStore {
         })
     }
 
+    pub(super) fn pull(&self, id: &str, number: Number) -> Result<Option<PullRequestSummary>> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT value FROM json_each((SELECT pulls_json FROM review_repositories WHERE id = ?))
+                 WHERE json_extract(value, '$.number') = ? LIMIT 1",
+                params![id, number.0], |row| json_column(row, 0),
+            ).optional()?)
+        })
+    }
+
     pub fn insert_run(&self, run: &StoredRun) -> Result<()> {
         self.write(|db| {
             db.execute(
@@ -416,6 +427,18 @@ impl PullRequestReviewStore {
                             review: row.get(7)?,
                         })
                     },
+                )
+                .optional()?)
+        })
+    }
+
+    pub fn run(&self, id: &str) -> Result<Option<StoredRun>> {
+        self.read(|db| {
+            Ok(db
+                .query_row(
+                    &format!("SELECT {RUN_COLUMNS} FROM review_runs WHERE id = ?"),
+                    [id],
+                    run_from_row,
                 )
                 .optional()?)
         })
@@ -546,6 +569,28 @@ impl PullRequestReviewStore {
 
     pub fn active_runs(&self) -> Result<Vec<StoredRun>> {
         self.read(|db| rows(db, &format!("SELECT {RUN_COLUMNS} FROM review_runs WHERE {ACTIVE} ORDER BY created_at, rowid"), [], run_from_row))
+    }
+
+    pub fn next_runnable(&self) -> Result<Option<StoredRun>> {
+        self.read(|db| {
+            Ok(db.query_row(&format!("SELECT {RUN_COLUMNS} FROM review_runs AS candidate
+                WHERE state = 'queued' AND NOT EXISTS (
+                    SELECT 1 FROM review_runs AS active WHERE active.repository_id = candidate.repository_id
+                    AND active.state IN ('reviewing', 'needs-input')
+                ) AND (SELECT count(*) FROM review_runs WHERE state IN ('reviewing', 'needs-input')) < ?
+                ORDER BY created_at, rowid LIMIT 1"), [PULL_REQUEST_REVIEW_MAX_RUNNING as i64], run_from_row).optional()?)
+        })
+    }
+
+    pub(super) fn can_claim_repository(&self, repo: &str) -> Result<bool> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*) < ? AND coalesce(sum(repository_id = ?), 0) = 0
+                FROM review_runs WHERE state IN ('reviewing', 'needs-input')",
+                params![PULL_REQUEST_REVIEW_MAX_RUNNING as i64, repo],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     pub fn interrupt_queued_automatic_runs(&self, repository_id: &str, now: &str) -> Result<usize> {
