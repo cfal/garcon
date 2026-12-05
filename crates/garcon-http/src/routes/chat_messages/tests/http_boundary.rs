@@ -122,15 +122,19 @@ impl Fixture {
                 }),
                 resend_candidates: Rc::new(move |chat| {
                     assert_eq!(chat, CHAT);
-                    assert!(
-                        !running,
-                        "a processing chat must not read resend candidates"
-                    );
-                    Ok(vec![ResendCandidate {
-                        ordinal: Number(11.0),
-                        content: "Try again".into(),
-                        attachment_names: vec![],
-                    }])
+                    Ok(Box::new(move |_, _| {
+                        Box::pin(async move {
+                            assert!(
+                                !running,
+                                "a processing chat must not read resend candidates"
+                            );
+                            Ok(vec![ResendCandidate {
+                                ordinal: Number(11.0),
+                                content: "Try again".into(),
+                                attachment_names: vec![],
+                            }])
+                        })
+                    }))
                 }),
             }),
             logger,

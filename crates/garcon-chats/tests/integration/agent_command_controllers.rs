@@ -250,7 +250,12 @@ impl AgentCommandControl for Fixture {
 
 #[async_trait(?Send)]
 impl InterAgentMessageAdoption for Fixture {
-    async fn ensure(&self, chat: &str, _: &CancellationToken) -> LedgerResult<TranscriptViewId> {
+    async fn ensure(
+        &self,
+        chat: &str,
+        _: Option<&garcon_ledger::store::LedgerKey>,
+        _: &CancellationToken,
+    ) -> LedgerResult<TranscriptViewId> {
         self.message_adoptions.update(|count| count + 1);
         if chat == TARGET && self.target_adoption_failure.get() {
             return Err("Synthetic target adoption failure".into());

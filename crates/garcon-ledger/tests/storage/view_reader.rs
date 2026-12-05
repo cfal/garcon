@@ -46,10 +46,11 @@ struct ExistingView(Rc<TranscriptLedgerStore>);
 impl TranscriptViewAdoption for ExistingView {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(ready((|| {
+            let chat_id = key.chat_id();
             if let Some(signal) = signal {
                 signal.check()?;
             }
@@ -65,6 +66,45 @@ impl TranscriptViewAdoption for ExistingView {
 
 fn reader(store: &Rc<TranscriptLedgerStore>) -> TranscriptViewReader {
     TranscriptViewReader::new(store.clone(), Rc::new(ExistingView(store.clone())))
+}
+
+#[tokio::test]
+async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use garcon_ledger::store::LedgerAdmissionError;
+
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(&root.path().to_string_lossy(), Default::default())
+                    .unwrap(),
+            );
+            let key = store.register_chat_key(CHAT_ID).unwrap();
+            {
+                let _pin = store.ensure_open_pinned(&key).await.unwrap();
+                initialize(&store, CHAT_ID, VIEW, &[notice("old"), notice("new")]);
+                let view = transcript_view_id(VIEW).unwrap();
+                store.advance_content_start(CHAT_ID, &view, 2).unwrap();
+            }
+            store.evict_if_idle(&key).await.unwrap();
+            assert!(matches!(
+                store.pin_installed(&key),
+                Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))
+            ));
+            let mirrored = store.existing_current_view(CHAT_ID).unwrap().unwrap();
+            assert_eq!(mirrored.view_id.as_str(), VIEW);
+            assert_eq!(mirrored.content_start_ordinal, 2);
+
+            let snapshot = reader(&store)
+                .with_stored_snapshot(CHAT_ID, |snapshot| ready(Ok(snapshot)), None)
+                .await
+                .unwrap();
+            assert_eq!(snapshot.transcript_view_id.as_str(), VIEW);
+            assert_eq!(snapshot.content_start_ordinal, 2);
+            assert_eq!(snapshot.last_ordinal, 2);
+            store.evict_if_idle(&key).await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

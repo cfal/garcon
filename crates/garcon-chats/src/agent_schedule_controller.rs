@@ -138,15 +138,17 @@ impl AgentScheduleController {
                                     Some(&detail),
                                 );
                             }
-                            if !replies.current(&address, &signal)? {
+                            let Some(_pin) = replies.pin_current(&address, &signal).await? else {
                                 return Ok(None);
-                            }
+                            };
                             Ok(replies.record(&source, detail))
                         },
                         None,
                     )
                     .await??;
-                if let Some(detail) = detail {
+                if let Some(detail) = detail
+                    && replies.current(&address, &signal)?
+                {
                     replies.deliver(&source, &detail, &signal).await;
                 }
                 Ok(())

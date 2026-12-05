@@ -7,7 +7,7 @@ use garcon_base::{
 use garcon_chats::{
     agent_command_composition::AgentTicketCommands,
     agent_command_replies::{
-        AgentCommandContext, AgentCommandReplies, AgentCommandSource, ReplySource,
+        AgentCommandContext, AgentCommandReplies, AgentCommandSource, ReplyAttempt, ReplySource,
         ServerControlInput,
     },
     store::ChatRegistry,
@@ -77,7 +77,7 @@ impl TicketCommandController {
         command: &GarconTicketCommand,
         identity: &Value,
         store_id: String,
-        signal: &CancellationToken,
+        signal: &ReplyAttempt,
     ) -> LedgerResult<Value> {
         let command = match command {
             GarconTicketCommand::Mutation(command) => command,
@@ -186,7 +186,7 @@ impl TicketCommandController {
         source: &AgentCommandSource,
         address: &ReplySource,
         store_id: &str,
-        signal: &CancellationToken,
+        signal: &ReplyAttempt,
         operation: impl FnOnce(&TicketService) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
         self.context
@@ -226,7 +226,7 @@ impl TicketCommandController {
         source: &AgentCommandSource,
         address: &ReplySource,
         result: Value,
-        signal: &CancellationToken,
+        signal: &ReplyAttempt,
     ) -> LedgerResult<()> {
         let result = serde_json::to_value(parse_ticket_command_result(&result)?)?;
         let content = garcon_ticket_result_content(&result);
@@ -237,9 +237,9 @@ impl TicketCommandController {
             .run_exclusive(
                 &format!("chat:{}", source.chat_id),
                 || async {
-                    if !self.replies.current(address, signal)? {
+                    let Some(_pin) = self.replies.pin_current(address, signal).await? else {
                         return Ok(false);
-                    }
+                    };
                     let outcome = ticket_command_outcome(&result);
                     let detail = parse_ticket_command_outcome(outcome.as_value())
                         .ok_or("Invalid ticket outcome")?;
@@ -263,7 +263,7 @@ impl TicketCommandController {
                 None,
             )
             .await??;
-        if deliver && !signal.is_cancelled() {
+        if deliver && self.replies.current(address, signal)? {
             let input = ServerControlInput {
                 content,
                 transcript_view_id: source.view_id.clone(),
