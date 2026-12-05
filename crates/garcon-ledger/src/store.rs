@@ -53,12 +53,16 @@ pub use activity::ActivityReadFault;
 mod anchors;
 mod bulk;
 mod cleanup;
+#[cfg(any(test, feature = "test-support"))]
+mod close_fault;
 mod handoff_checkpoint;
 mod read_pages;
 mod residency;
 mod retirement;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::StageViewInput;
+#[cfg(feature = "test-support")]
+pub use close_fault::HeldWriterStatement;
 pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
 
 #[inline]
@@ -693,8 +697,10 @@ impl ConnectionCache {
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
-        self.open_failures
-            .get(chat_id)
+        self.residency
+            .as_ref()
+            .and_then(|residency| residency.close_failure(chat_id))
+            .or_else(|| self.open_failures.get(chat_id))
             .map(|failure| failure.fenced(chat_id))
     }
 
@@ -835,7 +841,6 @@ mod close_tests {
 
     use std::{
         path::{Path, PathBuf},
-        ptr,
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -844,43 +849,18 @@ mod close_tests {
 
     use garcon_base::errors::DiagnosticError;
     use rusqlite::{
-        Connection, ffi,
+        Connection,
         hooks::{AuthAction, AuthContext, Authorization},
     };
 
     use super::*;
     use crate::{errors::safe_fence_diagnostic, sqlite_operations::SqliteError};
 
-    pub(super) struct OpenStatement(*mut ffi::sqlite3_stmt);
-
-    impl Drop for OpenStatement {
-        fn drop(&mut self) {
-            // SAFETY: A live statement prevents SQLite from closing its connection.
-            // It was prepared successfully and has not been finalized elsewhere.
-            unsafe { ffi::sqlite3_finalize(self.0) };
-        }
-    }
-
-    pub(super) fn hold_statement(store: &TranscriptLedgerStore, chat: &str) -> OpenStatement {
-        store
-            .read(chat, |entry| {
-                let mut statement = ptr::null_mut();
-                // SAFETY: The handle is live during preparation. The raw, uncached
-                // statement is finalized by OpenStatement after the tested close.
-                let code = unsafe {
-                    ffi::sqlite3_prepare_v2(
-                        entry.db.handle(),
-                        c"SELECT 1".as_ptr(),
-                        -1,
-                        &mut statement,
-                        ptr::null_mut(),
-                    )
-                };
-                assert_eq!(code, ffi::SQLITE_OK);
-                assert!(!statement.is_null());
-                Ok(OpenStatement(statement))
-            })
-            .unwrap()
+    pub(super) fn hold_statement(
+        store: &TranscriptLedgerStore,
+        chat: &str,
+    ) -> close_fault::HeldWriterStatement {
+        store.hold_writer_statement_for_test(chat).unwrap()
     }
 
     fn deny_passive_checkpoint(store: &TranscriptLedgerStore, chat: &str) -> Arc<AtomicUsize> {

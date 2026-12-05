@@ -105,6 +105,8 @@ pub(super) struct Slot {
     checkout: Option<checkout::Checkout>,
     deleting: bool,
     close_unknown: bool,
+    close_failure: Option<SharedLedgerFailure>,
+    rekey_after_close: bool,
     pins: Option<Rc<Pins>>,
     mirror: ViewMirror,
     registration: Registration,
@@ -183,6 +185,10 @@ impl Residency {
         Ok(slot)
     }
 
+    pub(super) fn close_failure(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
+        self.slots.get(chat_id)?.close_failure.as_ref()
+    }
+
     fn insert(&mut self, chat_id: &str, registration: Registration) -> LedgerKey {
         let key = LedgerKey {
             epoch: self.epoch,
@@ -197,6 +203,8 @@ impl Residency {
                 checkout: None,
                 deleting: false,
                 close_unknown: false,
+                close_failure: None,
+                rekey_after_close: false,
                 pins: None,
                 mirror: ViewMirror::Unprobed,
                 registration,
@@ -622,10 +630,12 @@ impl OpenInstaller for TranscriptLedgerStore {
         {
             slot.opening = None;
             slot.close_unknown = !held;
-            cache.open_failures.insert(
-                key.chat_id.to_string(),
-                SharedLedgerFailure::new(failure.to_error()),
-            );
+            let failure = SharedLedgerFailure::new(failure.to_error());
+            if held {
+                slot.close_failure = Some(failure);
+            } else {
+                cache.open_failures.insert(key.chat_id.to_string(), failure);
+            }
         }
         residency.changed.notify_waiters();
     }
