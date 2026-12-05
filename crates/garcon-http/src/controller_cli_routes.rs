@@ -19,20 +19,20 @@ use http::{
     Method, Request,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
 };
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
     http_route::{into_http, invoke_raw_route, route_error, unhandled_route_error},
-    http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse},
+    http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse, WorkspaceWriteFence},
     listener::{HttpRequest, HttpResponse, RequestBody},
 };
 
 pub struct HttpControllerCliRoutes {
     routes: RouteMap<Route>,
     logger: ScopedLogger,
-    workspace_writes: Option<TaskTracker>,
+    workspace_writes: Option<WorkspaceWriteFence>,
 }
 
 impl HttpControllerCliRoutes {
@@ -44,7 +44,7 @@ impl HttpControllerCliRoutes {
         }
     }
 
-    pub fn with_workspace_writes(mut self, writes: TaskTracker) -> Self {
+    pub fn with_workspace_writes(mut self, writes: WorkspaceWriteFence) -> Self {
         self.workspace_writes = Some(writes);
         self
     }

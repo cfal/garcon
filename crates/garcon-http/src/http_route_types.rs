@@ -5,6 +5,7 @@ use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::Bytes;
 use garcon_base::{
@@ -14,7 +15,7 @@ use garcon_base::{
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
 use http::{HeaderMap, Response};
-use tokio_util::task::TaskTracker;
+use tokio_util::task::{TaskTracker, task_tracker::TaskTrackerToken};
 use url::Url;
 
 use crate::{
@@ -43,7 +44,7 @@ pub struct HttpRouteContext {
     pub principal: Option<ServerPrincipal>,
     peer: Option<SocketAddr>,
     assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
-    workspace_writes: Option<TaskTracker>,
+    workspace_writes: Option<WorkspaceWriteFence>,
 }
 
 impl HttpRouteContext {
@@ -72,7 +73,7 @@ impl HttpRouteContext {
         }
     }
 
-    pub(crate) fn private_cli(writes: Option<TaskTracker>) -> Self {
+    pub(crate) fn private_cli(writes: Option<WorkspaceWriteFence>) -> Self {
         Self {
             principal: Some(ServerPrincipal::Local),
             peer: None,
@@ -92,7 +93,7 @@ impl HttpRouteContext {
             .map_or(Ok(()), |assert| assert())
     }
 
-    pub(crate) fn with_workspace_writes(mut self, writes: Option<TaskTracker>) -> Self {
+    pub(crate) fn with_workspace_writes(mut self, writes: Option<WorkspaceWriteFence>) -> Self {
         self.workspace_writes = writes;
         self
     }
@@ -100,7 +101,7 @@ impl HttpRouteContext {
     pub(crate) fn assert_workspace_write(&self) -> Result<(), DomainError> {
         self.workspace_writes
             .as_ref()
-            .map_or(Ok(()), |writes| WorkspaceWriteFence(writes.clone()).check())
+            .map_or(Ok(()), WorkspaceWriteFence::check)
     }
 
     /// Admits persistent work after reading the request. Disconnecting the requester
@@ -112,8 +113,15 @@ impl HttpRouteContext {
         let Some(writes) = &self.workspace_writes else {
             return work.await;
         };
-        WorkspaceWriteFence(writes.clone()).check()?;
-        spawn_started(writes.track_future(own_detached_route("http.workspace_write", work))).await?
+        let admission = writes.try_begin(
+            #[cfg(test)]
+            || {},
+        )?;
+        spawn_started(async move {
+            let _admission = admission;
+            own_detached_route("http.workspace_write", work).await
+        })
+        .await?
     }
 }
 
@@ -151,15 +159,46 @@ pub(crate) async fn own_detached_route<T>(
 #[error("Internal server error")]
 pub(crate) struct LoggedRouteFailure;
 
-#[derive(Clone)]
-pub(crate) struct WorkspaceWriteFence(TaskTracker);
+/// Closes admission and tracks already-admitted HTTP writes through settlement.
+#[derive(Clone, Default)]
+pub struct WorkspaceWriteFence(Arc<Mutex<TaskTracker>>);
 
 impl WorkspaceWriteFence {
     pub(crate) fn check(&self) -> Result<(), DomainError> {
-        if self.0.is_closed() {
-            return Err(server_shutting_down_error());
+        Self::check_open(&self.lock())
+    }
+
+    fn try_begin(
+        &self,
+        #[cfg(test)] before_register: impl FnOnce(),
+    ) -> Result<TaskTrackerToken, DomainError> {
+        // Closing a TaskTracker does not prevent new registrations on its own.
+        let tracker = self.lock();
+        Self::check_open(&tracker)?;
+        #[cfg(test)]
+        before_register();
+        Ok(tracker.token())
+    }
+
+    pub fn close(&self) {
+        self.lock().close();
+    }
+
+    pub async fn wait(&self) {
+        let tracker = self.lock().clone();
+        tracker.wait().await;
+    }
+
+    fn check_open(tracker: &TaskTracker) -> Result<(), DomainError> {
+        if tracker.is_closed() {
+            Err(server_shutting_down_error())
+        } else {
+            Ok(())
         }
-        Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, TaskTracker> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -197,12 +236,11 @@ impl Route {
         self.metadata.workspace_mutation = true;
         let handler = self.handler;
         self.handler = Rc::new(move |mut request, url, context| {
-            if let Some(writes) = &context.workspace_writes {
-                let fence = WorkspaceWriteFence(writes.clone());
+            if let Some(fence) = &context.workspace_writes {
                 if let Err(error) = fence.check() {
                     return Box::pin(async move { Err(error.into()) });
                 }
-                request.extensions_mut().insert(fence);
+                request.extensions_mut().insert(fence.clone());
             }
             handler(request, url, context)
         });
@@ -242,10 +280,13 @@ pub trait AuthenticateHttpRequest {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::{TryLockError, mpsc};
+    use std::thread;
     use std::time::Duration;
 
     use garcon_base::log::create_logger;
     use garcon_contract::error_codes::ErrorCode;
+    use tokio::{sync::oneshot, time::timeout};
 
     use super::*;
     use crate::{
@@ -259,6 +300,59 @@ mod tests {
     ) -> Result<(), Box<dyn Error>> {
         release.await;
         panic!("{message}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn close_cannot_drain_between_write_check_and_registration() {
+        const LIMIT: Duration = Duration::from_secs(5);
+        let writes = WorkspaceWriteFence::default();
+        let (checked, at_check) = oneshot::channel();
+        let (register, resume) = mpsc::channel();
+        let admitting = tokio::spawn({
+            let writes = writes.clone();
+            async move {
+                writes
+                    .try_begin(|| {
+                        checked.send(thread::current().id()).unwrap();
+                        resume.recv_timeout(LIMIT).unwrap();
+                    })
+                    .unwrap()
+            }
+        });
+        let admission_thread = timeout(LIMIT, at_check).await.unwrap().unwrap();
+
+        let (raced, race) = oneshot::channel();
+        let closing = tokio::spawn({
+            let writes = writes.clone();
+            async move {
+                assert_ne!(thread::current().id(), admission_thread);
+                // If shutdown can take the lock, make it finish draining before registration.
+                let exposed = !matches!(writes.0.try_lock(), Err(TryLockError::WouldBlock));
+                if exposed {
+                    writes.close();
+                    writes.wait().await;
+                }
+                raced.send(exposed).unwrap();
+                if !exposed {
+                    writes.close();
+                }
+            }
+        });
+        let exposed = timeout(LIMIT, race).await.unwrap().unwrap();
+        register.send(()).unwrap();
+        let admission = timeout(LIMIT, admitting).await.unwrap().unwrap();
+        timeout(LIMIT, closing).await.unwrap().unwrap();
+        assert!(!exposed, "shutdown drained before an open write registered");
+
+        let mut drain = std::pin::pin!(writes.wait());
+        assert!(futures::poll!(&mut drain).is_pending());
+        let error = writes.try_begin(|| panic!("a closed gate cannot register"));
+        let error = error.err().expect("new admissions must be refused");
+        assert_eq!(error.code, ErrorCode::SERVER_SHUTTING_DOWN);
+        assert_eq!(error.status, 503);
+        assert!(error.retryable);
+        drop(admission);
+        timeout(LIMIT, drain).await.unwrap();
     }
 
     #[test]
@@ -284,7 +378,7 @@ mod tests {
         }
         panic_child::run_local(async {
             let peer = SocketAddr::from(([127, 0, 0, 1], 0));
-            let writes = TaskTracker::new();
+            let writes = WorkspaceWriteFence::default();
             let context = || {
                 HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
                     .with_workspace_writes(Some(writes.clone()))
@@ -343,7 +437,7 @@ mod tests {
             HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
             HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(())),
         ] {
-            let writes = TaskTracker::new();
+            let writes = WorkspaceWriteFence::default();
             let mutated = Rc::new(Cell::new(false));
             let route = Route::new(Default::default(), {
                 let mutated = mutated.clone();
