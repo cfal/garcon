@@ -8,6 +8,8 @@ use garcon_interface::{producer::AgentRunFailureDetail, resources::AgentPermissi
 use garcon_ledger::{
     producer_lease::ProducerLease,
     service::{PermissionResolutionClaim, TranscriptLedgerService},
+    storage_gate::in_ledger_callback,
+    store::LedgerPin,
 };
 
 use crate::types::ExecutionOperationResult;
@@ -19,6 +21,7 @@ pub struct RuntimeTranscriptLedger(pub Rc<TranscriptLedgerService>);
 struct PermissionClaim {
     ledger: Rc<TranscriptLedgerService>,
     claim: Rc<PermissionResolutionClaim>,
+    _pin: Rc<LedgerPin>,
 }
 
 impl RouterPermissionClaim for PermissionClaim {
@@ -27,11 +30,11 @@ impl RouterPermissionClaim for PermissionClaim {
     }
 
     fn abandon(self: Box<Self>) -> ExecutionOperationResult<()> {
-        self.ledger.abandon_permission_resolution(&self.claim)
+        in_ledger_callback(|| self.ledger.abandon_permission_resolution(&self.claim))
     }
 
     fn retire(self: Box<Self>) -> ExecutionOperationResult<()> {
-        self.ledger.retire_permission_resolution(&self.claim);
+        in_ledger_callback(|| self.ledger.retire_permission_resolution(&self.claim));
         Ok(())
     }
 
@@ -39,8 +42,7 @@ impl RouterPermissionClaim for PermissionClaim {
         self: Box<Self>,
         decision: PermissionDecisionPayload,
     ) -> ExecutionOperationResult<()> {
-        self.ledger
-            .complete_permission_resolution(&self.claim, decision)?;
+        in_ledger_callback(|| self.ledger.complete_permission_resolution(&self.claim, decision))?;
         Ok(())
     }
 }
@@ -89,10 +91,12 @@ impl RuntimeRouterLedger for RuntimeTranscriptLedger {
         &self,
         control: &ChatTransientControlAction,
     ) -> ExecutionOperationResult<Box<dyn RouterPermissionClaim>> {
-        let claim = self.0.claim_permission_resolution(control)?;
+        let (claim, pin) =
+            in_ledger_callback(|| self.0.claim_permission_resolution_pinned(control))?;
         Ok(Box::new(PermissionClaim {
             ledger: self.0.clone(),
             claim,
+            _pin: pin,
         }))
     }
 

@@ -140,7 +140,7 @@ impl AgentTurnRunnerPort for SteerPorts {
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for SteerPorts {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         _: &str,
         _: &UserMessage,

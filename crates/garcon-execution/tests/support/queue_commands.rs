@@ -51,7 +51,7 @@ pub(super) struct Transcript;
 impl TranscriptViewAdoption for Transcript {
     fn ensure<'a>(
         &'a self,
-        _: &'a str,
+        _: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async {
@@ -199,10 +199,15 @@ async fn command_fixture(
     let coordinator_ids = new_id.clone();
     let (queue, ports) = fixture_with_ids("receipt", move || coordinator_ids());
     ports.ready.set(false);
+    let transcripts = Rc::new(
+        TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default())?,
+    );
+    transcripts.register_chat_key(CHAT)?;
     let commands = Rc::new(QueueCommands {
         support: CommandSupport {
             chats,
             adoption: Rc::new(Transcript),
+            transcripts,
             chat_mutation_lock: Rc::new(KeyedLock::new()),
             now: Rc::new(|| 0.0),
             tasks: Default::default(),

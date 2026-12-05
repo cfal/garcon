@@ -76,7 +76,7 @@ pub trait AcceptedInputCoordinator {
         turn: &TurnIdentity,
     ) -> ExecutionOperationResult<DirectTurnReservation>;
     fn checkpoint(&self, reservation: &DirectTurnReservation) -> ExecutionOperationResult<()>;
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         chat_id: &str,
         content: &str,
@@ -998,7 +998,8 @@ impl AcceptedInputHandler {
             );
             let duplicate =
                 self.coordinator
-                    .has_matching_input(chat, &input.content, &admission)?;
+                    .has_matching_input(chat, &input.content, &admission)
+                    .await?;
             // The coordinator first-polls admission inline, but the matching
             // check's settled promise resumes after the caller's prefix.
             microtask_hop().await;

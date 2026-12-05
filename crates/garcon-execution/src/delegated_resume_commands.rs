@@ -94,9 +94,10 @@ async fn prepare_resume(
         )
         .into());
     }
+    let key = transcripts.capture_chat_key(input.chat_id)?;
     let view = match support
         .adoption
-        .ensure(input.chat_id, Some(TranscriptReadSignal::new(signal)))
+        .ensure(&key, Some(TranscriptReadSignal::new(signal)))
         .await
     {
         Ok(view) => view,

@@ -180,6 +180,7 @@ impl WorkingDirectorySettlementPort for WorkingDirectorySettler {
             };
             // An uncertain save can publish its candidate path without changing the owner or view.
             if let Some((_, view_id)) = owned_binding()? {
+                // The exact producer is still live, so its pin covers this synchronous append.
                 self.ports.append_failure_notice(
                     chat_id,
                     &view_id,

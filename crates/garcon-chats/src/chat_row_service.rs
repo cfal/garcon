@@ -44,9 +44,10 @@ impl ChatRowService {
         signal: &CancellationToken,
     ) -> ExecutorResult<ChatRowTargetResponse> {
         self.require_chat(chat_id)?;
+        let key = self.ledger.capture_chat_key(chat_id)?;
         let view = self
             .adoption
-            .ensure(chat_id, Some(TranscriptReadSignal::new(signal)))
+            .ensure(&key, Some(TranscriptReadSignal::new(signal)))
             .await
             .map_err(|error| self.map_transcript_error(error))?;
         Ok(ChatRowTargetResponse {
@@ -63,14 +64,20 @@ impl ChatRowService {
     ) -> ExecutorResult<AddChatRowResponse> {
         let chat_id = input.chat_id.as_str();
         self.require_chat(chat_id)?;
+        let key = self.ledger.capture_chat_key(chat_id)?;
         self.adoption
-            .ensure(chat_id, Some(TranscriptReadSignal::new(signal)))
+            .ensure(&key, Some(TranscriptReadSignal::new(signal)))
             .await
             .map_err(|error| self.map_transcript_error(error))?;
         self.chat_mutation_lock
             .run_exclusive(
                 &format!("chat:{chat_id}"),
                 || async {
+                    let _pin = self
+                        .ledger
+                        .ensure_open_pinned(&key)
+                        .await
+                        .map_err(|error| self.map_transcript_error(error))?;
                     self.require_chat(chat_id)?;
                     if self.ownership_journal.has_pending(chat_id) {
                         return Err(DomainError::new_ownership_transfer_pending().into());
@@ -202,10 +209,10 @@ mod tests {
     impl TranscriptViewAdoption for ExistingFixtureView {
         fn ensure<'a>(
             &'a self,
-            chat_id: &'a str,
+            key: &'a garcon_ledger::store::LedgerKey,
             _signal: Option<TranscriptReadSignal<'a>>,
         ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
-            assert_eq!(chat_id, CHAT);
+            assert_eq!(key.chat_id.as_ref(), CHAT);
             ready(Ok(self.0.clone())).boxed_local()
         }
     }

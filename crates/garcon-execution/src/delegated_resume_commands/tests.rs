@@ -36,11 +36,11 @@ struct Adopter {
 impl TranscriptViewAdoption for Adopter {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
         Box::pin(async move {
-            assert_eq!(chat_id, CHILD);
+            assert_eq!(key.chat_id.as_ref(), CHILD);
             self.calls.set(self.calls.get() + 1);
             let signal = signal.expect("pre-admission adoption receives the source signal");
             self.entered.notify_one();
@@ -115,6 +115,7 @@ async fn fixture(
     let support = CommandSupport {
         chats,
         adoption: adoption.clone(),
+        transcripts: transcripts.clone(),
         chat_mutation_lock: Rc::new(KeyedLock::new()),
         now: Rc::new(|| 0.0),
         tasks: Default::default(),

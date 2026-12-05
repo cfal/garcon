@@ -20,6 +20,7 @@ use crate::{
     },
     errors::LedgerError,
     sqlite_operations::LedgerResult,
+    store::LedgerPin,
 };
 
 use super::{TranscriptCommitEvent, TranscriptLedgerService, producer::LedgerSyncListener};
@@ -361,6 +362,18 @@ impl PermissionState {
 }
 
 impl TranscriptLedgerService {
+    pub fn claim_permission_resolution_pinned(
+        &self,
+        action: &ChatTransientControlAction,
+    ) -> LedgerResult<(Rc<PermissionResolutionClaim>, Rc<LedgerPin>)> {
+        // The run already authorizes warm access; the delivery can outlive Stop and its pin.
+        let pin = self
+            .active_run_pin(&action.chat_id, &action.run_id)
+            .ok_or(LedgerError::PermissionNotActionable)?;
+        let claim = self.claim_permission_resolution(action)?;
+        Ok((claim, pin))
+    }
+
     pub fn subscribe_permission_retired(
         &self,
         listener: Rc<LedgerSyncListener<RetiredPermissionControl>>,

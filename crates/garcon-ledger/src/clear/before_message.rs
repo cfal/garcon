@@ -28,6 +28,7 @@ impl TranscriptClearService {
         entry: &ClearChatEntry,
         ordinal: u64,
         signal: TranscriptReadSignal<'_>,
+        pin: crate::store::LedgerPin,
     ) -> LedgerResult<TranscriptView> {
         let store = self.0.ledger.store();
         let watermark = store.high_watermark(chat_id)?;
@@ -111,6 +112,7 @@ impl TranscriptClearService {
             drafts.push(support);
         }
         signal.check()?;
+        drop(pin);
         store
             .stage_view(
                 chat_id,

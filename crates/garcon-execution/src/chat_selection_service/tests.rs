@@ -65,10 +65,10 @@ struct Adoption(Rc<TranscriptLedgerStore>);
 impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
-        chat: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(async { Ok(self.0.current_view(chat)?.expect("initialized view")) })
+        Box::pin(async { Ok(self.0.current_view(&key.chat_id)?.expect("initialized view")) })
     }
 }
 

@@ -81,10 +81,15 @@ pub(super) async fn commands(
     let chats = chat_registry(root).await.unwrap();
     let lock = Rc::new(KeyedLock::new());
     let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
+    let transcripts = Rc::new(
+        TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    transcripts.register_chat_key(CHAT).unwrap();
     Rc::new(SessionCommands {
         support: CommandSupport {
             chats: chats.clone(),
             adoption: Rc::new(Transcript),
+            transcripts: transcripts.clone(),
             chat_mutation_lock: lock.clone(),
             now: Rc::new(|| 0.0),
             tasks: Default::default(),
@@ -96,9 +101,7 @@ pub(super) async fn commands(
         catalog: Rc::new(AgentCatalogService::new(directory.clone(), Rc::new(Unused))),
         directory,
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
-        transcripts: Rc::new(
-            TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default()).unwrap(),
-        ),
+        transcripts,
         new_id: Rc::new(|| "turn-command".into()),
     })
 }

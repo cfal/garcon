@@ -24,6 +24,8 @@ use crate::{
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite},
     sqlite_operations::LedgerResult,
+    storage_gate::in_ledger_callback,
+    store::{LedgerKey, LedgerPin},
 };
 
 use super::{
@@ -53,9 +55,14 @@ pub struct TranscriptRunRef {
     pub run_id: String,
 }
 
+pub(super) struct ActiveRun {
+    id: String,
+    pin: Rc<LedgerPin>,
+}
+
 pub(super) struct ProducerState {
     pub(super) leases: RefCell<IndexMap<String, Rc<ProducerLease>>>,
-    pub(super) active_runs: RefCell<IndexMap<String, String>>,
+    pub(super) active_runs: RefCell<IndexMap<String, ActiveRun>>,
     pub(super) permissions: RefCell<PermissionState>,
     pub(super) retired: Rc<ListenerSet<LedgerSyncListener<RetiredPermissionControl>>>,
     pub(super) actionability: Rc<ListenerSet<LedgerSyncListener<PermissionActionabilityChange>>>,
@@ -118,6 +125,25 @@ impl TerminalFact {
 }
 
 impl TranscriptLedgerService {
+    pub fn capture_chat_key(&self, chat: &str) -> LedgerResult<LedgerKey> {
+        self.store.capture_chat_key(chat)
+    }
+
+    pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+        self.store.ensure_open_pinned(key).await
+    }
+
+    pub async fn probe_existing_pinned(
+        &self,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        self.store.probe_existing_pinned(key).await
+    }
+
+    pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+        self.store.pin_installed(key)
+    }
+
     pub fn subscribe_session_committed(&self, listener: Rc<SessionCommitListener>) -> Subscription {
         self.producers.session_listeners.subscribe_unique(listener)
     }
@@ -141,6 +167,8 @@ impl TranscriptLedgerService {
         if owner_agent_id.is_empty() {
             return Err(type_error("Producer owner agent ID is required"));
         }
+        let pin = Rc::new(self.pin_installed(&self.capture_chat_key(chat_id)?)?);
+        let publishing_pin = Rc::downgrade(&pin);
         let view_id = self
             .store
             .current_view(chat_id)?
@@ -163,11 +191,12 @@ impl TranscriptLedgerService {
         let weak = Rc::downgrade(self);
         let closing_service = weak.clone();
         let lease = ProducerLease::with_disposition(
-            move |lease, event, settled| {
+            move |lease, event, settled| in_ledger_callback(|| {
                 let service = weak.upgrade().ok_or(TranscriptSinkClosedError)?;
                 if !service.current_producer(&chat, lease) {
                     return Err(TranscriptSinkClosedError.into());
                 }
+                let _pin = publishing_pin.upgrade().ok_or(TranscriptSinkClosedError)?;
                 match service.publish(&chat, &view_id, &owner, event, settled) {
                     Err(error) if is_fenced(error.as_ref()) => {
                         if let Some(run_id) = service.active_run_id(&chat) {
@@ -177,8 +206,9 @@ impl TranscriptLedgerService {
                     }
                     result => result,
                 }
-            },
+            }),
             move |lease| {
+                let _pin = pin;
                 if let Some(service) = closing_service.upgrade() {
                     if service.current_producer(&closing_chat, lease) {
                         service
@@ -227,13 +257,33 @@ impl TranscriptLedgerService {
                 "Transcript run is already active for {chat_id}"
             )));
         }
+        let pin = Rc::new(self.pin_installed(&self.capture_chat_key(chat_id)?)?);
         self.producers.permissions.borrow_mut().clear_chat(chat_id);
-        active.insert(chat_id.into(), run_id.clone());
+        active.insert(
+            chat_id.into(),
+            ActiveRun {
+                id: run_id.clone(),
+                pin,
+            },
+        );
         Ok(run_id)
     }
 
     pub fn active_run_id(&self, chat_id: &str) -> Option<String> {
-        self.producers.active_runs.borrow().get(chat_id).cloned()
+        self.producers
+            .active_runs
+            .borrow()
+            .get(chat_id)
+            .map(|run| run.id.clone())
+    }
+
+    pub(super) fn active_run_pin(&self, chat_id: &str, run_id: &str) -> Option<Rc<LedgerPin>> {
+        self.producers
+            .active_runs
+            .borrow()
+            .get(chat_id)
+            .filter(|run| run.id == run_id)
+            .map(|run| run.pin.clone())
     }
 
     pub fn is_run_active(&self, chat_id: &str, expected_run: Option<&str>) -> bool {
@@ -241,7 +291,7 @@ impl TranscriptLedgerService {
             .active_runs
             .borrow()
             .get(chat_id)
-            .is_some_and(|run_id| expected_run.is_none_or(|expected| expected == run_id))
+            .is_some_and(|run| expected_run.is_none_or(|expected| expected == run.id))
     }
 
     pub fn active_chat_ids(&self) -> Vec<String> {
@@ -254,18 +304,15 @@ impl TranscriptLedgerService {
     }
 
     pub fn interrupt_run(&self, chat_id: &str) -> LedgerResult<Option<LedgerRow>> {
-        let run_id = self
-            .producers
-            .active_runs
-            .borrow_mut()
-            .shift_remove(chat_id);
-        run_id
-            .map(|run_id| {
-                self.append_run_end(
-                    chat_id,
-                    &run_id,
-                    TerminalFact::core(RunOutcome::Interrupted, None),
-                )
+        self.take_active_run(chat_id, None)
+            .map(|run| {
+                in_ledger_callback(|| {
+                    self.append_run_end(
+                        chat_id,
+                        &run.id,
+                        TerminalFact::core(RunOutcome::Interrupted, None),
+                    )
+                })
             })
             .transpose()
     }
@@ -276,19 +323,25 @@ impl TranscriptLedgerService {
         run_id: &str,
         error: Option<AgentRunFailureDetail>,
     ) -> LedgerResult<Option<LedgerRow>> {
-        if !self.is_run_active(chat_id, Some(run_id)) {
+        let Some(run) = self.take_active_run(chat_id, Some(run_id)) else {
             return Ok(None);
-        }
-        self.producers
-            .active_runs
-            .borrow_mut()
-            .shift_remove(chat_id);
-        self.append_run_end(
-            chat_id,
-            run_id,
-            TerminalFact::core(RunOutcome::Failed, error),
-        )
+        };
+        in_ledger_callback(|| {
+            self.append_run_end(
+                chat_id,
+                &run.id,
+                TerminalFact::core(RunOutcome::Failed, error),
+            )
+        })
         .map(Some)
+    }
+
+    fn take_active_run(&self, chat_id: &str, expected_run: Option<&str>) -> Option<ActiveRun> {
+        let mut active = self.producers.active_runs.borrow_mut();
+        if expected_run.is_some_and(|id| active.get(chat_id).is_none_or(|run| run.id != id)) {
+            return None;
+        }
+        active.shift_remove(chat_id)
     }
 
     fn current_producer(&self, chat_id: &str, lease: &ProducerLease) -> bool {
@@ -415,14 +468,10 @@ impl TranscriptLedgerService {
                 outcome,
                 working_directory,
             } => {
-                if !self.is_run_active(chat_id, Some(&run_id)) {
+                let Some(_run) = self.take_active_run(chat_id, Some(&run_id)) else {
                     settled(ProducerWrite::NoOp);
                     return Ok(());
-                }
-                self.producers
-                    .active_runs
-                    .borrow_mut()
-                    .shift_remove(chat_id);
+                };
                 let (outcome, error, final_response) = match outcome {
                     AgentRunOutcome::Finished { final_response } => (
                         RunOutcome::Finished,

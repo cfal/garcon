@@ -37,9 +37,11 @@ use garcon_interface::{
 use garcon_js::number_to_string;
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
+    errors::LedgerError,
     producer_lease::ProducerLease,
     service::TranscriptLedgerService,
-    store::TranscriptLedgerStore,
+    storage_gate::in_ledger_callback,
+    store::{LedgerKey, LedgerPin, TranscriptLedgerStore},
     view_reader::TranscriptViewAdoption,
 };
 use garcon_stores::api_providers::endpoint_resolver::{
@@ -64,7 +66,9 @@ use crate::{
     turn_identity::TurnCommandType,
     turn_operation::{TurnOperationIds, operation_identity, operation_metadata},
     turn_terminal_settlement::TurnExecutionSnapshot,
-    types::{AgentTurnRunnerPort, ExecutionOperationResult, PrepareSteerDelivery},
+    types::{
+        AgentTurnRunnerPort, ExecutionOperationResult, PrepareSteerDelivery, PreparedTurnLedger,
+    },
 };
 
 use super::preparation::{
@@ -115,6 +119,32 @@ struct DispatchingRun {
     invoked: bool,
 }
 
+struct PendingLaunch<'a> {
+    chat: &'a str,
+    ledger: LaunchLedger,
+}
+
+enum LaunchLedger {
+    Unpinned(LedgerKey),
+    Prepared(PreparedTurnLedger),
+}
+
+impl PendingLaunch<'_> {
+    fn require_prepared_view(&self, view_id: &str) -> ExecutionOperationResult<()> {
+        if let LaunchLedger::Prepared(ledger) = &self.ledger
+            && ledger.view.as_str() != view_id
+        {
+            return Err(LedgerError::StaleView {
+                chat_id: self.chat.into(),
+                requested_view_id: ledger.view.to_string(),
+                current_view_id: view_id.into(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+}
+
 impl RegisteredTurnRunner {
     pub fn new(options: RegisteredTurnRunnerOptions) -> Self {
         let events = BindingEvents {
@@ -142,6 +172,30 @@ impl RegisteredTurnRunner {
         prompt: &str,
         options: StartSessionOptions,
     ) -> ExecutionOperationResult<()> {
+        let launch = self.capture_launch(chat).map_err(execution_setup_failure)?;
+        self.start_session_pending(launch, prompt, options).await
+    }
+
+    pub(crate) async fn start_session_prepared(
+        &self,
+        prompt: &str,
+        options: StartSessionOptions,
+        ledger: PreparedTurnLedger,
+    ) -> ExecutionOperationResult<()> {
+        let chat = ledger.key.chat_id.clone();
+        let launch = PendingLaunch {
+            chat: &chat,
+            ledger: LaunchLedger::Prepared(ledger),
+        };
+        self.start_session_pending(launch, prompt, options).await
+    }
+
+    async fn start_session_pending(
+        &self,
+        launch: PendingLaunch<'_>,
+        prompt: &str,
+        options: StartSessionOptions,
+    ) -> ExecutionOperationResult<()> {
         let run = RunAgentTurnOptions {
             raw_command: options.raw_command,
             images: options.images,
@@ -159,7 +213,7 @@ impl RegisteredTurnRunner {
             ..Default::default()
         };
         self.start(
-            chat,
+            launch,
             prompt,
             run,
             options.dispatch_deadline,
@@ -170,12 +224,13 @@ impl RegisteredTurnRunner {
 
     async fn start(
         &self,
-        chat: &str,
+        launch: PendingLaunch<'_>,
         prompt: &str,
         options: RunAgentTurnOptions,
         deadline: Option<f64>,
         on_context: Option<crate::session_types::ContextPreparationListener>,
     ) -> ExecutionOperationResult<()> {
+        let chat = launch.chat;
         let mut state = DispatchingRun::default();
         let result = async {
             Self::assert_admission(&options)?;
@@ -183,9 +238,11 @@ impl RegisteredTurnRunner {
                 let limit = number_to_string(self.options.max_sessions);
                 return Err(DomainError::new(ErrorCode::SESSION_LIMIT, format!("Session limit reached ({limit}). Wait for existing sessions to complete or increase GARCON_MAX_SESSIONS."), 429, true).into());
             }
-            let adoption = self.ensure_adopted(chat, &options).await;
+            let adoption = self.ensure_adopted(&launch, &options).await;
             microtask_hop().await;
             adoption?;
+            let pin = self.pin_for_launch(&launch).await?;
+            Self::assert_admission(&options)?;
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
@@ -193,8 +250,11 @@ impl RegisteredTurnRunner {
             let prepared = self.transcript().prepare_prompt(chat, prompt, &options, deadline).await?;
             Self::assert_admission(&options)?;
             let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, raw_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
+            launch.require_prepared_view(&view_id)?;
             let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, Some(&view_id))?;
             state.id = Some(run_id.clone());
+            drop(pin);
+            drop(launch);
             Self::assert_admission(&options)?;
             let on_compaction = || {
                 Self::assert_admission(&options)?;
@@ -244,14 +304,32 @@ impl RegisteredTurnRunner {
 
     async fn resume(
         &self,
-        chat: &str,
+        launch: PendingLaunch<'_>,
         prompt: &str,
         options: RunAgentTurnOptions,
         entry: ChatRegistryEntry,
         agent_session_id: String,
     ) -> ExecutionOperationResult<()> {
+        let chat = launch.chat;
         let mut state = DispatchingRun::default();
         let result = async {
+            let pin = self.pin_for_launch(&launch).await?;
+            Self::assert_admission(&options)?;
+            let current = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
+            if current.agent_ownership_epoch != entry.agent_ownership_epoch
+                || current.agent_id != entry.agent_id
+                || current.executor_id != entry.executor_id
+                || current.agent_session_id.as_deref() != Some(agent_session_id.as_str())
+                || current.project_path != entry.project_path
+            {
+                return Err(DomainError::new(
+                    ErrorCode::STALE_CHAT_OWNERSHIP,
+                    "The chat target changed before resuming execution.",
+                    409,
+                    false,
+                )
+                .into());
+            }
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
             let integration = self
                 .options
@@ -280,6 +358,7 @@ impl RegisteredTurnRunner {
                 return Ok(());
             };
             Self::assert_admission(&options)?;
+            launch.require_prepared_view(&view_id)?;
             let (lease, run_id) = self.begin(
                 chat,
                 &entry,
@@ -288,6 +367,8 @@ impl RegisteredTurnRunner {
                 Some(&view_id),
             )?;
             state.id = Some(run_id.clone());
+            drop(pin);
+            drop(launch);
             let call = sending(&options, None);
             let context = self
                 .context(
@@ -347,18 +428,42 @@ impl RegisteredTurnRunner {
         })
     }
 
+    fn capture_launch<'a>(&self, chat: &'a str) -> ExecutionOperationResult<PendingLaunch<'a>> {
+        Ok(PendingLaunch {
+            chat,
+            ledger: LaunchLedger::Unpinned(self.options.ledger.capture_chat_key(chat)?),
+        })
+    }
+
+    async fn pin_for_launch(
+        &self,
+        launch: &PendingLaunch<'_>,
+    ) -> ExecutionOperationResult<Option<LedgerPin>> {
+        match &launch.ledger {
+            LaunchLedger::Unpinned(key) => Ok(Some(self.options.ledger.ensure_open_pinned(key).await?)),
+            LaunchLedger::Prepared(_) => Ok(None),
+        }
+    }
+
     async fn ensure_adopted(
         &self,
-        chat: &str,
+        launch: &PendingLaunch<'_>,
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
-        self.options
-            .adoption
-            .ensure(
-                chat,
-                admission_signal(options).map(garcon_ledger::store::TranscriptReadSignal::new),
-            )
-            .await?;
+        let adoption = &self.options.adoption;
+        match &launch.ledger {
+            LaunchLedger::Unpinned(key) => {
+                adoption
+                    .ensure(
+                        key,
+                        admission_signal(options).map(garcon_ledger::store::TranscriptReadSignal::new),
+                    )
+                    .await?;
+            }
+            LaunchLedger::Prepared(ledger) => {
+                adoption.repair_pinned_existing(&ledger.key, &ledger.pin, &ledger.view)?;
+            }
+        }
         Ok(())
     }
 
@@ -522,19 +627,16 @@ impl RegisteredTurnRunner {
         }
         Err(error)
     }
-}
-
-#[async_trait(?Send)]
-impl AgentTurnRunnerPort for RegisteredTurnRunner {
-    async fn run_agent_turn(
+    async fn run_pending_turn(
         &self,
-        chat: &str,
+        launch: PendingLaunch<'_>,
         prompt: &str,
         mut options: RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
+        let chat = launch.chat;
         let prepare = async {
             Self::assert_admission(&options)?;
-            let adoption = self.ensure_adopted(chat, &options).await;
+            let adoption = self.ensure_adopted(&launch, &options).await;
             // Inline dispatch stops at Bun's adoption await, even for an existing view.
             microtask_hop().await;
             adoption?;
@@ -547,14 +649,41 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
             .filter(|value| !value.is_empty())
             .cloned()
         {
-            self.resume(chat, prompt, options, entry, agent_session_id)
+            self.resume(launch, prompt, options, entry, agent_session_id)
                 .await
         } else {
             options
                 .command_type
                 .get_or_insert(TurnCommandType::AgentRun);
-            self.start(chat, prompt, options, None, None).await
+            self.start(launch, prompt, options, None, None).await
         }
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentTurnRunnerPort for RegisteredTurnRunner {
+    async fn run_agent_turn(
+        &self,
+        chat: &str,
+        prompt: &str,
+        options: RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
+        let launch = self.capture_launch(chat).map_err(execution_setup_failure)?;
+        self.run_pending_turn(launch, prompt, options).await
+    }
+
+    async fn run_prepared_agent_turn(
+        &self,
+        prompt: &str,
+        options: RunAgentTurnOptions,
+        ledger: PreparedTurnLedger,
+    ) -> ExecutionOperationResult<()> {
+        let chat = ledger.key.chat_id.clone();
+        let launch = PendingLaunch {
+            chat: &chat,
+            ledger: LaunchLedger::Prepared(ledger),
+        };
+        self.run_pending_turn(launch, prompt, options).await
     }
 
     async fn capture_steer_target(
@@ -674,23 +803,25 @@ impl ProducerBindingEvents for BindingEvents {
         chat: &str,
         lease: &Rc<dyn TranscriptProducerLease>,
     ) -> ExecutionOperationResult<bool> {
-        if self.owner(chat, lease).is_some()
-            && !lease.closed()
-            && let Some(view) = self.store.current_view(chat)?
-        {
-            self.ledger.append_notice(
-                chat,
-                &view.view_id,
-                TranscriptNoticeInput {
-                    title: Some("Output not delivered"),
-                    content: EXECUTOR_OUTPUT_GAP_NOTICE,
-                    detail: Some(&TranscriptNoticeDetail::PublicationGap),
-                    at: None,
-                },
-            )?;
-            return Ok(true);
-        }
-        Ok(false)
+        in_ledger_callback(|| {
+            if self.owner(chat, lease).is_some()
+                && !lease.closed()
+                && let Some(view) = self.store.existing_current_view(chat)?
+            {
+                self.ledger.append_notice(
+                    chat,
+                    &view.view_id,
+                    TranscriptNoticeInput {
+                        title: Some("Output not delivered"),
+                        content: EXECUTOR_OUTPUT_GAP_NOTICE,
+                        detail: Some(&TranscriptNoticeDetail::PublicationGap),
+                        at: None,
+                    },
+                )?;
+                return Ok(true);
+            }
+            Ok(false)
+        })
     }
 
     fn on_binding_lost(
