@@ -42,7 +42,7 @@ use garcon_ledger::{
         InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
     },
 };
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 use uuid::Uuid;
 
 use crate::{
@@ -82,7 +82,7 @@ pub trait ForkSessions {
 
 pub struct ForkChatService {
     pub registry: Rc<ChatRegistry>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub ledger: Rc<TranscriptLedgerStore>,
     pub ownership: Rc<AgentOwnershipJournal>,
@@ -461,7 +461,7 @@ impl ForkChatService {
 
 struct ForkRollback {
     chat: ChatId,
-    settings: Rc<LocalSettingsStore>,
+    settings: Rc<SettingsStore>,
     ownership: Rc<AgentOwnershipJournal>,
     sessions: Rc<dyn ForkSessions>,
     native: RefCell<Option<NativeForkCleanup>>,
@@ -499,7 +499,7 @@ impl ForkRollback {
 
 pub(crate) async fn inherit_chat_presentation(
     registry: &ChatRegistry,
-    settings: &LocalSettingsStore,
+    settings: &SettingsStore,
     metadata: &Rc<MetadataIndex>,
     chat: &ChatId,
     source: &ChatId,
@@ -527,7 +527,7 @@ pub(crate) async fn inherit_chat_presentation(
 
 async fn rollback_target(
     chat: &ChatId,
-    settings: &LocalSettingsStore,
+    settings: &SettingsStore,
     ownership: &Rc<AgentOwnershipJournal>,
 ) -> ExecutionOperationResult<()> {
     let (order, name) = futures::join!(

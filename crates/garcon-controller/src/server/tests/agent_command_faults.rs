@@ -11,13 +11,14 @@ mod http_start;
 mod http_steer;
 mod ledger_boundary_matrix;
 mod ledger_conformance;
-mod owner_settlement;
 mod project_path_publication;
 pub(super) mod provider;
 mod read_fold_matrix;
 mod registry_session_cache;
 mod resend_restart;
 mod scheduled_start;
+#[cfg(any(target_os = "linux", windows))]
+mod storage_decision_gate;
 mod tickets;
 mod transcript_publication;
 

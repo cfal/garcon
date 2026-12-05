@@ -1,4 +1,3 @@
-use crate::settings::LocalSettingsStore;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use garcon_base::subscription::Subscription;
@@ -6,10 +5,10 @@ use serde_json::json;
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::settings::LocalSettingsStoreOptions;
+use crate::settings::SettingsStoreOptions;
 
-async fn open(root: &Path) -> Rc<LocalSettingsStore> {
-    LocalSettingsStore::open(root.to_str().unwrap(), LocalSettingsStoreOptions::default())
+async fn open(root: &Path) -> Rc<SettingsStore> {
+    SettingsStore::open(root.to_str().unwrap(), SettingsStoreOptions::default())
         .await
         .unwrap()
 }
@@ -24,7 +23,7 @@ fn write_raw(root: &Path, data: Value) {
 
 type TitleEvents = Rc<RefCell<Vec<(String, String)>>>;
 
-fn name_events(store: &Rc<LocalSettingsStore>) -> (TitleEvents, Subscription) {
+fn name_events(store: &Rc<SettingsStore>) -> (TitleEvents, Subscription) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let stop = store.on_change({
         let events = events.clone();

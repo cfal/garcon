@@ -26,7 +26,7 @@ use garcon_ledger::{
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     store::TranscriptReadSignal,
 };
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 
 pub struct CarryoverLaunchContext {
     ledger: Rc<TranscriptLedgerService>,
@@ -37,7 +37,7 @@ pub struct CarryoverLaunchContext {
 impl CarryoverLaunchContext {
     pub fn new(
         ledger: Rc<TranscriptLedgerService>,
-        settings: Rc<LocalSettingsStore>,
+        settings: Rc<SettingsStore>,
         prepared: Rc<PreparedCarryoverStore>,
         fitting: Rc<TokenFittingWorker>,
         agents: Rc<dyn CarryOverCompactionAgents>,
@@ -167,7 +167,7 @@ mod tests {
             let root = workspace.path().to_str().unwrap();
             let store = Rc::new(TranscriptLedgerStore::new(root, Default::default()).unwrap());
             let ledger = Rc::new(TranscriptLedgerService::new(store.clone(), Default::default()));
-            let settings = LocalSettingsStore::open(root, Default::default()).await.unwrap();
+            let settings = SettingsStore::open(root, Default::default()).await.unwrap();
             let view = transcript_view_id("fixture-view").unwrap();
             let draft = |content: &str| LedgerRowDraft {
                 at: "2026-01-01T00:00:00.000Z".into(), provider_meta: None,

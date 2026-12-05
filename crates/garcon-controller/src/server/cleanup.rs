@@ -64,7 +64,7 @@ pub(super) struct ControllerResources {
     #[cfg(test)]
     pub workspace_route_inventory: Vec<(String, bool)>,
     #[cfg(test)]
-    pub clock: Option<std::sync::Arc<dyn garcon_js::Clock + Send + Sync>>,
+    pub clock: Option<Rc<dyn garcon_js::Clock>>,
     #[cfg(test)]
     pub startup_observer: crate::chat_surface::StartupObserver,
     #[cfg(test)]

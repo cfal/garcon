@@ -1,7 +1,7 @@
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
 };
 
@@ -11,18 +11,30 @@ pub(super) struct Browser(TcpStream);
 
 impl Browser {
     pub(super) async fn connect(controller: &Controller) -> Self {
-        let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, controller.address.port()))
-            .await
-            .unwrap();
+        Self::connect_at(
+            (Ipv4Addr::LOCALHOST, controller.address.port()).into(),
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn connect_at(address: SocketAddr, token: Option<&str>) -> Self {
+        let socket = TcpStream::connect(address).await.unwrap();
         let mut browser = Self(socket);
+        let auth = token.map_or_else(String::new, |token| {
+            format!("Authorization: Bearer {token}\r\n")
+        });
         browser
             .0
             .write_all(
-                concat!(
-                    "GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\n",
-                    "Upgrade: websocket\r\nConnection: Upgrade\r\n",
-                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-                    "Sec-WebSocket-Version: 13\r\n\r\n",
+                format!(
+                    concat!(
+                        "GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\n",
+                        "Upgrade: websocket\r\nConnection: Upgrade\r\n",
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+                        "Sec-WebSocket-Version: 13\r\n{}\r\n",
+                    ),
+                    auth
                 )
                 .as_bytes(),
             )
@@ -37,6 +49,10 @@ impl Browser {
     }
 
     pub(super) async fn send(&mut self, value: Value) {
+        Self::send_to(&mut self.0, value).await;
+    }
+
+    pub(super) async fn send_to(stream: &mut (impl AsyncWrite + Unpin), value: Value) {
         let payload = serde_json::to_vec(&value).unwrap();
         let len = u16::try_from(payload.len()).unwrap();
         let mask = [1, 2, 3, 4];
@@ -54,19 +70,28 @@ impl Browser {
                 .enumerate()
                 .map(|(i, byte)| byte ^ mask[i % 4]),
         );
-        self.0.write_all(&frame).await.unwrap();
+        stream.write_all(&frame).await.unwrap();
     }
 
-    pub(super) async fn receive(&mut self) -> Value {
-        assert_eq!(self.0.read_u8().await.unwrap(), 0x81);
-        let length = match self.0.read_u8().await.unwrap() {
-            126 => usize::from(self.0.read_u16().await.unwrap()),
-            127 => usize::try_from(self.0.read_u64().await.unwrap()).unwrap(),
+    async fn receive(&mut self) -> Value {
+        Self::receive_from(&mut self.0).await
+    }
+
+    pub(super) async fn receive_from(stream: &mut (impl AsyncRead + Unpin)) -> Value {
+        assert_eq!(stream.read_u8().await.unwrap(), 0x81);
+        let length = match stream.read_u8().await.unwrap() {
+            126 => usize::from(stream.read_u16().await.unwrap()),
+            127 => usize::try_from(stream.read_u64().await.unwrap()).unwrap(),
             n => usize::from(n),
         };
         let mut payload = vec![0; length];
-        self.0.read_exact(&mut payload).await.unwrap();
+        stream.read_exact(&mut payload).await.unwrap();
         garcon_js::json::from_slice_in_transcript_envelope(&payload).unwrap()
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn into_stream(self) -> TcpStream {
+        self.0
     }
 
     pub(super) async fn next_matching(&mut self, types: &[&str]) -> Value {
@@ -178,7 +203,7 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                 .enumerate()
                 {
                     f.ledger
-                        .append_chat_row_for_test(
+                        .append_chat_row(
                             CHAT,
                             AppendChatRowInput {
                                 view_id: &f.view,
@@ -222,6 +247,112 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
             .await
             .unwrap();
             f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
+    use futures::poll;
+    use garcon_ledger::service::{TranscriptCommitEvent, TranscriptCommitWork};
+
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::open(false).await;
+            timeout(WAIT, async {
+                let wiring = f.controller.chats().wiring_for_test().clone();
+                let mut a = Browser::connect(&f.controller).await;
+                let mut b = Browser::connect(&f.controller).await;
+                for browser in [&mut a, &mut b] {
+                    browser.send(json!({
+                        "type": "chat-subscribe", "chatId": CHAT, "clientRequestId": "subscribe",
+                        "transcriptViewId": f.view.as_str(), "afterOrdinal": 0,
+                    })).await;
+                    let subscribed = browser.next_matching(&["chat-subscribed", "client-request-error"]).await;
+                    assert_eq!(subscribed["type"], "chat-subscribed", "{subscribed}");
+                    assert_eq!(subscribed["throughOrdinal"], 0);
+                }
+                let (entered, holding) = oneshot::channel();
+                let (release, held) = oneshot::channel();
+                wiring.schedule_chat_task_for_test(CHAT, async move {
+                    entered.send(()).unwrap();
+                    held.await.unwrap();
+                    Ok(())
+                });
+                holding.await.unwrap();
+                let observed = Rc::new(Cell::new(0));
+                let _observer = f.ledger.subscribe(Rc::new({
+                    let observed = observed.clone();
+                    move |event| {
+                        if matches!(event.as_ref(), TranscriptCommitEvent::Rows { chat_id, .. } if chat_id == CHAT) {
+                            observed.set(observed.get() + 1);
+                            return TranscriptCommitWork::Complete(Err("synthetic observer error".into()));
+                        }
+                        TranscriptCommitWork::Complete(Ok(()))
+                    }
+                }));
+                let (status, _, receipt) = f.http("POST", "rows", json!({
+                    "chatId": CHAT, "transcriptViewId": f.view.as_str(),
+                    "clientRequestId": "before-seal", "clientMessageId": "committed-before-seal",
+                    "presentation": {"style": "notice"}, "format": "plain", "disclosure": "expanded",
+                    "content": "Synthetic committed row",
+                })).await;
+                assert_eq!(status, 200, "{receipt}");
+                assert_eq!(receipt["ordinal"], 1);
+                let db = rusqlite::Connection::open_with_flags(
+                    &f.db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                ).unwrap();
+                let row: (String, i64, String, String) = db.query_row(
+                    "SELECT view_id, ordinal, client_message_id, payload_json FROM transcript_rows",
+                    [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                ).unwrap();
+                assert_eq!(row.0, f.view.as_str());
+                assert_eq!(row.1, 1);
+                assert_eq!(row.2, "committed-before-seal");
+                assert!(row.3.contains("Synthetic committed row"));
+                drop(db);
+                f.ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+                let mut fanout = wiring.capture_commit_fanout(CHAT);
+                assert!(poll!(&mut fanout).is_pending());
+                wiring.notify_chat_preambles_invalidated(&ChatId::parse_str(CHAT).unwrap(), 741);
+                let (checked, published_while_open) = oneshot::channel();
+                wiring.schedule_chat_task_for_test(CHAT, {
+                    let store = f.store.clone();
+                    async move {
+                        assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
+                        checked.send(()).unwrap();
+                        Ok(())
+                    }
+                });
+                let surface = f.controller.resources.chats.take().unwrap();
+                let quiesced = surface.quiesce_execution();
+                let mut dispose = Box::pin(surface.dispose(quiesced));
+                assert!(poll!(&mut dispose).is_pending());
+                assert!(poll!(&mut fanout).is_pending());
+                release.send(()).unwrap();
+                let (result, ()) = tokio::join!(dispose, async {
+                    for browser in [&mut a, &mut b] {
+                        let types = ["chat-messages", "chat-preambles-invalidated"];
+                        let frame = browser.next_matching(&types).await;
+                        assert_eq!(frame["type"], "chat-messages", "{frame}");
+                        assert_eq!(frame["chatId"], CHAT);
+                        assert_eq!(frame["transcriptViewId"], f.view.as_str());
+                        assert_eq!(frame["firstOrdinal"], 1);
+                        assert_eq!(frame["lastOrdinal"], 1);
+                        assert_eq!(frame["messages"][0]["message"]["content"], "Synthetic committed row");
+                        let sentinel = browser.next_matching(&types).await;
+                        assert_eq!(sentinel["type"], "chat-preambles-invalidated", "{sentinel}");
+                        assert_eq!(sentinel["chatId"], CHAT);
+                        assert_eq!(sentinel["revision"], 741);
+                    }
+                    fanout.await;
+                    published_while_open.await.unwrap();
+                });
+                result.unwrap();
+                assert_eq!(observed.get(), 1);
+                assert!(f.store.high_watermark(CHAT).is_err());
+            }).await.unwrap();
+            f.controller.shutdown().await.unwrap();
         })
         .await;
 }

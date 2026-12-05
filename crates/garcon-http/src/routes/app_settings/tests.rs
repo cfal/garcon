@@ -58,14 +58,14 @@ impl AppSettingsHost for Host {
 
 struct Fixture {
     root: tempfile::TempDir,
-    store: Rc<LocalSettingsStore>,
+    store: Rc<SettingsStore>,
     registry: Rc<ChatRegistry>,
 }
 
 impl Fixture {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let store = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+        let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
             .await
             .unwrap();
         let registry = ChatRegistry::open(root.path()).await.unwrap();
@@ -223,10 +223,9 @@ async fn deletes_a_saved_search_by_id() {
             .await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body, json!({"success":true}));
-            let reopened =
-                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                    .await
-                    .unwrap();
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
             assert!(reopened.saved_searches().is_empty());
         })
         .await;

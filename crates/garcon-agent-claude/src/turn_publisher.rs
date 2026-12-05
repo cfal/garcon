@@ -29,6 +29,7 @@ impl ClaudeTurnPublisher {
             AgentRuntimeEvent::Permission { .. } => "permission",
             AgentRuntimeEvent::RunEnded { .. } => "run-ended",
             AgentRuntimeEvent::Steerable => "steerable",
+            AgentRuntimeEvent::PublicationGap => "publication-gap",
         };
         if let Err(report) = contain_sync("claude.turn.publish", || (turn.operation.publish)(event))
         {

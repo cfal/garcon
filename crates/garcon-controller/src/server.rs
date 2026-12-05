@@ -16,7 +16,6 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use garcon_base::event_loop::report_slow_steps;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
@@ -69,12 +68,12 @@ use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::SystemClock;
 use garcon_stores::auth::passwords::BunPasswords;
-use garcon_stores::auth::service::LocalAuthService;
+use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
-use garcon_stores::telegram_settings_store::LocalTelegramSettingsStore;
+use garcon_stores::telegram_settings_store::TelegramSettingsStore;
 use garcon_stores::tickets::{service::TicketServiceOptions, setup::prepare_tickets};
 use tokio_util::sync::CancellationToken;
 
@@ -499,16 +498,15 @@ async fn bind_controller(
     let activities = &resources.activities;
     let instance_id = uuid::Uuid::new_v4().to_string();
     open_workspace(lease.workspace_dir()).await?;
-    let shared_clock: Arc<dyn garcon_js::Clock + Send + Sync> = Arc::new(SystemClock);
+    let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
     #[cfg(test)]
-    let shared_clock = resources.clock.take().unwrap_or(shared_clock);
-    let clock: Rc<dyn garcon_js::Clock> = Rc::new(shared_clock.clone());
-    let store = AuthAccountStore::open(&config.config_dir, shared_clock.clone()).await?;
-    let auth = Rc::new(LocalAuthService::new(
+    let clock = resources.clock.take().unwrap_or(clock);
+    let store = AuthAccountStore::open(&config.config_dir, clock.clone()).await?;
+    let auth = Rc::new(AuthService::new(
         store,
-        AuthTokens::new(config.jwt_token_expiry.clone(), shared_clock.clone()),
-        Arc::new(BunPasswords),
-        shared_clock.clone(),
+        AuthTokens::new(config.jwt_token_expiry.clone(), clock.clone()),
+        Rc::new(BunPasswords),
+        clock.clone(),
     ));
     let auth_routes = resources.auth_routes.insert(AuthRoutes::new(
         auth.clone(),
@@ -522,8 +520,7 @@ async fn bind_controller(
     let providers = resources
         .providers
         .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
-    let telegram =
-        Rc::new(LocalTelegramSettingsStore::open(&config.config_dir, shared_clock).await?);
+    let telegram = Rc::new(TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?);
     let canvases = resources.canvases.insert(CanvasStore::new(
         &lease.workspace_dir().to_string_lossy(),
         clock.clone(),
@@ -820,7 +817,7 @@ async fn bind_controller(
             server_instance_id: Some(instance_id.clone()),
             shutting_down: shutting_down.clone(),
         },
-        Rc::new(HttpAuthentication::new(auth.shared())),
+        Rc::new(HttpAuthentication::new(auth)),
     )
     .with_activity_tracker(activities.clone())
     .with_workspace_writes(chats.http_workspace_writes.clone())
@@ -926,7 +923,7 @@ mod tests {
     use crate::config::{ConfigEnvironment, parse_server_config};
     use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
     use garcon_ipc::{Endpoint, RuntimeKind};
-    use garcon_stores::settings::{LocalSettingsStore, LocalSettingsStoreOptions};
+    use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
     use serde_json::Value;
     use tokio::fs;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -2112,7 +2109,7 @@ mod tests {
 
             fs::create_dir_all(&config.workspace_dir).await.unwrap();
             open_workspace(Path::new(&config.workspace_dir)).await.unwrap();
-            let settings = LocalSettingsStore::open(&config.workspace_dir, LocalSettingsStoreOptions::default()).await.unwrap();
+            let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
             settings.save_settings(&serde_json::json!({
                 "ui":{"appIdentity":{"title":"  Tool & <Team>  "}},
                 "remoteSettingsVersion": 19,

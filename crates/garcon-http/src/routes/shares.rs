@@ -29,7 +29,7 @@ use garcon_js::{
 };
 use garcon_ledger::{store::TranscriptReadSignal, view_reader::TranscriptViewReader};
 use garcon_stores::{
-    settings::LocalSettingsStore,
+    settings::SettingsStore,
     shares::{SharePublication, ShareSnapshotHeader, ShareStore, SharedChatMessages},
 };
 use http::{
@@ -59,7 +59,7 @@ const MAX_SHARED_CHAT_PAGE_SIZE: u64 = 200;
 pub struct ShareApiRoutes {
     pub shares: Rc<ShareStore>,
     pub registry: Rc<ChatRegistry>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub transcripts: Rc<TranscriptViewReader>,
     pub base_path: String,

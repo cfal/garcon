@@ -29,11 +29,6 @@ impl KeyedLock {
         Self::default()
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn contenders_for_test(&self, key: &str) -> usize {
-        self.registry().get(key).map_or(0, |slot| slot.contenders)
-    }
-
     pub async fn run_exclusive<T, F, Fut>(
         &self,
         key: &str,
@@ -47,8 +42,7 @@ impl KeyedLock {
         self.run_exclusive_until(key, work, signal, None).await
     }
 
-    /// Cancels acquisition only; once work begins, neither signal releases the key.
-    pub async fn run_exclusive_until<T, F, Fut>(
+    pub(crate) async fn run_exclusive_until<T, F, Fut>(
         &self,
         key: &str,
         work: F,

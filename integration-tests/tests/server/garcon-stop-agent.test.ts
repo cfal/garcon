@@ -152,6 +152,22 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await fixture.client.waitForProcessing(parent, false, { afterIndex: terminalCursor });
     if (remove) {
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === child)).toBe(false);
+      const answerEvent = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
+          && event.messages.some(({ message }) => message.type === 'assistant-message'
+            && message.content === 'Synthetic terminal observed.'),
+        'parent reply to interrupted child result', { afterIndex: terminalCursor },
+      );
+      const answer = answerEvent.messages.find(({ message }) => message.type === 'assistant-message'
+        && message.content === 'Synthetic terminal observed.')!;
+      const span = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
+          && event.transcriptViewId === answerEvent.transcriptViewId && event.lastOrdinal > answer.ordinal
+          && event.turnId !== undefined,
+        'identified parent terminal row', { afterIndex: terminalCursor },
+      );
+      expect(await fixture.client.waitForTurnTerminal(parent, span.turnId!, { afterIndex: terminalCursor }))
+        .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
       return;
     }
 

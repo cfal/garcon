@@ -315,7 +315,7 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub(crate) fn append_chat_row(
+    pub fn append_chat_row(
         &self,
         chat_id: &str,
         request: AppendChatRowRequest<'_>,
@@ -360,31 +360,12 @@ impl TranscriptLedgerStore {
                 }
                 .into());
             }
-            let row = garcon_base::panic_containment::contain_sync("ledger.cli_row.commit", || {
-                let row = append_notice(entry, request.view_id, &encoded)?;
-                garcon_base::panic_containment::test_fault::maybe_panic(
-                    "ledger.cli_row.after_commit",
-                );
-                Ok::<_, Box<dyn std::error::Error>>(row)
-            })
-            .map_err(|report| {
-                report.log(&*LOGGER, "chat row commit did not return a definite result");
-                std::io::Error::other("indeterminate chat row commit")
-            })??;
+            let row = append_notice(entry, request.view_id, &encoded)?;
             Ok(AppendChatRowResult {
                 row,
                 inserted: true,
             })
         })
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn append_chat_row_for_test(
-        &self,
-        chat_id: &str,
-        request: AppendChatRowRequest<'_>,
-    ) -> LedgerResult<AppendChatRowResult> {
-        self.append_chat_row(chat_id, request)
     }
 
     pub fn append_selection_change_notice(
@@ -549,6 +530,11 @@ impl TranscriptLedgerStore {
     pub fn checkpoint_for_handoff(&self, chat_id: &str) -> LedgerResult<LedgerCheckpoint> {
         self.write(chat_id, |entry| {
             let current = require_current(entry)?;
+            #[cfg(feature = "test-support")]
+            let timing = crate::storage_gate::enter_io(
+                crate::storage_gate::IoKind::FullCheckpoint,
+                &entry.db,
+            );
             let checkpoint = run_query(|| {
                 entry
                     .db
@@ -560,7 +546,12 @@ impl TranscriptLedgerStore {
                         ))
                     })
                     .optional()
-            })?;
+            });
+            #[cfg(feature = "test-support")]
+            if let Some(timing) = timing {
+                timing.finish(matches!(checkpoint, Ok(Some((0, log, done))) if log == done));
+            }
+            let checkpoint = checkpoint?;
             let Some((busy_frames, log_frames, checkpointed_frames)) = checkpoint else {
                 return Err(
                     LedgerError::Schema("Transcript checkpoint returned no result".into()).into(),
@@ -809,9 +800,15 @@ fn append_notice(
 ) -> LedgerResult<LedgerRow> {
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
-    run_transaction(&entry.db, || {
-        insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
-    })?;
+    let append = || {
+        run_transaction(&entry.db, || {
+            insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
+        })
+    };
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::around_append(&rows[0], append)?;
+    #[cfg(not(feature = "test-support"))]
+    append()?;
     entry.next_ordinal += 1;
     // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))

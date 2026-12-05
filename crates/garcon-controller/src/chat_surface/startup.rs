@@ -36,7 +36,6 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    chat_owner::{ChatRowWorkflow, ChatSupervisor},
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
@@ -68,7 +67,7 @@ use garcon_stores::{
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
     preambles::store::PreambleStore,
-    settings::LocalSettingsStore,
+    settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -142,7 +141,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) routes: RouteMap<Route>,
     pub(crate) fork_handoff: ForkHandoffRoutes,
     pub(crate) search_routes: RouteMap<Route>,
-    pub(crate) settings: Rc<LocalSettingsStore>,
+    pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) boards: Rc<ChatBoardService>,
@@ -152,7 +151,6 @@ pub(crate) struct StartedChatSurface {
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
-    chat_rows: Rc<ChatRowWorkflow>,
     agent_commands: Rc<AgentCommandRuntime>,
     agent_command_subscriptions: Option<[Subscription; 2]>,
     clear: Rc<TranscriptClearService>,
@@ -350,44 +348,30 @@ pub(crate) async fn start_chat_surface(
     let store = opened.storage.transcript.store.clone();
     let order_tasks = TaskTracker::new();
     let cancel_order_lock_waits = CancellationToken::new();
-    let chat_rows = ledger.take_ledger_writer().map(|writer| {
-        Rc::new(ChatRowWorkflow::new(
-            Rc::new(ChatSupervisor::new(
-                chats.clone(),
-                opened.ownership.clone(),
-                writer,
-            )),
-            execution.adoption.clone(),
-            opened.chat_mutation_lock.clone(),
-        ))
-    });
-    let surface = chat_rows
-        .ok_or_else(|| "chat ledger writer already assigned".into())
-        .and_then(|chat_rows| {
-            ChatReadStartup {
-                artifacts: artifacts.clone(),
-                fitting: opened.carryover.fitting.clone(),
-                registry: chats.clone(),
-                settings: settings.clone(),
-                transcript: opened.storage.transcript,
-                adoption: execution.adoption.clone(),
-                metadata: opened.metadata.clone(),
-                metadata_source: opened.metadata_source,
-                chat_rows,
-                server_instance_id: instance_id,
-                clock: clock.clone(),
-                logger: logger.clone(),
-                ports: ChatReadPorts {
-                    agents: execution.registry.clone(),
-                    directory: execution.directory.clone(),
-                    archived_logical_count,
-                    execution: execution.queries.clone(),
-                    executors: execution.manager.clone(),
-                    notify_operational_notice,
-                },
-            }
-            .compose()
-        });
+    let surface = ChatReadStartup {
+        artifacts: artifacts.clone(),
+        fitting: opened.carryover.fitting.clone(),
+        registry: chats.clone(),
+        settings: settings.clone(),
+        transcript: opened.storage.transcript,
+        adoption: execution.adoption.clone(),
+        ownership_journal: opened.ownership.clone(),
+        metadata: opened.metadata.clone(),
+        metadata_source: opened.metadata_source,
+        chat_mutation_lock: opened.chat_mutation_lock.clone(),
+        server_instance_id: instance_id,
+        clock: clock.clone(),
+        logger: logger.clone(),
+        ports: ChatReadPorts {
+            agents: execution.registry.clone(),
+            directory: execution.directory.clone(),
+            archived_logical_count,
+            execution: execution.queries.clone(),
+            executors: execution.manager.clone(),
+            notify_operational_notice,
+        },
+    }
+    .compose();
     let terminals = TerminalController::new(execution.manager.clone());
     let bound = async {
         let surface = surface?;
@@ -649,7 +633,6 @@ pub(crate) async fn start_chat_surface(
         chats,
         ownership: opened.ownership,
         ledger,
-        chat_rows: surface.chat_rows,
         agent_commands,
         agent_command_subscriptions: None,
         clear,
@@ -887,7 +870,6 @@ impl StartedChatSurface {
         self.execution.start_commands.cancel_title_generation();
         self.agent_commands.shutdown();
         self.http_workspace_writes.close();
-        self.chat_rows.seal_offers();
         self.startup_tasks.close();
         self.carryover.quiesce();
         let metadata = self.metadata.clone();
@@ -904,11 +886,6 @@ impl StartedChatSurface {
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn chat_rows_for_test(&self) -> &ChatRowWorkflow {
-        &self.chat_rows
     }
 
     #[cfg(test)]
@@ -1028,7 +1005,6 @@ impl StartedChatSurface {
         }
         .wait(timeout, &mut error, self.logger.as_ref())
         .await;
-        self.chat_rows.seal_and_drain().await;
         for persistence in self.persistence() {
             persistence.seal();
         }
@@ -1121,7 +1097,6 @@ impl StartedChatSurface {
 
     async fn drain_command_producers(&self) -> ExecutorResult<()> {
         self.order_tasks.close();
-        self.chat_rows.drain().await;
         self.http_workspace_writes.wait().await;
         self.order_tasks.wait().await;
         self.startup_tasks.wait().await;
@@ -1151,7 +1126,6 @@ impl StartedChatSurface {
         // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
         self.parents.drain().await;
         self.execution.chat_tags.drain().await;
-        self.chat_rows.drain().await;
         self.ledger.drain_commit_notifications().await;
         self.chats.drain().await;
         self.wiring.wait_for_idle().await

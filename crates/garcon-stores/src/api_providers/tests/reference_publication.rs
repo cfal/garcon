@@ -10,7 +10,7 @@ use tokio::time::timeout;
 use crate::{
     api_providers::store::{CreateApiProviderInput, StoredApiProvider},
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
-    settings::{LocalSettingsStore, LocalSettingsStoreOptions},
+    settings::{SettingsStore, SettingsStoreOptions},
 };
 
 use super::*;
@@ -55,7 +55,7 @@ struct Fixture {
     store: Rc<ApiProviderStore>,
     writer: Rc<GatedWriter>,
     provider: StoredApiProvider,
-    settings: Rc<LocalSettingsStore>,
+    settings: Rc<SettingsStore>,
     schedules: Rc<ScheduledPromptStore>,
 }
 
@@ -91,9 +91,9 @@ impl Fixture {
             let store = store.clone();
             move |next, current| store.retain_references(next, current)
         });
-        let settings = LocalSettingsStore::open(
+        let settings = SettingsStore::open(
             workspace.to_str().unwrap(),
-            LocalSettingsStoreOptions {
+            SettingsStoreOptions {
                 retain_provider_references: Some(retain.clone()),
                 ..Default::default()
             },

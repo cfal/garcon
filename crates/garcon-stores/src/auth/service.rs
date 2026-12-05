@@ -1,13 +1,11 @@
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::Future;
-use std::ops::Deref;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::microtask_hop;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
-use garcon_base::subscription::Subscription;
 use garcon_contract::auth::{
     AuthSessionResponse, AuthUser, parse_change_password_request, parse_change_username_request,
     parse_login_request, parse_register_request,
@@ -20,107 +18,22 @@ use tokio_util::sync::CancellationToken;
 use super::passwords::Passwords;
 use super::sessions::AuthBrowserSession;
 use super::store::{
-    AuthAccount, AuthAccountStore, AuthListener, AuthSnapshot, AuthSnapshotChangedError,
-    LocalAuthListeners, account_already_configured,
+    AuthAccount, AuthAccountStore, AuthSnapshot, AuthSnapshotChangedError,
+    account_already_configured,
 };
 use super::token::{AuthTokens, VerifiedAuthClaims};
 
 type BoxError = Box<dyn Error>;
 
 pub struct AuthService {
-    pub store: Arc<AuthAccountStore>,
+    pub store: Rc<AuthAccountStore>,
     pub tokens: AuthTokens,
-    passwords: Arc<dyn Passwords>,
-    clock: Arc<dyn Clock + Send + Sync>,
-    admission: Mutex<Admission>,
+    passwords: Rc<dyn Passwords>,
+    clock: Rc<dyn Clock>,
+    active: Cell<usize>,
+    changing: Cell<bool>,
+    changes: RefCell<Vec<i64>>,
     logger: ScopedLogger,
-}
-
-#[derive(Default)]
-struct Admission {
-    active: usize,
-    changing: bool,
-    changes: Vec<i64>,
-}
-
-pub struct LocalAuthService {
-    service: Arc<AuthService>,
-    listeners: LocalAuthListeners,
-}
-
-impl LocalAuthService {
-    pub fn new(
-        store: Arc<AuthAccountStore>,
-        tokens: AuthTokens,
-        passwords: Arc<dyn Passwords>,
-        clock: Arc<dyn Clock + Send + Sync>,
-    ) -> Self {
-        store.bind_local_effects();
-        Self {
-            service: Arc::new(AuthService::new(store, tokens, passwords, clock)),
-            listeners: LocalAuthListeners::default(),
-        }
-    }
-
-    pub fn shared(&self) -> Arc<AuthService> {
-        self.service.clone()
-    }
-
-    pub fn on_change(&self, listener: Rc<AuthListener>) -> Subscription {
-        self.listeners.subscribe_unique(listener)
-    }
-
-    pub async fn login(
-        &self,
-        value: &Value,
-        signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
-        self.service
-            .login_with_hooks(value, signal, Some(&self.listeners))
-            .await
-    }
-
-    pub async fn register(
-        &self,
-        value: &Value,
-        signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
-        self.service
-            .register_with_hooks(value, signal, Some(&self.listeners))
-            .await
-    }
-
-    pub async fn change_credentials(
-        &self,
-        operation: CredentialOperation,
-        principal: &VerifiedAuthClaims,
-        read: impl Future<Output = Result<Value, BoxError>>,
-        signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
-        self.service
-            .change_credentials_with_hooks(
-                operation,
-                principal,
-                read,
-                signal,
-                Some(&self.listeners),
-            )
-            .await
-    }
-
-    pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> Result<(), BoxError> {
-        self.store
-            .revoke_session_with_hooks(owner_key, session_id, Some(&self.listeners))
-            .await
-    }
-}
-
-impl Deref for LocalAuthService {
-    type Target = AuthService;
-
-    fn deref(&self) -> &AuthService {
-        &self.service
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -138,22 +51,19 @@ impl CredentialOperation {
     }
 }
 
-struct Active<'a>(&'a Mutex<Admission>);
+struct Active<'a>(&'a Cell<usize>);
 
 impl Drop for Active<'_> {
     fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).active -= 1;
+        self.0.set(self.0.get() - 1);
     }
 }
 
-struct Changing<'a>(&'a Mutex<Admission>);
+struct Changing<'a>(&'a Cell<bool>);
 
 impl Drop for Changing<'_> {
     fn drop(&mut self) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .changing = false;
+        self.0.set(false);
     }
 }
 
@@ -217,17 +127,19 @@ fn session_response(
 
 impl AuthService {
     pub fn new(
-        store: Arc<AuthAccountStore>,
+        store: Rc<AuthAccountStore>,
         tokens: AuthTokens,
-        passwords: Arc<dyn Passwords>,
-        clock: Arc<dyn Clock + Send + Sync>,
+        passwords: Rc<dyn Passwords>,
+        clock: Rc<dyn Clock>,
     ) -> Self {
         Self {
             store,
             tokens,
             passwords,
             clock,
-            admission: Mutex::default(),
+            active: Cell::new(0),
+            changing: Cell::new(false),
+            changes: RefCell::new(Vec::new()),
             logger: create_logger("auth:service"),
         }
     }
@@ -241,30 +153,18 @@ impl AuthService {
     }
 
     fn admit(&self) -> Result<Active<'_>, DomainError> {
-        let mut admission = self
-            .admission
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if admission.active >= 2 {
+        let active = self.active.get();
+        if active >= 2 {
             return Err(busy());
         }
-        admission.active += 1;
-        Ok(Active(&self.admission))
+        self.active.set(active + 1);
+        Ok(Active(&self.active))
     }
 
     pub async fn login(
         &self,
         value: &Value,
         signal: &CancellationToken,
-    ) -> Result<AuthSessionResponse, BoxError> {
-        self.login_with_hooks(value, signal, None).await
-    }
-
-    async fn login_with_hooks(
-        &self,
-        value: &Value,
-        signal: &CancellationToken,
-        local: Option<&LocalAuthListeners>,
     ) -> Result<AuthSessionResponse, BoxError> {
         let input = parse_login_request(value)?;
         let _admission = self.admit()?;
@@ -278,7 +178,7 @@ impl AuthService {
         {
             return self
                 .store
-                .open_session_with_hooks(&snapshot, local, || {
+                .open_session(&snapshot, || {
                     throw_if_aborted(signal)?;
                     self.new_session(&snapshot)
                 })
@@ -300,15 +200,6 @@ impl AuthService {
         value: &Value,
         signal: &CancellationToken,
     ) -> Result<AuthSessionResponse, BoxError> {
-        self.register_with_hooks(value, signal, None).await
-    }
-
-    async fn register_with_hooks(
-        &self,
-        value: &Value,
-        signal: &CancellationToken,
-        local: Option<&LocalAuthListeners>,
-    ) -> Result<AuthSessionResponse, BoxError> {
         let input = parse_register_request(value)?;
         let _admission = self.admit()?;
         let snapshot = self.store.snapshot().await?;
@@ -317,7 +208,7 @@ impl AuthService {
         }
         let password_hash = self.passwords.hash(&input.password).await?;
         self.store
-            .register_with_hooks(&snapshot, local, || {
+            .register(&snapshot, || {
                 throw_if_aborted(signal)?;
                 let account = AuthAccount {
                     owner_key: input.username.clone(),
@@ -350,35 +241,18 @@ impl AuthService {
         read: impl Future<Output = Result<Value, BoxError>>,
         signal: &CancellationToken,
     ) -> Result<AuthSessionResponse, BoxError> {
-        self.change_credentials_with_hooks(operation, principal, read, signal, None)
-            .await
-    }
-
-    async fn change_credentials_with_hooks(
-        &self,
-        operation: CredentialOperation,
-        principal: &VerifiedAuthClaims,
-        read: impl Future<Output = Result<Value, BoxError>>,
-        signal: &CancellationToken,
-        local: Option<&LocalAuthListeners>,
-    ) -> Result<AuthSessionResponse, BoxError> {
         self.store.assert_healthy()?;
         let now = self.clock.now_ms();
         {
-            let mut admission = self
-                .admission
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            admission
-                .changes
-                .retain(|at| *at > now.saturating_sub(60_000));
-            if admission.changing || admission.changes.len() >= 10 {
+            let mut changes = self.changes.borrow_mut();
+            changes.retain(|at| *at > now.saturating_sub(60_000));
+            if self.changing.get() || changes.len() >= 10 {
                 return Err(busy().into());
             }
-            admission.changes.push(now);
-            admission.changing = true;
+            changes.push(now);
+            self.changing.set(true);
         }
-        let _changing = Changing(&self.admission);
+        let _changing = Changing(&self.changing);
         let value = read.await;
         // Bun keeps the credential guard across even a synchronous rejection from the reader.
         microtask_hop().await;
@@ -448,7 +322,7 @@ impl AuthService {
         }
         let result = self
             .store
-            .commit_with_hooks(&snapshot, local, || {
+            .commit(&snapshot, || {
                 self.account_for_principal(principal, &snapshot)?;
                 throw_if_aborted(signal)?;
                 account.credential_revision += 1;
@@ -494,9 +368,8 @@ impl AuthService {
             .filter(|account| {
                 account.owner_key == identity.owner_key
                     && account.credential_revision == identity.credential_revision
-                    && self.store.is_current_browser(
+                    && self.store.is_session_current(
                         &identity.owner_key,
-                        identity.credential_revision,
                         &identity.session_id,
                         principal.expires_at_ms,
                     )

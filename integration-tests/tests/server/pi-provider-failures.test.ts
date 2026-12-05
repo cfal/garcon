@@ -14,6 +14,7 @@ import {
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import {
   LIVE_TURN_TIMEOUT_MS,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -264,6 +265,7 @@ describe('scripted Pi provider failures', () => {
       const stopped = await fixture.client.stopChat({ clientRequestId: crypto.randomUUID(), chatId });
       expect(stopped.outcome).toBe('interrupt-requested');
       await fixture.client.waitForProcessing(chatId, false, { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS });
+      await waitForInterruptedTurn(fixture.client, chatId, retrying.turnId, cursor);
       expect(fixture.client.eventsSince(cursor)).not.toContainEqual(expect.objectContaining({
         type: 'agent-run-failed', chatId, turnId: retrying.turnId,
       }));

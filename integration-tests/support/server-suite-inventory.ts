@@ -1,12 +1,23 @@
 import type { ExecutionBackend } from './execution-backend.js';
 
+export const PI_SCHEDULE_RESULT_TITLE = 'pi accepts a schedule with explicit selection and receives its private result through its real binary';
+
+export const SERVER_TITLE_PLATFORM_LIMITS = Object.freeze({
+  [PI_SCHEDULE_RESULT_TITLE]: {
+    suite: 'scripted-agent-commands',
+    platform: 'linux',
+    reason: 'The schedule save barrier requires a dynamically linked Linux controller and a C compiler.',
+  },
+} as const);
+
 // New server suites join all three lanes unless an explicit exception is recorded here.
 export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',
   'cli-ipc-grants': 'Exercises the delegated CLI grant and revocation in both remote dial directions.',
-  'cli-row-admission-policy': 'Owns controller-only capacity cases and CLI forwarding through both worker gateways.',
+  'cli-row-admission-policy': 'Exercises Local validation and CLI row publication through both worker gateways.',
   'settings-generation-discovery': 'Uses worker-dials for Local discovery and browser-only generation route checks.',
+  'settings-write-error': 'Uses a Linux Local controller and restart to verify failed settings persistence.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
   'workspace-writes-shutdown': 'Native-only controlled shutdown across the private listener and both gateway dial directions.',

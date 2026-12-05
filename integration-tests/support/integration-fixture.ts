@@ -116,6 +116,8 @@ export interface IntegrationFixtureOptions {
   ) => Record<string, string>;
   redactSensitiveDiagnostics?: boolean;
   serverEnvironment?: Record<string, string>;
+  /** Applied only to the controller process, including when it hosts Local. */
+  controllerEnvironment?: Record<string, string>;
   // Applied only on the machine hosting the selected executor, including Local.
   executorEnvironment?: Record<string, string>;
   namedWorkspace?: string;
@@ -387,6 +389,9 @@ export class IntegrationFixture {
             ...await options.prepareRemoteController(dirs),
           };
         }
+      }
+      controllerEnvironment = { ...controllerEnvironment, ...options.controllerEnvironment };
+      if (backendKind !== 'in-process') {
         assertDistinctOpenCodeStatePaths(
           isolatedEnvironment(dirs.home, controllerEnvironment),
           isolatedEnvironment(executionDirs.home, executionEnvironment),

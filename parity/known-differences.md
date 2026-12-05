@@ -1411,6 +1411,26 @@ Fresh samples at `12a8eb31d` on Local and `f43a31e46` on the dial lanes
 | Controller-dials | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF |
 | Worker-dials | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | GIF, PNG |
 
+## Provider Request Limits
+
+The native producer adapter caps pending permissions and questions at 16 per
+chat. The reference has no per-chat cap. On Local and remote, native denies
+excess requests through the provider's ordinary response path without
+publishing their permission lifecycle, and shows one notice per operation.
+The same denial applies if the integration's 4,096-response budget is full.
+This bounds permission publication before it enters the controller or worker
+queues without changing upstream response semantics.
+
+In OpenCode 1.19.6, denying a question leaves the other questions actionable
+but by default stops further model sampling after those tools settle.
+Rejecting an approval rejects the other approvals in that native session.
+The visible approvals remain until Garcon cancels them at turn settlement.
+The approved native bound is exercised in the
+[scripted OpenCode limit suite](../integration-tests/tests/server/opencode-scripted-permission-limit.test.ts).
+Antigravity 1.5.13 can end a command batch after either an ACP reject choice
+or a cancelled response, including when only the first tool had already
+asked for permission.
+
 [ADR-028]: ../docs/rust/DECISIONS.md#adr-028-the-manager-approves-known-differences-that-are-clear-bugs
 [ADR-029]: ../docs/rust/DECISIONS.md#adr-029-three-differences-from-the-original-are-accepted
 [RULES: Errors]: ../docs/rust/RULES.md#errors

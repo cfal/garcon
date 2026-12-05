@@ -14,7 +14,7 @@ use garcon_contract::auth::{
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::SystemClock;
 use garcon_stores::auth::service::{
-    CredentialOperation, LocalAuthService, invalid_principal, throw_if_aborted,
+    AuthService, CredentialOperation, invalid_principal, throw_if_aborted,
 };
 use garcon_stores::auth::token::VerifiedAuthClaims;
 use http::header::{CACHE_CONTROL, HeaderValue, RETRY_AFTER};
@@ -31,7 +31,7 @@ use crate::listener::HttpRequest;
 use crate::rate_limit::{InvalidRateLimits, RateLimited, RateLimiter, RateLimits};
 
 pub struct AuthRoutes {
-    service: Rc<LocalAuthService>,
+    service: Rc<AuthService>,
     disabled: bool,
     readers: AuthBodyReaders,
     login_limiter: Rc<RateLimiter>,
@@ -52,7 +52,7 @@ impl Drop for ActiveLogout<'_> {
 
 impl AuthRoutes {
     pub fn new(
-        service: Rc<LocalAuthService>,
+        service: Rc<AuthService>,
         disabled: bool,
         trust_proxy: bool,
     ) -> Result<Rc<Self>, InvalidRateLimits> {
@@ -248,7 +248,7 @@ impl AuthRoutes {
             })?;
         throw_if_aborted(request.body().cancellation())?;
         context.assert_workspace_write()?;
-        self.service
+        store
             .revoke_session(&claims.identity.owner_key, &claims.identity.session_id)
             .await?;
         Ok(json_response(
