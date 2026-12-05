@@ -155,7 +155,8 @@ mod tests {
     fn send_task_is_cancelled_and_drained_from_another_thread() {
         const WAIT: Duration = Duration::from_secs(10);
         let tasks = TrackedTasks::default();
-        let (entered, started) = std::sync::mpsc::channel();
+        let (entered, started) = oneshot::channel();
+        let (parked, suspended) = std::sync::mpsc::channel();
         let (release, hold) = oneshot::channel();
         thread::scope(|scope| {
             let runner = scope.spawn(|| {
@@ -169,10 +170,15 @@ mod tests {
                         let _ = hold.await;
                         42
                     });
+                    // The current-thread runtime cannot resume this future until
+                    // the spawned task's poll has returned, with the hold still pending.
+                    parked
+                        .send(timeout(WAIT, started).await.unwrap().unwrap())
+                        .unwrap();
                     timeout(WAIT, task).await.unwrap().unwrap()
                 })
             });
-            assert_ne!(started.recv_timeout(WAIT).unwrap(), thread::current().id());
+            assert_eq!(suspended.recv_timeout(WAIT).unwrap(), runner.thread().id());
             tasks.close();
             tasks.cancel();
             // A task bypassing the cancellation wrapper can now return Some(42).
