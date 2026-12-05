@@ -23,6 +23,12 @@ on:
         description: Require the paired Linux and Windows serving gate (also enable capture)
         default: false
         type: boolean
+      lifecycle-stops:
+        description: Ledger lifecycle capture inventory (all, or comma-separated integrated paths; also enable capture and score-serving)
+        type: string
+      lifecycle-inline-control:
+        description: Exact name of one integrated ledger lifecycle hold to restore inline (optional)
+        type: string
       inline-control:
         description: Restore only the selected operation to the loop (negative control)
         default: none
@@ -87,7 +93,7 @@ jobs:
           retention-days: 90
 
   capture-storage-evidence:
-    if: github.event_name == 'workflow_dispatch' && (inputs.capture || inputs.capture-direct || inputs.trace-append-checkpoints)
+    if: github.event_name == 'workflow_dispatch' && (inputs.capture || inputs.capture-direct || inputs.trace-append-checkpoints || inputs.lifecycle-stops != '' || inputs.lifecycle-inline-control != '')
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +104,8 @@ jobs:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       GARCON_GATE_MILESTONE: ${{ inputs.milestone }}
+      GARCON_GATE_LIFECYCLE_STOPS: ${{ inputs.lifecycle-stops }}
+      GARCON_GATE_LIFECYCLE_INLINE_CONTROL: ${{ inputs.lifecycle-inline-control }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,6 +114,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: storage-decision-gate
+      - name: Validate lifecycle capture selection
+        if: inputs.lifecycle-stops != '' || inputs.lifecycle-inline-control != ''
+        env:
+          CAPTURE: ${{ inputs.capture }}
+          SCORE_SERVING: ${{ inputs.score-serving }}
+          INLINE_CONTROL: ${{ inputs.inline-control }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GARCON_GATE_LIFECYCLE_STOPS" && test "$CAPTURE" = true && test "$SCORE_SERVING" = true && test "$INLINE_CONTROL" = none || {
+            echo 'Ledger lifecycle capture requires lifecycle-stops, capture=true, score-serving=true and inline-control=none' >&2
+            exit 1
+          }
       - name: Capture held I/O and warm storage measurements
         if: inputs.capture
         shell: pwsh
@@ -125,14 +146,21 @@ jobs:
             $env:TMPDIR = $scratch.FullName
             $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
           }
-          cargo test --locked --release -p garcon-controller --lib storage_decision_gate::captures_storage_decision_gate -- --ignored --test-threads=1 --nocapture 2>&1 |
+          $captureTest = 'storage_decision_gate::captures_storage_decision_gate'
+          if ($env:GARCON_GATE_LIFECYCLE_STOPS) { $captureTest = 'storage_decision_gate::captures_ledger_lifecycle_gate' }
+          cargo test --locked --release -p garcon-controller --lib $captureTest -- --ignored --test-threads=1 --nocapture 2>&1 |
             Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-gate.log')
           $code = $LASTEXITCODE
           if ($code -ne 0) { exit $code }
-          if (-not (Test-Path $env:GARCON_GATE_OUTPUT)) { throw 'Missing storage gate JSON artifact' }
+          if (-not (Test-Path $env:GARCON_GATE_OUTPUT)) { throw "No storage gate JSON artifact from $captureTest" }
           $artifact = Get-Content -Raw $env:GARCON_GATE_OUTPUT | ConvertFrom-Json
-          if (-not $artifact.complete -or $artifact.held_io.Count -ne 78 -or $artifact.warm_latency.Count -ne 9) {
+          if (-not $artifact.complete -or $artifact.warm_latency.Count -ne 9) {
             throw 'Incomplete storage gate JSON artifact'
+          }
+          if ($env:GARCON_GATE_LIFECYCLE_STOPS) {
+            if ($artifact.ledgerLifecycleGate -ne $true) { throw 'Missing ledger lifecycle capture' }
+          } elseif ($artifact.held_io.Count -ne 78) {
+            throw 'Incomplete serving baseline inventory'
           }
       - name: Capture native direct SQLite measurements
         if: inputs.capture-direct
@@ -235,6 +263,8 @@ jobs:
       - name: Score the paired serving captures
         env:
           INLINE_CONTROL: ${{ inputs.inline-control }}
+          LIFECYCLE_STOPS: ${{ inputs.lifecycle-stops }}
+          LIFECYCLE_INLINE_CONTROL: ${{ inputs.lifecycle-inline-control }}
           CAPTURE_RESULT: ${{ needs.capture-storage-evidence.result }}
         run: |
           set -euo pipefail
@@ -242,8 +272,19 @@ jobs:
             jq -e --arg sha "$GITHUB_SHA" '.metadata.commitSha == $sha' "$report"
           done
           test "$CAPTURE_RESULT" = success
-          flags=(--lifecycle)
-          if [[ "$INLINE_CONTROL" != none ]]; then flags=(--inline-control "$INLINE_CONTROL"); fi
+          flags=()
+          if [[ "$LIFECYCLE_STOPS" == all ]]; then
+            flags+=(--ledger-lifecycle)
+          elif [[ -n "$LIFECYCLE_STOPS" ]]; then
+            flags+=(--ledger-lifecycle-stops "$LIFECYCLE_STOPS")
+          fi
+          if [[ -n "$LIFECYCLE_INLINE_CONTROL" ]]; then
+            flags+=(--inline-control "$LIFECYCLE_INLINE_CONTROL")
+          elif [[ "$INLINE_CONTROL" != none ]]; then
+            flags+=(--inline-control "$INLINE_CONTROL")
+          else
+            flags+=(--lifecycle)
+          fi
           bun scripts/storage-serving-gate.ts "${flags[@]}" \
             "$RUNNER_TEMP/serving-linux/storage-gate.json" \
             "$RUNNER_TEMP/serving-windows/storage-gate.json" > "$RUNNER_TEMP/storage-serving-score.json"
