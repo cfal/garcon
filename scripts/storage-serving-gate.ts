@@ -173,8 +173,13 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
         matches(reported, { ...duration, ...totalsForFamily, meets25MsP99 }, `${path}/${family}`);
         matches(reported.observedIncludingRefusals, observed, `${path}/${family}/observedIncludingRefusals`);
         const missingBeforeRelease = perTrial.filter(trial => trial.counts.beforeRelease === 0).map(trial => trial.trial);
+        const trials = perTrial.map(({ trial, counts, raw }) => {
+          const duration = latency(raw.map(sample => sample.progress));
+          return { trial, ...counts, ...duration, meets25MsP99: duration.p99Us !== null && duration.p99Us < p99LimitUs };
+        });
+        const slowTrials = trials.filter(trial => !trial.meets25MsP99).map(trial => trial.trial);
         return { family, ...duration, ...totalsForFamily, missingBeforeRelease,
-          trials: perTrial.map(({ trial, counts }) => ({ trial, ...counts })), pass: meets25MsP99 && missingBeforeRelease.length === 0 };
+          trials, slowTrials, pass: meets25MsP99 && missingBeforeRelease.length === 0 && slowTrials.length === 0 };
       });
       const stalls = trialScores.flatMap(trial => trial.stalls.map(stall => ({ trial: trial.trial, ...stall })));
       const inlineTrials = trialScores.filter(trial => trial.enteredOnLoop).map(trial => trial.trial);

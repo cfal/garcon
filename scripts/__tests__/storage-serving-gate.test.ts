@@ -98,6 +98,16 @@ test('a p99 exactly at 25 ms fails', () => {
   expect(results.pass).toBe(false);
 });
 
+test('one 25 ms sample fails its held trial even when the pooled p99 passes', () => {
+  const results = score(sample => cold(sample) && sample.trial === 4 && sample.family === 'auth' && sample.index === 0
+    ? { completedUs: sample.scheduledUs + 25_000 } : undefined);
+  const auth = results.results[0]!.cells[0]!.probes[0]!;
+  expect(auth.p99Us).toBe(1000);
+  expect(auth.trials[3]!.p99Us).toBe(25_000);
+  expect(auth.slowTrials).toEqual([4]);
+  expect(results.pass).toBe(false);
+});
+
 test('a claimed passing verdict cannot replace absent or inconsistent evidence', () => {
   const linux = fixture('linux');
   const first = linux.held_io[0]!;
