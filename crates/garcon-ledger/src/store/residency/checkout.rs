@@ -10,6 +10,9 @@ use super::*;
 use crate::store::LOGGER;
 
 #[cfg(test)]
+#[path = "checkout_followup_tests.rs"]
+mod followup_tests;
+#[cfg(test)]
 #[path = "checkout_tests.rs"]
 mod tests;
 
@@ -355,7 +358,10 @@ impl TranscriptLedgerStore {
         outcome: Option<CloseOutcome>,
     ) -> LedgerResult<()> {
         let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *state;
         let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
         let chat_id = ticket.key.chat_id.as_ref();
         let matched = residency
@@ -406,19 +412,35 @@ impl TranscriptLedgerStore {
                 Err(failure.to_error())
             }
         };
+        let mut prune_prospect = false;
         if result.is_ok() && physical_attempt && reason == CheckoutReason::Close {
             slot.close_failure = None;
-            if slot.rekey_after_close && !slot.deleting {
-                slot.key.epoch = epoch;
-                slot.mirror = ViewMirror::Unprobed;
+            if slot.rekey_after_close && !slot.deleting && !slot.close_unknown {
                 slot.rekey_after_close = false;
-                self.staging.abandon(chat_id);
+                match slot.registration {
+                    Registration::Registered => {
+                        slot.key.epoch = epoch;
+                        slot.mirror = ViewMirror::Unprobed;
+                        self.staging.abandon(chat_id);
+                    }
+                    // The tracked release still needs this exact key to settle.
+                    Registration::Releasing => {}
+                    Registration::Prospective | Registration::ReleaseFailed => {
+                        prune_prospect = true;
+                    }
+                }
             }
         }
         if result.is_ok() && reason == CheckoutReason::Delete {
             slot.checkout_mut(ticket)?.phase = CheckoutPhase::Closed;
         } else {
             slot.checkout = None;
+        }
+        if prune_prospect {
+            cache.open_failures.shift_remove(chat_id);
+            fences.delete(chat_id);
+            self.staging.abandon(chat_id);
+            residency.slots.shift_remove(chat_id);
         }
         residency.signal();
         result

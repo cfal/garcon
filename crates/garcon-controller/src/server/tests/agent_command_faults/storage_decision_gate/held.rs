@@ -177,7 +177,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                         "chatId": chat, "clientRequestId": "storage-gate-handoff", "handoff": handoff_target(),
                     })).await
                 }
-                IoKind::PhysicalClose | IoKind::TrashRename => {
+                IoKind::PhysicalClose | IoKind::TrashRename | IoKind::ActivityBetweenPages => {
                     unreachable!("not a baseline I/O cell")
                 }
             };
@@ -251,7 +251,9 @@ fn acquire(path: &Path, kind: IoKind) -> Connection {
     let begin = match kind {
         IoKind::ColdOpen => "PRAGMA locking_mode = EXCLUSIVE",
         IoKind::FullCheckpoint => "BEGIN",
-        IoKind::PhysicalClose | IoKind::TrashRename => unreachable!("not a baseline I/O cell"),
+        IoKind::PhysicalClose | IoKind::TrashRename | IoKind::ActivityBetweenPages => {
+            unreachable!("not a baseline I/O cell")
+        }
     };
     db.execute_batch(begin).unwrap();
     let seen: i64 = db

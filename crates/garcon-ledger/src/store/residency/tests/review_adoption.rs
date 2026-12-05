@@ -64,6 +64,70 @@ impl TranscriptFrozenHistory<()> for NoImport {
 }
 
 #[tokio::test]
+async fn adoption_ports_refuse_the_other_store_mode_without_fallback() {
+    managed(async |_, managed_store| {
+        let key = managed_store.register_chat_key("target").unwrap();
+        let pin = managed_store.ensure_open_pinned(&key).await.unwrap();
+        let unmanaged_root = tempfile::tempdir().unwrap();
+        let unmanaged_store = Rc::new(
+            TranscriptLedgerStore::new(unmanaged_root.path().to_str().unwrap(), Default::default())
+                .unwrap(),
+        );
+        let seed = |store: &TranscriptLedgerStore| {
+            store
+                .initialize_current_view(
+                    "target",
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap()
+        };
+        let managed_view = seed(&managed_store);
+        let unmanaged_view = seed(&unmanaged_store);
+        let service = |store| {
+            TranscriptAdoptionService::new(TranscriptAdoptionOptions {
+                store,
+                registry: Rc::new(Registry {
+                    session: RefCell::new(TranscriptSessionCache::default()),
+                    repairs: Cell::new(0),
+                }),
+                integrations: Rc::new(NoImport),
+                frozen_history: Rc::new(NoImport),
+                on_adopted: None,
+                logger: None,
+                clock: None,
+            })
+        };
+        let managed_service = service(managed_store);
+        let unmanaged_service = service(unmanaged_store);
+        let managed: &dyn TranscriptViewAdoption = &managed_service;
+        let unmanaged: &dyn TranscriptViewAdoption = &unmanaged_service;
+        assert_eq!(managed.ensure(&key, None).await.unwrap(), managed_view);
+        assert_eq!(
+            unmanaged.ensure_unmanaged("target", None).await.unwrap(),
+            unmanaged_view
+        );
+        assert_eq!(
+            managed
+                .ensure_unmanaged("target", None)
+                .await
+                .expect_err("the unmanaged port must reject the managed store")
+                .downcast_ref(),
+            Some(&Admission::NotInstalled)
+        );
+        unmanaged
+            .ensure(&key, None)
+            .await
+            .expect_err("the keyed port must not fall back to unmanaged adoption");
+        drop(pin);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_adoption_port_repairs_only_with_the_live_pin_and_exact_view() {
     managed(async |_, store| {
         let key = store.register_chat_key("target").unwrap();

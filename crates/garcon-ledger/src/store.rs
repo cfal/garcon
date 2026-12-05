@@ -140,6 +140,14 @@ impl TranscriptLedgerStore {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn hold_next_activity_between_pages_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::ActivityBetweenPages)
+    }
+
+    #[cfg(feature = "test-support")]
     fn hold_storage_io_for_test(
         &self,
         chat_id: &str,
