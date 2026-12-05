@@ -124,6 +124,7 @@ struct PendingLaunch<'a> {
 }
 
 enum LaunchLedger {
+    Unmanaged,
     Unpinned(LedgerKey),
     Prepared(PreparedTurnLedger),
 }
@@ -241,7 +242,9 @@ impl RegisteredTurnRunner {
             microtask_hop().await;
             adoption?;
             let pin = self.pin_for_launch(&launch).await?;
-            Self::assert_admission(&options)?;
+            if self.options.ledger.has_managed_lifecycle() {
+                Self::assert_admission(&options)?;
+            }
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
@@ -313,22 +316,24 @@ impl RegisteredTurnRunner {
         let mut state = DispatchingRun::default();
         let result = async {
             let pin = self.pin_for_launch(&launch).await?;
-            Self::assert_admission(&options)?;
-            let current =
-                require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
-            if current.agent_ownership_epoch != entry.agent_ownership_epoch
-                || current.agent_id != entry.agent_id
-                || current.executor_id != entry.executor_id
-                || current.agent_session_id.as_deref() != Some(agent_session_id.as_str())
-                || current.project_path != entry.project_path
-            {
-                return Err(DomainError::new(
-                    ErrorCode::STALE_CHAT_OWNERSHIP,
-                    "The chat target changed before resuming execution.",
-                    409,
-                    false,
-                )
-                .into());
+            if self.options.ledger.has_managed_lifecycle() {
+                Self::assert_admission(&options)?;
+                let current =
+                    require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
+                if current.agent_ownership_epoch != entry.agent_ownership_epoch
+                    || current.agent_id != entry.agent_id
+                    || current.executor_id != entry.executor_id
+                    || current.agent_session_id.as_deref() != Some(agent_session_id.as_str())
+                    || current.project_path != entry.project_path
+                {
+                    return Err(DomainError::new(
+                        ErrorCode::STALE_CHAT_OWNERSHIP,
+                        "The chat target changed before resuming execution.",
+                        409,
+                        false,
+                    )
+                    .into());
+                }
             }
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
             let integration = self
@@ -431,7 +436,10 @@ impl RegisteredTurnRunner {
     fn capture_launch<'a>(&self, chat: &'a str) -> ExecutionOperationResult<PendingLaunch<'a>> {
         Ok(PendingLaunch {
             chat,
-            ledger: LaunchLedger::Unpinned(self.options.ledger.capture_chat_key(chat)?),
+            ledger: match self.options.ledger.capture_chat_key_if_managed(chat)? {
+                Some(key) => LaunchLedger::Unpinned(key),
+                None => LaunchLedger::Unmanaged,
+            },
         })
     }
 
@@ -443,7 +451,7 @@ impl RegisteredTurnRunner {
             LaunchLedger::Unpinned(key) => {
                 Ok(Some(self.options.ledger.ensure_open_pinned(key).await?))
             }
-            LaunchLedger::Prepared(_) => Ok(None),
+            LaunchLedger::Unmanaged | LaunchLedger::Prepared(_) => Ok(None),
         }
     }
 
@@ -453,15 +461,13 @@ impl RegisteredTurnRunner {
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
         let adoption = &self.options.adoption;
+        let signal = admission_signal(options).map(garcon_ledger::store::TranscriptReadSignal::new);
         match &launch.ledger {
+            LaunchLedger::Unmanaged => {
+                adoption.ensure_unmanaged(launch.chat, signal).await?;
+            }
             LaunchLedger::Unpinned(key) => {
-                adoption
-                    .ensure(
-                        key,
-                        admission_signal(options)
-                            .map(garcon_ledger::store::TranscriptReadSignal::new),
-                    )
-                    .await?;
+                adoption.ensure(key, signal).await?;
             }
             LaunchLedger::Prepared(ledger) => {
                 adoption.repair_pinned_existing(&ledger.key, &ledger.pin, &ledger.view)?;
@@ -809,7 +815,7 @@ impl ProducerBindingEvents for BindingEvents {
         in_ledger_callback(|| {
             if self.owner(chat, lease).is_some()
                 && !lease.closed()
-                && let Some(view) = self.store.existing_current_view(chat)?
+                && let Some(view) = self.store.current_view(chat)?
             {
                 self.ledger.append_notice(
                     chat,

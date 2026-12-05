@@ -413,6 +413,24 @@ fn bun(root: &Path, mode: &str) -> Value {
 }
 
 #[tokio::test]
+async fn reload_replaces_the_view_and_reopens_the_producer_on_an_unmanaged_store() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path(), REPLACEMENT);
+            assert!(!f.ledger.has_managed_lifecycle());
+            let old = f.ledger.open_producer(CHAT, "shell").unwrap();
+            let replacement = f.reload.reload(CHAT, Default::default()).await.unwrap();
+            assert_eq!(replacement.view_id.as_str(), REPLACEMENT);
+            assert_eq!(f.store.current_view(CHAT).unwrap(), Some(replacement));
+            assert!(old.closed());
+            assert_eq!(f.reopened.get(), 1);
+            assert!(!f.reopened_lease.borrow().as_ref().unwrap().closed());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_l10_02_reload_preserves_the_frozen_prefix_and_matches_bun_bytes_in_both_directions() {
     LocalSet::new()
         .run_until(async {

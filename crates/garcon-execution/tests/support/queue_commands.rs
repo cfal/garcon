@@ -51,7 +51,15 @@ pub(super) struct Transcript;
 impl TranscriptViewAdoption for Transcript {
     fn ensure<'a>(
         &'a self,
-        _: &'a garcon_ledger::store::LedgerKey,
+        key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        _: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async {

@@ -78,13 +78,17 @@ impl TranscriptViewAdoption for AdoptExisting {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(ready(Ok(self
-            .0
-            .current_view(&key.chat_id)
-            .unwrap()
-            .unwrap())))
+        Box::pin(ready(Ok(self.0.current_view(chat).unwrap().unwrap())))
     }
 }
 
@@ -310,6 +314,38 @@ pub(super) async fn snapshot(store: &TranscriptLedgerStore) -> String {
     };
     store.close().unwrap();
     serde_json::to_string(&snapshot).unwrap()
+}
+
+#[tokio::test]
+async fn clear_replaces_the_view_and_reopens_the_producer_on_an_unmanaged_store() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path());
+            assert!(!f.ledger.has_managed_lifecycle());
+            let old = f.ledger.open_producer(CHAT, "shell").unwrap();
+            let response = f
+                .clear
+                .clear(
+                    request(&f.store, ClearChatTarget::All),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.transcript_view_id, REPLACEMENT);
+            assert_eq!(
+                f.store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .view_id
+                    .as_str(),
+                REPLACEMENT
+            );
+            assert!(old.closed());
+            assert_eq!(f.reopened.get(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]
