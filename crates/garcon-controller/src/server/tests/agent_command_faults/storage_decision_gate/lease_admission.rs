@@ -239,14 +239,14 @@ async fn closed_producer_settlement_does_not_reopen_or_append() {
             assert_eq!(after.closes_in_callback, before.closes_in_callback);
             assert_eq!(after.handle_drops_on_loop, before.handle_drops_on_loop);
             let db = Connection::open_with_flags(&f.db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-            let actual: u64 = db
+            let actual: i64 = db
                 .query_row(
                     "SELECT max(ordinal) FROM transcript_rows WHERE view_id = ?",
                     [f.view.as_str()],
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(actual, expected);
+            assert_eq!(u64::try_from(actual).unwrap(), expected);
             db.close().unwrap();
             f.close().await;
         })
@@ -451,7 +451,12 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
             assert!(terminal, "Stop fanout overtook the committed following row");
             let db = Connection::open_with_flags(gate.database(CHAT), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             let mut statement = db.prepare("SELECT ordinal, kind FROM transcript_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
-            let suffix = statement.query_map([source.as_str()], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)))
+            let suffix = statement.query_map([source.as_str()], |row| {
+                let ordinal: i64 = row.get(0)?;
+                let ordinal = u64::try_from(ordinal)
+                    .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, ordinal))?;
+                Ok((ordinal, row.get::<_, String>(1)?))
+            })
                 .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
             assert!(suffix.windows(2).all(|pair| pair[1].0 == pair[0].0 + 1));
             assert!(suffix.ends_with(&[
