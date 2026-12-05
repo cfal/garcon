@@ -16,7 +16,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use futures::{Stream, StreamExt};
+use futures::{Stream, StreamExt, future::LocalBoxFuture};
 use garcon_base::{
     event_loop::{EventLoopSteps, yield_to_event_loop},
     json_file_store::{JsonFileStore, JsonWriteOptions},
@@ -28,6 +28,7 @@ use garcon_base::{
 };
 use garcon_contract::{chat_activity::ChatRunOutcome, chat_id::ChatId, chat_types::ChatMessage};
 use garcon_js::{Clock, InvalidTimeValue, SystemClock, to_iso_string, utf16};
+use garcon_ledger::store::LedgerPin;
 use indexmap::IndexMap;
 use serde::Serialize;
 use tokio::sync::{Mutex, oneshot};
@@ -92,6 +93,13 @@ pub struct ExistingTranscriptPreview {
 
 pub trait MetadataTranscriptSource {
     fn existing_view_id(&self, chat_id: &ChatId) -> Result<Option<String>, BoxError>;
+
+    fn pin_preview(
+        &self,
+        _chat_id: &ChatId,
+    ) -> LocalBoxFuture<'static, Result<Option<LedgerPin>, BoxError>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
 
     fn existing_preview(
         &self,
@@ -386,23 +394,53 @@ impl MetadataIndex {
     }
 
     async fn repair_from_transcripts(self: &Rc<Self>) {
-        let ids = self.registry.list_chat_ids();
-        for chat_id in &ids {
+        let repairs: Vec<_> = self
+            .registry
+            .list_chat_ids()
+            .into_iter()
+            .filter_map(|chat_id| {
+                let session = self.registry.get_chat(&chat_id)?;
+                let pin = self.transcripts.pin_preview(&chat_id);
+                Some((chat_id, session.agent_ownership_epoch, pin))
+            })
+            .collect();
+        let mut outcomes = Vec::new();
+        for (chat_id, epoch, pin) in repairs {
             yield_to_event_loop().await;
             if self.closed.get() {
                 return;
             }
-            if let Some(session) = self.registry.get_chat(chat_id) {
-                self.repair_chat_metadata(chat_id, &session);
+            let _pin = match pin.await {
+                Ok(pin) => pin,
+                Err(error) => {
+                    warn(&format!(
+                        "metadata: failed to build metadata for {chat_id}: {error}"
+                    ));
+                    continue;
+                }
+            };
+            if self.closed.get() {
+                return;
+            }
+            if let Some(current) = self.registry.get_chat(&chat_id)
+                && current.agent_ownership_epoch == epoch
+            {
+                self.repair_chat_metadata(&chat_id, &current);
+                outcomes.push((chat_id, epoch));
             }
         }
         // A ledger outcome scan must not delay bounded preview reads for other chats.
-        for chat_id in &ids {
+        for (chat_id, epoch) in outcomes {
             yield_to_event_loop().await;
             if self.closed.get() {
                 return;
             }
-            if let Some(publish) = self.prepare_run_outcome_repair(chat_id).await {
+            if self
+                .registry
+                .get_chat(&chat_id)
+                .is_some_and(|current| current.agent_ownership_epoch == epoch)
+                && let Some(publish) = self.prepare_run_outcome_repair(&chat_id).await
+            {
                 publish();
             }
         }

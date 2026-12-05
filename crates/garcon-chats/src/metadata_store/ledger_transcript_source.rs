@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use futures::TryStreamExt;
+use futures::{TryStreamExt, future::LocalBoxFuture};
 use garcon_contract::{chat_id::ChatId, chat_types::*};
 use garcon_ledger::{
     projection::{message_for_conversation_row, preview_messages},
-    store::TranscriptLedgerStore,
+    store::{LedgerPin, TranscriptLedgerStore},
 };
 
 use super::{
@@ -48,6 +48,15 @@ impl LedgerMetadataSource {
 }
 
 impl MetadataTranscriptSource for LedgerMetadataSource {
+    fn pin_preview(
+        &self,
+        chat_id: &ChatId,
+    ) -> LocalBoxFuture<'static, Result<Option<LedgerPin>, BoxError>> {
+        let key = self.store.capture_chat_key(chat_id);
+        let store = self.store.clone();
+        Box::pin(async move { store.probe_existing_pinned(&key?).await })
+    }
+
     fn existing_view_id(&self, chat_id: &ChatId) -> Result<Option<String>, BoxError> {
         Ok(self
             .store

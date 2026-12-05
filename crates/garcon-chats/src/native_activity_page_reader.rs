@@ -25,11 +25,7 @@ pub struct NativeActivityReaders {
 
 impl NativeActivityReaders {
     fn schedule_check(&self, chat_id: &str) {
-        let activity = Rc::clone(&self.native_activity);
-        let chat_id = chat_id.to_owned();
-        tokio::task::spawn_local(async move {
-            activity.request_activation_check(&chat_id);
-        });
+        self.native_activity.request_activation_check(chat_id);
     }
 }
 
@@ -143,11 +139,13 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Checks(RefCell<Vec<String>>);
+    struct Checks(Rc<RefCell<Vec<String>>>);
 
     impl NativeActivityCheck for Checks {
         fn request_activation_check(&self, chat_id: &str) {
-            self.0.borrow_mut().push(chat_id.into());
+            let checks = self.0.clone();
+            let chat_id = chat_id.to_owned();
+            tokio::task::spawn_local(async move { checks.borrow_mut().push(chat_id) });
         }
     }
 
