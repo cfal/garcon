@@ -82,7 +82,13 @@ test('malformed persisted generation targets remain repairable through settings 
       expect(await rejectionOf(client.post('/api/v1/app/generation/test', { target: key, configurationKey: 'unavailable' }))).toMatchObject({ body: { errorCode: 'GENERATION_TEST_FAILED' } });
     }
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestsBefore);
-    await client.updateSettings({ ui: Object.fromEntries(GENERATION_UI_SETTING_KEYS.map((key) => [key, {}])) });
+    const beforeRepair = observer.markEvents();
+    const { settings: { version: repairedVersion } } = await client.updateSettings({
+      ui: Object.fromEntries(GENERATION_UI_SETTING_KEYS.map((key) => [key, {}])),
+    });
+    await observer.waitForEvent((event): event is SettingsChangedMessage =>
+      event instanceof SettingsChangedMessage && event.settings.version === repairedVersion,
+    `Repaired settings broadcast (version ${repairedVersion})`, { afterIndex: beforeRepair });
     await fixture.restartGarcon();
     const repaired = await fixture.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
     for (const key of GENERATION_UI_SETTING_KEYS) {
