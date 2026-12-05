@@ -8,17 +8,18 @@ use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
+use garcon_ledger::service::TranscriptLedgerService;
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
     tickets::setup::TicketRuntime,
 };
-use tokio::task::JoinHandle;
+use tokio::{sync::oneshot, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{CatalogConfiguration, ProviderConfiguration, SHUTDOWN_TIMEOUT, executor_routes};
 use crate::{
     chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
-    workspace_features::WorkspaceFeatures,
+    workspace_features::WorkspaceFeatures, workspace_lease::ControllerLease,
 };
 
 #[cfg(test)]
@@ -59,6 +60,7 @@ pub(super) struct ControllerResources {
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
     pub tickets: Option<Rc<TicketRuntime>>,
     pub shutting_down: Rc<Cell<bool>>,
+    pub(super) ledger_retirement: Option<LedgerRetirement>,
     #[cfg(test)]
     pub closed: Rc<std::cell::RefCell<Vec<&'static str>>>,
     #[cfg(test)]
@@ -73,6 +75,70 @@ pub(super) struct ControllerResources {
     pub _last_drop_probe: Option<Subscription>,
     #[cfg(test)]
     pub before_listener_bind: Option<ObserveStores>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Managed ledger is not physically drained: {0}")]
+struct LedgerNotDrained(#[source] Box<dyn Error>);
+
+pub(super) struct LedgerRetirement {
+    request: oneshot::Sender<()>,
+    task: JoinHandle<Result<(), Box<dyn Error>>>,
+}
+
+struct LedgerCustody {
+    ledger: Rc<TranscriptLedgerService>,
+    lease: Rc<ControllerLease>,
+    drained: bool,
+}
+
+impl Drop for LedgerCustody {
+    fn drop(&mut self) {
+        if !self.drained {
+            // No release proof: retain both the writer custody and the lease until process exit.
+            std::mem::forget((self.ledger.clone(), self.lease.clone()));
+        }
+    }
+}
+
+impl LedgerRetirement {
+    pub(super) fn new(ledger: Rc<TranscriptLedgerService>, lease: Rc<ControllerLease>) -> Self {
+        let mut custody = LedgerCustody {
+            ledger,
+            lease,
+            drained: false,
+        };
+        let (request, start) = oneshot::channel();
+        let task = tokio::task::spawn_local(async move {
+            // A failed or cancelled startup drops the sender. The drain already owns
+            // the store and lease; starting it does not depend on spawning from Drop.
+            tokio::select! {
+                biased;
+                _ = start => {}
+                () = custody.ledger.trim_idle_writers() => {}
+            }
+            custody.drain().await
+        });
+        Self { request, task }
+    }
+
+    async fn finish(self) -> Result<(), Box<dyn Error>> {
+        let _ = self.request.send(());
+        self.task
+            .await
+            .map_err(|error| LedgerNotDrained(error.into()))?
+    }
+}
+
+impl LedgerCustody {
+    async fn drain(&mut self) -> Result<(), Box<dyn Error>> {
+        self.ledger
+            .drain_managed_for_shutdown()
+            .await
+            .map_err(LedgerNotDrained)?;
+        self.drained = true;
+        Ok(())
+    }
 }
 
 impl Drop for ControllerResources {
@@ -98,7 +164,31 @@ impl Drop for ControllerResources {
 }
 
 impl ControllerResources {
-    pub(super) async fn close(
+    pub(super) async fn close_owned(
+        self,
+        listener: Option<RunningListener>,
+        cli_listener: Option<RunningListener<Result<(), CloseError>>>,
+        lease: Rc<ControllerLease>,
+        logger: Rc<dyn Logger>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.shutting_down.set(true);
+        tokio::task::spawn_local(async move {
+            let result = self.close(listener, cli_listener, logger.as_ref()).await;
+            if result
+                .as_ref()
+                .is_err_and(|error| error.is::<LedgerNotDrained>())
+            {
+                return result;
+            }
+            let released = lease.release().await;
+            result?;
+            released?;
+            Ok(())
+        })
+        .await?
+    }
+
+    async fn close(
         mut self,
         listener: Option<RunningListener>,
         cli_listener: Option<RunningListener<Result<(), CloseError>>>,
@@ -295,7 +385,9 @@ impl ControllerResources {
                 drain_error.get_or_insert(error);
             }
         }
-        if let Some((_, _, ledger)) = chat_resources {
+        if let Some(retirement) = self.ledger_retirement.take() {
+            retirement.finish().await?;
+        } else if let Some((_, _, ledger)) = chat_resources {
             ledger.wait_for_trash_removals().await;
         }
         listener_result?;

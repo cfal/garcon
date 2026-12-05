@@ -1,4 +1,7 @@
+mod existing_readers;
 mod held;
+mod lease_admission;
+mod physical_lifecycle;
 mod warm;
 mod wire;
 

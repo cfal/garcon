@@ -1,4 +1,4 @@
-use std::{future::Future, path::Path, pin::Pin, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, future::Future, path::Path, pin::Pin, rc::Rc};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -59,7 +59,7 @@ use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
     service::{GarconCommandSink, TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::TranscriptLedgerStore,
+    store::{LedgerAdmissionError, TranscriptLedgerStore},
     view_reader::TranscriptViewReader,
 };
 use garcon_stores::{
@@ -99,6 +99,7 @@ type BindBrowser =
 pub(crate) struct StartupObserver {
     pub repair: Option<tokio::sync::oneshot::Receiver<()>>,
     pub metadata_close: Option<StartupMetadataCloseGate>,
+    pub store_constructor: Option<super::TranscriptStoreConstructor>,
 }
 
 #[cfg(test)]
@@ -121,9 +122,12 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) logger: Rc<dyn Logger>,
     pub(crate) activities: Rc<ActivityTracker>,
     pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
     pub(crate) bind_browser: Box<BindBrowser>,
     #[cfg(test)]
     pub(crate) metadata_close_gate: Option<StartupMetadataCloseGate>,
+    #[cfg(test)]
+    pub(crate) store_constructor: Option<super::TranscriptStoreConstructor>,
 }
 
 struct OpenedChatStores {
@@ -196,9 +200,12 @@ pub(crate) async fn start_chat_surface(
         logger,
         activities,
         clock,
+        ledger_opened,
         bind_browser,
         #[cfg(test)]
         metadata_close_gate,
+        #[cfg(test)]
+        store_constructor,
     } = options;
     let artifacts = match TranscriptArtifactRoutes::open(
         workspace,
@@ -276,6 +283,9 @@ pub(crate) async fn start_chat_surface(
             activities: activities.clone(),
             events: events.clone(),
             command_sink: agent_commands.sink(),
+            ledger_opened,
+            #[cfg(test)]
+            store_constructor,
         },
     )
     .await;
@@ -668,6 +678,9 @@ struct OpenChatStores<'a> {
     activities: Rc<ActivityTracker>,
     events: Rc<ChatSurfaceEvents>,
     command_sink: Rc<GarconCommandSink>,
+    ledger_opened: Box<dyn FnOnce(Rc<TranscriptLedgerService>) + 'a>,
+    #[cfg(test)]
+    store_constructor: Option<super::TranscriptStoreConstructor>,
 }
 
 async fn open_chat_stores(
@@ -684,6 +697,9 @@ async fn open_chat_stores(
         activities,
         events,
         command_sink,
+        ledger_opened,
+        #[cfg(test)]
+        store_constructor,
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
@@ -718,17 +734,35 @@ async fn open_chat_stores(
         },
         activities,
         #[cfg(test)]
-        None,
+        store_constructor,
     )
     .await?;
-    let ownership = match AgentOwnershipJournal::open(
+    ledger_opened(storage.transcript.service.clone());
+    let managed = storage.transcript.service.has_managed_lifecycle();
+    if managed {
+        storage
+            .transcript
+            .remove_unregistered_chat_directories(&storage.registry)
+            .await?;
+        super::bootstrap_ledger_views(&storage.transcript.store, &storage.registry).await?;
+    }
+    let ownership_transcript = Rc::new(OwnershipTranscript {
+        ledger: storage.transcript.service.clone(),
+        store: storage.transcript.store.clone(),
+        bootstrap_chats: RefCell::new(managed.then(|| {
+            storage
+                .registry
+                .list_chat_ids()
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect()
+        })),
+    });
+    let ownership = AgentOwnershipJournal::open(
         workspace,
         storage.registry.clone(),
         Rc::new(OwnershipDirectory(foundation.directory.clone())),
-        Rc::new(OwnershipTranscript {
-            ledger: storage.transcript.service.clone(),
-            store: storage.transcript.store.clone(),
-        }),
+        ownership_transcript.clone(),
         Rc::new(move |id| id == LOCAL_EXECUTOR_ID || config.get(id).is_some()),
         OwnershipJournalOptions {
             retain_executor_references: Some(retain_executors),
@@ -737,8 +771,9 @@ async fn open_chat_stores(
             ..Default::default()
         },
     )
-    .await
-    {
+    .await;
+    ownership_transcript.bootstrap_chats.borrow_mut().take();
+    let ownership = match ownership {
         Ok(ownership) => ownership,
         Err(error) => {
             close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
@@ -786,8 +821,10 @@ async fn open_chat_stores(
 }
 
 async fn close_startup_ledger(ledger: &TranscriptLedgerService, logger: &dyn Logger) {
-    record_error(&mut None, ledger.close_for_shutdown(), logger);
-    ledger.wait_for_trash_removals().await;
+    if !ledger.has_managed_lifecycle() {
+        record_error(&mut None, ledger.close_for_shutdown(), logger);
+        ledger.wait_for_trash_removals().await;
+    }
 }
 
 async fn close_startup_metadata(
@@ -1020,6 +1057,14 @@ impl StartedChatSurface {
             drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
+        if self.ledger.has_managed_lifecycle() {
+            self.ledger.drain_commit_notifications().await;
+            record_error(
+                &mut error,
+                self.wiring.wait_for_idle().await,
+                self.logger.as_ref(),
+            );
+        }
         drop(self.surface_observers);
         drop(self.event_subscriptions);
         drop(self.settings_changes);
@@ -1039,7 +1084,13 @@ impl StartedChatSurface {
                         .manager
                         .dispose_after_mutation_drain(),
                 ),
-                Box::pin(async { self.ledger.close_for_shutdown() }),
+                Box::pin(async {
+                    if self.ledger.has_managed_lifecycle() {
+                        Ok(())
+                    } else {
+                        self.ledger.close_for_shutdown()
+                    }
+                }),
                 Box::pin(async {
                     let deadline = tokio::time::Instant::now() + timeout;
                     let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
@@ -1200,11 +1251,31 @@ impl OwnershipAgentDirectory for OwnershipDirectory {
 struct OwnershipTranscript {
     ledger: Rc<TranscriptLedgerService>,
     store: Rc<TranscriptLedgerStore>,
+    bootstrap_chats: RefCell<Option<HashSet<String>>>,
 }
 
 #[async_trait(?Send)]
 impl OwnershipLedger for OwnershipTranscript {
     async fn delete_chat(&self, chat_id: &str) -> ExecutorResult<()> {
+        if self.ledger.has_managed_lifecycle() {
+            let key = match self.store.capture_chat_key(chat_id) {
+                Ok(key) => key,
+                Err(error)
+                    if matches!(
+                        error.downcast_ref(),
+                        Some(LedgerAdmissionError::UnknownChat)
+                    ) && self
+                        .bootstrap_chats
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|ids| !ids.contains(chat_id)) =>
+                {
+                    return self.store.confirm_startup_delete_absent(chat_id).await;
+                }
+                Err(error) => return Err(error),
+            };
+            return self.ledger.delete_managed_chat(&key).await;
+        }
         self.ledger.close_chat(chat_id)?;
         self.store.delete_chat_unmanaged(chat_id)
     }

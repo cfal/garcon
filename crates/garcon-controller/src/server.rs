@@ -78,7 +78,7 @@ use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_ti
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
-use self::cleanup::{ControllerResources, RunningListener};
+use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerBinary, ServerConfig, help_text};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
@@ -110,7 +110,7 @@ pub struct Controller {
     cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
     // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
-    lease: ControllerLease,
+    lease: Rc<ControllerLease>,
     lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
@@ -120,7 +120,7 @@ pub struct Controller {
 struct StartingController {
     // A cancelled bind must drop opened resources while still holding the lease.
     resources: ControllerResources,
-    lease: ControllerLease,
+    lease: Rc<ControllerLease>,
 }
 
 /// Runs the controller-only binary on its server thread, without a Local executor.
@@ -273,7 +273,10 @@ impl Controller {
             }),
         )
         .await?;
-        let mut startup = StartingController { resources, lease };
+        let mut startup = StartingController {
+            resources,
+            lease: Rc::new(lease),
+        };
         let shutting_down = startup.resources.shutting_down.clone();
         let activities = startup.resources.activities.clone();
         let result = bind_controller(
@@ -296,11 +299,12 @@ impl Controller {
             Ok(values) => values,
             Err(error) => {
                 shutting_down.set(true);
-                if let Err(cleanup) = startup.resources.close(None, None, logger.as_ref()).await {
+                if let Err(cleanup) = startup
+                    .resources
+                    .close_owned(None, None, startup.lease, logger.clone())
+                    .await
+                {
                     logger.warn(&format!("Failed to clean up controller startup: {cleanup}"));
-                }
-                if let Err(release) = startup.lease.release().await {
-                    logger.warn(&format!("Failed to release workspace lease: {release}"));
                 }
                 return Err(error);
             }
@@ -434,18 +438,14 @@ impl Controller {
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         self.cli_listener.stop.cancel();
-        let cleanup = self
-            .resources
-            .close(
+        self.resources
+            .close_owned(
                 Some(self.listener),
                 Some(self.cli_listener),
-                self.logger.as_ref(),
+                self.lease,
+                self.logger,
             )
-            .await;
-        let lease = self.lease.release().await;
-        cleanup?;
-        lease?;
-        Ok(())
+            .await
     }
 }
 
@@ -486,7 +486,7 @@ fn observe_event_loop(activities: &Rc<ActivityTracker>, logger: Rc<dyn Logger>) 
 
 async fn bind_controller(
     config: &ServerConfig,
-    lease: &ControllerLease,
+    lease: &Rc<ControllerLease>,
     shutting_down: Rc<Cell<bool>>,
     logger: &Rc<dyn Logger>,
     start_local: impl AsyncFnOnce(
@@ -573,8 +573,18 @@ async fn bind_controller(
             logger: logger.clone(),
             activities: activities.clone(),
             clock: clock.clone(),
+            ledger_opened: Box::new({
+                let retirement = &mut resources.ledger_retirement;
+                move |ledger| {
+                    if ledger.has_managed_lifecycle() {
+                        *retirement = Some(LedgerRetirement::new(ledger, lease.clone()));
+                    }
+                }
+            }),
             #[cfg(test)]
             metadata_close_gate: resources.startup_observer.metadata_close.take(),
+            #[cfg(test)]
+            store_constructor: resources.startup_observer.store_constructor.take(),
             bind_browser: Box::new({
                 let instance_id = instance_id.clone();
                 let activities = activities.clone();
