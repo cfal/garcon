@@ -328,6 +328,7 @@ mod tests {
 
     #[tokio::test]
     async fn ticket_routes_keep_delegated_attribution_and_reject_raw_surrogates() {
+        tokio::task::LocalSet::new().run_until(async {
         let workspace = tempfile::tempdir().unwrap();
         let tickets = Rc::new(initialize_tickets(
             workspace.path(),
@@ -337,7 +338,7 @@ mod tests {
                 on_invalidated: None,
                 clock: Rc::new(SystemClock),
             },
-        ));
+        ).await);
         let router = HttpControllerCliRoutes::new(&create_ticket_routes(&tickets));
         let response = router
             .dispatch(
@@ -387,6 +388,8 @@ mod tests {
                 assert_eq!(object["error"], "title must be well-formed Unicode text.");
             }
         }
+        tickets.close().await;
+        }).await;
     }
 
     #[tokio::test]

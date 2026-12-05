@@ -9,6 +9,47 @@ use garcon_contract::{
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+pub(super) enum TicketFault {
+    Storage,
+    Domain {
+        code: TicketErrorCode,
+        message: String,
+        ticket: Option<Box<Ticket>>,
+        comment: Option<Box<TicketComment>>,
+    },
+}
+
+impl TicketFault {
+    pub(super) fn capture(error: Box<dyn Error>) -> Self {
+        match error.downcast::<TicketDomainError>() {
+            Ok(error) => Self::Domain {
+                code: error.code,
+                message: error.message.clone(),
+                ticket: error.current_ticket.map(Box::new),
+                comment: error.current_comment.map(Box::new),
+            },
+            Err(_) => Self::Storage,
+        }
+    }
+
+    pub(super) fn into_error(self) -> Box<dyn Error> {
+        match self {
+            Self::Storage => ticket_storage_unavailable(),
+            Self::Domain {
+                code,
+                message,
+                ticket,
+                comment,
+            } => Box::new(TicketDomainError::new(
+                code,
+                message,
+                ticket.map(|value| *value),
+                comment.map(|value| *value),
+            )),
+        }
+    }
+}
+
 pub fn ticket_error(code: ErrorCode, message: &str) -> Box<dyn Error> {
     ticket_conflict(code, message, None, None)
 }

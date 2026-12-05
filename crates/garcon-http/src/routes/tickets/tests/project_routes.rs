@@ -271,7 +271,7 @@ async fn round_trips_typed_reads_and_principal_attributed_creation_without_probi
  {
     LocalSet::new().run_until(async {
         let f = Fixture::start().await;
-        let runtime = runtime(f.root.path());
+        let runtime = runtime(f.root.path()).await;
         let routes = compose_routes([&create_ticket_routes(&runtime), &f.project_routes()]).unwrap();
         let bootstrap = parse_ticket_bootstrap(&get(&routes, &format!("{ROOT}/bootstrap")).await).unwrap();
         assert_eq!(bootstrap.version.store_id, runtime.service().unwrap().store_id());

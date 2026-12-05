@@ -8,5 +8,7 @@ mod schema;
 pub mod service;
 pub mod setup;
 pub mod store;
+mod worker;
 
 pub use queries::Facet;
+pub use worker::TicketDb;

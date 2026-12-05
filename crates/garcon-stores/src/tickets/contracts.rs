@@ -29,6 +29,7 @@ pub struct TicketCaller {
     pub owner: TicketOwner,
 }
 
+#[derive(Clone)]
 pub struct TicketMutationContext {
     pub caller: TicketCaller,
     pub expected_store_id: String,
