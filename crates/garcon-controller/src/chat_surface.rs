@@ -112,13 +112,17 @@ impl ChatReadStorage {
         let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
         let transcript = TranscriptStorage::open(
             workspace,
-            &registry,
             ledger_options,
             activities,
             #[cfg(test)]
             store_constructor,
-        )
-        .await?;
+        )?;
+        // Managed cleanup starts only after startup registers ledger custody.
+        if !transcript.service.has_managed_lifecycle() {
+            transcript
+                .remove_unregistered_chat_directories(&registry)
+                .await?;
+        }
         Ok(Self {
             registry,
             settings,
@@ -228,10 +232,8 @@ pub(crate) async fn bootstrap_ledger_views(
 }
 
 impl TranscriptStorage {
-    // The registry and settings have loaded before the ledger root can be cleaned.
-    async fn open(
+    fn open(
         workspace: &Path,
-        registry: &ChatRegistry,
         options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
         #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
@@ -249,6 +251,14 @@ impl TranscriptStorage {
             None => construct(root, options),
         };
         let store = Rc::new(construct(&root, store_options)?);
+        let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
+        Ok(Self { store, service })
+    }
+
+    pub(crate) async fn remove_unregistered_chat_directories(
+        &self,
+        registry: &ChatRegistry,
+    ) -> ExecutorResult<()> {
         let registered = registry.loaded_from_disk().then(|| {
             registry
                 .list_chat_ids()
@@ -256,11 +266,10 @@ impl TranscriptStorage {
                 .map(|id| id.to_string())
                 .collect::<HashSet<_>>()
         });
-        store
+        self.store
             .remove_unregistered_chat_directories(registered.as_ref())
             .await?;
-        let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
-        Ok(Self { store, service })
+        Ok(())
     }
 }
 

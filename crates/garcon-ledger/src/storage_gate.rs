@@ -151,19 +151,25 @@ pub struct IoOperation {
 impl Recorder {
     pub fn install() -> &'static Self {
         assert!(
-            RECORDER
-                .set(Self {
-                    origin: Instant::now(),
-                    rows: Mutex::default(),
-                    armed: Mutex::default(),
-                    io: Mutex::default(),
-                    slow_opens: Mutex::default(),
-                    loop_io: Mutex::default(),
-                })
-                .is_ok(),
+            RECORDER.set(Self::new()).is_ok(),
             "storage gate recorder is already installed"
         );
         RECORDER.get().unwrap()
+    }
+
+    pub fn shared() -> &'static Self {
+        RECORDER.get_or_init(Self::new)
+    }
+
+    fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+            rows: Mutex::default(),
+            armed: Mutex::default(),
+            io: Mutex::default(),
+            slow_opens: Mutex::default(),
+            loop_io: Mutex::default(),
+        }
     }
 
     pub fn mark_controller_loop(&self) -> ControllerLoopMarker {

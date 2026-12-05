@@ -41,8 +41,8 @@ pub enum LedgerAdmissionError {
 
 use LedgerAdmissionError as Admission;
 
-mod checkout;
-pub(in crate::store) use checkout::{CheckoutReason, CheckoutTicket, DrainMode, DrainTicket};
+pub(super) mod checkout;
+pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
 mod prospect;
 pub use prospect::ProspectiveLedger;
 #[cfg(test)]
@@ -332,6 +332,10 @@ enum Acquire {
 }
 
 impl TranscriptLedgerStore {
+    pub(crate) fn uses_managed_residency(&self) -> bool {
+        self.state.borrow().connections.residency.is_some()
+    }
+
     /// Constructs the cache-only store. The controller switches constructors
     /// only once producer admission and physical retirement are wired.
     pub fn new_managed(root: &str, options: TranscriptLedgerStoreOptions) -> LedgerResult<Self> {
