@@ -16,7 +16,11 @@ use garcon_interface::resources::ExecutorResult;
 use tokio::sync::oneshot;
 
 pub(super) type Completion = Shared<LocalBoxFuture<'static, ()>>;
-type FanoutContinuation = Box<dyn FnOnce(&ChatTaskQueue)>;
+enum FanoutContinuation {
+    Sync(Box<dyn FnOnce(&ChatTaskQueue)>),
+    #[cfg(test)]
+    Async(LocalBoxFuture<'static, ()>),
+}
 
 #[derive(Default)]
 struct Pending {
@@ -91,9 +95,48 @@ impl ChatTaskQueue {
             .after_fanout
             .entry(id)
             .or_default()
-            .push(Box::new(move |queue| {
+            .push(FanoutContinuation::Sync(Box::new(move |queue| {
                 let _ = send.send(queue.run_after_fanout(work));
-            }));
+            })));
+        async move { receive.await? }.boxed_local()
+    }
+
+    #[cfg(test)]
+    pub(super) fn after_fanout_async(
+        self: &Rc<Self>,
+        chat_id: &str,
+        work: impl Future<Output = ExecutorResult<()>> + 'static,
+    ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
+        let (send, receive) = oneshot::channel();
+        let queue = Rc::downgrade(self);
+        let continuation = async move {
+            let result = match contain_future("event_wiring.after_fanout", work).await {
+                Ok(result) => result,
+                Err(report) => {
+                    if let Some(queue) = queue.upgrade() {
+                        queue.record_panic("fanout continuation", report);
+                    }
+                    Err("Transcript fanout continuation failed".into())
+                }
+            };
+            let _ = send.send(result);
+        };
+        let mut pending = self.pending.borrow_mut();
+        if let Some(id) = pending.fanout_tails.get(chat_id).copied() {
+            pending
+                .after_fanout
+                .entry(id)
+                .or_default()
+                .push(FanoutContinuation::Async(continuation.boxed_local()));
+        } else {
+            drop(pending);
+            drop(
+                self.schedule(chat_id, "after transcript fanout", async move {
+                    continuation.await;
+                    Ok(())
+                }),
+            );
+        }
         async move { receive.await? }.boxed_local()
     }
 
@@ -175,6 +218,19 @@ impl ChatTaskQueue {
                 Err(report) => queue.record_panic(activity, report),
                 Ok(Ok(())) => {}
             }
+            if fanout {
+                loop {
+                    let work = queue.pending.borrow_mut().after_fanout.remove(&id);
+                    let Some(work) = work else { break };
+                    for continuation in work {
+                        match continuation {
+                            FanoutContinuation::Sync(run) => run(&queue),
+                            #[cfg(test)]
+                            FanoutContinuation::Async(run) => run.await,
+                        }
+                    }
+                }
+            }
             settled.run_now();
         });
         completion
@@ -203,8 +259,12 @@ impl ChatTaskQueue {
             pending.after_fanout.remove(&id)
         };
         if let Some(work) = after_fanout {
-            for run in work {
-                run(self);
+            for continuation in work {
+                match continuation {
+                    FanoutContinuation::Sync(run) => run(self),
+                    #[cfg(test)]
+                    FanoutContinuation::Async(_) => {}
+                }
             }
         }
     }
@@ -280,6 +340,58 @@ mod tests {
                         "agent-run-finished",
                     ]
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn async_removal_preparation_remains_between_fanout_and_later_same_chat_work() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for pending_fanout in [true, false] {
+                    let queue = ChatTaskQueue::new(Rc::default());
+                    let (fanout_ready, held) = oneshot::channel::<()>();
+                    let (release, prepare) = oneshot::channel::<()>();
+                    let (enter, entered) = oneshot::channel::<()>();
+                    let removed = Rc::new(std::cell::Cell::new(false));
+                    if pending_fanout {
+                        queue.schedule_fanout("chat", async move {
+                            held.await?;
+                            Ok(())
+                        });
+                    }
+                    let result = queue.after_fanout_async("chat", {
+                        let removed = removed.clone();
+                        async move {
+                            enter.send(()).unwrap();
+                            prepare.await?;
+                            removed.set(true);
+                            Ok(())
+                        }
+                    });
+                    let later = queue.schedule("chat", "terminal lifecycle", {
+                        let removed = removed.clone();
+                        async move {
+                            assert!(removed.get(), "terminal overtook the removal");
+                            Ok(())
+                        }
+                    });
+                    queue
+                        .schedule("other", "unrelated activity", async { Ok(()) })
+                        .await;
+                    let mut entered = std::pin::pin!(entered);
+                    if pending_fanout {
+                        assert!(futures::poll!(&mut entered).is_pending());
+                        fanout_ready.send(()).unwrap();
+                    }
+                    entered.await.unwrap();
+                    assert!(!removed.get());
+                    assert!(later.clone().now_or_never().is_none());
+                    release.send(()).unwrap();
+                    result.await.unwrap();
+                    later.await;
+                    queue.wait_for_idle().await.unwrap();
+                }
             })
             .await;
     }
