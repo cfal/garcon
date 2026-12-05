@@ -1,4 +1,5 @@
 mod held;
+mod lifecycle_report;
 mod warm;
 mod wire;
 
