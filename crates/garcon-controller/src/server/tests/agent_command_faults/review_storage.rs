@@ -90,14 +90,28 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     });
     let controller = Controller::start_without_local(options).await.unwrap();
     let address = controller.address;
+    // The initial scan of the seeded repository fails without a Local executor.
+    // Its invalidation must precede the browsers used to witness the later update.
+    let mut boot = timeout(WAIT, async {
+        loop {
+            let response = ticket_exchange(address, "GET", REVIEW_ROOT, "").await;
+            assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+            let snapshot: Value =
+                garcon_js::json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let status = snapshot["repositories"][0]["scan"]["status"]
+                .as_str()
+                .unwrap();
+            if status != "ok" {
+                break snapshot;
+            }
+        }
+    })
+    .await
+    .expect("the initial review scan must settle before the browsers connect");
     let browsers = [
         Browser::connect(&controller).await,
         Browser::connect(&controller).await,
     ];
-    let boot = ticket_exchange(address, "GET", REVIEW_ROOT, "").await;
-    assert!(boot.starts_with("HTTP/1.1 200 "), "{boot}");
-    let mut boot: Value =
-        garcon_js::json::from_str(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
     let repo = &mut boot["repositories"][0];
     repo["settings"]["autoPost"] = json!(true);
     let input = json!({"id": REPOSITORY, "repository": { "target": repo["target"], "settings": repo["settings"] }}).to_string();
