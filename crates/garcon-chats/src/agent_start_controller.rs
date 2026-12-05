@@ -150,9 +150,10 @@ impl AgentStartController {
                             .run_exclusive(
                                 &source_key,
                                 || async {
-                                    if !replies.current(&address, &signal)? {
+                                    let Some(_pin) = replies.pin_current(&address, &signal).await?
+                                    else {
                                         return Ok(None);
-                                    }
+                                    };
                                     let reason = if (options.context.is_enabled)() {
                                         AgentChildRejectionReason::ActionFailed
                                     } else {
@@ -297,10 +298,10 @@ impl AgentStartController {
                             };
                             let detail = start_detail(&source, &command, outcome);
                             let notice = AgentCommandOutcomeNoticeDetail::Child(detail.clone());
-                            let recorded = match replies.current(&address, &signal) {
-                                Ok(true) => replies.record(&source, notice).is_some(),
-                                Ok(false) if accepted.is_some() => false,
-                                Ok(false) => return Ok(Discovery::Done(None)),
+                            let recorded = match replies.pin_current(&address, &signal).await {
+                                Ok(Some(_pin)) => replies.record(&source, notice).is_some(),
+                                Ok(None) if accepted.is_some() => false,
+                                Ok(None) => return Ok(Discovery::Done(None)),
                                 Err(error) if accepted.is_some() => {
                                     replies.report(
                                         &address,
