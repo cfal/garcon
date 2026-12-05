@@ -1,22 +1,22 @@
 //! Local settlement of presentation row commands.
 
-mod row_workflow;
 #[cfg(test)]
 mod tests;
 
-pub use row_workflow::ChatRowWorkflow;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
     rc::Rc,
 };
 
+use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, keyed_lock::LockAborted, log::create_logger,
-    panic_containment::contain_sync, subscription::Subscription,
+    KeyedLock, domain_error::DomainError, keyed_lock::LockAborted, log::create_logger,
+    panic_containment::contain_future, subscription::Subscription,
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
+    chat_row_service::ChatRowAdmission,
     store::{ChatRegistry, RegistryEvent},
 };
 use garcon_contract::{
@@ -30,13 +30,26 @@ use garcon_contract::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    errors::LedgerError,
     service::{AppendChatRowInput, LedgerWriter},
+    store::TranscriptReadSignal,
+    view_reader::TranscriptViewAdoption,
 };
 use tokio::sync::oneshot;
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use self::row_workflow::RowCredit;
 use crate::types::contained_result;
+
+const CHAT_LIMIT: DataBudget = DataBudget {
+    items: 8,
+    bytes: 512 * 1024,
+};
+const WORKSPACE_LIMIT: DataBudget = DataBudget {
+    items: 128,
+    bytes: 8 * 1024 * 1024,
+};
+// Both ledgers generate 36-byte UUIDs; no caller-supplied view becomes current.
+const CLI_ROW_VIEW_ID_MAX_BYTES: usize = 64;
 
 pub struct ChatSupervisor {
     state: Rc<SupervisorState>,
@@ -45,17 +58,22 @@ pub struct ChatSupervisor {
 
 struct SupervisorState {
     registry: Rc<ChatRegistry>,
+    adoption: Rc<dyn TranscriptViewAdoption>,
     ownership: Rc<AgentOwnershipJournal>,
+    // Temporary: this field goes away when the workflow lock moves upstream
+    // (step 1A.2 of the ADR-017 amendment).
+    mutation_lock: Rc<KeyedLock>,
     writer: LedgerWriter,
     incarnations: RefCell<HashMap<ChatId, ChatIncarnation>>,
     next_incarnation: Cell<u64>,
     next_slot_id: Cell<u64>,
     slots: RefCell<HashMap<ChatId, Rc<ChatSlot>>>,
-    sealed: Cell<bool>,
+    usage: Rc<Cell<DataBudget>>,
+    shutdown: CancellationToken,
     tasks: TaskTracker,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct ChatIncarnation(u64);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,12 +88,15 @@ enum SlotPhase {
 struct ChatSlot {
     id: SlotId,
     data: RefCell<VecDeque<AppendChatRow>>,
+    usage: Rc<Cell<DataBudget>>,
     phase: Cell<SlotPhase>,
 }
 
 impl ChatSlot {
     fn can_retire(&self) -> bool {
-        self.phase.get() == SlotPhase::Active && self.data.borrow().is_empty()
+        self.phase.get() == SlotPhase::Active
+            && self.data.borrow().is_empty()
+            && self.usage.get().items == 0
     }
 }
 
@@ -132,9 +153,45 @@ impl RowRefusal {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct DataBudget {
+    items: usize,
+    bytes: usize,
+}
+
+impl DataBudget {
+    fn admit(self, bytes: usize, limit: Self) -> Option<Self> {
+        let next = Self {
+            items: self.items + 1,
+            bytes: self.bytes.checked_add(bytes)?,
+        };
+        (next.items <= limit.items && next.bytes <= limit.bytes).then_some(next)
+    }
+
+    fn release(self, bytes: usize) -> Self {
+        Self {
+            items: self.items - 1,
+            bytes: self.bytes - bytes,
+        }
+    }
+}
+
+struct RowCredit {
+    workspace: Rc<Cell<DataBudget>>,
+    chat: Rc<Cell<DataBudget>>,
+    bytes: usize,
+}
+
+impl Drop for RowCredit {
+    fn drop(&mut self) {
+        self.chat.set(self.chat.get().release(self.bytes));
+        self.workspace.set(self.workspace.get().release(self.bytes));
+    }
+}
+
 impl SupervisorState {
     fn capture_incarnation(&self, chat_id: &ChatId) -> Result<ChatIncarnation, RowRefusal> {
-        if self.sealed.get() {
+        if self.shutdown.is_cancelled() {
             return Err(RowRefusal::ShuttingDown);
         }
         if !self.registry.has_chat(chat_id) {
@@ -158,17 +215,6 @@ impl SupervisorState {
             slot.phase.set(SlotPhase::Sealed);
         }
     }
-
-    fn retire_slot(&self, chat_id: &ChatId, slot: &ChatSlot) {
-        slot.phase.set(SlotPhase::Sealed);
-        let mut slots = self.slots.borrow_mut();
-        if slots
-            .get(chat_id)
-            .is_some_and(|current| current.id == slot.id)
-        {
-            slots.remove(chat_id);
-        }
-    }
 }
 
 fn allocate_id(counter: &Cell<u64>) -> u64 {
@@ -183,18 +229,25 @@ fn allocate_id(counter: &Cell<u64>) -> u64 {
 impl ChatSupervisor {
     pub fn new(
         registry: Rc<ChatRegistry>,
+        adoption: Rc<dyn TranscriptViewAdoption>,
         ownership: Rc<AgentOwnershipJournal>,
+        // Temporary: this argument goes away when the workflow lock moves upstream
+        // (step 1A.2 of the ADR-017 amendment).
+        mutation_lock: Rc<KeyedLock>,
         writer: LedgerWriter,
     ) -> Self {
         let state = Rc::new(SupervisorState {
             registry,
+            adoption,
             ownership,
+            mutation_lock,
             writer,
             incarnations: RefCell::default(),
             next_incarnation: Cell::default(),
             next_slot_id: Cell::default(),
             slots: RefCell::default(),
-            sealed: Cell::default(),
+            usage: Rc::default(),
+            shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
         });
         let weak = Rc::downgrade(&state);
@@ -215,28 +268,51 @@ impl ChatSupervisor {
     fn offer(
         &self,
         mut input: AddChatRowRequest,
-        credit: RowCredit,
+        incarnation: ChatIncarnation,
+        request_signal: &CancellationToken,
     ) -> Result<oneshot::Receiver<ExecutorResult<AddChatRowResponse>>, RowRefusal> {
-        if self.state.sealed.get() {
+        if self.state.shutdown.is_cancelled() {
             return Err(RowRefusal::ShuttingDown);
         }
+        if request_signal.is_cancelled() {
+            return Err(RowRefusal::Cancelled);
+        }
         let chat_id = input.chat_id.clone();
-        let incarnation = credit.incarnation();
         if !self.state.current(&chat_id, incarnation) {
             return Err(RowRefusal::NotFound);
         }
+        let bytes = input.content.len() + input.title.as_ref().map_or(0, String::len);
+        let workspace = self
+            .state
+            .usage
+            .get()
+            .admit(bytes, WORKSPACE_LIMIT)
+            .ok_or(RowRefusal::Full)?;
         let existing = self.state.slots.borrow().get(&chat_id).cloned();
         let starting = existing.is_none();
         let slot = existing.unwrap_or_else(|| {
             Rc::new(ChatSlot {
                 id: SlotId(allocate_id(&self.state.next_slot_id)),
                 data: RefCell::default(),
+                usage: Rc::default(),
                 phase: Cell::new(SlotPhase::Active),
             })
         });
         if slot.phase.get() == SlotPhase::Sealed {
             return Err(RowRefusal::NotFound);
         }
+        let chat = slot
+            .usage
+            .get()
+            .admit(bytes, CHAT_LIMIT)
+            .ok_or(RowRefusal::Full)?;
+        self.state.usage.set(workspace);
+        slot.usage.set(chat);
+        let credit = RowCredit {
+            workspace: self.state.usage.clone(),
+            chat: slot.usage.clone(),
+            bytes,
+        };
         let (reply, waiter) = oneshot::channel();
         let meta = SettlementMeta {
             incarnation,
@@ -264,10 +340,11 @@ impl ChatSupervisor {
         Ok(waiter)
     }
 
-    fn seal(&self) {
-        if self.state.sealed.replace(true) {
+    pub fn seal(&self) {
+        if self.state.shutdown.is_cancelled() {
             return;
         }
+        self.state.shutdown.cancel();
         for (_, slot) in self.state.slots.take() {
             slot.phase.set(SlotPhase::Sealed);
         }
@@ -277,6 +354,48 @@ impl ChatSupervisor {
     pub async fn seal_and_drain(&self) {
         self.seal();
         self.state.tasks.wait().await;
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn pending_for_test(&self, chat: &ChatId) -> Option<(usize, usize)> {
+        let slots = self.state.slots.borrow();
+        let slot = slots.get(chat)?;
+        let queued = slot.data.borrow().len();
+        Some((queued, slot.usage.get().items - queued))
+    }
+}
+
+#[async_trait(?Send)]
+impl ChatRowAdmission for ChatSupervisor {
+    async fn add_row(
+        &self,
+        input: AddChatRowRequest,
+        cancellation: &CancellationToken,
+    ) -> ExecutorResult<AddChatRowResponse> {
+        let incarnation = self
+            .state
+            .capture_incarnation(&input.chat_id)
+            .map_err(RowRefusal::error)?;
+        let view = self
+            .state
+            .adoption
+            .ensure(
+                &input.chat_id,
+                Some(TranscriptReadSignal::new(cancellation)),
+            )
+            .await?;
+        if input.transcript_view_id.len() > CLI_ROW_VIEW_ID_MAX_BYTES {
+            return Err(LedgerError::StaleView {
+                chat_id: input.chat_id.to_string(),
+                requested_view_id: input.transcript_view_id,
+                current_view_id: view.view_id.to_string(),
+            }
+            .into());
+        }
+        let reply = self
+            .offer(input, incarnation, cancellation)
+            .map_err(RowRefusal::error)?;
+        reply.await?
     }
 }
 
@@ -307,14 +426,40 @@ impl ChatOwner {
             let result = contained_result(
                 &logger,
                 "chat row settlement failed",
-                contain_sync("chat_owner.append_row", || self.append(meta, input)),
+                contain_future("chat_owner.append_row", self.settle(meta, input)).await,
             );
             let _ = reply.send(result);
         }
     }
 
     fn retire(&self) {
-        self.supervisor.retire_slot(&self.chat_id, &self.slot);
+        let mut slots = self.supervisor.slots.borrow_mut();
+        self.slot.phase.set(SlotPhase::Sealed);
+        if slots
+            .get(&self.chat_id)
+            .is_some_and(|slot| slot.id == self.slot.id)
+        {
+            slots.remove(&self.chat_id);
+        }
+    }
+
+    async fn settle(
+        &self,
+        meta: SettlementMeta,
+        input: AddChatRowRequest,
+    ) -> ExecutorResult<AddChatRowResponse> {
+        // Temporary: this acquisition and its shutdown cancellation go away before
+        // any workflow holding the lock awaits the owner (step 1A.2 of the ADR-017 amendment).
+        let key = format!("chat:{}", self.chat_id);
+        self.supervisor
+            .mutation_lock
+            .run_exclusive(
+                &key,
+                || async { self.append(meta, input) },
+                Some(&self.supervisor.shutdown),
+            )
+            .await
+            .map_err(|_| RowRefusal::ShuttingDown.error())?
     }
 
     fn append(
