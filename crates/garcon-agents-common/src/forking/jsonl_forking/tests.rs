@@ -346,14 +346,16 @@ async fn allows_appends_after_the_selected_provider_native_prefix() {
     let (evidence, options, mut request) = fixture(root.path()).await;
     request.provider_meta = Some(json!({"lineNumber":3,"withinSourceOrdinal":0}).into());
     let before = visible_messages(&evidence.source).await;
-    fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .append(true)
         .open(&evidence.source)
         .await
-        .unwrap()
-        .write_all(b"{\"type\":\"message\",\"content\":\"appended while running\"}\n")
+        .unwrap();
+    file.write_all(b"{\"type\":\"message\",\"content\":\"appended while running\"}\n")
         .await
         .unwrap();
+    file.flush().await.unwrap();
+    drop(file);
     let AgentNativeForkOutcome::Materialized { session } = create_jsonl_native_forking(options)
         .fork(request, None)
         .await
