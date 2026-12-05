@@ -23,7 +23,7 @@ pub struct TicketDb {
     store_id: String,
 }
 
-pub(super) struct TicketPermit<'a>(Permit<'a, TicketStore, u64>);
+pub(super) struct TicketPermit(Permit<TicketStore, u64>);
 
 impl TicketDb {
     pub(super) async fn open(
@@ -82,10 +82,7 @@ impl TicketDb {
         &self.store_id
     }
 
-    pub(super) async fn reserve<'a>(
-        &'a self,
-        cancel: &'a CancellationToken,
-    ) -> Result<TicketPermit<'a>> {
+    pub(super) async fn reserve(&self, cancel: &CancellationToken) -> Result<TicketPermit> {
         self.db
             .reserve(Class::Normal, cancel)
             .await
@@ -94,7 +91,7 @@ impl TicketDb {
     }
 }
 
-impl TicketPermit<'_> {
+impl TicketPermit {
     pub(super) async fn read<T: Send + 'static>(
         self,
         read: impl FnOnce(&TicketStore) -> Result<T> + Send + 'static,

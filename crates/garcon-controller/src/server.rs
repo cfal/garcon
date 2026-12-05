@@ -82,7 +82,7 @@ use self::cleanup::{ControllerResources, LedgerRetirement, RunningListener};
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{ServerBinary, ServerConfig, help_text};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
-use super::pull_request_reviews::setup::PullRequestReviewsRuntime;
+use super::pull_request_reviews::setup_worker::{PullRequestReviewsRuntime, prepare_reviews};
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
@@ -555,8 +555,9 @@ async fn bind_controller(
     if let Some(local) = &local {
         credentials.bind(local);
     }
-    // A slow ticket open must not consume the chat surface's startup search publication window.
+    // A slow database open must not consume the chat surface's startup search publication window.
     let prepared_tickets = prepare_tickets(lease.workspace_dir()).await;
+    let prepared_reviews = prepare_reviews(lease.workspace_dir(), clock.now_ms()).await;
     let chats = resources.chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -632,7 +633,7 @@ async fn bind_controller(
         resources
             .features
             .insert(compose_workspace_features(WorkspaceFeaturesOptions {
-                workspace: lease.workspace_dir(),
+                prepared_reviews,
                 execution: &chats.execution,
                 registry: chats.registry(),
                 chat_ids: chat_ids.clone(),

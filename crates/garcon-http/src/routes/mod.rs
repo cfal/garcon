@@ -37,7 +37,7 @@ pub mod preambles;
 mod project_path_resolver;
 pub mod project_resolution;
 pub mod prompt_refinement;
-pub mod pull_request_reviews;
+pub mod pull_request_reviews_worker;
 pub mod saved_searches;
 pub mod scheduled_prompts;
 pub mod session_name;

@@ -546,6 +546,15 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
 
 #[tokio::test]
 async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
+    assert_definite_start_rejection(false).await;
+}
+
+#[tokio::test]
+async fn review_removal_credits_do_not_hold_fanout_or_unrelated_serving() {
+    assert_definite_start_rejection(true).await;
+}
+
+async fn assert_definite_start_rejection(hold_review_removal: bool) {
     use super::transcript_publication::Browser;
     use garcon_execution::listener_dispatch::ListenerWork;
     use garcon_ledger::service::TranscriptCommitEvent;
@@ -556,6 +565,16 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
             .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
             .await;
         browser.next_matching(&["ws-pong"]).await;
+
+        let mut credits = Vec::new();
+        let mut other = if hold_review_removal {
+            for id in ["first", "second", "third", "fourth"] {
+                credits.push(f.controller.reviews().prepare_chat_removal(id.to_owned()).await.unwrap());
+            }
+            Some(Browser::connect(&f.controller).await)
+        } else {
+            None
+        };
 
         let (entered, committed) = oneshot::channel();
         let (release, held) = oneshot::channel();
@@ -614,7 +633,18 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
                         continue;
                     }
                     match event["type"].as_str().unwrap() {
-                        "chat-messages" if event["turnId"] == turn => saw_terminal_row = true,
+                        "chat-messages" if event["turnId"] == turn => {
+                            saw_terminal_row = true;
+                            if let Some(mut other) = other.take() {
+                                other.send(json!({"type":"ws-ping","clientRequestId":"during-review-removal","sentAt":0})).await;
+                                let pong = other.next_matching(&["ws-pong"]).await;
+                                assert_eq!(pong["clientRequestId"], "during-review-removal");
+                                let unrelated = super::super::ticket_exchange(f.controller.address, "GET", "/tickets/bootstrap", "").await;
+                                assert!(unrelated.starts_with("HTTP/1.1 200 "), "{unrelated}");
+                                assert!(f.controller.chats().registry().has_chat(CHILD), "failed-start removal bypassed the held lifecycle credits");
+                                drop(credits.pop());
+                            }
+                        },
                         "chat-messages" => {}
                         "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
                         "chat-session-deleted" => break,

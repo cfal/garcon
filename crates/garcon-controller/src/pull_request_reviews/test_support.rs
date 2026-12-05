@@ -26,8 +26,8 @@ use garcon_contract::{
     },
     git_execution::{ExecutionGhResult, GitExecutorScope},
     pull_request_reviews::{
-        DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRepository, PullRequestReviewRun,
-        PullRequestReviewScan, PullRequestReviewScanStatus,
+        DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRepository, PullRequestReviewScan,
+        PullRequestReviewScanStatus,
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
@@ -41,7 +41,7 @@ use garcon_http::{
     http_request::request_url,
     http_route_types::{HttpRouteContext, Route, RouteBody, ServerPrincipal},
     listener::{HttpRequest, HttpResponse, Listener},
-    routes::pull_request_reviews::{PullRequestReviewRoutes, create_pull_request_review_routes},
+    routes::pull_request_reviews_worker::{PullRequestReviewRoutes as WorkerRoutes, ReviewRequest},
 };
 use garcon_interface::{
     git::ExecutionGhService,
@@ -66,10 +66,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     GhServiceSource,
-    runner::{ReviewCommands, ScheduledReviewStart},
-    scanner::ArchiveReviewChat,
-    service::ReviewRepositoryHost,
-    setup::{PullRequestReviewsDeps, PullRequestReviewsRuntime},
+    commands::{ReviewCommands, ScheduledReviewStart},
+    host::ReviewRepositoryHost,
+    scanner_worker::ArchiveReviewChat,
+    setup_worker::{
+        PullRequestReviewsDeps as WorkerDeps, PullRequestReviewsRuntime as WorkerReviews,
+        prepare_reviews,
+    },
 };
 
 pub(super) const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -825,13 +828,13 @@ impl ArchiveReviewChat for Archive {
 
 /// Waits for spawned work to reach a state, as the original's `until` does.
 pub(super) async fn until(mut check: impl FnMut() -> bool) {
-    for _ in 0..4_000 {
-        if check() {
-            return;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !check() {
+            tokio::task::yield_now().await;
         }
-        tokio::task::yield_now().await;
-    }
-    assert!(check(), "the condition was not reached");
+    })
+    .await
+    .expect("the condition was not reached");
 }
 
 /// Lets spawned work run for a turn, as `await new Promise(setImmediate)` does.
@@ -843,20 +846,6 @@ pub(super) async fn settle() {
 
 pub(super) async fn on_local_set(test: impl Future<Output = ()>) {
     tokio::task::LocalSet::new().run_until(test).await;
-}
-
-/// `connect(reviews, settings)`: the default settings with no debounce.
-pub(super) async fn connect(
-    reviews: &PullRequestReviewsRuntime,
-    settings: Value,
-) -> PullRequestReviewRepository {
-    let mut merged = default_settings();
-    merged["debounceMinutes"] = json!(0);
-    extend(&mut merged, settings);
-    reviews
-        .connect(&json!({ "target": target(None, "/work/app"), "settings": merged }))
-        .await
-        .expect("the repository connects")
 }
 
 /// `seedHistory`: history rows written the way the original's test writes them.
@@ -1029,9 +1018,23 @@ impl Server {
     }
 }
 
-/// The review service tests' service over a synthetic GitHub with one open
-/// pull request: `harness(directory, now)`.
-pub(super) fn service(directory: &Path, now: i64, pulls: Vec<PullRequestSummary>) -> Service {
+pub(super) struct WorkerService {
+    pub clock: Rc<ManualClock>,
+    pub github: Rc<GitHub>,
+    pub gh: Rc<Gh>,
+    pub commands: Rc<Commands>,
+    pub host: Rc<Host>,
+    pub archive: Rc<Archive>,
+    pub invalidated: Rc<RefCell<Vec<u64>>>,
+    pub reviews: Rc<WorkerReviews>,
+}
+
+pub(super) async fn worker_service(
+    directory: &Path,
+    now: i64,
+    pulls: Vec<PullRequestSummary>,
+) -> WorkerService {
+    let prepared = prepare_reviews(directory, now).await;
     let clock = Rc::new(ManualClock::new(now));
     let ledger = ledger(clock.clone());
     let commands = Commands::new(ledger.clone());
@@ -1040,13 +1043,13 @@ pub(super) fn service(directory: &Path, now: i64, pulls: Vec<PullRequestSummary>
     let github = GitHub::new(pulls);
     let gh = Rc::new(github.service());
     let invalidated = Rc::new(RefCell::new(Vec::new()));
-    let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
-        directory,
-        PullRequestReviewsDeps {
+    let reviews = Rc::new(WorkerReviews::bind(
+        prepared,
+        WorkerDeps {
             executors: Rc::new(Executors(gh.clone())),
             host: host.clone(),
             commands: commands.clone(),
-            turns: ledger.clone(),
+            turns: ledger,
             archive: archive.clone(),
             retain_executor_references: None,
             on_invalidated: Rc::new({
@@ -1059,7 +1062,7 @@ pub(super) fn service(directory: &Path, now: i64, pulls: Vec<PullRequestSummary>
             clock: clock.clone(),
         },
     ));
-    Service {
+    WorkerService {
         clock,
         github,
         gh,
@@ -1071,39 +1074,28 @@ pub(super) fn service(directory: &Path, now: i64, pulls: Vec<PullRequestSummary>
     }
 }
 
-pub(super) struct Service {
-    pub clock: Rc<ManualClock>,
-    pub github: Rc<GitHub>,
-    pub gh: Rc<Gh>,
-    pub commands: Rc<Commands>,
-    pub host: Rc<Host>,
-    pub archive: Rc<Archive>,
-    pub invalidated: Rc<RefCell<Vec<u64>>>,
-    pub reviews: Rc<PullRequestReviewsRuntime>,
-}
-
-impl Service {
-    /// The latest run of the first inbox entry: `latestRun(reviews)`.
-    pub fn latest_run(&self) -> Option<PullRequestReviewRun> {
-        self.reviews
-            .snapshot()
-            .expect("the snapshot is read")
-            .inbox
-            .first()
-            .and_then(|entry| entry.latest_run.clone())
-    }
-}
-
-/// A temporary directory holding a fresh service harness at `now`.
-pub(super) async fn service_at(
+pub(super) async fn worker_service_at(
     now: i64,
     pulls: Vec<PullRequestSummary>,
-) -> (tempfile::TempDir, Service) {
+) -> (tempfile::TempDir, WorkerService) {
     let root = tempfile::tempdir().expect("a temporary directory");
-    let service = service(root.path(), now, pulls);
+    let service = worker_service(root.path(), now, pulls).await;
     (root, service)
 }
 
-pub(super) fn routes(reviews: Rc<PullRequestReviewsRuntime>) -> RouteMap<Route> {
-    create_pull_request_review_routes(reviews)
+pub(super) async fn connect_worker(
+    reviews: &WorkerReviews,
+    changes: Value,
+) -> PullRequestReviewRepository {
+    let mut settings = default_settings();
+    settings["debounceMinutes"] = json!(0);
+    extend(&mut settings, changes);
+    reviews
+        .connect(
+            &ReviewRequest::testing(),
+            &json!({ "target": target(None, "/work/app"), "settings": settings }),
+        )
+        .await
+        .expect("the repository connects")
+        .0
 }

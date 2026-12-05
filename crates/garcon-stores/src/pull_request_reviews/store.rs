@@ -12,10 +12,11 @@ use garcon_contract::{
     gh::{GhRepositoryIdentity, PullRequestSummary},
     gh_identity::gh_repository_identity,
     pull_request_reviews::{
-        PULL_REQUEST_REVIEW_MAX_REPOSITORIES, PULL_REQUEST_REVIEW_RUN_PAGE_SIZE,
-        PullRequestReviewNewChatTarget, PullRequestReviewPost, PullRequestReviewRepository,
-        PullRequestReviewRepositoryInput, PullRequestReviewRun, PullRequestReviewRunState,
-        PullRequestReviewScan, PullRequestReviewTrigger, is_active_pull_request_review_run,
+        PULL_REQUEST_REVIEW_MAX_REPOSITORIES, PULL_REQUEST_REVIEW_MAX_RUNNING,
+        PULL_REQUEST_REVIEW_RUN_PAGE_SIZE, PullRequestReviewNewChatTarget, PullRequestReviewPost,
+        PullRequestReviewRepository, PullRequestReviewRepositoryInput, PullRequestReviewRun,
+        PullRequestReviewRunState, PullRequestReviewScan, PullRequestReviewTrigger,
+        is_active_pull_request_review_run,
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
@@ -139,6 +140,7 @@ pub struct StoredRunPage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct ReviewRunCursor {
     pub created_at: String,
     pub sequence: i64,
@@ -163,13 +165,58 @@ pub struct ReviewSelectionHistory {
 pub struct PullRequestReviewStore {
     database: RefCell<Option<Connection>>,
     run_revisions: RefCell<HashMap<String, u64>>,
+    #[cfg(any(test, feature = "test-support"))]
+    before_commit: Option<BeforeCommit>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type BeforeCommit = Box<dyn Fn(&Connection) -> Result<()> + Send>;
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
+pub struct ReviewStoreTestOptions {
+    pub after_database_open: Option<Box<dyn FnOnce() -> Result<()> + Send>>,
+    pub before_commit: Option<BeforeCommit>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static NEXT_TEST_OPTIONS: RefCell<Option<ReviewStoreTestOptions>> = const { RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn use_store_options_for_next_open(options: ReviewStoreTestOptions) -> impl Drop {
+    let previous = NEXT_TEST_OPTIONS.replace(Some(options));
+    garcon_base::panic_containment::defer(move || NEXT_TEST_OPTIONS.set(previous))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn take_store_test_options() -> ReviewStoreTestOptions {
+    NEXT_TEST_OPTIONS.take().unwrap_or_default()
 }
 
 impl PullRequestReviewStore {
     pub fn open(workspace_dir: &Path) -> Result<Self> {
+        Self::open_database(
+            workspace_dir,
+            #[cfg(any(test, feature = "test-support"))]
+            ReviewStoreTestOptions::default(),
+        )
+    }
+
+    pub(super) fn open_database(
+        workspace_dir: &Path,
+        #[cfg(any(test, feature = "test-support"))] options: ReviewStoreTestOptions,
+    ) -> Result<Self> {
         let path = workspace_dir.join("pull-request-reviews.sqlite");
         let open = || -> Result<Connection> {
-            let database = open_private_sqlite_database(&path, || Ok(()))?;
+            let database = open_private_sqlite_database(&path, || {
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(after_open) = options.after_database_open {
+                    after_open()?;
+                }
+                Ok(())
+            })?;
             configure_durable_sqlite(&database)?;
             let tx = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
             tx.execute_batch(&pull_request_review_schema())?;
@@ -182,6 +229,8 @@ impl PullRequestReviewStore {
             Ok(database) => Ok(Self {
                 database: RefCell::new(Some(database)),
                 run_revisions: RefCell::default(),
+                #[cfg(any(test, feature = "test-support"))]
+                before_commit: options.before_commit,
             }),
             Err(error) => {
                 log_fault("open failed", error.as_ref());
@@ -224,6 +273,10 @@ impl PullRequestReviewStore {
                     "UPDATE review_meta SET revision = revision + 1 WHERE singleton = 1",
                     [],
                 )?;
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(before_commit) = &self.before_commit {
+                    before_commit(&tx)?;
+                }
             }
             tx.commit()?;
             Ok(current)
@@ -264,6 +317,13 @@ impl PullRequestReviewStore {
                 )
                 .optional()?)
         })
+    }
+
+    pub(super) fn repository_updated_at(&self, id: &str) -> Result<Option<String>> {
+        self.read(|db| Ok(db.query_row(
+            "SELECT json_extract(payload_json, '$.updatedAt') FROM review_repositories WHERE id = ?",
+            [id], |row| row.get(0),
+        ).optional()?))
     }
 
     pub fn insert_repository(
@@ -338,6 +398,16 @@ impl PullRequestReviewStore {
                 )
                 .optional()?
                 .unwrap_or_default())
+        })
+    }
+
+    pub(super) fn pull(&self, id: &str, number: Number) -> Result<Option<PullRequestSummary>> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT value FROM json_each((SELECT pulls_json FROM review_repositories WHERE id = ?))
+                 WHERE json_extract(value, '$.number') = ? LIMIT 1",
+                params![id, number.0], |row| json_column(row, 0),
+            ).optional()?)
         })
     }
 
@@ -421,6 +491,18 @@ impl PullRequestReviewStore {
         })
     }
 
+    pub fn run(&self, id: &str) -> Result<Option<StoredRun>> {
+        self.read(|db| {
+            Ok(db
+                .query_row(
+                    &format!("SELECT {RUN_COLUMNS} FROM review_runs WHERE id = ?"),
+                    [id],
+                    run_from_row,
+                )
+                .optional()?)
+        })
+    }
+
     pub fn runs_for_pull(
         &self,
         repository_id: &str,
@@ -479,6 +561,10 @@ impl PullRequestReviewStore {
 
     pub fn has_active_run(&self, repository_id: &str, number: Number) -> Result<bool> {
         self.read(|db| has_active_run(db, repository_id, number))
+    }
+
+    pub(super) fn has_running_review(&self, id: &str) -> Result<bool> {
+        self.read(|db| exists(db, "SELECT 1 FROM review_runs WHERE repository_id = ? AND state IN ('reviewing', 'needs-input') LIMIT 1", [id]))
     }
 
     pub fn has_unknown_post(&self, repository_id: &str) -> Result<bool> {
@@ -546,6 +632,28 @@ impl PullRequestReviewStore {
 
     pub fn active_runs(&self) -> Result<Vec<StoredRun>> {
         self.read(|db| rows(db, &format!("SELECT {RUN_COLUMNS} FROM review_runs WHERE {ACTIVE} ORDER BY created_at, rowid"), [], run_from_row))
+    }
+
+    pub fn next_runnable(&self) -> Result<Option<StoredRun>> {
+        self.read(|db| {
+            Ok(db.query_row(&format!("SELECT {RUN_COLUMNS} FROM review_runs AS candidate
+                WHERE state = 'queued' AND NOT EXISTS (
+                    SELECT 1 FROM review_runs AS active WHERE active.repository_id = candidate.repository_id
+                    AND active.state IN ('reviewing', 'needs-input')
+                ) AND (SELECT count(*) FROM review_runs WHERE state IN ('reviewing', 'needs-input')) < ?
+                ORDER BY created_at, rowid LIMIT 1"), [PULL_REQUEST_REVIEW_MAX_RUNNING as i64], run_from_row).optional()?)
+        })
+    }
+
+    pub(super) fn can_claim_repository(&self, repo: &str) -> Result<bool> {
+        self.read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*) < ? AND coalesce(sum(repository_id = ?), 0) = 0
+                FROM review_runs WHERE state IN ('reviewing', 'needs-input')",
+                params![PULL_REQUEST_REVIEW_MAX_RUNNING as i64, repo],
+                |row| row.get(0),
+            )?)
+        })
     }
 
     pub fn interrupt_queued_automatic_runs(&self, repository_id: &str, now: &str) -> Result<usize> {

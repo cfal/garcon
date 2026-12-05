@@ -1424,7 +1424,9 @@ queues without changing upstream response semantics.
 In OpenCode 1.19.6, denying a question leaves the other questions actionable
 but by default stops further model sampling after those tools settle.
 Rejecting an approval rejects the other approvals in that native session.
-The visible approvals remain until Garcon cancels them at turn settlement.
+Both stacks retire sibling approvals as their provider replies arrive. The
+native cap's excess occurrence remains invisible, and the cancelled siblings
+free slots on the same turn.
 The approved native bound is exercised in the
 [scripted OpenCode limit suite](../integration-tests/tests/server/opencode-scripted-permission-limit.test.ts).
 Antigravity 1.5.13 can end a command batch after either an ACP reject choice

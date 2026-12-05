@@ -86,6 +86,10 @@ impl StartupAttentionProbe {
     pub(crate) async fn stop_and_counts(self) -> (usize, usize) {
         self.tracker.stop();
         self.tracker.drain().await;
+        self.counts()
+    }
+
+    pub(crate) fn counts(&self) -> (usize, usize) {
         (self.reads.get(), self.telegram.0.get())
     }
 }
