@@ -2,42 +2,6 @@
   "scenario": "chat-turn-stop",
   "cases": [
     {
-      "name": "running-idle",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "sessions": {
-              "amp": [],
-              "antigravity": [],
-              "claude": [],
-              "codex": [],
-              "cursor": [],
-              "direct-anthropic-compatible": [],
-              "direct-openai-compatible": [],
-              "direct-openai-responses-compatible": [],
-              "factory": [],
-              "opencode": [],
-              "pi": [],
-              "shell": []
-            }
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/chats/running"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
       "name": "target",
       "expected": {
         "body": {
@@ -324,47 +288,6 @@
       "noise": []
     },
     {
-      "name": "running-during-turn",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "sessions": {
-              "amp": [],
-              "antigravity": [],
-              "claude": [],
-              "codex": [],
-              "cursor": [],
-              "direct-anthropic-compatible": [],
-              "direct-openai-compatible": [
-                {
-                  "id": "1000000000000001",
-                  "status": "running"
-                }
-              ],
-              "direct-openai-responses-compatible": [],
-              "factory": [],
-              "opencode": [],
-              "pi": [],
-              "shell": []
-            }
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/chats/running"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
       "name": "queue-during-turn",
       "expected": {
         "body": {
@@ -604,42 +527,6 @@
           "auth": "token",
           "method": "GET",
           "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "running-after-turn",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "sessions": {
-              "amp": [],
-              "antigravity": [],
-              "claude": [],
-              "codex": [],
-              "cursor": [],
-              "direct-anthropic-compatible": [],
-              "direct-openai-compatible": [],
-              "direct-openai-responses-compatible": [],
-              "factory": [],
-              "opencode": [],
-              "pi": [],
-              "shell": []
-            }
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/chats/running"
         },
         "status": 200
       },

@@ -9,6 +9,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'settings-generation-discovery': 'Uses worker-dials for Local discovery and browser-only generation route checks.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
+  'remote-provider-credential-release': 'Uses a controller without Local Direct Chat Completions in both remote dial directions.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',
   'claude-scripted-steering-protocol': 'Direct pinned CLI protocol; no Garcon executor dispatch.',

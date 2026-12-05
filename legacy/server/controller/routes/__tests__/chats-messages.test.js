@@ -108,7 +108,6 @@ function createRoutesFixture(overrides = {}) {
     supportsForkWhileRunning: mock(() => true),
     supportsImages: mock(() => true),
     isAgentSessionRunning: mock(() => false),
-    getRunningSessions: mock(() => ({ claude: [] })),
     startSession: mock(async () => undefined),
     modelSupportsImages: mock(() => true),
     runSingleQuery: mock(async () => 'title'),

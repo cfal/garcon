@@ -426,7 +426,6 @@ function createRouteAgent(sessionOverrides = {}) {
     supportsImages: mock(() => true),
     isAgentSessionRunning: mock(() => false),
     currentTranscriptViewId: mock(() => Promise.resolve('view-current')),
-    getRunningSessions: mock(() => ({ claude: [{ id: CHAT_ID }] })),
     startSession: mock(() => Promise.resolve(undefined)),
     modelSupportsImages: mock(() => true),
     getAgentCatalogEntry: mock(() => Promise.resolve({
