@@ -10,17 +10,13 @@ use garcon_contract::{
     native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
-use garcon_execution::{
-    agent_registry::AgentRegistry, directory::AgentDirectory, executor_manager::ExecutorManager,
-    runtime_router::RunningSession,
-};
+use garcon_execution::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_interface::{
     execution_runtime::{ExecutionProjectInspectRequest, ExecutionProjectInspectResponse},
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::trim;
 use http::{Method, Response, StatusCode};
-use indexmap::IndexMap;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -34,25 +30,9 @@ use crate::{
 
 pub fn create_chat_command_read_routes(
     registry: Rc<ChatRegistry>,
-    agents: Rc<AgentRegistry>,
     directory: Rc<AgentDirectory>,
     executors: Rc<ExecutorManager>,
 ) -> RouteMap<Route> {
-    let running = Route::new(Default::default(), move |_, _, _| {
-        let agents = agents.clone();
-        async move {
-            #[derive(Serialize)]
-            struct RunningChats {
-                sessions: IndexMap<String, Vec<RunningSession>>,
-            }
-            Ok(json_response(
-                StatusCode::OK,
-                &RunningChats {
-                    sessions: agents.get_running_sessions()?,
-                },
-            )?)
-        }
-    });
     let validate_start = {
         let registry = registry.clone();
         Route::new(Default::default(), move |request, url, _| {
@@ -80,10 +60,6 @@ pub fn create_chat_command_read_routes(
         move |session, agent, executor| registry.lookup_native_session(session, agent, executor),
     );
     RouteMap::from([
-        (
-            "/api/v1/chats/running".into(),
-            [(Method::GET, running)].into(),
-        ),
         (
             "/api/v1/chats/validate-start".into(),
             [(Method::GET, validate_start)].into(),

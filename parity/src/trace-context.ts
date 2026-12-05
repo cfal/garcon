@@ -6,6 +6,7 @@ import type { FixtureTraceAlias } from './trace-literals.js';
 export interface TraceTest {
   suite: string;
   name: string;
+  occurrence: number;
   next: number;
   ids: Map<string, string>;
   sockets: Map<symbol, number>;
@@ -17,6 +18,7 @@ export interface TraceTest {
 }
 
 const tests = new AsyncLocalStorage<TraceTest>();
+const occurrences = new Map<string, Map<string, number>>();
 let describePath: ReadonlyArray<{ label: string; suite: string }> = [];
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 let installed = false;
@@ -107,9 +109,14 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
       const prefix = describePath.map((scope) => scope.label);
       let index = 0;
       const wrapped = function (this: unknown, ...args: unknown[]) {
-        const name = parameterized ? parameterizedName(label, index++, args) : label;
+        const title = parameterized ? parameterizedName(label, index++, args) : label;
+        const name = [...prefix, title].join(' > ');
+        const titles = occurrences.get(suite) ?? new Map<string, number>();
+        occurrences.set(suite, titles);
+        const occurrence = (titles.get(name) ?? 0) + 1;
+        titles.set(name, occurrence);
         const test: TraceTest = {
-          suite, name: [...prefix, name].join(' > '), next: 0, ids: new Map(), sockets: new Map(), fixtureAliases: new Map(),
+          suite, name, occurrence, next: 0, ids: new Map(), sockets: new Map(), fixtureAliases: new Map(),
           readlineMarkers: new Set(), pending: [], writes: [], finished: false,
         };
         onFinished(async () => {

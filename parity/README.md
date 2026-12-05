@@ -231,8 +231,12 @@ The audit requires the raw JSONL, JUnit, launch log and capture-time digests.
 It reconciles the report's traced-run inventory with the retained captures
 for that stack. It compares unfurled settings revisions and projected
 payloads on each socket where there is a golden and checks the removed key in
-the captured wire JSON, not the typed projection. Suites and titles without
-a golden are listed separately; their raw fields are still checked. Payload
+the captured wire JSON, not the typed projection. Socket ordinals are local
+to each title occurrence. New raw receipts name the occurrence; legacy
+repeated titles require complete capture-order blocks and matching executed
+JUnit and original-only occurrence counts. The audit compares the resulting
+occurrence slices in order against the unchanged flattened golden. Suites
+and titles without a golden are listed separately; their raw fields are still checked. Payload
 comparison uses the strict comparator's existing token anchors and path
 exclusions, never its republication fold. Native captures retain evidence
 when the only assertion failures are in existing original-only titles;

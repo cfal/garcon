@@ -140,6 +140,8 @@ impl EventLoopSteps {
             let reporter = SLOW_STEP_REPORTER.with(|current| current.borrow().clone());
             if let Some(reporter) = reporter {
                 reporter(&self.operation, step_ms);
+            } else {
+                crate::event_loop_stalls::report_shared_slow_step(&self.operation, step_ms);
             }
         }
         yield_to_event_loop().await;

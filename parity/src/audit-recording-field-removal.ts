@@ -8,6 +8,7 @@ import { hasEffectiveSettings, headLengthKey, settingsHeadResponse } from './set
 import { parseLane, type Lane } from './suite-lanes.js';
 import { traceCaptureOutcomes, type OriginalOnlyTest } from './suite-outcomes.js';
 import { scopedOriginalOnlyTraceTitles } from './suite-trace-check.js';
+import { traceOccurrences, traceRepeatEvidence, type RepeatEvidence } from './trace-occurrences.js';
 import { decodeTraceTests } from './trace-storage.js';
 import { isUnstableOriginal, parseTraceExclusions } from './trace-unstable.js';
 import { RAW_CAPTURE_PROOF, readRawCaptureEvidence, readTraces, unfurledTracePayloads } from './traces.js';
@@ -23,9 +24,9 @@ const own = (value: Json | undefined, path: readonly string[]) => {
 
 const lines = (text: string): Json[] => text.trimEnd().split('\n').filter(Boolean).map(line => JSON.parse(line));
 const groupFor = ({ chat, type }: RemovalSpec['frames'][number]) => JSON.stringify([chat, type]);
-type CapturedFrame = { order: number; value: Json };
-type Sockets = Map<string, CapturedFrame[]>;
-type PayloadView = (title: string, golden: Json) => [Json | undefined, Json | undefined];
+type Sockets = Map<string, Json[]>;
+type PayloadView = (title: string, golden: Json, occurrenceOrdered: Record<string, Json> | undefined) =>
+  [Json | undefined, Json | undefined];
 const framesAt = (trace: Json | undefined, group: string, socket: string) => {
   const sockets = isObject(trace) && isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined;
   const frames = isObject(sockets) ? sockets[socket] : undefined;
@@ -33,84 +34,86 @@ const framesAt = (trace: Json | undefined, group: string, socket: string) => {
 };
 
 // This never runs republication folding, legacy receive projection or suite allowances.
-export function auditCapturedFrames(goldens: Record<string, Json>, records: Json[], spec: RemovalSpec, payloadView?: PayloadView) {
-  const problems: string[] = [];
+export function auditCapturedFrames(goldens: Record<string, Json>, records: Json[], spec: RemovalSpec, payloadView?: PayloadView,
+  repeatEvidence: RepeatEvidence = new Map()) {
+  const { captures, problems } = traceOccurrences(records, repeatEvidence);
   const observed = new Map<string, Map<string, Sockets>>();
-  const observedTitles = new Set<string>();
   let frames = 0;
   let rawFrames = 0;
   let unrecordedFrames = 0;
   let responses = 0;
-  for (const row of records) {
-    if (!isObject(row) || typeof row.test !== 'string') throw new Error('malformed raw trace row');
-    observedTitles.add(row.test);
-    if (row.stream === 'http') {
-      const result = auditHttpPayload(row.value, spec);
-      responses += Number(result.selected);
-      if (result.problem) problems.push(`${row.test} at $.http[${row.order}]${result.problem.slice(1)}: unexpected HTTP response field`);
-    }
-    if (row.stream !== 'broadcasts') continue;
-    const shape = spec.frames.find(entry => row.group === groupFor(entry));
-    if (!shape) {
-      const wire = row.value;
-      if (isObject(wire) && spec.frames.some(entry => entry.type === wire.type && entry.chat === (wire.chatId ?? null))) {
-        problems.push(`${row.test} at $.broadcasts: selected wire frame is recorded in the wrong group`);
+  for (const [title, occurrences] of captures) {
+    const groups = new Map<string, Sockets>();
+    observed.set(title, groups);
+    // Frames are ordered within each occurrence; socket numbers restart at each fixture.
+    for (const { rows } of occurrences) {
+      for (const row of rows) {
+        if (row.stream === 'http') {
+          const result = auditHttpPayload(row.value, spec);
+          responses += Number(result.selected);
+          if (result.problem) problems.push(`${title} at $.http[${row.order}]${result.problem.slice(1)}: unexpected HTTP response field`);
+        }
+        if (row.stream !== 'broadcasts') continue;
+        const shape = spec.frames.find(entry => row.group === groupFor(entry));
+        if (!shape) {
+          const wire = row.value;
+          if (isObject(wire) && spec.frames.some(entry => entry.type === wire.type && entry.chat === (wire.chatId ?? null))) {
+            problems.push(`${title} at $.broadcasts: selected wire frame is recorded in the wrong group`);
+          }
+          continue;
+        }
+        if (typeof row.socket !== 'number' || !Number.isSafeInteger(row.socket) || row.socket <= 0
+          || !isObject(row.value) || row.value.type !== shape.type) {
+          problems.push(`${title} at $.broadcasts: invalid selected broadcast trace row`);
+          continue;
+        }
+        const socket = String(row.socket);
+        const group = groupFor(shape);
+        const sockets = groups.get(group) ?? new Map<string, Json[]>();
+        const items = sockets.get(socket) ?? [];
+        const path = childPath(childPath('$.broadcasts', group), socket);
+        if (own(row.value, shape.field)) {
+          problems.push(`${title} at ${shape.field.reduce<string>(childPath, childPath(path, items.length))}: selected field is still present on the wire`);
+        }
+        items.push(row.value);
+        rawFrames++;
+        unrecordedFrames += Number(!Object.hasOwn(goldens, title));
+        sockets.set(socket, items);
+        groups.set(group, sockets);
       }
-      continue;
     }
-    if (typeof row.socket !== 'number' || !Number.isSafeInteger(row.socket) || row.socket <= 0 || typeof row.order !== 'number'
-      || !Number.isSafeInteger(row.order) || row.order < 0 || !isObject(row.value) || row.value.type !== shape.type) {
-      problems.push(`${row.test} at $.broadcasts: invalid selected broadcast trace row`);
-      continue;
-    }
-    const socket = String(row.socket);
-    const group = groupFor(shape);
-    const groups = observed.get(row.test) ?? new Map<string, Sockets>();
-    const sockets = groups.get(group) ?? new Map<string, CapturedFrame[]>();
-    const items = sockets.get(socket) ?? [];
-    const path = childPath(childPath('$.broadcasts', group), socket);
-    if (own(row.value, shape.field)) {
-      problems.push(`${row.test} at ${shape.field.reduce<string>(childPath, childPath(path, items.length))}: selected field is still present on the wire`);
-    }
-    items.push({ order: row.order, value: row.value });
-    rawFrames++;
-    unrecordedFrames += Number(!Object.hasOwn(goldens, row.test));
-    sockets.set(socket, items);
-    groups.set(group, sockets);
-    observed.set(row.test, groups);
   }
   for (const [title, golden] of Object.entries(goldens)) {
-    if (!observedTitles.has(title)) { problems.push(`${title} at $: no raw title`); continue; }
-    const projected = payloadView?.(title, golden);
+    const groups = observed.get(title);
+    if (!groups) { problems.push(`${title} at $: no raw title`); continue; }
+    const occurrenceOrdered = captures.get(title)!.length > 1
+      ? Object.fromEntries([...groups].map(([group, sockets]) => [group, Object.fromEntries(sockets)]))
+      : undefined;
+    const projected = payloadView?.(title, golden, occurrenceOrdered);
     for (const shape of spec.frames) {
       const group = groupFor(shape);
       const path = childPath('$.broadcasts', group);
       const value = isObject(golden) && isObject(golden.broadcasts) ? golden.broadcasts[group] : undefined;
       const expected = value === undefined ? {} : value;
-      const actual = observed.get(title)?.get(group) ?? new Map<string, CapturedFrame[]>();
+      const actual = groups.get(group) ?? new Map<string, Json[]>();
       if (!isObject(expected)) { problems.push(`${title} at ${path}: expected socket-indexed broadcasts`); continue; }
       for (const socket of new Set([...Object.keys(expected), ...actual.keys()])) {
         const at = childPath(path, socket);
         const got = actual.get(socket);
         const wanted = Object.hasOwn(expected, socket) ? expected[socket] : undefined;
         if (!got || !Array.isArray(wanted)) { problems.push(`${title} at ${at}: settings recipient differs`); continue; }
-        const sorted = got.sort((a, b) => a.order - b.order);
-        frames += sorted.length;
-        if (sorted.some(({ order }, i) => i > 0 && order === sorted[i - 1]!.order)) {
-          problems.push(`${title} at ${at}: duplicate receive ordinal`);
-          continue;
-        }
-        if (wanted.length !== sorted.length) {
-          problems.push(`${title} at ${at}.length: expected ${wanted.length}, got ${sorted.length}`);
+        frames += got.length;
+        if (wanted.length !== got.length) {
+          problems.push(`${title} at ${at}.length: expected ${wanted.length}, got ${got.length}`);
           continue;
         }
         const before = projected ? framesAt(projected[0], group, socket) : wanted;
-        const after = projected ? framesAt(projected[1], group, socket) : sorted.map(frame => frame.value);
-        if (before.length !== wanted.length || after.length !== sorted.length) {
+        const after = projected ? framesAt(projected[1], group, socket) : got;
+        if (before.length !== wanted.length || after.length !== got.length) {
           problems.push(`${title} at ${at}.length: payload projection changed the unfurled frame count`);
           continue;
         }
-        for (const [i, { value }] of sorted.entries()) {
+        for (const [i, value] of got.entries()) {
           const field = childPath(at, i);
           // These version coordinates must be exact even if another leaf is a recorded wildcard.
           const version = (item: Json | undefined) => isObject(item) && isObject(item.settings) ? item.settings.version : undefined;
@@ -129,7 +132,7 @@ export function auditCapturedFrames(goldens: Record<string, Json>, records: Json
       }
     }
   }
-  const unrecordedTitles = [...observedTitles].filter(title => !Object.hasOwn(goldens, title)).sort();
+  const unrecordedTitles = [...observed.keys()].filter(title => !Object.hasOwn(goldens, title)).sort();
   return { frames, rawFrames, unrecordedFrames, responses, unrecordedTitles, problems };
 }
 
@@ -173,7 +176,7 @@ async function verifiedCapture(directory: string, lane: Lane, stack: 'original' 
     || (!allOriginalOnly && (!launches.has(`controller:${stack}`) || (lane !== 'local' && !launches.has(`worker:${stack}`))))) {
     throw new Error('launch evidence does not match the lane and stack');
   }
-  return { trace, traceFiles, allOriginalOnly };
+  return { trace, traceFiles, allOriginalOnly, outcomes };
 }
 
 function traceRunInventory(report: string, lane: Lane, stack: 'original' | 'rust') {
@@ -234,7 +237,7 @@ export async function auditLane(repo: string, head: string, raw: string, report:
       try {
         const directory = join(rawLane, suite, manifest.sample);
         const declarations = originalOnly.filter(entry => `integration-tests/${entry.file}` === suite);
-        const { trace, traceFiles, allOriginalOnly } = await verifiedCapture(directory, lane, stack, declarations);
+        const { trace, traceFiles, allOriginalOnly, outcomes } = await verifiedCapture(directory, lane, stack, declarations);
         const rawRecords = traceFiles ? lines(await readFile(join(trace, suite + '.jsonl'), 'utf8')) : [];
         const actual = (await readTraces(trace, 'jsonl', true, undefined, stack)).get(suite) ?? {};
         const expected = blob ? decodeTraceTests(await read(blob.oid)) : {};
@@ -243,8 +246,13 @@ export async function auditLane(repo: string, head: string, raw: string, report:
         if (skipped.size || allOriginalOnly) {
           skippedOriginalOnly.push({ suite, titles: [...skipped.keys()], nativeNotExercised: allOriginalOnly });
         }
-        const result = auditCapturedFrames(compared, rawRecords, spec,
-          (title, golden) => unfurledTracePayloads(suite, title, golden, actual[title], exclusions));
+        const result = auditCapturedFrames(compared, rawRecords, spec, (title, golden, occurrenceOrdered) => {
+          const trace = actual[title];
+          const ordered = occurrenceOrdered && isObject(trace) && isObject(trace.broadcasts)
+            ? { ...trace, broadcasts: { ...trace.broadcasts, ...occurrenceOrdered } }
+            : trace;
+          return unfurledTracePayloads(suite, title, golden, ordered, exclusions);
+        }, traceRepeatEvidence(suite, outcomes, declarations));
         problems.push(...result.problems.map(problem => `${lane} :: ${suite} :: ${problem}`));
         if (!blob || result.unrecordedTitles.length) {
           withoutGolden.push({ suite, suiteHasGolden: Boolean(blob), titles: result.unrecordedTitles, frames: result.unrecordedFrames });

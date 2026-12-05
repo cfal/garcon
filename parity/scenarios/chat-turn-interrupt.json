@@ -60,13 +60,6 @@
         "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}",
         "waitForTurnReceipt": true
       }
-    },
-    {
-      "name": "running-after-interrupt",
-      "http": {
-        "method": "GET",
-        "path": "/api/v1/chats/running"
-      }
     }
   ]
 }

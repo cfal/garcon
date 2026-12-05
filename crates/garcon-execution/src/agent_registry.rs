@@ -17,7 +17,6 @@ use std::rc::Rc;
 use garcon_base::log::Logger;
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::slash_commands::SlashCommand;
-use indexmap::IndexMap;
 
 use crate::{
     directory::AgentDirectory,
@@ -25,7 +24,7 @@ use crate::{
     execution_aborts::ExecutionAborts,
     executor_availability_wiring::ExecutorAvailabilitySessions,
     runtime_router::{
-        AgentRuntimeRouter, AgentRuntimeRouterOptions, RunningSession,
+        AgentRuntimeRouter, AgentRuntimeRouterOptions,
         session_lifecycle::{OwnershipTransferPending, RuntimeSessions},
     },
     types::ExecutionOperationResult,
@@ -84,12 +83,6 @@ impl AgentRegistry {
     ) -> bool {
         self.runtime
             .is_agent_session_running(agent_id, agent_session_id, executor_id)
-    }
-
-    pub fn get_running_sessions(
-        &self,
-    ) -> ExecutionOperationResult<IndexMap<String, Vec<RunningSession>>> {
-        self.runtime.get_running_sessions()
     }
 
     pub fn get_running_chat_ids_snapshot(&self) -> Vec<String> {

@@ -25,6 +25,7 @@ use garcon_agents_common::{
             check_exit, collect_output, decode_output, exit_code, spawn_command, start_termination,
         },
         process_exit_fence::{ProcessExitFence, TerminationTimings, UnconfirmedProcessExit},
+        stdout_frame::{StdoutFrameReadError, read_stdout_frame},
     },
     shared::{
         idle_session_purger::{
@@ -57,8 +58,8 @@ use garcon_js::{
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin},
     sync::{Mutex, oneshot},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -596,7 +597,11 @@ impl AmpCliRuntime {
             {
                 let (runtime, session, turn, child) =
                     (self.clone(), session.clone(), turn.clone(), child.clone());
-                move |stdout| async move { runtime.read_stdout(session, turn, child, stdout).await }
+                move |stdout| async move {
+                    runtime
+                        .read_stdout(session, turn, child, stdout, Self::MAX_STDOUT_FRAME_BYTES)
+                        .await;
+                }
             },
             {
                 let id = session.id.clone();
@@ -648,32 +653,39 @@ impl AmpCliRuntime {
         assert_amp_execution_open(&request.execution)
     }
 
+    const MAX_STDOUT_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
     async fn read_stdout(
         &self,
         session: Session,
         turn: Turn,
         child: Rc<CommandChild>,
-        stdout: ChildStdout,
+        stdout: impl AsyncRead + Unpin,
+        max_bytes: usize,
     ) {
         let mut stdout = BufReader::new(stdout);
         let mut bytes = Vec::new();
         let mut first = true;
         loop {
-            bytes.clear();
-            if let Err(error) = stdout.read_until(b'\n', &mut bytes).await {
-                if !turn.aborted.get() {
-                    self.0.logger.error(
-                        "Amp stdout read failed.",
-                        Some(&fields([
-                            ("sessionId", json!(session.id)),
-                            ("error", json!(error.to_string())),
-                        ])),
-                    );
+            match read_stdout_frame(&mut stdout, &mut bytes, max_bytes).await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(StdoutFrameReadError::TooLarge(error)) => {
+                    self.fail_reader(&session, &turn, child, format!("Amp CLI {error}"));
+                    return;
                 }
-                break;
-            }
-            if !bytes.ends_with(b"\n") {
-                break;
+                Err(StdoutFrameReadError::Io(error)) => {
+                    if !turn.aborted.get() {
+                        self.0.logger.error(
+                            "Amp stdout read failed.",
+                            Some(&fields([
+                                ("sessionId", json!(session.id)),
+                                ("error", json!(error.to_string())),
+                            ])),
+                        );
+                    }
+                    break;
+                }
             }
             let text = String::from_utf8_lossy(&bytes);
             let text = if std::mem::take(&mut first) {
@@ -736,6 +748,16 @@ impl AmpCliRuntime {
             || "Amp stdout reader stopped".to_owned(),
             PanicReport::summary,
         );
+        self.fail_reader(session, turn, child, message);
+    }
+
+    fn fail_reader(
+        &self,
+        session: &Session,
+        turn: &Turn,
+        child: Rc<CommandChild>,
+        message: String,
+    ) {
         if turn.termination.borrow().is_none() {
             // Fences the next launch until the killed child's exit is observed.
             drop(self.0.exits.terminate(&session.id, child, || {}));
