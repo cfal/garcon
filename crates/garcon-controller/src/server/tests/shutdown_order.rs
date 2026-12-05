@@ -1,10 +1,19 @@
-use std::{cell::Cell, future::pending, panic::AssertUnwindSafe, path::Path, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    future::pending,
+    panic::AssertUnwindSafe,
+    path::Path,
+    rc::Rc,
+};
 
 use futures::FutureExt;
+use garcon_base::domain_error::as_domain_error;
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
-use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
+use garcon_contract::{error_codes::ErrorCode, server_runtime::CLI_SERVER_INSTANCE_HEADER};
+use garcon_http::routes::pull_request_reviews::PullRequestReviewRoutes;
+use garcon_stores::tickets::setup::TicketRuntime;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     sync::oneshot,
@@ -16,6 +25,7 @@ use super::{
     Controller, ControllerResources, Subscription, TEST_SHUTDOWN_TIMEOUT, build_server_runtime,
     cli_endpoint, config, create_logger, workspace_write_shutdown::start_with_http_chats,
 };
+use crate::pull_request_reviews::setup::PullRequestReviewsRuntime;
 
 #[tokio::test]
 async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
@@ -36,7 +46,7 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
             assert_eq!(response, "HTTP/1.1 100 Continue\r\n\r\n");
 
             // Hold the real CLI listener's stop signal through public shutdown entry.
-            let cli_stop = std::mem::take(&mut controller.cli_stop);
+            let cli_stop = std::mem::take(&mut controller.cli_listener.stop);
             let http_stop = controller.listener.stop.clone();
             let closed = controller.resources.closed.clone();
             let (shutdown, ()) = timeout(TEST_SHUTDOWN_TIMEOUT, async {
@@ -72,42 +82,96 @@ async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
         .await;
 }
 
-fn check_lease_on_drop(resources: &mut ControllerResources, path: &Path) -> Rc<Cell<Option<bool>>> {
+#[derive(Clone, Copy)]
+struct DropObservation {
+    lease_held: bool,
+    shutting_down: bool,
+    store_errors: Option<[Option<ErrorCode>; 2]>,
+}
+
+fn check_lease_on_drop(
+    resources: &mut ControllerResources,
+    path: &Path,
+) -> Rc<Cell<Option<DropObservation>>> {
+    let stores = Rc::new(RefCell::new(None));
+    let observe_stores = {
+        let stores = stores.clone();
+        move |tickets: Rc<TicketRuntime>, reviews: Rc<PullRequestReviewsRuntime>| {
+            assert!(
+                tickets
+                    .service()
+                    .and_then(|service| service.list(&serde_json::json!({})))
+                    .is_ok()
+            );
+            assert!(reviews.snapshot().is_ok());
+            stores.replace(Some((tickets, reviews)));
+        }
+    };
+    if let (Some(tickets), Some(features)) = (&resources.tickets, &resources.features) {
+        observe_stores(tickets.clone(), features.reviews());
+    } else {
+        resources.before_listener_bind = Some(Box::new(observe_stores));
+    }
+    let shutting_down = resources.shutting_down.clone();
     let refused = Rc::new(Cell::new(None));
     let result = refused.clone();
     let path = path.to_owned();
     resources._last_drop_probe = Some(Subscription::new(move || {
-        result.set(Some(
-            std::thread::spawn(move || {
-                build_server_runtime()
-                    .unwrap()
-                    .block_on(LocalSet::new().run_until(async {
-                        // Run the production retry policy without holding the
-                        // dropping thread until its lease could go stale.
-                        tokio::time::pause();
-                        match acquire_workspace_lease(path, WorkspaceLeaseOptions::default()).await
-                        {
-                            Err(AcquireWorkspaceLeaseError::InUse(_)) => true,
-                            Ok(lease) => {
-                                lease.release().await.unwrap();
-                                false
-                            }
-                            Err(error) => panic!("unexpected lease result: {error}"),
+        let store_errors = stores.borrow().as_ref().map(|(tickets, reviews)| {
+            let code = |error: Box<dyn std::error::Error>| {
+                as_domain_error(error.as_ref()).map(|error| error.code)
+            };
+            [
+                tickets
+                    .service()
+                    .and_then(|service| service.list(&serde_json::json!({})))
+                    .err()
+                    .and_then(code),
+                reviews.snapshot().err().and_then(code),
+            ]
+        });
+        let lease_held = std::thread::spawn(move || {
+            build_server_runtime()
+                .unwrap()
+                .block_on(LocalSet::new().run_until(async {
+                    // Run the production retry policy without holding the
+                    // dropping thread until its lease could go stale.
+                    tokio::time::pause();
+                    match acquire_workspace_lease(path, WorkspaceLeaseOptions::default()).await {
+                        Err(AcquireWorkspaceLeaseError::InUse(_)) => true,
+                        Ok(lease) => {
+                            lease.release().await.unwrap();
+                            false
                         }
-                    }))
-            })
-            .join()
-            .unwrap(),
-        ));
+                        Err(error) => panic!("unexpected lease result: {error}"),
+                    }
+                }))
+        })
+        .join()
+        .unwrap();
+        result.set(Some(DropObservation {
+            lease_held,
+            shutting_down: shutting_down.get(),
+            store_errors,
+        }));
     }));
     refused
 }
 
-async fn assert_claim_after_drop(refused: Rc<Cell<Option<bool>>>, workspace: &Path) {
-    assert_eq!(
-        refused.get(),
-        Some(true),
+async fn assert_claim_after_drop(refused: Rc<Cell<Option<DropObservation>>>, workspace: &Path) {
+    let observed = refused.get().expect("resource drop did not run");
+    assert!(
+        observed.lease_held,
         "second claimant acquired the workspace during resource drop"
+    );
+    assert!(observed.shutting_down, "retained routes were not quiesced");
+    assert_eq!(
+        observed.store_errors,
+        Some([
+            Some(ErrorCode::TICKET_STORAGE_UNAVAILABLE),
+            Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE),
+        ]),
+        "retained ticket and review stores did not close before lease release"
     );
     // A Windows heartbeat may still have the deleted lock directory open.
     acquire_workspace_lease(workspace, WorkspaceLeaseOptions::default())
@@ -124,8 +188,12 @@ async fn dropping_the_controller_keeps_the_lease_through_resource_drop() {
         .run_until(async {
             let (_root, workspace, mut controller) = start_with_http_chats(&[]).await;
             let refused = check_lease_on_drop(&mut controller.resources, &workspace);
+            let http_stop = controller.listener.stop.clone();
+            let cli_stop = controller.cli_listener.stop.clone();
             drop(controller);
             assert_claim_after_drop(refused, &workspace).await;
+            assert!(http_stop.is_cancelled());
+            assert!(cli_stop.is_cancelled());
         })
         .await;
 }

@@ -107,14 +107,12 @@ pub struct Controller {
     pub address: SocketAddr,
     pub instance_id: String,
     listener: RunningListener,
-    cli_stop: CancellationToken,
-    cli_listener: tokio::task::JoinHandle<Result<(), garcon_http::cli_listener::CloseError>>,
+    cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
     // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
     lease: ControllerLease,
     lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
-    shutting_down: Rc<Cell<bool>>,
     logger: Rc<dyn Logger>,
 }
 
@@ -275,7 +273,7 @@ impl Controller {
         )
         .await?;
         let mut startup = StartingController { resources, lease };
-        let shutting_down = Rc::new(Cell::new(false));
+        let shutting_down = startup.resources.shutting_down.clone();
         let activities = startup.resources.activities.clone();
         let result = bind_controller(
             &config,
@@ -331,6 +329,10 @@ impl Controller {
                 }
             }
         });
+        let cli_listener = RunningListener {
+            task: cli_listener,
+            stop: cli_stop,
+        };
         let router = Rc::new(router);
         let listener = tokio::task::spawn_local({
             let stop = listener_shutdown.clone();
@@ -362,6 +364,10 @@ impl Controller {
                 }
             }
         });
+        let listener = RunningListener {
+            task: listener,
+            stop: listener_shutdown,
+        };
         log_server_ready(
             &logger.as_ref(),
             ServerListener {
@@ -380,17 +386,12 @@ impl Controller {
         Ok(Self {
             address,
             instance_id,
-            listener: RunningListener {
-                task: listener,
-                stop: listener_shutdown,
-            },
-            cli_stop,
+            listener,
             cli_listener,
             resources: startup.resources,
             lease: startup.lease,
             lease_lost,
             fatal_shutdown,
-            shutting_down,
             logger,
         })
     }
@@ -429,8 +430,8 @@ impl Controller {
     }
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
-        self.shutting_down.set(true);
-        self.cli_stop.cancel();
+        self.resources.shutting_down.set(true);
+        self.cli_listener.stop.cancel();
         let cleanup = self
             .resources
             .close(
@@ -831,6 +832,10 @@ async fn bind_controller(
             activities.clone(),
         )));
     features.start()?;
+    #[cfg(test)]
+    if let Some(observe) = resources.before_listener_bind.take() {
+        observe(tickets.clone(), features.reviews());
+    }
     let (listener, address) = bind(config).await?;
     let cli_options = CliListenerOptions {
         web_origin: cli_web_origin(address)?,

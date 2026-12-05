@@ -4,7 +4,7 @@
 //! admitted controller write has settled, including background writers. Local
 //! runtime disposal owns settlement of provider writes under the same lease.
 
-use std::{error::Error, future::Future, rc::Rc, time::Duration};
+use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
@@ -21,9 +21,24 @@ use crate::{
     workspace_features::WorkspaceFeatures,
 };
 
-pub(super) struct RunningListener {
-    pub task: JoinHandle<()>,
+#[cfg(test)]
+pub(super) type ObserveStores = Box<
+    dyn FnOnce(
+        Rc<TicketRuntime>,
+        Rc<crate::pull_request_reviews::setup::PullRequestReviewsRuntime>,
+    ),
+>;
+
+pub(super) struct RunningListener<T = ()> {
+    pub task: JoinHandle<T>,
     pub stop: CancellationToken,
+}
+
+impl<T> Drop for RunningListener<T> {
+    fn drop(&mut self) {
+        self.stop.cancel();
+        self.task.abort();
+    }
 }
 
 /// Owns each resource as soon as it opens, before the next startup step can fail.
@@ -43,6 +58,7 @@ pub(super) struct ControllerResources {
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
     pub executor_changes: Option<executor_routes::ExecutorChanges>,
     pub tickets: Option<Rc<TicketRuntime>>,
+    pub shutting_down: Rc<Cell<bool>>,
     #[cfg(test)]
     pub closed: Rc<std::cell::RefCell<Vec<&'static str>>>,
     #[cfg(test)]
@@ -55,13 +71,37 @@ pub(super) struct ControllerResources {
     pub shutdown_timeout: Option<Duration>,
     #[cfg(test)]
     pub _last_drop_probe: Option<Subscription>,
+    #[cfg(test)]
+    pub before_listener_bind: Option<ObserveStores>,
+}
+
+impl Drop for ControllerResources {
+    fn drop(&mut self) {
+        // Exceptional teardown fences retained handles; it cannot drain tasks asynchronously.
+        self.shutting_down.set(true);
+        if let Some(chats) = &self.chats {
+            chats.http_workspace_writes.close();
+            chats.execution.runtime.manager.quiesce();
+            chats.execution.handoffs.shutdown();
+        }
+        if let Some(scheduled) = &self.scheduled {
+            scheduled.stop();
+        }
+        if let Some(features) = &mut self.features {
+            features.stop();
+            features.close();
+        }
+        if let Some(tickets) = &self.tickets {
+            tickets.close();
+        }
+    }
 }
 
 impl ControllerResources {
     pub(super) async fn close(
         mut self,
         listener: Option<RunningListener>,
-        cli_listener: Option<JoinHandle<Result<(), CloseError>>>,
+        cli_listener: Option<RunningListener<Result<(), CloseError>>>,
         logger: &dyn Logger,
     ) -> Result<(), Box<dyn Error>> {
         let timeout = SHUTDOWN_TIMEOUT;
@@ -179,16 +219,16 @@ impl ControllerResources {
         };
         close!(executor_sockets, |sockets| sockets.close());
         let listener_result = match listener {
-            Some(listener) => {
+            Some(mut listener) => {
                 listener.stop.cancel();
-                listener.task.await
+                (&mut listener.task).await
             }
             None => Ok(()),
         };
         let cli_result = match cli_listener {
-            Some(listener) => {
+            Some(mut listener) => {
                 closed!("cli listener drain");
-                let result = listener.await;
+                let result = (&mut listener.task).await;
                 closed!("cli listener");
                 result
             }

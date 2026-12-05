@@ -46,7 +46,7 @@ async fn every_workspace_route_has_an_admission_disposition() {
                 .collect();
             let endpoint = cli_endpoint(Path::new(&config(root.path()).config_dir)).await;
             let mut stream = endpoint.connect(None).await.unwrap().stream;
-            controller.shutting_down.set(true);
+            controller.resources.shutting_down.set(true);
             stream.write_all(b"GET /api/v1/cli/context HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
             let mut response = String::new();
             timeout(TEST_SHUTDOWN_TIMEOUT, stream.read_to_string(&mut response)).await.unwrap().unwrap();
@@ -146,7 +146,7 @@ async fn assert_late_body_at_listener(
     // Keep the listener running for a request admitted before quiesce.
     let registry = controller.chats().registry();
     registry.flush().await.unwrap();
-    controller.shutting_down.set(true);
+    controller.resources.shutting_down.set(true);
     let surface = controller.resources.chats.take().unwrap();
     let quiesced = surface.quiesce_execution();
     let surface = if dispose {
