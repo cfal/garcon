@@ -174,6 +174,7 @@ describe.skipIf(process.platform !== 'linux')('settings filesystem errors (Linux
           faultReply = await settingsRequest(garcon, token, changed);
           expect(await processLimit(pid)).toEqual(installed);
         } finally {
+          garcon.assertNoUnexpectedExit();
           expect(await startTicks(pid)).toBe(identity);
           setSoftLimit(prlimit, pid, saved.soft);
           expect(await processLimit(pid)).toEqual(saved);

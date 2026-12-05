@@ -1,7 +1,7 @@
 import { dlopen, FFIType } from 'bun:ffi';
 
-// Bun can reset signal disposition during startup. The fixture arms it after readiness.
-process.once('SIGUSR2', () => {
+// Bun resets dispositions during startup and re-raises a signal without a listener.
+process.on('SIGUSR2', () => {
   const libc = dlopen('libc.so.6', {
     sigignore: { args: [FFIType.i32], returns: FFIType.i32 },
   });
