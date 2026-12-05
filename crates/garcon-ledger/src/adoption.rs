@@ -172,6 +172,33 @@ impl<C> TranscriptAdoptionService<C> {
             .await?
     }
 
+    async fn ensure_existing_key(
+        &self,
+        key: &LedgerKey,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<TranscriptView> {
+        let store = &self.options.store;
+        let chat_id = key.chat_id();
+        check_signal(signal)?;
+        let entry = self.registered_chat(chat_id)?;
+        let pin = store.probe_existing_pinned(key).await?;
+        check_signal(signal)?;
+        if self.registered_chat(chat_id)?.ownership_epoch != entry.ownership_epoch {
+            return Err(type_error(format!(
+                "Chat ownership changed while adopting {chat_id}"
+            )));
+        }
+
+        // Genesis import needs the keyed staging workflow, not the inline seed.
+        let no_view = || LedgerError::ViewNotInitialized {
+            chat_id: chat_id.into(),
+        };
+        let pin = pin.ok_or_else(no_view)?;
+        let view = store.current_view_for_pin(key, &pin)?.ok_or_else(no_view)?;
+        self.repair_session_cache(chat_id)?;
+        Ok(view)
+    }
+
     async fn ensure_locked(
         &self,
         chat_id: &str,
@@ -462,10 +489,27 @@ impl<C> TranscriptAdoptionService<C> {
 impl<C> TranscriptViewAdoption for TranscriptAdoptionService<C> {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(TranscriptAdoptionService::ensure(self, chat_id, signal))
+        if self.options.store.uses_managed_residency() {
+            Box::pin(self.ensure_existing_key(key, signal))
+        } else {
+            Box::pin(TranscriptAdoptionService::ensure(
+                self,
+                key.chat_id(),
+                signal,
+            ))
+        }
+    }
+
+    fn repair_pinned_existing(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+        expected_view_id: &TranscriptViewId,
+    ) -> LedgerResult<()> {
+        TranscriptAdoptionService::repair_pinned_existing(self, key, pin, expected_view_id)
     }
 }
 
