@@ -776,7 +776,7 @@ mod tests {
             !root.path().join("chat/ledger.sqlite-wal").exists(),
             "no SQLite handle remains"
         );
-        store.delete_chat("chat").unwrap();
+        store.delete_chat_unmanaged("chat").unwrap();
         assert!(!root.path().join("chat").exists());
         assert!(store.last_run_outcome("chat", &view).await.is_err());
         assert!(

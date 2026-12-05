@@ -132,7 +132,7 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                 ready(&mut browser).await;
 
                 // The registry still owns the legacy binding; the rebuild must discover its missing view.
-                f.store.delete_chat(PEER).unwrap();
+                f.store.delete_chat_unmanaged(PEER).unwrap();
                 *f.provider.history.borrow_mut() =
                     vec![imported("assistant-message", RESULT_AT, TERM)];
                 let (entered, importing) = oneshot::channel();

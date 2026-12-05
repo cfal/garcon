@@ -101,7 +101,7 @@ struct LedgerDirectory(Rc<TranscriptLedgerStore>);
 #[async_trait(?Send)]
 impl OwnershipLedger for LedgerDirectory {
     async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        self.0.delete_chat(chat_id)
+        self.0.delete_chat_unmanaged(chat_id)
     }
 }
 
@@ -769,7 +769,7 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                 ));
                 assert!(futures::poll!(boundary.as_mut()).is_pending());
                 if recreate {
-                    store.delete_chat(CHAT).unwrap();
+                    store.delete_chat_unmanaged(CHAT).unwrap();
                     store
                         .initialize_current_view(
                             CHAT,

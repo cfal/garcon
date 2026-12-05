@@ -607,7 +607,7 @@ async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_
     assert_eq!(f.frozen.calls.get(), 1);
 
     f.registry.removed.set(true);
-    f.store.delete_chat(CHAT).unwrap();
+    f.store.delete_chat_unmanaged(CHAT).unwrap();
     release.send(()).unwrap();
     assert_eq!(
         first.await.unwrap_err().to_string(),
@@ -643,7 +643,7 @@ async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check
     }).await;
 
     f.registry.removed.set(true);
-    f.store.delete_chat(CHAT).unwrap();
+    f.store.delete_chat_unmanaged(CHAT).unwrap();
     let error = adoption.await.unwrap_err();
     assert!(!root.path().join(CHAT).exists());
     assert!(

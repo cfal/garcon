@@ -56,7 +56,7 @@ async fn tail_scan_rejects_same_id_recreation_between_pages() {
     initialize(&store, "ledger", view.as_str(), &rows);
     let mut scan = std::pin::pin!(store.scan_rows_after("ledger", &view, 0, |_| {}));
     assert!(futures::poll!(scan.as_mut()).is_pending());
-    store.delete_chat("ledger").unwrap();
+    store.delete_chat_unmanaged("ledger").unwrap();
     initialize(&store, "ledger", view.as_str(), &rows);
     assert!(matches!(
         scan.await.unwrap_err().downcast_ref(),

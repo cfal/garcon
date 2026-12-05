@@ -223,7 +223,7 @@ impl AgentHandoffService {
         }
         self.deps
             .store
-            .seed_current_view(
+            .seed_current_view_unmanaged(
                 target,
                 InitializeViewInput {
                     view_id: None,
@@ -237,7 +237,7 @@ impl AgentHandoffService {
 
     pub fn delete_continuation_ledger(&self, chat_id: &str) -> ExecutionOperationResult<()> {
         self.deps.ledger.close_chat(chat_id)?;
-        self.deps.store.delete_chat(chat_id)
+        self.deps.store.delete_chat_unmanaged(chat_id)
     }
 
     pub async fn resolve_target(

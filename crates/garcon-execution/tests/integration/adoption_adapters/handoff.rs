@@ -191,7 +191,7 @@ struct LedgerPort(Rc<TranscriptLedgerStore>);
 #[async_trait(?Send)]
 impl OwnershipLedger for LedgerPort {
     async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        self.0.delete_chat(chat_id)
+        self.0.delete_chat_unmanaged(chat_id)
     }
 }
 

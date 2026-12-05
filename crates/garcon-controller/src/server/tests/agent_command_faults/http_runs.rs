@@ -758,7 +758,7 @@ async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() 
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
-            f.store.delete_chat(CHAT).unwrap();
+            f.store.delete_chat_unmanaged(CHAT).unwrap();
             f.provider
                 .import_failure
                 .set(Some("Synthetic private source failure"));
