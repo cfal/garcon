@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "milestones": {
+    "pre-owner-cutover": {
+      "commitSha": "7a79d6a6d0440c205f0c96a8c4df18c2da8ceaad",
+      "hosted": {
+        "linux": [{
+          "runId": 47474102400,
+          "artifactId": 15913527435,
+          "archiveSha256": "d8b7685d2b1a2e5d03f17c75c7e6f3477593350a9b8d12666e8f0554b82c3a38",
+          "result": "complete",
+          "reportSha256": "79610335f7494d4d9dcd6b1d143a8f44ce68bc9f2d414e1b13c6c199cedb1633",
+          "binarySha256": "d5ac03b74f282e180ad7958d0fede6f7a3f94ab0d9821f44356d70fe7763f35e"
+        }],
+        "windows": [{
+          "runId": 47474102400,
+          "artifactId": 15915090065,
+          "archiveSha256": "f2595da7880514be6d1ff5020231a311126415508787d54a4cd1144f943de2b9",
+          "result": "complete",
+          "reportSha256": "cc840bb32891f1e22d8984a6b808fa45c1bd83a355f82b22cdca49a8eb8536ad",
+          "binarySha256": "9f5be565fd9d30ba805fd600e39f29af67397479c6e03816648a384c30610540"
+        }]
+      },
+      "buildHostLinux": {
+        "reportSha256": "6c752b5134b19bc40653792d168c15e0b23ee6f89e7b1c0e4d756d27e12e747e",
+        "binarySha256": "33920488d112e013291ad717c1852ae92cb307767f9d95f96c083206fb663552"
+      }
+    },
+    "owner-cutover": {
+      "commitSha": null,
+      "hosted": { "linux": [], "windows": [] }
+    }
+  }
+}

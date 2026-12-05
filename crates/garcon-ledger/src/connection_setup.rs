@@ -74,7 +74,11 @@ pub fn open_connection(
 ) -> LedgerResult<ConnectionEntry> {
     measure_open(
         &Instant::now,
-        |line| LOGGER.warn(line),
+        |line| {
+            #[cfg(feature = "test-support")]
+            crate::storage_gate::slow_open(line);
+            LOGGER.warn(line);
+        },
         |timings| {
             open_connection_timed(
                 root_directory,
@@ -151,7 +155,14 @@ fn configure_connection(
         .map_err(as_error)?;
     timings
         .measure("journalMode", || {
-            db.execute_batch("PRAGMA journal_mode = WAL")
+            #[cfg(feature = "test-support")]
+            let timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::ColdOpen, db);
+            let result = db.execute_batch("PRAGMA journal_mode = WAL");
+            #[cfg(feature = "test-support")]
+            if let Some(timing) = timing {
+                timing.finish(result.is_ok());
+            }
+            result
         })
         .map_err(as_error)?;
     timings
