@@ -243,15 +243,17 @@ pub(crate) async fn start_chat_surface(
         executor_config: config.clone(),
         provider_access: provider_access.clone(),
         local,
-        resolve_credential: Rc::new(move |executor, _, request| {
+        resolve_credential: Rc::new(move |executor, protocols, request| {
             let access = provider_access.clone();
             Box::pin(async move {
                 if request.signal.is_cancelled() {
                     return Err(abort_error());
                 }
-                Ok(Some(
-                    access.resolve_credential(&executor, &request.reference)?,
-                ))
+                Ok(Some(access.resolve_integration_credential(
+                    &executor,
+                    &request.reference,
+                    &protocols,
+                )?))
             })
         }),
     })

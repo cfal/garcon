@@ -99,6 +99,12 @@ jobs:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/release/garcon-executor
         run: cargo test --locked --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
 
+      - name: Exercise provider credential release on the standalone controller
+        env:
+          GARCON_TEST_CONTROLLER: rust
+          GARCON_TEST_WORKER: rust
+        run: bun test --max-concurrency=1 integration-tests/tests/server/remote-provider-credential-release.test.ts
+
   rust-dist:
     if: github.event_name != 'pull_request'
     permissions:
