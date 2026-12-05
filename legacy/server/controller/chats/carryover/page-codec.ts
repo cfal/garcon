@@ -87,6 +87,7 @@ export async function decodeCarryOverPage(
   }
 
   const source = createReadStream(filePath);
+  const sourceClosed = new Promise<void>(resolve => source.once('close', resolve));
   const decompressor = createBrotliDecompress();
   let sourceFailure: unknown = null;
   const forwardSourceFailure = (error: unknown) => {
@@ -124,9 +125,11 @@ export async function decodeCarryOverPage(
     signal?.throwIfAborted();
   } finally {
     signal?.removeEventListener('abort', abort);
-    source.removeListener('error', forwardSourceFailure);
     source.destroy();
     decompressor.destroy();
+    // A pending file open can report an error after the decompressor is destroyed.
+    await sourceClosed;
+    source.removeListener('error', forwardSourceFailure);
   }
 
   if (size !== descriptor.uncompressedBytes) {
