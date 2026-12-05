@@ -452,7 +452,7 @@ impl AgentHandoffService {
                 if recovering {
                     self.deps.ledger.close_producer(&intent.chat_id)?;
                 }
-                self.apply_ledger_boundary(intent)?;
+                self.apply_ledger_boundary(intent).await?;
                 RecoveryStep::Registry
             }
             RecoveryStep::Registry => {
@@ -501,21 +501,53 @@ impl AgentHandoffService {
         }))
     }
 
-    fn apply_ledger_boundary(&self, intent: &AgentHandoffIntent) -> ExecutionOperationResult<()> {
+    async fn apply_ledger_boundary(
+        &self,
+        intent: &AgentHandoffIntent,
+    ) -> ExecutionOperationResult<()> {
         let chat = &intent.chat_id;
         let view = transcript_view_id(&intent.watermark.view_id)?;
-        let rows = self
-            .deps
-            .store
-            .rows_after(chat, &view, intent.watermark.ordinal, None)?;
         let target = &intent.target.execution;
         let from_executor = effective_executor_id(intent.source.executor_id.as_deref());
         let to_executor = effective_executor_id(target.executor_id.as_deref());
-        let mut markers = rows
-            .iter()
-            .filter(|row| matches!(row.data, LedgerRowData::AgentSwitch { .. }));
-        let marker = match (markers.next(), markers.next()) {
-            (None, None) => {
+        let mut marker = None;
+        let mut conflicting = false;
+        self.deps
+            .store
+            .scan_rows_after(chat, &view, intent.watermark.ordinal, |row| {
+                if let LedgerRowData::AgentSwitch { detail } = row.data {
+                    if marker.is_some()
+                        || detail.from_agent_id != intent.source.agent_id
+                        || detail.to_agent_id != target.agent_id
+                        || effective_executor_id(detail.from_executor_id.as_deref())
+                            != from_executor
+                        || effective_executor_id(detail.to_executor_id.as_deref()) != to_executor
+                        || detail.to_model.as_ref() != Some(&target.model)
+                    {
+                        conflicting = true;
+                    } else {
+                        marker = Some(row.ordinal);
+                    }
+                }
+            })
+            .await?;
+        self.check_shutdown()?;
+        if !self
+            .deps
+            .ownership
+            .find_handoff(chat, &intent.client_request_id)
+            .is_some_and(|current| {
+                current.operation_id == intent.operation_id
+                    && current.target.agent_ownership_epoch == intent.target.agent_ownership_epoch
+            })
+        {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        if conflicting {
+            return Err(HandoffBoundaryCorruption(chat.clone()).into());
+        }
+        let marker = match marker {
+            None => {
                 self.deps
                     .ledger
                     .append_agent_switch(
@@ -532,16 +564,7 @@ impl AgentHandoffService {
                     )?
                     .ordinal
             }
-            (Some(row), None)
-                if matches!(&row.data, LedgerRowData::AgentSwitch { detail }
-                if detail.from_agent_id == intent.source.agent_id && detail.to_agent_id == target.agent_id
-                && effective_executor_id(detail.from_executor_id.as_deref()) == from_executor
-                && effective_executor_id(detail.to_executor_id.as_deref()) == to_executor
-                && detail.to_model.as_ref() == Some(&target.model)) =>
-            {
-                row.ordinal
-            }
-            _ => return Err(HandoffBoundaryCorruption(chat.clone()).into()),
+            Some(ordinal) => ordinal,
         };
         self.deps
             .store
