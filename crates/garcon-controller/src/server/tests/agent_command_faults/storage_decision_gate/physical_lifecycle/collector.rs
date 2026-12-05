@@ -252,6 +252,7 @@ pub(in super::super) async fn delete_and_recreate(
                     #[cfg(windows)]
                     assert_sqlite_handle_released(&gate.database(CHAT));
                     assert_delete_fence(gate).await;
+                    assert_lease_held(&gate.root.join("workspace")).await;
                 }
                 removing.await;
                 if let Some(old) = old {
