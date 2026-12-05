@@ -31,6 +31,31 @@ pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
 }
 
 impl TranscriptLedgerStore {
+    /// Independent-connection tests need to see commits made by another store,
+    /// without clipping the read to this connection's cached head.
+    #[cfg(feature = "test-support")]
+    pub fn rows_after(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        after: u64,
+        kind: Option<&str>,
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        validate_replay_cursor(after)?;
+        self.read(chat_id, |entry| {
+            assert_current(entry, view_id)?;
+            let sql = format!(
+                "SELECT {STORED_COLUMNS} FROM transcript_rows
+                 WHERE view_id = ? AND ordinal > ? AND (? IS NULL OR kind = ?) ORDER BY ordinal"
+            );
+            read_rows(
+                &entry.db,
+                &sql,
+                params![view_id.as_str(), bind_ordinal(after), kind, kind],
+            )
+        })
+    }
+
     /// Decodes the captured tail in bounded pages and validates that it still
     /// describes the live ledger before returning to the caller's decision.
     pub async fn scan_rows_after(

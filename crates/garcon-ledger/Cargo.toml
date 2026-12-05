@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-test-support = ["garcon-base/test-support"]
+test-support = ["garcon-base/test-support", "rusqlite/trace"]
 
 [dependencies]
 futures.workspace = true

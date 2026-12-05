@@ -1,21 +1,32 @@
 //! Opt-in timing receipts shared by the controller storage decision gate.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
+    marker::PhantomData,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, mpsc::SyncSender},
+    rc::Rc,
+    sync::{
+        Arc, Mutex, OnceLock,
+        mpsc::{self, SyncSender},
+    },
     time::Instant,
 };
 
 use serde::Serialize;
+use tokio::sync::oneshot;
 
-use crate::contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData};
+use crate::{
+    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData},
+    sqlite_operations::LedgerResult,
+};
 
 pub const ROW_PREFIX: &str = "storage-gate-";
 static RECORDER: OnceLock<Recorder> = OnceLock::new();
 thread_local! {
     static APPEND: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CONTROLLER_LOOP: Cell<bool> = const { Cell::new(false) };
+    static LEDGER_CALLBACK: Cell<bool> = const { Cell::new(false) };
 }
 
 pub struct Recorder {
@@ -24,6 +35,39 @@ pub struct Recorder {
     armed: Mutex<Option<ArmedIo>>,
     io: Mutex<Vec<IoReceipt>>,
     slow_opens: Mutex<Vec<serde_json::Value>>,
+    loop_io: Mutex<LoopIoCounts>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopIoCounts {
+    pub sqlite_on_loop: u64,
+    pub lifecycle_sqlite_on_loop: u64,
+    pub opens_on_loop: u64,
+    pub closes_on_loop: u64,
+    pub opens_in_callback: u64,
+    pub closes_in_callback: u64,
+    pub handle_drops_on_loop: u64,
+}
+
+#[must_use = "keep the marker for the mounted controller lifetime"]
+pub struct ControllerLoopMarker(PhantomData<Rc<()>>);
+
+impl Drop for ControllerLoopMarker {
+    fn drop(&mut self) {
+        CONTROLLER_LOOP.with(|flag| flag.set(false));
+    }
+}
+
+pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LEDGER_CALLBACK.with(|flag| flag.set(self.0));
+        }
+    }
+    let _restore = Restore(LEDGER_CALLBACK.with(|flag| flag.replace(true)));
+    work()
 }
 
 #[derive(Default)]
@@ -43,7 +87,48 @@ pub enum IoKind {
 struct ArmedIo {
     path: PathBuf,
     kind: IoKind,
-    entered: SyncSender<Instant>,
+    signal: IoSignal,
+}
+
+enum IoSignal {
+    Observe(SyncSender<Instant>),
+    Hold {
+        id: Arc<()>,
+        entered: oneshot::Sender<Instant>,
+        release: mpsc::Receiver<()>,
+    },
+}
+
+#[must_use = "dropping the hold releases the SQLite operation"]
+pub struct StorageIoHold {
+    recorder: &'static Recorder,
+    id: Arc<()>,
+    entered: Option<oneshot::Receiver<Instant>>,
+    release: mpsc::Sender<()>,
+}
+
+impl Drop for StorageIoHold {
+    fn drop(&mut self) {
+        let mut armed = self.recorder.armed.lock().unwrap();
+        if matches!(armed.as_ref().map(|armed| &armed.signal), Some(IoSignal::Hold { id, .. }) if Arc::ptr_eq(id, &self.id))
+        {
+            armed.take();
+        }
+    }
+}
+
+impl StorageIoHold {
+    pub async fn entered(&mut self) -> LedgerResult<Instant> {
+        Ok(self
+            .entered
+            .take()
+            .ok_or("Storage hold receipt already consumed")?
+            .await?)
+    }
+
+    pub fn release(self) {
+        let _ = self.release.send(());
+    }
 }
 
 #[derive(Serialize)]
@@ -71,11 +156,21 @@ impl Recorder {
                     armed: Mutex::default(),
                     io: Mutex::default(),
                     slow_opens: Mutex::default(),
+                    loop_io: Mutex::default(),
                 })
                 .is_ok(),
             "storage gate recorder is already installed"
         );
         RECORDER.get().unwrap()
+    }
+
+    pub fn mark_controller_loop(&self) -> ControllerLoopMarker {
+        assert!(!CONTROLLER_LOOP.with(|flag| flag.replace(true)));
+        ControllerLoopMarker(PhantomData)
+    }
+
+    pub fn loop_io(&self) -> LoopIoCounts {
+        *self.loop_io.lock().unwrap()
     }
 
     pub fn micros(&self, at: Instant) -> u64 {
@@ -94,7 +189,7 @@ impl Recorder {
         *armed = Some(ArmedIo {
             path,
             kind,
-            entered,
+            signal: IoSignal::Observe(entered),
         });
     }
 
@@ -197,8 +292,85 @@ pub(crate) fn slow_open(line: &str) {
     }
 }
 
+pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHold> {
+    let recorder = RECORDER
+        .get()
+        .ok_or("Storage gate recorder is not installed")?;
+    let mut armed = recorder.armed.lock().unwrap();
+    if armed.is_some() {
+        return Err("A previous storage gate hold has not entered SQLite".into());
+    }
+    let (entered, receive) = oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let id = Arc::new(());
+    *armed = Some(ArmedIo {
+        path,
+        kind,
+        signal: IoSignal::Hold {
+            id: id.clone(),
+            entered,
+            release: wait,
+        },
+    });
+    Ok(StorageIoHold {
+        recorder,
+        id,
+        entered: Some(receive),
+        release,
+    })
+}
+
+fn loop_count(record: impl FnOnce(&mut LoopIoCounts)) {
+    if let Some(recorder) = RECORDER.get()
+        && CONTROLLER_LOOP.with(Cell::get)
+    {
+        record(&mut recorder.loop_io.lock().unwrap());
+    }
+}
+
+pub fn sqlite_entered() {
+    loop_count(|counts| counts.sqlite_on_loop += 1);
+}
+
+pub fn sqlite_open_started() {
+    loop_count(|counts| {
+        counts.opens_on_loop += 1;
+        counts.sqlite_on_loop += 1;
+        counts.lifecycle_sqlite_on_loop += 1;
+        counts.opens_in_callback += u64::from(LEDGER_CALLBACK.with(Cell::get));
+    });
+}
+
+pub fn sqlite_close_started() {
+    loop_count(|counts| {
+        counts.closes_on_loop += 1;
+        counts.sqlite_on_loop += 1;
+        counts.lifecycle_sqlite_on_loop += 1;
+        counts.closes_in_callback += u64::from(LEDGER_CALLBACK.with(Cell::get));
+    });
+}
+
+pub fn track_handle(db: &mut rusqlite::Connection) {
+    if RECORDER.get().is_none() {
+        return;
+    }
+    db.trace_v2(
+        rusqlite::trace::TraceEventCodes::SQLITE_TRACE_CLOSE,
+        Some(|_: rusqlite::trace::TraceEvent<'_>| {
+            loop_count(|counts| counts.handle_drops_on_loop += 1);
+        }),
+    )
+    .expect("register SQLite storage gate close trace");
+}
+
 pub(crate) fn enter_io(kind: IoKind, db: &rusqlite::Connection) -> Option<IoOperation> {
     let recorder = RECORDER.get()?;
+    if kind != IoKind::ColdOpen {
+        loop_count(|counts| {
+            counts.sqlite_on_loop += 1;
+            counts.lifecycle_sqlite_on_loop += 1;
+        });
+    }
     let path = Path::new(db.path()?);
     let mut armed = recorder.armed.lock().unwrap();
     if !armed
@@ -208,7 +380,20 @@ pub(crate) fn enter_io(kind: IoKind, db: &rusqlite::Connection) -> Option<IoOper
         return None;
     }
     let started = Instant::now();
-    let _ = armed.take().unwrap().entered.try_send(started);
+    let signal = armed.take().unwrap().signal;
+    drop(armed);
+    match signal {
+        IoSignal::Observe(entered) => {
+            let _ = entered.try_send(started);
+        }
+        IoSignal::Hold {
+            entered, release, ..
+        } => {
+            if entered.send(started).is_ok() {
+                let _ = release.recv();
+            }
+        }
+    }
     Some(IoOperation {
         recorder,
         kind,

@@ -760,6 +760,7 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                 let view = transcript_view_id(VIEW).unwrap();
                 let store = &service.deps.store;
                 store.append(CHAT, &view, &vec![notice(); 1001]).unwrap();
+                let original_head = store.high_watermark(CHAT).unwrap();
 
                 let mut boundary = std::pin::pin!(service.execute_step(
                     &intent,
@@ -775,10 +776,11 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                             InitializeViewInput {
                                 view_id: Some(view.clone()),
                                 content_start_ordinal: 1,
-                                rows: &[notice()],
+                                rows: &vec![notice(); original_head.ordinal as usize],
                             },
                         )
                         .unwrap();
+                    assert_eq!(store.high_watermark(CHAT).unwrap(), original_head);
                 } else {
                     let staged = store
                         .stage_view(
@@ -809,7 +811,8 @@ async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
                         Some(LedgerError::StaleView { .. })
                     ));
                 }
-                assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
+                let expected_head = if recreate { original_head.ordinal } else { 1 };
+                assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, expected_head);
                 assert_eq!(
                     store
                         .current_view(CHAT)

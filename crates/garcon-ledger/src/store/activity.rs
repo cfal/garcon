@@ -359,6 +359,8 @@ fn read_ledger_run_outcome(
     mut between_pages: impl FnMut(),
 ) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::track_handle(&mut db);
     db.busy_timeout(Duration::from_millis(5000))?;
     let cancel = token.clone();
     db.progress_handler(1000, Some(move || cancel.is_cancelled()))?;
