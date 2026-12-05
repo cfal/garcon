@@ -758,7 +758,7 @@ impl CodexAppServerRuntime {
                 self.finish_session(
                     &source,
                     FinishSessionOptions {
-                        failed_message: Some(format!("Codex app-server exited with code {code}")),
+                        failed_message: Some(client.exit_message(code)),
                         ..Default::default()
                     },
                     Some(&operation),

@@ -128,6 +128,57 @@ fn active_turn(runtime: &AmpCliRuntime, id: &str, publish: Rc<dyn Fn(AgentRuntim
 }
 
 #[tokio::test]
+async fn oversized_stdout_fails_the_turn_and_reaps_the_child() {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(5), async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = make_runtime(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let session = runtime.session("synthetic", "synthetic-chat");
+            let turn = runtime.turn(
+                &session.id,
+                AgentRuntimeOperation {
+                    run_id: "frame-limit".into(),
+                    publish: Rc::new({
+                        let events = events.clone();
+                        move |event| events.borrow_mut().push(event)
+                    }),
+                },
+            );
+            session.active.replace(Some(turn.clone()));
+            let mut child = Command::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let _keep_child_alive = child.stdin.take().unwrap();
+            let child = Rc::new(CommandChild::supervise(child, None));
+            let frame = br#"{"type":"assistant","message":{"content":[{"type":"text","text":"at cap"}]}}"#;
+            let (mut stdout, read) = tokio::io::duplex(256);
+            stdout.write_all(frame).await.unwrap();
+            stdout.write_all(b"\n").await.unwrap();
+            stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
+            runtime
+                .read_stdout(session.clone(), turn.clone(), child.clone(), read, frame.len())
+                .await;
+            assert!(matches!(
+                events.borrow().as_slice(),
+                [
+                    AgentRuntimeEvent::Rows { .. },
+                    AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Failed { error: Some(detail) }, .. }
+                ] if detail.code == "PROVIDER_FAILURE"
+                    && detail.message.as_deref() == Some("Amp CLI emitted an oversized JSON frame")
+            ));
+            assert!(turn.completed.is_cancelled());
+            assert!(turn.source_retired.get());
+            child.wait().await.unwrap();
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn shutdown_reports_lost_current_and_retired_exit_observations() {
     LocalSet::new()
         .run_until(async {

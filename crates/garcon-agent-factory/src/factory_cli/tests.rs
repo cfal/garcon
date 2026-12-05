@@ -11,7 +11,7 @@ use garcon_agents_common::lifecycle::command_runner::exit_code;
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
     sync::{Notify, watch},
     task::{LocalSet, spawn_local},
@@ -119,6 +119,45 @@ async fn scenario(test: impl Future<Output = ()>) {
         .run_until(timeout(Duration::from_secs(12), test))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn oversized_stdout_drains_accepted_events_then_fails_and_reaps() {
+    scenario(async {
+        let fixture = Fixture::new(FactoryRuntimeOptions::default());
+        let runtime = &fixture.runtime;
+        let session = runtime.session(CHAT, ID);
+        let turn = runtime.turn(fixture.request("frame-limit").execution.operation, None, None);
+        session.active.replace(Some(turn.clone()));
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let _keep_child_alive = child.stdin.take().unwrap();
+        let child = Rc::new(CommandChild::supervise(child, None));
+        let frame = br#"{"type":"message","role":"assistant","text":"at cap"}"#;
+        let (mut stdout, read) = tokio::io::duplex(256);
+        stdout.write_all(frame).await.unwrap();
+        stdout.write_all(b"\n").await.unwrap();
+        stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
+        runtime
+            .read_stdout(session, turn.clone(), child.clone(), read, frame.len())
+            .await;
+        assert!(matches!(
+            fixture.events.borrow().as_slice(),
+            [
+                AgentRuntimeEvent::Rows { .. },
+                AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Failed { error: Some(detail) }, .. }
+            ] if detail.code == "PROVIDER_FAILURE"
+                && detail.message.as_deref() == Some("Factory CLI emitted an oversized JSON frame")
+        ));
+        assert!(turn.completed.is_cancelled());
+        assert!(turn.source_retired.get());
+        child.wait().await.unwrap();
+    })
+    .await;
 }
 
 #[tokio::test]

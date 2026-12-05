@@ -35,6 +35,7 @@ use garcon_agents_common::{
         process_exit_fence::{
             DEFAULT_TIMINGS, ProcessExitFence, TerminationTimings, UnconfirmedProcessExit,
         },
+        stdout_frame::{StdoutFrameReadError, read_stdout_frame},
     },
     shared::{
         idle_session_purger::{
@@ -58,6 +59,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     abort_signal::AbortSignal,
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::AgentRunningSession,
     host::AgentLogger,
     native_message_source::NativeSourced,
@@ -73,8 +75,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, BufReader},
-    process::ChildStdout,
+    io::{AsyncRead, BufReader},
     sync::{mpsc, oneshot},
     time::timeout,
 };
@@ -726,7 +727,11 @@ impl FactoryCliRuntime {
             {
                 let (runtime, session, turn, child) =
                     (self.clone(), session.clone(), turn.clone(), child.clone());
-                move |stdout| async move { runtime.read_stdout(session, turn, child, stdout).await }
+                move |stdout| async move {
+                    runtime
+                        .read_stdout(session, turn, child, stdout, Self::MAX_STDOUT_FRAME_BYTES)
+                        .await;
+                }
             },
             {
                 let session = session.clone();
@@ -768,32 +773,43 @@ impl FactoryCliRuntime {
         assert_factory_execution_open(execution)
     }
 
+    const MAX_STDOUT_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
     async fn read_stdout(
         &self,
         session: Session,
         turn: Turn,
         child: Rc<CommandChild>,
-        stdout: ChildStdout,
+        stdout: impl AsyncRead + Unpin,
+        max_bytes: usize,
     ) {
         // Pipe draining is independent of event routing, including native path discovery.
         let (send, mut receive) = mpsc::channel(256);
         let read = async {
             let mut stdout = BufReader::new(stdout);
             let mut bytes = Vec::new();
-            loop {
-                bytes.clear();
-                if let Err(error) = stdout.read_until(b'\n', &mut bytes).await {
-                    self.0.logger.warn(
-                        "Factory stdout read failed.",
-                        Some(&fields([
-                            ("sessionId", json!(&*session.id.borrow())),
-                            ("error", json!(error.to_string())),
-                        ])),
-                    );
-                    break;
-                }
-                if !bytes.ends_with(b"\n") {
-                    break;
+            let outcome = loop {
+                match read_stdout_frame(&mut stdout, &mut bytes, max_bytes).await {
+                    Ok(true) => {}
+                    Ok(false) => break Ok(()),
+                    Err(StdoutFrameReadError::TooLarge(error)) => {
+                        break Err(AgentIntegrationError::new(
+                            AgentIntegrationErrorCode::PROVIDER_FAILURE,
+                            format!("Factory CLI {error}"),
+                            false,
+                            None,
+                        ));
+                    }
+                    Err(StdoutFrameReadError::Io(error)) => {
+                        self.0.logger.warn(
+                            "Factory stdout read failed.",
+                            Some(&fields([
+                                ("sessionId", json!(&*session.id.borrow())),
+                                ("error", json!(error.to_string())),
+                            ])),
+                        );
+                        break Ok(());
+                    }
                 }
                 let event = {
                     let text = String::from_utf8_lossy(&bytes);
@@ -805,7 +821,7 @@ impl FactoryCliRuntime {
                 match event {
                     Ok(event) => {
                         if send.send(event).await.is_err() {
-                            break;
+                            break Ok(());
                         }
                     }
                     Err(_) => self.0.logger.warn(
@@ -813,8 +829,9 @@ impl FactoryCliRuntime {
                         Some(&fields([("sessionId", json!(&*session.id.borrow()))])),
                     ),
                 }
-            }
+            };
             drop(send);
+            outcome
         };
         let route = async {
             while let Some(event) = receive.recv().await {
@@ -833,7 +850,19 @@ impl FactoryCliRuntime {
                 }
             }
         };
-        let ((), (), exit) = tokio::join!(read, route, child.wait());
+        let read_and_wait = async {
+            read.await?;
+            Ok::<_, AgentIntegrationError>(child.wait().await)
+        };
+        let (exit, ()) = tokio::join!(read_and_wait, route);
+        let exit = match exit {
+            Ok(exit) => exit,
+            Err(error) => {
+                // Drain accepted events before settling, but never wait for a bad peer to exit.
+                self.fail_reader(&session, &turn, child, error.into());
+                return;
+            }
+        };
         if exit.is_err() && turn.termination.borrow().is_none() {
             drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
         }
@@ -877,10 +906,21 @@ impl FactoryCliRuntime {
         child: Rc<CommandChild>,
         report: Option<&PanicReport>,
     ) {
-        let message = report.map_or_else(
-            || "Factory stdout reader stopped".to_owned(),
-            PanicReport::summary,
+        self.fail_reader(
+            session,
+            turn,
+            child,
+            report.map_or_else(|| "Factory stdout reader stopped".into(), panic_error),
         );
+    }
+
+    fn fail_reader(
+        &self,
+        session: &Session,
+        turn: &Turn,
+        child: Rc<CommandChild>,
+        error: Box<dyn std::error::Error>,
+    ) {
         if turn.termination.borrow().is_none() {
             // Fences the next launch until the killed child's exit is observed.
             drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
@@ -889,9 +929,7 @@ impl FactoryCliRuntime {
             if let Some(tracker) = &turn.started
                 && tracker.result.borrow().is_some()
             {
-                tracker.settle(Err(
-                    report.map_or_else(|| message.clone().into(), panic_error)
-                ));
+                tracker.settle(Err(error));
                 self.complete_turn(session, turn);
             } else {
                 self.complete_turn(session, turn);
@@ -902,7 +940,7 @@ impl FactoryCliRuntime {
                         ProviderRunOutcome::Failed {
                             error: Some(AgentRunFailureDetail {
                                 code: "PROVIDER_FAILURE".to_owned(),
-                                message: Some(message),
+                                message: Some(error.to_string()),
                             }),
                         },
                     );
