@@ -69,20 +69,23 @@ async fn unmanaged_controller_preserves_read_publish_search_probe_and_creation_p
                 let (entered, launched) = oneshot::channel();
                 fixture.provider.start.set(Some(entered));
                 fixture.publish(SNAPSHOT_START);
-                let detail = loop {
+                let (ordinal, detail) = loop {
                     let notice = browser.next_matching(&["chat-messages"]).await;
                     if notice["chatId"] == CHAT
-                        && let Some(detail) = notice["messages"].as_array().unwrap().iter()
-                            .map(|row| &row["message"]["detail"])
-                            .find(|detail| detail["type"] == "agent-start-outcome" && detail["ref"] == "task")
+                        && let Some(row) = notice["messages"].as_array().unwrap().iter().find(|row| {
+                            let detail = &row["message"]["detail"];
+                            detail["type"] == "agent-start-outcome" && detail["ref"] == "task"
+                        })
                     {
-                        break detail.clone();
+                        break (row["ordinal"].as_u64().unwrap(), row["message"]["detail"].clone());
                     }
                 };
                 assert_eq!(detail["status"], "accepted", "{detail}");
                 assert_eq!(detail["requestViewId"], fixture.view.as_str());
-                assert!(fixture.store.current_rows(CHAT).unwrap().iter().any(|row|
-                    notice_value(row).as_ref() == Some(&detail)));
+                let rows = fixture.store.current_rows(CHAT).unwrap();
+                let result = rows.iter().find(|row| row.ordinal == ordinal).unwrap();
+                let rendered = garcon_ledger::presentation::ledger_row_to_message(CHAT, result).unwrap();
+                assert_eq!(serde_json::to_value(rendered).unwrap()["detail"], detail);
                 let child_id = launched.await.unwrap().chat;
                 assert_eq!(detail["chatId"], child_id);
                 let child = fixture.controller.chats().registry().get_chat(&child_id).unwrap();
