@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Deferred, withTimeout } from '../../support/deferred.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -31,9 +32,9 @@ function routing(fixture: IntegrationFixture) {
 }
 
 for (const independentCatalog of [false, true]) {
-  test(independentCatalog
-    ? 'explicit remote generation completes while an independent Local catalog is held'
-    : 'explicit remote generation does not discover the saved Local Auto catalog', async () => {
+  test.each(remoteBackendsForTrace())(independentCatalog
+    ? 'explicit remote generation completes while an independent Local catalog is held (%s)'
+    : 'explicit remote generation does not discover the saved Local Auto catalog (%s)', async executionBackend => {
     const entered = new Deferred<void>();
     const release = new Deferred<void>();
     let catalogCompleted = false;
@@ -77,13 +78,14 @@ for (const independentCatalog of [false, true]) {
           held.releaseText('feat: synthetic generated message');
           expect(await pending).toEqual({ message: 'feat: synthetic generated message', directoryPrefix: '' });
           expect(catalogCompleted).toBe(false);
+          if (!catalog) expect(entered.settled).toBe(false);
         } finally {
           release.resolve();
           held.releaseText('feat: synthetic cleanup');
           await Promise.allSettled([catalog, pending]);
         }
       }, {
-        executionBackend: 'remote-executor-dials',
+        executionBackend,
         projectRoots: 'separate',
         prepareRemoteController: async ({ root }) => {
           const shim = join(root, 'held-agy');
@@ -105,7 +107,7 @@ fi
   }, 45_000);
 }
 
-test('an incomplete remote override refuses before inheriting saved routing', async () => {
+test.each(remoteBackendsForTrace())('an incomplete remote override refuses before inheriting saved routing (%s)', async executionBackend => {
   await withIntegrationFixture('git-incomplete-remote-override', async fixture => {
     const repo = await stage(fixture);
     const route = routing(fixture);
@@ -127,5 +129,5 @@ test('an incomplete remote override refuses before inheriting saved routing', as
     const unassigned = await rejectionOf(client.post(PATH, { ...repo, ...route }));
     expect(unassigned).toMatchObject({ status: 500, body: { errorCode: 'commit_message_generation_failed' } });
     expect(fakeProviders.openAi.requests()).toHaveLength(count);
-  }, { executionBackend: 'remote-executor-dials', projectRoots: 'separate' });
+  }, { executionBackend, projectRoots: 'separate' });
 }, 45_000);

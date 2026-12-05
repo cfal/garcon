@@ -20,6 +20,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'settings-write-error': 'Uses a Linux Local controller and restart to verify failed settings persistence.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
+  'executor-git-generation-routing': 'Exercises commit generation with held Local discovery in both remote dial directions.',
   'workspace-writes-shutdown': 'Native-only controlled shutdown across the private listener and both gateway dial directions.',
   'remote-provider-credential-release': 'Uses a controller without Local Direct Chat Completions in both remote dial directions.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
