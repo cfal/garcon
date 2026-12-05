@@ -146,7 +146,7 @@ async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
             "SELECT count(*) FROM transcript_rows WHERE view_id = 'same-view-id'",
             [], |row| row.get(0)).unwrap();
         assert_eq!(committed, 0, "held SQL must not expose a partial batch");
-        assert_eq!(store.existing_current_view("ledger").unwrap(), Some(old));
+        assert_eq!(store.existing_current_view("ledger").unwrap().as_ref(), Some(&old));
         drop(db);
         let pin = store.pin_installed(&healthy).unwrap();
         assert_eq!(store.append("healthy", &other.view_id, &[managed_row(0)]).unwrap()[0].ordinal, 1);
