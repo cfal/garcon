@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::{StreamExt, poll, stream::FuturesUnordered};
@@ -21,11 +21,16 @@ use tokio::{
 };
 
 use super::*;
-use crate::{connection_setup::report_slow_open, errors::safe_fence_diagnostic};
+use crate::{
+    connection_setup::{OpenObserver, ShippingObserver},
+    errors::safe_fence_diagnostic,
+};
 
 const CHAT: &str = "synthetic-chat";
 const WAIT: Duration = Duration::from_secs(10);
 const STILL: Duration = Duration::from_millis(300);
+// Held well past the slow-open report threshold.
+const HELD_PRAGMA: Duration = Duration::from_millis(750);
 
 type Report = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -43,7 +48,7 @@ pub(super) struct OpenProbes {
 
 struct OpenGate {
     entered: oneshot::Sender<()>,
-    release: mpsc::Receiver<()>,
+    release: Option<mpsc::Receiver<()>>,
     panic: bool,
 }
 
@@ -65,20 +70,23 @@ impl Probes {
     }
 }
 
-impl OpenProbes {
-    pub(super) fn into_hooks(self) -> (impl FnOnce(), impl FnOnce(&str)) {
-        let Self { gate, report } = self;
-        (
-            move || {
-                if let Some(gate) = gate {
-                    gate.hold();
-                }
-            },
-            move |line: &str| match report {
-                Some(report) => report(line),
-                None => report_slow_open(line),
-            },
-        )
+impl OpenObserver for OpenProbes {
+    fn around_journal_mode(
+        &mut self,
+        _: &rusqlite::Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        if let Some(gate) = self.gate.take() {
+            gate.hold();
+        }
+        run()
+    }
+
+    fn slow_open(&mut self, line: &str) {
+        match &self.report {
+            Some(report) => report(line),
+            None => ShippingObserver.slow_open(line),
+        }
     }
 }
 
@@ -87,7 +95,9 @@ impl OpenGate {
     // a blocking thread.
     fn hold(self) {
         let _ = self.entered.send(());
-        let _ = self.release.recv();
+        if let Some(release) = self.release {
+            let _ = release.recv();
+        }
         assert!(!self.panic, "planted ledger open panic");
     }
 }
@@ -114,11 +124,32 @@ impl BlockingLedgerStore {
     fn gate_next_open(&self, chat_id: &str, panic: bool) -> Hold {
         let (entered_tx, entered) = oneshot::channel();
         let (release, release_rx) = mpsc::channel();
-        let gate = OpenGate {
-            entered: entered_tx,
-            release: release_rx,
-            panic,
-        };
+        self.install_gate(
+            chat_id,
+            OpenGate {
+                entered: entered_tx,
+                release: Some(release_rx),
+                panic,
+            },
+        );
+        Hold { entered, release }
+    }
+
+    // Signals when the next open reaches its journal-mode pragma, without holding it.
+    fn observe_next_open(&self, chat_id: &str) -> oneshot::Receiver<()> {
+        let (entered_tx, entered) = oneshot::channel();
+        self.install_gate(
+            chat_id,
+            OpenGate {
+                entered: entered_tx,
+                release: None,
+                panic: false,
+            },
+        );
+        entered
+    }
+
+    fn install_gate(&self, chat_id: &str, gate: OpenGate) {
         assert!(
             self.shared
                 .probes
@@ -128,7 +159,10 @@ impl BlockingLedgerStore {
                 .insert(chat_id.into(), gate)
                 .is_none()
         );
-        Hold { entered, release }
+    }
+
+    fn has_chat_state(&self) -> bool {
+        !self.shared.lock().chats.is_empty()
     }
 
     fn report_slow_opens_to(&self, report: Report) {
@@ -213,28 +247,47 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
             sink.lock().unwrap().push(line.to_owned());
         }));
 
+        let entered = store.observe_next_open(CHAT);
         let mut held = Box::pin(store.acquire(CHAT));
         assert!(poll!(&mut held).is_pending());
+        // The held open is at its journal-mode pragma, which the exclusive lock blocks.
+        timeout(WAIT, entered).await.unwrap().unwrap();
+        let parked = Instant::now();
         let other = timeout(WAIT, store.acquire("synthetic-other"))
             .await
             .unwrap()
             .unwrap();
         assert!(other.is_current());
-        sleep(STILL).await;
         assert!(poll!(&mut held).is_pending());
+        sleep(HELD_PRAGMA).await;
+        assert!(poll!(&mut held).is_pending());
+        let held_ms = parked.elapsed().as_secs_f64() * 1000.0;
         holder.close().unwrap();
         let held = timeout(WAIT, held).await.unwrap().unwrap();
         assert!(held.is_current());
 
+        // An unheld open can be slow enough to report on its own, so only the
+        // held open's report is identified: the two phases after the hook
+        // cover at least the hold, which no open finished within it can.
         let lines = lines.lock().unwrap();
-        let [line] = lines.as_slice() else {
-            panic!("Expected one slow-open diagnostic: {lines:?}");
+        let phase =
+            |phases: &serde_json::Map<String, Value>, name: &str| phases[name].as_f64().unwrap();
+        let held_reports: Vec<Value> = lines
+            .iter()
+            .map(|line| {
+                garcon_js::json::from_str(line.strip_prefix("Slow ledger open ").unwrap()).unwrap()
+            })
+            .filter(|payload: &Value| {
+                let phases = payload["phasesMs"].as_object().unwrap();
+                phase(phases, "busyTimeout") + phase(phases, "journalMode") >= held_ms
+            })
+            .collect();
+        let [payload] = held_reports.as_slice() else {
+            panic!("Expected one slow-open diagnostic for the held open: {lines:?}");
         };
-        let payload: Value =
-            garcon_js::json::from_str(line.strip_prefix("Slow ledger open ").unwrap()).unwrap();
         assert_eq!(payload["succeeded"], true);
         let phases = payload["phasesMs"].as_object().unwrap();
-        assert!(phases["journalMode"].as_f64().unwrap() >= STALL_REPORT_THRESHOLD_MS);
+        assert!(phase(phases, "journalMode") >= STALL_REPORT_THRESHOLD_MS);
         for phase in [
             "directoryAndMetadata",
             "sqliteOpen",
@@ -246,8 +299,109 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
         ] {
             assert!(phases.contains_key(phase), "{phase}");
         }
-        assert!(!line.contains(CHAT));
-        assert!(!line.contains(root.path().to_str().unwrap()));
+        for line in lines.iter() {
+            assert!(!line.contains(CHAT));
+            assert!(!line.contains(root.path().to_str().unwrap()));
+        }
+    });
+}
+
+#[test]
+fn settled_closes_and_retirements_leave_no_chat_state() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let store = store(&root);
+        drop(store.acquire(CHAT).await.unwrap());
+        timeout(WAIT, store.close_chat(CHAT).settled())
+            .await
+            .unwrap();
+        assert!(!store.has_chat_state());
+
+        drop(store.acquire(CHAT).await.unwrap());
+        let retirement = store.retire_chat(CHAT).unwrap();
+        let settled = retirement.settled();
+        drop(retirement);
+        timeout(WAIT, settled).await.unwrap();
+        assert!(!store.has_chat_state());
+    });
+}
+
+#[test]
+fn a_close_settles_while_four_opens_hold_every_permit() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let store = store(&root);
+        drop(store.acquire(CHAT).await.unwrap());
+        let fillers = ["synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"];
+        let mut holds: Vec<Hold> = fillers
+            .iter()
+            .map(|chat| store.hold_next_open(chat))
+            .collect();
+        let mut acquires: Vec<_> = fillers
+            .iter()
+            .map(|chat| Box::pin(store.acquire(chat)))
+            .collect();
+        for acquire in &mut acquires {
+            assert!(poll!(acquire).is_pending());
+        }
+        for hold in &mut holds {
+            hold.entered().await;
+        }
+        timeout(WAIT, store.close_chat(CHAT).settled())
+            .await
+            .unwrap();
+        assert!(!store.shared.lock().chats.contains_key(CHAT));
+        for hold in &holds {
+            hold.release();
+        }
+        for acquire in acquires {
+            assert!(timeout(WAIT, acquire).await.unwrap().unwrap().is_current());
+        }
+    });
+}
+
+#[test]
+fn a_rejected_open_keeps_its_permit_until_its_connection_closes() {
+    on_both_runtimes(|| async {
+        let root = tempfile::tempdir().unwrap();
+        let store = store(&root);
+        let fillers = ["synthetic-a", "synthetic-b", "synthetic-c", "synthetic-d"];
+        let mut holds: Vec<Hold> = fillers
+            .iter()
+            .map(|chat| store.hold_next_open(chat))
+            .collect();
+        let mut acquires: Vec<_> = fillers
+            .iter()
+            .map(|chat| Box::pin(store.acquire(chat)))
+            .collect();
+        for acquire in &mut acquires {
+            assert!(poll!(acquire).is_pending());
+        }
+        for hold in &mut holds {
+            hold.entered().await;
+        }
+        let mut waiting = store.hold_next_open(CHAT);
+        let mut queued = Box::pin(store.acquire(CHAT));
+        assert!(poll!(&mut queued).is_pending());
+
+        let mut closed = Box::pin(store.close_chat(fillers[0]).settled());
+        holds[0].release();
+        // The next open is submitted only once the rejected one's connection has closed.
+        waiting.entered().await;
+        assert!(poll!(&mut closed).is_ready());
+        waiting.release();
+        for hold in &holds[1..] {
+            hold.release();
+        }
+        assert!(timeout(WAIT, queued).await.unwrap().unwrap().is_current());
+        let mut acquires = acquires.into_iter();
+        assert!(matches!(
+            timeout(WAIT, acquires.next().unwrap()).await.unwrap(),
+            Err(LedgerOpenError::Retired { .. })
+        ));
+        for acquire in acquires {
+            assert!(timeout(WAIT, acquire).await.unwrap().unwrap().is_current());
+        }
     });
 }
 

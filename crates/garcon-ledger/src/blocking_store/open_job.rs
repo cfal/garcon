@@ -108,16 +108,15 @@ impl OpenRequest {
             }
         }
         #[cfg(test)]
-        let (after_sqlite_open, report) = self.probes.into_hooks();
+        let mut observer = self.probes;
         #[cfg(not(test))]
-        let (after_sqlite_open, report) = (|| {}, crate::connection_setup::report_slow_open);
+        let mut observer = crate::connection_setup::ShippingObserver;
         match open_connection_observed(
             &self.root_directory,
             &self.chat_id,
             self.synchronous,
             &HashSet::new(),
-            after_sqlite_open,
-            report,
+            &mut observer,
         ) {
             Ok(entry) => Opened::Connection(entry),
             Err(error) => Opened::Failed(OpenFailure::capture(error)),

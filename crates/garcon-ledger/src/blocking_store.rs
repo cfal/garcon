@@ -456,8 +456,7 @@ impl Shared {
             .completion
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(completion);
-        flight.settled.mark();
-        self.prune(&chat_id);
+        flight.settled.mark_then(|| self.prune(&chat_id));
     }
 
     fn is_current(&self, chat_id: &str, flight: &Flight) -> bool {
@@ -519,7 +518,7 @@ impl Shared {
     /// Moves the chat to `generation` and closes its connection and any open
     /// in flight on the blocking pool. Returns everything the chat waits for
     /// before it can reopen.
-    fn detach(&self, slot: &mut ChatSlot, generation: u64) -> Vec<Arc<Settled>> {
+    fn detach(self: &Arc<Self>, slot: &mut ChatSlot, generation: u64) -> Vec<Arc<Settled>> {
         slot.generation = generation;
         if let Some(flight) = slot.opening.take() {
             slot.settling.push(flight.settled.clone());
@@ -527,9 +526,11 @@ impl Shared {
         if let Some(entry) = slot.connection.take() {
             let settled = Arc::new(Settled::default());
             slot.settling.push(settled.clone());
+            let shared = self.clone();
             self.work.spawn(async move {
+                let chat_id = entry.chat_id.clone();
                 close_on_blocking_pool(entry).await;
-                settled.mark();
+                settled.mark_then(|| shared.prune(&chat_id));
             });
         }
         slot.settling.retain(|settled| !settled.is_done());
@@ -602,8 +603,11 @@ impl Flight {
 }
 
 impl Settled {
-    fn mark(&self) {
+    // Waiters wake after `before_waking`, so a settled close has already
+    // pruned its chat's idle slot.
+    fn mark_then(&self, before_waking: impl FnOnce()) {
         self.done.store(true, Ordering::Release);
+        before_waking();
         self.notify.notify_waiters();
     }
 

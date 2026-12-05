@@ -152,7 +152,11 @@ jobs:
       # Windows refuses to rename a directory while a connection is open, so a
       # retirement that settles before its connections close fails here.
       - name: Test the blocking ledger store
-        run: cargo test --locked -p garcon-ledger --lib blocking_store
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-ledger --lib blocking_store::tests:: | tee "$RUNNER_TEMP/blocking-store.log"
+          grep -q '^test result: ok\. 15 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/blocking-store.log"
 
       - name: Test PTY thread start failures
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests

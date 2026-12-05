@@ -77,35 +77,56 @@ pub fn open_connection(
         chat_id,
         synchronous,
         retained_staging_views,
-        || {},
-        report_slow_open,
+        &mut ShippingObserver,
     )
 }
 
-/// Runs [`open_connection`] with a hook after SQLite opens the file and a
-/// sink for the slow-open diagnostic.
+/// Observes one ledger open: it wraps the journal-mode pragma, inside that
+/// phase's measurement, and receives the open's slow-open diagnostic.
+pub(crate) trait OpenObserver {
+    fn around_journal_mode(
+        &mut self,
+        db: &Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()>;
+    fn slow_open(&mut self, line: &str);
+}
+
+/// Runs the pragma unchanged and logs the diagnostic, as every shipping open does.
+pub(crate) struct ShippingObserver;
+
+impl OpenObserver for ShippingObserver {
+    fn around_journal_mode(
+        &mut self,
+        _: &Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        run()
+    }
+
+    fn slow_open(&mut self, line: &str) {
+        LOGGER.warn(line);
+    }
+}
+
+/// Runs [`open_connection`] under `observer`.
 pub(crate) fn open_connection_observed(
     root_directory: &str,
     chat_id: &str,
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
-    after_sqlite_open: impl FnOnce(),
-    report: impl FnOnce(&str),
+    observer: &mut impl OpenObserver,
 ) -> LedgerResult<ConnectionEntry> {
-    measure_open(&Instant::now, report, |timings| {
+    measure_open(&Instant::now, observer, |timings, observer| {
         open_connection_timed(
             root_directory,
             chat_id,
             synchronous,
             retained_staging_views,
-            after_sqlite_open,
+            observer,
             timings,
         )
     })
-}
-
-pub(crate) fn report_slow_open(line: &str) {
-    LOGGER.warn(line);
 }
 
 fn open_connection_timed(
@@ -113,7 +134,7 @@ fn open_connection_timed(
     chat_id: &str,
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
-    after_sqlite_open: impl FnOnce(),
+    observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<ConnectionEntry> {
     let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
@@ -125,8 +146,7 @@ fn open_connection_timed(
     let db = timings
         .measure("sqliteOpen", || Connection::open(&database_path))
         .map_err(as_error)?;
-    after_sqlite_open();
-    configure_connection(&db, synchronous, timings)?;
+    configure_connection(&db, synchronous, observer, timings)?;
     if existed {
         let version = timings.measure("schema", || check_schema(&db))?;
         if version < LEDGER_SCHEMA_VERSION {
@@ -162,6 +182,7 @@ fn open_connection_timed(
 fn configure_connection(
     db: &Connection,
     synchronous: LedgerSynchronous,
+    observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<()> {
     // Setting the timeout before the journal mode lets setup wait for a
@@ -174,7 +195,7 @@ fn configure_connection(
         .map_err(as_error)?;
     timings
         .measure("journalMode", || {
-            db.execute_batch("PRAGMA journal_mode = WAL")
+            observer.around_journal_mode(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
         })
         .map_err(as_error)?;
     timings
@@ -279,17 +300,17 @@ impl OpenTimings<'_> {
     }
 }
 
-fn measure_open<T>(
+fn measure_open<T, O: OpenObserver>(
     now: &dyn Fn() -> Instant,
-    report: impl FnOnce(&str),
-    work: impl FnOnce(&mut OpenTimings<'_>) -> LedgerResult<T>,
+    observer: &mut O,
+    work: impl FnOnce(&mut OpenTimings<'_>, &mut O) -> LedgerResult<T>,
 ) -> LedgerResult<T> {
     let started = now();
     let mut timings = OpenTimings {
         now,
         phases_ms: IndexMap::new(),
     };
-    let result = work(&mut timings);
+    let result = work(&mut timings, observer);
     let wall_ms = (now() - started).as_secs_f64() * 1000.0;
     if wall_ms >= STALL_REPORT_THRESHOLD_MS {
         #[derive(Serialize)]
@@ -306,7 +327,7 @@ fn measure_open<T>(
                 phases_ms: &timings.phases_ms,
                 succeeded: result.is_ok(),
             }) {
-                report(&format!("Slow ledger open {payload}"));
+                observer.slow_open(&format!("Slow ledger open {payload}"));
             }
         }));
     }

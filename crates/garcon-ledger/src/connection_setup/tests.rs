@@ -1,15 +1,26 @@
-use std::{
-    cell::{Cell, RefCell},
-    path::Path,
-    sync::mpsc,
-    thread,
-    time::Duration,
-};
+use std::{cell::Cell, path::Path, sync::mpsc, thread, time::Duration};
 
 use serde_json::Value;
 
 use super::*;
 use crate::directories::ensure_ledger_root_directory;
+
+#[derive(Default)]
+struct Reports(Vec<String>);
+
+impl OpenObserver for Reports {
+    fn around_journal_mode(
+        &mut self,
+        _: &Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        run()
+    }
+
+    fn slow_open(&mut self, line: &str) {
+        self.0.push(line.to_owned());
+    }
+}
 
 #[test]
 fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
@@ -37,25 +48,21 @@ fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
     let (started, starting) = mpsc::channel();
     let (finished, finishing) = mpsc::channel();
     let opener = thread::spawn(move || {
-        let lines = RefCell::new(Vec::new());
+        let mut reports = Reports::default();
         started.send(()).unwrap();
-        let entry = measure_open(
-            &Instant::now,
-            |line| lines.borrow_mut().push(line.to_owned()),
-            |timings| {
-                open_connection_timed(
-                    &root_path,
-                    chat,
-                    LedgerSynchronous::Normal,
-                    &HashSet::new(),
-                    || {},
-                    timings,
-                )
-            },
-        )
+        let entry = measure_open(&Instant::now, &mut reports, |timings, observer| {
+            open_connection_timed(
+                &root_path,
+                chat,
+                LedgerSynchronous::Normal,
+                &HashSet::new(),
+                observer,
+                timings,
+            )
+        })
         .unwrap();
         assert_eq!(entry.next_ordinal, 1);
-        finished.send(lines.into_inner()).unwrap();
+        finished.send(reports.0).unwrap();
     });
     starting.recv().unwrap();
     let held = finishing.recv_timeout(Duration::from_millis(600));
@@ -107,21 +114,17 @@ fn cold_open_does_not_log_below_the_stall_threshold() {
     let started = Instant::now();
     let samples = Cell::new(0);
     let clock = || started + Duration::from_millis(samples.replace(samples.get() + 1));
-    let reported = Cell::new(false);
-    measure_open(
-        &clock,
-        |_| reported.set(true),
-        |timings| {
-            open_connection_timed(
-                &root_path,
-                "synthetic-chat",
-                LedgerSynchronous::Normal,
-                &HashSet::new(),
-                || {},
-                timings,
-            )
-        },
-    )
+    let mut reports = Reports::default();
+    measure_open(&clock, &mut reports, |timings, observer| {
+        open_connection_timed(
+            &root_path,
+            "synthetic-chat",
+            LedgerSynchronous::Normal,
+            &HashSet::new(),
+            observer,
+            timings,
+        )
+    })
     .unwrap();
-    assert!(!reported.get());
+    assert!(reports.0.is_empty());
 }
