@@ -1653,8 +1653,8 @@ impl ExecutorRpc {
                 let reply = frame_reply(&frame.id, result);
                 let sent = rpc.reply(reply, Some(&frame), guard.as_ref());
                 replied.set(true);
-                if sent.is_ok_and(|delivered| !delivered) {
-                    let observer = undelivered.borrow().clone();
+                if !matches!(sent, Ok(true)) {
+                    let observer = undelivered.borrow_mut().take();
                     if let Some(observer) = observer {
                         observer();
                     }

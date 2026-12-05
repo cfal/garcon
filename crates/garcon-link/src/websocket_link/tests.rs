@@ -3,7 +3,7 @@ mod tls;
 
 use std::cell::Cell;
 
-use garcon_cases::child_test::run_child_test;
+use garcon_cases::child_test::{run_child_test, run_passing_child_test};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -1228,6 +1228,126 @@ async fn reconnects_after_exhausting_record_budget_and_keeps_new_session_usable(
             }
         })
         .await;
+}
+
+#[tokio::test]
+async fn reply_write_failure_is_observed_once_across_process_reconnect() {
+    const ADDRESS: &str = "GARCON_REPLY_WRITE_FAILURE_TEST_ADDRESS";
+    LocalSet::new()
+        .run_until(async {
+            if let Ok(address) = std::env::var(ADDRESS) {
+                run_reply_write_failure_worker(&address).await;
+                return;
+            }
+
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let (_subscription, mut closed) = closures(&controller);
+            let mut worker = tokio::process::Command::new(std::env::current_exe().unwrap());
+            worker
+                .args([
+                    "--exact",
+                    "websocket_link::tests::reply_write_failure_is_observed_once_across_process_reconnect",
+                ])
+                .env(ADDRESS, listen(&controller).await);
+
+            let (_, retained) = tokio::join!(run_passing_child_test(worker), async {
+                let first = timeout(Duration::from_secs(30), controller.ready())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let error = within(describe(&first)).await.unwrap_err();
+                assert_eq!(
+                    garcon_base::executor_disconnect::as_agent_call_error(error.as_ref())
+                        .unwrap()
+                        .outcome,
+                    AgentDeliveryOutcome::Unknown
+                );
+                assert_primary_closure(
+                    within(closed.recv()).await.unwrap(),
+                    &first.id,
+                    LinkClosureCause::SocketClosed,
+                    1,
+                    Some("Encrypted connection failed (TRANSPORT_CLOSED)"),
+                );
+                eventually(|| connected(&controller).is_some_and(|next| next.id != first.id)).await;
+                let second = controller.current().unwrap();
+                assert_eq!(second.peer_runtime_id, first.peer_runtime_id);
+                let retained = within(describe(&second)).await.unwrap().unwrap();
+                controller.dispose().await;
+                retained
+            });
+            assert_eq!(
+                retained.as_value(),
+                &json!({"firstRequests":1.0,"undelivered":1.0}),
+                "the same worker must observe the failed reply once"
+            );
+        })
+        .await;
+}
+
+async fn describe(transport: &Rc<SessionTransport>) -> crate::rpc::RpcResult {
+    ExecutorRpc::new(transport.clone(), Default::default())
+        .call(
+            "",
+            "executor.describe",
+            Opaque::from_value(Value::Null),
+            RpcCallOptions::default(),
+        )
+        .await
+}
+
+async fn run_reply_write_failure_worker(address: &str) {
+    let mut config = options(LinkRole::Worker);
+    config.noise_limits = Some(NoiseLimits {
+        max_records_per_direction: Some(12),
+        ..NoiseLimits::default()
+    });
+    let worker = WebSocketLink::new(config).unwrap();
+    let (_subscription, mut closed) = closures(&worker);
+    let endpoints = Rc::new(RefCell::new(Vec::<Rc<ExecutorRpc>>::new()));
+    let _service = worker
+        .on_session(Rc::new({
+            let endpoints = endpoints.clone();
+            let first_requests = Rc::new(Cell::new(0));
+            let undelivered = Rc::new(Cell::new(0));
+            move |transport| {
+                let first = endpoints.borrow().is_empty();
+                let endpoint = ExecutorRpc::new(transport, Default::default());
+                let first_requests = first_requests.clone();
+                let undelivered = undelivered.clone();
+                endpoint.handle(Rc::new(move |request, _, _, observe| {
+                    assert_eq!(request.method, "executor.describe");
+                    let value = if first {
+                        first_requests.set(first_requests.get() + 1);
+                        let undelivered = undelivered.clone();
+                        observe(Rc::new(move || undelivered.set(undelivered.get() + 1)));
+                        // Exceeds twelve Noise records, but fits below the socket write watermark.
+                        json!("x".repeat(448 * 1024))
+                    } else {
+                        json!({
+                            "firstRequests": first_requests.get(), "undelivered": undelivered.get()
+                        })
+                    };
+                    Box::pin(async { Ok(Some(Opaque::from_value(value))) })
+                }));
+                endpoints.borrow_mut().push(endpoint);
+                Ok(())
+            }
+        }))
+        .unwrap();
+    worker.dial(address).unwrap();
+    let closure = within(closed.recv()).await.unwrap();
+    assert_primary_closure(
+        closure,
+        &endpoints.borrow()[0].transport.id,
+        LinkClosureCause::RecordLimit,
+        1,
+        Some("Encrypted connection failed (RECORD_LIMIT)"),
+    );
+    let closure = within(closed.recv()).await.unwrap();
+    assert_eq!(closure.session_id, endpoints.borrow()[1].transport.id);
+    assert_eq!(closure.cause, LinkClosureCause::SocketClosed);
+    worker.dispose().await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -213,11 +213,20 @@ impl MessageSession {
         self.connected()
     }
 
-    pub fn on_capacity(&self, listener: Rc<dyn Fn()>) -> Option<Subscription> {
-        self.options
-            .budget
-            .as_ref()
-            .map(|budget| budget.on_capacity(listener))
+    pub fn on_capacity(self: &Rc<Self>, listener: Rc<dyn Fn()>) -> Option<Subscription> {
+        if self.failure().is_some() {
+            return None;
+        }
+        let budget = self.options.budget.as_ref()?;
+        let session = Rc::downgrade(self);
+        Some(budget.on_capacity(Rc::new(move || {
+            if session
+                .upgrade()
+                .is_some_and(|session| session.failure().is_none())
+            {
+                listener();
+            }
+        })))
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
@@ -537,6 +546,39 @@ mod tests {
         });
         assert!(session.attach(socket.clone()).is_ok());
         (session, socket)
+    }
+
+    #[tokio::test]
+    async fn a_closed_session_does_not_dispatch_shared_capacity() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let budget = Rc::new(MessageQueueBudget::new(MessageQueueLimits::default()));
+                let (primary, _) = session(&budget, RpcLane::Primary, false);
+                let calls = Rc::new(Cell::new(0));
+                let listen = || -> Rc<dyn Fn()> {
+                    let calls = calls.clone();
+                    Rc::new(move || calls.set(calls.get() + 1))
+                };
+                let _subscription = primary.on_capacity(listen()).unwrap();
+                budget.reserve(RpcLane::Bulk, 1).unwrap().release();
+                tokio::task::yield_now().await;
+                assert_eq!(
+                    calls.get(),
+                    1,
+                    "an open session receives the shared notification"
+                );
+
+                budget.reserve(RpcLane::Bulk, 1).unwrap().release();
+                primary.close(None);
+                tokio::task::yield_now().await;
+                assert_eq!(
+                    calls.get(),
+                    1,
+                    "a queued notification cannot reach a closed session"
+                );
+                assert!(primary.on_capacity(listen()).is_none());
+            })
+            .await;
     }
 
     #[tokio::test]
