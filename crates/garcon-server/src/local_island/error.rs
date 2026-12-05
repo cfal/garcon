@@ -270,7 +270,70 @@ impl Error for OwnedTicket {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_contract::project_resolution::ProjectUnavailableReason;
+    use garcon_base::executor_disconnect::as_agent_call_error;
+    use garcon_contract::{
+        agents::AgentModelOption, git_error::GitServiceErrorCode,
+        project_resolution::ProjectUnavailableReason,
+    };
+
+    fn round_trip(error: impl Error + 'static) -> Box<dyn Error> {
+        OwnedExecutorError::from_local(Box::new(error)).into_local()
+    }
+
+    #[test]
+    fn git_rejections_and_unknown_mutations_keep_their_class_and_status() {
+        for (code, status) in [
+            (GitServiceErrorCode::GIT_STALE_DOCUMENT, 409),
+            (GitServiceErrorCode::GIT_MUTATION_OUTCOME_UNKNOWN, 503),
+        ] {
+            let actual = round_trip(GitServiceError::new(code, "fixture"));
+            let actual = actual.downcast_ref::<GitServiceError>().unwrap();
+            assert_eq!(
+                (actual.code, actual.status, actual.message.as_str()),
+                (code, status, "fixture")
+            );
+        }
+    }
+
+    #[test]
+    fn pi_model_discovery_keeps_the_stale_models_and_diagnostics() {
+        let original = ModelDiscoveryUnavailableError::new(
+            "Pi discovery unavailable",
+            vec![AgentModelOption {
+                value: "fixture-model".into(),
+                label: "Fixture model".into(),
+                supports_images: Some(true),
+                thinking_modes: None,
+                is_local: None,
+                api_provider_id: None,
+                model_endpoint_id: None,
+                raw_model: None,
+                protocol: None,
+            }],
+        )
+        .with_diagnostic("PiModelDiscoveryUnavailableError", "EPIPE");
+        let actual = round_trip(original.clone());
+        assert_eq!(
+            actual.downcast_ref::<ModelDiscoveryUnavailableError>(),
+            Some(&original)
+        );
+    }
+
+    #[test]
+    fn lost_session_and_unknown_local_dispatch_are_distinct() {
+        let lost_session = round_trip(ExecutorSessionLostError::new(
+            AgentDeliveryOutcome::Unknown,
+            "failed",
+        ));
+        let local_dispatch =
+            OwnedExecutorError::delivery(AgentDeliveryOutcome::Unknown, "failed").into_local();
+        assert!(lost_session.is::<ExecutorSessionLostError>());
+        assert!(!local_dispatch.is::<ExecutorSessionLostError>());
+        assert_eq!(
+            as_agent_call_error(lost_session.as_ref()),
+            as_agent_call_error(local_dispatch.as_ref())
+        );
+    }
 
     #[test]
     fn domain_errors_keep_http_status_subtype_and_their_named_cause() {
