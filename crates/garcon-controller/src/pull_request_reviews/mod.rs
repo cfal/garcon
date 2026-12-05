@@ -14,6 +14,7 @@ pub mod poster_worker;
 pub mod review_removal;
 pub mod runner;
 pub mod runner_dispatch;
+pub mod runner_worker;
 pub mod scanner;
 pub mod scanner_worker;
 pub mod selection;

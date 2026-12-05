@@ -108,8 +108,9 @@ impl RunPermissions {
     }
 
     pub fn detach(&self) {
-        self.detached.set(true);
-        (self.reschedule)(None);
+        if !self.detached.replace(true) {
+            (self.reschedule)(None);
+        }
     }
 
     pub fn take_overflow(&self) -> bool {
