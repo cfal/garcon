@@ -1,12 +1,12 @@
 #![allow(dead_code, reason = "registered by the shared lifecycle capture")]
 
-use std::{future::Future, pin::Pin};
+use std::{cell::Cell, future::Future, pin::Pin};
 
 use garcon_ledger::{
     storage_gate::{InlineIoKind, IoKind},
-    store::{LedgerAdmissionError, LedgerKey},
+    store::{LedgerAdmissionError, LedgerKey, LedgerPin, StageViewInput},
 };
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{
     held::{
@@ -20,27 +20,32 @@ use super::{
 
 const COLD: &str = "Cold open / probe";
 const CHECKOUT: &str = "Checkout, pins and view mirror";
-const EXISTING: &[TrialVariant] = &[TrialVariant {
-    name: "existing-only",
-    inline_control: true,
-}];
+const OPEN_VARIANTS: &[TrialVariant] = &[
+    TrialVariant {
+        name: "existing-only",
+        inline_control: true,
+    },
+    TrialVariant {
+        name: "create",
+        inline_control: true,
+    },
+];
 const TARGET: &str = "1111111111111171";
 const PROTECTED: &str = "1111111111111172";
 const PRESSURE: &str = "1111111111111173";
 const RETIRED: &str = "1111111111111174";
 const MISSING: &str = "1111111111111175";
+const STAGED: &str = "1111111111111176";
 
-// This is only the existing-only slice. A complete cold-open cell also needs the
-// managed public create route to reach and complete keyed genesis.
-pub(super) async fn capture_cold_existing_only(
+pub(super) async fn capture_cold_open(
     gate: &Gate<'_>,
     healthy: &TranscriptViewId,
     capture: &mut LifecycleCapture,
 ) {
-    cold_existing_trials(gate, healthy, |trial| capture.save_trial(trial)).await;
+    cold_open_trials(gate, healthy, |trial| capture.save_trial(trial)).await;
 }
 
-pub(super) async fn capture_checkout_producer_pin(
+pub(super) async fn capture_checkout(
     gate: &Gate<'_>,
     healthy: &TranscriptViewId,
     capture: &mut LifecycleCapture,
@@ -66,6 +71,35 @@ fn cold_hold(
     }
 }
 
+fn report_cold_entry(
+    entered: Pin<Box<dyn Future<Output = EnteredHold> + Send>>,
+) -> (
+    Pin<Box<dyn Future<Output = EnteredHold> + Send>>,
+    oneshot::Receiver<()>,
+) {
+    let (seen, at_pragma) = oneshot::channel();
+    let entered = Box::pin(async move {
+        let hold = entered.await;
+        seen.send(()).unwrap();
+        hold
+    });
+    (entered, at_pragma)
+}
+
+async fn join_cold_writer(gate: &Gate<'_>, key: &LedgerKey, trial: TrialSpec) -> LedgerPin {
+    let mut waiter = std::pin::pin!(gate.store.probe_existing_pinned(key));
+    if trial.held && !trial.force_inline {
+        assert!(
+            futures::poll!(waiter.as_mut()).is_pending(),
+            "the second waiter did not join the held flight"
+        );
+    }
+    waiter
+        .await
+        .unwrap()
+        .expect("existing-only waiter lost the ledger")
+}
+
 fn physical_opens(gate: &Gate<'_>) -> u64 {
     let counts = &json!(gate.recorder.sqlite_threads())["open"];
     counts["onLoop"].as_u64().unwrap_or(0) + counts["offLoop"].as_u64().unwrap_or(0)
@@ -78,11 +112,7 @@ fn admission(error: &(dyn std::error::Error + 'static), expected: LedgerAdmissio
     );
 }
 
-async fn cold_existing_trials(
-    gate: &Gate<'_>,
-    healthy: &TranscriptViewId,
-    save: impl FnMut(Value),
-) {
+async fn cold_open_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl FnMut(Value)) {
     assert!(gate.store.uses_managed_residency());
     // B is the warm probe control; a pin on B does not protect the victim.
     let healthy_key = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
@@ -98,16 +128,13 @@ async fn cold_existing_trials(
         gate,
         healthy.as_str(),
         COLD,
-        EXISTING,
+        OPEN_VARIANTS,
         async |trial| {
+            if trial.variant == Some("create") {
+                return public_create_trial(gate, trial);
+            }
             gate.store.evict_if_idle(&key).await.unwrap();
-            let entered = cold_hold(gate, TARGET, trial);
-            let (seen, at_pragma) = oneshot::channel();
-            let entered = Box::pin(async move {
-                let hold = entered.await;
-                seen.send(()).unwrap();
-                hold
-            });
+            let (entered, at_pragma) = report_cold_entry(cold_hold(gate, TARGET, trial));
             let (key, view) = (&key, &view);
             CellTrial {
                 entered,
@@ -118,17 +145,7 @@ async fn cold_existing_trials(
                     let lookup = gate.client.request("GET", &path, Value::Null);
                     let waiter = async {
                         at_pragma.await.unwrap();
-                        let mut waiter = std::pin::pin!(gate.store.probe_existing_pinned(key));
-                        if trial.held && !trial.force_inline {
-                            assert!(
-                                futures::poll!(waiter.as_mut()).is_pending(),
-                                "the second waiter did not join the held flight"
-                            );
-                        }
-                        waiter
-                            .await
-                            .unwrap()
-                            .expect("existing-only waiter lost the ledger")
+                        join_cold_writer(gate, key, trial).await
                     };
                     let (reply, pin) = tokio::join!(lookup, waiter);
                     assert_eq!(reply["chatId"], TARGET);
@@ -153,6 +170,95 @@ async fn cold_existing_trials(
         save,
     )
     .await;
+}
+
+fn public_create_trial<'a>(gate: &'a Gate<'_>, trial: TrialSpec) -> CellTrial<'a> {
+    let chat = format!(
+        "11111111111119{:02}",
+        trial.number + if trial.held { 20 } else { 0 }
+    );
+    let registry = gate.controller.chats().registry();
+    let database = gate.database(&chat);
+    assert!(!registry.has_chat(&chat));
+    assert!(!database.parent().unwrap().try_exists().unwrap());
+    let (entered, at_pragma) = report_cold_entry(cold_hold(gate, &chat, trial));
+    CellTrial {
+        entered,
+        run: Box::pin(async move {
+            let before = physical_opens(gate);
+            let (committed, session_commit) = oneshot::channel();
+            let committed = Cell::new(Some(committed));
+            let target = chat.clone();
+            let _session = gate
+                .ledger
+                .subscribe_session_committed(Rc::new(move |event| {
+                    if event.chat_id == target
+                        && let Some(committed) = committed.take()
+                    {
+                        let _ = committed.send((event.view_id.clone(), event.row.ordinal));
+                    }
+                    Ok(())
+                }));
+            let request = format!("cold-create-{chat}");
+            let start = gate.client.exchange(
+                "POST",
+                "chats/start",
+                json!({
+                    "origin": "interactive", "clientRequestId": request, "clientMessageId": request,
+                    "chatId": chat, "agentId": AGENT, "model": MODEL, "projectPath": gate.root,
+                    "agentSettings": settings(), "command": "Synthetic cold start",
+                }),
+            );
+            let waiter = async {
+                at_pragma.await.unwrap();
+                assert!(
+                    registry.has_chat(&chat),
+                    "create opened before registration"
+                );
+                let key = gate.store.capture_chat_key(&chat).unwrap();
+                let pin = join_cold_writer(gate, &key, trial).await;
+                let initial = gate.store.current_view_for_pin(&key, &pin).unwrap();
+                // Genesis can require a staging checkout. Do not pin the writer while awaiting publication.
+                drop(pin);
+                (key, initial)
+            };
+            let ((status, reply), (key, initial)) = tokio::join!(start, waiter);
+            assert_eq!(status, 202, "{reply}");
+            assert_eq!(reply["chat"]["id"], chat);
+            assert_eq!(reply["clientRequestId"], request);
+            let (session_view, session_ordinal) = session_commit.await.unwrap();
+            assert_eq!(gate.store.capture_chat_key(&chat).unwrap(), key);
+            let current = gate.store.existing_current_view(&chat).unwrap().unwrap();
+            assert_eq!(current.view_id, session_view);
+            assert!(initial.is_none_or(|view| view.view_id == current.view_id));
+            assert_eq!(
+                disk_current(&database),
+                (session_view.to_string(), current.content_start_ordinal)
+            );
+            let db =
+                Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let count: i64 = db.query_row(
+                "SELECT count(*) FROM transcript_rows WHERE view_id = ?1 AND
+                 ((kind = 'user-input' AND client_message_id = ?2) OR (kind = 'session' AND ordinal = ?3))",
+                rusqlite::params![session_view.as_str(), request, session_ordinal], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(
+                count, 2,
+                "start input and committed session did not land in the same view"
+            );
+            drop(db);
+            assert_eq!(
+                physical_opens(gate),
+                before + 1,
+                "create and its waiter opened more than one writer"
+            );
+            let stopped = gate.client.request("POST", "chats/stop", json!({
+                "chatId": chat, "clientRequestId": format!("{request}-stop"), "agentId": AGENT,
+            })).await;
+            assert_eq!(stopped["success"], true);
+            CellEvidence::Sqlite
+        }),
+    }
 }
 
 async fn assert_missing_and_retired(gate: &Gate<'_>) {
@@ -263,6 +369,19 @@ fn disk_current(database: &Path) -> (String, u64) {
     (view, u64::try_from(boundary).unwrap())
 }
 
+fn disk_stage(database: &Path, view: &TranscriptViewId) -> Option<(String, i64, i64)> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    db.query_row(
+        "SELECT status, content_start_ordinal,
+         (SELECT count(*) FROM transcript_rows WHERE view_id = ?1)
+         FROM transcript_views WHERE view_id = ?1",
+        [view.as_str()],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+    .unwrap()
+}
+
 async fn evict_under_pressure(gate: &Gate<'_>, victim: &LedgerKey, pressure: &LedgerKey) {
     let victim_pin = gate
         .store
@@ -338,6 +457,53 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
         .unwrap();
     let producer = gate.ledger.open_producer(PROTECTED, AGENT).unwrap();
     drop(pin);
+    let (stage_key, stage_source) = seed_writer(gate, STAGED).await;
+    let stage_view = transcript_view_id("synthetic-retained-lru").unwrap();
+    let stage_db = gate.database(STAGED);
+    let stage_row = LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic retained row".into(),
+            detail: garcon_ledger::contracts::LedgerNoticeDetail::Other(json!({}).into()),
+        },
+    };
+    let staged = timeout(
+        WAIT,
+        gate.store.stage_view_for_key(
+            &stage_key,
+            &stage_source,
+            StageViewInput {
+                view_id: stage_view.clone(),
+                content_start_ordinal: 2,
+                rows: &[stage_row],
+            },
+            None,
+        ),
+    )
+    .await
+    .expect("staging checkout did not settle")
+    .unwrap();
+    let stage_intact = || {
+        assert_eq!(gate.store.retained_staging_count_for_test(STAGED), 1);
+        // This cannot reopen a writer evicted despite the live staging receipt.
+        drop(
+            gate.store
+                .pin_installed(&stage_key)
+                .expect("LRU evicted the retained staging writer"),
+        );
+        let mirror = gate.store.existing_current_view(STAGED).unwrap().unwrap();
+        assert_eq!(mirror.view_id, stage_source);
+        assert_eq!(
+            disk_current(&stage_db),
+            (mirror.view_id.to_string(), mirror.content_start_ordinal)
+        );
+        assert_eq!(
+            disk_stage(&stage_db, &stage_view),
+            Some(("staging".into(), 2, 1))
+        );
+    };
+    stage_intact();
     let (key, view) = seed_writer(gate, TARGET).await;
     let pin = gate.store.pin_installed(&key).unwrap();
     let expected = gate.store.advance_content_start(TARGET, &view, 2).unwrap();
@@ -351,6 +517,7 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
         &[],
         async |trial| {
             evict_under_pressure(gate, &key, &pressure).await;
+            stage_intact();
             assert_eq!(
                 gate.store.existing_current_view(TARGET).unwrap(),
                 Some(expected.clone())
@@ -422,6 +589,18 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
         save,
     )
     .await;
+    stage_intact();
+    timeout(WAIT, gate.store.discard_managed_staging_view(staged))
+        .await
+        .expect("discard did not settle without a writer pin");
+    assert_eq!(gate.store.retained_staging_count_for_test(STAGED), 0);
+    assert_eq!(disk_stage(&stage_db, &stage_view), None);
+    let current = gate.store.existing_current_view(STAGED).unwrap().unwrap();
+    assert_eq!(current.view_id, stage_source);
+    assert_eq!(
+        disk_current(&stage_db),
+        (current.view_id.to_string(), current.content_start_ordinal)
+    );
     producer.close().unwrap();
 }
 
@@ -475,7 +654,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "uses the exclusive storage gate recorder"]
-    async fn existing_http_lookup_and_its_joined_waiter_share_a_cold_writer() {
+    async fn public_existing_and_create_share_cold_writers_with_joined_waiters() {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -483,7 +662,18 @@ mod tests {
                 let controller = start_managed_controller(root.path(), 1).await;
                 let gate = serving_gate(&controller, root.path()).await;
                 let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
-                cold_existing_trials(&gate, &healthy, check_trial).await;
+                let mut counts = [0; 4];
+                cold_open_trials(&gate, &healthy, |trial| {
+                    let variant = match trial["variant"].as_str() {
+                        Some("existing-only") => 0,
+                        Some("create") => 1,
+                        _ => panic!("unexpected variant: {trial}"),
+                    };
+                    counts[2 * usize::from(trial["held"] == true) + variant] += 1;
+                    check_trial(trial);
+                })
+                .await;
+                assert_eq!(counts, [2, 1, 5, 5]);
                 controller.shutdown().await.unwrap();
             })
             .await;
@@ -567,7 +757,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "uses the exclusive storage gate recorder"]
-    async fn checkout_excludes_a_second_writer_and_reopens_the_disk_view() {
+    async fn checkout_preserves_producer_and_retained_staging_under_lru_pressure() {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
