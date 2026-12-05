@@ -3,12 +3,10 @@ use std::time::Duration;
 use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
-#[cfg(feature = "test-support")]
 use crate::store::{InitializeViewInput, TranscriptWatermark};
 
 const WAIT: Duration = Duration::from_secs(5);
 
-#[cfg(feature = "test-support")]
 async fn seed(store: &Rc<TranscriptLedgerStore>, key: &LedgerKey) -> TranscriptWatermark {
     let view = store
         .seed_current_view(
@@ -27,7 +25,6 @@ async fn seed(store: &Rc<TranscriptLedgerStore>, key: &LedgerKey) -> TranscriptW
     }
 }
 
-#[cfg(feature = "test-support")]
 fn assert_retired(store: &TranscriptLedgerStore, key: &LedgerKey) {
     assert_eq!(
         store.pin_installed(key).err().unwrap().downcast_ref(),
@@ -40,6 +37,251 @@ fn assert_retired(store: &TranscriptLedgerStore, key: &LedgerKey) {
             .downcast_ref(),
         Some(&Admission::Retired),
     );
+}
+
+async fn assert_healthy_reset(store: &Rc<TranscriptLedgerStore>, a: &LedgerKey, b: &LedgerKey) {
+    assert_retired(store, a);
+    {
+        let state = store.state.borrow();
+        let residency = state.connections.managed().unwrap();
+        assert!(
+            residency.slot(a).unwrap().deleting,
+            "Reset must retain the original Delete tombstone"
+        );
+    }
+    assert!(matches!(
+        store.ensure_open_pinned(b).await,
+        Err(error) if error.downcast_ref() == Some(&Admission::Retired)
+    ));
+    let fresh_b = store
+        .capture_chat_key(b.chat_id())
+        .expect("Reset must readmit B");
+    assert_ne!(&fresh_b, b);
+    let pin = store
+        .probe_existing_pinned(&fresh_b)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .current_view_for_pin(&fresh_b, &pin)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn reset_readmits_b_after_a_failed_delete_writer_is_physically_closed() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let a = store.register_chat_key("a").unwrap();
+            let b = store.register_chat_key("b").unwrap();
+            seed(&store, &a).await;
+            seed(&store, &b).await;
+            let statement = {
+                let _pin = store.pin_installed(&a).unwrap();
+                store.hold_writer_statement_for_test("a").unwrap()
+            };
+            let eviction = store.try_begin_idle_checkout(&a).unwrap().unwrap();
+            let writer = store.take_entry(&eviction).unwrap().unwrap();
+            let mut delete = Box::pin(store.delete_chat(&a));
+            assert!(futures::poll!(&mut delete).is_pending());
+            let opener = store.opener().unwrap();
+            let refused = opener.close_off_loop(a.clone(), writer).outcome().await;
+            assert!(matches!(refused, CloseOutcome::CloseFailed { .. }));
+            store.finish_close(&eviction, Some(refused)).unwrap_err();
+            let delete_error = timeout(WAIT, delete).await.unwrap().unwrap_err();
+            drop(statement);
+
+            timeout(WAIT, store.reset_managed())
+                .await
+                .unwrap()
+                .expect("a proven-closed delete tombstone must not fail Reset");
+            assert_healthy_reset(&store, &a, &b).await;
+            assert!(
+                root.path().join("a/ledger.sqlite").is_file(),
+                "Reset must not rename the pending deletion"
+            );
+            assert!(
+                delete_error
+                    .to_string()
+                    .starts_with("Ledger writer close failed:"),
+                "Delete must report inherited physical refusal, got {delete_error}"
+            );
+            let cause = delete_error.source().unwrap();
+            assert_eq!(
+                crate::errors::safe_fence_diagnostic(cause).cause_code,
+                "SQLITE_BUSY"
+            );
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reset_localizes_a_known_lost_close_and_keeps_its_delete_tombstone() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let a = store.register_chat_key("a").unwrap();
+            let b = store.register_chat_key("b").unwrap();
+            seed(&store, &a).await;
+            seed(&store, &b).await;
+            let closing = store.begin_checkout(&a, CheckoutReason::Close).unwrap();
+            let writer = store.take_entry(&closing).unwrap().unwrap();
+            let mut delete = Box::pin(store.delete_chat(&a));
+            assert!(futures::poll!(&mut delete).is_pending());
+            let opener = store.opener().unwrap();
+            opener.panic_in_next_close();
+            let lost = opener.close_off_loop(a.clone(), writer).outcome().await;
+            assert!(matches!(lost, CloseOutcome::Lost(_)));
+            let original = store.finish_close(&closing, Some(lost)).unwrap_err();
+            let delete_error = timeout(WAIT, delete).await.unwrap().unwrap_err();
+            let reset_error = timeout(WAIT, store.reset_managed())
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert!(reset_error.is::<LedgerError>());
+            assert!(
+                store.capture_chat_key("b").is_ok(),
+                "known lost A must not seal B after Reset"
+            );
+            assert_healthy_reset(&store, &a, &b).await;
+            assert!(root.path().join("a/ledger.sqlite").is_file());
+            assert!(
+                delete_error
+                    .to_string()
+                    .starts_with("Ledger writer close failed:"),
+                "Delete must report the lost close, got {delete_error}"
+            );
+            let inherited = delete_error.source().unwrap();
+            assert_eq!(
+                inherited.source().unwrap().to_string(),
+                original.to_string()
+            );
+            assert_eq!(
+                reset_error.source().unwrap().to_string(),
+                original.to_string()
+            );
+            assert!(
+                store.close_managed_for_shutdown().await.is_err(),
+                "unknown release cannot clear the terminal lease guard"
+            );
+            assert_eq!(
+                store.capture_chat_key("b").unwrap_err().downcast_ref(),
+                Some(&Admission::Sealed)
+            );
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+#[ignore = "runs alone with the shared serving recorder"]
+async fn pinned_close_or_full_arbitrates_delete_and_drains_without_duplicate_physical_work() {
+    use crate::storage_gate::Recorder;
+
+    LocalSet::new()
+        .run_until(async {
+            let recorder = Recorder::shared();
+            let _loop_marker = recorder.mark_controller_loop();
+            for mode in [DrainMode::Reset, DrainMode::Shutdown] {
+                for full in [false, true] {
+                    for delete_first in [false, true] {
+                        let root = tempfile::tempdir().unwrap();
+                        let store = Rc::new(
+                            TranscriptLedgerStore::new_managed(
+                                root.path().to_str().unwrap(),
+                                Default::default(),
+                            )
+                            .unwrap(),
+                        );
+                        let key = store.register_chat_key("target").unwrap();
+                        let head = seed(&store, &key).await;
+                        let pin = store.pin_installed(&key).unwrap();
+                        let before = serde_json::to_value(recorder.sqlite_threads()).unwrap();
+                        let mut predecessor = Box::pin(async {
+                            if full {
+                                store
+                                    .checkpoint_managed_for_handoff(&key, head)
+                                    .await
+                                    .map(|_| ())
+                            } else {
+                                store.close_managed_chat(&key).await
+                            }
+                        });
+                        assert!(futures::poll!(&mut predecessor).is_pending());
+                        let mut delete = Box::pin(store.delete_chat(&key));
+                        let mut drain = Box::pin(async {
+                            if mode == DrainMode::Reset {
+                                store.reset_managed().await
+                            } else {
+                                store.close_managed_for_shutdown().await
+                            }
+                        });
+                        if delete_first {
+                            assert!(futures::poll!(&mut delete).is_pending());
+                            assert_retired(&store, &key);
+                        }
+                        assert!(futures::poll!(&mut drain).is_pending());
+                        if !delete_first {
+                            let failure = delete.as_mut().await.unwrap_err();
+                            let expected = if mode == DrainMode::Reset {
+                                Admission::CheckoutBusy
+                            } else {
+                                Admission::Sealed
+                            };
+                            assert_eq!(failure.downcast_ref(), Some(&expected));
+                        }
+                        assert!(root.path().join("target/ledger.sqlite").is_file());
+                        drop(pin);
+
+                        timeout(WAIT, async {
+                            if delete_first {
+                                delete.await.unwrap();
+                            }
+                            predecessor.await.unwrap();
+                            drain.await.unwrap();
+                        })
+                        .await
+                        .unwrap();
+                        let after = serde_json::to_value(recorder.sqlite_threads()).unwrap();
+                        for (name, expected) in [
+                            ("closeHandle", 1),
+                            ("passiveCheckpoint", 1),
+                            ("fullCheckpoint", u64::from(full)),
+                        ] {
+                            let delta = |thread| {
+                                after[name][thread].as_u64().unwrap_or(0)
+                                    - before[name][thread].as_u64().unwrap_or(0)
+                            };
+                            assert_eq!(delta("onLoop"), 0, "{name}");
+                            assert_eq!(delta("offLoop"), expected, "{name}");
+                        }
+                        assert_eq!(root.path().join("target").exists(), !delete_first);
+                        if mode == DrainMode::Reset {
+                            store.close_managed_for_shutdown().await.unwrap();
+                        }
+                    }
+                }
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
