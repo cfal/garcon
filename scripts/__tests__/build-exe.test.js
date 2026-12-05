@@ -77,6 +77,24 @@ done
         GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
       },
     }),
+    run('Verify remote provider credential release on the shipped controller and executor', String.raw`set -euo pipefail
+test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+for lane in remote-controller-dials remote-executor-dials; do
+  log="$RUNNER_TEMP/remote-provider-credentials-$lane.log"
+  bun test --max-concurrency=1 tests/server/remote-provider-credential-release.test.ts \
+    -t "releases an assigned Direct Chat Completions credential without a Local integration.*$lane" 2>&1 | tee "$log"
+  grep -Eq '^\s*1 pass\s*$' "$log"
+  if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+done
+`, {
+      'working-directory': 'integration-tests',
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+      },
+    }),
     run('Install the x86-64 musl toolchain', [
       'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
       'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
@@ -237,6 +255,7 @@ describe('Rust packaging', () => {
     'Check private controller IPC and public browser isolation',
     'Test independent native CLI restarts in both dial directions',
     'Verify native CLI row overload through both worker gateways',
+    'Verify remote provider credential release on the shipped controller and executor',
     'Upload the static Linux executor',
     'Check the committed native replay report',
   ])('rejects a reusable dist workflow without %s', async (removed) => {

@@ -636,6 +636,17 @@ impl PiRpcRuntime {
                         }
                     }
                 }),
+                on_stdout_overflow: Rc::new({
+                    let runtime = Rc::downgrade(&self.0);
+                    let session = Rc::downgrade(&session);
+                    move |message| {
+                        if let (Some(runtime), Some(session)) =
+                            (runtime.upgrade().map(Self), session.upgrade())
+                        {
+                            runtime.handle_stdout_overflow(&session, generation, message);
+                        }
+                    }
+                }),
             },
         );
         session.borrow_mut().client = Some(client.clone());
@@ -682,6 +693,7 @@ impl PiRpcRuntime {
         resume: Option<(&str, &str)>,
     ) -> ExecutorResult<()> {
         let open = || {
+            client.check_stdout()?;
             assert_pi_execution_open(request)?;
             self.accepting_operations()
         };
@@ -797,7 +809,13 @@ impl PiRpcRuntime {
             prompt_frame.insert("images".to_owned(), serde_json::to_value(prompt.images)?);
         }
         assert_pi_execution_open(request)?;
+        client
+            .check_stdout()
+            .map_err(|error| provider_failure(error.to_string()))?;
         mark_pi_execution_started(request).await?;
+        client
+            .check_stdout()
+            .map_err(|error| provider_failure(error.to_string()))?;
         let generation = {
             let mut session = session.borrow_mut();
             session.turn = Some(turn.clone());
@@ -1124,6 +1142,20 @@ impl PiRpcRuntime {
                 PiRetireOptions::default(),
             );
         }
+    }
+
+    fn handle_stdout_overflow(&self, session: &Session, generation: u64, message: &str) {
+        if session.borrow().generation != generation {
+            return;
+        }
+        self.retire_in_background(
+            session,
+            "oversized RPC stdout frame",
+            PiRetireOptions {
+                turn_outcome: Some(Completion::Failed),
+                failure_message: Some(message.to_owned()),
+            },
+        );
     }
 
     fn handle_exit(&self, session: &Session, generation: u64, code: i32) {

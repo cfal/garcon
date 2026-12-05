@@ -1,13 +1,17 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::FileTimes;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use garcon_js::clock::{Clock, SystemClock};
-use tokio::{fs, task, time};
+use tokio::{fs, sync::Mutex, task, time};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -79,41 +83,69 @@ pub struct WorkspaceLeaseOptions {
 pub struct WorkspaceLease {
     pub workspace_dir: PathBuf,
     lock_path: PathBuf,
-    release_started: Cell<bool>,
-    ownership: Rc<Cell<Ownership>>,
+    ownership: Arc<LeaseOwnership>,
     stop: CancellationToken,
-    heartbeat: RefCell<Option<task::JoinHandle<Result<(), ReleaseWorkspaceLeaseError>>>>,
+    heartbeat: Mutex<Option<task::JoinHandle<Result<(), ReleaseWorkspaceLeaseError>>>>,
 }
 
 impl WorkspaceLease {
     pub async fn release(&self) -> Result<(), ReleaseWorkspaceLeaseError> {
-        if self.release_started.replace(true) {
-            return Ok(());
-        }
         self.stop.cancel();
-        let heartbeat = self.heartbeat.borrow_mut().take();
-        if let Some(heartbeat) = heartbeat {
-            heartbeat.await??;
-        }
-        Ok(())
+        let mut pending = self.heartbeat.lock().await;
+        let Some(heartbeat) = pending.as_mut() else {
+            return Ok(());
+        };
+        // Waiting by reference retains the join if the releasing caller is dropped.
+        let result = heartbeat.await;
+        *pending = None;
+        result?
     }
 }
 
 impl Drop for WorkspaceLease {
     fn drop(&mut self) {
         self.stop.cancel();
-        if self.ownership.get() == Ownership::Held {
-            self.ownership.set(Ownership::Released);
+        if self.ownership.claim_release() {
             let _ = std::fs::remove_dir(&self.lock_path);
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 enum Ownership {
     Held,
     Released,
     Compromised,
+}
+
+struct LeaseOwnership(AtomicU8);
+
+impl LeaseOwnership {
+    fn new(ownership: Ownership) -> Self {
+        Self(AtomicU8::new(ownership as u8))
+    }
+
+    fn is(&self, ownership: Ownership) -> bool {
+        self.0.load(Ordering::Acquire) == ownership as u8
+    }
+
+    fn claim_release(&self) -> bool {
+        // Drop and the heartbeat can race. Only one may touch the lock path.
+        self.0
+            .compare_exchange(
+                Ownership::Held as u8,
+                Ownership::Released as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    fn mark_compromised(&self) {
+        self.0
+            .store(Ownership::Compromised as u8, Ordering::Release);
+    }
 }
 
 /// Acquires and refreshes the lock on the current executor's `LocalSet`.
@@ -170,11 +202,11 @@ async fn acquire(
         time::sleep(delay).await;
     };
     let stop = CancellationToken::new();
-    let ownership = Rc::new(Cell::new(Ownership::Held));
+    let ownership = Arc::new(LeaseOwnership::new(Ownership::Held));
     let heartbeat = task::spawn_local(run_heartbeat(
         Heartbeat {
             path: lock_path.clone(),
-            ownership: Rc::clone(&ownership),
+            ownership: Arc::clone(&ownership),
             stale,
             update,
             mtime,
@@ -189,10 +221,9 @@ async fn acquire(
     Ok(WorkspaceLease {
         workspace_dir,
         lock_path,
-        release_started: Cell::new(false),
         ownership,
         stop,
-        heartbeat: RefCell::new(Some(heartbeat)),
+        heartbeat: Mutex::new(Some(heartbeat)),
     })
 }
 
@@ -347,7 +378,7 @@ fn older_than(previous: i64, now: i64, stale: u64) -> bool {
 
 struct Heartbeat {
     path: PathBuf,
-    ownership: Rc<Cell<Ownership>>,
+    ownership: Arc<LeaseOwnership>,
     stale: u64,
     update: u64,
     mtime: i64,
@@ -377,7 +408,7 @@ async fn run_heartbeat(
                 .then(|| io::Error::other("Workspace lease heartbeat stopped unexpectedly"))
         });
         if let Some(cause) = cause {
-            ownership.set(Ownership::Compromised);
+            ownership.mark_compromised();
             if let Some(on_compromised) = on_compromised {
                 // The callback must not unwind from a guard during task disposal.
                 if let Err(report) = contain_sync("workspace_lease.on_compromised", || {
@@ -410,7 +441,7 @@ async fn run_heartbeat(
             // A handler may end the process, so the report is written first.
             report.log(&panic_logger("workspace-lease"), "Heartbeat panicked");
             on_exit.run_now();
-            if exit_without_handler && ownership.get() == Ownership::Compromised {
+            if exit_without_handler && ownership.is(Ownership::Compromised) {
                 std::process::exit(1);
             }
             Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
@@ -435,8 +466,7 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
         tokio::select! {
             biased;
             () = stop.cancelled() => {
-                if ownership.get() == Ownership::Held {
-                    ownership.set(Ownership::Released);
+                if ownership.claim_release() {
                     remove_lock(&path).await.map_err(HeartbeatError::Release)?;
                 }
                 return Ok(());
@@ -452,7 +482,7 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
             Ok::<_, io::Error>((directory, mtime))
         }
         .await;
-        if ownership.get() != Ownership::Held {
+        if !ownership.is(Ownership::Held) {
             return Ok(());
         }
         let result = match current {
@@ -463,7 +493,7 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
             Ok(_) => break io::Error::other("Unable to update lock within the stale threshold"),
             Err(error) => Err(error),
         };
-        if ownership.get() != Ownership::Held {
+        if !ownership.is(Ownership::Held) {
             return Ok(());
         }
         let delay = match result {
@@ -489,6 +519,110 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
 mod tests {
     use super::*;
     use garcon_js::ManualClock;
+    use std::cell::RefCell;
+    use std::sync::Barrier;
+
+    #[test]
+    fn two_threads_can_claim_only_one_lease_cleanup() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<WorkspaceLease>();
+
+        for _ in 0..32 {
+            let ownership = LeaseOwnership::new(Ownership::Held);
+            let race = Barrier::new(2);
+            let claims = std::thread::scope(|scope| {
+                let claim = || {
+                    race.wait();
+                    ownership.claim_release()
+                };
+                let first = scope.spawn(claim);
+                let second = scope.spawn(claim);
+                [first.join().unwrap(), second.join().unwrap()]
+            });
+            assert_ne!(claims[0], claims[1]);
+            assert!(ownership.is(Ownership::Released));
+        }
+    }
+
+    #[tokio::test]
+    async fn old_drop_cannot_remove_an_acquired_successor_after_heartbeat_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let lock = root.path().join(WORKSPACE_LOCK_NAME);
+        task::LocalSet::new()
+            .run_until(async {
+                let options = || WorkspaceLeaseOptions {
+                    retries: Some(0),
+                    ..Default::default()
+                };
+                let old = Arc::new(
+                    acquire_workspace_lease(root.path(), options())
+                        .await
+                        .unwrap(),
+                );
+                task::spawn_blocking({
+                    let old = old.clone();
+                    move || futures::executor::block_on(old.release())
+                })
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(!lock.exists());
+
+                let successor = acquire_workspace_lease(root.path(), options())
+                    .await
+                    .unwrap();
+                task::spawn_blocking(move || drop(old)).await.unwrap();
+                assert!(lock.is_dir());
+                assert!(matches!(
+                    acquire_workspace_lease(root.path(), options()).await,
+                    Err(AcquireWorkspaceLeaseError::InUse(_))
+                ));
+                successor.release().await.unwrap();
+                assert!(!lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn release_waiter_cancellation_preserves_the_pending_heartbeat_join() {
+        let root = tempfile::tempdir().unwrap();
+        let lock_path = root.path().join(WORKSPACE_LOCK_NAME);
+        std::fs::create_dir(&lock_path).unwrap();
+        let (finish, held) = tokio::sync::oneshot::channel();
+        let ownership = Arc::new(LeaseOwnership::new(Ownership::Held));
+        let heartbeat = tokio::spawn({
+            let lock_path = lock_path.clone();
+            let ownership = ownership.clone();
+            async move {
+                held.await.unwrap();
+                assert!(ownership.claim_release());
+                std::fs::remove_dir(lock_path).unwrap();
+                Ok(())
+            }
+        });
+        let lease = WorkspaceLease {
+            workspace_dir: root.path().into(),
+            lock_path: lock_path.clone(),
+            ownership,
+            stop: CancellationToken::new(),
+            heartbeat: Mutex::new(Some(heartbeat)),
+        };
+        let mut first = Box::pin(lease.release());
+        assert!(futures::poll!(&mut first).is_pending());
+        assert!(lease.stop.is_cancelled());
+        drop(first);
+
+        let mut second = Box::pin(lease.release());
+        assert!(
+            futures::poll!(&mut second).is_pending(),
+            "retry skipped the heartbeat join"
+        );
+        assert!(lock_path.is_dir());
+        finish.send(()).unwrap();
+        second.await.unwrap();
+        assert!(!lock_path.exists());
+        assert!(lease.heartbeat.lock().await.is_none());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn heartbeat_panic_reports_compromise_without_releasing_the_lock() {
@@ -585,7 +719,7 @@ mod tests {
     async fn a_heartbeat_that_ends_without_a_stop_request_reports_compromise() {
         let root = tempfile::tempdir().unwrap();
         let reported = Rc::new(RefCell::new(None));
-        let ownership = Rc::new(Cell::new(Ownership::Released));
+        let ownership = Arc::new(LeaseOwnership::new(Ownership::Released));
         let result = run_heartbeat(
             Heartbeat {
                 path: root.path().join(WORKSPACE_LOCK_NAME),
@@ -606,7 +740,7 @@ mod tests {
         )
         .await;
         assert!(result.is_ok());
-        assert_eq!(ownership.get(), Ownership::Compromised);
+        assert!(ownership.is(Ownership::Compromised));
         assert_eq!(
             reported.borrow().as_deref(),
             Some("Workspace lease heartbeat stopped unexpectedly")

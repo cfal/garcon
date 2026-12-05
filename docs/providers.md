@@ -137,7 +137,7 @@ Do not authorize the previous selection while merely reading it to compare with 
 
 [The executor manager](../legacy/server/controller/executors/manager.ts) already knows which authenticated connection made `credentials.resolve`. Capture that executor identity in the credential resolver. Do not accept a worker-supplied executor ID as authorization. Apply the same check to Local through [integration-host composition](../legacy/server/runtime/agents/integration-host.ts).
 
-Retain current connection/serving-session checks and abort fencing. Credential release requires the current profile assignment, matching provider/endpoint IDs, and matching profile revision. Existing integration identity checks remain in force.
+Retain current connection/serving-session checks and abort fencing. Credential release requires the current profile assignment, matching provider/endpoint IDs, and matching profile revision. Check the integration identity and endpoint protocol against the connected executor's installed integration, not the controller's Local registry.
 
 Access denial, missing explicit profiles, and stale configuration must throw typed errors. [The shared endpoint resolver](../legacy/server-agents/common/src/execution/resolve-endpoint.ts) currently converts a null credential result to keyless execution; do not use that behavior for denied custom-provider access. A deliberately configured empty key, as with an unauthenticated local endpoint, remains valid and distinct from denial. Native execution with no endpoint remains valid as well.
 

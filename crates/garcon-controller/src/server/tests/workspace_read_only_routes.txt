@@ -19,7 +19,6 @@ GET /api/v1/chats | Projects the chat list without repairing order.
 GET /api/v1/chats/details | Projects stored chat metadata.
 GET /api/v1/chats/preambles | Reads chat preamble selections.
 GET /api/v1/chats/queue | Reads the in-memory queue.
-GET /api/v1/chats/running | Projects execution state.
 GET /api/v1/chats/search/status | Reads index status.
 GET /api/v1/chats/share/status | Reads share index state.
 GET /api/v1/chats/turn-receipt | Reads a turn receipt.
