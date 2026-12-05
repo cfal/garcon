@@ -189,14 +189,13 @@ impl TranscriptLedgerStore {
         if reason != CheckoutReason::Delete {
             residency.slot(key)?.require_live()?;
         }
-        if reason.returns_writer() {
-            if let Some(failure) = state
+        if reason.returns_writer()
+            && let Some(failure) = state
                 .fences
                 .write_failure(&key.chat_id)
                 .or_else(|| state.connections.open_failure(&key.chat_id))
-            {
-                return Err(failure);
-            }
+        {
+            return Err(failure);
         }
         state.connections.managed_mut()?.start_checkout(key, reason)
     }
@@ -531,7 +530,7 @@ impl TranscriptLedgerStore {
     }
 
     /// Called only after the complete per-key reset close loop reported a local
-    /// failure. Unknown or global failures use `finish_ledger_drain`.
+    /// failure. Failures not localized to a key use `finish_ledger_drain`.
     pub(in crate::store) fn finish_ledger_reset_after_close_failures(
         &self,
         drain: DrainTicket,
