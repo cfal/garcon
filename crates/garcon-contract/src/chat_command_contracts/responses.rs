@@ -1,5 +1,4 @@
-use garcon_js::{OptionalNullable, json::Opaque};
-use indexmap::IndexMap;
+use garcon_js::OptionalNullable;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::{
@@ -367,16 +366,4 @@ pub struct ProjectPathPatchResponse {
     pub project_path: String,
     pub effective_project_key: String,
     pub previous_project_path: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct RunningChatEntry {
-    pub id: ChatId,
-    #[serde(flatten)]
-    pub fields: IndexMap<String, Opaque>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct RunningChatsResponse {
-    pub sessions: IndexMap<String, Vec<RunningChatEntry>>,
 }

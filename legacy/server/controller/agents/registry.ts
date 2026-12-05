@@ -127,7 +127,6 @@ export interface AgentRegistryServiceContract {
     prepareDelivery: () => Promise<void>,
     deadline: number | null,
   ): Promise<AgentSteerResult>;
-  getRunningSessions(): Record<string, Array<{ id: string; [key: string]: unknown }>>;
   getRunningChatIdsSnapshot(): string[];
   startSession(chatId: string, command: string, opts?: StartSessionOptions): Promise<void>;
   forkAgentSession(args: {
@@ -385,7 +384,6 @@ export class AgentRegistry implements AgentRegistryServiceContract {
   isAgentSessionRunning(agentId: string, agentSessionId: string | null | undefined, executorId?: string | null): boolean {
     return this.#runtime.isAgentSessionRunning(agentId, agentSessionId, executorId);
   }
-  getRunningSessions() { return this.#runtime.getRunningSessions(); }
   getRunningChatIdsSnapshot(): string[] { return this.#runtime.getRunningChatIdsSnapshot(); }
   getRunningSessionCount(): number { return this.#runtime.getRunningSessionCount(); }
   onPermissionRetired(listener: (control: RetiredPermissionControl) => void): void {
