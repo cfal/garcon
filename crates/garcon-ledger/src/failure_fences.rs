@@ -50,14 +50,27 @@ impl LedgerFailureFences {
         self.read_failures.contains_key(chat_id)
     }
 
+    pub(crate) fn read_failure(&self, chat_id: &str) -> Option<Box<dyn Error>> {
+        self.read_failures
+            .get(chat_id)
+            .map(|failure| failure.fenced(chat_id))
+    }
+
+    pub(crate) fn write_failure(&self, chat_id: &str) -> Option<Box<dyn Error>> {
+        self.read_failures
+            .get(chat_id)
+            .or_else(|| self.write_failures.get(chat_id))
+            .map(|failure| failure.fenced(chat_id))
+    }
+
     pub fn read<'a, T>(
         &mut self,
         chat_id: &str,
         available: impl FnOnce() -> LedgerResult<&'a mut ConnectionEntry>,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
-        if let Some(failure) = self.read_failures.get(chat_id) {
-            return Err(failure.fenced(chat_id));
+        if let Some(failure) = self.read_failure(chat_id) {
+            return Err(failure);
         }
         let entry = available()?;
         match work(entry) {
@@ -80,12 +93,8 @@ impl LedgerFailureFences {
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
         rehydrate: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
     ) -> LedgerResult<T> {
-        if let Some(failure) = self
-            .read_failures
-            .get(chat_id)
-            .or_else(|| self.write_failures.get(chat_id))
-        {
-            return Err(failure.fenced(chat_id));
+        if let Some(failure) = self.write_failure(chat_id) {
+            return Err(failure);
         }
         let entry = available()?;
         let error = match work(entry) {

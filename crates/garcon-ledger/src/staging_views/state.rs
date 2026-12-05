@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::LazyLock,
@@ -13,6 +13,7 @@ use garcon_js::utf16;
 use indexmap::IndexMap;
 use rusqlite::params;
 use serde::Serialize;
+use tokio::sync::Notify;
 
 use crate::{
     connection_setup::view_record,
@@ -53,6 +54,7 @@ impl StagingWriteContext<'_> {
 pub(crate) struct StagingViews {
     active: RefCell<IndexMap<String, HashSet<String>>>,
     generations: RefCell<HashMap<String, u64>>,
+    idle_trim: OnceCell<Rc<Notify>>,
 }
 
 pub(crate) struct StagingRetention<'a> {
@@ -78,6 +80,14 @@ impl Drop for StagingRetention<'_> {
 }
 
 impl StagingViews {
+    pub fn notify_trim_when_released(&self, trim: Rc<Notify>) {
+        let _ = self.idle_trim.set(trim);
+    }
+
+    pub fn has_retained(&self, chat_id: &str) -> bool {
+        self.active.borrow().contains_key(chat_id)
+    }
+
     pub fn fits_one_transaction(&self, drafts: &[LedgerRowDraft]) -> bool {
         drafts.len() <= BULK_WRITE_ROWS
     }
@@ -126,6 +136,9 @@ impl StagingViews {
         views.remove(view_id.as_str());
         if views.is_empty() {
             active.shift_remove(chat_id);
+            if let Some(trim) = self.idle_trim.get() {
+                trim.notify_one();
+            }
         }
     }
 
