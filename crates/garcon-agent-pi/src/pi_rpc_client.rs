@@ -9,7 +9,10 @@ use std::io::ErrorKind;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_agents_common::execution::runtime_events::panic_error;
+use garcon_agents_common::{
+    execution::runtime_events::panic_error,
+    lifecycle::stdout_frame::{StdoutFrameReadError, read_stdout_frame},
+};
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{contain_sync, test_fault};
@@ -20,7 +23,7 @@ use garcon_js::{
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
@@ -99,6 +102,7 @@ struct PendingRequest {
 pub struct PiRpcClientOptions {
     pub on_event: Rc<dyn Fn(Opaque)>,
     pub on_malformed: Rc<dyn Fn(&str)>,
+    pub on_stdout_overflow: Rc<dyn Fn(&str)>,
 }
 
 struct State {
@@ -106,6 +110,7 @@ struct State {
     pending: RefCell<IndexMap<String, PendingRequest>>,
     next_id: Cell<u64>,
     disposed: Cell<bool>,
+    stdout_overflow: Cell<bool>,
     killed: Rc<Cell<bool>>,
 }
 
@@ -130,11 +135,30 @@ impl PiRpcClient {
         killed: Rc<Cell<bool>>,
         options: PiRpcClientOptions,
     ) -> Self {
+        Self::new_with_stdout_cap(
+            stdin,
+            stdout,
+            exited,
+            killed,
+            options,
+            MAX_STDOUT_FRAME_BYTES,
+        )
+    }
+
+    pub(super) fn new_with_stdout_cap(
+        stdin: Option<Box<dyn AsyncWrite + Unpin>>,
+        stdout: Option<Box<dyn AsyncRead + Unpin>>,
+        exited: watch::Receiver<Option<i32>>,
+        killed: Rc<Cell<bool>>,
+        options: PiRpcClientOptions,
+        max_bytes: usize,
+    ) -> Self {
         let state = Rc::new(State {
             options,
             pending: RefCell::default(),
             next_id: Cell::new(0),
             disposed: Cell::new(false),
+            stdout_overflow: Cell::new(false),
             killed,
         });
         let (writes, lines) = mpsc::unbounded_channel();
@@ -152,7 +176,7 @@ impl PiRpcClient {
         }
         tokio::task::spawn_local(write_lines(state.clone(), stdin, lines));
         if let Some(stdout) = stdout {
-            tokio::task::spawn_local(read_stdout(state.clone(), stdout));
+            tokio::task::spawn_local(read_stdout(state.clone(), stdout, max_bytes));
         }
         Self {
             state,
@@ -191,6 +215,13 @@ impl PiRpcClient {
         self.state.dispose(reason);
     }
 
+    pub(super) fn check_stdout(&self) -> Result<(), PiRpcTransportError> {
+        if self.state.stdout_overflow.get() {
+            return Err(PiRpcTransportError::new(STDOUT_OVERFLOW_MESSAGE, false));
+        }
+        Ok(())
+    }
+
     fn send_inner(
         &self,
         mut command: Map<String, Value>,
@@ -198,6 +229,7 @@ impl PiRpcClient {
         observe: Option<ResponseObserver>,
     ) -> impl Future<Output = ExecutorResult<PiRpcResponse>> + use<> {
         let enqueue = || -> ExecutorResult<_> {
+            self.check_stdout()?;
             if self.state.disposed.get() {
                 return Err(PiRpcTransportError::new("Pi RPC client is disposed", false).into());
             }
@@ -408,14 +440,25 @@ async fn write_lines(
     }
 }
 
-async fn read_stdout(state: Rc<State>, stdout: Box<dyn AsyncRead + Unpin>) {
+const MAX_STDOUT_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const STDOUT_OVERFLOW_MESSAGE: &str = "Pi RPC emitted an oversized JSON frame";
+
+async fn read_stdout(state: Rc<State>, stdout: impl AsyncRead + Unpin, max_bytes: usize) {
     let mut reader = BufReader::new(stdout);
     let mut buffer = Vec::new();
     let mut first = true;
     loop {
-        buffer.clear();
-        match reader.read_until(b'\n', &mut buffer).await {
-            Ok(0) | Err(_) => return,
+        match read_stdout_frame(&mut reader, &mut buffer, max_bytes).await {
+            Err(StdoutFrameReadError::TooLarge(_)) => {
+                if !state.disposed.get() {
+                    state.stdout_overflow.set(true);
+                    state.dispose(STDOUT_OVERFLOW_MESSAGE);
+                    (state.options.on_stdout_overflow)(STDOUT_OVERFLOW_MESSAGE);
+                }
+                return;
+            }
+            Err(StdoutFrameReadError::Io(_)) => return,
+            Ok(false) if buffer.is_empty() => return,
             Ok(_) => {}
         }
         let line = String::from_utf8_lossy(&buffer);
@@ -424,7 +467,6 @@ async fn read_stdout(state: Rc<State>, stdout: Box<dyn AsyncRead + Unpin>) {
         } else {
             &line
         };
-        let line = line.strip_suffix('\n').unwrap_or(line);
         state.handle_line(line.strip_suffix('\r').unwrap_or(line));
     }
 }
