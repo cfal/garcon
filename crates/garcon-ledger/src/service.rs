@@ -17,7 +17,7 @@ use crate::{
         TranscriptNativeActivityState, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     sqlite_operations::LedgerResult,
-    store::TranscriptLedgerStore,
+    store::{LedgerAdmissionError, LedgerKey, TranscriptLedgerStore},
 };
 
 mod carryover;
@@ -250,6 +250,26 @@ impl TranscriptLedgerService {
     }
 
     pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
+        self.store.require_unmanaged_lifecycle()?;
+        self.retire_chat_producer(chat_id)?;
+        self.store.close_chat(chat_id)
+    }
+
+    pub async fn close_managed_chat(&self, chat_id: &str) -> LedgerResult<()> {
+        let key = self.store.capture_chat_key(chat_id)?;
+        self.retire_chat_producer(chat_id)?;
+        self.store.close_managed_chat(&key).await
+    }
+
+    pub async fn delete_managed_chat(&self, key: &LedgerKey) -> LedgerResult<()> {
+        if self.store.capture_chat_key(key.chat_id())? != *key {
+            return Err(LedgerAdmissionError::Retired.into());
+        }
+        self.retire_chat_producer(key.chat_id())?;
+        self.store.delete_chat(key).await
+    }
+
+    fn retire_chat_producer(&self, chat_id: &str) -> LedgerResult<()> {
         self.close_producer(chat_id)?;
         self.producers
             .active_runs
@@ -257,10 +277,30 @@ impl TranscriptLedgerService {
             .shift_remove(chat_id);
         self.producers.permissions.borrow_mut().clear_chat(chat_id);
         self.clear_prepared_inputs(chat_id);
-        self.store.close_chat(chat_id)
+        Ok(())
     }
 
     pub fn close(&self) -> LedgerResult<()> {
+        self.store.require_unmanaged_lifecycle()?;
+        self.retire_all_producers()?;
+        self.store.close()
+    }
+
+    pub async fn trim_idle_writers(&self) {
+        self.store.trim_idle_writers().await;
+    }
+
+    pub async fn drain_managed_for_shutdown(&self) -> LedgerResult<()> {
+        self.retire_all_producers()?;
+        self.store.close_managed_for_shutdown().await
+    }
+
+    pub async fn reset_managed(&self) -> LedgerResult<()> {
+        self.retire_all_producers()?;
+        self.store.reset_managed().await
+    }
+
+    fn retire_all_producers(&self) -> LedgerResult<()> {
         loop {
             let next = self.producers.leases.borrow().values().next().cloned();
             let Some(lease) = next else { break };
@@ -274,7 +314,7 @@ impl TranscriptLedgerService {
         self.producers.run_abandoned.clear();
         self.producers.retired.clear();
         self.producers.actionability.clear();
-        self.store.close()
+        Ok(())
     }
 
     pub fn has_managed_lifecycle(&self) -> bool {
@@ -282,6 +322,7 @@ impl TranscriptLedgerService {
     }
 
     pub fn close_for_shutdown(&self) -> LedgerResult<()> {
+        self.store.require_unmanaged_lifecycle()?;
         let result = self.close();
         self.store.seal();
         result
