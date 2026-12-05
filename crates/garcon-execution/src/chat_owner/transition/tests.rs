@@ -100,7 +100,7 @@ impl Payloads for TestPayloads {
     type Remote = &'static str;
     type RemoteCredit = RemoteCredit;
     type Control = &'static str;
-    type Stop = Rc<&'static str>;
+    type Stop = Rc<str>;
 }
 
 struct Machine {
@@ -187,7 +187,7 @@ fn register_body(owner: &mut Machine, ticket: Ticket) {
     owner.registered(ticket, Effect::Body).unwrap();
 }
 
-fn admitted(offer: StopOffer<Rc<&'static str>>) -> StopMarker {
+fn admitted(offer: StopOffer<Rc<str>>) -> StopMarker {
     let StopOffer::Admitted(marker) = offer else {
         panic!("expected new Stop: {offer:?}")
     };
@@ -376,7 +376,7 @@ impl Schedule {
             Step::Stop => {
                 let marker = admitted(
                     self.owner
-                        .offer_stop(FIRST.incarnation, &Rc::new("stop"))
+                        .offer_stop(FIRST.incarnation, &Rc::from("stop"))
                         .unwrap(),
                 );
                 assert_eq!(marker.ticket, next);
@@ -398,7 +398,7 @@ impl Schedule {
                     } if self.remote => Item::Terminal,
                     Command::Stop { marker, completion } => {
                         assert_eq!(Some(marker), self.stop);
-                        assert_eq!(*completion, "stop");
+                        assert_eq!(completion.as_ref(), "stop");
                         let target = if self.live_run {
                             StopTarget::Running(TURN)
                         } else {
@@ -697,7 +697,7 @@ fn reserved_returns_do_not_create_holes_or_reuse_authority() {
         .unwrap();
     let marker = admitted(
         owner
-            .offer_stop(FIRST.incarnation, &Rc::new("stop"))
+            .offer_stop(FIRST.incarnation, &Rc::from("stop"))
             .unwrap(),
     );
     let late = refusal(
@@ -742,16 +742,17 @@ fn pre_run_stop_coalesces_at_the_first_cutoff_and_never_claims_a_successor() {
     let mut owner = machine(FIRST);
     owner.install_attempt(FIRST.incarnation, TURN).unwrap();
     let prefix = owner.offer_row(FIRST.incarnation, "prefix").unwrap();
-    let completion = Rc::new("first stop");
+    let completion = Rc::from("first stop");
+    let same_text = Rc::from("first stop");
+    assert_eq!(completion, same_text);
+    assert!(!Rc::ptr_eq(&completion, &same_text));
     let marker = admitted(owner.offer_stop(FIRST.incarnation, &completion).unwrap());
     let suffix = owner.offer_row(FIRST.incarnation, "suffix").unwrap();
     assert_eq!(marker.through, prefix.seq);
     let StopOffer::Coalesced {
         marker: coalesced,
         completion: joined,
-    } = owner
-        .offer_stop(FIRST.incarnation, &Rc::new("second stop"))
-        .unwrap()
+    } = owner.offer_stop(FIRST.incarnation, &same_text).unwrap()
     else {
         panic!("expected queued Stop to coalesce")
     };
@@ -775,7 +776,7 @@ fn pre_run_stop_coalesces_at_the_first_cutoff_and_never_claims_a_successor() {
     owner.begin_run(FIRST.incarnation, TurnGen(2)).unwrap();
     let next = admitted(
         owner
-            .offer_stop(FIRST.incarnation, &Rc::new("successor stop"))
+            .offer_stop(FIRST.incarnation, &Rc::from("successor stop"))
             .unwrap(),
     );
     assert_eq!(next.target, Some(TurnGen(2)));
@@ -884,7 +885,7 @@ fn controls_hold_separate_capacity_and_terminal_reservation_lasts_through_return
         .unwrap();
     let marker = admitted(
         owner
-            .offer_stop(FIRST.incarnation, &Rc::new("stop"))
+            .offer_stop(FIRST.incarnation, &Rc::from("stop"))
             .unwrap(),
     );
     take(&mut owner, terminal);
@@ -1097,7 +1098,7 @@ fn stale_incarnation_cannot_mutate_a_slot_with_reused_turn_binding_and_link_ids(
     assert_eq!(owner.seal(old), Err(Refusal::Stale));
     assert_eq!(owner.revoke_returns(old), Err(Refusal::Stale));
     assert_eq!(
-        owner.offer_stop(old, &Rc::new("old stop")).unwrap_err(),
+        owner.offer_stop(old, &Rc::from("old stop")).unwrap_err(),
         Refusal::Stale
     );
     assert!(owner.run_is_live(TURN));

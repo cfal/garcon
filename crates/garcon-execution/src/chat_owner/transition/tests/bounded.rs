@@ -66,7 +66,7 @@ fn bounded_failure_orders() {
             let stop = queued_stop.then(|| {
                 admitted(
                     owner
-                        .offer_stop(FIRST.incarnation, &Rc::new("stop"))
+                        .offer_stop(FIRST.incarnation, &Rc::from("stop"))
                         .unwrap(),
                 )
             });
@@ -140,14 +140,14 @@ fn bounded_failure_orders() {
                 );
                 assert_eq!(
                     owner
-                        .offer_stop(FIRST.incarnation, &Rc::new("cannot coalesce"))
+                        .offer_stop(FIRST.incarnation, &Rc::from("cannot coalesce"))
                         .unwrap_err(),
                     Refusal::Fenced
                 );
             }
             if let Some(stop) = stop {
                 assert!(
-                    matches!(take(&mut owner, stop.ticket), Command::Stop { completion, .. } if *completion == "stop")
+                    matches!(take(&mut owner, stop.ticket), Command::Stop { completion, .. } if completion.as_ref() == "stop")
                 );
                 assert_eq!(
                     owner.stop_target(stop),
@@ -232,8 +232,8 @@ fn bounded_control_orders() {
             );
             let mut order = Vec::new();
             let mut marker = None;
-            let completion = Rc::new("first");
-            let other = Rc::new("second");
+            let completion = Rc::from("first");
+            let other = Rc::from("second");
             for action in actions {
                 let ticket = match action {
                     RunControl => {
@@ -341,7 +341,7 @@ fn bounded_control_orders() {
             }
             let idle = admitted(
                 owner
-                    .offer_stop(FIRST.incarnation, &Rc::new("idle"))
+                    .offer_stop(FIRST.incarnation, &Rc::from("idle"))
                     .unwrap(),
             );
             assert_eq!(idle.target, None);
@@ -508,7 +508,7 @@ fn bounded_terminal_return_orders() {
             } else {
                 None
             };
-            let marker = admitted(owner.offer_stop(inc, &Rc::new("idle")).unwrap());
+            let marker = admitted(owner.offer_stop(inc, &Rc::from("idle")).unwrap());
             assert_eq!(marker.target, None);
             assert_eq!(marker.through, before_stop.unwrap_or(frame).seq);
             let after_stop = if return_first {
@@ -580,7 +580,7 @@ fn bounded_final_seal_orders() {
                 drain(&mut owner);
                 assert_eq!(owner.idle_decision(FIRST), IdleDecision::Park);
             }
-            let completion = Rc::new("shutdown stop");
+            let completion = Rc::from("shutdown stop");
             let stop = queued_stop.then(|| admitted(owner.offer_stop(inc, &completion).unwrap()));
             assert_eq!(owner.seal(inc), Err(Refusal::ActiveAttempt));
             assert_eq!(owner.retire_attempt(inc, TURN), Ok(true));
