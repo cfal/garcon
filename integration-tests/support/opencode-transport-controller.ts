@@ -12,10 +12,11 @@ import { readJsonFile, writeJsonAtomic, type OpenCodeRequestObservation } from '
 interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response' | 'refuse-session-creation';
+    | 'hold-response' | 'release-response' | 'drop-response' | 'refuse-session-creation';
   connectionId?: number;
   responseId?: number;
   path?: string;
+  beforeHeaders?: boolean;
   startMarker?: string;
   endMarker?: string;
   refusal?: string;
@@ -42,6 +43,7 @@ export interface HeldResponseObservation {
   held: boolean;
   released: boolean;
   closed: boolean;
+  status: number;
 }
 
 interface TransportObservations {
@@ -167,8 +169,8 @@ export class OpenCodeTransportController {
     );
   }
 
-  async holdNextResponse(path: string): Promise<void> {
-    const seq = await this.#append({ action: 'hold-response', path });
+  async holdNextResponse(path: string, options: { beforeHeaders?: boolean } = {}): Promise<void> {
+    const seq = await this.#append({ action: 'hold-response', path, ...options });
     await this.#waitForObservation(
       (observations) => observations.appliedSeq >= seq ? observations.appliedSeq : null,
       `response hold directive ${seq} was never applied`,
@@ -194,6 +196,10 @@ export class OpenCodeTransportController {
   }
 
   async waitForResponseHeld(path: string): Promise<number> {
+    return (await this.heldResponse(path)).id;
+  }
+
+  async heldResponse(path: string): Promise<HeldResponseObservation> {
     const response = await this.#waitForObservation(
       (observations) => observations.responses.find(
         (entry) => entry.path === path && entry.held && !entry.released,
@@ -201,7 +207,7 @@ export class OpenCodeTransportController {
       `response for ${path} was never held`,
       DEFAULT_TIMEOUT_MS,
     );
-    return response.id;
+    return response;
   }
 
   async releaseResponse(responseId: number): Promise<void> {
@@ -211,6 +217,15 @@ export class OpenCodeTransportController {
         (entry) => entry.id === responseId && entry.released,
       ),
       `response ${responseId} was never released`,
+      DEFAULT_TIMEOUT_MS,
+    );
+  }
+
+  async dropResponse(responseId: number): Promise<void> {
+    await this.#append({ action: 'drop-response', responseId });
+    await this.#waitForObservation(
+      observations => observations.responses.find(entry => entry.id === responseId && entry.closed),
+      `response ${responseId} was never dropped`,
       DEFAULT_TIMEOUT_MS,
     );
   }

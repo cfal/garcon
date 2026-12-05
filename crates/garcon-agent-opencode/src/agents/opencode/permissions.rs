@@ -1,12 +1,18 @@
 //! Ports `legacy/server-agents/opencode/src/agents/opencode/permissions.ts`.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use futures::FutureExt;
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload, chat_modes::PermissionMode,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
+    resources::ExecutorResult,
+};
 use garcon_js::json::is_truthy;
 use garcon_js::json::to_js_string;
 use indexmap::IndexMap;
@@ -23,7 +29,6 @@ use super::{
     sdk_result::throw_open_code_result_error,
     sse_events::SseEvent,
 };
-use crate::errors::error;
 use crate::logging::log_fields;
 
 // Source of OpenCode permission keys:
@@ -117,8 +122,28 @@ pub type OpenCodeDecisionControllerOptions = OpenCodeQuestionControllerOptions;
 
 pub struct OpenCodeDecisionController {
     options: Rc<OpenCodeDecisionControllerOptions>,
-    pending: RefCell<IndexMap<String, Rc<PendingOpenCodeDecision>>>,
+    pending: RefCell<IndexMap<String, Rc<PendingPermission>>>,
     questions: Rc<OpenCodeQuestionController>,
+}
+
+struct PendingPermission {
+    decision: PendingOpenCodeDecision,
+    native_session_id: Option<String>,
+    answer: Cell<AnswerState>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnswerState {
+    Pending,
+    Answering,
+    Replied(&'static str),
+}
+
+fn not_pending() -> AgentCallError {
+    AgentCallError::new(
+        AgentDeliveryOutcome::Rejected,
+        "OpenCode permission occurrence is no longer pending",
+    )
 }
 
 impl OpenCodeDecisionController {
@@ -177,11 +202,11 @@ impl OpenCodeDecisionController {
             return true;
         }
         let id = (self.options.new_id)();
-        let pending = Rc::new(PendingOpenCodeDecision::new(
-            route,
-            id.clone(),
-            permission.request_id,
-        ));
+        let pending = Rc::new(PendingPermission {
+            decision: PendingOpenCodeDecision::new(route, id.clone(), permission.request_id),
+            native_session_id: event.property("sessionID").as_str().map(str::to_owned),
+            answer: Cell::new(AnswerState::Pending),
+        });
         self.pending
             .borrow_mut()
             .insert(id.clone(), pending.clone());
@@ -192,7 +217,7 @@ impl OpenCodeDecisionController {
         );
         let controller = Rc::downgrade(self);
         self.options.publish_request(
-            &pending,
+            &pending.decision,
             tool,
             Rc::new({
                 let pending = pending.clone();
@@ -200,12 +225,7 @@ impl OpenCodeDecisionController {
                     let controller = controller.upgrade();
                     let pending = pending.clone();
                     async move {
-                        let controller = controller.ok_or_else(|| {
-                            error(
-                                "Error",
-                                "OpenCode permission occurrence is no longer pending",
-                            )
-                        })?;
+                        let controller = controller.ok_or_else(not_pending)?;
                         controller.resolve(pending, decision).await
                     }
                     .boxed_local()
@@ -215,19 +235,65 @@ impl OpenCodeDecisionController {
         true
     }
 
+    pub fn handle_reply(&self, event: &SseEvent) {
+        let (Some(native_session_id), Some(request_id)) = (
+            event.property("sessionID").as_str(),
+            event.property("requestID").as_str(),
+        ) else {
+            return;
+        };
+        let pending = self
+            .pending
+            .borrow()
+            .values()
+            .find(|pending| {
+                pending.native_session_id.as_deref() == Some(native_session_id)
+                    && pending.decision.original_request_id == request_id
+            })
+            .cloned();
+        let Some(pending) = pending else { return };
+        let reason = match event.property("reply").as_str() {
+            Some("reject") => "provider-replied-reject",
+            Some("always") => "provider-replied-always",
+            Some("once") => "provider-replied-once",
+            _ => "cancelled",
+        };
+        match pending.answer.get() {
+            AnswerState::Pending => self.cancel(&pending, reason),
+            AnswerState::Answering => pending.answer.set(AnswerState::Replied(reason)),
+            AnswerState::Replied(_) => {}
+        }
+    }
+
+    fn remove(&self, pending: &PendingPermission) -> bool {
+        let mut entries = self.pending.borrow_mut();
+        let id = &pending.decision.occurrence_id;
+        if !entries
+            .get(id)
+            .is_some_and(|current| std::ptr::eq(current.as_ref(), pending))
+        {
+            return false;
+        }
+        entries.shift_remove(id);
+        true
+    }
+
+    fn cancel(&self, pending: &PendingPermission, reason: &str) {
+        if self.remove(pending) {
+            self.options.publish_cancellation(&pending.decision, reason);
+        }
+    }
+
     pub fn cancel_for_session(&self, agent_session_id: &str, reason: &str) {
         let matching: Vec<_> = self
             .pending
             .borrow()
             .values()
-            .filter(|pending| pending.session_id == agent_session_id)
+            .filter(|pending| pending.decision.session_id == agent_session_id)
             .cloned()
             .collect();
         for pending in matching {
-            self.pending
-                .borrow_mut()
-                .shift_remove(&pending.occurrence_id);
-            self.options.publish_cancellation(&pending, reason);
+            self.cancel(&pending, reason);
         }
         self.questions.cancel_for_session(agent_session_id, reason);
     }
@@ -239,26 +305,32 @@ impl OpenCodeDecisionController {
 
     async fn resolve(
         &self,
-        pending: Rc<PendingOpenCodeDecision>,
+        pending: Rc<PendingPermission>,
         decision: PermissionDecisionPayload,
     ) -> ExecutorResult<()> {
         if !self
             .pending
             .borrow()
-            .get(&pending.occurrence_id)
+            .get(&pending.decision.occurrence_id)
             .is_some_and(|current| Rc::ptr_eq(&pending, current))
+            || pending.answer.get() != AnswerState::Pending
         {
-            return Err(error(
-                "Error",
-                "OpenCode permission occurrence is no longer pending",
-            ));
+            return Err(not_pending().into());
         }
+        // OpenCode publishes the stream reply before completing the HTTP request.
+        pending.answer.set(AnswerState::Answering);
+        let _finish = garcon_base::panic_containment::defer(|| match pending.answer.get() {
+            AnswerState::Replied(_) => {
+                self.remove(&pending);
+            }
+            _ => pending.answer.set(AnswerState::Pending),
+        });
         let reply = permission_reply(decision.allow, decision.always_allow == Some(true));
         let client = (self.options.get_client)().await?;
         let mut body = Map::from_iter([
             (
                 "requestID".to_owned(),
-                Value::from(pending.original_request_id.clone()),
+                Value::from(pending.decision.original_request_id.clone()),
             ),
             ("reply".to_owned(), Value::from(reply)),
         ]);
@@ -272,13 +344,19 @@ impl OpenCodeDecisionController {
                 "OpenCode permission reply",
                 OpenCodeRequest::PermissionReply,
                 body,
-                &pending.scope,
+                &pending.decision.scope,
             )
             .await?;
+        if result["response"]["status"].as_u64() == Some(404) {
+            let reason = match pending.answer.get() {
+                AnswerState::Replied(reason) => reason,
+                _ => "cancelled",
+            };
+            self.cancel(&pending, reason);
+            return Err(not_pending().into());
+        }
         throw_open_code_result_error(&result, "OpenCode permission reply failed")?;
-        self.pending
-            .borrow_mut()
-            .shift_remove(&pending.occurrence_id);
+        self.remove(&pending);
         Ok(())
     }
 }

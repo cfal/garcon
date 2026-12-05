@@ -56,10 +56,11 @@ export interface BackendReadinessProcess {
 interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response' | 'refuse-session-creation';
+    | 'hold-response' | 'release-response' | 'drop-response' | 'refuse-session-creation';
   connectionId?: number;
   responseId?: number;
   path?: string;
+  beforeHeaders?: boolean;
   startMarker?: string;
   endMarker?: string;
   refusal?: string;
@@ -86,6 +87,7 @@ interface HeldResponseObservation {
   held: boolean;
   released: boolean;
   closed: boolean;
+  status: number;
 }
 
 // Live per-connection proxy state; directives act on it immediately instead of waiting for
@@ -107,6 +109,7 @@ interface GlobalConnectionRuntime {
 interface HeldResponseRuntime {
   observation: HeldResponseObservation;
   release(): void;
+  drop(): void;
 }
 
 export interface OpenCodeRequestObservation {
@@ -760,7 +763,7 @@ function startTransportProxy(input: {
   };
   const runtimes = new Map<number, GlobalConnectionRuntime>();
   const responseRuntimes = new Map<number, HeldResponseRuntime>();
-  const heldResponsePaths = new Set<string>();
+  const heldResponsePaths = new Map<string, boolean>();
   let nextConnectionId = 0;
   let nextResponseId = 0;
   let lastAppliedSeq = 0;
@@ -804,9 +807,11 @@ function startTransportProxy(input: {
       } else if (directive.action === 'refuse-session-creation' && typeof directive.refusal === 'string') {
         sessionRefusal = directive.refusal;
       } else if (directive.action === 'hold-response' && typeof directive.path === 'string') {
-        heldResponsePaths.add(directive.path);
+        heldResponsePaths.set(directive.path, directive.beforeHeaders === true);
       } else if (directive.action === 'release-response') {
         responseRuntimes.get(directive.responseId ?? -1)?.release();
+      } else if (directive.action === 'drop-response') {
+        responseRuntimes.get(directive.responseId ?? -1)?.drop();
       } else {
         const runtime = runtimes.get(directive.connectionId ?? -1);
         if (runtime) {
@@ -862,6 +867,7 @@ function startTransportProxy(input: {
       response.end(JSON.stringify({ name: 'UnknownError', data: { message: refusal } }));
       return;
     }
+    const beforeHeaders = heldResponsePaths.get(path);
     const holdResponse = heldResponsePaths.delete(path);
     const upstream = httpRequest({
       hostname: backend.hostname,
@@ -870,7 +876,7 @@ function startTransportProxy(input: {
       method,
       headers: { ...request.headers, host: backend.host },
     }, (backendResponse) => {
-      response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);
+      if (!beforeHeaders) response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);
       if (path !== '/global/event') {
         if (!holdResponse) {
           backendResponse.pipe(response);
@@ -882,6 +888,7 @@ function startTransportProxy(input: {
           held: true,
           released: false,
           closed: false,
+          status: backendResponse.statusCode ?? 502,
         };
         observations.responses.push(observation);
         markObservationsDirty();
@@ -892,9 +899,16 @@ function startTransportProxy(input: {
           release() {
             if (observation.released || observation.closed) return;
             observation.released = true;
+            if (beforeHeaders) response.writeHead(observation.status, backendResponse.headers);
             for (const chunk of buffered) response.write(chunk);
             buffered.length = 0;
             if (upstreamEnded) response.end();
+            markObservationsDirty();
+          },
+          drop() {
+            if (observation.released || observation.closed) return;
+            observation.closed = true;
+            request.socket.destroy();
             markObservationsDirty();
           },
         };

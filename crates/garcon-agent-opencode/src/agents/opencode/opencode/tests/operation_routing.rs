@@ -1593,6 +1593,42 @@ async fn routes_a_task_child_permission_through_its_exact_parent_operation_and_h
                 )),
                 &json!({"requestID": "provider-child-permission", "reply": "once"}),
             );
+            fixture
+                .push(event(
+                    "permission.asked",
+                    "event-child-sibling",
+                    json!({"id": "per_sibling", "sessionID": "session-child", "permission": "bash", "patterns": ["sibling"]}),
+                ))
+                .await;
+            let sibling = events.permissions().pop().unwrap();
+            assert_ne!(sibling.occurrence_id(), requested.occurrence_id());
+            for (session, id) in [
+                ("session-1", "unrelated-reply"),
+                ("session-child", "child-reply"),
+                ("session-child", "duplicate-reply"),
+            ] {
+                fixture
+                    .push(event("permission.replied", id, json!({
+                        "sessionID": session, "requestID": "per_sibling", "reply": "once",
+                    })))
+                    .await;
+                let cancellations: Vec<_> = events.events.borrow().iter().filter_map(|event| {
+                    let event = event_json(event);
+                    (event["lifecycle"]["kind"] == "cancelled").then_some(event)
+                }).collect();
+                if session == "session-1" {
+                    assert!(cancellations.is_empty());
+                } else {
+                    assert_eq!(cancellations, [json!({"type":"permission", "runId":"run-a", "lifecycle":{
+                        "kind":"cancelled", "permissionOccurrenceId":sibling.occurrence_id(), "reason":"provider-replied-once",
+                    }})]);
+                }
+            }
+            let stale = sibling.decision.respond(PermissionDecisionPayload {
+                allow: true, always_allow: None, response: None,
+            }).await.unwrap_err();
+            assert_eq!(stale.to_string(), "OpenCode permission occurrence is no longer pending");
+            assert_eq!(called(&[fixture.client()], OpenCodeRequest::PermissionReply), 1);
             assert!(!events.json().contains("CHILD_OUTPUT_MUST_STAY_HIDDEN"));
             assert!(fixture.diagnostics.warnings().is_empty());
 
