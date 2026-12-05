@@ -105,7 +105,7 @@ fn idle_candidates_preserve_the_fold_and_steer_and_compose_filter_only_the_proje
         .unwrap()
         .input;
     let steer = append_input(&store, &view, &input(false, true), None).unwrap();
-    assert_eq!(steer.prompt, [steer.input.clone()]);
+    assert_eq!(steer.prompt, std::slice::from_ref(&steer.input));
     let literal = append_input(&store, &view, &input(true, false), None).unwrap();
     assert_eq!(literal.prompt, [literal.input]);
     for skip in [
@@ -205,7 +205,7 @@ async fn check_overtaken_watermark() {
     assert_eq!(mark.ordinal, 12_001);
     assert_eq!(
         store.resend_candidates_through(CHAT, &mark).unwrap(),
-        [queued.clone()]
+        std::slice::from_ref(&queued)
     );
     assert_eq!(take_rows_visited(), 0);
     ledger.drain_commit_notifications().await;
@@ -215,7 +215,7 @@ async fn check_overtaken_watermark() {
             .unwrap();
         assert_eq!(
             store.resend_candidates_through(CHAT, &mark).unwrap(),
-            [queued.clone()],
+            std::slice::from_ref(&queued),
             "stop {stop}"
         );
         assert!(store.resend_candidates(CHAT).unwrap().is_empty());
@@ -287,6 +287,28 @@ fn contains_undecodable(mut failure: &(dyn std::error::Error + 'static)) -> bool
         };
         failure = cause;
     }
+}
+
+#[test]
+fn an_uncached_head_scan_still_decodes_rows_above_the_open_watermark() {
+    let root = tempfile::tempdir().unwrap();
+    let store = unmanaged(&root);
+    let view = initialize(&store);
+    store.append(CHAT, &view, &[notice()]).unwrap();
+    store.close().unwrap();
+
+    let store = unmanaged(&root);
+    assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
+    let external = Connection::open(root.path().join("chat/ledger.sqlite")).unwrap();
+    external
+        .execute(
+            "UPDATE transcript_rows SET ordinal = 2, payload_json = 'broken'",
+            [],
+        )
+        .unwrap();
+    let error = store.resend_candidates(CHAT).unwrap_err();
+    assert!(contains_undecodable(error.as_ref()));
+    assert_eq!(take_rows_visited(), 1);
 }
 
 #[tokio::test]
@@ -368,7 +390,10 @@ fn rolled_back_write_rehydrates_then_resend_still_reads_through_the_write_fence(
         Some(LedgerError::Fenced { .. })
     ));
     assert_eq!(store.high_watermark(CHAT).unwrap(), mark);
-    assert_eq!(store.resend_candidates(CHAT).unwrap(), [prior.clone()]);
+    assert_eq!(
+        store.resend_candidates(CHAT).unwrap(),
+        std::slice::from_ref(&prior)
+    );
     assert_eq!(take_rows_visited(), 1, "rehydrate invalidates the cache");
     assert_eq!(
         store.resend_candidates_through(CHAT, &mark).unwrap(),
@@ -459,7 +484,7 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
             let replays = count + usize::from(stopped);
             let original_compose = run_transaction(&entry.db, || {
                 let start = Instant::now();
-                let mut prompt = scan(&entry.db, &view, current.ordinal - 1)?.rows;
+                let mut prompt = scan(&entry.db, &view, Some(current.ordinal - 1))?.rows;
                 prompt.push(current.clone());
                 let elapsed = start.elapsed();
                 assert_eq!(prompt, std::slice::from_ref(&current));
@@ -467,7 +492,7 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
             })?;
             assert_eq!(take_rows_visited(), replays);
             let start = Instant::now();
-            assert!(scan(&entry.db, &view, current.ordinal - 1)?.rows.is_empty());
+            assert!(scan(&entry.db, &view, None)?.rows.is_empty());
             let original_resend = start.elapsed().as_secs_f64() * 1_000.0;
             assert_eq!(take_rows_visited(), replays);
             let stats = |mut points: Vec<f64>| {

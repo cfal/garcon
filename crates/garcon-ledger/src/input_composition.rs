@@ -41,11 +41,17 @@ impl ResendCache {
     }
 
     pub(crate) fn load(db: &Connection, view: &TranscriptViewId, tip: u64) -> LedgerResult<Self> {
-        Ok(Self {
+        let mut window = scan(db, view, Some(tip))?;
+        window.through = tip;
+        Ok(Self::from_window(view, window))
+    }
+
+    fn from_window(view: &TranscriptViewId, window: ResendWindow) -> Self {
+        Self {
             view: Some(view.clone()),
-            active: Some(scan(db, view, tip)?),
+            active: Some(window),
             history: VecDeque::new(),
-        })
+        }
     }
 
     pub(crate) fn record(&mut self, view: &TranscriptViewId, rows: &[LedgerRow]) {
@@ -142,12 +148,8 @@ pub fn read_resend_candidates(
     view_id: &TranscriptViewId,
     through_ordinal: Option<u64>,
 ) -> LedgerResult<Vec<LedgerRow>> {
-    let tip = entry.next_ordinal - 1;
-    let through = through_ordinal.map_or(tip, |ordinal| ordinal.min(tip));
-    let (rows, scanned) = candidates(entry, view_id, through, None)?;
-    if through == tip
-        && let Some(cache) = scanned
-    {
+    let (rows, scanned) = candidates(entry, view_id, through_ordinal, None)?;
+    if let Some(cache) = scanned {
         *entry.resend.borrow_mut() = cache;
     }
     Ok(rows)
@@ -163,7 +165,7 @@ pub(crate) fn compose_input_prompt(
         // Any preamble notice in the uncommitted append is already validated and
         // does not change the tail. Cache only the previously committed prefix.
         let through = (current.ordinal - 1).min(entry.next_ordinal - 1);
-        let (mut prompt, scanned) = candidates(entry, view_id, through, excluded_ordinals)?;
+        let (mut prompt, scanned) = candidates(entry, view_id, Some(through), excluded_ordinals)?;
         prompt.push(current.clone());
         Ok((prompt, scanned))
     })
@@ -172,49 +174,57 @@ pub(crate) fn compose_input_prompt(
 fn candidates(
     entry: &ConnectionEntry,
     view: &TranscriptViewId,
-    through: u64,
+    through: Option<u64>,
     excluded_ordinals: Option<&HashSet<u64>>,
 ) -> LedgerResult<(Vec<LedgerRow>, Option<ResendCache>)> {
-    let select = |rows: &[LedgerRow]| {
-        rows.iter()
-            .filter(|row| {
-                !excluded_ordinals.is_some_and(|ordinals| ordinals.contains(&row.ordinal))
-            })
-            .cloned()
-            .collect()
+    let include = |row: &LedgerRow| {
+        !excluded_ordinals.is_some_and(|ordinals| ordinals.contains(&row.ordinal))
     };
-    if let Some(rows) = entry.resend.borrow().candidates(view, through) {
+    let select = |rows: &[LedgerRow]| rows.iter().filter(|row| include(row)).cloned().collect();
+    let tip = entry.next_ordinal - 1;
+    let cached_through = through.map_or(tip, |ordinal| ordinal.min(tip));
+    if let Some(rows) = entry.resend.borrow().candidates(view, cached_through) {
         return Ok((select(rows), None));
     }
-    let scanned = ResendCache::load(&entry.db, view, through)?;
-    let result = select(
-        scanned
-            .active
-            .as_ref()
-            .map_or(&[], |tail| tail.rows.as_slice()),
-    );
-    Ok((result, Some(scanned)))
+    let mut scanned = scan(&entry.db, view, through)?;
+    if cached_through == tip && scanned.through <= tip {
+        let rows = select(&scanned.rows);
+        scanned.through = tip;
+        return Ok((rows, Some(ResendCache::from_window(view, scanned))));
+    }
+    scanned.rows.retain(include);
+    Ok((scanned.rows, None))
 }
 
-fn scan(db: &Connection, view: &TranscriptViewId, through: u64) -> LedgerResult<ResendWindow> {
+fn scan(
+    db: &Connection,
+    view: &TranscriptViewId,
+    through: Option<u64>,
+) -> LedgerResult<ResendWindow> {
     let mut statement = db
-        .prepare(
+        .prepare(if through.is_some() {
             "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
-         FROM transcript_rows WHERE view_id = ? AND ordinal <= ? ORDER BY ordinal DESC",
-        )
+         FROM transcript_rows WHERE view_id = ? AND ordinal <= ? ORDER BY ordinal DESC"
+        } else {
+            "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
+         FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC"
+        })
         .map_err(as_error)?;
-    let mut rows = statement
-        .query(params![view.as_str(), bind_ordinal(through)])
-        .map_err(as_error)?;
+    let mut rows = match through {
+        Some(ordinal) => statement.query(params![view.as_str(), bind_ordinal(ordinal)]),
+        None => statement.query([view.as_str()]),
+    }
+    .map_err(as_error)?;
     let mut result = ResendWindow {
         floor: 0,
-        through,
+        through: 0,
         rows: Vec::new(),
     };
     while let Some(row) = rows.next().map_err(as_error)? {
         #[cfg(test)]
         ROWS_VISITED.with(|count| count.set(count.get() + 1));
         let row = decode_candidate(row)?;
+        result.through = result.through.max(row.ordinal);
         match classify(&row) {
             ResendRow::Input => result.rows.push(row),
             ResendRow::Skip => {}
