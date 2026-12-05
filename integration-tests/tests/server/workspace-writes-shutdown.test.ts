@@ -101,6 +101,7 @@ for (const topology of ['in-process', 'remote-controller-dials', 'remote-executo
       const registry = join(dirs.workspace, 'chats.json');
       await writeFile(registry, JSON.stringify({ version: CHAT_REGISTRY_VERSION, sessions: { [child]: entry(), [parent]: entry() } }));
       await writeFile(join(dirs.workspace, 'workspace-version.json'), JSON.stringify({ version: CURRENT_WORKSPACE_VERSION }));
+      await writeFile(join(dirs.workspace, 'api-provider-assignments.json'), JSON.stringify({ version: 1, revision: 0, assignments: {} }));
       const serving = controller = await backend.start(options, 'primary-and-bulk');
       if (topology !== 'in-process') {
         const grant = await request(serving, `/api/v1/executors/${backend.executorId}`, 'PATCH', { allowControllerCli: true });
