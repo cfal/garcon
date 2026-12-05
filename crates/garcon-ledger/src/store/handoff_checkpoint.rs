@@ -219,77 +219,84 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn managed_full_fences_reads_and_writes_on_sqlite_query_failure_or_panic() {
+    async fn managed_full_fences_reads_and_writes_on_sqlite_query_failure() {
+        check_managed_full_fault(false).await;
+    }
+
+    #[tokio::test]
+    async fn managed_full_fences_reads_and_writes_on_worker_panic() {
+        check_managed_full_fault(true).await;
+    }
+
+    async fn check_managed_full_fault(panic_in_sql: bool) {
         tokio::task::LocalSet::new()
             .run_until(async {
-                for panic_in_sql in [false, true] {
-                    let root = tempfile::tempdir().unwrap();
-                    let store = Rc::new(
-                        TranscriptLedgerStore::new_managed(
-                            root.path().to_str().unwrap(),
-                            Default::default(),
-                        )
-                        .unwrap(),
-                    );
-                    let key = store.register_chat_key("handoff").unwrap();
-                    let pin = store.ensure_open_pinned(&key).await.unwrap();
-                    let head = initialize(&store);
-                    if !panic_in_sql {
-                        store
-                            .read("handoff", |entry| {
-                                use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-                                entry.db.authorizer(Some(|context: AuthContext<'_>| {
-                                    if matches!(
-                                        context.action,
-                                        AuthAction::Pragma {
-                                            pragma_name: "wal_checkpoint",
-                                            pragma_value: Some("FULL"),
-                                        }
-                                    ) {
-                                        Authorization::Deny
-                                    } else {
-                                        Authorization::Allow
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let key = store.register_chat_key("handoff").unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let head = initialize(&store);
+                if !panic_in_sql {
+                    store
+                        .read("handoff", |entry| {
+                            use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+                            entry.db.authorizer(Some(|context: AuthContext<'_>| {
+                                if matches!(
+                                    context.action,
+                                    AuthAction::Pragma {
+                                        pragma_name: "wal_checkpoint",
+                                        pragma_value: Some("FULL"),
                                     }
-                                }))?;
-                                Ok(())
-                            })
-                            .unwrap();
-                    }
-                    drop(pin);
-                    let failure = if panic_in_sql {
-                        store
-                            .checkpoint_managed_with(&key, head, |_| panic!("synthetic FULL panic"))
-                            .await
-                    } else {
-                        store.checkpoint_managed_for_handoff(&key, head).await
-                    }
-                    .unwrap_err();
-                    let Some(LedgerError::Fenced { cause, .. }) = failure.downcast_ref() else {
-                        panic!("expected FULL fence, received {failure:?}");
-                    };
-                    if panic_in_sql {
-                        assert_eq!(cause.to_string(), "Transcript handoff checkpoint panicked");
-                    } else {
-                        assert!(cause.source().unwrap().is::<QueryFailure>());
-                        assert_eq!(
-                            safe_fence_diagnostic(failure.as_ref()).cause_code,
-                            "SQLITE_AUTH"
-                        );
-                    }
-                    assert!(store.state.borrow().fences.has_read_failure("handoff"));
-                    assert!(matches!(
-                        store.current_view("handoff").unwrap_err().downcast_ref(),
-                        Some(LedgerError::Fenced { .. })
-                    ));
-                    assert!(matches!(
-                        store
-                            .write("handoff", |_| Ok(()))
-                            .unwrap_err()
-                            .downcast_ref(),
-                        Some(LedgerError::Fenced { .. })
-                    ));
-                    store.close_managed_for_shutdown().await.unwrap();
+                                ) {
+                                    Authorization::Deny
+                                } else {
+                                    Authorization::Allow
+                                }
+                            }))?;
+                            Ok(())
+                        })
+                        .unwrap();
                 }
+                drop(pin);
+                let failure = if panic_in_sql {
+                    store
+                        .checkpoint_managed_with(&key, head, |_| panic!("synthetic FULL panic"))
+                        .await
+                } else {
+                    store.checkpoint_managed_for_handoff(&key, head).await
+                }
+                .unwrap_err();
+                let Some(LedgerError::Fenced { cause, .. }) = failure.downcast_ref() else {
+                    panic!("expected FULL fence, received {failure:?}");
+                };
+                if panic_in_sql {
+                    assert_eq!(cause.to_string(), "Transcript handoff checkpoint panicked");
+                } else {
+                    assert!(cause.source().unwrap().is::<QueryFailure>());
+                    assert_eq!(
+                        safe_fence_diagnostic(failure.as_ref()).cause_code,
+                        "SQLITE_AUTH"
+                    );
+                }
+                assert!(store.state.borrow().fences.has_read_failure("handoff"));
+                assert!(matches!(
+                    store.current_view("handoff").unwrap_err().downcast_ref(),
+                    Some(LedgerError::Fenced { .. })
+                ));
+                assert!(matches!(
+                    store
+                        .write("handoff", |_| Ok(()))
+                        .unwrap_err()
+                        .downcast_ref(),
+                    Some(LedgerError::Fenced { .. })
+                ));
+                store.close_managed_for_shutdown().await.unwrap();
             })
             .await;
     }

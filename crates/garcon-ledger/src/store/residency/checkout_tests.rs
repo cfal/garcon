@@ -313,6 +313,7 @@ async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
         );
         assert!(!store.state.borrow().fences.has_read_failure("prospective"));
         drop(store.ensure_open_pinned(next.key()).await.unwrap());
+        store.write("prospective", |_| Ok(())).unwrap();
         drop((old, next, statement));
         store.close_managed_chat(&retained).await.unwrap();
     })
@@ -323,7 +324,6 @@ async fn partial_reset_drops_fences_only_for_pruned_prospective_slots() {
 async fn an_empty_taken_stage_checkout_can_settle_without_losing_a_pending_delete() {
     managed(async |_, store| {
         let key = store.register_chat_key("target").unwrap();
-        drop(store.ensure_open_pinned(&key).await.unwrap());
         let staging = store
             .begin_checkout(&key, CheckoutReason::StageBatch)
             .unwrap();
@@ -341,15 +341,9 @@ async fn an_empty_taken_stage_checkout_can_settle_without_losing_a_pending_delet
         store.cancel_checkout(staging).unwrap();
         assert!(store.pin_installed(&key).is_err());
         store.wait_checkout(&delete).await.unwrap();
-        let writer = store.take_entry(&delete).unwrap().unwrap();
-        let outcome = store
-            .opener()
-            .unwrap()
-            .close_off_loop(key, writer)
-            .outcome()
-            .await;
-        store.finish_close(&delete, Some(outcome)).unwrap();
-        store.finish_delete(&delete, Ok(())).unwrap();
+        assert!(store.take_entry(&delete).unwrap().is_none());
+        store.finish_close(&delete, None).unwrap();
+        store.finish_delete(delete, Ok(())).unwrap();
     })
     .await;
 }

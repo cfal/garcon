@@ -32,5 +32,5 @@ pub struct ConnectionEntry {
     pub db: Connection,
     pub current: Option<TranscriptView>,
     pub next_ordinal: u64,
-    pub(crate) resend: RefCell<ResendCache>,
+    pub(crate) resend: Box<RefCell<ResendCache>>,
 }

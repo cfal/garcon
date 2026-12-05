@@ -16,6 +16,7 @@ use crate::{
     },
     errors::{LedgerError, UndecodableLedgerRowError},
     input_submission::input_detail,
+    service::{AppendInput, TranscriptLedgerService},
     sqlite_operations::run_transaction,
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
 };
@@ -172,20 +173,42 @@ fn idle_candidates_preserve_the_fold_and_steer_and_compose_filter_only_the_proje
     }
 }
 
-#[test]
-fn overtaken_queue_watermark_is_bounded_and_an_evicted_window_falls_back_exactly() {
+#[tokio::test]
+async fn overtaken_queue_watermark_is_bounded_and_an_evicted_window_falls_back_exactly() {
+    LocalSet::new().run_until(check_overtaken_watermark()).await;
+}
+
+async fn check_overtaken_watermark() {
     let root = tempfile::tempdir().unwrap();
-    let store = unmanaged(&root);
+    let store = Rc::new(unmanaged(&root));
+    let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
     let view = initialize(&store);
     let batch = vec![notice(); 1_000];
     for _ in 0..12 {
         store.append(CHAT, &view, &batch).unwrap();
     }
-    let queued = append_input(&store, &view, &input(false, false), None)
+    let queued = ledger
+        .append_queued_input_and_compose(
+            CHAT,
+            AppendInput {
+                view_id: &view,
+                detail: &input(false, false),
+                excluded_ordinals: None,
+                preambles: &[],
+                preamble_boundary: None,
+            },
+        )
         .unwrap()
-        .input;
+        .input
+        .clone();
     let mark = store.high_watermark(CHAT).unwrap();
     assert_eq!(mark.ordinal, 12_001);
+    assert_eq!(
+        store.resend_candidates_through(CHAT, &mark).unwrap(),
+        [queued.clone()]
+    );
+    assert_eq!(take_rows_visited(), 0);
+    ledger.drain_commit_notifications().await;
     for stop in 1..=RECENT_STOP_WINDOWS {
         store
             .append(CHAT, &view, &[terminal(RunOutcome::Finished)])
