@@ -73,11 +73,7 @@ pub(super) fn chat_command_routes(
             execution.runtime.queries.clone(),
         ),
         &create_chat_start_routes(execution.start_commands.clone()),
-        &create_chat_command_read_routes(
-            chats.clone(),
-            execution.runtime.directory.clone(),
-            execution.runtime.manager.clone(),
-        ),
+        &create_chat_command_read_routes(chats.clone(), execution.runtime.manager.clone()),
         &create_chat_stop_routes(
             chats.clone(),
             execution.session_commands.clone(),

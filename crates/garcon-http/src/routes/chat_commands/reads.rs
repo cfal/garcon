@@ -10,7 +10,7 @@ use garcon_contract::{
     native_session_lookup::{NativeSessionLookupResponse, parse_native_session_lookup_request},
     project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
-use garcon_execution::{directory::AgentDirectory, executor_manager::ExecutorManager};
+use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{
     execution_runtime::{ExecutionProjectInspectRequest, ExecutionProjectInspectResponse},
     resources::{ExecutorCallOptions, ExecutorResult},
@@ -30,11 +30,11 @@ use crate::{
 
 pub fn create_chat_command_read_routes(
     registry: Rc<ChatRegistry>,
-    directory: Rc<AgentDirectory>,
     executors: Rc<ExecutorManager>,
 ) -> RouteMap<Route> {
     let validate_start = {
         let registry = registry.clone();
+        let executors = executors.clone();
         Route::new(Default::default(), move |request, url, _| {
             let registry = registry.clone();
             let executors = executors.clone();
@@ -56,7 +56,7 @@ pub fn create_chat_command_read_routes(
         })
     };
     let lookup = native_session_lookup_route(
-        move |agent, executor| directory.get(agent, executor).is_some(),
+        move |agent, executor| executors.known_agent_support(agent, executor),
         move |session, agent, executor| registry.lookup_native_session(session, agent, executor),
     );
     RouteMap::from([
@@ -74,7 +74,7 @@ pub fn create_chat_command_read_routes(
 const NATIVE_SESSION_LOOKUP_PATH: &str = "/api/v1/chats/lookup-native-session";
 
 fn native_session_lookup_route(
-    supports_agent: impl Fn(&str, Option<&str>) -> bool + 'static,
+    supports_agent: impl Fn(&str, Option<&str>) -> Option<bool> + 'static,
     lookup: impl Fn(&str, Option<&str>, Option<&str>) -> NativeSessionLookupResult + 'static,
 ) -> Route {
     let supports_agent = Rc::new(supports_agent);
@@ -91,7 +91,7 @@ fn native_session_lookup_route(
                 }
             };
             if let Some(agent) = &input.agent
-                && !supports_agent(agent, input.executor_id.as_deref())
+                && supports_agent(agent, input.executor_id.as_deref()) == Some(false)
             {
                 return lookup_error(
                     422.0,

@@ -731,6 +731,20 @@ impl ExecutorManager {
         self.remotes.borrow().get(id).cloned()
     }
 
+    /// Returns no verdict until an inventory has been received for the target.
+    pub fn known_agent_support(&self, agent_id: &str, executor_id: Option<&str>) -> Option<bool> {
+        self.known_integrations(executor_id.unwrap_or(LOCAL_EXECUTOR_ID))
+            .map(|integrations| integrations.contains_key(agent_id))
+    }
+
+    fn known_integrations(&self, executor_id: &str) -> Option<Integrations> {
+        if executor_id == LOCAL_EXECUTOR_ID {
+            self.local.as_ref()?;
+            return Some(self.local_integrations.clone());
+        }
+        self.entry(executor_id)?.known_integrations.borrow().clone()
+    }
+
     fn is_changing(&self, id: &str) -> bool {
         self.changing.borrow().contains(id)
     }
@@ -788,15 +802,9 @@ impl ExecutionIntegrationDirectory for ExecutorManager {
     }
 
     fn known_integration(&self, target: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
-        let integrations = if target.executor_id == LOCAL_EXECUTOR_ID {
-            self.local_integrations.clone()
-        } else {
-            self.entry(&target.executor_id)?
-                .known_integrations
-                .borrow()
-                .clone()?
-        };
-        integrations.get(&target.agent_id).cloned()
+        self.known_integrations(&target.executor_id)?
+            .get(&target.agent_id)
+            .cloned()
     }
 
     fn integrations_for(

@@ -122,7 +122,16 @@ export class ExecutorManager {
   }
 
   knownIntegration(target: AgentExecutionTarget): AgentIntegration | null {
-    return (target.executorId === LOCAL_EXECUTOR_ID ? this.localIntegrations : this.#remotes.get(target.executorId)?.knownIntegrations)?.get(target.agentId) ?? null;
+    return this.#knownIntegrations(target.executorId)?.get(target.agentId) ?? null;
+  }
+
+  knownAgentSupport(agentId: string, executorId = LOCAL_EXECUTOR_ID): boolean | undefined {
+    const integrations = this.#knownIntegrations(executorId);
+    return integrations == null ? undefined : integrations.get(agentId) != null;
+  }
+
+  #knownIntegrations(executorId: string): IntegrationRegistry | null | undefined {
+    return executorId === LOCAL_EXECUTOR_ID ? this.localIntegrations : this.#remotes.get(executorId)?.knownIntegrations;
   }
 
   requireIntegration(target: AgentExecutionTarget): AgentIntegration {

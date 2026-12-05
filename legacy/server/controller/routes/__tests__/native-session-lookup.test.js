@@ -12,7 +12,7 @@ const registry = {
   lookupNativeSession: mock(() => ({ status: 'not-found' })),
 };
 const agents = {
-  hasAgent: mock((agentId) => agentId === 'codex' || agentId === 'claude'),
+  knownAgentSupport: mock((agentId) => agentId === 'codex' || agentId === 'claude'),
 };
 
 function request(body, headers = {}) {
@@ -35,7 +35,7 @@ describe('POST /api/v1/chats/lookup-native-session', () => {
     resetServerConfigForTests();
     registry.lookupNativeSession.mockReset();
     registry.lookupNativeSession.mockReturnValue({ status: 'not-found' });
-    agents.hasAgent.mockClear();
+    agents.knownAgentSupport.mockClear();
   });
 
   it('returns the unique current binding with an optional agent filter', async () => {
