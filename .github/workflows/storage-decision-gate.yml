@@ -191,11 +191,11 @@ jobs:
           mkdir "$workspace"
           cargo test --locked --release -p garcon-controller --lib --no-run --message-format=json > "$RUNNER_TEMP/direct-build.jsonl"
           mapfile -t binaries < <(jq -r 'select(.reason == "compiler-artifact" and .target.name == "garcon_controller" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/direct-build.jsonl")
-          test "\${#binaries[@]}" -eq 1
+          test "${#binaries[@]}" -eq 1
           docker run --rm --user "$(id -u):$(id -g)" \
             --mount "type=bind,source=$workspace,target=/workspace" \
             --mount "type=bind,source=$evidence,target=/evidence" \
-            --mount "type=bind,source=\${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \
+            --mount "type=bind,source=${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \
             -e GARCON_GATE_DIRECT_ROOT=/workspace -e GARCON_GATE_DIRECT_OUTPUT=/evidence/storage-direct-bind.json \
             -e GARCON_GATE_STORAGE_CONTEXT=container-bind -e "GARCON_GATE_FILESYSTEM=$(stat -f -c %T "$workspace")" \
             -e "GARCON_GATE_DIRECT_COMMIT=$GITHUB_SHA" -e "GARCON_GATE_DIRECT_RUST=$(rustc --version)" \
