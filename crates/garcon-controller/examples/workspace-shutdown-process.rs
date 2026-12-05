@@ -76,12 +76,19 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
     fs::write(control.join("held"), []).await?;
     wait_for(control, "shutdown").await?;
-    let release = async {
-        let result = wait_for(control, "release").await;
-        let _ = gate.release.send(result);
-    };
-    let (result, ()) = tokio::join!(controller.shutdown(), release);
-    result
+    let shutdown = controller.shutdown();
+    tokio::pin!(shutdown);
+    tokio::select! {
+        biased;
+        result = &mut shutdown => {
+            result?;
+            Err("shutdown completed before the admitted write was released".into())
+        }
+        result = wait_for(control, "release") => {
+            let _ = gate.release.send(result);
+            shutdown.await
+        }
+    }
 }
 
 async fn wait_for(control: &Path, name: &str) -> std::io::Result<()> {
