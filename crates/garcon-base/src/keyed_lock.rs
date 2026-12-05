@@ -260,6 +260,85 @@ mod tests {
         assert!(lock.registry().is_empty());
     }
 
+    #[test]
+    fn panicking_holder_releases_its_key_to_a_threaded_waiter_without_leaking() {
+        let lock = KeyedLock::new();
+        let (entered, holding) = mpsc::channel();
+        let (fail_holder, held) = oneshot::channel();
+        thread::scope(|scope| {
+            let owner = scope.spawn(|| {
+                let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+                runtime
+                    .block_on(lock.run_exclusive(
+                        "shared",
+                        || async {
+                            entered.send(()).unwrap();
+                            tokio::time::timeout(WAIT, held).await.unwrap().unwrap();
+                            panic!("synthetic holder panic");
+                        },
+                        None,
+                    ))
+                    .unwrap();
+            });
+            holding.recv_timeout(WAIT).unwrap();
+
+            let (queued, registered) = mpsc::channel();
+            let waiter = scope.spawn(|| {
+                run_after_registering(
+                    lock.run_exclusive("shared", || async { "acquired" }, None),
+                    queued,
+                )
+            });
+            registered.recv_timeout(WAIT).unwrap();
+            fail_holder.send(()).unwrap();
+            let panic = owner.join().expect_err("owner did not panic");
+            assert_eq!(
+                panic.downcast_ref::<&str>(),
+                Some(&"synthetic holder panic")
+            );
+            assert_eq!(waiter.join().unwrap(), Ok("acquired"));
+        });
+        assert!(lock.registry().is_empty());
+    }
+
+    #[test]
+    fn threaded_lock_sets_sort_and_deduplicate_overlapping_keys() {
+        let lock = KeyedLock::new();
+        let owner = lock.entry("a");
+        let held = owner.mutex.try_lock().unwrap();
+        thread::scope(|scope| {
+            let (queued, registered) = mpsc::channel();
+            let lock = &lock;
+            let set = scope.spawn(move || {
+                run_after_registering(
+                    lock.run_exclusive_many(&["b", "a", "b"], || async { "both" }),
+                    queued,
+                )
+            });
+            registered.recv_timeout(WAIT).unwrap();
+            // The set waits on a before it can take b. An intersecting set can
+            // finish on another thread while a is still held here.
+            scope
+                .spawn(|| {
+                    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+                    runtime.block_on(async {
+                        tokio::time::timeout(
+                            WAIT,
+                            lock.run_exclusive_many(&["c", "b"], || async {}),
+                        )
+                        .await
+                    })
+                })
+                .join()
+                .unwrap()
+                .unwrap();
+            drop(held);
+            assert_eq!(set.join().unwrap(), "both");
+        });
+        drop(owner);
+        assert!(lock.registry().is_empty());
+    }
+
     fn run_after_registering<F: Future>(future: F, queued: mpsc::Sender<()>) -> F::Output {
         let runtime = Builder::new_current_thread().enable_time().build().unwrap();
         runtime.block_on(async {

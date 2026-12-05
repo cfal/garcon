@@ -308,6 +308,8 @@ mod tests {
 
     use super::*;
 
+    static SHARED_REPORTER_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn shared_reporter_is_visible_across_threads_and_stale_teardown_cannot_remove_it() {
         use crate::event_loop::EventLoopSteps;
@@ -315,6 +317,9 @@ mod tests {
 
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Arc<SharedSlowStepReporter>>();
+        let _serial = SHARED_REPORTER_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         const OPERATION: &str = "shared-synthetic-slow-step";
         let (report, observed) = mpsc::channel();
         let reporter: Arc<SharedSlowStepReporter> = Arc::new(move |operation, step_ms| {
@@ -345,6 +350,47 @@ mod tests {
         drop(current);
         report_shared_slow_step(OPERATION, 60.0);
         assert_eq!(observed.try_iter().collect::<Vec<_>>(), [(measuring, 50.0)]);
+    }
+
+    #[test]
+    fn local_slow_step_reporter_takes_precedence_over_the_shared_reporter() {
+        use crate::event_loop::{EventLoopSteps, report_slow_steps};
+
+        const OPERATION: &str = "reporter-precedence";
+        let _serial = SHARED_REPORTER_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (record, observed) = std::sync::mpsc::channel();
+        let shared = report_shared_slow_steps(Arc::new({
+            let record = record.clone();
+            move |name, ms| {
+                if name == OPERATION {
+                    record.send(("shared", ms)).unwrap();
+                }
+            }
+        }));
+        let stop_local =
+            report_slow_steps(Rc::new(move |_, ms| record.send(("local", ms)).unwrap()));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let now = Rc::new(Cell::new(0.0));
+            let clock = now.clone();
+            let mut steps = EventLoopSteps::with_clock(OPERATION, move || clock.get());
+            now.set(50.0);
+            steps.next().await;
+            stop_local();
+            now.set(110.0);
+            steps.next().await;
+        });
+        drop(shared);
+        assert_eq!(
+            observed.try_iter().collect::<Vec<_>>(),
+            [("local", 50.0), ("shared", 60.0)]
+        );
     }
 
     #[tokio::test(start_paused = true)]

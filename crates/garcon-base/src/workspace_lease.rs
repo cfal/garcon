@@ -583,6 +583,47 @@ mod tests {
             .await;
     }
 
+    #[tokio::test]
+    async fn release_waiter_cancellation_preserves_the_pending_heartbeat_join() {
+        let root = tempfile::tempdir().unwrap();
+        let lock_path = root.path().join(WORKSPACE_LOCK_NAME);
+        std::fs::create_dir(&lock_path).unwrap();
+        let (finish, held) = tokio::sync::oneshot::channel();
+        let ownership = Arc::new(LeaseOwnership::new(Ownership::Held));
+        let heartbeat = tokio::spawn({
+            let lock_path = lock_path.clone();
+            let ownership = ownership.clone();
+            async move {
+                held.await.unwrap();
+                assert!(ownership.claim_release());
+                std::fs::remove_dir(lock_path).unwrap();
+                Ok(())
+            }
+        });
+        let lease = WorkspaceLease {
+            workspace_dir: root.path().into(),
+            lock_path: lock_path.clone(),
+            ownership,
+            stop: CancellationToken::new(),
+            heartbeat: Mutex::new(Some(heartbeat)),
+        };
+        let mut first = Box::pin(lease.release());
+        assert!(futures::poll!(&mut first).is_pending());
+        assert!(lease.stop.is_cancelled());
+        drop(first);
+
+        let mut second = Box::pin(lease.release());
+        assert!(
+            futures::poll!(&mut second).is_pending(),
+            "retry skipped the heartbeat join"
+        );
+        assert!(lock_path.is_dir());
+        finish.send(()).unwrap();
+        second.await.unwrap();
+        assert!(!lock_path.exists());
+        assert!(lease.heartbeat.lock().await.is_none());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn heartbeat_panic_reports_compromise_without_releasing_the_lock() {
         let root = tempfile::tempdir().unwrap();
