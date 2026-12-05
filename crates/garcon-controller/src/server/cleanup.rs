@@ -7,7 +7,7 @@
 use std::{error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
-use garcon_http::{routes::auth::AuthRoutes, ws::ExecutorSockets};
+use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
     tickets::setup::TicketRuntime,
@@ -53,12 +53,15 @@ pub(super) struct ControllerResources {
     pub startup_observer: crate::chat_surface::StartupObserver,
     #[cfg(test)]
     pub shutdown_timeout: Option<Duration>,
+    #[cfg(test)]
+    pub _last_drop_probe: Option<Subscription>,
 }
 
 impl ControllerResources {
     pub(super) async fn close(
         mut self,
         listener: Option<RunningListener>,
+        cli_listener: Option<JoinHandle<Result<(), CloseError>>>,
         logger: &dyn Logger,
     ) -> Result<(), Box<dyn Error>> {
         let timeout = SHUTDOWN_TIMEOUT;
@@ -182,6 +185,15 @@ impl ControllerResources {
             }
             None => Ok(()),
         };
+        let cli_result = match cli_listener {
+            Some(listener) => {
+                closed!("cli listener drain");
+                let result = listener.await;
+                closed!("cli listener");
+                result
+            }
+            None => Ok(Ok(())),
+        };
         if let Some(scheduled) = self.scheduled.take() {
             drain_writes!(
                 "scheduled prompt drain",
@@ -219,7 +231,6 @@ impl ControllerResources {
             catalogs.drain(),
             catalogs.persistence()
         ));
-        close!(features, |features| features.close());
         if let Some((boards, _, _)) = &chat_resources {
             drain_writes!("board drain", boards.drain(), [boards.persistence()]);
             closed!("boards");
@@ -229,10 +240,12 @@ impl ControllerResources {
             canvases.drain(),
             [canvases.persistence()]
         ));
-        close!(tickets, |tickets| tickets.close());
         if let Some(writes) = http_workspace_writes {
+            closed!("workspace writes drain");
             writes.wait().await;
         }
+        close!(features, |features| features.close());
+        close!(tickets, |tickets| tickets.close());
         for owner in persistence {
             owner.wait().await;
         }
@@ -249,7 +262,9 @@ impl ControllerResources {
         if let Some(error) = drain_error {
             return Err(error);
         }
-        chats_result
+        chats_result?;
+        cli_result??;
+        Ok(())
     }
 }
 
