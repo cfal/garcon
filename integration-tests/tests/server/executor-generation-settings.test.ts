@@ -3,8 +3,15 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GENERATION_UI_SETTING_KEYS, normalizeRemoteSettingsSnapshot, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { SettingsChangedMessage } from '../../../contract/ws-events.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+
+function waitForSettingsVersion(client: GarconTestClient, version: number, afterIndex: number) {
+  return client.waitForEvent((event): event is SettingsChangedMessage =>
+    event instanceof SettingsChangedMessage && event.settings.version === version,
+  `Settings broadcast (version ${version})`, { afterIndex });
+}
 
 test('malformed generation updates preserve durable selections and readable settings', async () => {
   await withIntegrationFixture('executor-generation-settings', async (fixture) => {
@@ -34,7 +41,12 @@ test('malformed generation updates preserve durable selections and readable sett
       expect(snapshot.ui[key]).toMatchObject(selection);
       expect(snapshot.uiEffective[key]?.executorId).toBe(executor.id);
     }
-    await fixture.client.updateSettings({ ui: Object.fromEntries(GENERATION_UI_SETTING_KEYS.map((key) => [key, {}])) });
+    const afterRestart = fixture.client;
+    const beforeReset = afterRestart.markEvents();
+    const { settings: { version: resetVersion } } = await afterRestart.updateSettings({
+      ui: Object.fromEntries(GENERATION_UI_SETTING_KEYS.map((key) => [key, {}])),
+    });
+    await waitForSettingsVersion(afterRestart, resetVersion, beforeReset);
     const reset = await fixture.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
     for (const key of GENERATION_UI_SETTING_KEYS) {
       expect(reset.ui[key]).toBeUndefined();
@@ -82,13 +94,15 @@ test('malformed persisted generation targets remain repairable through settings 
       expect(await rejectionOf(client.post('/api/v1/app/generation/test', { target: key, configurationKey: 'unavailable' }))).toMatchObject({ body: { errorCode: 'GENERATION_TEST_FAILED' } });
     }
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestsBefore);
-    const beforeRepair = observer.markEvents();
+    const clientBeforeRepair = client.markEvents();
+    const observerBeforeRepair = observer.markEvents();
     const { settings: { version: repairedVersion } } = await client.updateSettings({
       ui: Object.fromEntries(GENERATION_UI_SETTING_KEYS.map((key) => [key, {}])),
     });
-    await observer.waitForEvent((event): event is SettingsChangedMessage =>
-      event instanceof SettingsChangedMessage && event.settings.version === repairedVersion,
-    `Repaired settings broadcast (version ${repairedVersion})`, { afterIndex: beforeRepair });
+    await Promise.all([
+      waitForSettingsVersion(client, repairedVersion, clientBeforeRepair),
+      waitForSettingsVersion(observer, repairedVersion, observerBeforeRepair),
+    ]);
     await fixture.restartGarcon();
     const repaired = await fixture.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
     for (const key of GENERATION_UI_SETTING_KEYS) {
