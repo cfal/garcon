@@ -74,6 +74,7 @@ pub(super) struct Operation {
     binding: Rc<ProducerBinding>,
     run_id: String,
     signal: CancellationToken,
+    retired: CancellationToken,
     caller_admission: Option<Rc<dyn AgentExecutionAdmission>>,
     cancelled_locally: Cell<bool>,
     agent_session_id: RefCell<Option<String>>,
@@ -360,6 +361,7 @@ impl AgentProducers for AgentProducerAdapter {
             .filter_map(Weak::upgrade)
             .collect::<Vec<_>>();
         for operation in operations {
+            operation.retired.cancel();
             operation.cancel();
         }
         state
@@ -605,6 +607,7 @@ impl State {
             run_id: context.run_id.clone(),
             signal: caller_signal
                 .map_or_else(CancellationToken::new, CancellationToken::child_token),
+            retired: CancellationToken::new(),
             caller_admission,
             cancelled_locally: Cell::new(false),
             binding,
@@ -668,6 +671,7 @@ impl State {
 
     fn retire(&self, operation: &Rc<Operation>) {
         operation.ended.set(true);
+        operation.retired.cancel();
         operation.rejected_permissions.borrow_mut().clear();
         if self.is_active(operation) {
             self.active
@@ -737,7 +741,16 @@ impl State {
                     always_allow: None,
                     response: None,
                 };
-                match capability.respond(decision).await {
+                let response = tokio::select! {
+                    biased;
+                    () = operation.retired.cancelled() => return,
+                    response = async { capability.respond(decision).await } => response,
+                };
+                // The provider can publish RunEnded from inside respond.
+                if operation.retired.is_cancelled() {
+                    return;
+                }
+                match response {
                     Ok(()) => {
                         operation
                             .rejected_permissions
