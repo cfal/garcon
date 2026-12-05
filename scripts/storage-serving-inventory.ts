@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { array, flag, record } from './storage-gate-validation.js';
 
 export const baselineKinds = ['cold_open', 'full_checkpoint'] as const;
 export const extendedKinds = [...baselineKinds, 'eviction_close', 'explicit_close', 'warm_writer', 'bulk_stage'] as const;
@@ -40,27 +41,101 @@ export function ledgerLifecycleInventory(integrated: unknown = [...lifecycleStop
 
 export type LedgerLifecycleInventory = ReturnType<typeof ledgerLifecycleInventory>;
 
+const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const size = (value: unknown, length: number): value is unknown[] => Array.isArray(value) && value.length === length;
+const exact = (actual: string[], expected: string[], what: string) =>
+  assert.deepEqual(actual.sort(), expected.sort(), what);
+const families = ['auth', 'ping', 'append'];
+const rounds = [1, 8, 64].flatMap(sockets => [1, 2, 3].map(round => `${sockets}/${round}`));
+
+export function verifyStorageReportInventory(input: unknown, inventory?: LedgerLifecycleInventory) {
+  const report = record(input, 'storage report');
+  assert(report.schemaVersion === 1 && report.complete === true, 'incomplete or unsupported storage report');
+  assert.equal(report.ledgerLifecycleGate === true, inventory !== undefined, 'wrong serving inventory for the measurement pin');
+  const shutdown = inventory && verifyShutdownLease(report.shutdownLease, inventory.shutdown);
+  const kinds = inventory?.kinds ?? (report.extendedServingGate === true ? extendedKinds : baselineKinds);
+  const metadata = record(report.metadata, 'metadata');
+  const trials = array(report.held_io, 'held_io').map((value, i) => record(value, `held_io[${i}]`));
+  exact(trials.map((trial, i) => {
+    const held = flag(trial.held, `held_io[${i}]/held`);
+    assert(typeof trial.kind === 'string' && numeric(trial.trial), `held_io[${i}]: invalid kind or trial`);
+    return `${trial.kind}/${held}/${trial.trial}`;
+  }), kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => `${kind}/${held}/${i + 1}`))),
+  'required held I/O witness missing, duplicated, or filtered');
+  for (const trial of trials) {
+    const label = `${trial.kind}/${trial.held}/${trial.trial}`;
+    const { enteredUs, releasedUs } = trial;
+    const sqlite = record(trial.sqlite, `${label}/sqlite`);
+    assert(numeric(enteredUs) && numeric(releasedUs) && enteredUs < releasedUs && sqlite.success === true,
+      `${label}: required storage barrier not witnessed`);
+    const probes = record(trial.probes, `${label}/probes`);
+    for (const family of families) {
+      const samples = probes[family];
+      assert(size(samples, 24), `missing or malformed ${trial.kind}/${family} sample set`);
+      for (const [i, value] of samples.entries()) {
+        const sample = record(value, `${label}/${family}[${i}]`);
+        assert(numeric(sample.scheduledUs) && typeof sample.timedOut === 'boolean' && typeof sample.refused === 'boolean' &&
+          (sample.timedOut ? sample.observedLatencyUs === null : numeric(sample.observedLatencyUs)),
+        `missing or malformed ${trial.kind}/${family} sample set`);
+      }
+    }
+  }
+  const summaries = array(report.held_io_summary, 'held_io_summary').map((value, i) => record(value, `held_io_summary[${i}]`));
+  exact(summaries.flatMap((summary, i) => {
+    const path = `held_io_summary[${i}]`;
+    assert(typeof summary.kind === 'string', `${path}: missing kind`);
+    return array(summary.cells, `${path}/cells`).map((value, j) => {
+      const cell = record(value, `${path}/cells[${j}]`);
+      const held = flag(cell.held, `${path}/cells[${j}]/held`);
+      assert(numeric(cell.trials), `${path}/cells[${j}]: invalid trial count`);
+      return `${summary.kind}/${held}/${cell.trials}`;
+    });
+  }), kinds.flatMap(kind => [`${kind}/true/10`, `${kind}/false/3`]), 'held I/O summary inventory mismatch');
+  const warm = array(report.warm_latency, 'warm_latency').map((value, i) => {
+    const { sockets, round, ...data } = record(value, `warm_latency[${i}]`);
+    assert(numeric(sockets) && numeric(round), `warm_latency[${i}]: invalid sockets or round`);
+    return { sockets, round, data };
+  });
+  exact(warm.map(({ sockets, round }) => `${sockets}/${round}`), rounds.slice(), 'warm latency rounds missing');
+  for (const round of warm) {
+    const rows = round.sockets === 64 ? 1000 : 2000;
+    assert(round.data.rows === rows && round.data.socketDeliveries === rows * round.sockets &&
+      size(round.data.samplesUs, rows) && round.data.samplesUs.every(sample => size(sample, 4) && sample.every(numeric)),
+    'missing warm latency sample set');
+  }
+  const read = record(report.warm_read, 'warm_read');
+  assert(size(read.samplesUs, 1000) && read.samplesUs.every(numeric), 'missing warm read sample set');
+  const memory = record(report.memory, 'memory');
+  const { rssBytes } = record(memory.idleAfterWarmup, 'memory/idleAfterWarmup');
+  assert(memory.unit === 'bytes' && numeric(rssBytes) && rssBytes > 0 && numeric(memory.loadedPeakRssBytes) &&
+    memory.loadedPeakRssBytes > 0, 'missing storage memory samples');
+  return { metadata, heldIo: summaries, ...(shutdown && { shutdown }),
+    warmLatency: warm.map(({ sockets, round, data: { samplesUs: _, ...summary } }) => ({ sockets, round, ...summary })),
+    warmRead: read.summary, memory };
+}
+
 export function verifyShutdownLease(value: unknown, required: boolean) {
   if (!required) {
     assert(value === undefined, `${shutdownCell}: unexpected lease evidence`);
     return undefined;
   }
   assert(Array.isArray(value), `${shutdownCell}: missing lease evidence`);
-  const evidence = value.map(row => {
-    assert(row && typeof row === 'object' && !Array.isArray(row), `${shutdownCell}: invalid lease witness`);
+  const evidence = (value as unknown[]).map((raw, i) => {
+    const row = record(raw, `${shutdownCell}[${i}]`);
     const { scenario, enteredUs, deniedUs, releasedUs, retiredUs, acquiredUs, reopenedUs } = row;
+    assert(typeof scenario === 'string', `${shutdownCell}[${i}]: missing scenario`);
     const path = `${shutdownCell}/${scenario}`;
     assert.equal(row.denial, 'in-use', `${path}: competing lease was not denied by the live holder`);
-    const ordered = [enteredUs, deniedUs, releasedUs, retiredUs, acquiredUs, reopenedUs];
-    assert(ordered.every(at => Number.isSafeInteger(at) && at >= 0) && enteredUs <= deniedUs && deniedUs < releasedUs &&
+    assert(numeric(enteredUs) && numeric(deniedUs) && numeric(releasedUs) && numeric(retiredUs) &&
+      numeric(acquiredUs) && numeric(reopenedUs) && enteredUs <= deniedUs && deniedUs < releasedUs &&
       releasedUs <= retiredUs && retiredUs <= acquiredUs && acquiredUs <= reopenedUs, `${path}: lease witness out of order`);
     if (scenario === 'terminal-close-failure') {
-      assert(Number.isSafeInteger(row.errorDroppedUs) && enteredUs <= row.errorDroppedUs && row.errorDroppedUs <= deniedUs &&
+      assert(numeric(row.errorDroppedUs) && enteredUs <= row.errorDroppedUs && row.errorDroppedUs <= deniedUs &&
         row.retirement === 'process-exit', `${path}: no live exclusion after dropping the shutdown error`);
     } else {
       assert(row.retirement === 'physical-close', `${path}: no physical close witness`);
     }
-    return row;
+    return { ...row, scenario };
   });
   assert.deepEqual(evidence.map(row => row.scenario).sort(), [...shutdownCases].sort(), `${shutdownCell}: missing or duplicate lease witness`);
   return { name: shutdownCell, evidence };

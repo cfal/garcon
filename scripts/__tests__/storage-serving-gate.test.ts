@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { scoreServingPair } from '../storage-serving-gate.js';
 import { ledgerLifecycleInventory } from '../storage-serving-inventory.js';
@@ -79,6 +80,15 @@ test('requires complete passing witnesses on Linux and Windows', () => {
   const linux = fixture('linux');
   linux.held_io.pop();
   expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('linux/trials: missing');
+});
+
+test.each(['true', 'false'])('a summary held flag must be a boolean, not the string %s', value => {
+  const linux = fixture('linux');
+  const cell = linux.held_io_summary[0]!.cells.find(cell => String(cell.held) === value)!;
+  Reflect.set(cell, 'held', value);
+  assert.throws(() => scoreServingPair(linux, fixture('windows')), {
+    name: 'AssertionError', message: /^linux\/cold_open\/summary cells\[\d+\]\/held: invalid flag$/,
+  });
 });
 
 test('one held trial with no pre-release pong fails despite other trials making progress', () => {

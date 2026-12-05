@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { baselineKinds, extendedKinds, ledgerLifecycleInventory, verifyShutdownLease,
+import { array, flag, parseJson, readBytes, record, runGateCli, type RecordValue } from './storage-gate-validation.js';
+import { baselineKinds, extendedKinds, ledgerLifecycleInventory, verifyShutdownLease, verifyStorageReportInventory,
   type LedgerLifecycleInventory } from './storage-serving-inventory.js';
 
 const platforms = ['linux', 'windows'] as const;
@@ -11,24 +12,11 @@ const tickUs = 50_000;
 const timeoutUs = 5_000_000;
 const p99LimitUs = 25_000;
 
-type RecordValue = Record<string, unknown>;
-const record = (value: unknown, path: string): RecordValue => {
-  assert(value && typeof value === 'object' && !Array.isArray(value), `${path}: missing object`);
-  return value as RecordValue;
-};
-const array = (value: unknown, path: string): unknown[] => {
-  assert(Array.isArray(value), `${path}: missing sample set`);
-  return value;
-};
 const integer = (value: unknown, path: string): number => {
   assert(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0, `${path}: invalid count or timestamp`);
   return value;
 };
 const nullableInteger = (value: unknown, path: string) => value === null ? null : integer(value, path);
-const flag = (value: unknown, path: string): boolean => {
-  assert(typeof value === 'boolean', `${path}: invalid flag`);
-  return value;
-};
 
 const keys = (values: unknown[], expected: string[], path: string) =>
   assert.deepEqual([...values].sort(), [...expected].sort(), `${path}: missing, extra, or duplicate entries`);
@@ -136,7 +124,12 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
 
   const cells = kinds.flatMap(kind => {
     const summariesForKind = array(summaries.find(summary => summary.kind === kind)!.cells, `${platform}/${kind}/summary cells`)
-      .map(value => record(value, platform));
+      .map((value, i) => {
+        const label = `${platform}/${kind}/summary cells[${i}]`;
+        const cell = record(value, label);
+        flag(cell.held, `${label}/held`);
+        return cell;
+      });
     keys(summariesForKind.map(cell => String(cell.held)), ['true', 'false'], `${platform}/${kind}/summary cells`);
     return [true, false].map(held => {
       const path = `${platform}/${kind}/${held ? 'held' : 'unlocked'}`;
@@ -270,8 +263,7 @@ export function scoreServingPair(linux: unknown, windows: unknown, historical = 
     lifecyclePass: results.every(result => result.lifecyclePass) };
 }
 
-if (import.meta.main) {
-  const { verifyStorageReportInventory } = await import('./runtime-gate-evidence.js');
+if (import.meta.main) await runGateCli('storage serving gate', async () => {
   const rest = Bun.argv.slice(2);
   let inventory: LedgerLifecycleInventory | undefined;
   if (rest[0] === '--ledger-lifecycle') {
@@ -289,10 +281,12 @@ if (import.meta.main) {
   if (historical || lifecycle || first === '--inline-control') rest.shift();
   const control = first === '--inline-control' ? rest.shift() : null;
   assert(control !== undefined, 'expected an individual inline control kind');
+  const unknown = [control, ...rest].find(arg => arg?.startsWith('--'));
+  assert(!unknown, `unknown or misplaced option ${unknown}`);
   const paths = rest;
   assert(paths.length === 2 && paths.every(Boolean),
     'usage: bun scripts/storage-serving-gate.ts [--ledger-lifecycle | --ledger-lifecycle-stops STOPS] [--historical | --lifecycle | --inline-control KIND] LINUX.json WINDOWS.json');
-  const files = await Promise.all(paths.map(path => Bun.file(path!).bytes()));
+  const files = await Promise.all(paths.map(readBytes));
   if (historical) {
     const index = await Bun.file(new URL('./runtime-gate-milestones.json', import.meta.url)).json();
     const pinned = index.milestones['pre-owner-cutover'];
@@ -301,12 +295,12 @@ if (import.meta.main) {
         `${platform}: historical capture does not match its report pin`);
     }
   }
-  const pair = files.map(bytes => {
-    const report = JSON.parse(new TextDecoder().decode(bytes));
+  const pair = files.map((bytes, i) => {
+    const report = parseJson(bytes, paths[i]!);
     verifyStorageReportInventory(report, inventory);
-    return report as unknown;
+    return report;
   });
   const score = scoreServingPair(pair[0], pair[1], historical, control, inventory);
   console.log(JSON.stringify(score, null, 2));
   if (!(score.inlineControl?.verified ?? (lifecycle || inventory ? score.lifecyclePass : score.pass))) process.exitCode = 1;
-}
+});

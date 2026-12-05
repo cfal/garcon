@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
-import { collect, preserveHistory, type MilestoneIndex } from '../runtime-gate-evidence.js';
+import { collect, preserveHistory, verifyStorageReportInventory, type MilestoneIndex } from '../runtime-gate-evidence.js';
 import { ledgerLifecycleInventory } from '../storage-serving-inventory.js';
 
 const commitSha = 'a'.repeat(40);
@@ -88,4 +89,19 @@ test('refuses a lifecycle pin with the samples and summary both missing an integ
   const previous = structuredClone(index);
   row.integratedStoragePaths = ['open-probe'];
   expect(() => preserveHistory(previous, index)).toThrow('serving inventory rewritten');
+});
+
+test.each([
+  ['null report', () => null, /^storage report: missing object$/],
+  ['primitive report', () => 42, /^storage report: missing object$/],
+  ['absent held trials', () => ({ ...report(), held_io: undefined }), /^held_io: missing sample set$/],
+  ['null held trial', () => ({ ...report(), held_io: [null] }), /^held_io\[0\]: missing object$/],
+  ['absent summary', () => ({ ...report(), held_io_summary: undefined }), /^held_io_summary: missing sample set$/],
+  ['absent summary cells', () => ({ ...report(), held_io_summary: [{ kind: 'cold_open' }] }), /^held_io_summary\[0\]\/cells: missing sample set$/],
+  ['null summary cell', () => ({ ...report(), held_io_summary: [{ kind: 'cold_open', cells: [null] }] }), /^held_io_summary\[0\]\/cells\[0\]: missing object$/],
+  ['string summary flag', () => ({ ...report(), held_io_summary: [{ kind: 'cold_open', cells: [{ held: 'true', trials: 10 }] }] }), /^held_io_summary\[0\]\/cells\[0\]\/held: invalid flag$/],
+  ['absent warm rounds', () => ({ ...report(), warm_latency: undefined }), /^warm_latency: missing sample set$/],
+  ['null warm round', () => ({ ...report(), warm_latency: [null] }), /^warm_latency\[0\]: missing object$/],
+] as const)('rejects %s as a typed report validation error', (_label, shape, message) => {
+  assert.throws(() => verifyStorageReportInventory(shape()), { name: 'AssertionError', message });
 });
