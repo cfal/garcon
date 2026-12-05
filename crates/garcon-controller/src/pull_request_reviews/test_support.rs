@@ -26,8 +26,8 @@ use garcon_contract::{
     },
     git_execution::{ExecutionGhResult, GitExecutorScope},
     pull_request_reviews::{
-        DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRepository,
-        PullRequestReviewScan, PullRequestReviewScanStatus,
+        DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRepository, PullRequestReviewScan,
+        PullRequestReviewScanStatus,
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };

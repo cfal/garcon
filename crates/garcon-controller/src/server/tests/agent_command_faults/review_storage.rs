@@ -216,6 +216,134 @@ async fn launch_review(
     (response["run"]["id"].as_str().unwrap().to_owned(), run)
 }
 
+async fn review_http(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> (u16, Value) {
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let (status, _, reply) =
+        request_response_at(controller, method, &format!("/fixture/api/v1{path}"), &body).await;
+    (status, garcon_js::json::from_str(&reply).unwrap())
+}
+
+#[tokio::test]
+async fn provider_deletion_checks_both_review_references_until_a_detached_update_publishes() {
+    use garcon_contract::pull_request_reviews::PullRequestReviewNewChatTarget;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let project = root.path().to_str().unwrap().to_owned();
+            let options = || {
+                let mut options = config(root.path());
+                options.auth_disabled = true;
+                options.project_base_path.clone_from(&project);
+                options
+            };
+            let workspace = PathBuf::from(&options().workspace_dir);
+            let make_local = || Rc::new(Local::new(project.clone(), &Rc::new(Provider::default())));
+            let controller = Controller::start(options(), make_local())
+                .await.unwrap();
+            let mut profiles = Vec::new();
+            for label in ["Old review provider", "New review provider", "Unrelated provider"] {
+                let (status, reply) = review_http(&controller, "POST", "/api-providers", &json!({
+                    "templateId":"custom", "label":label,
+                    "endpoint":{"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1",
+                        "capabilities":{"chatCompletions":false,"responses":true},
+                        "defaultModel":"synthetic-model","models":[],"apiKey":"synthetic-key"}
+                })).await;
+                assert_eq!(status, 201, "{reply}");
+                profiles.push(reply["id"].as_str().unwrap().to_owned());
+            }
+            controller.shutdown().await.unwrap();
+            let [old, new, unrelated]: [String; 3] = profiles.try_into().unwrap();
+            seed_two_review_repositories(&workspace, &project);
+            {
+                let store = PullRequestReviewStore::open(&workspace).unwrap();
+                for id in [REPOSITORY, "repository-2"] {
+                    let mut repo = StoredRepository::from_repository(store.require_repository(id).unwrap());
+                    let PullRequestReviewNewChatTarget::NewChat(target) = &mut repo.input.target;
+                    target.api_provider_id = Some(old.clone());
+                    store.update_repository(&repo).unwrap();
+                }
+            }
+
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let (enter, entered) = oneshot::channel();
+            let enter = Cell::new(Some(enter));
+            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+                before_commit: Some(Box::new({
+                    let new = new.clone();
+                    move |tx| {
+                        let provider: Option<String> = tx.query_row(
+                            "SELECT json_extract(payload_json, '$.target.apiProviderId') FROM review_repositories WHERE id = ?",
+                            [REPOSITORY], |row| row.get(0),
+                        )?;
+                        if provider.as_deref() == Some(new.as_str()) && let Some(enter) = enter.take() {
+                            enter.send(()).unwrap();
+                            released.recv_timeout(WAIT)?;
+                        }
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            });
+            let controller = Controller::start(options(), make_local()).await.unwrap();
+            let boot = wait_for_boot_scan(&controller).await;
+            let repo = &boot["repositories"][0];
+            let mut target = repo["target"].clone();
+            target["apiProviderId"] = json!(new);
+            let input = json!({"id":REPOSITORY, "repository":{"target":target,"settings":repo["settings"]}}).to_string();
+            let address = controller.address;
+            let request = tokio::task::spawn_local(async move {
+                let mut stream = TcpStream::connect(address).await.unwrap();
+                let wire = format!(
+                    "PUT /fixture/api/v1/pull-request-reviews/repositories HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{input}",
+                    input.len(),
+                );
+                stream.write_all(wire.as_bytes()).await.unwrap();
+                let mut reply = String::new();
+                stream.read_to_string(&mut reply).await.unwrap();
+                reply
+            });
+            timeout(WAIT, entered).await.expect("the review update must reach its real commit").unwrap();
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+            let delete = async |id: &str| {
+                review_http(
+                    &controller, "DELETE",
+                    &format!("/api-providers?id={id}&acknowledgeSharedImpact=true"),
+                    &Value::Null,
+                ).await
+            };
+            for id in [&old, &new] {
+                let (status, reply) = delete(id).await;
+                assert_eq!(status, 409, "{reply}");
+                assert_eq!(reply["errorCode"], "API_PROVIDER_IN_USE");
+            }
+            assert_eq!(delete(&unrelated).await.0, 200);
+            release.send(()).unwrap();
+            let (status, settled) = review_http(&controller, "GET", REVIEW_ROOT, &Value::Null).await;
+            assert_eq!(status, 200, "{settled}");
+            assert_eq!(settled["repositories"][0]["target"]["apiProviderId"], new);
+            assert_eq!(delete(&old).await.0, 409, "the second repository still owns the old reference");
+            assert_eq!(delete(&new).await.0, 409, "the first repository committed the new reference");
+            let (status, reply) = review_http(
+                &controller, "DELETE", "/pull-request-reviews/repositories", &json!({"id":"repository-2"}),
+            ).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(delete(&old).await.0, 200);
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn two_review_permissions_and_the_attention_listener_progress_while_storage_is_held() {
     use garcon_execution::listener_dispatch::ListenerWork;
