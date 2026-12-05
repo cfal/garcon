@@ -320,7 +320,7 @@ async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors
             ),
         ] {
             f.ledger
-                .append_chat_row_for_test(
+                .append_chat_row(
                     CHAT,
                     AppendChatRowInput {
                         view_id: &f.view,

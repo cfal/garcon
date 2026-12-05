@@ -28,8 +28,8 @@ impl GenerationDiscoveryAgents for NoModels {
     }
 }
 
-async fn saved_title_settings(root: &tempfile::TempDir, executor: &str) -> Rc<LocalSettingsStore> {
-    let settings = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+async fn saved_title_settings(root: &tempfile::TempDir, executor: &str) -> Rc<SettingsStore> {
+    let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
         .await
         .unwrap();
     settings
@@ -50,7 +50,7 @@ async fn saved_title_settings(root: &tempfile::TempDir, executor: &str) -> Rc<Lo
 async fn suggest(saved: bool, answer: &'static str, previous: &str) -> (StatusCode, Value, usize) {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let settings = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default()).await.unwrap();
+        let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default()).await.unwrap();
         if saved {
             settings.set_ui_settings(json!({"chatTitle": {
                 "executorId":EXECUTOR, "agentId":"codex", "model":"synthetic-model", "enabled":false,

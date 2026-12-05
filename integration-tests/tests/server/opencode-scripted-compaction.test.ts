@@ -21,6 +21,7 @@ import {
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadFromNativeHistory,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -649,7 +650,7 @@ async function exerciseInterruptedCompaction(
     try {
       const chatId = fixture.newChatId();
       const eventCursor = fixture.client.markEvents();
-      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+      const started = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
         command: prompt,
@@ -679,7 +680,7 @@ async function exerciseInterruptedCompaction(
         );
       }
 
-      await stopChat(fixture, chatId);
+      await stopChat(fixture, chatId, started.turnId);
       const stopped = await fixture.client.getMessages(chatId);
       expect(userContents(stopped.messages)).toEqual([prompt]);
       expect(assistantContents(stopped.messages)).toEqual([]);
@@ -732,7 +733,7 @@ async function exerciseInterruptedCompaction(
   }, withScriptedOpenCode());
 }
 
-async function stopChat(fixture: IntegrationFixture, chatId: string): Promise<void> {
+async function stopChat(fixture: IntegrationFixture, chatId: string, turnId: string | undefined): Promise<void> {
   const stopCursor = fixture.client.markEvents();
   const stopped = await fixture.client.stopChat({
     clientRequestId: crypto.randomUUID(),
@@ -751,6 +752,7 @@ async function stopChat(fixture: IntegrationFixture, chatId: string): Promise<vo
     'OpenCode compaction stop confirmation',
     { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
   );
+  await waitForInterruptedTurn(fixture.client, chatId, turnId, stopCursor);
 }
 
 function assertNoReplayMarkerChain(rows: OpenCodeSessionRows, trigger: 'threshold' | 'overflow'): void {

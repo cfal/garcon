@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MODEL_FIXTURES, PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
-import type { Json } from './wildcard.js';
+import { isObject, type Json } from './wildcard.js';
 
 // `auth` selects the credential a request carries: the parity session token
 // (default), none, or a syntactically valid token signed with another secret.
@@ -38,6 +38,16 @@ export interface WebSocketStep {
   // recorded, since their timing is not controlled by the step.
   frames?: number;
   quietMs?: number;
+  // An opened socket must see the correlated reload result or request error before it settles.
+  waitForReloadTerminal?: true;
+}
+
+export function reloadCaptureRequest(messages: readonly Json[] | undefined) {
+  const request = messages?.length === 1 ? messages[0] : undefined;
+  if (!isObject(request) || request.type !== 'chat-reload'
+    || typeof request.clientRequestId !== 'string' || !request.clientRequestId
+    || typeof request.chatId !== 'string' || !request.chatId) return undefined;
+  return { clientRequestId: request.clientRequestId, chatId: request.chatId };
 }
 
 export interface ScenarioStep {
@@ -122,6 +132,10 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     if (step.ws?.activateChat !== undefined
       && (typeof step.ws.activateChat !== 'string' || step.ws.activateChat.length === 0 || step.ws.frames !== 1 || step.ws.send?.length)) {
       throw new Error(`${file}: ${step.name}: activateChat requires a chat ID, one frame, and no other request`);
+    }
+    if (step.ws?.waitForReloadTerminal !== undefined && (step.ws.waitForReloadTerminal !== true
+      || !reloadCaptureRequest(step.ws.send) || !Number.isSafeInteger(step.ws.frames) || step.ws.frames! < 1)) {
+      throw new Error(`${file}: ${step.name}: waitForReloadTerminal requires one identified chat-reload and a positive frame limit`);
     }
     const rawHeaders = step.http?.rawHeaders;
     if (rawHeaders !== undefined && (!Array.isArray(rawHeaders)

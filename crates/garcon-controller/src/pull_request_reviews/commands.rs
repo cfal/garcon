@@ -17,7 +17,7 @@ use garcon_execution::{
     start_commands::{ChatStartInput, StartCommands},
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 
 use super::runner::{ReviewCommands, ScheduledReviewStart};
 
@@ -26,7 +26,7 @@ pub struct WorkspaceReviewCommands {
     pub session: Rc<SessionCommands>,
     pub chat_ids: Rc<ChatIdAllocator>,
     pub chats: Rc<ChatRegistry>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub cancel_handoff: Rc<dyn Fn(&str)>,
 }
 

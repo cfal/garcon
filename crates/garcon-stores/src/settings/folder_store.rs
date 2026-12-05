@@ -1,11 +1,11 @@
 //! Ports `legacy/server/controller/settings/folder-store.ts` on the shared settings write lock.
 
-use std::error::Error;
+use std::{error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
 
-use super::{ChatFolder, FolderFilter, store::Mutation};
+use super::{ChatFolder, FolderFilter, SettingsStore, store::Mutation};
 
 #[derive(Default)]
 pub struct FolderPatch {
@@ -13,13 +13,13 @@ pub struct FolderPatch {
     pub filter: Option<FolderFilter>,
 }
 
-impl_settings! { [Owner]
+impl SettingsStore {
     pub fn folders(&self) -> Vec<ChatFolder> {
         self.snapshot().chat_folders.clone()
     }
 
     pub async fn add_folder(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         folder: ChatFolder,
     ) -> Result<ChatFolder, Box<dyn Error>> {
         self.mutate_detached(move |settings| {
@@ -43,7 +43,7 @@ impl_settings! { [Owner]
     }
 
     pub async fn update_folder(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         id: String,
         patch: FolderPatch,
     ) -> Result<ChatFolder, Box<dyn Error>> {
@@ -75,7 +75,7 @@ impl_settings! { [Owner]
         .await
     }
 
-    pub async fn remove_folder(self: &Owner<Self>, id: String) -> Result<bool, Box<dyn Error>> {
+    pub async fn remove_folder(self: &Rc<Self>, id: String) -> Result<bool, Box<dyn Error>> {
         self.mutate_detached(move |settings| {
             let before = settings.chat_folders.len();
             settings.chat_folders.retain(|entry| entry.id != id);
@@ -90,8 +90,6 @@ impl_settings! { [Owner]
 
 #[cfg(test)]
 mod tests {
-    use crate::settings::LocalSettingsStore;
-    use std::rc::Rc;
     use std::{path::Path, process::Command};
 
     use garcon_base::domain_error::as_domain_error;
@@ -99,8 +97,8 @@ mod tests {
 
     use super::*;
 
-    async fn open(root: &Path) -> Rc<LocalSettingsStore> {
-        LocalSettingsStore::open(root.to_str().unwrap(), Default::default())
+    async fn open(root: &Path) -> Rc<SettingsStore> {
+        SettingsStore::open(root.to_str().unwrap(), Default::default())
             .await
             .unwrap()
     }
@@ -222,10 +220,9 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let before = bun("write", root.path());
-                let store =
-                    LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                        .await
-                        .unwrap();
+                let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                    .await
+                    .unwrap();
                 let _off =
                     store.on_change(Rc::new(|change| panic!("unexpected event: {change:?}")));
                 let path = root.path().join("project-settings.json");

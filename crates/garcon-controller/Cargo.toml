@@ -38,13 +38,13 @@ mimalloc.workspace = true
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
-garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-http = { workspace = true, features = ["test-support"] }
 garcon-ipc.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-link.workspace = true
 garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

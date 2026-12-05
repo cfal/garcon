@@ -104,9 +104,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
             },
         ))
         .unwrap();
-    let settings = LocalSettingsStore::open(path, Default::default())
-        .await
-        .unwrap();
+    let settings = SettingsStore::open(path, Default::default()).await.unwrap();
     let mut handles = foundation
         .build_execution(
             "fixture-instance".into(),

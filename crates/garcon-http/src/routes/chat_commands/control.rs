@@ -16,7 +16,7 @@ use garcon_execution::{
     session_commands::{PermissionCommandRouter, SessionCommands, StopCommandResponse},
 };
 use garcon_js::trim;
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
 use serde::Serialize;
 
@@ -171,7 +171,7 @@ pub fn create_chat_compact_routes(
 pub fn create_chat_delete_routes(
     commands: Rc<SessionCommands>,
     ownership: Rc<AgentOwnershipJournal>,
-    settings: Rc<LocalSettingsStore>,
+    settings: Rc<SettingsStore>,
     last_selected: Rc<InMemoryLastSelectedChatState>,
     cancel_handoff: Rc<dyn Fn(&str)>,
 ) -> RouteMap<Route> {

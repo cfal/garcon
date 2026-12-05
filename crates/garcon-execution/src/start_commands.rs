@@ -38,7 +38,7 @@ use garcon_contract::{
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
-use garcon_stores::{preambles::matching::NewChatPreambleContext, settings::LocalSettingsStore};
+use garcon_stores::{preambles::matching::NewChatPreambleContext, settings::SettingsStore};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -151,7 +151,7 @@ pub struct StartCommands {
     pub ledger: Rc<CommandLedger>,
     pub transcript_store: Rc<TranscriptLedgerStore>,
     pub transcript_service: Rc<TranscriptLedgerService>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub projector: Rc<CommandChatProjection>,
     pub remove_failed_start: Rc<RemoveFailedStart>,
@@ -664,7 +664,7 @@ impl StartCommands {
 struct StartPreparation {
     chats: Rc<ChatRegistry>,
     remove_failed_start: Rc<RemoveFailedStart>,
-    settings: Rc<LocalSettingsStore>,
+    settings: Rc<SettingsStore>,
     metadata: Rc<MetadataIndex>,
     transcript_store: Rc<TranscriptLedgerStore>,
     logger: Rc<dyn Logger>,

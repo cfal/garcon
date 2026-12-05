@@ -182,6 +182,12 @@ jobs:
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
           bun scripts/smoke-rust-processes.js target/debug --cli-ipc
 
+      - name: Check orderly workspace-write shutdown and reopen in all three topologies
+        run: |
+          cargo build --locked -p garcon-controller --example workspace-shutdown-process
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun scripts/test-workspace-writes-shutdown.ts target/debug
+
       - name: Test Windows CLI teardown descendant identification
         run: |
           cargo test --locked -p garcon-cli --test integration ipc_teardown_descendants::

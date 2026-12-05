@@ -14,6 +14,7 @@ import {
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   LIVE_TURN_TIMEOUT_MS,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -144,6 +145,7 @@ export default function (pi) {
         `${chatId} chat-session-stopped`,
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectPiStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,

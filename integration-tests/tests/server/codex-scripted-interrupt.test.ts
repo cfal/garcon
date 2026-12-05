@@ -17,6 +17,7 @@ import {
   expectStoppedTurnEventOrder,
   LIVE_TURN_TIMEOUT_MS,
   reloadFromNativeHistory,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -84,6 +85,7 @@ describe('scripted Codex interrupt lifecycle', () => {
         `${chatId} chat-session-stopped`,
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,

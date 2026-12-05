@@ -17,9 +17,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
-use garcon_stores::settings::{
-    ChatOrderStateMutationResult, FailedChatReorder, LocalSettingsStore,
-};
+use garcon_stores::settings::{ChatOrderStateMutationResult, FailedChatReorder, SettingsStore};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
@@ -37,7 +35,7 @@ use super::executor_target::query_value;
 
 pub struct ChatOrderRoutes {
     pub registry: Rc<ChatRegistry>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub pending: TaskTracker,

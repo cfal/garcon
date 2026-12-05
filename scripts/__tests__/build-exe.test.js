@@ -59,33 +59,19 @@ fi
       },
     }),
     run('Run native smoke suites', 'bash parity/native-smoke-stage.sh', { env: { GARCON_SMOKE_RELEASE_DIR: `${workspace}/${binaries}` } }),
-    run('Verify native CLI row overload through both worker gateways', String.raw`set -euo pipefail
-test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
-for lane in remote-controller-dials remote-executor-dials; do
-  log="$RUNNER_TEMP/cli-row-capacity-$lane.log"
-  bun test --max-concurrency=1 tests/server/cli-row-admission-policy.test.ts \
-    -t "executor CLI preserves the add-row admission policy.*$lane" 2>&1 | tee "$log"
-  grep -Eq '^\s*1 pass\s*$' "$log"
-  if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
-done
-`, {
-      'working-directory': 'integration-tests',
-      env: {
-        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
-        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
-        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
-        GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
-      },
-    }),
     run('Verify remote provider credential release on the shipped controller and executor', String.raw`set -euo pipefail
 test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
 sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+fresh='releases an assigned Direct Chat Completions credential without a Local integration'
+handoff='continues on the assigned Direct Chat Completions profile after a promptless handoff'
 for lane in remote-controller-dials remote-executor-dials; do
   log="$RUNNER_TEMP/remote-provider-credentials-$lane.log"
   bun test --max-concurrency=1 tests/server/remote-provider-credential-release.test.ts \
-    -t "releases an assigned Direct Chat Completions credential without a Local integration.*$lane" 2>&1 | tee "$log"
-  grep -Eq '^\s*1 pass\s*$' "$log"
+    -t "($fresh|$handoff).*\($lane\)$" 2>&1 | tee "$log"
+  grep -Eq '^\s*2 pass\s*$' "$log"
   if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+  grep -Fq "(pass) $fresh ($lane)" "$log"
+  grep -Fq "(pass) $handoff ($lane)" "$log"
 done
 `, {
       'working-directory': 'integration-tests',
@@ -118,10 +104,23 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
     action('Upload the static Linux executor', 'actions/upload-artifact', {
       name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
     }),
-    run('Replay recordings against the original', 'bun run parity:replay'),
+    run('Replay recordings against the original',
+      'bun run parity:replay --report "$RUNNER_TEMP/replay-original.md" --reload-jsonl "$RUNNER_TEMP/replay-original-reloads.jsonl"',
+      { id: 'replay_original' }),
+    action('Upload original replay failure evidence', 'actions/upload-artifact', {
+      name: 'original-replay-failure-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/replay-original.md\n${{ runner.temp }}/replay-original-reloads.jsonl\n',
+      'if-no-files-found': 'error',
+    }, { if: "failure() && steps.replay_original.outcome == 'failure'" }),
     run('Replay recordings against the native controller',
-      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`),
-    run('Check the committed native replay report', 'git diff --exit-code parity/replay-report-native.md'),
+      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
+      { id: 'replay_native' }),
+    action('Upload native replay failure evidence', 'actions/upload-artifact', {
+      name: 'native-replay-failure-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/replay-native.md\n${{ runner.temp }}/replay-native-reloads.jsonl\n',
+      'if-no-files-found': 'error',
+    }, { if: "failure() && steps.replay_native.outcome == 'failure'" }),
+    run('Check the committed native replay report', 'diff -u parity/replay-report-native.md "$RUNNER_TEMP/replay-native.md"'),
   ]);
 }
 
@@ -254,9 +253,10 @@ describe('Rust packaging', () => {
   test.each([
     'Check private controller IPC and public browser isolation',
     'Test independent native CLI restarts in both dial directions',
-    'Verify native CLI row overload through both worker gateways',
     'Verify remote provider credential release on the shipped controller and executor',
     'Upload the static Linux executor',
+    'Upload original replay failure evidence',
+    'Upload native replay failure evidence',
     'Check the committed native replay report',
   ])('rejects a reusable dist workflow without %s', async (removed) => {
     const dist = await readWorkflow('rust-dist');

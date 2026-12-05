@@ -133,6 +133,7 @@ async fn initialize_fresh_workspace(workspace_dir: &Path) -> Result<(), Box<dyn 
             .open(workspace_dir.join(ASSIGNMENT_FILE))
             .await?;
         file.write_all(suffix).await?;
+        file.flush().await?;
         file.sync_all().await?;
         drop(file);
         sync_directory(workspace_dir).await?;
@@ -199,6 +200,42 @@ mod tests {
                 CURRENT_WORKSPACE_VERSION
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn failed_recovery_append_does_not_initialize_or_stamp_the_workspace() {
+        use garcon_cases::child_test::{file_size_limited_test_dir, run_file_size_limited_test};
+        use std::io;
+
+        let prefix = &FRESH_ASSIGNMENT_SEED[..8];
+        if let Some(dir) = file_size_limited_test_dir() {
+            let result = initialize_fresh_workspace(&dir).await;
+            let bytes = fs::read(dir.join(ASSIGNMENT_FILE)).await.unwrap();
+            assert!(
+                matches!(&result, Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::FileTooLarge)),
+                "expected the seed suffix write error, got {result:?}; seed bytes: {bytes:?}"
+            );
+            assert_eq!(bytes, prefix);
+            assert!(open_workspace(&dir).await.is_err());
+            assert!(!dir.join(VERSION_FILE).exists());
+            assert_eq!(fs::read(dir.join(ASSIGNMENT_FILE)).await.unwrap(), prefix);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let assignments = dir.path().join(ASSIGNMENT_FILE);
+        fs::write(&assignments, prefix).await.unwrap();
+        run_file_size_limited_test(
+            "workspace_version::tests::failed_recovery_append_does_not_initialize_or_stamp_the_workspace",
+            dir.path(),
+        )
+        .await;
+        open_workspace(dir.path()).await.unwrap();
+        assert_eq!(fs::read(assignments).await.unwrap(), FRESH_ASSIGNMENT_SEED);
+        assert_eq!(
+            read_version(dir.path()).await.unwrap().unwrap().version,
+            CURRENT_WORKSPACE_VERSION
+        );
     }
 
     #[tokio::test]

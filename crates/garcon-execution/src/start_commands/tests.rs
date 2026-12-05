@@ -40,7 +40,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().to_str().unwrap();
             let chats = ChatRegistry::open(root.path()).await.unwrap();
-            let settings = LocalSettingsStore::open(workspace, Default::default()).await.unwrap();
+            let settings = SettingsStore::open(workspace, Default::default()).await.unwrap();
             let transcripts = Rc::new(TranscriptLedgerStore::new(workspace, Default::default()).unwrap());
             let metadata = MetadataIndex::open(
                 chats.clone(),
@@ -93,13 +93,13 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                     ownership_epoch: "synthetic-owner".into(),
                 }),
             );
-            let written = LocalSettingsStore::open(workspace, Default::default()).await.unwrap();
+            let written = SettingsStore::open(workspace, Default::default()).await.unwrap();
             assert_eq!(written.chat_name(&id).as_deref(), Some("Synthetic title"));
             assert_eq!(written.snapshot().normal_chat_ids, [id.to_string()]);
 
             preparation.compensate().await.unwrap();
             let persisted = ChatRegistry::open(root.path()).await.unwrap();
-            let written = LocalSettingsStore::open(workspace, Default::default()).await.unwrap();
+            let written = SettingsStore::open(workspace, Default::default()).await.unwrap();
             assert!(!persisted.has_chat(&id));
             assert!(written.chat_name(&id).is_none());
             assert!(written.snapshot().normal_chat_ids.is_empty());
