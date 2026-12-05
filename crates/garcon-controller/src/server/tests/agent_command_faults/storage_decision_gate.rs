@@ -257,6 +257,7 @@ async fn captures_storage_decision_gate() {
             ledger: commands.transcript_service.clone(),
         };
         let view = gate.seed(HEALTHY_CHAT).await;
+        artifact["healthyProbe"] = json!({"chatId": HEALTHY_CHAT, "viewId": view.as_str()});
         let idle = warm::idle(&gate, view.as_str()).await;
         held::run(&gate, view.as_str(), |trial| {
             artifact["held_io"].as_array_mut().unwrap().push(trial);

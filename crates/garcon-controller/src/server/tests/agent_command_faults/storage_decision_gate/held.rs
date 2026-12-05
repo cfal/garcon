@@ -123,6 +123,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
             gate.recorder.arm(
                 a_db.clone(),
                 kind,
+                held,
                 enter,
                 block_at_entry.then_some(wait_release),
             );
@@ -179,25 +180,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     .map(|(mut probe, answer)| {
                         if let Some((ordinal, id)) = answer {
                             if let Some(arrival) = arrivals.remove(&ordinal) {
-                                assert_eq!(
-                                    arrival.content,
-                                    row_content(&id),
-                                    "wrong row on B's subscribed socket"
-                                );
-                                assert_eq!(
-                                    arrival.client_message_id, id,
-                                    "socket row differs from the committed row"
-                                );
-                                let http = probe
-                                    .done
-                                    .expect("an append reply supplied an ordinal but no timestamp");
-                                probe.done = Some(http.max(arrival.durable));
-                                probe.append = Some(AppendWitness {
-                                    ordinal,
-                                    http,
-                                    socket: arrival.socket,
-                                    durable: arrival.durable,
-                                });
+                                reconcile_append(&mut probe, ordinal, &id, arrival);
                             } else {
                                 probe.done = None;
                             }
@@ -604,6 +587,50 @@ struct Arrival {
     client_message_id: String,
 }
 
+fn reconcile_append(probe: &mut Probe, ordinal: u64, id: &str, arrival: Arrival) {
+    assert_eq!(
+        arrival.content,
+        row_content(id),
+        "wrong row on B's subscribed socket"
+    );
+    assert_eq!(
+        arrival.client_message_id, id,
+        "socket row differs from the committed row"
+    );
+    let http = probe
+        .done
+        .expect("an append reply supplied an ordinal but no timestamp");
+    probe.done = Some(http.max(arrival.durable));
+    probe.append = Some(AppendWitness {
+        ordinal,
+        http,
+        socket: arrival.socket,
+        durable: arrival.durable,
+    });
+}
+
+fn verify_socket_row(
+    reader: &Connection,
+    view: &str,
+    ordinal: u64,
+    content: String,
+    socket: Instant,
+) -> Arrival {
+    let client_message_id = reader
+        .query_row(
+            "SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = ?",
+            (view, i64::try_from(ordinal).unwrap()),
+            |row| row.get(0),
+        )
+        .expect("socket row was not visible from an independent SQLite connection");
+    Arrival {
+        socket,
+        durable: Instant::now(),
+        client_message_id,
+        content,
+    }
+}
+
 async fn receive_rows(
     browser: &mut Browser,
     reader: Connection,
@@ -627,23 +654,51 @@ async fn receive_rows(
         for row in frame["messages"].as_array().unwrap() {
             ordinal += 1;
             assert_eq!(row["ordinal"], ordinal);
-            let client_message_id = reader.query_row(
-                "SELECT client_message_id FROM transcript_rows WHERE view_id = ? AND ordinal = ?",
-                (view, i64::try_from(ordinal).unwrap()), |row| row.get(0),
-            ).expect("socket row was not visible from an independent SQLite connection");
             rows.insert(
                 ordinal,
-                Arrival {
+                verify_socket_row(
+                    &reader,
+                    view,
+                    ordinal,
+                    row["message"]["content"].as_str().unwrap().to_owned(),
                     socket,
-                    durable: Instant::now(),
-                    client_message_id,
-                    content: row["message"]["content"].as_str().unwrap().to_owned(),
-                },
+                ),
             );
         }
         assert_eq!(frame["lastOrdinal"], ordinal);
     }
     rows
+}
+
+#[test]
+#[should_panic(expected = "socket row differs from the committed row")]
+fn real_readback_rejects_a_wrong_durable_row_beneath_matching_http_and_socket_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("witness.sqlite");
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE transcript_rows(view_id TEXT, ordinal INTEGER, client_message_id TEXT);
+        INSERT INTO transcript_rows VALUES ('view', 2, 'wrong-row')",
+        )
+        .unwrap();
+    let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let start = Instant::now();
+    let mut probe = Probe {
+        scheduled: start,
+        sent: start,
+        done: Some(start),
+        busy: false,
+        append: None,
+    };
+    let arrival = verify_socket_row(
+        &reader,
+        "view",
+        2,
+        row_content("expected-row"),
+        Instant::now(),
+    );
+    reconcile_append(&mut probe, 2, "expected-row", arrival);
 }
 
 pub(super) fn summarize(held_io: &Value) -> Value {

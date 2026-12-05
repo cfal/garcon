@@ -61,6 +61,7 @@ pub enum IoKind {
 struct ArmedIo {
     path: PathBuf,
     kind: IoKind,
+    held: bool,
     entered: SyncSender<Instant>,
     forced_inline: bool,
     release: Option<Receiver<()>>,
@@ -133,6 +134,7 @@ impl Recorder {
         &self,
         path: PathBuf,
         kind: IoKind,
+        held: bool,
         entered: SyncSender<Instant>,
         release: Option<Receiver<()>>,
     ) {
@@ -144,6 +146,7 @@ impl Recorder {
         *armed = Some(ArmedIo {
             path,
             kind,
+            held,
             entered,
             forced_inline: false,
             release,
@@ -300,7 +303,7 @@ pub fn force_inline(kind: IoKind, path: &Path) -> bool {
     let mut armed = recorder.armed.lock().unwrap();
     let Some(armed) = armed
         .as_mut()
-        .filter(|armed| armed.kind == kind && armed.path == path)
+        .filter(|armed| armed.held && armed.kind == kind && armed.path == path)
     else {
         return false;
     };

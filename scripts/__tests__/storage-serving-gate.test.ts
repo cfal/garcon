@@ -11,9 +11,11 @@ type Plant = (context: { kind: string; held: boolean; trial: number; family: Fam
   scheduledUs: number; release: number }) => { completedUs: number | null; refused?: boolean } | undefined;
 
 function fixture(os: string, plant?: Plant) {
+  let serial = 0;
+  let ordinal = 1;
   const held_io = kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => {
     const trial = i + 1;
-    const enteredUs = trial * 10_000_000;
+    const enteredUs = ++serial * 10_000_000;
     const releasedUs = enteredUs + 1_200_000;
     const probes = byFamily(family => Array.from({ length: 24 }, (_, index) => {
       const scheduledUs = enteredUs + index * 50_000;
@@ -24,7 +26,7 @@ function fixture(os: string, plant?: Plant) {
       const observedLatencyUs = completedUs === null ? null : completedUs - scheduledUs;
       const progressLatencyUs = refused ? null : observedLatencyUs;
       const appendWitness = family === 'append' && !refused && completedUs !== null
-        ? { ordinal: index + 1, httpUs: completedUs - 2, socketUs: completedUs - 1, durableUs: completedUs } : null;
+        ? { ordinal: ++ordinal, httpUs: completedUs - 2, socketUs: completedUs - 1, durableUs: completedUs } : null;
       return { scheduledUs, sentUs: scheduledUs + 10, completedUs, observedLatencyUs, progressLatencyUs, refused, timedOut, appendWitness };
     }));
     const counts = byFamily(family => {
@@ -55,6 +57,7 @@ function fixture(os: string, plant?: Plant) {
     }) };
   }) }));
   return { schemaVersion: 1, complete: true, releaseBoundary: 'before-unlock', inlineControl: null as string | null,
+    healthyProbe: { chatId: '1111111111111112', viewId: 'synthetic-view' },
     metadata: { os, commitSha: 'a'.repeat(40), binarySha256: 'b'.repeat(64), sqliteDurability: 'WAL/NORMAL' }, held_io, held_io_summary };
 }
 
@@ -124,6 +127,58 @@ test('a repeated scheduled position cannot replace a missing sample', () => {
   expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('wrong or duplicate scheduled position');
 });
 
+test('string-typed hold flags cannot discard nine required trials', () => {
+  const linux = fixture('linux');
+  for (const trial of linux.held_io.filter(trial => cold(trial) && trial.trial > 1)) {
+    Object.assign(trial, { held: 'true', probes: {}, counts: {} });
+  }
+  const summary = linux.held_io_summary[0]!.cells[0]!;
+  summary.trials = 1;
+  for (const probe of Object.values(summary.probes)) {
+    Object.assign(probe, { beforeRelease: 24, samples: 24 });
+    probe.observedIncludingRefusals.samples = 24;
+  }
+  expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('/held: invalid flag');
+});
+
+test('a cloned trial cannot reuse the window or the committed rows', () => {
+  const linux = fixture('linux');
+  const first = linux.held_io[0]!;
+  linux.held_io[1] = { ...structuredClone(first), trial: 2 };
+  expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('reused committed ordinal');
+  for (const sample of linux.held_io[1]!.probes.append) sample.appendWitness!.ordinal += 10_000;
+  expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('overlapping or recycled trial window');
+});
+
+test('a normal capture cannot pass without coherent off-loop entry evidence', () => {
+  const linux = fixture('linux');
+  const windows = fixture('windows');
+  const first = linux.held_io[0]!.sqlite;
+  Reflect.deleteProperty(first, 'enteredOnLoop');
+  first.forcedInline = true;
+  expect(() => scoreServingPair(linux, windows)).toThrow('/enteredOnLoop: invalid flag');
+  first.enteredOnLoop = false;
+  expect(() => scoreServingPair(linux, windows)).toThrow('contradictory inline dispatch receipt');
+  first.forcedInline = false;
+  first.enteredOnLoop = true;
+  const result = scoreServingPair(linux, windows);
+  expect(result.results[0]!.cells[0]!.wrongThreadTrials).toEqual([1]);
+  expect(result.pass).toBe(false);
+});
+
+test('one failed family in one trial is not an inline-block witness', () => {
+  const partial = (platform: string) => {
+    const value = fixture(platform, sample => cold(sample) && sample.trial === 1 && sample.family === 'ping'
+      ? { completedUs: sample.release + 1000 } : undefined);
+    value.inlineControl = 'cold_open';
+    for (const trial of value.held_io.filter(cold)) trial.sqlite.enteredOnLoop = trial.sqlite.forcedInline = true;
+    return value;
+  };
+  const result = scoreServingPair(partial('linux'), partial('windows'), false, 'cold_open');
+  expect(result.results[0]!.cells[0]!.inlineBlockTrials).toEqual([]);
+  expect(result.inlineControl?.verified).toBe(false);
+});
+
 test('the lifecycle gate reports rather than hides the deferred competing-writer failure', () => {
   const result = score(sample => sample.kind === 'warm_writer' && sample.held && sample.family === 'ping'
     ? { completedUs: sample.release } : undefined);
@@ -134,10 +189,10 @@ test('the lifecycle gate reports rather than hides the deferred competing-writer
 
 test.each(['cold_open', 'full_checkpoint'] as const)('requires the %s inline control to fail only its own cell', kind => {
   const inlineFixture = (platform: string) => {
-    const report = fixture(platform, sample => sample.kind === kind && sample.held && sample.family === 'ping'
-      ? { completedUs: sample.release } : undefined);
+    const report = fixture(platform, sample => sample.kind === kind && sample.held
+      ? { completedUs: sample.release + 1000 } : undefined);
     report.inlineControl = kind;
-    for (const trial of report.held_io.filter(trial => trial.kind === kind)) {
+    for (const trial of report.held_io.filter(trial => trial.kind === kind && trial.held)) {
       trial.sqlite.enteredOnLoop = trial.sqlite.forcedInline = true;
     }
     return report;

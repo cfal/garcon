@@ -204,11 +204,13 @@ jobs:
       - name: Score the paired serving captures
         env:
           INLINE_CONTROL: ${{ inputs.inline-control }}
+          CAPTURE_RESULT: ${{ needs.capture-storage-evidence.result }}
         run: |
           set -euo pipefail
           for report in "$RUNNER_TEMP"/serving-{linux,windows}/storage-gate.json; do
             jq -e --arg sha "$GITHUB_SHA" '.metadata.commitSha == $sha' "$report"
           done
+          test "$CAPTURE_RESULT" = success
           flags=(--lifecycle)
           if [[ "$INLINE_CONTROL" != none ]]; then flags=(--inline-control "$INLINE_CONTROL"); fi
           bun scripts/storage-serving-gate.ts "${flags[@]}" \

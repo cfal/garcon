@@ -27,14 +27,19 @@ function verifyReport(bytes: Uint8Array, pin: ReportPin, commit: string, platfor
   assert(digest.test(pin.reportSha256) && digest.test(pin.binarySha256), 'invalid storage report pin');
   assert.equal(sha256(bytes), pin.reportSha256, 'storage report digest mismatch');
   const report = JSON.parse(new TextDecoder().decode(bytes));
+  const { metadata } = report;
+  assert.equal(metadata.commitSha, commit, 'storage report commit mismatch');
+  assert.equal(metadata.os, platform, 'storage report platform mismatch');
+  assert.equal(metadata.binarySha256, pin.binarySha256, 'executable digest mismatch');
+  return verifyStorageReportInventory(report);
+}
+
+export function verifyStorageReportInventory(report: ReturnType<typeof JSON.parse>) {
   const { metadata, complete, held_io, held_io_summary, warm_latency, warm_read, memory } = report;
   const kinds = report.extendedServingGate === true
     ? [...baselineKinds, 'eviction_close', 'explicit_close', 'warm_writer', 'bulk_stage']
     : baselineKinds;
   assert(report.schemaVersion === 1 && complete === true, 'incomplete or unsupported storage report');
-  assert.equal(metadata.commitSha, commit, 'storage report commit mismatch');
-  assert.equal(metadata.os, platform, 'storage report platform mismatch');
-  assert.equal(metadata.binarySha256, pin.binarySha256, 'executable digest mismatch');
 
   exact(held_io.map((trial: { kind: string; held: boolean; trial: number }) => `${trial.kind}/${trial.held}/${trial.trial}`),
     kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => `${kind}/${held}/${i + 1}`))),
