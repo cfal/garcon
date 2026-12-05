@@ -1,5 +1,6 @@
-use std::{cell::Cell, future::pending, path::Path, rc::Rc};
+use std::{cell::Cell, future::pending, panic::AssertUnwindSafe, path::Path, rc::Rc};
 
+use futures::FutureExt;
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
@@ -160,6 +161,37 @@ async fn cancelling_startup_keeps_the_lease_through_resource_drop() {
             .await
             .unwrap();
             drop(startup);
+            assert_claim_after_drop(refused, &workspace).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn unwinding_startup_keeps_the_lease_through_resource_drop() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let config = config(root.path());
+            let workspace = Path::new(&config.workspace_dir).to_owned();
+            let mut resources = ControllerResources::default();
+            let refused = check_lease_on_drop(&mut resources, &workspace);
+            let startup = AssertUnwindSafe(Controller::start_with_resources(
+                config,
+                async |_| Ok(None),
+                resources,
+                Rc::new(create_logger("server")),
+                async |_| panic!("synthetic panic at listener bind"),
+            ));
+            let result = timeout(TEST_SHUTDOWN_TIMEOUT, startup.catch_unwind())
+                .await
+                .expect("startup did not reach bind");
+            let Err(panic) = result else {
+                panic!("startup returned before the bind panic");
+            };
+            assert_eq!(
+                panic.downcast_ref::<&str>(),
+                Some(&"synthetic panic at listener bind")
+            );
             assert_claim_after_drop(refused, &workspace).await;
         })
         .await;
