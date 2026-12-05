@@ -32,7 +32,7 @@ use garcon_js::{OptionalNullable, SystemClock};
 use garcon_stores::{
     api_providers::store::{ApiProviderStore, CreateApiProviderInput, StoredApiProvider},
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
-    settings::{SettingsStore, SettingsStoreOptions},
+    settings::{LocalSettingsStore, LocalSettingsStoreOptions},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -83,7 +83,7 @@ struct Fixture {
     store: Rc<ApiProviderStore>,
     provider: StoredApiProvider,
     chats: Rc<ChatRegistry>,
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     schedules: Rc<ScheduledPromptStore>,
     journal: Rc<AgentOwnershipJournal>,
 }
@@ -126,9 +126,9 @@ impl Fixture {
         .unwrap();
         chats.add_chat(new_chat(CHAT, root.path())).unwrap();
         chats.flush().await.unwrap();
-        let settings = SettingsStore::open(
+        let settings = LocalSettingsStore::open(
             dir,
-            SettingsStoreOptions {
+            LocalSettingsStoreOptions {
                 retain_provider_references: Some(retain.clone()),
                 ..Default::default()
             },

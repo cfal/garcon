@@ -55,7 +55,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             )
             .unwrap();
             let local = Rc::new(Local::new(base, &provider));
-            let clock = Rc::new(ManualClock::new(fire_at - 1));
+            let clock = std::sync::Arc::new(ManualClock::new(fire_at - 1));
             let (resumed, launch) = oneshot::channel();
             provider.before_resume.set(Some(Box::new(move |request| {
                 assert_eq!(request.prompt, "Synthetic startup schedule");

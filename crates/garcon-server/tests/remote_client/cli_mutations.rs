@@ -41,7 +41,7 @@ use garcon_http::{
         executors::create_executor_management_routes, session_name::create_session_name_routes,
     },
 };
-use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
+use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::LocalSettingsStore};
 use remote_faults::{
     cli::{CONTROLLER, bind_discoverable_dispatcher, discover_client},
     in_both_directions_with_reverse_requests,
@@ -54,7 +54,7 @@ const CHAT: &str = "1785337200123456";
 
 struct Stores {
     workspace: tempfile::TempDir,
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     manager: Rc<ExecutorManager>,
     registry: Rc<ChatRegistry>,
 }
@@ -77,7 +77,9 @@ impl Stores {
             ))
             .unwrap();
         registry.flush().await.unwrap();
-        let settings = SettingsStore::open(path, Default::default()).await.unwrap();
+        let settings = LocalSettingsStore::open(path, Default::default())
+            .await
+            .unwrap();
         let manager = ExecutorManager::start(ExecutorManagerOptions {
             local: None,
             config: ExecutorConfigStore::open(path).await.unwrap(),

@@ -226,7 +226,7 @@ async fn rejects_unsupported_generation_efforts_before_mutating_settings() {
 }
 
 struct SearchHost {
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     idle_disabled: Cell<bool>,
     updates: Cell<usize>,
 }

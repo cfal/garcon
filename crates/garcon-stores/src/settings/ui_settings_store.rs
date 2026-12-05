@@ -8,12 +8,12 @@ use garcon_contract::settings::{
 use garcon_js::json::Opaque;
 use serde_json::{Map, Value, json};
 
+use super::SettingsChange;
 use super::settings_shared::{normalize_ui_settings, record};
 use super::startup_recents::normalize_path_settings;
 use super::store::Mutation;
-use super::{SettingsChange, SettingsStore};
 
-impl SettingsStore {
+impl_settings! {
     pub fn ui_settings(&self) -> Opaque {
         self.snapshot().ui.clone()
     }

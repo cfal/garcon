@@ -6,6 +6,7 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -28,9 +29,9 @@ use garcon_http::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{SystemClock, json};
 use garcon_stores::{
-    settings::{SettingsStore, SettingsStoreOptions},
+    settings::{LocalSettingsStore, LocalSettingsStoreOptions},
     telegram_settings_store::{
-        TelegramSettingsStore,
+        LocalTelegramSettingsStore,
         testing::{WriteGate, gate_next_store},
     },
 };
@@ -103,7 +104,7 @@ impl AuthenticateHttpRequest for LocalPrincipal {
 struct Fixture {
     address: SocketAddr,
     script: Rc<TelegramScript>,
-    gate: Rc<WriteGate>,
+    gate: Arc<WriteGate>,
     requests: TrackedTasks,
     writes: TaskTracker,
     // Each request's cancellation, in arrival order: it fires once its client is gone.
@@ -122,16 +123,16 @@ impl Fixture {
     async fn open() -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config");
-        let gate = Rc::new(WriteGate::default());
-        gate_next_store(Rc::clone(&gate));
+        let gate = Arc::new(WriteGate::default());
+        gate_next_store(Arc::clone(&gate));
         let telegram = Rc::new(
-            TelegramSettingsStore::open(&config.to_string_lossy(), Rc::new(SystemClock))
+            LocalTelegramSettingsStore::open(&config.to_string_lossy(), Arc::new(SystemClock))
                 .await
                 .unwrap(),
         );
-        let settings = SettingsStore::open(
+        let settings = LocalSettingsStore::open(
             &root.path().join("workspace").to_string_lossy(),
-            SettingsStoreOptions::default(),
+            LocalSettingsStoreOptions::default(),
         )
         .await
         .unwrap();

@@ -13,10 +13,10 @@ use garcon_base::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use garcon_stores::{
-    settings::SettingsStore,
+    settings::LocalSettingsStore,
     telegram_settings_store::{
-        TelegramBotIdentity, TelegramLinkResolution, TelegramPendingRecipientLink,
-        TelegramSettingsStore,
+        LocalTelegramSettingsStore, TelegramBotIdentity, TelegramLinkResolution,
+        TelegramPendingRecipientLink,
     },
 };
 use http::{Method, Response, StatusCode};
@@ -55,8 +55,8 @@ pub trait TelegramDelivery {
 #[derive(Clone)]
 pub struct TelegramRouteServices {
     pub delivery: Rc<dyn TelegramDelivery>,
-    pub telegram: Rc<TelegramSettingsStore>,
-    pub settings: Rc<SettingsStore>,
+    pub telegram: Rc<LocalTelegramSettingsStore>,
+    pub settings: Rc<LocalSettingsStore>,
     pub remote_settings: Rc<dyn RemoteSettingsSource>,
     /// Telegram requests that shutdown may cancel before they admit persistence.
     pub requests: TrackedTasks,

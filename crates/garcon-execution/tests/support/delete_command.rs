@@ -27,7 +27,7 @@ use garcon_execution::{
     types::ExecutionOperationResult,
 };
 use garcon_js::{clock::ManualClock, json::Opaque};
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
@@ -87,7 +87,8 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     if mode == "missing" {
         chats.remove_chat(CHAT, ChatRemovalReason::StartCompensation)?;
     }
-    let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default()).await?;
+    let settings =
+        LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default()).await?;
     settings.set_session_name(CHAT, "Synthetic title").await?;
     let ledger = &commands.ledger;
     ledger
@@ -159,9 +160,10 @@ async fn aborts_the_running_session_before_removing_the_chat_from_the_registry()
             ports.running.set(true);
             let commands = commands(root.path(), queue).await;
             let chats = commands.support.chats.clone();
-            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                .await
-                .unwrap();
+            let settings =
+                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                    .await
+                    .unwrap();
             let cleanups = Rc::new(OwnershipFixture {
                 mode: "delete-live".into(),
                 ledger: commands.ledger.clone(),
@@ -221,9 +223,10 @@ async fn deletion_panics_roll_back_a_surviving_chat_but_not_a_removed_one() {
             let (queue, ports) = fixture("delete-panic");
             let commands = commands(root.path(), queue.clone()).await;
             let chats = commands.support.chats.clone();
-            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                .await
-                .unwrap();
+            let settings =
+                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                    .await
+                    .unwrap();
             let cleanups = Rc::new(OwnershipFixture {
                 mode: "delete-panic".into(),
                 ledger: commands.ledger.clone(),
@@ -322,9 +325,10 @@ async fn a_retried_deletion_keeps_its_fence_after_a_rolled_back_one() {
             let root = tempfile::tempdir().unwrap();
             let (queue, _ports) = fixture("delete-fence-race");
             let commands = commands(root.path(), queue).await;
-            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                .await
-                .unwrap();
+            let settings =
+                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                    .await
+                    .unwrap();
             let cleanups = Rc::new(OwnershipFixture {
                 mode: "delete-fence-race".into(),
                 ledger: commands.ledger.clone(),

@@ -41,7 +41,7 @@ async fn rejects_invalid_request_shape() {
                 StatusCode::BAD_REQUEST, refusal("Invalid chat reorder request", "VALIDATION_FAILED"),
             ));
         }
-        assert!(Rc::ptr_eq(&initial,&f.settings.snapshot()));
+        assert!(std::sync::Arc::ptr_eq(&initial,&f.settings.snapshot()));
         assert_eq!(std::fs::read(&config).unwrap(),bytes);
     }).await;
 }
@@ -69,7 +69,7 @@ async fn rejects_invalid_sort_request_shape() {
                     )
                 );
             }
-            assert!(Rc::ptr_eq(&initial, &f.settings.snapshot()));
+            assert!(std::sync::Arc::ptr_eq(&initial, &f.settings.snapshot()));
             assert_eq!(std::fs::read(&config).unwrap(), bytes);
         })
         .await;
@@ -150,7 +150,7 @@ async fn lets_the_locked_registry_callback_observe_a_deletion_after_route_valida
                     refusal("Reference chat not found", "SESSION_NOT_FOUND")
                 )
             );
-            assert!(Rc::ptr_eq(&initial, &f.settings.snapshot()));
+            assert!(std::sync::Arc::ptr_eq(&initial, &f.settings.snapshot()));
             f.list.registry.flush().await.unwrap();
         })
         .await;
@@ -331,7 +331,7 @@ async fn maps_settings_failures_to_an_opaque_internal_error() {
         let (status, body) = f.call(Method::POST,SORT,json!({"sortKey":"activity"})).await;
         assert_eq!(status,500,"{body}");
         assert_eq!(body,json!({"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}));
-        assert!(Rc::ptr_eq(&before,&f.settings.snapshot()));
+        assert!(std::sync::Arc::ptr_eq(&before,&f.settings.snapshot()));
         assert!(path.is_dir());
     }).await;
 }

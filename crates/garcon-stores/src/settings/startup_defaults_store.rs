@@ -5,15 +5,15 @@ use garcon_contract::settings::{ExecutionDefaultsPatch, parse_executor_project_p
 use garcon_js::trim;
 use serde_json::{Map, Value, json};
 
+use super::SettingsChange;
 use super::settings_shared::{optional_string, record};
 use super::startup_recents::{
     dedupe_recent_agent_settings, full_execution_defaults_patch, record_recent_project_path,
     sanitize_execution_defaults, sanitize_recent_agent_setting,
 };
 use super::store::Mutation;
-use super::{SettingsChange, SettingsStore};
 
-impl SettingsStore {
+impl_settings! {
     pub async fn forget_executor(&self, executor_id: &str) -> Result<(), Box<dyn Error>> {
         self.mutate(|settings| {
             if let Some(mut by_executor) =

@@ -20,7 +20,7 @@ use garcon_contract::{
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::{TranscriptReadSignal, TranscriptWatermark};
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::settings::LocalSettingsStore;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -53,7 +53,7 @@ pub struct SelfHandoffCommands {
     pub session: Rc<SessionCommands>,
     pub handoffs: Rc<AgentHandoffService>,
     pub ownership: Rc<AgentOwnershipJournal>,
-    pub settings: Rc<SettingsStore>,
+    pub settings: Rc<LocalSettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub projector: Rc<CommandChatProjection>,
     pub new_ownership_epoch: Option<Rc<dyn Fn() -> String>>,
@@ -208,7 +208,7 @@ struct ContinuationPreparation {
     handoffs: Rc<AgentHandoffService>,
     ownership: Rc<AgentOwnershipJournal>,
     registry: Rc<ChatRegistry>,
-    settings: Rc<SettingsStore>,
+    settings: Rc<LocalSettingsStore>,
     metadata: Rc<MetadataIndex>,
     directory: Rc<AgentDirectory>,
     source: Option<ChatRegistryEntry>,

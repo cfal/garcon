@@ -293,7 +293,7 @@ pub(crate) async fn fixture(
         garcon_js::date_parse::date_parse(AT).unwrap(),
     ));
     let registry = ChatRegistry::open(root).await.unwrap();
-    let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
+    let settings = LocalSettingsStore::open(root.to_str().unwrap(), Default::default())
         .await
         .unwrap();
     let ownership = AgentOwnershipJournal::open(
