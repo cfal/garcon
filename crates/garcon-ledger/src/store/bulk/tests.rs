@@ -62,6 +62,114 @@ fn managed_row(id: usize) -> LedgerRowDraft {
     }
 }
 
+fn stage_input<'a>(name: &str, rows: &'a [LedgerRowDraft]) -> StageViewInput<'a> {
+    StageViewInput {
+        view_id: transcript_view_id(name).unwrap(),
+        content_start_ordinal: 1,
+        rows,
+    }
+}
+
+async fn seed_empty(
+    store: &Rc<TranscriptLedgerStore>,
+    key: &LedgerKey,
+    name: &str,
+) -> TranscriptView {
+    store
+        .seed_current_view(
+            key,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(name).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn managed_discard_waits_for_the_last_serving_pin_without_reserving_a_checkout() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        let old = seed_empty(&store, &key, "old").await;
+        let mut staged = store.stage_view_for_key(&key, &old.view_id, stage_input("new", &[managed_row(1)]), None).await.unwrap();
+        let serving = store.pin_installed(&key).unwrap();
+        store.replace_managed_current_view(&mut staged, &serving).unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(store.current_rows("ledger").unwrap().len(), 1);
+        drop(store.pin_installed(&key).expect("waiting discard must not fence an active producer"));
+        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let old_exists = || db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM transcript_views WHERE view_id = 'old' AND status = 'staging')",
+            [], |row| row.get::<_, bool>(0)).unwrap();
+        assert!(old_exists(), "discard may not take an active producer's writer");
+        drop(serving);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while old_exists() { tokio::task::yield_now().await; }
+        }).await.expect("retained ID must not block its own discard");
+        drop(db);
+        store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+#[ignore = "runs alone with the shared serving recorder"]
+async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
+    use crate::storage_gate::{IoKind, Recorder, hold_io_for_test};
+    use std::time::Duration;
+
+    let wait = Duration::from_secs(10);
+    tokio::task::LocalSet::new().run_until(async {
+        let recorder = Recorder::shared();
+        let _loop_marker = recorder.mark_controller_loop();
+        let root = tempfile::tempdir().unwrap();
+        let directory = crate::directories::ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(&directory, Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        let healthy = store.register_chat_key("healthy").unwrap();
+        let old = seed_empty(&store, &key, "old").await;
+        let other = seed_empty(&store, &healthy, "healthy").await;
+        let path = std::path::Path::new(&directory).join("ledger/ledger.sqlite");
+        let mut hold = hold_io_for_test(IoKind::BulkStage, path.clone()).unwrap();
+        let rows: Vec<_> = (0..501).map(managed_row).collect();
+        let mut stage = Box::pin(store.stage_view_for_key(&key, &old.view_id, stage_input("same-view-id", &rows), None));
+        tokio::select! {
+            result = &mut stage => panic!("replacement settled before the held transaction: {:?}", result.err()),
+            entered = tokio::time::timeout(wait, hold.entered()) => { entered.unwrap().unwrap(); }
+        }
+        let db = Connection::open(path).unwrap();
+        let committed: i64 = db.query_row(
+            "SELECT count(*) FROM transcript_rows WHERE view_id = 'same-view-id'",
+            [], |row| row.get(0)).unwrap();
+        assert_eq!(committed, 0, "held SQL must not expose a partial batch");
+        assert_eq!(store.existing_current_view("ledger").unwrap(), Some(old));
+        drop(db);
+        let pin = store.pin_installed(&healthy).unwrap();
+        assert_eq!(store.append("healthy", &other.view_id, &[managed_row(0)]).unwrap()[0].ordinal, 1);
+        drop(pin);
+
+        drop(stage);
+        let mut delete = Box::pin(store.delete_chat(&key));
+        assert!(futures::poll!(&mut delete).is_pending());
+        assert!(store.reserve_prospective_chat("ledger").await.is_err());
+        hold.release();
+        tokio::time::timeout(wait, delete).await.unwrap().unwrap();
+        let fresh = store.register_chat_key("ledger").unwrap();
+        assert_ne!(key, fresh);
+        let view = seed_empty(&store, &fresh, "same-view-id").await;
+        assert_eq!(store.existing_current_view("ledger").unwrap(), Some(view));
+        let [receipt] = <[_; 1]>::try_from(recorder.take_io()).ok().unwrap();
+        assert_eq!(receipt.kind, IoKind::BulkStage);
+        assert!(!receipt.entered_on_loop);
+        assert!(receipt.success);
+        store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
     fn seed(rows: &[LedgerRowDraft]) -> InitializeViewInput<'_> {
@@ -88,7 +196,7 @@ async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
         let view = store.seed_current_view(&key, seed(&rows)).await.unwrap();
         let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
         let mut query = db.prepare("SELECT ordinal,client_message_id FROM transcript_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
-        let persisted = query.query_map([view.view_id.as_str()], |row| Ok((row.get::<_, usize>(0)?, row.get::<_, String>(1)?)))
+        let persisted = query.query_map([view.view_id.as_str()], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
             .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
         assert_eq!(persisted, (0..501).map(|id| (id + 1, format!("client-{id}"))).collect::<Vec<_>>());
         let invalid = [managed_row(0), managed_row(0)];
@@ -132,9 +240,12 @@ async fn managed_stage_sql_failure_keeps_its_typed_cause_and_the_old_view() {
                     entry
                         .db
                         .authorizer(Some(|context: AuthContext<'_>| match context.action {
-                            AuthAction::Transaction {
-                                operation: TransactionOperation::Commit,
-                            } => Authorization::Deny,
+                            AuthAction::Transaction { operation } => match operation {
+                                TransactionOperation::Begin | TransactionOperation::Rollback => {
+                                    Authorization::Allow
+                                }
+                                _ => Authorization::Deny,
+                            },
                             _ => Authorization::Allow,
                         }))?;
                     Ok(())
