@@ -192,9 +192,7 @@ fn move_orphan_to_trash(root: &Path, chat_id: &str) -> io::Result<bool> {
         return Ok(false);
     };
     if kind.is_dir() {
-        if let Some(target) = rename_chat_to_trash(root, chat_id)? {
-            remove_deleted(&target);
-        }
+        return Ok(rename_chat_to_trash(root, chat_id)?.is_some());
     } else if kind.is_symlink() {
         ignore_missing(unlink_non_directory(&path, kind))?;
     } else {
