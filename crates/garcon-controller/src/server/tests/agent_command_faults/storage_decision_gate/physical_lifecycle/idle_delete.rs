@@ -92,10 +92,8 @@ async fn exercise(refuse_close: bool) {
     assert!(matches!(gate.store.pin_installed(&key), Err(error)
         if error.downcast_ref() == Some(&LedgerAdmissionError::CheckoutBusy)));
 
-    let mut deleting = Box::pin(
-        gate.client
-            .exchange("DELETE", "chats", json!({"chatId": CHAT})),
-    );
+    let client = gate.client.clone();
+    let mut deleting = Box::pin(client.exchange("DELETE", "chats", json!({"chatId": CHAT})));
     let escaped = tokio::select! {
         biased;
         result = &mut deleting => Some(result),
