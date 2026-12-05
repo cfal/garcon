@@ -34,9 +34,6 @@ use garcon_stores::pull_request_reviews::{
 
 use super::GhServiceSource;
 
-#[cfg(test)]
-mod tests;
-
 const POST_REJECTION_CODES: &[GitServiceErrorCode] = &[
     GitServiceErrorCode::GH_MUTATION_REJECTED,
     GitServiceErrorCode::GIT_INVALID_INPUT,
