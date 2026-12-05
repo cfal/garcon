@@ -156,7 +156,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-ledger --lib blocking_store::tests:: | tee "$RUNNER_TEMP/blocking-store.log"
-          grep -q '^test result: ok\. 22 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/blocking-store.log"
+          grep -q '^test result: ok\. 25 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/blocking-store.log"
 
       - name: Test PTY thread start failures
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
