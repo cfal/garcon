@@ -291,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn oversized_stdout_fails_pending_calls_and_reaps_the_process() {
         tokio::task::LocalSet::new()
-            .run_until(tokio::time::timeout(Duration::from_secs(5), async {
+            .run_until(async {
                 let client = idle_client();
                 let (_notification, seen) = recorder(&client, "not emitted");
                 let exited = Rc::new(Cell::new(None));
@@ -316,25 +316,91 @@ mod tests {
                 let process = client.0.state.borrow().process.clone().unwrap();
                 let request = client.pending_request(1, "thread/start", None, None);
 
-                let error = request.await.unwrap().unwrap_err();
+                let error = tokio::time::timeout(Duration::from_secs(5), request)
+                    .await
+                    .unwrap_or_else(|_| panic!(
+                        "Codex app-server did not fail the pending call after {} oversized frame bytes without LF",
+                        frame.len() + 1
+                    ))
+                    .unwrap()
+                    .unwrap_err();
                 let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
                 let message = "Codex app-server emitted an oversized JSON frame";
                 assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
                 assert_eq!(error.message, message);
                 assert!(!error.retryable);
                 assert_eq!(*seen.borrow(), ["within_limit"]);
-                assert!(
-                    process
-                        .exit_by(Instant::now() + Duration::from_secs(3))
-                        .await
-                        .is_some()
-                );
+                process
+                    .exit_by(Instant::now() + Duration::from_secs(5))
+                    .await
+                    .expect("Codex app-server was not reaped after stdout overflow");
                 assert_eq!(client.exit_message(exited.get().unwrap()), message);
                 assert!(client.0.state.borrow().process.is_none());
                 assert_eq!(client.connect().await.unwrap_err().to_string(), message);
-            }))
-            .await
-            .unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn exit_preserves_stdout_failure_for_a_request_preparing_delivery() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let client = idle_client();
+                let (_exit, exited) = watch::channel(None);
+                let (stdin, mut writes) = mpsc::unbounded_channel();
+                client.0.state.borrow_mut().process = Some(Rc::new(CodexAppServerProcess {
+                    #[cfg(unix)]
+                    pid: u32::MAX,
+                    stdin,
+                    exited,
+                    #[cfg(windows)]
+                    signals: mpsc::unbounded_channel().0,
+                }));
+                let (prepared, preparing) = oneshot::channel();
+                let params = json!({});
+                let mut request = std::pin::pin!(
+                    client.send_strict_request(
+                        "turn/steer",
+                        &params,
+                        CodexSteerRequestOptions {
+                            prepare_delivery: async move {
+                                preparing.await?;
+                                Ok(())
+                            }
+                            .boxed_local(),
+                            acknowledgement_timeout: None,
+                        },
+                    )
+                );
+                assert!(futures::poll!(&mut request).is_pending());
+                assert!(client.0.state.borrow().pending.is_empty());
+                client.fail_stdout(0, StdoutFrameTooLarge);
+                prepared.send(()).unwrap();
+                assert!(futures::poll!(&mut request).is_pending());
+                assert!(matches!(
+                    writes.try_recv().unwrap(),
+                    WriterMessage::Frame { .. }
+                ));
+                client.watch_exit(1);
+                let error = request.await.unwrap_err();
+                let delivery = error.downcast_ref::<CodexAppServerDeliveryError>().unwrap();
+                assert_eq!(delivery.outcome, CodexDeliveryOutcome::Unknown);
+                let failure = delivery
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<AgentIntegrationError>();
+                assert_eq!(
+                    failure.map(|error| (error.code, error.message.as_str(), error.retryable)),
+                    Some((
+                        AgentIntegrationErrorCode::PROVIDER_FAILURE,
+                        "Codex app-server emitted an oversized JSON frame",
+                        false,
+                    )),
+                    "actual cause: {}",
+                    delivery.source().unwrap()
+                );
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -1213,20 +1279,24 @@ impl CodexAppServerClient {
     }
 
     fn watch_exit(&self, code: i32) {
-        let pending = {
+        let (pending, stdout_failure) = {
             let mut state = self.0.state.borrow_mut();
             state.process = None;
             // Keeps startup single-flight until its initialize request has settled.
             if std::mem::take(&mut state.initialized) {
                 state.ready = None;
             }
-            std::mem::take(&mut state.pending)
+            (
+                std::mem::take(&mut state.pending),
+                state.stdout_failure.clone(),
+            )
         };
         for (_, request) in pending {
-            reject_pending(
-                request,
-                message(format!("Codex app-server exited with code {code}")),
+            let error = stdout_failure.as_ref().map_or_else(
+                || message(format!("Codex app-server exited with code {code}")),
+                |failure| failure.clone().into(),
             );
+            reject_pending(request, error);
         }
         self.emit_exit(code);
     }

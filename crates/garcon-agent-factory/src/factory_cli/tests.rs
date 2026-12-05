@@ -142,9 +142,15 @@ async fn oversized_stdout_drains_accepted_events_then_fails_and_reaps() {
         stdout.write_all(frame).await.unwrap();
         stdout.write_all(b"\n").await.unwrap();
         stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
-        runtime
-            .read_stdout(session, turn.clone(), child.clone(), read, frame.len())
-            .await;
+        timeout(
+            Duration::from_secs(5),
+            runtime.read_stdout(session, turn.clone(), child.clone(), read, frame.len()),
+        )
+        .await
+        .unwrap_or_else(|_| panic!(
+            "Factory CLI did not refuse the oversized frame after {} bytes without LF",
+            frame.len() + 1
+        ));
         assert!(matches!(
             fixture.events.borrow().as_slice(),
             [

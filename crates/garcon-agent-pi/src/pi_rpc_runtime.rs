@@ -809,6 +809,9 @@ impl PiRpcRuntime {
             prompt_frame.insert("images".to_owned(), serde_json::to_value(prompt.images)?);
         }
         assert_pi_execution_open(request)?;
+        client
+            .check_stdout()
+            .map_err(|error| provider_failure(error.to_string()))?;
         mark_pi_execution_started(request).await?;
         client
             .check_stdout()

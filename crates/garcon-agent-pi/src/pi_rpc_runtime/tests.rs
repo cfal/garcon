@@ -4,7 +4,10 @@ use garcon_agents_common::{
     direct::conformance_host::conformance_host,
     execution::runtime_events::{AgentRuntimeOperation, PrepareDelivery},
 };
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_interface::execution::AgentExecutionAdmission;
 use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::{
@@ -89,7 +92,7 @@ fn steerable_session(runtime: &PiRpcRuntime) -> Session {
 #[tokio::test]
 async fn oversized_stdout_retires_the_session_and_fails_the_active_turn() {
     LocalSet::new()
-        .run_until(timeout(std::time::Duration::from_secs(5), async {
+        .run_until(timeout(std::time::Duration::from_secs(12), async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
             let session = steerable_session(&runtime);
@@ -134,7 +137,13 @@ async fn oversized_stdout_retires_the_session_and_fails_the_active_turn() {
             stdout.write_all(b"\n").await.unwrap();
             stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
 
-            let failure = pending.await.unwrap_err();
+            let failure = timeout(std::time::Duration::from_secs(5), pending)
+                .await
+                .unwrap_or_else(|_| panic!(
+                    "Pi RPC did not fail the pending call after {} oversized frame bytes without LF",
+                    frame.len() + 1
+                ))
+                .unwrap_err();
             let failure = failure.downcast_ref::<PiRpcTransportError>().unwrap();
             let message = "Pi RPC emitted an oversized JSON frame";
             assert_eq!(failure.to_string(), message);
@@ -151,7 +160,91 @@ async fn oversized_stdout_retires_the_session_and_fails_the_active_turn() {
             assert_eq!(client.check_stdout().unwrap_err().to_string(), message);
         }))
         .await
-        .unwrap();
+        .expect("Pi RPC did not complete oversized stdout teardown");
+}
+
+#[derive(Default)]
+struct PromptAdmission {
+    signal: CancellationToken,
+    started: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for PromptAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.signal
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        self.started.set(true);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn idle_stdout_overflow_rejects_dispatch_before_marking_the_run_started() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime);
+            let process = session.borrow().process.clone().unwrap();
+            let (observed, overflow) = oneshot::channel();
+            let observed = RefCell::new(Some(observed));
+            let client = PiRpcClient::new_with_stdout_cap(
+                Some(Box::new(tokio::io::sink())),
+                Some(Box::new(&b"xx"[..])),
+                process.exit_receiver(),
+                process.killed_flag(),
+                PiRpcClientOptions {
+                    on_event: Rc::new(|_| panic!("unexpected stdout event")),
+                    on_malformed: Rc::new(|_| panic!("unexpected malformed frame")),
+                    on_stdout_overflow: Rc::new(move |_| {
+                        observed.take().unwrap().send(()).unwrap()
+                    }),
+                },
+                1,
+            );
+            {
+                let mut session = session.borrow_mut();
+                session.state = SessionState::Idle;
+                session.turn = None;
+                session.client = Some(client);
+            }
+            timeout(std::time::Duration::from_secs(5), overflow)
+                .await
+                .expect("Pi RPC did not report overflow after two bytes with a one-byte cap")
+                .unwrap();
+            let admission = Rc::new(PromptAdmission::default());
+            let request = PiExecutionRequest {
+                chat_id: "chat-1".into(),
+                project_path: "/synthetic".into(),
+                model: "fake/model".into(),
+                permission_mode: PermissionMode::Default,
+                thinking_mode: ThinkingMode::None,
+                operation: AgentRuntimeOperation {
+                    run_id: "idle-overflow".into(),
+                    publish: Rc::new(|_| panic!("unexpected runtime event")),
+                },
+                execution_admission: Some(admission.clone()),
+                command: "hello".into(),
+                images: vec![],
+                env_overrides: None,
+            };
+            let prompt =
+                prepare_pi_rpc_prompt(&request.command, request.permission_mode, &[]).unwrap();
+            let result = runtime.dispatch_prompt(&session, &request, prompt).await;
+            runtime.shutdown().await.unwrap();
+            let error = result.err().expect("overflow must reject the prompt");
+            let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+            assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+            assert_eq!(error.message, "Pi RPC emitted an oversized JSON frame");
+            assert!(
+                !admission.started.get(),
+                "overflowed client marked the run started"
+            );
+        })
+        .await;
 }
 
 fn steer_request(

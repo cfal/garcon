@@ -130,7 +130,7 @@ fn active_turn(runtime: &AmpCliRuntime, id: &str, publish: Rc<dyn Fn(AgentRuntim
 #[tokio::test]
 async fn oversized_stdout_fails_the_turn_and_reaps_the_child() {
     LocalSet::new()
-        .run_until(timeout(Duration::from_secs(5), async {
+        .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let runtime = make_runtime(root.path());
             let events = Rc::new(RefCell::new(Vec::new()));
@@ -159,9 +159,15 @@ async fn oversized_stdout_fails_the_turn_and_reaps_the_child() {
             stdout.write_all(frame).await.unwrap();
             stdout.write_all(b"\n").await.unwrap();
             stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
-            runtime
-                .read_stdout(session.clone(), turn.clone(), child.clone(), read, frame.len())
-                .await;
+            timeout(
+                Duration::from_secs(5),
+                runtime.read_stdout(session, turn.clone(), child.clone(), read, frame.len()),
+            )
+            .await
+            .unwrap_or_else(|_| panic!(
+                "Amp CLI did not refuse the oversized frame after {} bytes without LF",
+                frame.len() + 1
+            ));
             assert!(matches!(
                 events.borrow().as_slice(),
                 [
@@ -172,10 +178,12 @@ async fn oversized_stdout_fails_the_turn_and_reaps_the_child() {
             ));
             assert!(turn.completed.is_cancelled());
             assert!(turn.source_retired.get());
-            child.wait().await.unwrap();
-        }))
-        .await
-        .unwrap();
+            timeout(Duration::from_secs(5), child.wait())
+                .await
+                .expect("Amp CLI child was not reaped after stdout overflow")
+                .unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
