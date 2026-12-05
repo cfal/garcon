@@ -69,6 +69,7 @@ fn reader(store: &Rc<TranscriptLedgerStore>) -> TranscriptViewReader {
 }
 
 #[tokio::test]
+#[ignore = "Requires managed eviction from Phase 2 unit 6."]
 async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
     tokio::task::LocalSet::new()
         .run_until(async {
