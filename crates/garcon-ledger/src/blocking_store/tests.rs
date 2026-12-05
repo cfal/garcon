@@ -178,7 +178,7 @@ impl LedgerOpener {
         self.probes.submitted.load(Ordering::SeqCst)
     }
 
-    fn panic_in_next_close(&self) {
+    pub(crate) fn panic_in_next_close(&self) {
         self.probes.close_panic.store(true, Ordering::SeqCst);
     }
 }
