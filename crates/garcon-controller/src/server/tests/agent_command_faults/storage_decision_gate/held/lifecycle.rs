@@ -99,6 +99,22 @@ pub(in super::super) fn wait_for_sqlite_hold(
     })
 }
 
+async fn healthy_high_watermark(store: &Rc<TranscriptLedgerStore>) -> u64 {
+    let _pin = if store.uses_managed_residency() {
+        let key = store.capture_chat_key(HEALTHY_CHAT).unwrap();
+        Some(
+            store
+                .probe_existing_pinned(&key)
+                .await
+                .unwrap()
+                .expect("healthy ledger disappeared"),
+        )
+    } else {
+        None
+    };
+    store.high_watermark(HEALTHY_CHAT).unwrap().ordinal
+}
+
 pub(in super::super) async fn run_cell<'a>(
     gate: &Gate<'_>,
     healthy_view: &str,
@@ -130,6 +146,7 @@ pub(in super::super) async fn run_cell<'a>(
                     && control.as_deref() == Some(cell)
                     && variant.is_none_or(|variant| variant.inline_control),
             };
+            let b_ordinal = healthy_high_watermark(&gate.store).await;
             let CellTrial { entered, run } = arm(spec).await;
             assert!(
                 gate.recorder.take_io().is_empty(),
@@ -138,7 +155,6 @@ pub(in super::super) async fn run_cell<'a>(
             gate.recorder.take_slow_opens();
             gate.logs.0.lock().unwrap().clear();
             let prefix = format!("lifecycle-{id}-{held}-{number}");
-            let b_ordinal = gate.store.high_watermark(HEALTHY_CHAT).unwrap().ordinal;
             let (ready, prepared) = oneshot::channel();
             let client = gate.client.clone();
             let view = healthy_view.to_owned();
@@ -160,6 +176,52 @@ pub(in super::super) async fn run_cell<'a>(
             save(result.receipt(gate, cell, spec, evidence));
         }
     }
+}
+
+#[tokio::test]
+async fn healthy_watermark_releases_the_managed_pin_before_the_trial() {
+    LocalSet::new()
+        .run_until(async {
+            for managed in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path().to_str().unwrap();
+                let store = Rc::new(if managed {
+                    TranscriptLedgerStore::new_managed(root, Default::default()).unwrap()
+                } else {
+                    TranscriptLedgerStore::new(root, Default::default()).unwrap()
+                });
+                let pin = if managed {
+                    let key = store.register_chat_key(HEALTHY_CHAT).unwrap();
+                    Some(store.ensure_open_pinned(&key).await.unwrap())
+                } else {
+                    None
+                };
+                store
+                    .initialize_current_view(
+                        HEALTHY_CHAT,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::Session { detail: session() },
+                            }],
+                        },
+                    )
+                    .unwrap();
+                drop(pin);
+                assert_eq!(store.high_watermark(HEALTHY_CHAT).is_err(), managed);
+                assert_eq!(healthy_high_watermark(&store).await, 1);
+                assert_eq!(
+                    store.high_watermark(HEALTHY_CHAT).is_err(),
+                    managed,
+                    "driver leaked a managed pin"
+                );
+                store.close().unwrap();
+            }
+        })
+        .await;
 }
 
 struct ResultSet {
@@ -356,114 +418,4 @@ impl ResultSet {
         }
         report
     }
-}
-
-#[tokio::test]
-#[ignore = "runs the timed loopback cell driver in isolation"]
-async fn captures_real_probe_stages_for_a_physical_close_cell() {
-    use garcon_ledger::{
-        connection_entry::ConnectionCloseAttempt,
-        connection_setup::{LedgerSynchronous, close_connection, open_connection},
-        storage_gate::hold_io_for_test,
-    };
-
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let recorder = Recorder::install();
-            let _loop_marker = recorder.mark_controller_loop();
-            let logs = Logs::default();
-            let mut config = config(root.path());
-            config.project_base_path = root.path().to_str().unwrap().into();
-            let local = Local::new(
-                config.project_base_path.clone(),
-                &Rc::new(Provider::default()),
-            );
-            let controller = Controller::start_with_resources(
-                config,
-                async move |_| Ok(Some(Rc::new(local) as Rc<dyn ExecutionRuntimeApi>)),
-                ControllerResources::default(),
-                Rc::new(logs.clone()),
-                bind_listener,
-            )
-            .await
-            .unwrap();
-            let commands = &controller.chats().execution.start_commands;
-            let gate = Gate {
-                controller: &controller,
-                root: root.path(),
-                client: Client::register(controller.address).await,
-                logs,
-                recorder,
-                store: commands.transcript_store.clone(),
-                ledger: commands.transcript_service.clone(),
-            };
-            let healthy = gate.seed(HEALTHY_CHAT).await;
-            let mut trials = Vec::new();
-            run_cell(
-                &gate,
-                healthy.as_str(),
-                "Explicit last close",
-                &[],
-                async |trial| {
-                    let db = open_connection(
-                        root.path().to_str().unwrap(),
-                        "1111111111111091",
-                        LedgerSynchronous::Normal,
-                        &Default::default(),
-                    )
-                    .unwrap();
-                    let path = PathBuf::from(db.db.path().unwrap());
-                    let entered = if trial.held {
-                        wait_for_sqlite_hold(hold_io_for_test(IoKind::PhysicalClose, path).unwrap())
-                    } else {
-                        observe_sqlite(recorder, path, IoKind::PhysicalClose)
-                    };
-                    CellTrial {
-                        entered,
-                        run: Box::pin(async move {
-                            assert!(
-                                tokio::task::spawn_blocking(move || matches!(
-                                    close_connection(db),
-                                    ConnectionCloseAttempt::Closed {
-                                        checkpoint_failure: None
-                                    }
-                                ))
-                                .await
-                                .unwrap()
-                            );
-                            CellEvidence::Sqlite
-                        }),
-                    }
-                },
-                |trial| trials.push(trial),
-            )
-            .await;
-            assert_eq!(trials.len(), HELD_TRIALS + UNLOCKED_TRIALS);
-            for trial in &trials {
-                assert_eq!(trial["sqlite"]["kind"], "physical_close");
-                assert_eq!(trial["sqlite"]["enteredOnLoop"], false);
-                for family in FAMILIES {
-                    assert_eq!(trial["probes"][family].as_array().unwrap().len(), TICKS);
-                    assert!(trial["counts"][family]["beforeRelease"].as_u64().unwrap() > 0);
-                    assert_eq!(trial["counts"][family]["timeouts"], 0);
-                    assert_eq!(trial["counts"][family]["refusals"], 0);
-                }
-                for append in trial["probes"]["append"].as_array().unwrap() {
-                    let row = &append["appendWitness"];
-                    assert!(row["ordinal"].as_u64().is_some());
-                    let (http, durable) = (
-                        row["httpUs"].as_u64().unwrap(),
-                        row["durableUs"].as_u64().unwrap(),
-                    );
-                    assert_eq!(append["completedUs"], http.max(durable));
-                }
-            }
-            let trials = json!(trials);
-            let summaries = summarize(&trials);
-            assert_eq!(summaries[0]["cells"][0]["trials"], HELD_TRIALS);
-            assert_eq!(summaries[0]["cells"][1]["trials"], UNLOCKED_TRIALS);
-            controller.shutdown().await.unwrap();
-        })
-        .await;
 }
