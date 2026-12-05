@@ -238,7 +238,7 @@ async fn staged_cutover_and_storage_match_bun_in_both_directions() {
             let old = transcript_view_id("old").unwrap();
             let replacement = transcript_view_id("replacement").unwrap();
             let old_rows = notices(4501, "old");
-            let mut seed = std::pin::pin!(store.seed_current_view(
+            let mut seed = std::pin::pin!(store.seed_current_view_unmanaged(
                 "ledger",
                 InitializeViewInput {
                     view_id: Some(old.clone()),
@@ -370,7 +370,7 @@ async fn closing_during_seed_leaves_a_clean_uninitialized_ledger_on_reopen() {
     let before_close = store(root);
     let abandoned = transcript_view_id("abandoned").unwrap();
     let rows = notices(501, "seed");
-    let mut seed = std::pin::pin!(before_close.seed_current_view(
+    let mut seed = std::pin::pin!(before_close.seed_current_view_unmanaged(
         "ledger",
         InitializeViewInput {
             view_id: Some(abandoned),
@@ -411,7 +411,7 @@ async fn dropping_a_suspended_seed_or_stage_allows_eviction_to_reclaim_its_rows(
             let mut operation = std::pin::pin!(async {
                 if seeding {
                     store
-                        .seed_current_view(
+                        .seed_current_view_unmanaged(
                             "ledger",
                             InitializeViewInput {
                                 view_id: Some(abandoned.clone()),

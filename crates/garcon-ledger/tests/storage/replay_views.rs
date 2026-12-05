@@ -56,7 +56,7 @@ async fn tail_scan_rejects_same_id_recreation_between_pages() {
     initialize(&store, "ledger", view.as_str(), &rows);
     let mut scan = std::pin::pin!(store.scan_rows_after("ledger", &view, 0, |_| {}));
     assert!(futures::poll!(scan.as_mut()).is_pending());
-    store.delete_chat("ledger").unwrap();
+    store.delete_chat_unmanaged("ledger").unwrap();
     initialize(&store, "ledger", view.as_str(), &rows);
     assert!(matches!(
         scan.await.unwrap_err().downcast_ref(),
@@ -220,7 +220,7 @@ async fn anchor_replay_and_prefix_pages_match_bun_on_both_writers() {
     let native_root = tempfile::tempdir().unwrap();
     let native = store(native_root.path());
     native
-        .seed_current_view(
+        .seed_current_view_unmanaged(
             "ledger",
             InitializeViewInput {
                 view_id: Some(transcript_view_id("read-interop").unwrap()),

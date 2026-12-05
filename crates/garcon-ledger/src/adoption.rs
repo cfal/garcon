@@ -283,7 +283,7 @@ impl<C> TranscriptAdoptionService<C> {
         let view = self
             .options
             .store
-            .seed_current_view(
+            .seed_current_view_unmanaged(
                 chat_id,
                 InitializeViewInput {
                     view_id: None,

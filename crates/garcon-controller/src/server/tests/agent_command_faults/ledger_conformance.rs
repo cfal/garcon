@@ -209,7 +209,7 @@ async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_i
             );
             let (status, peer) = read_history(&f, PEER, false).await;
             assert_eq!(status, 200, "{peer}");
-            f.store.delete_chat(CHAT).unwrap();
+            f.store.delete_chat_unmanaged(CHAT).unwrap();
 
             let patch = |segments| ChatRegistryPatch {
                 carry_over_segments: Some(segments),

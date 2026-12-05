@@ -1203,6 +1203,6 @@ struct OwnershipTranscript {
 impl OwnershipLedger for OwnershipTranscript {
     async fn delete_chat(&self, chat_id: &str) -> ExecutorResult<()> {
         self.ledger.close_chat(chat_id)?;
-        self.store.delete_chat(chat_id)
+        self.store.delete_chat_unmanaged(chat_id)
     }
 }
