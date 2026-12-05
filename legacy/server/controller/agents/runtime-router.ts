@@ -524,17 +524,6 @@ export class AgentRuntimeRouter {
     });
   }
 
-  getRunningSessions(): Record<string, Array<{ id: string; [key: string]: unknown }>> {
-    const result: Record<string, Array<{ id: string; [key: string]: unknown }>> = {};
-    const activeChatIds = this.#ledger.activeChatIds();
-    for (const integration of this.#directory.list()) {
-      result[integration.descriptor.id] = activeChatIds
-        .filter((chatId) => this.#registry.getChat(chatId)?.agentId === integration.descriptor.id)
-        .map((chatId) => ({ id: chatId, status: 'running' }));
-    }
-    return result;
-  }
-
   getRunningChatIdsSnapshot(): string[] {
     return [...this.#ledger.activeChatIds()].sort();
   }

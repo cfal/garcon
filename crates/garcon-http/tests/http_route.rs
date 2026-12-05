@@ -1291,7 +1291,6 @@ async fn native_routes_cover_the_original_inventory() {
             "PUT /api/v1/chats/parent",
             "PUT /api/v1/chats/tags",
             "GET /api/v1/chats/turn-receipt",
-            "GET /api/v1/chats/running",
             "GET /api/v1/chats/validate-start",
             "POST /api/v1/chats/lookup-native-session",
             "POST /api/v1/chats/permissions/decision",

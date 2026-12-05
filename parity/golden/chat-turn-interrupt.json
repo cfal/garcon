@@ -177,42 +177,6 @@
       "noise": []
     },
     {
-      "name": "running-after-interrupt",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "sessions": {
-              "amp": [],
-              "antigravity": [],
-              "claude": [],
-              "codex": [],
-              "cursor": [],
-              "direct-anthropic-compatible": [],
-              "direct-openai-compatible": [],
-              "direct-openai-responses-compatible": [],
-              "factory": [],
-              "opencode": [],
-              "pi": [],
-              "shell": []
-            }
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "GET",
-          "path": "/api/v1/chats/running"
-        },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
       "name": "disk-snapshot",
       "expected": {
         "directories": {

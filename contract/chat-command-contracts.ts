@@ -534,10 +534,6 @@ export interface ProjectPathPatchResponse {
   previousProjectPath: string;
 }
 
-export interface RunningChatsResponse {
-  sessions: Record<string, Array<{ id: string; [key: string]: unknown }>>;
-}
-
 export function parseStartChatCommandRequest(value: unknown): StartChatCommandRequest {
   const body = requestRecord(value);
   rejectQuestionReply(body);
