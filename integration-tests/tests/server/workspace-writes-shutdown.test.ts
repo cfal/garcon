@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ChatListResponse } from '../../../contract/chat-list.js';
-import { CHAT_REGISTRY_VERSION } from '../../../legacy/server/controller/chats/registry-contracts.js';
+import { CHAT_REGISTRY_VERSION, type ChatRegistryEntry } from '../../../legacy/server/controller/chats/registry-contracts.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../../legacy/server/controller/migrations/index.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { spawnCli } from '../../support/cli-fixture.js';
@@ -96,8 +96,13 @@ for (const topology of ['in-process', 'remote-controller-dials', 'remote-executo
     let shutdown: Promise<void> | undefined;
     let pending: ReturnType<typeof cli> | undefined;
     try {
-      const entry = () => ({ executorId: 'local', agentId: 'codex', projectPath: dirs.project, model: '',
-        agentOwnershipEpoch: crypto.randomUUID(), agentSettingsById: {}, carryOverSegments: [], parentChatId: null, lineage: null });
+      const entry = (): ChatRegistryEntry => ({
+        executorId: 'local', agentId: 'codex', projectPath: dirs.project, model: '',
+        nativeSession: null, agentSessionId: null, agentOwnershipEpoch: crypto.randomUUID(), agentSettingsById: {}, tags: [],
+        permissionMode: 'default', thinkingMode: 'none', carryOverSegments: [], nativeSeedReceipt: null,
+        carryOverMigrationQuarantine: null, pendingPreambleBoundary: null,
+        preambleSelection: { revision: 0, orderedPreambleIds: [] }, parentChatId: null, lineage: null,
+      });
       const registry = join(dirs.workspace, 'chats.json');
       await writeFile(registry, JSON.stringify({ version: CHAT_REGISTRY_VERSION, sessions: { [child]: entry(), [parent]: entry() } }));
       await writeFile(join(dirs.workspace, 'workspace-version.json'), JSON.stringify({ version: CURRENT_WORKSPACE_VERSION }));
