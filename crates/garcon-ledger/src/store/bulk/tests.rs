@@ -13,6 +13,37 @@ use crate::{
 };
 
 #[tokio::test]
+async fn managed_seed_refuses_before_opening_or_creating_a_ledger() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap(),
+    );
+    let key = store.register_chat_key("ledger").unwrap();
+    let input = || InitializeViewInput {
+        view_id: None,
+        content_start_ordinal: 1,
+        rows: &[],
+    };
+
+    let keyed = store.seed_current_view(&key, input()).await.unwrap_err();
+    let unmanaged = store
+        .seed_current_view_unmanaged("ledger", input())
+        .await
+        .unwrap_err();
+    for error in [keyed, unmanaged] {
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&LedgerAdmissionError::SeedUnavailable)
+        );
+    }
+    assert!(!root.path().join("ledger").exists());
+}
+
+#[tokio::test]
 async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_rollback() {
     for seed in [false, true] {
         for fail_rollback in [false, true] {
@@ -80,7 +111,7 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
             ];
             let failure = if seed {
                 store
-                    .seed_current_view(
+                    .seed_current_view_unmanaged(
                         "ledger",
                         InitializeViewInput {
                             view_id: Some(work),

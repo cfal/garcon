@@ -214,7 +214,7 @@ async fn native_activity_scans_a_long_excluded_suffix() {
     let mut rows = vec![cases().remove(0)];
     rows.extend((0..20_000).map(ignored));
     store
-        .seed_current_view(
+        .seed_current_view_unmanaged(
             "suffix",
             InitializeViewInput {
                 view_id: Some(transcript_view_id(VIEW).unwrap()),
