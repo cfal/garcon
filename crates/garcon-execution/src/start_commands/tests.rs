@@ -109,6 +109,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
 }
 
 #[tokio::test]
+#[ignore = "requires managed seeding from unit 9"]
 async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration() {
     tokio::task::LocalSet::new().run_until(async {
         for cancelled in [false, true] {

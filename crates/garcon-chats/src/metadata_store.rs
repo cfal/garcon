@@ -49,6 +49,7 @@ const METADATA_VERSION: u64 = 1;
 const METADATA_FILE: &str = "chat-metadata.json";
 
 type BoxError = Box<dyn Error>;
+type PreviewAdmission = LocalBoxFuture<'static, Result<Option<LedgerPin>, BoxError>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,11 +95,8 @@ pub struct ExistingTranscriptPreview {
 pub trait MetadataTranscriptSource {
     fn existing_view_id(&self, chat_id: &ChatId) -> Result<Option<String>, BoxError>;
 
-    fn pin_preview(
-        &self,
-        _chat_id: &ChatId,
-    ) -> LocalBoxFuture<'static, Result<Option<LedgerPin>, BoxError>> {
-        Box::pin(std::future::ready(Ok(None)))
+    fn pin_preview(&self, _chat_id: &ChatId) -> Option<PreviewAdmission> {
+        None
     }
 
     fn existing_preview(
@@ -399,35 +397,47 @@ impl MetadataIndex {
             .list_chat_ids()
             .into_iter()
             .filter_map(|chat_id| {
-                let session = self.registry.get_chat(&chat_id)?;
-                let pin = self.transcripts.pin_preview(&chat_id);
-                Some((chat_id, session.agent_ownership_epoch, pin))
+                let admission = if let Some(pin) = self.transcripts.pin_preview(&chat_id) {
+                    let session = self.registry.get_chat(&chat_id)?;
+                    Some((session.agent_ownership_epoch, pin))
+                } else {
+                    None
+                };
+                Some((chat_id, admission))
             })
             .collect();
         let mut outcomes = Vec::new();
-        for (chat_id, epoch, pin) in repairs {
+        for (chat_id, admission) in repairs {
             yield_to_event_loop().await;
             if self.closed.get() {
                 return;
             }
-            let _pin = match pin.await {
-                Ok(pin) => pin,
-                Err(error) => {
-                    warn(&format!(
-                        "metadata: failed to build metadata for {chat_id}: {error}"
-                    ));
-                    continue;
+            let (_pin, epoch) = if let Some((epoch, pin)) = admission {
+                match pin.await {
+                    Ok(pin) => (pin, Some(epoch)),
+                    Err(error) => {
+                        warn(&format!(
+                            "metadata: failed to build metadata for {chat_id}: {error}"
+                        ));
+                        continue;
+                    }
                 }
+            } else {
+                (None, None)
             };
             if self.closed.get() {
                 return;
             }
             if let Some(current) = self.registry.get_chat(&chat_id)
-                && current.agent_ownership_epoch == epoch
+                && epoch
+                    .as_ref()
+                    .is_none_or(|epoch| &current.agent_ownership_epoch == epoch)
             {
                 self.repair_chat_metadata(&chat_id, &current);
-                outcomes.push((chat_id, epoch));
+            } else if epoch.is_some() {
+                continue;
             }
+            outcomes.push((chat_id, epoch));
         }
         // A ledger outcome scan must not delay bounded preview reads for other chats.
         for (chat_id, epoch) in outcomes {
@@ -435,11 +445,11 @@ impl MetadataIndex {
             if self.closed.get() {
                 return;
             }
-            if self
-                .registry
-                .get_chat(&chat_id)
-                .is_some_and(|current| current.agent_ownership_epoch == epoch)
-                && let Some(publish) = self.prepare_run_outcome_repair(&chat_id).await
+            if epoch.as_ref().is_none_or(|epoch| {
+                self.registry
+                    .get_chat(&chat_id)
+                    .is_some_and(|current| &current.agent_ownership_epoch == epoch)
+            }) && let Some(publish) = self.prepare_run_outcome_repair(&chat_id).await
             {
                 publish();
             }
