@@ -148,7 +148,12 @@ async fn check_inline_collision(f: &Fixture, row_first: bool) {
 
 #[tokio::test]
 async fn inline_command_handlers_observe_the_registered_batch_before_dispatch() {
-    for command in [Command::DisabledSend, Command::Discovery, Command::SelfSend] {
+    for command in [
+        Command::DisabledSend,
+        Command::DisabledDiscovery,
+        Command::Discovery,
+        Command::SelfSend,
+    ] {
         LocalSet::new()
             .run_until(async {
                 let f = Fixture::open(true).await;
@@ -164,6 +169,7 @@ async fn inline_command_handlers_observe_the_registered_batch_before_dispatch() 
 #[derive(Clone, Copy, Debug)]
 enum Command {
     DisabledSend,
+    DisabledDiscovery,
     Discovery,
     SelfSend,
 }
@@ -174,6 +180,7 @@ async fn check_command_registration(f: &Fixture, command: Command) {
     let settings = &surface.execution.start_commands.settings;
     let mut commands = settings.feature_settings().agent_commands;
     commands.send_message = !matches!(command, Command::DisabledSend);
+    commands.chat_id_discovery = !matches!(command, Command::DisabledDiscovery);
     settings
         .set_feature_settings(SettingsFeaturePatch {
             agent_commands: Some(commands),
@@ -239,7 +246,7 @@ async fn check_command_registration(f: &Fixture, command: Command) {
         }
     }));
     let text = match command {
-        Command::Discovery => "<garcon-get-chat-id />".into(),
+        Command::Discovery | Command::DisabledDiscovery => "<garcon-get-chat-id />".into(),
         _ => format!(
             "<garcon-send-message to=\"{CHAT}\" hide-sender=\"false\">Synthetic command body</garcon-send-message>"
         ),
@@ -256,6 +263,7 @@ async fn check_command_registration(f: &Fixture, command: Command) {
                 .collect(),
         })
         .unwrap();
+    let committed = disk_rows(&f.db);
     let observed = std::mem::take(&mut *captures.borrow_mut());
     assert_eq!(
         observed.len(),
@@ -272,12 +280,18 @@ async fn check_command_registration(f: &Fixture, command: Command) {
         durable, captured,
         "{command:?} dispatched before Q1 registered its producer prefix"
     );
-    let committed = disk_rows(&f.db);
     assert!(
         committed[baseline]
             .payload_json
             .contains("Synthetic prefix before command")
     );
+    if matches!(command, Command::DisabledDiscovery) {
+        assert_eq!(committed.len() as u64, captured + 1);
+        assert!(matches!(
+            decode_ledger_row(committed.last().unwrap()).unwrap().data,
+            LedgerRowData::Notice { message, .. } if message == "Chat ID auto-discovery is disabled."
+        ));
+    }
 
     release.send(()).unwrap();
     outcome.notified().await;
@@ -313,6 +327,11 @@ async fn check_command_registration(f: &Fixture, command: Command) {
             assert_eq!(f.provider.resumed.borrow().len(), 1);
             assert!(f.provider.resumed.borrow()[0].contains(CHAT));
             json!({"type":"chat-id-disclosure", "title":garcon_contract::chat_id_discovery::CHAT_ID_DISCOVERY_NOTICE_TITLE})
+        }
+        Command::DisabledDiscovery => {
+            assert!(f.provider.resumed.borrow().is_empty());
+            assert_eq!(*ordinal, captured + 1);
+            json!({"type":"chat-id-discovery-failure", "reason":"disabled", "title":garcon_contract::chat_id_discovery::CHAT_ID_DISCOVERY_NOTICE_TITLE})
         }
         Command::DisabledSend | Command::SelfSend => {
             assert!(f.provider.resumed.borrow().is_empty());

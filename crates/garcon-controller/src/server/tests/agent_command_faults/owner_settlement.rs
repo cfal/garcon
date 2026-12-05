@@ -258,7 +258,7 @@ fn input(chat: &str, view: &TranscriptViewId, id: &str) -> AddChatRowRequest {
     .unwrap()
 }
 
-fn disk_rows(path: &std::path::Path) -> Vec<StoredLedgerRow> {
+pub(super) fn disk_rows(path: &std::path::Path) -> Vec<StoredLedgerRow> {
     let db =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();

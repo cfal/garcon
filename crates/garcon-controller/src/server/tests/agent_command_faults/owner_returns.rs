@@ -1,9 +1,13 @@
 use futures::poll;
 use garcon_contract::command_output::CommandWorkingDirectory;
 use garcon_interface::producer::AgentRunOutcome;
-use garcon_ledger::contracts::LedgerPermissionLifecycle;
+use garcon_ledger::{codec::decode_ledger_row, contracts::LedgerPermissionLifecycle};
 
-use super::{owner_settlement::subscribe, transcript_publication::Browser, *};
+use super::{
+    owner_settlement::{disk_rows, subscribe},
+    transcript_publication::Browser,
+    *,
+};
 
 #[tokio::test]
 async fn same_id_recreation_while_earlier_terminal_projections_are_held() {
@@ -41,6 +45,9 @@ async fn check_terminal_recreation(f: &Fixture) {
         Browser::connect(&f.controller).await,
     ];
     wiring.wait_for_idle().await.unwrap();
+    for socket in &mut browsers {
+        subscribe(socket, CHAT, &view, disk_rows(&f.db).len()).await;
+    }
 
     for generation in 1..=3 {
         let (entered, holding) = oneshot::channel();
@@ -159,19 +166,34 @@ async fn check_terminal_recreation(f: &Fixture) {
             base
         );
 
-        let frontier = f.store.current_rows(CHAT).unwrap().len();
-        for socket in &mut browsers {
+        let mut history = [Vec::new(), Vec::new()];
+        for (socket, history) in browsers.iter_mut().zip(&mut history) {
             loop {
                 let frame = socket.receive().await;
-                if frame["chatId"] != CHAT {
-                    continue;
-                }
-                assert_ne!(frame["type"], "chat-project-path-updated", "{frame}");
-                if frame["type"] == "chat-session-deleted" {
+                let deleted = frame["chatId"] == CHAT && frame["type"] == "chat-session-deleted";
+                history.push(frame);
+                if deleted {
                     break;
                 }
             }
-            subscribe(socket, CHAT, &next_view, frontier).await;
+            socket
+                .send(json!({
+                    "type": "chat-subscribe", "clientRequestId": request, "chatId": CHAT,
+                    "transcriptViewId": next_view.as_str(), "afterOrdinal": 0,
+                }))
+                .await;
+            loop {
+                let frame = socket.receive().await;
+                let subscribed = frame["clientRequestId"] == request
+                    && matches!(
+                        frame["type"].as_str(),
+                        Some("chat-subscribed" | "client-request-error")
+                    );
+                history.push(frame);
+                if subscribed {
+                    break;
+                }
+            }
         }
         let marker = format!("Synthetic live successor row {generation}");
         sessions
@@ -185,24 +207,132 @@ async fn check_terminal_recreation(f: &Fixture) {
                 }],
             })
             .unwrap();
-        for socket in &mut browsers {
-            let frame = socket
-                .next_matching(&[
-                    "chat-messages",
-                    "chat-project-path-updated",
-                    "agent-run-finished",
-                    "agent-run-failed",
-                ])
-                .await;
-            assert_eq!(frame["type"], "chat-messages", "{frame}");
-            assert_eq!(frame["transcriptViewId"], next_view.as_str());
-            assert_eq!(frame["firstOrdinal"], frontier + 1);
-            assert_eq!(frame["lastOrdinal"], frontier + 1);
-            assert_eq!(frame["messages"][0]["message"]["content"], marker);
+        let rows: Vec<_> = disk_rows(&f.db)
+            .iter()
+            .map(|row| decode_ledger_row(row).unwrap())
+            .collect();
+        let (last, beginning) = rows.split_last().unwrap();
+        assert!(!beginning.is_empty());
+        let revision = 880 + generation;
+        f.ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+        wiring.notify_chat_preambles_invalidated(&chat, revision);
+        for (index, (socket, history)) in browsers.iter_mut().zip(&mut history).enumerate() {
+            loop {
+                let frame = socket.receive().await;
+                let end = frame["type"] == "chat-preambles-invalidated"
+                    && frame["chatId"] == CHAT
+                    && frame["revision"] == revision;
+                history.push(frame);
+                if end {
+                    break;
+                }
+            }
+            eprintln!(
+                "same-id generation {generation} socket {}: {}",
+                index + 1,
+                json!(history)
+            );
+            let deleted = history
+                .iter()
+                .position(|frame| {
+                    frame["chatId"] == CHAT && frame["type"] == "chat-session-deleted"
+                })
+                .unwrap();
+            let (before, after) = (&history[..deleted], &history[deleted + 1..]);
+            assert!(before.iter().all(
+                |frame| frame["chatId"] != CHAT || frame["type"] != "chat-project-path-updated"
+            ));
+            assert!(
+                obsolete_successor_frame(after, &view, &run).is_none(),
+                "socket {}: {history:?}",
+                index + 1
+            );
+            let subscribed_at = after
+                .iter()
+                .position(|frame| {
+                    frame["type"] == "chat-subscribed"
+                        && frame["chatId"] == CHAT
+                        && frame["clientRequestId"] == request
+                })
+                .unwrap();
+            let subscribed = &after[subscribed_at];
+            if index == 1 {
+                let mut planted = after.to_vec();
+                planted.insert(subscribed_at, json!({
+                    "type": "chat-project-path-updated", "chatId": CHAT, "projectPath": stale_cwd,
+                    "previousProjectPath": base, "effectiveProjectKey": stale_cwd,
+                }));
+                assert_eq!(
+                    obsolete_successor_frame(&planted, &view, &run),
+                    Some(&planted[subscribed_at])
+                );
+            }
+            assert_eq!(subscribed["clientRequestId"], request);
+            assert_eq!(subscribed["transcriptViewId"], next_view.as_str());
+            assert_eq!(subscribed["throughOrdinal"], last.ordinal - 1);
+            assert_eq!(
+                subscribed["messages"],
+                json!(ledger_rows_to_transcript_messages(CHAT, beginning))
+            );
+            let mut through = 0;
+            for (position, frame) in after
+                .iter()
+                .enumerate()
+                .filter(|(_, frame)| frame["chatId"] == CHAT && frame["type"] == "chat-messages")
+            {
+                assert_eq!(frame["transcriptViewId"], next_view.as_str());
+                let first = frame["firstOrdinal"].as_u64().unwrap();
+                let end = frame["lastOrdinal"].as_u64().unwrap();
+                assert!(
+                    first > through && end >= first && end <= last.ordinal,
+                    "{frame}"
+                );
+                assert_eq!(
+                    frame["messages"],
+                    json!(ledger_rows_to_transcript_messages(
+                        CHAT,
+                        &rows[first as usize - 1..end as usize]
+                    ))
+                );
+                if position > subscribed_at {
+                    assert_eq!((first, end), (last.ordinal, last.ordinal));
+                    assert_eq!(frame["messages"][0]["message"]["content"], marker);
+                }
+                through = end;
+            }
+            assert_eq!(
+                through, last.ordinal,
+                "missing live successor row: {history:?}"
+            );
         }
         run = successor;
         view = next_view;
     }
+}
+
+fn obsolete_successor_frame<'a>(
+    history: &'a [Value],
+    old_view: &TranscriptViewId,
+    old_run: &str,
+) -> Option<&'a Value> {
+    history.iter().find(|frame| {
+        frame["chatId"] == CHAT
+            && (frame["transcriptViewId"] == old_view.as_str()
+                || frame["turnId"] == old_run
+                || matches!(
+                    frame["type"].as_str(),
+                    Some(
+                        "chat-session-deleted"
+                            | "chat-project-path-updated"
+                            | "chat-session-stopped"
+                            | "agent-run-finished"
+                            | "agent-run-failed"
+                            | "chat-transcript-replaced"
+                    )
+                )
+                || (frame["type"] == "chat-processing-updated" && !frame["phase"].is_string())
+                || (frame["type"] == "chat-activity-updated" && frame["activityStatus"].is_null()))
+    })
 }
 
 #[tokio::test]
