@@ -77,11 +77,11 @@ pub(super) async fn capture_bulk_staging(
                     let current = gate.store.existing_current_view(&chat).unwrap().unwrap();
                     assert_eq!(response["transcriptViewId"], current.view_id.as_str());
                     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                    let count: u64 = reader.query_row(
+                    let count: i64 = reader.query_row(
                         "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
                         [current.view_id.as_str()], |row| row.get(0),
                     ).unwrap();
-                    assert_eq!(count, IMPORT_ROWS as u64 + 1);
+                    assert_eq!(count, IMPORT_ROWS as i64 + 1);
                     let pin = gate.store.probe_existing_pinned(&key).await.unwrap().unwrap();
                     let session = gate.store.current_session(&chat).unwrap().unwrap();
                     assert_eq!(session.ordinal, 1);

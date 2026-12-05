@@ -125,7 +125,7 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
 }
 
 fn assert_prefix(db: &Connection, view: &str) {
-    let seen: u64 = db
+    let seen: i64 = db
         .query_row(
             "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
             [view],
