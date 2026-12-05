@@ -285,7 +285,7 @@ async function assertPublicCatalogs(
   expect(management.assignments.assignments[client.executorId]).toContain(provider.providerId);
   expect(management.assignments.assignments.local ?? []).not.toContain(provider.providerId);
   for (const [name, route, needsAgent] of catalogReads) {
-    const query = needsAgent ? { agent: agentId } : {};
+    const query: Record<string, string> = needsAgent ? { agent: agentId } : {};
     expect(await rejectionOf(client.get(api(route, { ...query, executorId: ABSENT }))), name).toMatchObject(UNAVAILABLE);
     if (!localProvider) expect(await rejectionOf(client.get(api(route, query))), name).toMatchObject(UNAVAILABLE);
   }
