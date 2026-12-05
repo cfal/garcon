@@ -99,6 +99,7 @@ enum IoSignal {
         id: Arc<()>,
         entered: oneshot::Sender<Instant>,
         release: mpsc::Receiver<()>,
+        force_physical_close_inline: bool,
     },
 }
 
@@ -141,12 +142,14 @@ pub struct IoReceipt {
     pub entered_us: u64,
     pub completed_us: u64,
     pub success: bool,
+    pub entered_on_loop: bool,
 }
 
 pub struct IoOperation {
     recorder: &'static Recorder,
     kind: IoKind,
     started: Instant,
+    entered_on_loop: bool,
 }
 
 impl Recorder {
@@ -302,6 +305,18 @@ pub(crate) fn slow_open(line: &str) {
 }
 
 pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHold> {
+    hold_io(kind, path, false)
+}
+
+pub fn hold_physical_close_on_loop_for_test(path: PathBuf) -> LedgerResult<StorageIoHold> {
+    hold_io(IoKind::PhysicalClose, path, true)
+}
+
+fn hold_io(
+    kind: IoKind,
+    path: PathBuf,
+    force_physical_close_inline: bool,
+) -> LedgerResult<StorageIoHold> {
     let recorder = RECORDER
         .get()
         .ok_or("Storage gate recorder is not installed")?;
@@ -319,6 +334,7 @@ pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHo
             id: id.clone(),
             entered,
             release: wait,
+            force_physical_close_inline,
         },
     });
     Ok(StorageIoHold {
@@ -327,6 +343,28 @@ pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHo
         entered: Some(receive),
         release,
     })
+}
+
+pub(crate) fn force_physical_close_inline(db: &rusqlite::Connection) -> bool {
+    !CONTROLLER_LOOP.with(Cell::get)
+        && RECORDER.get().is_some_and(|recorder| {
+            recorder
+                .armed
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|armed| {
+                    armed.kind == IoKind::PhysicalClose
+                        && db.path().is_some_and(|path| Path::new(path) == armed.path)
+                        && matches!(
+                            &armed.signal,
+                            IoSignal::Hold {
+                                force_physical_close_inline: true,
+                                ..
+                            }
+                        )
+                })
+        })
 }
 
 fn loop_count(record: impl FnOnce(&mut LoopIoCounts)) {
@@ -410,6 +448,7 @@ pub(crate) fn enter_path_io(kind: IoKind, path: &Path) -> Option<IoOperation> {
         recorder,
         kind,
         started,
+        entered_on_loop: CONTROLLER_LOOP.with(Cell::get),
     })
 }
 
@@ -421,6 +460,7 @@ impl IoOperation {
             entered_us: self.recorder.micros(self.started),
             completed_us: self.recorder.micros(completed),
             success,
+            entered_on_loop: self.entered_on_loop,
         });
     }
 }
