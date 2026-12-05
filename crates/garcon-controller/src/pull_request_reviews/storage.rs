@@ -24,10 +24,12 @@ enum ProviderReferences {
 }
 
 type Invalidate = Rc<dyn Fn(u64) -> ExecutorResult<()>>;
+type RepositoryChanged = Rc<dyn Fn(&str, bool)>;
 
 struct Publication {
     references: RefCell<ProviderReferences>,
     invalidated: OnceCell<Invalidate>,
+    repository_changed: OnceCell<RepositoryChanged>,
     committed_revision: Cell<u64>,
     projection_epoch: Cell<u64>,
     last_served: Cell<u64>,
@@ -59,7 +61,14 @@ impl Publication {
     fn publish(&self, commit: ReviewCommit) {
         self.committed_revision.set(commit.revision);
         if let Some(delta) = commit.references {
+            let (repository, removed) = match &delta {
+                ReferenceDelta::Set { repository, .. } => (repository.clone(), false),
+                ReferenceDelta::Remove { repository } => (repository.clone(), true),
+            };
             self.install(delta);
+            if let Some(changed) = self.repository_changed.get() {
+                changed(&repository, removed);
+            }
         }
         if !commit.defer_scan_invalidation {
             self.invalidate();
@@ -109,6 +118,7 @@ impl ReviewStorage {
         let publication = Rc::new(Publication {
             references: RefCell::new(ProviderReferences::Unavailable),
             invalidated: OnceCell::new(),
+            repository_changed: OnceCell::new(),
             committed_revision: Cell::new(0),
             projection_epoch: Cell::new(0),
             last_served: Cell::new(0),
@@ -143,6 +153,10 @@ impl ReviewStorage {
             self.publication.invalidated.set(callback).is_ok(),
             "review invalidation callback installed twice"
         );
+    }
+
+    pub fn bind_repository_changes(&self, callback: RepositoryChanged) {
+        assert!(self.publication.repository_changed.set(callback).is_ok());
     }
 
     pub fn db(&self) -> &Rc<ReviewDb> {

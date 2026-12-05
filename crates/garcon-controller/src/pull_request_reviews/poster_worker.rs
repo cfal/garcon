@@ -75,6 +75,15 @@ pub struct PostAuthority {
     pub assert_current: Rc<dyn Fn() -> ExecutorResult<()>>,
 }
 
+impl PostAuthority {
+    pub fn check(&self) -> ExecutorResult<()> {
+        if self.signal.is_cancelled() {
+            return Err(abort_error());
+        }
+        (self.assert_current)()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Admission<'a> {
     Public(Option<&'a PostAuthority>),
@@ -84,10 +93,7 @@ enum Admission<'a> {
 impl Admission<'_> {
     fn assert_current(self) -> ExecutorResult<()> {
         if let Self::Public(Some(request)) = self {
-            if request.signal.is_cancelled() {
-                return Err(abort_error());
-            }
-            (request.assert_current)()?;
+            request.check()?;
         }
         Ok(())
     }

@@ -19,6 +19,7 @@ pub mod scanner;
 pub mod scanner_worker;
 pub mod selection;
 pub mod service;
+pub mod service_worker;
 pub mod setup;
 pub mod storage;
 
