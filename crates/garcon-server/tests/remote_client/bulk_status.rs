@@ -4,8 +4,12 @@ use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, path::Path, rc::Rc};
 
+use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
 use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};
-use garcon_contract::executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError};
+use garcon_contract::{
+    chat_types::ChatMessage,
+    executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError},
+};
 use garcon_controller::{
     config::{ConfigEnvironment, parse_server_config},
     server::Controller,
@@ -13,12 +17,19 @@ use garcon_controller::{
 };
 use garcon_executor::testing::{WorkerFixture, WorkerFixtureRelayOptions};
 use garcon_interface::execution_runtime::ExecutorAvailability;
+use garcon_ledger::{
+    contracts::{LedgerRowData, RunOrigin, RunOutcome},
+    store::TranscriptLedgerStore,
+};
 use garcon_link::{
     link_handshake::LinkRole,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
-use remote_faults::{AGENT, LIMIT, Provider, Wire, in_both_directions_from_dial};
+use remote_faults::{
+    AGENT, LIMIT, NativeProvider, Provider, Wire, assistant_row, in_both_directions_from_dial,
+    turns::CHAT,
+};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -101,17 +112,21 @@ async fn bulk_status_distinguishes_initial_setup_recovery_and_parent_loss() {
 }
 
 #[tokio::test]
-async fn broadcasts_executors_changed_when_bulk_becomes_ready_in_both_dial_directions() {
-    LocalSet::new().run_until(async {
-        for controller_dials in [true, false] {
-            tokio::time::timeout(LIMIT, bulk_ready_broadcast(controller_dials))
-                .await
-                .unwrap_or_else(|_| panic!("bulk readiness broadcast timed out (controller dials: {controller_dials})"));
-        }
-    }).await;
+async fn mounted_controller_broadcasts_bulk_ready_and_commits_a_bound_worker_row() {
+    LocalSet::new()
+        .run_until(async {
+            for controller_dials in [true, false] {
+                tokio::time::timeout(LIMIT, mounted_worker(controller_dials))
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!("mounted worker timed out (controller dials: {controller_dials})")
+                    });
+            }
+        })
+        .await;
 }
 
-async fn bulk_ready_broadcast(controller_dials: bool) {
+async fn mounted_worker(controller_dials: bool) {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().canonicalize().unwrap();
     let project = project.to_str().unwrap();
@@ -131,7 +146,8 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
     .unwrap();
     let mut config = config;
     config.auth_disabled = true;
-    let workspace = Path::new(&config.workspace_dir);
+    let workspace_dir = config.workspace_dir.clone();
+    let workspace = Path::new(&workspace_dir);
     tokio::fs::create_dir_all(workspace).await.unwrap();
     open_workspace(workspace).await.unwrap();
     let store = ExecutorConfigStore::open(&config.workspace_dir)
@@ -162,6 +178,7 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
     };
     let wire = Wire::new(&link);
     let mut held_bulk = wire.hold_bulk("result", "calls.reconcile");
+    let mut native = None;
     let worker = WorkerFixture::start(
         link.clone(),
         &remote.id,
@@ -169,7 +186,12 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
         Vec::new().into(),
         AGENT,
         WorkerFixtureRelayOptions::default(),
-        |host| Rc::new(Provider::new(host)).integration(),
+        |host| {
+            let scope = host.scope.clone();
+            let mut integration = Rc::new(Provider::new(host)).integration();
+            native = Some(NativeProvider::install(scope, &mut integration));
+            integration
+        },
     )
     .unwrap();
     let controller = Controller::start_without_local(config).await.unwrap();
@@ -188,7 +210,10 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
             before = event["executors"].clone();
         }
     }
+    assert_eq!(before[0]["id"], "local");
+    assert_eq!(before[0]["availability"], "offline");
     assert_eq!(before[1]["id"], remote.id);
+    assert_eq!(before[1]["kind"], "remote");
     assert_eq!(before[1]["availability"], "ready");
     assert_eq!(before[1]["bulk"]["availability"], "connecting");
     held.release();
@@ -212,23 +237,122 @@ async fn bulk_ready_broadcast(controller_dials: bool) {
         json!({"availability":"ready","lastError":null})
     );
     drop(browser);
+
+    const OUTPUT: &str = "Synthetic row from the paired worker";
+    let mut launched = wire.observe("producer", "started");
+    let started = request(address, "POST", "/api/v1/chats/start", Some(json!({
+        "origin":"interactive", "chatId":CHAT, "executorId":remote.id, "agentId":AGENT,
+        "model":"fixture", "projectPath":project, "permissionMode":"default", "thinkingMode":"none",
+        "agentSettings":{"ownerId":AGENT,"schemaVersion":1,"values":{}},
+        "clientRequestId":"mounted-start", "clientMessageId":"mounted-input",
+        "command":"Synthetic mounted turn",
+    })), 202).await;
+    assert_eq!(started["chatId"], CHAT);
+    assert_eq!(started["chat"]["executorId"], remote.id);
+    let turn = started["turnId"].as_str().unwrap();
+    let launch = launched.recv().await.unwrap();
+    let binding = &launch.body["notification"]["binding"];
+    assert_eq!(launch.body["notification"]["event"]["runId"], turn);
+    assert_eq!(binding["executorId"], remote.id);
+    assert_eq!(binding["integrationId"], AGENT);
+    assert_eq!(binding["kind"], "producer");
+    let native = native.unwrap();
+    assert_eq!(native.publishers.borrow().len(), 1);
+    let mut published = wire.observe("producer", "rows");
+    let mut ended = wire.observe("producer", "run-ended");
+    native.publish(
+        0,
+        AgentRuntimeEvent::Rows {
+            rows: vec![assistant_row(OUTPUT)],
+        },
+    );
+    native.end(0, turn.to_owned());
+    let notification = published.recv().await.unwrap().body["notification"].clone();
+    assert_eq!(&notification["binding"], binding);
+    assert_eq!(
+        notification["event"]["rows"][0]["message"]["content"],
+        OUTPUT
+    );
+    let end = ended.recv().await.unwrap().body["notification"].clone();
+    assert_eq!(&end["binding"], binding);
+    assert_eq!(end["event"]["runId"], turn);
+
+    let path = format!("/api/v1/chats/turn-receipt?chatId={CHAT}&turnId={turn}");
+    loop {
+        let receipt = request(address, "GET", &path, None, 200).await;
+        assert_eq!(receipt["chatId"], CHAT);
+        assert_eq!(receipt["turnId"], turn);
+        match receipt["state"].as_str() {
+            Some("pending") => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            Some("completed") => break,
+            _ => panic!("worker turn did not complete: {receipt}"),
+        }
+    }
     controller.shutdown().await.unwrap();
     worker.dispose().await;
+
+    let ledger_root = workspace.join("transcript-ledgers");
+    let ledger =
+        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap();
+    let view = ledger.existing_current_view(CHAT).unwrap().unwrap().view_id;
+    let rows = ledger.rows_after(CHAT, &view, 0, None).unwrap();
+    assert!(rows.iter().map(|row| row.ordinal).eq(1..=rows.len() as u64));
+    let output: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match &row.data {
+            LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(message),
+            } => Some((row.ordinal, message.content.as_str())),
+            _ => None,
+        })
+        .collect();
+    let [(ordinal, content)] = output.as_slice() else {
+        panic!("expected exactly one worker output: {output:?}")
+    };
+    assert_eq!(*content, OUTPUT);
+    let terminal = rows.last().unwrap();
+    assert!(*ordinal < terminal.ordinal);
+    assert!(matches!(
+        &terminal.data,
+        LedgerRowData::RunEnded {
+            outcome: RunOutcome::Finished,
+            origin: RunOrigin::Provider,
+            ..
+        }
+    ));
+    ledger.close().unwrap();
+    println!(
+        "mounted remote: controller_dials={controller_dials} executor={} binding={} row={ordinal} terminal={}",
+        remote.id, binding["id"], terminal.ordinal
+    );
 }
 
 async fn executor_snapshot(address: SocketAddr) -> Value {
+    request(address, "GET", "/api/v1/executors", None, 200).await["executors"].clone()
+}
+
+async fn request(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    status: u16,
+) -> Value {
     let mut stream = TcpStream::connect(address).await.unwrap();
-    stream
-        .write_all(
-            b"GET /api/v1/executors HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        )
-        .await
-        .unwrap();
+    let body = body.map_or_else(String::new, |body| body.to_string());
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).await.unwrap();
     let (head, body) = response.split_once("\r\n\r\n").unwrap();
-    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
-    garcon_js::json::parse(body).unwrap()["executors"].clone()
+    assert!(
+        head.starts_with(&format!("HTTP/1.1 {status} ")),
+        "{response}"
+    );
+    garcon_js::json::parse(body).unwrap()
 }
 
 async fn attach_browser(address: SocketAddr) -> BufReader<TcpStream> {
