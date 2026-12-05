@@ -1,5 +1,16 @@
 use std::{collections::HashMap, sync::mpsc, time::Instant};
 
+mod lifecycle;
+#[allow(
+    unused_imports,
+    reason = "lifecycle leaves register against this driver"
+)]
+pub(super) use lifecycle::{
+    BoundedScanEvidence, CellEvidence, CellTrial, EnteredHold, TailPageEvidence, TrialSpec,
+    TrialVariant, WarmWriterEvidence, WriterSettings, observe_sqlite, run_cell,
+    wait_for_sqlite_hold,
+};
+
 use garcon_ledger::storage_gate::IoKind;
 use rusqlite::{Connection, OpenFlags};
 use tokio::task::JoinSet;
@@ -107,7 +118,8 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     .await
                     .expect("hold did not start")
                     .unwrap();
-                let subscriber_work = receive_rows(&mut subscriber, &driver_view, b_ordinal);
+                let subscriber_work =
+                    receive_rows(&mut subscriber, &driver_view, b_ordinal, |_, _, _| ());
                 let control = run_probes(&client, &driver_view, &prefix, first, read, write);
                 let ((auth, ping, answers), arrivals) = tokio::join!(control, subscriber_work);
                 let mut arrivals = arrivals;
@@ -116,7 +128,7 @@ pub(super) async fn run(gate: &Gate<'_>, view: &str, mut save: impl FnMut(Value)
                     .into_iter()
                     .map(|(mut probe, answer)| {
                         if let Some((ordinal, id)) = answer {
-                            if let Some((at, content)) = arrivals.remove(&ordinal) {
+                            if let Some((at, content, ())) = arrivals.remove(&ordinal) {
                                 assert_eq!(
                                     content,
                                     row_content(&id),
@@ -384,11 +396,12 @@ async fn ordered<T: 'static>(mut set: JoinSet<(usize, T)>) -> Vec<T> {
     items.into_iter().map(|(_, value)| value).collect()
 }
 
-async fn receive_rows(
+async fn receive_rows<T>(
     browser: &mut Browser,
     view: &str,
     mut ordinal: u64,
-) -> HashMap<u64, (Instant, String)> {
+    mut observe: impl FnMut(Instant, u64, &str) -> T,
+) -> HashMap<u64, (Instant, String, T)> {
     let mut rows = HashMap::new();
     let deadline = tokio::time::Instant::now() + HOLD + SOCKET_TIMEOUT + Duration::from_secs(1);
     while rows.len() < TICKS {
@@ -406,9 +419,10 @@ async fn receive_rows(
         for row in frame["messages"].as_array().unwrap() {
             ordinal += 1;
             assert_eq!(row["ordinal"], ordinal);
+            let content = row["message"]["content"].as_str().unwrap();
             rows.insert(
                 ordinal,
-                (at, row["message"]["content"].as_str().unwrap().to_owned()),
+                (at, content.to_owned(), observe(at, ordinal, content)),
             );
         }
         assert_eq!(frame["lastOrdinal"], ordinal);
@@ -418,50 +432,64 @@ async fn receive_rows(
 
 pub(super) fn summarize(held_io: &Value) -> Value {
     let trials = held_io.as_array().unwrap();
-    json!(["cold_open", "full_checkpoint"].map(|kind| {
-        let cells = [true, false].map(|held| {
-            let trials: Vec<_> = trials
-                .iter()
-                .filter(|trial| trial["kind"] == kind && trial["held"] == held)
-                .collect();
-            let probes: serde_json::Map<_, _> = FAMILIES
-                .into_iter()
-                .map(|probe| {
-                    let raw: Vec<_> = trials
+    let mut seen = std::collections::HashSet::new();
+    let kinds = trials
+        .iter()
+        .map(|trial| trial["kind"].as_str().unwrap())
+        .filter(|kind| seen.insert(*kind));
+    json!(
+        kinds
+            .map(|kind| {
+                let cells = [true, false].map(|held| {
+                    let trials: Vec<_> = trials
                         .iter()
-                        .flat_map(|trial| trial["probes"][probe].as_array().unwrap())
+                        .filter(|trial| trial["kind"] == kind && trial["held"] == held)
                         .collect();
-                    let after: u64 = trials
-                        .iter()
-                        .map(|trial| trial["counts"][probe]["afterRelease"].as_u64().unwrap())
-                        .sum();
-                    let before: u64 = trials
-                        .iter()
-                        .map(|trial| trial["counts"][probe]["beforeRelease"].as_u64().unwrap())
-                        .sum();
-                    let refused = raw.iter().filter(|item| item["refused"] == true).count();
-                    let timed_out = raw.iter().filter(|item| item["timedOut"] == true).count();
-                    let mut progress =
-                        summary(raw.iter().map(|item| item["progressLatencyUs"].as_u64()));
-                    let observed =
-                        summary(raw.iter().map(|item| item["observedLatencyUs"].as_u64()));
-                    progress["timeouts"] = json!(timed_out);
-                    progress["refusals"] = json!(refused);
-                    progress["beforeRelease"] = json!(before);
-                    progress["afterRelease"] = json!(after);
-                    progress["observedIncludingRefusals"] = observed;
-                    progress["meets25MsP99"] = json!(
-                        timed_out == 0
-                            && refused == 0
-                            && progress["p99Us"]
-                                .as_u64()
-                                .is_some_and(|value| value < 25_000)
-                    );
-                    (probe.into(), progress)
-                })
-                .collect();
-            json!({"held": held, "trials": trials.len(), "probes": probes})
-        });
-        json!({"kind": kind, "cells": cells})
-    }))
+                    let probes: serde_json::Map<_, _> = FAMILIES
+                        .into_iter()
+                        .map(|probe| {
+                            let raw: Vec<_> = trials
+                                .iter()
+                                .flat_map(|trial| trial["probes"][probe].as_array().unwrap())
+                                .collect();
+                            let after: u64 = trials
+                                .iter()
+                                .map(|trial| {
+                                    trial["counts"][probe]["afterRelease"].as_u64().unwrap()
+                                })
+                                .sum();
+                            let before: u64 = trials
+                                .iter()
+                                .map(|trial| {
+                                    trial["counts"][probe]["beforeRelease"].as_u64().unwrap()
+                                })
+                                .sum();
+                            let refused = raw.iter().filter(|item| item["refused"] == true).count();
+                            let timed_out =
+                                raw.iter().filter(|item| item["timedOut"] == true).count();
+                            let mut progress =
+                                summary(raw.iter().map(|item| item["progressLatencyUs"].as_u64()));
+                            let observed =
+                                summary(raw.iter().map(|item| item["observedLatencyUs"].as_u64()));
+                            progress["timeouts"] = json!(timed_out);
+                            progress["refusals"] = json!(refused);
+                            progress["beforeRelease"] = json!(before);
+                            progress["afterRelease"] = json!(after);
+                            progress["observedIncludingRefusals"] = observed;
+                            progress["meets25MsP99"] = json!(
+                                timed_out == 0
+                                    && refused == 0
+                                    && progress["p99Us"]
+                                        .as_u64()
+                                        .is_some_and(|value| value < 25_000)
+                            );
+                            (probe.into(), progress)
+                        })
+                        .collect();
+                    json!({"held": held, "trials": trials.len(), "probes": probes})
+                });
+                json!({"kind": kind, "cells": cells})
+            })
+            .collect::<Vec<_>>()
+    )
 }
