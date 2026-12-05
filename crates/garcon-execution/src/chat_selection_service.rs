@@ -32,7 +32,7 @@ use garcon_ledger::{
     },
     errors::LedgerError,
     service::TranscriptLedgerService,
-    store::{TranscriptLedgerStore, TranscriptReadSignal},
+    store::{LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
 use garcon_stores::preambles::{
@@ -140,6 +140,8 @@ impl ChatPreambleSelectionService {
         chat_id: &ChatId,
         signal: TranscriptReadSignal<'_>,
     ) -> ExecutionOperationResult<ChatPreambleSelectionTargetResponse> {
+        self.require_chat(chat_id)?;
+        let key = self.deps.ledger.capture_chat_key(chat_id)?;
         let reconciliation = self
             .deps
             .registry
@@ -158,7 +160,7 @@ impl ChatPreambleSelectionService {
             ReconciledDurability::Unavailable => return Err(not_found().into()),
             ReconciledDurability::Confirmed => {}
         }
-        let view = self.view(chat_id, Some(signal)).await?;
+        let view = self.view(&key, Some(signal)).await?;
         let session = self.require_chat(chat_id)?;
         let selection = session.preamble_selection;
         let projection = project_preamble_selection(
@@ -216,8 +218,17 @@ impl ChatPreambleSelectionService {
     ) -> ExecutionOperationResult<ChatPreambleSelectionUpdateOutcome> {
         use PreambleSelectionUpdateStatus::{Duplicate, Unchanged, Updated};
         let chat_id = &input.chat_id;
+        self.require_chat(chat_id)?;
+        let key = self.deps.ledger.capture_chat_key(chat_id)?;
+        let adopted = self.view(&key, None).await?;
+        let _pin = self.deps.ledger.ensure_open_pinned(&key).await?;
         let session = self.require_chat(chat_id)?;
-        let view = self.view(chat_id, None).await?;
+        let view = self
+            .deps
+            .transcripts
+            .existing_current_view(chat_id)?
+            .filter(|view| view.view_id == adopted.view_id)
+            .ok_or_else(stale_view)?;
         if view.view_id.as_str() != input.transcript_view_id {
             return Err(stale_view().into());
         }
@@ -392,12 +403,12 @@ impl ChatPreambleSelectionService {
 
     async fn view(
         &self,
-        chat_id: &ChatId,
+        key: &LedgerKey,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> ExecutionOperationResult<TranscriptView> {
         self.deps
             .adoption
-            .ensure(chat_id, signal)
+            .ensure(key, signal)
             .await
             .map_err(|error| match error.downcast_ref::<LedgerError>() {
                 Some(LedgerError::StaleView { .. }) => Box::new(stale_view()),

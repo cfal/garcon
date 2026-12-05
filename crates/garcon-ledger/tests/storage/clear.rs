@@ -77,10 +77,10 @@ pub(super) struct AdoptExisting(pub Rc<TranscriptLedgerStore>);
 impl TranscriptViewAdoption for AdoptExisting {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(ready(Ok(self.0.current_view(chat_id).unwrap().unwrap())))
+        Box::pin(ready(Ok(self.0.current_view(&key.chat_id).unwrap().unwrap())))
     }
 }
 

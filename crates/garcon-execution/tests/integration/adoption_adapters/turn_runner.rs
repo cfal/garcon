@@ -569,10 +569,11 @@ fn finish_test_turn(peer: &Peer, run_id: &str) {
 impl TranscriptViewAdoption for Setup {
     fn ensure<'a>(
         &'a self,
-        chat: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
+            let chat = key.chat_id.as_ref();
             self.peer.effects.borrow_mut().push(json!(["adopt", chat]));
             if self.peer.scenario.starts_with("adoption-unknown") {
                 return Err(

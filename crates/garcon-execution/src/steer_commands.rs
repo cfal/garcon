@@ -309,7 +309,8 @@ impl SteerCommands {
                 expected_epoch: input.expected_agent_ownership_epoch.as_deref(),
                 reply: input.question_reply.as_ref(),
             },
-        )?;
+        )
+        .await?;
         let can_wait = can_wait(&input);
         if input.question_reply.is_some() && can_wait {
             return Err(validation(

@@ -521,7 +521,7 @@ async fn trace_observed(
         move || ids(),
     );
     let result = outcome(
-        tokio::time::timeout(Duration::from_secs(1), drainer.run(CHAT))
+        tokio::time::timeout(Duration::from_secs(1), drainer.run(CHAT, None))
             .await
             .expect("drain trace terminates"),
     );

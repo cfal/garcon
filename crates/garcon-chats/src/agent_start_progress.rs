@@ -23,6 +23,7 @@ use garcon_ledger::{
     contracts::{LedgerRowData, RunOutcome, TranscriptViewId},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     sqlite_operations::LedgerResult,
+    store::LedgerPin,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -39,6 +40,7 @@ pub struct AgentStartProgress {
     terminal_committed_before_abort: Cell<bool>,
     tasks: TaskTracker,
     subscriptions: RefCell<Option<[Subscription; 2]>>,
+    pin: RefCell<Option<LedgerPin>>,
 }
 
 impl AgentStartProgress {
@@ -50,6 +52,7 @@ impl AgentStartProgress {
         signal: CancellationToken,
         tasks: TaskTracker,
     ) -> LedgerResult<Rc<Self>> {
+        let pin = ledger.pin_installed(&ledger.capture_chat_key(chat_id)?)?;
         let view_id = notices
             .existing_current_view(chat_id)?
             .ok_or("Accepted child has no transcript view")?;
@@ -64,6 +67,7 @@ impl AgentStartProgress {
             terminal_committed_before_abort: Cell::new(false),
             tasks,
             subscriptions: RefCell::default(),
+            pin: RefCell::new(Some(pin)),
         });
         let weak = Rc::downgrade(&progress);
         let subscription = ledger.subscribe(Rc::new(move |event| {
@@ -153,6 +157,10 @@ impl AgentStartProgress {
         Ok(())
     }
 
+    pub fn view_id(&self) -> &TranscriptViewId {
+        &self.view_id
+    }
+
     pub fn fail(self: &Rc<Self>, error: &(dyn Error + 'static)) {
         let explanation = as_domain_error(error).map(|error| error.message.as_str());
         if self.signal.is_cancelled() {
@@ -223,6 +231,7 @@ impl AgentStartProgress {
     pub fn dispose(&self) {
         self.done.cancel();
         drop(self.subscriptions.take());
+        drop(self.pin.take());
     }
 }
 

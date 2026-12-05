@@ -10,6 +10,7 @@ use crate::{
     command_project_path::StartProjectUnavailableError,
     execution_errors::{execution_domain_error, is_recoverable_preamble_admission_error},
     session_types::{ContextPreparationPhase, assert_execution_admission_open},
+    types::PreparedTurnLedger,
 };
 use async_trait::async_trait;
 use futures::TryStreamExt;
@@ -37,7 +38,7 @@ use garcon_ledger::{
     contracts::{LedgerRowDraft, TranscriptViewId},
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
-    store::{TranscriptReadSignal, TranscriptWatermark},
+    store::{LedgerKey, LedgerPin, TranscriptReadSignal, TranscriptWatermark},
 };
 use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -106,7 +107,7 @@ impl StartCommands {
         }
         let snapshot = input
             .transcript_snapshot
-            .map(|snapshot| {
+            .map(|snapshot| -> ExecutionOperationResult<_> {
                 if snapshot.source_chat_id != input.parent_chat_id
                     || snapshot.view_id != input.source_view_id
                 {
@@ -114,12 +115,14 @@ impl StartCommands {
                         ErrorCode::STALE_TRANSCRIPT_VIEW,
                         "Snapshot does not belong to the requesting view",
                         409,
-                    ));
+                    )
+                    .into());
                 }
                 Ok(StartSnapshot {
                     source_chat_id: parse_start_id(snapshot.source_chat_id, "parentChatId")?,
                     view_id: snapshot.view_id.clone(),
                     ordinal: snapshot.ordinal,
+                    key: self.transcript_store.capture_chat_key(snapshot.source_chat_id)?,
                 })
             })
             .transpose()?;
@@ -210,12 +213,14 @@ pub(super) struct StartSnapshot {
     pub source_chat_id: ChatId,
     pub view_id: TranscriptViewId,
     pub ordinal: u64,
+    #[serde(skip)]
+    key: LedgerKey,
 }
 
 impl StartSnapshot {
-    pub(super) fn validate(
+    pub(super) async fn validate(
         &self,
-        store: &TranscriptLedgerStore,
+        store: &Rc<TranscriptLedgerStore>,
         parent: Option<&ChatId>,
     ) -> ExecutionOperationResult<()> {
         if parent.is_none() || self.ordinal == 0 || self.ordinal > 9_007_199_254_740_991 {
@@ -226,6 +231,7 @@ impl StartSnapshot {
             )
             .into());
         }
+        let _pin = self.pin_source(store).await?;
         let tip = store.high_watermark(&self.source_chat_id)?;
         if tip.view_id != self.view_id || self.ordinal > tip.ordinal {
             return Err(validation(
@@ -236,6 +242,17 @@ impl StartSnapshot {
             .into());
         }
         Ok(())
+    }
+
+    async fn pin_source(&self, store: &Rc<TranscriptLedgerStore>) -> ExecutionOperationResult<LedgerPin> {
+        store.probe_existing_pinned(&self.key).await?.ok_or_else(|| {
+            validation(
+                ErrorCode::STALE_TRANSCRIPT_VIEW,
+                "Snapshot is outside the current parent transcript",
+                409,
+            )
+            .into()
+        })
     }
 
     pub(super) fn lineage(&self) -> ChatLineage {
@@ -249,9 +266,10 @@ impl StartSnapshot {
 
     pub(super) async fn frozen_rows(
         &self,
-        store: &TranscriptLedgerStore,
+        store: &Rc<TranscriptLedgerStore>,
         signal: &CancellationToken,
     ) -> ExecutionOperationResult<Vec<LedgerRowDraft>> {
+        let _pin = self.pin_source(store).await?;
         let watermark = TranscriptWatermark {
             view_id: self.view_id.clone(),
             ordinal: self.ordinal,
@@ -283,6 +301,8 @@ pub(super) async fn dispatch(
     admission: Rc<dyn AgentExecutionAdmission>,
     launch: DelegatedLaunch,
 ) -> ExecutionOperationResult<()> {
+    let key = owner.transcript_service.capture_chat_key(&chat)?;
+    let pin = owner.transcript_service.ensure_open_pinned(&key).await?;
     let progress = AgentStartProgress::new(
         Rc::new(AgentCommandLedgerNotices {
             store: owner.transcript_store.clone(),
@@ -327,11 +347,16 @@ pub(super) async fn dispatch(
         admission,
         progress: progress.clone(),
     }));
+    let prepared = PreparedTurnLedger {
+        key,
+        pin,
+        view: progress.view_id().clone(),
+    };
     settle_launch(
         &owner.transcript_service,
         &chat,
         &progress,
-        owner.runner.start_session(&chat, &command, options),
+        owner.runner.start_session_prepared(&command, options, prepared),
     )
     .await
 }

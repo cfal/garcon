@@ -20,6 +20,7 @@ use crate::{
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
     store::{StageViewInput, TranscriptReadSignal},
+    store::LedgerPin,
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -165,8 +166,10 @@ impl TranscriptClearService {
         let chat_id = request.chat_id.as_str();
         let ledger = &self.0.ledger;
         let store = ledger.store();
-        self.0.adoption.ensure(chat_id, Some(signal)).await?;
+        let key = ledger.capture_chat_key(chat_id)?;
+        self.0.adoption.ensure(&key, Some(signal)).await?;
         assert_empty_queue(self.0.execution.has_pending_turn_input(chat_id).await?)?;
+        let pin = ledger.ensure_open_pinned(&key).await?;
         let current = store.current_view(chat_id)?.ok_or_else(session_not_found)?;
         self.assert_unchanged(request)?;
         signal.check()?;
@@ -175,43 +178,47 @@ impl TranscriptClearService {
         let result = async {
             let staging = match request.target {
                 ClearChatTarget::All => {
-                    self.stage_cleared_view(chat_id, &current, entry, signal)
+                    self.stage_cleared_view(chat_id, &current, entry, signal, pin)
                         .await?
                 }
                 ClearChatTarget::BeforeMessage { ordinal } => {
-                    self.stage_before_message(chat_id, &current, entry, ordinal, signal)
+                    self.stage_before_message(chat_id, &current, entry, ordinal, signal, pin)
                         .await?
                 }
             };
-            let result = self
-                .0
-                .execution
-                .with_chat_execution_control(
-                    chat_id,
-                    Box::new(|pending| {
-                        signal.check()?;
-                        assert_empty_queue(pending)?;
-                        self.assert_unchanged(request)?;
-                        let replacement = ledger.replace_current_view(
-                            chat_id,
-                            &current.view_id,
-                            &staging.view_id,
-                        )?;
-                        promoted.set(true);
-                        Ok(ClearChatResponse {
-                            success: true,
-                            chat_id: request.chat_id.clone(),
-                            transcript_view_id: replacement.view_id.to_string(),
-                        })
-                    }),
-                )
-                .await;
+            let result = async {
+                let _pin = ledger.ensure_open_pinned(&key).await?;
+                self.0
+                    .execution
+                    .with_chat_execution_control(
+                        chat_id,
+                        Box::new(|pending| {
+                            signal.check()?;
+                            assert_empty_queue(pending)?;
+                            self.assert_unchanged(request)?;
+                            let replacement = ledger.replace_current_view(
+                                chat_id,
+                                &current.view_id,
+                                &staging.view_id,
+                            )?;
+                            promoted.set(true);
+                            Ok(ClearChatResponse {
+                                success: true,
+                                chat_id: request.chat_id.clone(),
+                                transcript_view_id: replacement.view_id.to_string(),
+                            })
+                        }),
+                    )
+                    .await
+            }
+            .await;
             if !promoted.get() {
                 store.discard_staging_view(chat_id, &staging.view_id).await;
             }
             result
         }
         .await;
+        let _pin = ledger.ensure_open_pinned(&key).await?;
         (self.0.reopen_producer)(chat_id).and(result)
     }
 
@@ -221,6 +228,7 @@ impl TranscriptClearService {
         current: &TranscriptView,
         entry: &ClearChatEntry,
         signal: TranscriptReadSignal<'_>,
+        pin: LedgerPin,
     ) -> LedgerResult<TranscriptView> {
         let store = self.0.ledger.store();
         let session = store.current_session(chat_id)?;
@@ -245,6 +253,7 @@ impl TranscriptClearService {
         if let Some(session) = session {
             drafts.push(session_draft(session, &collector.finish()?));
         }
+        drop(pin);
         store
             .stage_view(
                 chat_id,

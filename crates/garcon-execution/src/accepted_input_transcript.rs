@@ -26,7 +26,7 @@ pub struct IdentifiedUserInput<'a> {
 
 #[async_trait(?Send)]
 pub trait AcceptedInputTranscriptPort {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         chat_id: &str,
         message: &UserMessage,
@@ -74,7 +74,7 @@ impl AcceptedInputTranscript {
         Self { transcript, clock }
     }
 
-    pub fn has_matching(
+    pub async fn has_matching(
         &self,
         chat_id: &str,
         content: &str,
@@ -85,6 +85,7 @@ impl AcceptedInputTranscript {
         }
         self.transcript
             .has_matching_input(chat_id, &self.input_message(content, options)?, options)
+            .await
     }
 
     pub async fn register(

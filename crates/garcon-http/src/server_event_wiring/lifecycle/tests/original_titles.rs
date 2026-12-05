@@ -51,7 +51,7 @@ struct BeforeRunInputs;
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for BeforeRunInputs {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         _: &str,
         _: &UserMessage,

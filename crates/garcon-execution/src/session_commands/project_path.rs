@@ -146,7 +146,9 @@ impl SessionCommands {
             )
             .into());
         }
-        self.support.adoption.ensure(&chat_id, None).await?;
+        let key = self.transcripts.capture_chat_key(&chat_id)?;
+        self.support.adoption.ensure(&key, None).await?;
+        let _pin = self.transcripts.ensure_open_pinned(&key).await?;
         let active = self
             .support
             .chats

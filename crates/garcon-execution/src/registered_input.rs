@@ -60,7 +60,7 @@ pub struct RegisteredInputTranscript {
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         chat_id: &str,
         message: &UserMessage,
@@ -69,6 +69,10 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
         if !self.chats.has_chat(chat_id) {
             return Ok(false);
         }
+        let key = self.service.capture_chat_key(chat_id)?;
+        let Some(_pin) = self.service.probe_existing_pinned(&key).await? else {
+            return Ok(false);
+        };
         let Some(current) = self.store.existing_current_view(chat_id)? else {
             return Ok(false);
         };
@@ -89,7 +93,9 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                 &format!("chat:{chat_id}"),
                 || async {
                     self.require_chat(chat_id)?;
-                    let view = self.adoption.ensure(chat_id, None).await?;
+                    let key = self.service.capture_chat_key(chat_id)?;
+                    let view = self.adoption.ensure(&key, None).await?;
+                    let _pin = self.service.ensure_open_pinned(&key).await?;
                     self.validate(chat_id, identified.options)?;
                     self.commit(chat_id, message, identified.options, view.view_id, false)
                 },

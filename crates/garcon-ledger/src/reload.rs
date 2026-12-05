@@ -25,7 +25,7 @@ use crate::{
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{StageViewInput, TranscriptReadSignal},
+    store::{LedgerKey, StageViewInput, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -108,6 +108,10 @@ impl<C: 'static> TranscriptReloadService<C> {
         chat_id: &str,
         options: TranscriptReloadOptions,
     ) -> LedgerResult<TranscriptView> {
+        if self.options.registry.get_chat(chat_id).is_none() {
+            return Err(session_not_found().into());
+        }
+        let ledger_key = self.options.ledger.capture_chat_key(chat_id)?;
         let chat_id = chat_id.to_owned();
         let service = Rc::clone(self);
         settle_owned_mutation(
@@ -121,7 +125,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                 service
                     .options
                     .adoption
-                    .ensure(&chat_id, Some(signal))
+                    .ensure(&ledger_key, Some(signal))
                     .await?;
                 let key = format!("chat:{chat_id}");
                 service
@@ -132,6 +136,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                         || {
                             service.reload_locked(
                                 &chat_id,
+                                &ledger_key,
                                 signal,
                                 on_progress.as_deref(),
                                 on_cutover,
@@ -150,6 +155,7 @@ impl<C: 'static> TranscriptReloadService<C> {
     async fn reload_locked(
         &self,
         chat_id: &str,
+        key: &LedgerKey,
         signal: TranscriptReadSignal<'_>,
         on_progress: Option<&ReloadProgress>,
         on_cutover: Option<Box<ReloadCutover>>,
@@ -183,7 +189,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                 .into());
             }
             signal.check()?;
-            self.reload_reserved(chat_id, signal, on_progress, on_cutover)
+            self.reload_reserved(chat_id, key, signal, on_progress, on_cutover)
                 .await
         }
         .await;
@@ -193,12 +199,18 @@ impl<C: 'static> TranscriptReloadService<C> {
     async fn reload_reserved(
         &self,
         chat_id: &str,
+        key: &LedgerKey,
         signal: TranscriptReadSignal<'_>,
         on_progress: Option<&ReloadProgress>,
         on_cutover: Option<Box<ReloadCutover>>,
     ) -> LedgerResult<TranscriptView> {
         let ledger = &self.options.ledger;
         let store = ledger.store();
+        let pin = ledger
+            .probe_existing_pinned(key)
+            .await?
+            .ok_or_else(session_not_found)?;
+        signal.check()?;
         let entry = self.options.registry.get_chat(chat_id);
         let current = store.current_view(chat_id)?;
         let session = store.current_session(chat_id)?;
@@ -252,6 +264,8 @@ impl<C: 'static> TranscriptReloadService<C> {
         }
         self.options.registry.flush().await?;
         ledger.close_producer(chat_id)?;
+        // Staging checks out the writer after admitted reads have drained.
+        drop(pin);
         let mut staging = None;
         let result = async {
             let content_start_ordinal = frozen.len() as u64 + 1;
@@ -312,6 +326,8 @@ impl<C: 'static> TranscriptReloadService<C> {
                 )
                 .await?;
             staging = Some(staged.view_id.clone());
+            let _pin = ledger.ensure_open_pinned(key).await?;
+            signal.check()?;
             let replacement =
                 ledger.replace_current_view(chat_id, &current.view_id, &staged.view_id)?;
             staging = None;
@@ -324,6 +340,7 @@ impl<C: 'static> TranscriptReloadService<C> {
         if let Some(staging_id) = staging {
             store.discard_staging_view(chat_id, &staging_id).await;
         }
+        let _pin = ledger.ensure_open_pinned(key).await?;
         (self.options.reopen_producer)(chat_id).and(result)
     }
 

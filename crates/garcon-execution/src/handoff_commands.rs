@@ -181,7 +181,8 @@ impl HandoffCommands {
                 expected_epoch: input.expected_agent_ownership_epoch.as_deref(),
                 reply: input.question_reply.as_ref(),
             },
-        )?;
+        )
+        .await?;
         let request = require_request_id(&input.client_request_id)?;
         let message = require_message_id(&input.client_message_id)?;
         let payload = agent_run_command_payload(&input, message)?;
