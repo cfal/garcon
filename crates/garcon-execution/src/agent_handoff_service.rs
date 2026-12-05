@@ -74,6 +74,7 @@ mod tests;
 
 #[async_trait(?Send)]
 pub trait HandoffRuntimePorts {
+    /// The handoff service holds the exact existing writer pin in managed mode.
     async fn reopen_producer(&self, chat_id: &str) -> ExecutionOperationResult<()>;
     async fn on_committed(&self, chat_id: &str) -> ExecutionOperationResult<()>;
 }
@@ -575,6 +576,24 @@ impl AgentHandoffService {
                 RecoveryStep::Producer
             }
             RecoveryStep::Producer => {
+                let matches_target = || {
+                    matches_handoff_target(
+                        self.deps.registry.get_chat(&intent.chat_id).as_ref(),
+                        intent,
+                    )
+                };
+                let managed = self.deps.store.uses_managed_residency();
+                let writer = if managed && !matches_target() {
+                    None
+                } else {
+                    self.pin_handoff_writer(&intent.chat_id).await?
+                };
+                if managed && (writer.is_none() || !matches_target()) {
+                    if recovering {
+                        return Ok(Some(RecoveryStep::Fenced));
+                    }
+                    return Err(LedgerAdmissionError::Retired.into());
+                }
                 self.deps.runtime.reopen_producer(&intent.chat_id).await?;
                 return Ok(None);
             }
@@ -683,15 +702,20 @@ impl AgentHandoffService {
             return Ok(None);
         }
         let key = self.deps.store.capture_chat_key(chat)?;
+        let pin = self.probe_handoff_writer(&key).await?;
+        Ok(Some((key, pin)))
+    }
+
+    async fn probe_handoff_writer(&self, key: &LedgerKey) -> ExecutionOperationResult<LedgerPin> {
         let pin = self
             .deps
             .store
-            .probe_existing_pinned(&key)
+            .probe_existing_pinned(key)
             .await?
             .ok_or_else(|| LedgerError::ViewNotInitialized {
-                chat_id: chat.into(),
+                chat_id: key.chat_id().into(),
             })?;
-        Ok(Some((key, pin)))
+        Ok(pin)
     }
 
     fn check_shutdown(&self) -> ExecutionOperationResult<()> {
@@ -717,6 +741,11 @@ struct HandoffPreparation {
     input: HandoffPreparationInput,
 }
 
+enum ClosedProducer {
+    Managed(LedgerKey),
+    Unmanaged,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{failure}")]
 struct HandoffStepRetryLimitError {
@@ -737,9 +766,9 @@ impl DirectInputPreparation for HandoffPreparation {
     ) -> ExecutionOperationResult<()> {
         self.service.check_shutdown()?;
         let decision_attempted = Cell::new(false);
-        let producer_closed = Cell::new(false);
+        let mut closed_producer = None;
         let result = self
-            .prepare_inner(&context, &decision_attempted, &producer_closed)
+            .prepare_inner(&context, &decision_attempted, &mut closed_producer)
             .await;
         let Err(error) = result else { return Ok(()) };
         if as_domain_error(error.as_ref())
@@ -752,12 +781,8 @@ impl DirectInputPreparation for HandoffPreparation {
         {
             return self.complete_pending(intent).await;
         }
-        if producer_closed.get() {
-            self.service
-                .deps
-                .runtime
-                .reopen_producer(&self.input.chat_id)
-                .await?;
+        if let Some(closed) = closed_producer {
+            return Err(self.rollback_closed_producer(closed, error).await);
         }
         Err(error)
     }
@@ -769,6 +794,39 @@ impl DirectInputPreparation for HandoffPreparation {
 }
 
 impl HandoffPreparation {
+    async fn rollback_closed_producer(
+        &self,
+        closed: ClosedProducer,
+        primary: Box<dyn Error>,
+    ) -> Box<dyn Error> {
+        if let Err(reopen) = self.restore_source_producer(closed).await {
+            create_logger("agents:handoff").warn(&format!(
+                "Failed to restore source producer after handoff failure for {}: {reopen}",
+                self.input.chat_id,
+            ));
+        }
+        primary
+    }
+
+    async fn restore_source_producer(
+        &self,
+        closed: ClosedProducer,
+    ) -> ExecutionOperationResult<()> {
+        let _pin = match closed {
+            ClosedProducer::Managed(key) => {
+                let pin = self.service.probe_handoff_writer(&key).await?;
+                self.require_source()?;
+                Some(pin)
+            }
+            ClosedProducer::Unmanaged => None,
+        };
+        self.service
+            .deps
+            .runtime
+            .reopen_producer(&self.input.chat_id)
+            .await
+    }
+
     fn pending(&self) -> Option<AgentHandoffIntent> {
         self.service
             .deps
@@ -795,7 +853,7 @@ impl HandoffPreparation {
         &self,
         context: &DirectInputPreparationContext<'_>,
         decision_attempted: &Cell<bool>,
-        producer_closed: &Cell<bool>,
+        closed_producer: &mut Option<ClosedProducer>,
     ) -> ExecutionOperationResult<()> {
         let deps = &self.service.deps;
         let input = &self.input;
@@ -820,7 +878,13 @@ impl HandoffPreparation {
             check()?;
         }
         deps.ledger.close_producer(chat)?;
-        producer_closed.set(true);
+        *closed_producer = Some(
+            writer
+                .as_ref()
+                .map_or(ClosedProducer::Unmanaged, |(key, _)| {
+                    ClosedProducer::Managed(key.clone())
+                }),
+        );
         let watermark = deps.store.high_watermark(chat)?;
         let (checkpoint, verified_writer) = match writer {
             Some((key, pin)) => {
