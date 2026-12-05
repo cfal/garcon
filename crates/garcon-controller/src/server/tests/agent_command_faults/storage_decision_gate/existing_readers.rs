@@ -1,7 +1,10 @@
 mod create_fence;
 
 use garcon_chats::store::ChatRemovalReason;
-use garcon_ledger::{storage_gate::IoKind, store::LedgerAdmissionError};
+use garcon_ledger::{
+    storage_gate::{InlineIoKind, IoKind},
+    store::LedgerAdmissionError,
+};
 
 use super::{
     super::{http_queue::start_held_run, transcript_publication::Browser},
@@ -102,17 +105,17 @@ async fn cold_lookup_trials(
     healthy: &TranscriptViewId,
     chat: &str,
     target: &TranscriptViewId,
-    save: impl FnMut(Value),
+    mut save: impl FnMut(Value),
 ) {
     let key = gate.store.capture_chat_key(chat).unwrap();
     let before = gate.recorder.loop_io();
+    let mut inline_opens = 0;
     run_cell(
         gate,
         healthy.as_str(),
         CELL,
         &[],
         async |trial| {
-            assert!(!trial.force_inline, "cold-open inline plant is not wired");
             gate.store.evict_if_idle(&key).await.unwrap();
             assert!(matches!(gate.store.pin_installed(&key), Err(error)
                 if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))));
@@ -124,7 +127,13 @@ async fn cold_lookup_trials(
                     .view_id,
                 *target,
             );
-            let entered = if trial.held {
+            let entered = if trial.force_inline {
+                wait_for_sqlite_hold(
+                    gate.store
+                        .hold_next_io_on_loop_for_test(chat, InlineIoKind::ColdOpen)
+                        .unwrap(),
+                )
+            } else if trial.held {
                 wait_for_sqlite_hold(gate.store.hold_next_cold_open_for_test(chat).unwrap())
             } else {
                 observe_sqlite(gate.recorder, gate.database(chat), IoKind::ColdOpen)
@@ -143,14 +152,21 @@ async fn cold_lookup_trials(
                 }),
             }
         },
-        save,
+        |trial| {
+            let receipt = &trial["sqlite"];
+            assert_eq!(receipt["kind"], "cold_open");
+            assert_eq!(receipt["success"], true);
+            assert_eq!(receipt["enteredOnLoop"], receipt["forcedInline"]);
+            inline_opens += u64::from(receipt["forcedInline"].as_bool().unwrap());
+            save(trial);
+        },
     )
     .await;
     let after = gate.recorder.loop_io();
-    assert_eq!(before.opens_on_loop, after.opens_on_loop);
+    assert_eq!(before.opens_on_loop + inline_opens, after.opens_on_loop);
     assert_eq!(before.closes_on_loop, after.closes_on_loop);
     assert_eq!(
-        before.lifecycle_sqlite_on_loop,
+        before.lifecycle_sqlite_on_loop + inline_opens,
         after.lifecycle_sqlite_on_loop
     );
     assert_eq!(before.handle_drops_on_loop, after.handle_drops_on_loop);
