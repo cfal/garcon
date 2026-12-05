@@ -104,19 +104,27 @@ impl HttpRouteContext {
             .map_or(Ok(()), WorkspaceWriteFence::check)
     }
 
+    pub(crate) fn track_workspace_write(&self) -> Result<Option<TaskTrackerToken>, DomainError> {
+        self.workspace_writes
+            .as_ref()
+            .map(|writes| {
+                writes.try_begin(
+                    #[cfg(test)]
+                    || {},
+                )
+            })
+            .transpose()
+    }
+
     /// Admits persistent work after reading the request. Disconnecting the requester
     /// does not cancel its write or release the workspace lease under it.
     pub(crate) async fn workspace_write<T: 'static>(
         &self,
         work: impl Future<Output = Result<T, Box<dyn Error>>> + 'static,
     ) -> Result<T, Box<dyn Error>> {
-        let Some(writes) = &self.workspace_writes else {
+        let Some(admission) = self.track_workspace_write()? else {
             return work.await;
         };
-        let admission = writes.try_begin(
-            #[cfg(test)]
-            || {},
-        )?;
         spawn_started(async move {
             let _admission = admission;
             own_detached_route("http.workspace_write", work).await

@@ -1,4 +1,4 @@
-//! Synchronous authority for one workspace's ticket database.
+//! The ticket worker's private SQLite connection and transaction boundary.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -21,14 +21,14 @@ use super::schema::TICKET_SCHEMA_V1;
 
 #[derive(Default)]
 pub struct TicketStoreOptions {
-    pub after_database_open: Option<Box<dyn FnOnce() -> Result<()>>>,
-    pub before_commit: Option<Box<dyn Fn() -> Result<()>>>,
+    pub after_database_open: Option<Box<dyn FnOnce() -> Result<()> + Send>>,
+    pub before_commit: Option<Box<dyn Fn() -> Result<()> + Send>>,
 }
 
 pub struct TicketStore {
     database: RefCell<Option<Connection>>,
     store_id: String,
-    before_commit: Option<Box<dyn Fn() -> Result<()>>>,
+    before_commit: Option<Box<dyn Fn() -> Result<()> + Send>>,
 }
 
 impl TicketStore {
@@ -94,11 +94,15 @@ impl TicketStore {
     pub fn close(&self) {
         self.database.take();
     }
+
+    pub(super) fn available(&self) -> bool {
+        self.database.borrow().is_some()
+    }
 }
 
 fn open(
     path: &Path,
-    after_database_open: Option<Box<dyn FnOnce() -> Result<()>>>,
+    after_database_open: Option<Box<dyn FnOnce() -> Result<()> + Send>>,
 ) -> Result<(Connection, String)> {
     let database = open_private_sqlite_database(path, || match after_database_open {
         Some(after_open) => after_open(),

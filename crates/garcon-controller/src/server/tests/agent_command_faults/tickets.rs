@@ -27,7 +27,8 @@ use garcon_ledger::sqlite_operations::LedgerResult;
 use garcon_stores::tickets::{
     contracts::{TicketAuthority, markup_ticket_context},
     service::{TicketService, TicketServiceOptions},
-    setup::{TicketRuntime, initialize_tickets},
+    setup::{TicketRuntime, initialize_tickets, use_store_options_for_next_open},
+    store::TicketStoreOptions,
 };
 use tokio::sync::{Notify, mpsc};
 use tokio_util::task::TaskTracker;
@@ -35,9 +36,199 @@ use tokio_util::task::TaskTracker;
 use super::*;
 use crate::ticket_commands::TicketCommandController;
 
+mod drop_order;
+
 const CREATE: &str =
     r#"<garcon-ticket-create ref="create">{"title":"Synthetic ticket"}</garcon-ticket-create>"#;
 const EXPLICIT: &str = r#"<garcon-ticket-create ref="explicit">{"title":"Synthetic ticket","project":"Explicit project"}</garcon-ticket-create>"#;
+
+#[tokio::test]
+async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disconnect() {
+    use super::super::{seed_ticket_chat, ticket_exchange};
+    use super::transcript_publication::Browser;
+    use garcon_stores::tickets::{
+        setup::use_store_options_for_next_open, store::TicketStoreOptions,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut options = config(root.path());
+            options.auth_disabled = true;
+            let workspace = PathBuf::from(&options.workspace_dir);
+            seed_ticket_chat(&workspace).await;
+            let (entered, held) = oneshot::channel();
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let entered = RefCell::new(Some(entered));
+            let active = Arc::new(AtomicBool::new(false));
+            let _options = use_store_options_for_next_open(TicketStoreOptions {
+                before_commit: Some(Box::new({
+                    let active = active.clone();
+                    move || {
+                        if let Some(entered) = entered.take() {
+                            active.store(true, Ordering::Release);
+                            let _inactive = garcon_base::panic_containment::defer(|| {
+                                active.store(false, Ordering::Release);
+                            });
+                            let _ = entered.send(());
+                            released.recv_timeout(WAIT)?;
+                        }
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            });
+            let controller = Controller::start_without_local(options).await.unwrap();
+            let mut first = Browser::connect(&controller).await;
+            let mut second = Browser::connect(&controller).await;
+            let address = controller.address;
+            let boot = ticket_exchange(address, "GET", "/tickets/bootstrap", "").await;
+            let store = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let input = json!({
+                "requestId":"00000000-0000-4000-8000-000000000001",
+                "expectedStoreId":store["storeId"],
+                "payload":{"action":"create","input":{"title":"Held ticket","project":"sample"}},
+            })
+            .to_string();
+            let request = tokio::task::spawn_local({
+                let input = input.clone();
+                async move { ticket_exchange(address, "POST", "/tickets/mutate", &input).await }
+            });
+            timeout(WAIT, held).await.unwrap().unwrap();
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+            timeout(WAIT, async {
+                let chats = ticket_exchange(address, "GET", "/chats", "").await;
+                assert!(chats.starts_with("HTTP/1.1 200 "), "{chats}");
+                let reviews = ticket_exchange(address, "GET", "/pull-request-reviews", "").await;
+                assert!(reviews.starts_with("HTTP/1.1 200 "), "{reviews}");
+                for (number, browser) in [&mut first, &mut second].into_iter().enumerate() {
+                    let id = format!("during-ticket-commit-{number}");
+                    browser
+                        .send(json!({"type":"ws-ping","clientRequestId":id,"sentAt":0}))
+                        .await;
+                    let event = browser
+                        .next_matching(&["ws-pong", "tickets-invalidated"])
+                        .await;
+                    assert_eq!(event["type"], "ws-pong", "ticket published before commit");
+                    assert_eq!(event["clientRequestId"], id);
+                }
+            })
+            .await
+            .expect("unrelated HTTP and both sockets must progress while ticket SQL is held");
+            assert!(
+                active.load(Ordering::Acquire),
+                "the transaction ended before the unrelated HTTP and WebSocket replies"
+            );
+            release.send(()).unwrap();
+            let revision = timeout(WAIT, async {
+                for browser in [&mut first, &mut second] {
+                    let event = browser.next_matching(&["tickets-invalidated"]).await;
+                    assert_eq!(event["revision"].as_f64(), Some(1.0));
+                }
+                let retry = ticket_exchange(address, "POST", "/tickets/mutate", &input).await;
+                assert!(retry.starts_with("HTTP/1.1 201 "), "{retry}");
+                garcon_js::json::parse(retry.split_once("\r\n\r\n").unwrap().1).unwrap()
+            })
+            .await
+            .unwrap();
+            assert_eq!(revision["ticket"]["id"], "G-1");
+            assert_eq!(revision["collectionRevision"].as_f64(), Some(1.0));
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket_write() {
+    use super::super::{cli_endpoint, ticket_exchange};
+    use garcon_base::workspace_lease::{
+        AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME, WorkspaceLeaseOptions,
+        acquire_workspace_lease,
+    };
+    use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
+    use garcon_stores::tickets::{
+        setup::use_store_options_for_next_open, store::TicketStoreOptions,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut options = config(root.path());
+            options.auth_disabled = true;
+            let config_dir = PathBuf::from(&options.config_dir);
+            let workspace = PathBuf::from(&options.workspace_dir);
+            let lock = workspace.join(WORKSPACE_LOCK_NAME);
+            let (entered, held) = oneshot::channel();
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let entered = RefCell::new(Some(entered));
+            let _options = use_store_options_for_next_open(TicketStoreOptions {
+                before_commit: Some(Box::new({
+                    let lock = lock.clone();
+                    move || {
+                        entered.take().unwrap().send(()).unwrap();
+                        released.recv_timeout(WAIT)?;
+                        assert!(lock.is_dir(), "workspace lease released before SQLite committed");
+                        Ok(())
+                    }
+                })),
+                ..Default::default()
+            });
+            let controller = Controller::start_without_local(options).await.unwrap();
+            let boot = ticket_exchange(controller.address, "GET", "/tickets/bootstrap", "").await;
+            let store = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let input = json!({
+                "requestId":"00000000-0000-4000-8000-000000000001",
+                "expectedStoreId":store["storeId"],
+                "payload":{"action":"create","input":{"title":"Held private write","project":"sample"}},
+            })
+            .to_string();
+            let endpoint = cli_endpoint(&config_dir).await;
+            let mut stream = endpoint.connect(None).await.unwrap().stream;
+            stream
+                .write_all(
+                    format!(
+                        "POST /api/v1/tickets/mutate HTTP/1.1\r\nHost: localhost\r\n\
+                         {CLI_SERVER_INSTANCE_HEADER}: {}\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{input}",
+                        controller.instance_id,
+                        input.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            timeout(WAIT, held).await.expect("private CLI never reached the transaction").unwrap();
+
+            let shutdown = tokio::task::spawn_local(controller.shutdown());
+            let mut response = Vec::new();
+            timeout(WAIT, stream.read_to_end(&mut response)).await.unwrap().unwrap();
+            let held_lease = lock.is_dir();
+            let drained = shutdown.is_finished();
+            let competing = acquire_workspace_lease(
+                &workspace,
+                WorkspaceLeaseOptions { retries: Some(0), ..Default::default() },
+            ).await;
+            release.send(()).unwrap();
+            assert!(held_lease, "private CLI disconnected after the lease was released");
+            assert!(!drained, "shutdown returned while the ticket transaction was held");
+            assert!(matches!(competing, Err(AcquireWorkspaceLeaseError::InUse(_))));
+            timeout(WAIT, shutdown).await.unwrap().unwrap().unwrap();
+            assert!(!lock.exists());
+
+            let db = rusqlite::Connection::open(workspace.join("tickets.sqlite")).unwrap();
+            let receipts: u32 = db
+                .query_row("SELECT count(*) FROM ticket_operations", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(receipts, 1);
+        })
+        .await;
+}
 
 struct View(Rc<TranscriptLedgerStore>);
 
@@ -126,6 +317,10 @@ struct Tickets {
 
 impl Tickets {
     async fn open() -> Self {
+        Self::open_with_store(TicketStoreOptions::default()).await
+    }
+
+    async fn open_with_store(store: TicketStoreOptions) -> Self {
         let server = Fixture::open(false).await;
         let enabled = Rc::new(Cell::new(true));
         let fail_invalidations = Rc::new(Cell::new(false));
@@ -158,7 +353,9 @@ impl Tickets {
                 move || enabled.get()
             }),
         };
-        let runtime = tickets_runtime(&server, &context, &fail_invalidations, &invalidations);
+        let store_options = use_store_options_for_next_open(store);
+        let runtime = tickets_runtime(&server, &context, &fail_invalidations, &invalidations).await;
+        drop(store_options);
         let controller = bind(&server, &context, &runtime);
         let probes = Rc::new(Probes {
             paths: RefCell::default(),
@@ -262,18 +459,19 @@ impl Tickets {
             .unwrap();
     }
 
-    fn reopen(&mut self) {
-        self.runtime.close();
+    async fn reopen(&mut self) {
+        self.runtime.close().await;
         self.runtime = tickets_runtime(
             &self.server,
             &self.context,
             &self.fail_invalidations,
             &self.invalidations,
-        );
+        )
+        .await;
         self.controller = bind(&self.server, &self.context, &self.runtime);
     }
 
-    fn write(&self, xml: &str, ordinal: u64) -> TicketWriteResult {
+    async fn write(&self, xml: &str, ordinal: u64) -> TicketWriteResult {
         let GarconTicketCommand::Mutation(command) = parse_garcon_ticket_command(xml).unwrap()
         else {
             panic!("expected ticket mutation")
@@ -283,9 +481,10 @@ impl Tickets {
             &command.reference,
             ordinal,
         )
+        .await
     }
 
-    fn apply(&self, payload: &Value, reference: &str, ordinal: u64) -> TicketWriteResult {
+    async fn apply(&self, payload: &Value, reference: &str, ordinal: u64) -> TicketWriteResult {
         let ctx = markup_ticket_context(
             self.service().store_id().into(),
             TicketSource {
@@ -298,7 +497,13 @@ impl Tickets {
         )
         .unwrap();
         self.service()
-            .execute(parse_ticket_mutation_payload(payload).unwrap(), ctx)
+            .write_or_replay(
+                || parse_ticket_mutation_payload(payload).map_err(Into::into),
+                ctx,
+                &tokio_util::sync::CancellationToken::new(),
+                || Ok(()),
+            )
+            .await
             .unwrap()
     }
 
@@ -312,12 +517,53 @@ impl Tickets {
     async fn close(self) {
         self.controller.shutdown();
         self.drain().await;
-        self.runtime.close();
+        self.runtime.close().await;
         self.server.close().await;
     }
 }
 
-fn tickets_runtime(
+#[tokio::test]
+async fn holds_the_source_chat_key_through_ticket_commit_and_publication() {
+    use std::{future::poll_fn, task::Poll};
+
+    LocalSet::new()
+        .run_until(async {
+            let (entered, held) = oneshot::channel();
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let entered = Cell::new(Some(entered));
+            let mut f = Tickets::open_with_store(TicketStoreOptions {
+                before_commit: Some(Box::new(move || {
+                    entered.take().unwrap().send(()).unwrap();
+                    released.recv_timeout(WAIT)?;
+                    Ok(())
+                })),
+                ..Default::default()
+            })
+            .await;
+            f.request(EXPLICIT, 1);
+            timeout(WAIT, held).await.unwrap().unwrap();
+            let key = format!("chat:{CHAT}");
+            let lock = f.context.replies.chat_mutation_lock.clone();
+            let published = f.invalidations.clone();
+            let mut competitor =
+                std::pin::pin!(lock.run_exclusive(&key, || async { published.get() }, None,));
+            poll_fn(|cx| {
+                assert!(
+                    competitor.as_mut().poll(cx).is_pending(),
+                    "chat key released before settlement"
+                );
+                Poll::Ready(())
+            })
+            .await;
+            release.send(()).unwrap();
+            assert_eq!(timeout(WAIT, competitor).await.unwrap().unwrap(), 1);
+            assert_eq!(f.result().await.0["status"], "ok");
+            f.close().await;
+        })
+        .await;
+}
+
+async fn tickets_runtime(
     server: &Fixture,
     context: &AgentCommandContext,
     fail: &Rc<Cell<bool>>,
@@ -326,22 +572,25 @@ fn tickets_runtime(
     let directory = server._root.path().join("ticket-commands");
     std::fs::create_dir_all(&directory).unwrap();
     let (fail, invalidations) = (fail.clone(), invalidations.clone());
-    Rc::new(initialize_tickets(
-        &directory,
-        TicketServiceOptions {
-            chat_exists: context.replies.chat_exists.clone(),
-            commands_enabled: context.is_enabled.clone(),
-            clock: context.replies.clock.clone(),
-            on_invalidated: Some(Rc::new(move |_| {
-                invalidations.set(invalidations.get() + 1);
-                if fail.get() {
-                    Err("Synthetic ticket invalidation failure".into())
-                } else {
-                    Ok(())
-                }
-            })),
-        },
-    ))
+    Rc::new(
+        initialize_tickets(
+            &directory,
+            TicketServiceOptions {
+                chat_exists: context.replies.chat_exists.clone(),
+                commands_enabled: context.is_enabled.clone(),
+                clock: context.replies.clock.clone(),
+                on_invalidated: Some(Rc::new(move |_| {
+                    invalidations.set(invalidations.get() + 1);
+                    if fail.get() {
+                        Err("Synthetic ticket invalidation failure".into())
+                    } else {
+                        Ok(())
+                    }
+                })),
+            },
+        )
+        .await,
+    )
 }
 
 fn bind(
@@ -393,7 +642,7 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
         },
         is_enabled: Rc::new(|| true),
     };
-    let runtime = tickets_runtime(&server, &context, &Rc::default(), &Rc::default());
+    let runtime = tickets_runtime(&server, &context, &Rc::default(), &Rc::default()).await;
     let commands = bind(&server, &context, &runtime);
     let rejections = AgentCommandRejections::new(
         context.replies.clone(),
@@ -503,7 +752,7 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
     );
     rejections.shutdown();
     commands.shutdown();
-    runtime.close();
+    runtime.close().await;
     server.close().await;
 }
 
@@ -531,12 +780,30 @@ async fn unavailable_executors_reject_automatic_defaults_while_permitting_explic
             let refused = f.send(CREATE, 1).await;
             assert_eq!(refused["status"], "error");
             assert_eq!(refused["errorCode"], "TICKET_PROJECT_UNAVAILABLE");
-            assert!(f.service().list(&json!({})).unwrap().items.is_empty());
+            assert!(
+                f.service()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty()
+            );
             let explicit = f.send(EXPLICIT, 2).await;
             assert_eq!(explicit["status"], "ok");
             assert_eq!(explicit["ticketId"], "G-1");
             assert_eq!(
-                f.service().list(&json!({})).unwrap().items[0].project,
+                f.service()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items[0]
+                    .project,
                 "Explicit project"
             );
             assert_eq!(f.probes.paths.borrow().len(), 1);
@@ -558,11 +825,11 @@ async fn commits_attributed_writes_compact_notices_and_result_delivery_outside_t
         assert_eq!(result["requestOrdinal"], 1);
         assert_eq!(reply.transcript_view_id, f.server.view);
         assert!(reply.receipt.is_none());
-        let ticket = f.service().read(&json!({"ticketId":"G-1"}), &TicketAuthority::Chat { chat_id: CHAT.into() }).unwrap().ticket;
+        let ticket = f.service().reader(&CancellationToken::new(), || Ok(())).await.unwrap().read(&json!({"ticketId":"G-1"}), &TicketAuthority::Chat { chat_id: CHAT.into() }).await.unwrap().ticket;
         let ticket = serde_json::to_value(ticket).unwrap();
         assert_eq!(ticket["project"], "Resolved project");
         assert_eq!(ticket["createdBy"], json!({"kind":"chat", "chatId":CHAT, "provenance":"observed"}));
-        let history = f.service().history(&json!({"ticketId":"G-1"})).unwrap();
+        let history = f.service().reader(&CancellationToken::new(), || Ok(())).await.unwrap().history(&json!({"ticketId":"G-1"})).await.unwrap();
         assert_eq!(serde_json::to_value(&history.items[0]).unwrap()["source"], json!({
             "chatId":CHAT, "transcriptViewId":f.server.view, "ordinal":1,
         }));
@@ -623,7 +890,17 @@ async fn resolves_automatic_projects_on_the_captured_executor_and_fences_same_pa
                 1,
                 "an explicit remote never probes Local"
             );
-            assert!(f.service().list(&json!({})).unwrap().items.is_empty());
+            assert!(
+                f.service()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty()
+            );
             f.close().await;
         })
         .await;
@@ -635,16 +912,16 @@ async fn returns_the_original_committed_result_before_probing_a_moved_or_missing
         let mut f = Tickets::open().await;
         let created = f.send(CREATE, 1).await;
         assert_eq!(created["status"], "ok");
-        f.write(r#"<garcon-ticket-update ref="edit" ticket-id="G-1" expected-revision="1">{"title":"Later title"}</garcon-ticket-update>"#, 2);
+        f.write(r#"<garcon-ticket-update ref="edit" ticket-id="G-1" expected-revision="1">{"title":"Later title"}</garcon-ticket-update>"#, 2).await;
         let missing = f.server._root.path().join("unavailable");
         f.set_target(missing.to_str().unwrap().into(), None).await;
         f.probes.unavailable.set(true);
-        f.reopen();
+        f.reopen().await;
         let retry = f.send(CREATE, 7).await;
         assert_eq!(retry["requestOrdinal"], 7);
         assert_eq!(retry["data"], created["data"]);
         assert_eq!(f.probes.paths.borrow().len(), 1);
-        let found = f.service().list(&json!({})).unwrap().items;
+        let found = f.service().reader(&CancellationToken::new(), || Ok(())).await.unwrap().list(&json!({})).await.unwrap().items;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Later title");
         let changed = CREATE.replace("Synthetic ticket", "Different input");
@@ -698,7 +975,15 @@ async fn fences_source_loss_cancellation_and_shutdown_while_a_default_is_held() 
                 release.send(Ok(inferred("Obsolete"))).unwrap();
                 f.drain().await;
                 assert!(
-                    f.service().list(&json!({})).unwrap().items.is_empty(),
+                    f.service()
+                        .reader(&CancellationToken::new(), || Ok(()))
+                        .await
+                        .unwrap()
+                        .list(&json!({}))
+                        .await
+                        .unwrap()
+                        .items
+                        .is_empty(),
                     "{fence}"
                 );
                 assert!(f.replies.try_recv().is_err(), "{fence}");
@@ -722,7 +1007,18 @@ async fn revalidates_settings_after_the_probe_even_for_a_committed_duplicate() {
             let failure = f.result().await.0;
             assert_eq!(failure["requestOrdinal"], 1);
             assert_eq!(failure["errorCode"], "TICKET_COMMANDS_DISABLED");
-            assert_eq!(f.service().list(&json!({})).unwrap().items.len(), 1);
+            assert_eq!(
+                f.service()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items
+                    .len(),
+                1
+            );
             f.close().await;
         })
         .await;
@@ -737,7 +1033,7 @@ async fn gates_reads_and_writes_but_a_notice_or_invalidation_failure_does_not_hi
         assert_eq!(f.send(CREATE, 1).await["errorCode"], "TICKET_COMMANDS_DISABLED");
         assert_eq!(f.send("<garcon-ticket-list />", 2).await["errorCode"], "TICKET_COMMANDS_DISABLED");
         assert!(f.probes.paths.borrow().is_empty());
-        assert!(f.service().list(&json!({})).unwrap().items.is_empty());
+        assert!(f.service().reader(&CancellationToken::new(), || Ok(())).await.unwrap().list(&json!({})).await.unwrap().items.is_empty());
         f.enabled.set(true);
         f.fail_invalidations.set(true);
         let db = rusqlite::Connection::open(&f.server.db).unwrap();
@@ -747,7 +1043,7 @@ async fn gates_reads_and_writes_but_a_notice_or_invalidation_failure_does_not_hi
         assert_eq!(success["status"], "ok");
         assert_eq!(success["ticketId"], "G-1");
         assert_eq!(f.invalidations.get(), 1);
-        assert_eq!(f.service().list(&json!({})).unwrap().items.len(), 1);
+        assert_eq!(f.service().reader(&CancellationToken::new(), || Ok(())).await.unwrap().list(&json!({})).await.unwrap().items.len(), 1);
         db.execute_batch("DROP TRIGGER refuse_ticket_notice").unwrap();
         f.close().await;
     }).await;
@@ -764,7 +1060,14 @@ async fn lost_delivery_and_postcommit_cancellation_preserve_durable_retry_result
                 f.delivery.fail.set(!cancel);
                 f.request(CREATE, 1);
                 timeout(WAIT, f.delivery.entered.notified()).await.unwrap();
-                let committed = f.service().list(&json!({})).unwrap();
+                let committed = f
+                    .service()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap();
                 assert_eq!(committed.items.len(), 1);
                 assert_eq!(committed.items[0].id, "G-1");
                 if cancel {
@@ -774,13 +1077,17 @@ async fn lost_delivery_and_postcommit_cancellation_preserve_durable_retry_result
                 f.drain().await;
                 assert!(f.replies.try_recv().is_err());
                 f.delivery.fail.set(false);
-                f.reopen();
+                f.reopen().await;
                 let retry = f.send(CREATE, 3).await;
                 assert_eq!(retry["status"], "ok");
                 assert_eq!(retry["ticketId"], "G-1");
                 assert_eq!(
                     f.service()
+                        .reader(&CancellationToken::new(), || Ok(()))
+                        .await
+                        .unwrap()
                         .history(&json!({"ticketId":"G-1"}))
+                        .await
                         .unwrap()
                         .items
                         .len(),
@@ -811,7 +1118,7 @@ async fn byte_packs_lists_and_mutable_comment_continuations_without_skipping_ove
         for index in 0..15 {
             f.apply(&json!({"action":"create", "input":{
                 "title":format!("Synthetic {index}"), "project":project,
-            }}), &format!("seed-{index}"), index + 1);
+            }}), &format!("seed-{index}"), index + 1).await;
         }
         let mut numbers = Vec::new();
         let mut query = json!({"limit":100, "project":project});
@@ -830,7 +1137,7 @@ async fn byte_packs_lists_and_mutable_comment_continuations_without_skipping_ove
         }
         assert_eq!(numbers, (1..=15).rev().collect::<Vec<_>>());
         for index in 0..5 {
-            f.write(&format!(r#"<garcon-ticket-comment ref="comment-{index}" ticket-id="G-1">Comment {index}</garcon-ticket-comment>"#), 50 + index);
+            f.write(&format!(r#"<garcon-ticket-comment ref="comment-{index}" ticket-id="G-1">Comment {index}</garcon-ticket-comment>"#), 50 + index).await;
         }
         let query = |value| query_tag("read", Some("G-1"), value);
         let first = f.send(&query(json!({"commentLimit":2})), 61).await;
@@ -842,7 +1149,7 @@ async fn byte_packs_lists_and_mutable_comment_continuations_without_skipping_ove
         let sequences = |reply: Value| reply["data"]["comments"]["items"].as_array().unwrap().iter().map(|comment| comment["sequence"].as_u64().unwrap()).collect::<Vec<_>>();
         assert_eq!(sequences(first), [4, 5]);
         assert_eq!(sequences(next), [2, 3]);
-        f.write(r#"<garcon-ticket-comment ref="later" ticket-id="G-1">Later</garcon-ticket-comment>"#, 63);
+        f.write(r#"<garcon-ticket-comment ref="later" ticket-id="G-1">Later</garcon-ticket-comment>"#, 63).await;
         assert_eq!(f.send(&next_query, 64).await["errorCode"], "TICKET_COLLECTION_CHANGED");
         f.close().await;
     }).await;
@@ -853,14 +1160,15 @@ async fn returns_typed_single_record_overflow_with_a_metadata_only_escape_hatch(
     LocalSet::new()
         .run_until(async {
             let mut f = Tickets::open().await;
-            f.write(EXPLICIT, 1);
+            f.write(EXPLICIT, 1).await;
             f.apply(
                 &json!({"action":"comment", "ticketId":"G-1",
                     "body":"<".repeat(TICKET_LIMITS.body_bytes),
                 }),
                 "oversized-comment",
                 2,
-            );
+            )
+            .await;
             let read = f.send(r#"<garcon-ticket-read ticket-id="G-1" />"#, 3).await;
             assert_eq!(read["errorCode"], "TICKET_RESULT_TOO_LARGE");
             let metadata = f
@@ -897,7 +1205,17 @@ async fn rejects_changed_context_for_new_work_without_committing_a_ticket() {
             f.set_target(path.to_str().unwrap().into(), None).await;
             release.send(Ok(inferred("Obsolete"))).unwrap();
             assert_eq!(f.result().await.0["errorCode"], "TICKET_SOURCE_UNAVAILABLE");
-            assert!(f.service().list(&json!({})).unwrap().items.is_empty());
+            assert!(
+                f.service()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty()
+            );
             f.close().await;
         })
         .await;
@@ -926,7 +1244,18 @@ async fn rechecks_a_concurrent_committed_duplicate_before_a_changed_path_or_fail
                 assert_eq!(duplicate["requestOrdinal"], 1);
                 assert_eq!(duplicate["status"], "ok");
                 assert_eq!(duplicate["data"], winner["data"]);
-                assert_eq!(f.service().list(&json!({})).unwrap().items.len(), 1);
+                assert_eq!(
+                    f.service()
+                        .reader(&CancellationToken::new(), || Ok(()))
+                        .await
+                        .unwrap()
+                        .list(&json!({}))
+                        .await
+                        .unwrap()
+                        .items
+                        .len(),
+                    1
+                );
                 f.close().await;
             }
         })

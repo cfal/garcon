@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::ticket_error::validate_ticket_input;
+use garcon_base::{errors::abort_error, ticket_error::validate_ticket_input};
 use garcon_contract::{
     error_codes::ErrorCode,
     ticket_commands::{TicketMutationPayload, parse_http_ticket_mutation_request},
@@ -113,47 +113,59 @@ async fn handle(
     let principal = require_ticket_principal(context)?;
     let signal = request.body().cancellation().clone();
     if signal.is_cancelled() {
-        return Err("The operation was aborted.".into());
+        return Err(abort_error());
     }
     let ok = StatusCode::OK;
+    let reader = async || {
+        tickets
+            .service()?
+            .reader(&signal, || Ok(context.assert_current()?))
+            .await
+    };
     match action {
         TicketRoute::Bootstrap => {
             let query = query(url)?;
             validate_ticket_input(|| ticket_record(&query, &[]))?;
-            let service = tickets.service()?;
             ticket_json(
-                &service.bootstrap(
-                    &derive_ticket_caller(ticket_principal(principal), None)?.authority,
-                )?,
+                &reader()
+                    .await?
+                    .bootstrap(&derive_ticket_caller(ticket_principal(principal), None)?.authority)
+                    .await?,
                 ok,
             )
         }
-        TicketRoute::List => ticket_json(&tickets.service()?.list(query(url)?.as_value())?, ok),
-        TicketRoute::Counts => ticket_json(&tickets.service()?.counts(query(url)?.as_value())?, ok),
+        TicketRoute::List => ticket_json(&reader().await?.list(query(url)?.as_value()).await?, ok),
+        TicketRoute::Counts => {
+            ticket_json(&reader().await?.counts(query(url)?.as_value()).await?, ok)
+        }
         TicketRoute::Detail => {
-            let service = tickets.service()?;
+            let reader = reader().await?;
             let query = query(url)?;
             ticket_json(
-                &service.read(
-                    &query,
-                    &derive_ticket_caller(ticket_principal(principal), None)?.authority,
-                )?,
+                &reader
+                    .read(
+                        &query,
+                        &derive_ticket_caller(ticket_principal(principal), None)?.authority,
+                    )
+                    .await?,
                 ok,
             )
         }
         TicketRoute::Comments => {
-            let service = tickets.service()?;
+            let reader = reader().await?;
             let query = query(url)?;
             ticket_json(
-                &service.comments(
-                    &query,
-                    &derive_ticket_caller(ticket_principal(principal), None)?.authority,
-                )?,
+                &reader
+                    .comments(
+                        &query,
+                        &derive_ticket_caller(ticket_principal(principal), None)?.authority,
+                    )
+                    .await?,
                 ok,
             )
         }
         TicketRoute::History => {
-            ticket_json(&tickets.service()?.history(query(url)?.as_value())?, ok)
+            ticket_json(&reader().await?.history(query(url)?.as_value()).await?, ok)
         }
         TicketRoute::Facets => {
             let query = query(url)?;
@@ -177,11 +189,13 @@ async fn handle(
                     "prefix",
                 )
             })?;
-            ticket_json(&tickets.service()?.facets(facet, prefix)?, ok)
+            ticket_json(&reader().await?.facets(facet, prefix).await?, ok)
         }
         TicketRoute::Mutate => {
-            let raw = read_ticket_body(&mut request).await?;
-            let envelope = validate_ticket_input(|| parse_http_ticket_mutation_request(&raw))?;
+            let envelope = {
+                let raw = read_ticket_body(&mut request).await?;
+                validate_ticket_input(|| parse_http_ticket_mutation_request(&raw))?
+            };
             context.assert_workspace_write()?;
             let caller = derive_ticket_caller(
                 ticket_principal(principal),
@@ -193,7 +207,13 @@ async fn handle(
                 ok
             };
             ticket_json(
-                &tickets.service()?.execute_http(envelope, caller, &signal)?,
+                &tickets
+                    .service()?
+                    .execute_http(envelope, caller, &signal, || {
+                        context.assert_current()?;
+                        Ok(context.track_workspace_write()?)
+                    })
+                    .await?,
                 status,
             )
         }

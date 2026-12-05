@@ -1,4 +1,6 @@
-use garcon_base::ticket_error::ticket_error_policy;
+use std::{future::poll_fn, task::Poll};
+
+use garcon_base::{domain_error::DomainError, ticket_error::ticket_error_policy};
 use garcon_contract::{
     error_codes::ERROR_CODES,
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
@@ -23,11 +25,11 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let chat_exists = Rc::new(Cell::new(true));
         let enabled = Rc::new(Cell::new(true));
-        let runtime = Self::open(root.path(), &chat_exists, &enabled);
+        let runtime = Self::open(root.path(), &chat_exists, &enabled).await;
         Self {
             root,
             chat_exists,
@@ -36,27 +38,30 @@ impl Fixture {
         }
     }
 
-    fn open(
+    async fn open(
         path: &Path,
         chat_exists: &Rc<Cell<bool>>,
         enabled: &Rc<Cell<bool>>,
     ) -> Rc<TicketRuntime> {
         let chat_exists = chat_exists.clone();
         let enabled = enabled.clone();
-        Rc::new(initialize_tickets(
-            path,
-            TicketServiceOptions {
-                chat_exists: Rc::new(move |id| id == CHAT && chat_exists.get()),
-                commands_enabled: Rc::new(move || enabled.get()),
-                on_invalidated: None,
-                clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),
-            },
-        ))
+        Rc::new(
+            initialize_tickets(
+                path,
+                TicketServiceOptions {
+                    chat_exists: Rc::new(move |id| id == CHAT && chat_exists.get()),
+                    commands_enabled: Rc::new(move || enabled.get()),
+                    on_invalidated: None,
+                    clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),
+                },
+            )
+            .await,
+        )
     }
 
-    fn reopen(&mut self) {
-        self.runtime.close();
-        self.runtime = Self::open(self.root.path(), &self.chat_exists, &self.enabled);
+    async fn reopen(&mut self) {
+        self.runtime.close().await;
+        self.runtime = Self::open(self.root.path(), &self.chat_exists, &self.enabled).await;
     }
 
     fn request(&self, sequence: u32, payload: Value, declared: bool) -> Value {
@@ -102,8 +107,117 @@ fn synthetic_ticket() -> Value {
 }
 
 #[tokio::test]
+async fn saturated_ticket_routes_recheck_delegated_authority_and_wake_on_seal() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let routes = create_ticket_routes(&f.runtime);
+            let service = f.runtime.service().unwrap();
+            let request_signal = CancellationToken::new();
+            let mut occupied = Vec::new();
+            for _ in 0..32 {
+                occupied.push(service.reader(&request_signal, || Ok(())).await.unwrap());
+            }
+
+            let granted = Rc::new(Cell::new(true));
+            let delegated = || {
+                let granted = granted.clone();
+                HttpRouteContext::delegated(
+                    "11111111-1111-4111-8111-111111111111".into(),
+                    ([127, 0, 0, 1], 12345).into(),
+                    move || {
+                        if granted.get() {
+                            Ok(())
+                        } else {
+                            Err(DomainError::new(
+                                ErrorCode::TICKET_UNAUTHORIZED,
+                                "Revoked",
+                                403,
+                                false,
+                            ))
+                        }
+                    },
+                )
+            };
+            let dispatch = |method: Method, path: &'static str, body: Bytes, context| {
+                let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+                let request = Request::builder()
+                    .method(method.clone())
+                    .uri(url.as_str())
+                    .body(RequestBody::buffered(body, CancellationToken::new()))
+                    .unwrap();
+                invoke_raw_route(&routes[path][&method], request, url, context)
+            };
+            let body = Bytes::from(
+                f.request(
+                    1,
+                    json!({"action":"create","input":synthetic_ticket()}),
+                    false,
+                )
+                .to_string(),
+            );
+            let mut mutate =
+                std::pin::pin!(dispatch(Method::POST, MUTATE, body.clone(), delegated()));
+            let mut read = std::pin::pin!(dispatch(Method::GET, LIST, Bytes::new(), delegated()));
+            poll_fn(|cx| {
+                assert!(mutate.as_mut().poll(cx).is_pending());
+                assert!(read.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            granted.set(false);
+            drop(occupied.pop().unwrap());
+            let bound = Duration::from_secs(10);
+            let refused = tokio::time::timeout(bound, mutate).await.unwrap().unwrap();
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            let refused = tokio::time::timeout(bound, read).await.unwrap().unwrap();
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            assert!(
+                service
+                    .reader(&request_signal, || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items
+                    .is_empty()
+            );
+            occupied.push(service.reader(&request_signal, || Ok(())).await.unwrap());
+
+            let local = || {
+                HttpRouteContext::new(Some(ServerPrincipal::Local), ([127, 0, 0, 1], 12345).into())
+            };
+            let mut read = std::pin::pin!(dispatch(Method::GET, LIST, Bytes::new(), local(),));
+            let mut mutate = std::pin::pin!(dispatch(Method::POST, MUTATE, body, local()));
+            poll_fn(|cx| {
+                assert!(read.as_mut().poll(cx).is_pending());
+                assert!(mutate.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            tokio::time::timeout(bound, f.runtime.close())
+                .await
+                .unwrap();
+            for refused in [
+                tokio::time::timeout(bound, read).await.unwrap().unwrap(),
+                tokio::time::timeout(bound, mutate).await.unwrap().unwrap(),
+            ] {
+                assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+                let (.., RouteBody::Buffered(Some(body))) = refused.into_parts() else {
+                    panic!("expected ticket JSON");
+                };
+                let body: Value = garcon_js::json::from_slice(&body).unwrap();
+                assert_eq!(body["errorCode"], "TICKET_STORAGE_UNAVAILABLE");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn keeps_observed_authority_separate_from_declared_chat_provenance() {
-    let f = Fixture::new();
+    LocalSet::new().run_until(async {
+    let f = Fixture::new().await;
     let created = f.create(1, synthetic_ticket()).await;
     let id = created["ticket"]["id"].as_str().unwrap();
     let payload = json!({"action":"comment","ticketId":id,"body":"Observed chat comment"});
@@ -120,7 +234,7 @@ async fn keeps_observed_authority_separate_from_declared_chat_provenance() {
     )
     .unwrap();
     let observed = service
-        .execute(parse_ticket_mutation_payload(&payload).unwrap(), context)
+        .write_or_replay(|| Ok(parse_ticket_mutation_payload(&payload).unwrap()), context, &CancellationToken::new(), || Ok(())).await
         .unwrap()
         .comment
         .unwrap();
@@ -168,114 +282,142 @@ async fn keeps_observed_authority_separate_from_declared_chat_provenance() {
             "kind":"user","username":"synthetic-user","principalMode":"authenticated","declaredChatId":CHAT,
         })
     );
+    }).await;
 }
 
 #[tokio::test]
 async fn returns_the_original_create_after_restart_and_declared_chat_deletion_while_current_settings_still_gate_it()
  {
-    let mut f = Fixture::new();
-    let request = f.request(
-        1,
-        json!({"action":"create","input":synthetic_ticket()}),
-        true,
-    );
-    let created = f.send(&request, ServerPrincipal::Local).await;
-    assert_eq!(created.0, StatusCode::CREATED, "{created:?}");
-    f.chat_exists.set(false);
-    f.reopen();
-    assert_eq!(f.send(&request, ServerPrincipal::Local).await, created);
-    f.enabled.set(false);
-    let (status, disabled) = f.send(&request, ServerPrincipal::Local).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{disabled}");
-    assert_eq!(disabled["errorCode"], "TICKET_COMMANDS_DISABLED");
-    f.enabled.set(true);
-    assert_eq!(f.send(&request, ServerPrincipal::Local).await, created);
-    assert_eq!(
-        f.runtime
-            .service()
-            .unwrap()
-            .list(&json!({}))
-            .unwrap()
-            .items
-            .len(),
-        1
-    );
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let request = f.request(
+                1,
+                json!({"action":"create","input":synthetic_ticket()}),
+                true,
+            );
+            let created = f.send(&request, ServerPrincipal::Local).await;
+            assert_eq!(created.0, StatusCode::CREATED, "{created:?}");
+            f.chat_exists.set(false);
+            f.reopen().await;
+            assert_eq!(f.send(&request, ServerPrincipal::Local).await, created);
+            f.enabled.set(false);
+            let (status, disabled) = f.send(&request, ServerPrincipal::Local).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{disabled}");
+            assert_eq!(disabled["errorCode"], "TICKET_COMMANDS_DISABLED");
+            f.enabled.set(true);
+            assert_eq!(f.send(&request, ServerPrincipal::Local).await, created);
+            assert_eq!(
+                f.runtime
+                    .service()
+                    .unwrap()
+                    .reader(&CancellationToken::new(), || Ok(()))
+                    .await
+                    .unwrap()
+                    .list(&json!({}))
+                    .await
+                    .unwrap()
+                    .items
+                    .len(),
+                1
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn rejects_an_old_store_identity_even_if_the_replacement_contains_the_same_ticket_and_revision()
  {
-    let mut f = Fixture::new();
-    let created = f.create(1, synthetic_ticket()).await;
-    let request = f.request(
-        2,
-        json!({"action":"update","ticketId":created["ticket"]["id"],
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            let created = f.create(1, synthetic_ticket()).await;
+            let request = f.request(
+                2,
+                json!({"action":"update","ticketId":created["ticket"]["id"],
         "expectedRevision":1,"patch":{"title":"Stale request"}}),
-        false,
-    );
-    f.runtime.close();
-    std::fs::rename(
-        f.root.path().join("tickets.sqlite"),
-        f.root.path().join("tickets.saved.sqlite"),
-    )
-    .unwrap();
-    f.reopen();
-    let replacement = f.create(1, synthetic_ticket()).await;
-    assert_eq!(replacement["ticket"]["id"], created["ticket"]["id"]);
-    assert_eq!(
-        replacement["ticket"]["revision"],
-        created["ticket"]["revision"]
-    );
-    assert_ne!(replacement["storeId"], created["storeId"]);
-    let (status, stale) = f.send(&request, ServerPrincipal::Local).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
-    assert_eq!(stale["errorCode"], "TICKET_STORE_CHANGED");
-    let items = f.runtime.service().unwrap().list(&json!({})).unwrap().items;
-    assert_eq!(items[0].title, "Synthetic ticket");
+                false,
+            );
+            f.runtime.close().await;
+            std::fs::rename(
+                f.root.path().join("tickets.sqlite"),
+                f.root.path().join("tickets.saved.sqlite"),
+            )
+            .unwrap();
+            f.reopen().await;
+            let replacement = f.create(1, synthetic_ticket()).await;
+            assert_eq!(replacement["ticket"]["id"], created["ticket"]["id"]);
+            assert_eq!(
+                replacement["ticket"]["revision"],
+                created["ticket"]["revision"]
+            );
+            assert_ne!(replacement["storeId"], created["storeId"]);
+            let (status, stale) = f.send(&request, ServerPrincipal::Local).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+            assert_eq!(stale["errorCode"], "TICKET_STORE_CHANGED");
+            let items = f
+                .runtime
+                .service()
+                .unwrap()
+                .reader(&CancellationToken::new(), || Ok(()))
+                .await
+                .unwrap()
+                .list(&json!({}))
+                .await
+                .unwrap()
+                .items;
+            assert_eq!(items[0].title, "Synthetic ticket");
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn returns_conflict_snapshots_and_typed_policies_without_raw_storage_errors() {
-    let f = Fixture::new();
-    let created = f.create(1, synthetic_ticket()).await;
-    let request = f.request(
-        2,
-        json!({"action":"update","ticketId":created["ticket"]["id"],
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let created = f.create(1, synthetic_ticket()).await;
+            let request = f.request(
+                2,
+                json!({"action":"update","ticketId":created["ticket"]["id"],
         "expectedRevision":9,"patch":{"title":"Stale"}}),
-        false,
-    );
-    let (status, conflict) = f.send(&request, ServerPrincipal::Local).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
-    assert_eq!(conflict["currentTicket"], created["ticket"]);
-    for (registered, code) in ERROR_CODES.iter().filter_map(|&error| {
-        TicketErrorCode::try_from(error)
-            .ok()
-            .map(|code| (error, code))
-    }) {
-        let policy = ticket_error_policy(code);
-        let error = ticket_error(registered, "Synthetic domain error");
-        for reply in [
-            ticket_error_response(error.as_ref()),
-            unknown_error_response(error.as_ref()),
-        ] {
-            let reply = reply.unwrap();
-            assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
+                false,
+            );
+            let (status, conflict) = f.send(&request, ServerPrincipal::Local).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+            assert_eq!(conflict["currentTicket"], created["ticket"]);
+            for (registered, code) in ERROR_CODES.iter().filter_map(|&error| {
+                TicketErrorCode::try_from(error)
+                    .ok()
+                    .map(|code| (error, code))
+            }) {
+                let policy = ticket_error_policy(code);
+                let error = ticket_error(registered, "Synthetic domain error");
+                for reply in [
+                    ticket_error_response(error.as_ref()),
+                    unknown_error_response(error.as_ref()),
+                ] {
+                    let reply = reply.unwrap();
+                    assert_eq!(reply.status().as_u16(), policy.status, "{registered}");
+                    let bytes = reply.body().as_ref().expect("error JSON");
+                    let body: Value = garcon_js::json::from_slice(bytes).unwrap();
+                    assert_eq!(body["errorCode"], registered.as_str());
+                    assert_eq!(body["retryable"], policy.retryable);
+                }
+            }
+            let error = std::io::Error::other("PRIVATE DATABASE PATH");
+            let reply = ticket_error_response(&error).unwrap();
+            assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
             let bytes = reply.body().as_ref().expect("error JSON");
-            let body: Value = garcon_js::json::from_slice(bytes).unwrap();
-            assert_eq!(body["errorCode"], registered.as_str());
-            assert_eq!(body["retryable"], policy.retryable);
-        }
-    }
-    let error = std::io::Error::other("PRIVATE DATABASE PATH");
-    let reply = ticket_error_response(&error).unwrap();
-    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let bytes = reply.body().as_ref().expect("error JSON");
-    assert!(!str::from_utf8(bytes).unwrap().contains("PRIVATE"));
+            assert!(!str::from_utf8(bytes).unwrap().contains("PRIVATE"));
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn packs_a_requested_100_escape_heavy_summaries_into_legal_pages_without_skipped_records() {
-    let f = Fixture::new();
+    LocalSet::new().run_until(async {
+    let f = Fixture::new().await;
     let labels: Vec<_> = (0..20)
         .map(|index| format!("{index}{}", "\u{10348}".repeat(62)))
         .collect();
@@ -318,4 +460,5 @@ async fn packs_a_requested_100_escape_heavy_summaries_into_legal_pages_without_s
         }
     }
     assert!(numbers.into_iter().eq((1..=100).rev()));
+    }).await;
 }

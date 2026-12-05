@@ -5,6 +5,7 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::{
     domain_error::as_domain_error,
+    errors::{abort_error, is_abort_error},
     http_body::fetch_header_value,
     log::{Logger, create_logger},
     ticket_error::TicketDomainError,
@@ -58,6 +59,9 @@ pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteRe
 }
 
 pub(super) fn ticket_error_response(error: &(dyn Error + 'static)) -> RouteResult {
+    if is_abort_error(error) {
+        return Ok(response(StatusCode::from_u16(499)?, None));
+    }
     if let Some(domain) = as_domain_error(error) {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -119,12 +123,15 @@ pub(super) async fn read_ticket_body(request: &mut HttpRequest) -> Result<Value,
             "A JSON body is required.",
         ));
     }
+    let signal = request.body().cancellation().clone();
     let mut bytes = Vec::new();
     loop {
-        if request.body().cancellation().is_cancelled() {
-            return Err("The operation was aborted.".into());
-        }
-        let Some(frame) = request.body_mut().frame().await else {
+        let frame = tokio::select! {
+            biased;
+            () = signal.cancelled() => return Err(abort_error()),
+            frame = request.body_mut().frame() => frame,
+        };
+        let Some(frame) = frame else {
             break;
         };
         let frame = frame.map_err(|error| -> Box<dyn Error> { error })?;
