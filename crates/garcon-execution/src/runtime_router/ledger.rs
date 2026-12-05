@@ -8,8 +8,7 @@ use garcon_interface::{producer::AgentRunFailureDetail, resources::AgentPermissi
 use garcon_ledger::{
     producer_lease::ProducerLease,
     service::{PermissionResolutionClaim, TranscriptLedgerService},
-    storage_gate::in_ledger_callback,
-    store::LedgerPin,
+    store::{LedgerPin, in_ledger_callback},
 };
 
 use crate::types::ExecutionOperationResult;

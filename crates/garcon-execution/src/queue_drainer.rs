@@ -12,8 +12,7 @@ use garcon_base::{
     panic_containment::{contain_sync, defer},
 };
 use garcon_ledger::{
-    storage_gate::in_ledger_callback,
-    store::{LedgerKey, TranscriptLedgerStore},
+    store::{LedgerKey, TranscriptLedgerStore, in_ledger_callback},
 };
 
 use crate::{

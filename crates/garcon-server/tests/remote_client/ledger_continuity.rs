@@ -13,6 +13,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
+use garcon_ledger::storage_gate::Recorder;
 use serde_json::json;
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     support::remote_faults::{
         FixtureLimits, NativeProvider, assistant_row, in_both_directions_with_limits,
         in_both_directions_with_provider,
-        turns::{Turns, start_options},
+        turns::{CHAT, Turns, start_options},
     },
 };
 
@@ -67,10 +68,23 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         relay: WorkerFixtureRelayOptions { retained_bytes: Some(8192), ..Default::default() },
         ..Default::default()
     };
+    let recorder = Recorder::install();
+    let _controller_loop = recorder.mark_controller_loop();
     in_both_directions_with_limits(limits, NativeProvider::install, async |fixture, native| {
         let turns = Turns::new(fixture).await;
         turns.start(start_options()).await.unwrap();
         let run = turns.run_id();
+        let store = turns.store();
+        let source = store.capture_chat_key(CHAT).unwrap();
+        let cold_chat = "1783725900000001";
+        let cold = store.register_chat_key(cold_chat).unwrap();
+        let mut hold = store.hold_next_cold_open_for_test(cold_chat).unwrap();
+        let opener = tokio::task::spawn_local({
+            let store = store.clone();
+            async move { store.ensure_open_pinned(&cold).await.unwrap() }
+        });
+        hold.entered().await.unwrap();
+        let io_before = recorder.loop_io();
         output(&native, 0, "Synthetic committed prefix");
         fixture.round_trip().await;
         let prefix = turns.rows();
@@ -116,6 +130,16 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         turns.wait_for_ends(1).await;
         fixture.round_trip().await;
         assert_eq!(fixture.controller.current().unwrap().id, session);
+        let io_after = recorder.loop_io();
+        assert_eq!(io_after.opens_in_callback, io_before.opens_in_callback);
+        assert_eq!(io_after.closes_in_callback, io_before.closes_in_callback);
+        assert_eq!(io_after.opens_on_loop, io_before.opens_on_loop);
+        assert_eq!(io_after.closes_on_loop, io_before.closes_on_loop);
+        assert_eq!(io_after.handle_drops_on_loop, io_before.handle_drops_on_loop);
+        hold.release();
+        let _pressure = opener.await.unwrap();
+        store.evict_if_idle(&source).await.unwrap();
+        drop(store.pin_installed(&source).unwrap());
 
         let rows = turns.rows();
         assert!(rows.starts_with(&prefix));

@@ -24,8 +24,7 @@ use crate::{
     garcon_command_request::notice,
     producer_lease::{ProducerLease, ProducerWrite},
     sqlite_operations::LedgerResult,
-    storage_gate::in_ledger_callback,
-    store::{LedgerKey, LedgerPin},
+    store::{LedgerKey, LedgerPin, in_ledger_callback},
 };
 
 use super::{
@@ -64,6 +63,8 @@ pub(super) struct ProducerState {
     pub(super) leases: RefCell<IndexMap<String, Rc<ProducerLease>>>,
     pub(super) active_runs: RefCell<IndexMap<String, ActiveRun>>,
     pub(super) permissions: RefCell<PermissionState>,
+    #[cfg(feature = "test-support")]
+    pub(super) fail_permission_restore: RefCell<Option<RetiredPermissionControl>>,
     pub(super) retired: Rc<ListenerSet<LedgerSyncListener<RetiredPermissionControl>>>,
     pub(super) actionability: Rc<ListenerSet<LedgerSyncListener<PermissionActionabilityChange>>>,
     pub(super) session_listeners: Rc<ListenerSet<SessionCommitListener>>,
@@ -82,6 +83,8 @@ impl ProducerState {
             leases: RefCell::default(),
             active_runs: RefCell::default(),
             permissions: RefCell::default(),
+            #[cfg(feature = "test-support")]
+            fail_permission_restore: RefCell::default(),
             retired: Rc::default(),
             actionability: Rc::default(),
             session_listeners: Rc::default(),
