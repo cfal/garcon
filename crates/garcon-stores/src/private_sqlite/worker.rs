@@ -17,10 +17,6 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 #[derive(Clone, Copy)]
 pub(crate) enum Class {
     Normal,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Reserved for internal lifecycle callers.")
-    )]
     Lifecycle,
 }
 
