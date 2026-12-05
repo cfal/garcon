@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { TranscriptSearchStatusResponse } from '../../../contract/chat-search.js';
 import type { ClearChatRequest } from '../../../contract/chat-clear.js';
 import { isRecord } from '../../../contract/json.js';
-import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
+import type { SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../contract/ws-events.js';
 import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
 import {
   SEARCH_CORPUS_TIER_S,
@@ -324,6 +324,7 @@ describe('transcript search v9 availability', () => {
         sparseChats: 0,
       });
       await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      const query = { query: corpus.markerTerm, chatIds: [...corpus.denseChatIds] };
 
       for (const version of [7, 8] as const) {
         await fixture.restartGarcon({
@@ -332,17 +333,44 @@ describe('transcript search v9 availability', () => {
         await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 30_000 });
         const snapshot = readDerivedIndexSnapshot(fixture.dirs.workspace);
         expect(snapshot.userVersion).toBe(TRANSCRIPT_SEARCH_SCHEMA_VERSION);
-        const found = await fixture.client.searchChats({
-          query: corpus.markerTerm,
-          chatIds: [...corpus.denseChatIds],
-        });
+        const found = await fixture.client.searchChats(query);
         expect(found.results.map((entry) => entry.chatId)).toEqual([...corpus.denseChatIds]);
       }
 
-      const indexPath = join(fixture.dirs.workspace, INDEX_DIRECTORY, 'index.sqlite');
+      // This covers public recovery, not the worker-only retirement schedule.
+      const { client } = fixture;
+      const pid = fixture.garcon.pid;
+      expect(pid).not.toBeNull();
+      const chatId = corpus.denseChatIds[0]!;
+      const instanceId = async () => (await client.getChatSnapshot(chatId, 0)).transientFeed.serverInstanceId;
+      const beforeInstance = await instanceId();
+      const waitForLiveStatus = (phase: 'disabled' | 'ready', indexed: number, afterIndex: number) =>
+        client.waitForEvent((event): event is TranscriptSearchStatusMessage => (
+          event.type === 'transcript-search-status' && event.status.phase === phase
+            && event.status.chats.indexed === indexed
+        ), `live recreation status: ${phase}, ${indexed} indexed`, { afterIndex, timeoutMs: 30_000 });
+      const beforeDisable = client.markEvents();
+      await client.updateSettings({ features: { transcriptSearch: { enabled: false } } });
+      await waitForLiveStatus('disabled', 0, beforeDisable);
+      const disabled = await client.get<TranscriptSearchStatusResponse>('/api/v1/chats/search/status');
+      expect(disabled).toMatchObject({ phase: 'disabled', chats: { indexed: 0 } });
+      expect(await rejectionOf(stat(indexPath(fixture)))).toMatchObject({ code: 'ENOENT' });
+
+      await installStaleDerivedIndex(fixture.dirs.workspace, 8);
+      const beforeEnable = client.markEvents();
+      await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      const ready = await waitForLiveStatus('ready', 1, beforeEnable);
+      const liveStatus = await client.get<TranscriptSearchStatusResponse>('/api/v1/chats/search/status');
+      expect(liveStatus).toMatchObject({ phase: ready.status.phase, chats: ready.status.chats });
+      expect(readDerivedIndexSnapshot(fixture.dirs.workspace).userVersion).toBe(TRANSCRIPT_SEARCH_SCHEMA_VERSION);
+      const liveFound = await client.searchChats(query);
+      expect(liveFound.results.map((entry) => entry.chatId)).toEqual([chatId]);
+      expect(await instanceId()).toBe(beforeInstance);
+      expect(fixture.garcon.pid).toBe(pid);
+
       await fixture.restartGarcon({
         beforeStart: async () => {
-          const file = await open(indexPath, 'r+');
+          const file = await open(indexPath(fixture), 'r+');
           try {
             await file.write(Buffer.alloc(512), 0, 512, 0);
           } finally {
@@ -352,10 +380,7 @@ describe('transcript search v9 availability', () => {
       });
       await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 30_000 });
       expect(readDerivedIndexSnapshot(fixture.dirs.workspace).userVersion).toBe(TRANSCRIPT_SEARCH_SCHEMA_VERSION);
-      const recovered = await fixture.client.searchChats({
-        query: corpus.markerTerm,
-        chatIds: [...corpus.denseChatIds],
-      });
+      const recovered = await fixture.client.searchChats(query);
       expect(recovered.results.map((entry) => entry.chatId)).toEqual([...corpus.denseChatIds]);
     });
   }, 120_000);

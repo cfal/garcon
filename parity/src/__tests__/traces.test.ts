@@ -736,12 +736,16 @@ test('names traces under conditional and parameterized describes', async () => {
       'properties > permission=true (two)',
       'properties > unresolved $missing first',
       'properties > unresolved $missing second',
+      'repeated > same %s',
       'row first > skipIf > same',
       'row second > skipIf > same',
       'specifiers > 0 first 2 3.5 %j %%',
       'specifiers > 1 %s %i 4 %j %%',
       'todoIf > same',
     ]);
+    const repeated = (await Bun.file(join(directory, `${suite}.jsonl`)).text()).trimEnd().split('\n')
+      .map(line => JSON.parse(line)).filter(row => row.test === 'repeated > same %s');
+    expect(repeated.map(({ occurrence, order }) => [occurrence, order])).toEqual([[1, 0], [2, 0]]);
     // Bun writes nested describe paths in another order, so only single-level describes share a label.
     const parameterized = /^(?:properties|specifiers) > /;
     const junitNames = [...parseJunit(await Bun.file(report).text()).keys()]
