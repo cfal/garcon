@@ -40,11 +40,13 @@ use garcon_contract::{
 };
 use garcon_js::{OptionalNullable, json};
 use garcon_ledger::{
-    contracts::{LedgerAgentSwitchDetail, LedgerRowData, transcript_view_id},
+    contracts::{LedgerAgentSwitchDetail, LedgerRowData, TranscriptViewId, transcript_view_id},
+    errors::LedgerError,
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     store::{
-        InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, ProspectiveLedger,
+        TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
     },
 };
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
@@ -166,6 +168,21 @@ impl PlanningCancellation {
 #[error("Durable agent-switch boundary conflicts with the pending handoff for {0}")]
 struct HandoffBoundaryCorruption(String);
 
+pub(crate) struct ContinuationLedgers {
+    source: LedgerKey,
+    pub(crate) target: ProspectiveLedger,
+}
+
+fn continuation_collision(target: &str) -> Box<dyn Error> {
+    DomainError::new(
+        ErrorCode::IDEMPOTENCY_CONFLICT,
+        format!("Session already exists: {target}"),
+        409,
+        false,
+    )
+    .into()
+}
+
 impl AgentHandoffService {
     pub fn new(deps: AgentHandoffOptions) -> Rc<Self> {
         Rc::new(Self {
@@ -199,43 +216,97 @@ impl AgentHandoffService {
         self.tasks.wait().await;
     }
 
-    pub async fn seed_continuation_ledger(
+    pub(crate) async fn reserve_continuation_ledgers(
         &self,
         source: &str,
         target: &str,
-    ) -> ExecutionOperationResult<TranscriptWatermark> {
-        if self.deps.store.current_view(target)?.is_some() {
-            return Err(DomainError::new(
-                ErrorCode::IDEMPOTENCY_CONFLICT,
-                format!("Session already exists: {target}"),
-                409,
-                false,
-            )
-            .into());
+    ) -> ExecutionOperationResult<Option<ContinuationLedgers>> {
+        if !self.deps.ledger.has_managed_lifecycle() {
+            return Ok(None);
         }
-        let watermark = self.deps.store.high_watermark(source)?;
-        let rows = self.deps.store.rows_through(source, &watermark).await?;
+        let source = self.deps.store.capture_chat_key(source)?;
+        let target = self
+            .deps
+            .store
+            .reserve_prospective_chat(target)
+            .await
+            .map_err(|error| match error.downcast_ref::<LedgerAdmissionError>() {
+                Some(
+                    LedgerAdmissionError::AlreadyRegistered
+                    | LedgerAdmissionError::Retired
+                    | LedgerAdmissionError::CheckoutBusy,
+                ) => continuation_collision(target),
+                _ => error,
+            })?;
+        if let Some(pin) = self.deps.store.probe_existing_pinned(target.key()).await?
+            && self
+                .deps
+                .store
+                .current_view_for_pin(target.key(), &pin)?
+                .is_some()
+        {
+            return Err(continuation_collision(target.key().chat_id()));
+        }
+        Ok(Some(ContinuationLedgers { source, target }))
+    }
+
+    pub(crate) async fn seed_continuation_ledger(
+        &self,
+        source: &str,
+        target: &str,
+        ledgers: Option<&ContinuationLedgers>,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> ExecutionOperationResult<(TranscriptWatermark, TranscriptViewId)> {
+        let store = &self.deps.store;
+        if ledgers.is_none() && store.current_view(target)?.is_some() {
+            return Err(continuation_collision(target));
+        }
+        let source_pin = match ledgers {
+            Some(ledgers) => Some(
+                store
+                    .probe_existing_pinned(&ledgers.source)
+                    .await?
+                    .ok_or_else(|| LedgerError::ViewNotInitialized {
+                        chat_id: source.into(),
+                    })?,
+            ),
+            None => None,
+        };
+        let watermark = store.high_watermark(source)?;
+        let rows = store.rows_through(source, &watermark).await?;
         let mut drafts = Vec::new();
         let mut steps = EventLoopSteps::new("handoff:freeze-continuation");
         for batch in rows.chunks(64) {
+            if let Some(signal) = signal {
+                signal.check()?;
+            }
             drafts.extend(frozen_conversation_drafts(batch));
             steps.next().await;
         }
-        self.deps
-            .store
-            .seed_current_view_unmanaged(
-                target,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: drafts.len() as u64 + 1,
-                    rows: &drafts,
-                },
-            )
-            .await?;
-        Ok(watermark)
+        drop(source_pin);
+        if let Some(signal) = signal {
+            signal.check()?;
+        }
+        let seed = InitializeViewInput {
+            view_id: None,
+            content_start_ordinal: drafts.len() as u64 + 1,
+            rows: &drafts,
+        };
+        let view = match ledgers {
+            Some(ledgers) => store.seed_current_view(ledgers.target.key(), seed).await?,
+            None => store.seed_current_view_unmanaged(target, seed).await?,
+        };
+        Ok((watermark, view.view_id))
     }
 
-    pub fn delete_continuation_ledger(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+    pub(crate) async fn delete_continuation_ledger(
+        &self,
+        chat_id: &str,
+        ledgers: Option<&ContinuationLedgers>,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(ledgers) = ledgers {
+            return self.deps.store.delete_chat(ledgers.target.key()).await;
+        }
         self.deps.ledger.close_chat(chat_id)?;
         self.deps.store.delete_chat_unmanaged(chat_id)
     }
@@ -384,6 +455,12 @@ impl AgentHandoffService {
             if step == RecoveryStep::Fenced {
                 return;
             }
+            let boundary_displaced =
+                || step == RecoveryStep::LedgerBoundary && !self.is_pending(intent);
+            if boundary_displaced() {
+                recovery.step.set(RecoveryStep::Fenced);
+                return;
+            }
             match self.execute_step(intent, step, true).await {
                 Ok(Some(next)) => recovery.step.set(next),
                 Ok(None) => {
@@ -394,6 +471,10 @@ impl AgentHandoffService {
                     return;
                 }
                 Err(error) => {
+                    if boundary_displaced() {
+                        recovery.step.set(RecoveryStep::Fenced);
+                        return;
+                    }
                     let corrupt = error.is::<HandoffBoundaryCorruption>();
                     let code = if corrupt {
                         "HANDOFF_BOUNDARY_CORRUPT"
@@ -506,6 +587,7 @@ impl AgentHandoffService {
         intent: &AgentHandoffIntent,
     ) -> ExecutionOperationResult<()> {
         let chat = &intent.chat_id;
+        let _writer = self.pin_handoff_writer(chat).await?;
         let view = transcript_view_id(&intent.watermark.view_id)?;
         let target = &intent.target.execution;
         let from_executor = effective_executor_id(intent.source.executor_id.as_deref());
@@ -577,6 +659,25 @@ impl AgentHandoffService {
             .ownership
             .find_handoff(&intent.chat_id, &intent.client_request_id)
             .is_some_and(|current| current.operation_id == intent.operation_id)
+    }
+
+    async fn pin_handoff_writer(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<Option<(LedgerKey, LedgerPin)>> {
+        if !self.deps.ledger.has_managed_lifecycle() {
+            return Ok(None);
+        }
+        let key = self.deps.store.capture_chat_key(chat)?;
+        let pin = self
+            .deps
+            .store
+            .probe_existing_pinned(&key)
+            .await?
+            .ok_or_else(|| LedgerError::ViewNotInitialized {
+                chat_id: chat.into(),
+            })?;
+        Ok(Some((key, pin)))
     }
 
     fn check_shutdown(&self) -> ExecutionOperationResult<()> {
@@ -699,10 +800,35 @@ impl HandoffPreparation {
             assert_handoff_destination(&integration)
         };
         check()?;
+        let writer = self.service.pin_handoff_writer(chat).await?;
+        if writer.is_some() {
+            self.require_source()?;
+            check()?;
+        }
         deps.ledger.close_producer(chat)?;
         producer_closed.set(true);
         let watermark = deps.store.high_watermark(chat)?;
-        let checkpoint = deps.store.checkpoint_for_handoff(chat)?;
+        let (checkpoint, verified_writer) = match writer {
+            Some((key, pin)) => {
+                // Drop the workflow pin immediately before the FULL reserves the slot.
+                drop(pin);
+                let checkpoint = deps
+                    .store
+                    .checkpoint_managed_for_handoff(&key, watermark.clone())
+                    .await?;
+                self.require_source()?;
+                check()?;
+                let pin = deps
+                    .store
+                    .probe_existing_pinned(&key)
+                    .await?
+                    .ok_or_else(|| LedgerError::ViewNotInitialized {
+                        chat_id: chat.clone(),
+                    })?;
+                (checkpoint, Some(pin))
+            }
+            None => (deps.store.checkpoint_for_handoff(chat)?, None),
+        };
         if checkpoint.view_id != watermark.view_id || checkpoint.ordinal != watermark.ordinal {
             return Err("Transcript changed while the handoff checkpoint was captured".into());
         }
@@ -757,6 +883,9 @@ impl HandoffPreparation {
         let decide = || async {
             self.require_source()?;
             check()?;
+            if verified_writer.is_some() && deps.store.high_watermark(chat)? != watermark {
+                return Err("Transcript changed after the handoff checkpoint".into());
+            }
             deps.resolver
                 .endpoint_resolver
                 .resolve_selection(ModelSelectionInput {

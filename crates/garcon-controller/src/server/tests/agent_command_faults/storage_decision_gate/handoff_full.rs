@@ -1,0 +1,171 @@
+use garcon_ledger::storage_gate::{IoKind, hold_io_for_test};
+use rusqlite::{Connection, OpenFlags};
+
+use super::{
+    physical_lifecycle::{
+        assert_completed_hold, hold_activity_reader, seed_writer, serving_gate,
+        start_managed_controller, witness_lifecycle_hold,
+    },
+    *,
+};
+
+#[tokio::test]
+#[ignore = "opt-in physical ledger lifecycle gate"]
+async fn handoff_full_keeps_the_captured_writer_until_readers_and_checkpoint_settle() {
+    prove_handoff_full(false).await;
+}
+
+#[tokio::test]
+#[ignore = "opt-in physical ledger lifecycle gate"]
+async fn handoff_full_returns_the_writer_when_the_http_requester_disconnects() {
+    prove_handoff_full(true).await;
+}
+
+async fn prove_handoff_full(disconnect: bool) {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let recorder = Recorder::shared();
+            let _loop_marker = recorder.mark_controller_loop();
+            let before = recorder.loop_io();
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
+            let (key, view) = seed_writer(&gate, CHAT).await;
+            let pin = gate.store.pin_installed(&key).unwrap();
+            let row = LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Synthetic pre-handoff output".into(),
+                    detail: garcon_ledger::contracts::LedgerNoticeDetail::Other(
+                        json!({"type": "text"}).into(),
+                    ),
+                },
+            };
+            gate.store.append(CHAT, &view, &vec![row; 257]).unwrap();
+            let head = gate.store.high_watermark(CHAT).unwrap();
+            let journal = root.path().join("workspace/agent-ownership-journal.json");
+            let journal_before = std::fs::read(&journal).ok();
+            let (reader, release_reader) =
+                hold_activity_reader(gate.store.clone(), CHAT.into(), view.clone()).await;
+            drop(pin);
+
+            let hold = hold_io_for_test(IoKind::FullCheckpoint, gate.database(CHAT)).unwrap();
+            let (checked, check) = oneshot::channel();
+            let (mut entered, witness) = witness_lifecycle_hold(
+                &gate,
+                &healthy,
+                "handoff-full".into(),
+                hold,
+                async move { check.await.unwrap() },
+            )
+            .await;
+            let mut request = Box::pin(gate.client.exchange("POST", "chats/agent-handoff", json!({
+                "chatId": CHAT, "clientRequestId": "held-full-barrier",
+                "handoff": super::super::http_runs::handoff_target(),
+            })));
+            tokio::select! {
+                result = &mut request => panic!("handoff returned with the reader alive: {result:?}"),
+                result = &mut entered => panic!("FULL entered with the reader alive: {result:?}"),
+                result = timeout(WAIT, async {
+                    while gate.store.pin_installed(&key).is_ok() {
+                        tokio::task::yield_now().await;
+                    }
+                }) => result.unwrap(),
+            }
+            assert!(!controller.chats().ownership.has_pending(CHAT));
+            assert_eq!(std::fs::read(&journal).ok(), journal_before);
+            release_reader.send(()).unwrap();
+            assert!(timeout(WAIT, reader).await.unwrap().unwrap().is_err());
+
+            tokio::select! {
+                result = &mut request => panic!("handoff returned before FULL: {result:?}"),
+                result = timeout(WAIT, entered) => { result.unwrap().unwrap(); },
+            }
+            let mut reader = Box::pin(gate.store.probe_existing_pinned(&key));
+            assert!(futures::poll!(&mut reader).is_pending());
+            assert!(!controller.chats().ownership.has_pending(CHAT));
+            assert_eq!(std::fs::read(&journal).ok(), journal_before);
+            let pin = if disconnect {
+                drop(request);
+                checked.send(()).unwrap();
+                let pin = timeout(WAIT, reader).await.unwrap().unwrap().unwrap();
+                let support = &controller.chats().execution.start_commands.support;
+                timeout(WAIT, support.with_chat_mutation_locks(
+                    &[ChatId::parse_str(CHAT).unwrap()],
+                    |_| ready(Ok(())),
+                )).await.unwrap().unwrap();
+                assert_eq!(std::fs::read(&journal).ok(), journal_before);
+                assert_eq!(controller.chats().registry().get_chat(CHAT).unwrap().agent_id, AGENT);
+                assert_eq!(gate.store.high_watermark(CHAT).unwrap(), head);
+                drop(pin);
+                let (status, body) = timeout(WAIT, gate.client.exchange("POST", "chats/agent-handoff", json!({
+                    "chatId": CHAT, "clientRequestId": "retry-after-disconnected-full",
+                    "handoff": super::super::http_runs::handoff_target(),
+                }))).await.unwrap();
+                assert_eq!(status, 200, "{body}");
+                gate.store.pin_installed(&key).unwrap()
+            } else {
+                checked.send(()).unwrap();
+                let (pin, (status, body)) = timeout(WAIT, async { tokio::join!(reader, request) }).await.unwrap();
+                assert_eq!(status, 200, "{body}");
+                pin.unwrap().unwrap()
+            };
+            let rows = gate.store.current_rows(CHAT).unwrap();
+            assert!(matches!(rows[head.ordinal as usize].data, LedgerRowData::AgentSwitch { .. }));
+            assert_eq!(gate.store.high_watermark(CHAT).unwrap().view_id, head.view_id);
+            drop(pin);
+            assert_completed_hold(recorder, before, IoKind::FullCheckpoint, witness.await.unwrap());
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "opt-in physical ledger lifecycle gate"]
+async fn handoff_full_leaves_the_journal_unchanged_when_a_disk_reader_blocks_checkpoint() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            let (key, view) = seed_writer(&gate, CHAT).await;
+            let pin = gate.store.pin_installed(&key).unwrap();
+            let head = gate.store.high_watermark(CHAT).unwrap();
+            drop(pin);
+            gate.store
+                .checkpoint_managed_for_handoff(&key, head)
+                .await
+                .unwrap();
+
+            let reader = Connection::open_with_flags(gate.database(CHAT), OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            let rows = || reader
+                .query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get::<_, i64>(0))
+                .unwrap();
+            assert_eq!(rows(), 1);
+            assert_eq!(gate.client.append(CHAT, view.as_str(), "post-reader-commit").await, 2);
+            assert_eq!(rows(), 1);
+            let journal = root.path().join("workspace/agent-ownership-journal.json");
+            let journal_before = std::fs::read(&journal).ok();
+            let handoff = |id: &str| gate.client.exchange("POST", "chats/agent-handoff", json!({
+                "chatId": CHAT, "clientRequestId": id, "handoff": super::super::http_runs::handoff_target(),
+            }));
+
+            let (status, result) = timeout(WAIT, handoff("incomplete-full")).await.unwrap();
+            assert_eq!(status, 500, "{result}");
+            assert_eq!(std::fs::read(&journal).ok(), journal_before);
+            assert_eq!(controller.chats().registry().get_chat(CHAT).unwrap().agent_id, AGENT);
+            let pin = gate.store.pin_installed(&key).unwrap();
+            assert_eq!(gate.store.high_watermark(CHAT).unwrap().ordinal, 2);
+            drop(pin);
+            reader.execute_batch("ROLLBACK").unwrap();
+            reader.close().unwrap();
+            let (status, result) = timeout(WAIT, handoff("complete-full")).await.unwrap();
+            assert_eq!(status, 200, "{result}");
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}

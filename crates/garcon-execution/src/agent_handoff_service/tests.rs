@@ -580,13 +580,14 @@ async fn copies_a_frozen_conversational_prefix_into_a_target_ledger() {
                     },
                 )
                 .unwrap();
-            let watermark = service
-                .seed_continuation_ledger(CHAT, target)
+            let (watermark, seeded_view) = service
+                .seed_continuation_ledger(CHAT, target, None, None)
                 .await
                 .unwrap();
             assert_eq!(watermark.view_id.as_str(), VIEW);
             assert_eq!(watermark.ordinal, 3);
             let view = service.deps.store.current_view(target).unwrap().unwrap();
+            assert_eq!(view.view_id, seeded_view);
             assert_eq!(view.content_start_ordinal, 3);
             let rows = service.deps.store.current_rows(target).unwrap();
             assert_eq!(rows.len(), 2);
@@ -876,6 +877,48 @@ async fn handoff_tail_cannot_apply_after_its_intent_is_discharged_between_pages(
                     .content_start_ordinal,
                 1
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_retry_a_boundary_discharged_during_background_recovery() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let view = transcript_view_id(VIEW).unwrap();
+            let store = &service.deps.store;
+            store.append(CHAT, &view, &vec![notice(); 1001]).unwrap();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let mut attempt = std::pin::pin!(service.attempt_recovery(&recovery, 0));
+            assert!(futures::poll!(attempt.as_mut()).is_pending());
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+
+            attempt.await;
+            assert!(
+                !recovery.stop.is_cancelled(),
+                "discharge did not signal the retry timer"
+            );
+            assert!(
+                !recovery.scheduled.get(),
+                "retry armed for a discharged intent"
+            );
+            assert!(recovery.step.get() == RecoveryStep::Fenced);
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1002);
         })
         .await;
 }
