@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use garcon_js::{math_round, performance_now_ms, timer_delay};
@@ -16,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     log::create_logger,
     panic_containment::{LoopPolicy, LoopStep, spawn_supervised_loop, test_fault},
+    subscription::SendSubscription,
 };
 
 const SAMPLE_INTERVAL_MS: f64 = 100.0;
@@ -23,6 +25,49 @@ pub const STALL_REPORT_THRESHOLD_MS: f64 = 250.0;
 // Finished activities kept so a stall can name work that ended while the loop was held.
 const RECENT_ACTIVITY_LIMIT: usize = 64;
 const REPORTED_ACTIVITY_LIMIT: usize = 8;
+
+pub type SharedSlowStepReporter = dyn Fn(&str, f64) + Send + Sync;
+
+struct ReporterRegistration(Arc<SharedSlowStepReporter>);
+
+static SLOW_STEP_REPORTER: Mutex<Option<Arc<ReporterRegistration>>> = Mutex::new(None);
+
+/// Installs a process-wide fallback for runtimes without a thread-local reporter.
+pub fn report_shared_slow_steps(reporter: Arc<SharedSlowStepReporter>) -> SendSubscription {
+    let registration = Arc::new(ReporterRegistration(reporter));
+    let previous = SLOW_STEP_REPORTER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(registration.clone());
+    drop(previous);
+    SendSubscription::new(move || {
+        let removed = {
+            let mut current = SLOW_STEP_REPORTER
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if current
+                .as_ref()
+                .is_some_and(|value| Arc::ptr_eq(value, &registration))
+            {
+                current.take()
+            } else {
+                None
+            }
+        };
+        drop(removed);
+    })
+}
+
+/// Reports an already identified slow step, without holding the registration lock around the callback.
+pub fn report_shared_slow_step(operation: &str, step_ms: f64) {
+    let reporter = SLOW_STEP_REPORTER
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(reporter) = reporter {
+        (reporter.0)(operation, step_ms);
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EventLoopStallOptions {
@@ -262,6 +307,45 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    #[test]
+    fn shared_reporter_is_visible_across_threads_and_stale_teardown_cannot_remove_it() {
+        use crate::event_loop::EventLoopSteps;
+        use std::{sync::mpsc, thread};
+
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Arc<SharedSlowStepReporter>>();
+        const OPERATION: &str = "shared-synthetic-slow-step";
+        let (report, observed) = mpsc::channel();
+        let reporter: Arc<SharedSlowStepReporter> = Arc::new(move |operation, step_ms| {
+            if operation == OPERATION {
+                report.send((thread::current().id(), step_ms)).unwrap();
+            }
+        });
+        let old = report_shared_slow_steps(reporter.clone());
+        let current = report_shared_slow_steps(reporter);
+        thread::spawn(move || drop(old)).join().unwrap();
+        let measuring = thread::spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .start_paused(true)
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let now = Rc::new(Cell::new(0.0));
+                let clock = now.clone();
+                let mut steps = EventLoopSteps::with_clock(OPERATION, move || clock.get());
+                now.set(50.0);
+                steps.next().await;
+            });
+            thread::current().id()
+        })
+        .join()
+        .unwrap();
+        drop(current);
+        report_shared_slow_step(OPERATION, 60.0);
+        assert_eq!(observed.try_iter().collect::<Vec<_>>(), [(measuring, 50.0)]);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_panicking_tick_does_not_disable_later_stall_reports() {
