@@ -239,6 +239,7 @@ fn event_json(event: &AgentRuntimeEvent) -> Value {
         } => json!({"type": "permission", "runId": run_id, "lifecycle": lifecycle}),
         AgentRuntimeEvent::RunEnded { run_id, .. } => json!({"type": "run-ended", "runId": run_id}),
         AgentRuntimeEvent::Steerable => json!({"type": "steerable"}),
+        AgentRuntimeEvent::PublicationGap => json!({"type": "publication-gap"}),
     }
 }
 
@@ -291,6 +292,7 @@ impl Operation {
                 AgentRuntimeEvent::Permission { .. } => "permission",
                 AgentRuntimeEvent::RunEnded { .. } => "run-ended",
                 AgentRuntimeEvent::Steerable => "steerable",
+                AgentRuntimeEvent::PublicationGap => "publication-gap",
             })
             .collect()
     }

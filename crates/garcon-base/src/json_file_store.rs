@@ -238,6 +238,8 @@ async fn write_candidate(
     let _ = mode;
     let mut file = options.open(temporary_path).await?;
     file.write_all(payload).await?;
+    // Tokio's file sync waits for a buffered write but does not surface its error.
+    file.flush().await?;
     file.sync_all().await?;
     drop(file);
 

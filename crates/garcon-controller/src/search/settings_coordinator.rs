@@ -10,7 +10,7 @@ use garcon_base::{
 };
 use garcon_contract::{error_codes::ErrorCode, settings::TranscriptSearchFeatureSettings};
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::settings::{LocalSettingsStore, SettingsFeaturePatch};
+use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
 
 const SETTINGS_LOCK_KEY: &str = "transcript-search-setting";
 
@@ -61,9 +61,9 @@ pub trait TranscriptSearchFeatureStore {
 }
 
 #[async_trait(?Send)]
-impl TranscriptSearchFeatureStore for LocalSettingsStore {
+impl TranscriptSearchFeatureStore for SettingsStore {
     async fn confirm_durability(&self) -> ExecutorResult<()> {
-        LocalSettingsStore::confirm_durability(self).await
+        SettingsStore::confirm_durability(self).await
     }
 
     fn is_enabled(&self) -> bool {

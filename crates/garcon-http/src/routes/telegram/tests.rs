@@ -3,7 +3,6 @@ use std::{
     collections::BTreeMap,
     path::Path,
     rc::Rc,
-    sync::Arc,
 };
 
 use bytes::Bytes;
@@ -14,7 +13,7 @@ use garcon_contract::settings::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, SystemClock, trim};
 use garcon_stores::{
-    settings::{LocalSettingsStore, LocalSettingsStoreOptions},
+    settings::{SettingsStore, SettingsStoreOptions},
     telegram_settings_store::{TelegramBotIdentity, TelegramResolvedRecipient},
 };
 use http::{Method, Request};
@@ -230,8 +229,8 @@ impl RemoteSettingsSource for Marker {
 struct Fixture {
     routes: RouteMap<Route>,
     delivery: Rc<Delivery>,
-    telegram: Rc<LocalTelegramSettingsStore>,
-    settings: Rc<LocalSettingsStore>,
+    telegram: Rc<TelegramSettingsStore>,
+    settings: Rc<SettingsStore>,
     requests: TrackedTasks,
 }
 
@@ -239,13 +238,13 @@ async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture
     std::fs::create_dir_all(config).unwrap();
     std::fs::create_dir_all(workspace).unwrap();
     let telegram = Rc::new(
-        LocalTelegramSettingsStore::open(&config.to_string_lossy(), Arc::new(SystemClock))
+        TelegramSettingsStore::open(&config.to_string_lossy(), Rc::new(SystemClock))
             .await
             .unwrap(),
     );
-    let settings = LocalSettingsStore::open(
+    let settings = SettingsStore::open(
         &workspace.to_string_lossy(),
-        LocalSettingsStoreOptions::default(),
+        SettingsStoreOptions::default(),
     )
     .await
     .unwrap();

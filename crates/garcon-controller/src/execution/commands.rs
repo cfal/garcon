@@ -27,7 +27,7 @@ use garcon_execution::{
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
 use garcon_stores::{
     chat_boards::{service::ChatBoardService, store::CatalogRevisionLease},
-    settings::LocalSettingsStore,
+    settings::SettingsStore,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -49,7 +49,7 @@ pub(crate) struct CommandSurface {
     pub support: CommandSupport,
     pub ledger: Rc<TranscriptLedgerService>,
     pub transcripts: Rc<TranscriptLedgerStore>,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub projector: Rc<CommandChatProjection>,
     pub remove_failed_start: Rc<RemoveFailedStart>,
@@ -168,7 +168,7 @@ impl ExecutionRuntimeHandles {
 
 struct BoardCatalog(Rc<ChatBoardService>);
 struct BoardLease<'a>(CatalogRevisionLease<'a>);
-struct ArchiveState(Rc<LocalSettingsStore>);
+struct ArchiveState(Rc<SettingsStore>);
 
 struct HandoffRuntime {
     registry: Rc<AgentRegistry>,

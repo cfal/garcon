@@ -9,8 +9,8 @@ use garcon_base::{
 use garcon_contract::ws_events::SettingsChangedMessage;
 use garcon_http::routes::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use garcon_stores::{
-    settings::{LocalSettingsStore, SettingsChange},
-    telegram_settings_store::LocalTelegramSettingsStore,
+    settings::{SettingsChange, SettingsStore},
+    telegram_settings_store::TelegramSettingsStore,
 };
 use serde::Serialize;
 
@@ -31,8 +31,8 @@ struct BroadcastCallback {
 
 impl SettingsBroadcast {
     pub(super) fn attach(
-        settings: &Rc<LocalSettingsStore>,
-        telegram: &Rc<LocalTelegramSettingsStore>,
+        settings: &Rc<SettingsStore>,
+        telegram: &Rc<TelegramSettingsStore>,
         notifier: &Rc<TelegramNotifier>,
         source: Rc<dyn RemoteSettingsSource>,
         publish: Rc<Publish>,

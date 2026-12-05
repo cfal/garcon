@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::future::Future;
 use std::io;
-use std::sync::Arc;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use garcon_base::domain_error::DomainError;
@@ -27,8 +27,8 @@ pub struct VerifiedAuthClaims {
 
 pub struct AuthTokens {
     expiry: String,
-    clock: Arc<dyn Clock + Send + Sync>,
-    make_session_id: Arc<dyn Fn() -> io::Result<String> + Send + Sync>,
+    clock: Rc<dyn Clock>,
+    make_session_id: Rc<dyn Fn() -> io::Result<String>>,
 }
 
 #[derive(Serialize)]
@@ -42,14 +42,14 @@ struct Claims<'a> {
 }
 
 impl AuthTokens {
-    pub fn new(expiry: String, clock: Arc<dyn Clock + Send + Sync>) -> Self {
-        Self::with_session_id_generator(expiry, clock, Arc::new(random_hex))
+    pub fn new(expiry: String, clock: Rc<dyn Clock>) -> Self {
+        Self::with_session_id_generator(expiry, clock, Rc::new(random_hex))
     }
 
     pub fn with_session_id_generator(
         expiry: String,
-        clock: Arc<dyn Clock + Send + Sync>,
-        make_session_id: Arc<dyn Fn() -> io::Result<String> + Send + Sync>,
+        clock: Rc<dyn Clock>,
+        make_session_id: Rc<dyn Fn() -> io::Result<String>>,
     ) -> Self {
         Self {
             expiry,
@@ -167,7 +167,7 @@ impl AuthTokens {
         store: &AuthAccountStore,
         token: Option<&str>,
         ignore_expiration: bool,
-        snapshot: impl Future<Output = Result<Arc<AuthSnapshot>, DomainError>>,
+        snapshot: impl Future<Output = Result<Rc<AuthSnapshot>, DomainError>>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
         store.assert_healthy()?;
         let Some(token) = token.filter(|token| !token.is_empty()) else {
@@ -204,7 +204,7 @@ impl AuthTokens {
         &self,
         store: &AuthAccountStore,
         token: Option<&str>,
-        snapshot: impl Future<Output = Result<Arc<AuthSnapshot>, DomainError>>,
+        snapshot: impl Future<Output = Result<Rc<AuthSnapshot>, DomainError>>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
         let claims = self
             .verify_signed_claims(store, token, false, snapshot)
@@ -230,12 +230,12 @@ impl AuthTokens {
         claims: &VerifiedAuthClaims,
     ) -> bool {
         let identity = &claims.identity;
-        store.is_current_browser(
-            &identity.owner_key,
-            identity.credential_revision,
-            &identity.session_id,
-            claims.expires_at_ms,
-        )
+        store.is_current(&identity.owner_key, identity.credential_revision)
+            && store.is_session_current(
+                &identity.owner_key,
+                &identity.session_id,
+                claims.expires_at_ms,
+            )
     }
 }
 

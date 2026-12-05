@@ -147,6 +147,75 @@ async fn prepare(
         .unwrap()
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_page_write_abandons_the_segment_at_the_page_boundary() {
+    use garcon_cases::child_test::{file_size_limited_test_dir, run_file_size_limited_test};
+    use garcon_chats::carryover::page_codec::{
+        decode_carry_over_page, encode_carry_over_pages, write_encoded_carry_over_page,
+    };
+    use std::io::ErrorKind;
+
+    let messages = vec![user("Synthetic page")];
+    let page = encode_carry_over_pages(messages.clone(), None)
+        .await
+        .unwrap()
+        .remove(0);
+    if let Some(dir) = file_size_limited_test_dir() {
+        let path = dir.join("page.br");
+        let result = write_encoded_carry_over_page(&path, &page).await;
+        let length = fs::metadata(path).unwrap().len();
+        assert!(
+            matches!(&result, Err(error) if error.kind() == ErrorKind::FileTooLarge),
+            "expected the page write error, got {result:?}; page length: {length}"
+        );
+        assert_eq!(length, 0);
+        let store = CarryOverTranscriptStore::new(&dir, Default::default());
+        store.initialize().await.unwrap();
+        let result = store
+            .prepare_segment(PrepareCarryOverSegmentRequest {
+                operation_id: "failed-page",
+                id: FIRST,
+                seed_sanitation: SeedSanitationOutcome::StrippedExact,
+                messages,
+                signal: None,
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(CarryOverStoreError::Io(error)) if error.kind() == ErrorKind::FileTooLarge
+        ));
+        assert!(store.writer_roots().is_empty());
+        let archive = dir.join("carryover-transcripts");
+        assert!(!archive.join("segments").join(FIRST).exists());
+        for operation in fs::read_dir(archive.join("tmp")).unwrap() {
+            assert_eq!(fs::read_dir(operation.unwrap().path()).unwrap().count(), 0);
+        }
+        return;
+    }
+    let dir = tempdir().unwrap();
+    run_file_size_limited_test(
+        "carryover_store::failed_page_write_abandons_the_segment_at_the_page_boundary",
+        dir.path(),
+    )
+    .await;
+    let store = CarryOverTranscriptStore::new(dir.path(), Default::default());
+    let prepared = prepare(&store, "failed-page", FIRST, messages.clone()).await;
+    prepared.commit().await.unwrap();
+    let index = store.read_index(FIRST).await.unwrap();
+    let page_path = dir
+        .path()
+        .join("carryover-transcripts/segments")
+        .join(FIRST)
+        .join(&index.pages[0].file);
+    assert_eq!(
+        decode_carry_over_page(&page_path, &index.pages[0], None)
+            .await
+            .unwrap(),
+        messages,
+    );
+}
+
 #[tokio::test]
 async fn archived_segments_round_trip_the_real_writers_and_cutoffs() {
     let bun_dir = tempdir().unwrap();

@@ -706,7 +706,7 @@ impl Fixture {
         }));
         let view_id = self.initialize_empty_view();
         self.ledger
-            .append_chat_row_for_test(
+            .append_chat_row(
                 CHAT,
                 AppendChatRowInput {
                     view_id: &view_id,
@@ -762,7 +762,7 @@ async fn releasing_event_subscriptions_stops_fanout_while_the_sources_stay_live(
             let append = |id| {
                 fixture
                     .ledger
-                    .append_chat_row_for_test(
+                    .append_chat_row(
                         CHAT,
                         AppendChatRowInput {
                             view_id: &view.view_id,
@@ -839,7 +839,7 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
             let append = |id| {
                 fixture
                     .ledger
-                    .append_chat_row_for_test(
+                    .append_chat_row(
                         CHAT,
                         AppendChatRowInput {
                             view_id: &view.view_id,

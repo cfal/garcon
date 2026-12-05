@@ -7,7 +7,8 @@ import type { StartedServer } from './environment.js';
 import { captureHeadResponse } from './head-response.js';
 import { byteBody, httpFraming, InvalidHttpFraming, validateBodyLength, validateHeadHeaders, validateRange } from './http-framing.js';
 import { expandJson, expandPlaceholders, type Placeholders } from './placeholders.js';
-import type { HttpStep, RequestAuth, ScenarioStep, WebSocketStep } from './scenario.js';
+import { ReloadCapture } from './reload-capture.js';
+import { reloadCaptureRequest, type HttpStep, type RequestAuth, type ScenarioStep, type WebSocketStep } from './scenario.js';
 import { isObject, type Json } from './wildcard.js';
 
 // Response headers that are part of the contract. Per-response headers such as
@@ -42,6 +43,7 @@ const CONTRACT_HEADERS = [
 ];
 
 const DEFAULT_QUIET_MS = 400;
+const WS_CAPTURE_DEADLINE_MS = 15_000;
 const MAX_TEXT_BODY = 64 * 1024;
 
 export type CapturedBody =
@@ -85,6 +87,17 @@ export interface CapturedSocket {
 }
 
 export type Capture = CapturedExchange | CapturedSocket;
+
+export class IncompleteWebSocketCapture extends Error {}
+export interface ReloadCaptureEvidence {
+  request: ReloadCapture['request'];
+  frames: ReloadCapture['raw'];
+  rawCount: number;
+  retainedCount: number;
+  elapsedMs: number;
+  stop: string;
+  close: CapturedSocket['close'];
+}
 
 function base64Url(input: string | Buffer): string {
   return Buffer.from(input).toString('base64url');
@@ -330,14 +343,19 @@ function captureRefusal(url: string, protocols: string[]): Promise<Pick<Captured
   });
 }
 
-async function captureWebSocket(server: StartedServer, step: WebSocketStep, placeholders: Placeholders): Promise<CapturedSocket> {
+async function captureWebSocket(server: StartedServer, step: WebSocketStep, placeholders: Placeholders,
+  witnessReload?: (evidence: ReloadCaptureEvidence) => void): Promise<CapturedSocket> {
   const auth = step.auth ?? 'token';
   const protocols = step.protocols?.map((protocol) => expandPlaceholders(protocol, placeholders.values))
     ?? webSocketProtocolsForAuth(tokenFor(server, auth));
   const url = requestUrl(server, step, placeholders).replace(/^http/, 'ws');
-  const socket = new WebSocket(url, protocols);
   const frames: Json[] = [];
   const messages = (step.send ?? []).map((message) => expandJson(message, placeholders));
+  const reloadRequest = step.waitForReloadTerminal ? reloadCaptureRequest(messages) : undefined;
+  if (step.waitForReloadTerminal && !reloadRequest) throw new IncompleteWebSocketCapture('invalid expanded reload request');
+  const reload = reloadRequest && new ReloadCapture(reloadRequest);
+  const started = performance.now();
+  const socket = new WebSocket(url, protocols);
   const requestIds = new Set((step.send ?? []).flatMap((message) =>
     isObject(message) && typeof message.clientRequestId === 'string' ? [message.clientRequestId] : []));
   const attachmentIds = new Set(messages.flatMap((message) => {
@@ -347,29 +365,32 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
   const activeChat = step.activateChat === undefined ? undefined : expandPlaceholders(step.activateChat, placeholders.values);
   let activation: Promise<NonNullable<CapturedSocket['activation']>> | undefined;
   let opened = false;
-  let close: CapturedSocket['close'] = null;
   const quietMs = step.quietMs ?? DEFAULT_QUIET_MS;
 
-  await new Promise<void>((resolve) => {
+  const { reason: stopped, close: observedClose } = await new Promise<{ reason: string; close: CapturedSocket['close'] }>((resolve) => {
     let quietTimer: Timer | undefined;
-    const finish = () => {
+    let finished = false;
+    const finish = (reason: string, close: CapturedSocket['close'] = null) => {
+      if (finished) return;
+      finished = true;
       clearTimeout(quietTimer);
       clearTimeout(deadline);
-      resolve();
+      resolve({ reason, close });
     };
     const armQuietTimer = () => {
       clearTimeout(quietTimer);
-      quietTimer = setTimeout(finish, quietMs);
+      quietTimer = setTimeout(() => finish('quiet'), quietMs);
     };
-    const deadline = setTimeout(finish, 15_000);
+    const deadline = setTimeout(() => finish('deadline'), WS_CAPTURE_DEADLINE_MS);
     socket.onopen = () => {
+      if (finished) return;
       opened = true;
       if (activeChat !== undefined) {
         const path = `/api/v1/chats/messages?chatId=${encodeURIComponent(activeChat)}&purpose=activation`;
         activation = captureHttp(server, { method: 'GET', path, auth }, placeholders, AbortSignal.timeout(15_000)).then(
           ({ status, headers, body }) => ({ status, headers, body }),
           (error: unknown) => {
-            finish();
+            finish('activation failure');
             return { error: error instanceof Error ? error.message : String(error) };
           },
         );
@@ -377,39 +398,59 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       for (const message of messages) {
         socket.send(expandPlaceholders(JSON.stringify(message), placeholders.values));
       }
-      if (activeChat === undefined) armQuietTimer();
+      if (activeChat === undefined && !reload) armQuietTimer();
     };
     socket.onmessage = (event) => {
+      if (finished) return;
       const frame = parseFrame(event.data);
       const requestId = isObject(frame) ? frame.clientRequestId : undefined;
-      const matched = typeof requestId === 'string' && requestIds.has(requestId);
+      const matched = typeof requestId === 'string' && (reload ? reload.request.clientRequestId === requestId : requestIds.has(requestId));
       const terminal = attachmentIds.size > 0 ? parseTerminalStreamServerMessage(frame) : null;
       const matchedTerminal = terminal?.attachmentId !== undefined && attachmentIds.has(terminal.attachmentId);
       const driftNotice = activeChat !== undefined && isObject(frame)
         && frame.type === 'chat-operational-notice' && frame.chatId === activeChat;
       if (!matched && !matchedTerminal && !driftNotice) return;
+      if (reload) {
+        const hadTerminal = reload.terminal;
+        reload.observe(frame, performance.now() - started);
+        if (reload.problem) finish('invalid reload exchange');
+        else if (!hadTerminal && reload.terminal) armQuietTimer();
+        return;
+      }
       frames.push(frame);
       if (step.frames !== undefined && frames.length >= step.frames) {
-        finish();
+        finish('frame limit');
       } else {
         armQuietTimer();
       }
     };
     socket.onclose = (event) => {
-      close = { code: event.code, reason: event.reason };
-      finish();
+      finish('peer close', { code: event.code, reason: event.reason });
     };
   });
   const protocol = socket.protocol;
-  const observedClose = close;
   if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close(1000);
+  if (opened && reload) {
+    witnessReload?.({ request: reload.request, frames: reload.raw, rawCount: reload.rawCount,
+      retainedCount: reload.retained.length, elapsedMs: performance.now() - started, stop: stopped, close: observedClose });
+    const detail = `reload request ${reload.request.clientRequestId} for chat ${reload.request.chatId}; ${reload.retained.length} retained`
+      + ` of ${reload.rawCount} matching frames; last phase ${reload.lastPhase}`;
+    if (reload.problem) throw new IncompleteWebSocketCapture(`${reload.problem}: ${detail}`);
+    if (!reload.terminal) {
+      const reason = observedClose ? `peer close ${observedClose.code} (${observedClose.reason})` : `${WS_CAPTURE_DEADLINE_MS} ms ${stopped}`;
+      throw new IncompleteWebSocketCapture(`missing chat-reloaded or client-request-error after ${reason}: ${detail}`);
+    }
+    if (step.frames !== undefined && reload.retained.length > step.frames) {
+      throw new IncompleteWebSocketCapture(`reload frame limit ${step.frames} exceeded: ${detail}`);
+    }
+  }
   const refusal = opened ? { refusal: null } : await captureRefusal(url, protocols);
   return {
     request: { path: step.path, auth, protocols: step.protocols ?? ['(default)'],
       ...(step.activateChat !== undefined ? { activateChat: step.activateChat } : {}) },
     opened,
     protocol,
-    frames: step.frames !== undefined ? frames.slice(0, step.frames) : frames,
+    frames: reload?.retained ?? (step.frames === undefined ? frames : frames.slice(0, step.frames)),
     ...(activation !== undefined ? { activation: await activation } : {}),
     close: opened ? observedClose : null,
     ...refusal,
@@ -439,7 +480,7 @@ async function waitForChatMetadata(server: StartedServer, step: HttpStep, placeh
 }
 
 export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders,
-  witnessHead?: (evidence: HeadLengthEvidence) => void): Promise<Capture> {
+  witnesses?: { head?: (evidence: HeadLengthEvidence) => void; reload?: (evidence: ReloadCaptureEvidence) => void }): Promise<Capture> {
   if (step.http) {
     if (step.http.waitForModelRequest) {
       if (!server.waitForModelRequest) throw new Error('No held model turn to wait for');
@@ -460,7 +501,7 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
         await Bun.sleep(25);
       }
     }
-    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders, undefined, witnessHead);
+    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders, undefined, witnesses?.head);
     server.releaseModelResponse?.();
     const signal = AbortSignal.timeout(10_000);
     for (;;) {
@@ -470,5 +511,5 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
       await Bun.sleep(25);
     }
   }
-  return captureWebSocket(server, step.ws!, placeholders);
+  return captureWebSocket(server, step.ws!, placeholders, witnesses?.reload);
 }

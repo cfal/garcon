@@ -1,4 +1,4 @@
-use std::{collections::HashSet, error::Error};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_contract::{
     chat_id::ChatId,
@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::settings_shared::record;
 use super::store::Mutation;
-use super::{ProjectSettings, SettingsChange};
+use super::{ProjectSettings, SettingsChange, SettingsStore};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionNameUpdate {
@@ -19,7 +19,7 @@ pub struct SessionNameUpdate {
     pub changed: bool,
 }
 
-impl_settings! { [Owner]
+impl SettingsStore {
     pub fn chat_name(&self, chat_id: &str) -> Option<String> {
         if chat_id.is_empty() {
             return None;
@@ -39,7 +39,7 @@ impl_settings! { [Owner]
     }
 
     pub async fn set_session_name_detached(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         chat_id: String,
         title: String,
     ) -> Result<SessionNameUpdate, Box<dyn Error>> {

@@ -81,12 +81,16 @@ export function replaySummary(results: ScenarioResult[], report: string): string
 
 // Renders a report with no timings or temporary paths, so two replays of the
 // same build write the same file and it can be diffed in CI.
-export function renderReport(label: string, results: ScenarioResult[]): string {
+export function renderReport(label: string, results: ScenarioResult[], failure?: string): string {
   const cases = results.flatMap((result) => result.cases);
   const failing = cases.filter((result) => result.difference);
   const lines: string[] = [];
   lines.push('# Parity replay report', '');
   lines.push(`Build: \`${label}\``, '');
+  if (failure !== undefined) {
+    lines.push('**Incomplete replay.** Counts cover completed scenarios only.', '',
+      ...failure.trimEnd().split('\n').map((line) => `    ${line}`), '');
+  }
   lines.push(`Passed: ${cases.length - failing.length}/${cases.length} cases`);
   lines.push(`Mismatching: ${failing.length}/${cases.length} cases`);
   lines.push(`Disk snapshots matched: ${results.filter(snapshotMatched).length}/${results.length} scenarios`);

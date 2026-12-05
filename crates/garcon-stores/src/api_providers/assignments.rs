@@ -127,6 +127,7 @@ impl ApiProviderAssignmentStore {
         options.mode(0o600);
         let mut file = options.open(workspace.join(ASSIGNMENT_FILE)).await?;
         file.write_all(FRESH_ASSIGNMENT_SEED).await?;
+        file.flush().await?;
         file.sync_all().await?;
         drop(file);
         sync_directory(workspace).await

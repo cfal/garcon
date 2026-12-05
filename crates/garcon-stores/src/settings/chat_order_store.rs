@@ -1,4 +1,4 @@
-use std::{collections::HashSet, error::Error};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::chat_order_contracts::{
@@ -9,10 +9,10 @@ use garcon_contract::chat_order_sort::ChatOrderIdComparator;
 use garcon_js::{collation::Collation, json, utf16};
 use serde::Serialize;
 
-use super::{ProjectSettings, SettingsChange};
+use super::{ProjectSettings, SettingsChange, SettingsStore};
 use super::{order_helpers::dedup, store::Mutation};
 
-impl_settings! { [Owner]
+impl SettingsStore {
     pub async fn reconcile_with_registry(
         &self,
         registered_chat_ids: &[String],
@@ -121,7 +121,7 @@ impl_settings! { [Owner]
     /// chat already in the requested group stays where it is. An admitted
     /// write outlives the request that asked for it.
     pub async fn set_archived(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         chat_id: String,
         is_archived: bool,
         is_known_chat: impl Fn(&str) -> bool + 'static,
@@ -165,7 +165,7 @@ impl_settings! { [Owner]
     }
 
     pub async fn set_pinned(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         chat_id: String,
         is_pinned: bool,
         is_known_chat: impl Fn(&str) -> bool + 'static,
@@ -210,7 +210,7 @@ impl_settings! { [Owner]
     }
 
     pub async fn reorder_chat(
-        self: &Owner<Self>,
+        self: &Rc<Self>,
         request: ReorderChatRequest,
         is_known_chat: impl Fn(&str) -> bool + 'static,
     ) -> Result<Result<ReorderChatResponse, FailedChatReorder>, Box<dyn Error>> {

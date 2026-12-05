@@ -257,6 +257,8 @@ fn assert_code<T>(result: ExecutorResult<T>, expected: AgentIntegrationErrorCode
 struct Decision {
     id: String,
     calls: RefCell<Vec<PermissionDecisionPayload>>,
+    fail: Cell<bool>,
+    before_result: RefCell<Option<LocalBoxFuture<'static, ()>>>,
 }
 
 #[async_trait(?Send)]
@@ -266,6 +268,13 @@ impl RuntimePermissionResponse for Decision {
     }
     async fn respond(&self, request: PermissionDecisionPayload) -> ExecutorResult<()> {
         self.calls.borrow_mut().push(request);
+        let before_result = self.before_result.take();
+        if let Some(before_result) = before_result {
+            before_result.await;
+        }
+        if self.fail.get() {
+            return Err(io::Error::other("provider rejected the reply").into());
+        }
         Ok(())
     }
 }
@@ -274,6 +283,8 @@ fn permission(run_id: &str, occurrence: &str, command: &str) -> (AgentRuntimeEve
     let decision = Rc::new(Decision {
         id: occurrence.into(),
         calls: RefCell::default(),
+        fail: Cell::new(false),
+        before_result: RefCell::default(),
     });
     let requested_tool = Box::new(parse_tool_use_message(&json!({
         "type":"bash-tool-use","timestamp":"2026-01-01T00:00:00Z","toolUseId":"tool-1","command":command,
@@ -306,6 +317,16 @@ fn permission_cancel(run_id: &str, occurrence: &str) -> AgentRuntimeEvent {
     }
 }
 
+fn permission_expire(run_id: &str, occurrence: &str) -> AgentRuntimeEvent {
+    AgentRuntimeEvent::Permission {
+        run_id: run_id.into(),
+        lifecycle: AgentProviderPermissionLifecycle::Terminal(AgentTerminalPermission::Expired {
+            permission_occurrence_id: occurrence.into(),
+        }),
+        decision: None,
+    }
+}
+
 fn response(notification: &AgentProducerNotification) -> AgentPermissionRespondRequest {
     let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
         permission: AgentProducerPermission::Requested { decision, .. },
@@ -321,6 +342,384 @@ fn response(notification: &AgentProducerNotification) -> AgentPermissionRespondR
             always_allow: None,
             response: None,
         },
+    }
+}
+
+async fn start_publishing(fixture: &Fixture, source: AgentStartRequestV5) -> AgentRuntimePublisher {
+    let (send, receive) = oneshot::channel();
+    let send = RefCell::new(Some(send));
+    fixture
+        .runtime
+        .start
+        .replace(Rc::new(move |request, publish| {
+            send.take().unwrap().send(publish).ok().unwrap();
+            let session_id = request.context.chat_id;
+            Box::pin(async move { Ok(session(&session_id)) })
+        }));
+    fixture.adapter.start(source, None).await.unwrap();
+    receive.await.unwrap()
+}
+
+async fn another_chat(fixture: &Fixture, index: usize) -> AgentStartRequestV5 {
+    let mut source = fixture.source.clone();
+    source.context.chat_id = format!("other-chat-{index}");
+    source.context.run_id = format!("other-run-{index}");
+    source.context.producer_binding.id = format!("other-binding-{index}");
+    fixture
+        .adapter
+        .bind(
+            AgentProducerBindRequest {
+                binding: source.context.producer_binding.clone(),
+                chat_id: source.context.chat_id.clone(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    source
+}
+
+fn fill_permissions(publish: &AgentRuntimePublisher, run_id: &str) -> Vec<Rc<Decision>> {
+    (0..16)
+        .map(|index| {
+            let (event, decision) = permission(run_id, &format!("{run_id}-{index}"), "pwd");
+            publish(event);
+            decision
+        })
+        .collect()
+}
+
+async fn wait_for_denials(fixture: &Fixture) {
+    let binding = fixture
+        .adapter
+        .state
+        .bindings
+        .get(&fixture.source.context.producer_binding)
+        .unwrap();
+    binding.pending.close();
+    let drained = timeout(Duration::from_secs(5), binding.pending.wait()).await;
+    binding.pending.reopen();
+    drained.expect("tracked automatic denial did not finish");
+}
+
+fn assert_denied(decision: &Decision) {
+    assert_eq!(
+        &*decision.calls.borrow(),
+        &[PermissionDecisionPayload {
+            allow: false,
+            always_allow: None,
+            response: None,
+        }],
+    );
+}
+
+#[tokio::test]
+async fn caps_each_chat_independently_and_reuses_an_answered_slot() {
+    LocalSet::new().run_until(async {
+        let fixture = Fixture::new().await;
+        let publish = start_publishing(&fixture, fixture.source.clone()).await;
+        let decisions = fill_permissions(&publish, "run-1");
+        let second = another_chat(&fixture, 0).await;
+        let other = start_publishing(&fixture, second.clone()).await;
+        let other_decisions = fill_permissions(&other, &second.context.run_id);
+
+        let (request, overflow) = permission("run-1", "overflow", "overflow");
+        publish(request);
+        let (request, again) = permission("run-1", "again", "again");
+        publish(request);
+        publish(permission_cancel("run-1", "overflow"));
+        publish(permission_expire("run-1", "again"));
+        wait_for_denials(&fixture).await;
+        assert_denied(&overflow);
+        assert_denied(&again);
+        let events = fixture.wire_events();
+        let permissions: Vec<_> = events.iter().filter(|event| event["type"] == "permission").collect();
+        assert_eq!(permissions.len(), 32);
+        assert!(permissions.iter().all(|event| event["lifecycle"]["kind"] == "requested"));
+        let notices: Vec<_> = events.iter().filter(|event| event["type"] == "notice").collect();
+        assert_eq!(notices, [&json!({
+            "type": "notice", "runId": "run-1", "title": "Pending permission limit reached",
+            "content": "A permission or question request was automatically denied because this chat already has 16 pending requests. Resolve any remaining pending requests or continue once the turn settles.",
+        })]);
+        {
+            let warnings = fixture.logger.0.borrow();
+            assert_eq!(warnings.len(), 2);
+            for (index, id) in ["overflow", "again"].into_iter().enumerate() {
+                assert_eq!(wire(&warnings[index].1), json!({
+                    "chatId": "chat-1", "runId": "run-1", "permissionOccurrenceId": id, "limit": "16"
+                }));
+            }
+        }
+
+        let responses: Vec<_> = fixture.events.borrow().iter().filter(|event| {
+            matches!(&event.event, AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission { .. }))
+        }).map(response).collect();
+        fixture.adapter.respond(responses[0].clone(), None).await.unwrap();
+        let (request, refill) = permission("run-1", "refill", "refill");
+        publish(request);
+        let last = response(fixture.events.borrow().last().unwrap());
+        fixture.adapter.respond(last, None).await.unwrap();
+        for request in responses.into_iter().skip(1) {
+            fixture.adapter.respond(request, None).await.unwrap();
+        }
+        for decision in decisions.iter().chain(&other_decisions).chain([&refill]) {
+            assert_eq!(decision.calls.borrow().len(), 1);
+            assert!(decision.calls.borrow()[0].allow);
+        }
+        publish(ended("run-1"));
+        assert_eq!(fixture.wire_events().last().unwrap()["outcome"], "finished");
+    }).await;
+}
+
+#[tokio::test]
+async fn reuses_admitted_slots_after_cancellation_and_expiry() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            fill_permissions(&publish, "run-1");
+            let mut refills = Vec::new();
+            for (index, terminal) in [
+                permission_cancel("run-1", "run-1-0"),
+                permission_expire("run-1", "run-1-1"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                publish(terminal);
+                let (request, decision) = permission("run-1", &format!("refill-{index}"), "pwd");
+                publish(request);
+                let reply = response(fixture.events.borrow().last().unwrap());
+                refills.push((reply, decision));
+            }
+            for (reply, decision) in refills {
+                fixture.adapter.respond(reply, None).await.unwrap();
+                assert_eq!(decision.calls.borrow().len(), 1);
+                assert!(decision.calls.borrow()[0].allow);
+            }
+            assert!(fixture.logger.0.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retiring_before_denial_poll_skips_respond_and_leaves_the_binding_reusable() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            fill_permissions(&publish, "run-1");
+            let (event, denied) = permission("run-1", "overflow", "pwd");
+            denied.fail.set(true);
+            publish(event);
+            let warnings_before_end = fixture.logger.0.borrow().len();
+            publish(ended("run-1"));
+
+            wait_for_denials(&fixture).await;
+            assert!(
+                denied.calls.borrow().is_empty(),
+                "respond ran after retirement"
+            );
+            assert_eq!(fixture.logger.0.borrow().len(), warnings_before_end);
+
+            let mut next = fixture.source.clone();
+            next.context.run_id = "run-2".into();
+            let publish = start_publishing(&fixture, next).await;
+            fill_permissions(&publish, "run-2");
+            let (event, denied) = permission("run-2", "new-overflow", "pwd");
+            publish(event);
+            wait_for_denials(&fixture).await;
+            assert_denied(&denied);
+        })
+        .await;
+}
+
+async fn start_pending_denial(fixture: &Fixture) -> (AgentRuntimePublisher, oneshot::Receiver<()>) {
+    let publish = start_publishing(fixture, fixture.source.clone()).await;
+    fill_permissions(&publish, "run-1");
+    let (event, denied) = permission("run-1", "pending-overflow", "pwd");
+    let (enter, entered) = oneshot::channel();
+    let (on_drop, dropped) = oneshot::channel();
+    denied.before_result.replace(Some(Box::pin(async move {
+        let _observe_drop = defer(|| {
+            let _ = on_drop.send(());
+        });
+        enter.send(()).unwrap();
+        std::future::pending().await
+    })));
+    publish(event);
+    timeout(Duration::from_secs(5), entered)
+        .await
+        .expect("automatic denial did not enter respond")
+        .unwrap();
+    assert_denied(&denied);
+    (publish, dropped)
+}
+
+#[tokio::test(start_paused = true)]
+async fn retiring_an_operation_drops_a_pending_denial() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let (publish, dropped) = start_pending_denial(&fixture).await;
+            publish(ended("run-1"));
+            wait_for_denials(&fixture).await;
+            dropped
+                .await
+                .expect("pending provider reply was not dropped");
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_a_binding_drops_a_pending_denial_before_draining() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let (_publish, dropped) = start_pending_denial(&fixture).await;
+            timeout(Duration::from_secs(5), fixture.close())
+                .await
+                .expect("binding close waited for the stalled provider reply");
+            dropped
+                .await
+                .expect("pending provider reply was not dropped");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_denial_that_retires_its_operation_does_not_log_its_error() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            fill_permissions(&publish, "run-1");
+            let (event, denied) = permission("run-1", "overflow", "pwd");
+            denied.fail.set(true);
+            denied.before_result.replace(Some(Box::pin({
+                let publish = publish.clone();
+                async move { publish(ended("run-1")) }
+            })));
+            publish(event);
+            let warnings_before_end = fixture.logger.0.borrow().len();
+            wait_for_denials(&fixture).await;
+            assert_denied(&denied);
+            assert_eq!(fixture.wire_events().last().unwrap()["type"], "run-ended");
+            assert_eq!(fixture.logger.0.borrow().len(), warnings_before_end);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn detaching_a_binding_does_not_cancel_its_automatic_denial() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            fill_permissions(&publish, "run-1");
+            let (event, denied) = permission("run-1", "overflow", "pwd");
+            publish(event);
+            fixture.detach();
+            wait_for_denials(&fixture).await;
+            assert_denied(&denied);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn suppresses_a_cancel_after_an_automatic_denial_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let publish = start_publishing(&fixture, fixture.source.clone()).await;
+            fill_permissions(&publish, "run-1");
+            let (event, denied) = permission("run-1", "failed-denial", "pwd");
+            denied.fail.set(true);
+            publish(event);
+            wait_for_denials(&fixture).await;
+            assert_denied(&denied);
+            {
+                let warnings = fixture.logger.0.borrow();
+                assert_eq!(warnings.len(), 2);
+                assert_eq!(
+                    warnings[1].0,
+                    "Failed to deny permission at the pending limit"
+                );
+                assert_eq!(
+                    warnings[1].1["reason"].as_value(),
+                    &json!("provider rejected the reply")
+                );
+            }
+            let before = fixture.wire_events();
+            publish(permission_cancel("run-1", "failed-denial"));
+            assert_eq!(fixture.wire_events(), before);
+            publish(ended("run-1"));
+            assert_eq!(fixture.wire_events().last().unwrap()["outcome"], "finished");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn denies_at_the_integration_budget_without_claiming_the_chat_is_full() {
+    LocalSet::new().run_until(async {
+        let fixture = Fixture::new().await;
+        let publish = start_publishing(&fixture, fixture.source.clone()).await;
+        for index in 0..DEFAULT_AGENT_RESOURCE_LIMIT / 16 {
+            let source = another_chat(&fixture, index).await;
+            let other = start_publishing(&fixture, source.clone()).await;
+            fill_permissions(&other, &source.context.run_id);
+        }
+        fixture.events.borrow_mut().clear();
+        let (event, denied) = permission("run-1", "integration-overflow", "pwd");
+        publish(event);
+        wait_for_denials(&fixture).await;
+        assert_denied(&denied);
+        assert!(fixture.adapter.state.active.borrow()["chat-1"].rejected_permissions.borrow().is_empty());
+        assert_eq!(fixture.wire_events(), [json!({
+            "type": "notice", "runId": "run-1", "title": "Integration permission limit reached",
+            "content": "A permission or question request was automatically denied because this integration has reached its limit of 4,096 pending requests. Resolve an existing request and try again.",
+        })]);
+        let warnings = fixture.logger.0.borrow();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(wire(&warnings[0].1), json!({
+            "chatId": "chat-1", "runId": "run-1",
+            "permissionOccurrenceId": "integration-overflow", "limit": "4096",
+        }));
+    }).await;
+}
+
+#[tokio::test]
+async fn forwards_gaps_in_order_and_ignores_gaps_after_binding_teardown() {
+    for detach in [false, true] {
+        let fixture = Fixture::new().await;
+        let publish = start_publishing(&fixture, fixture.source.clone()).await;
+        let before = fixture.events.borrow().len();
+        publish(row("before"));
+        publish(AgentRuntimeEvent::PublicationGap);
+        publish(row("after"));
+        publish(ended("run-1"));
+        {
+            let events = fixture.events.borrow();
+            assert_eq!(
+                events[before + 1].event,
+                control(AgentProducerControlEvent::PublicationGap),
+            );
+            assert_eq!(
+                fixture.wire_events()[before..]
+                    .iter()
+                    .map(|event| event["type"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["rows", "publication-gap", "rows", "run-ended"],
+            );
+        }
+        if detach {
+            fixture.detach();
+        } else {
+            fixture.close().await;
+        }
+        publish(AgentRuntimeEvent::PublicationGap);
+        assert_eq!(fixture.events.borrow().len(), before + 4);
+        assert!(fixture.logger.0.borrow().is_empty());
     }
 }
 

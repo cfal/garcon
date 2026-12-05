@@ -15,6 +15,7 @@ import {
 import {
   expectFinished,
   LIVE_TURN_TIMEOUT_MS,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
@@ -196,7 +197,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       const transport = OpenCodeTransportController.forFixture(fixture);
       const chatId = fixture.newChatId();
       const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
-      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+      const started = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId, projectPath: fixture.dirs.project, command: marker('LATE_OPEN_SINK_PROMPT'),
       }));
       await held.requested;
@@ -211,6 +212,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       expect(await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
         .toMatchObject({ outcome: 'interrupt-requested' });
       await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
+      await waitForInterruptedTurn(fixture.client, chatId, started.turnId, stopCursor);
       const before = probeTranscriptLedger(ledger);
       expect(before.filter(({ kind }) => kind === 'run-ended')).toEqual([
         expect.objectContaining({ value: expect.objectContaining({ outcome: 'interrupted', origin: 'core' }) }),

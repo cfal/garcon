@@ -116,7 +116,7 @@ test('witnesses the HEAD and identity GET bytes at the same step without changin
     const target = { ...server, port, origin, baseUrl: origin };
     const step: ScenarioStep = { name: 'head', http: { method: 'HEAD', path: '/api/v1/app/settings' } };
     const evidence = Promise.withResolvers<HeadLengthEvidence>();
-    const result = await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date()), evidence.resolve);
+    const result = await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date()), { head: evidence.resolve });
     expect(result).toMatchObject({ body: { kind: 'empty' } });
     expect(requests.map(lines => [lines[0], lines.find(line => line.startsWith('accept-encoding:'))])).toEqual([
       ['head /api/v1/app/settings http/1.1', 'accept-encoding: gzip'],

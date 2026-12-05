@@ -69,6 +69,8 @@ fn chat_row_routes(
     .workspace_mutation();
     let add = Rc::new(add);
     let post = Route::new(Default::default(), move |request, _, context| {
+        #[cfg(feature = "test-support")]
+        let admission = garcon_ledger::storage_gate::admission_start();
         let add = add.clone();
         async move {
             let signal = request.body().cancellation().clone();
@@ -79,6 +81,8 @@ fn chat_row_routes(
                 }
                 Err(error) => return Err(error),
             };
+            #[cfg(feature = "test-support")]
+            garcon_ledger::storage_gate::admitted(&input.client_message_id, admission);
             let result = async {
                 context.assert_workspace_write()?;
                 let response = add(input, &signal).await?;

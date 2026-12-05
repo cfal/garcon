@@ -24,6 +24,17 @@ export function expectFinished(type: string): void {
   expect(type).toBe('agent-run-finished');
 }
 
+export async function waitForInterruptedTurn(
+  client: GarconTestClient,
+  chatId: string,
+  turnId: string | undefined,
+  afterIndex: number,
+): Promise<void> {
+  if (!turnId) throw new Error(`Missing interrupted turn identity for ${chatId}`);
+  expect(await client.waitForTurnTerminal(chatId, turnId, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS }))
+    .toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
+}
+
 export function expectAssistantMarker(contents: readonly string[], value: string): void {
   expect(contents.some((content) => content.includes(value))).toBe(true);
 }

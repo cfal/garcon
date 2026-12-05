@@ -22,9 +22,9 @@ use super::*;
 const PATH: &str = "/api/v1/app/saved-searches";
 const ID: &str = "synthetic-search";
 
-async fn fixture() -> (tempfile::TempDir, Rc<LocalSettingsStore>) {
+async fn fixture() -> (tempfile::TempDir, Rc<SettingsStore>) {
     let root = tempfile::tempdir().unwrap();
-    let store = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+    let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
         .await
         .unwrap();
     (root, store)
@@ -64,11 +64,11 @@ async fn call_at(
     (reply.status(), garcon_js::json::from_slice(bytes).unwrap())
 }
 
-fn routes(store: &Rc<LocalSettingsStore>, clock: Rc<dyn Clock>) -> RouteMap<Route> {
+fn routes(store: &Rc<SettingsStore>, clock: Rc<dyn Clock>) -> RouteMap<Route> {
     create_saved_search_routes_with_id(store, clock, Rc::new(|| ID.into()))
 }
 
-async fn seed(store: &Rc<LocalSettingsStore>) {
+async fn seed(store: &Rc<SettingsStore>) {
     let (status, body) = call(
         &routes(store, Rc::new(ManualClock::new(1000))),
         Method::POST,
@@ -119,10 +119,9 @@ async fn creates_a_saved_search_with_valid_payload() {
                     "createdAt":"1970-01-01T00:00:01.000Z","updatedAt":"1970-01-01T00:00:01.000Z",
                 }})
             );
-            let reopened =
-                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                    .await
-                    .unwrap();
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
             assert_eq!(
                 serde_json::to_value(&reopened.saved_searches()[0]).unwrap(),
                 body["savedSearch"]
@@ -247,10 +246,9 @@ async fn reorders_saved_searches() {
             .await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body, json!({"success":true}));
-            let reopened =
-                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                    .await
-                    .unwrap();
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
             assert!(
                 reopened
                     .saved_searches()
@@ -285,7 +283,7 @@ async fn returns_409_when_creating_a_duplicate_saved_search() {
 }
 
 struct RemoveOnTimestamp {
-    store: Rc<LocalSettingsStore>,
+    store: Rc<SettingsStore>,
     calls: Cell<usize>,
 }
 
@@ -325,10 +323,9 @@ async fn returns_404_when_saved_search_disappears_during_update() {
             assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
             assert_eq!(body["errorCode"], "SAVED_SEARCH_NOT_FOUND");
             assert_eq!(body["error"], format!("Saved search not found: {ID}"));
-            let reopened =
-                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                    .await
-                    .unwrap();
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
             assert!(reopened.saved_searches().is_empty());
         })
         .await;

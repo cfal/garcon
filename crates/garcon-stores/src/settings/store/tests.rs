@@ -1,15 +1,7 @@
-use std::{
-    cell::{Cell, RefCell},
-    future::poll_fn,
-    pin::pin,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    task::Poll,
-    thread,
-    time::Duration,
-};
+use std::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
 
+use garcon_base::errors::error_metadata;
 use garcon_base::json_file_store::ReadJsonStateError;
-use garcon_base::{errors::error_metadata, reference_retention::ReferenceLease};
 use garcon_contract::settings::TranscriptSearchFeatureSettings;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
@@ -20,201 +12,10 @@ use super::*;
 #[path = "tests/chat_order.rs"]
 mod chat_order;
 
-const THREAD_WAIT: Duration = Duration::from_secs(10);
-
-fn thread_runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-#[test]
-fn threaded_settings_writes_publish_durable_revisions_in_fifo_order() {
-    fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<SettingsStore>();
-    assert_send_sync::<ProjectSettings>();
-    assert_send_sync::<Arc<dyn SettingsWriter>>();
-    assert_send_sync::<Persistence>();
-
-    let root = tempfile::tempdir().unwrap();
-    let workspace = root.path().to_str().unwrap();
-    let writer = Arc::new(PausedWriter::default());
-    let store = thread_runtime()
-        .block_on(SettingsStore::open_with_writer(
-            workspace,
-            Default::default(),
-            writer.clone(),
-            None,
-        ))
-        .unwrap();
-    let (published, notifications) = std::sync::mpsc::channel();
-    let _subscription = store.on_change(Arc::new({
-        let store = Arc::downgrade(&store);
-        move |change| {
-            assert_eq!(*change, SettingsChange::RemoteSettings);
-            let store = store.upgrade().unwrap();
-            let current = store.snapshot();
-            let disk: Value = json::from_slice(&std::fs::read(&store.file_path)?)?;
-            assert_eq!(
-                disk["remoteSettingsVersion"],
-                current.remote_settings_version
-            );
-            assert_eq!(&disk["ui"], current.ui.as_value());
-            published.send(current.remote_settings_version).unwrap();
-            Ok(())
-        }
-    }));
-    writer.pause.store(true, Ordering::Relaxed);
-    thread::scope(|scope| {
-        let first = scope.spawn(|| {
-            thread_runtime().block_on(async {
-                let patch = json!({"theme": "dark"});
-                tokio::time::timeout(
-                    THREAD_WAIT,
-                    store.set_ui_settings(patch.as_object().unwrap()),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-            })
-        });
-        thread_runtime().block_on(async {
-            tokio::time::timeout(THREAD_WAIT, writer.started.notified())
-                .await
-                .unwrap();
-        });
-        let (queued, waiting) = std::sync::mpsc::channel();
-        let store = &store;
-        let second = scope.spawn(move || {
-            thread_runtime().block_on(async {
-                let patch = json!({"appIdentity": {"title": "Held settings fixture"}});
-                let mut save = pin!(store.set_ui_settings(patch.as_object().unwrap()));
-                assert!(
-                    std::future::poll_fn(|cx| std::task::Poll::Ready(save.as_mut().poll(cx)))
-                        .await
-                        .is_pending()
-                );
-                queued.send(()).unwrap();
-                tokio::time::timeout(THREAD_WAIT, save)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                store
-                    .set_ui_settings(patch.as_object().unwrap())
-                    .await
-                    .unwrap();
-            })
-        });
-        waiting.recv_timeout(THREAD_WAIT).unwrap();
-        assert_eq!(store.snapshot().remote_settings_version, 0);
-        assert!(notifications.try_recv().is_err());
-        writer.pause.store(false, Ordering::Relaxed);
-        writer.proceed.notify_one();
-        first.join().unwrap();
-        second.join().unwrap();
-    });
-    assert_eq!(notifications.try_iter().collect::<Vec<_>>(), [1, 2, 3]);
-    let reopened = thread_runtime()
-        .block_on(SettingsStore::open(workspace, Default::default()))
-        .unwrap();
-    assert_eq!(reopened.snapshot().remote_settings_version, 3);
-    assert_eq!(
-        reopened.ui_settings().as_value(),
-        &json!({"theme": "dark", "appIdentity": {"title": "Held settings fixture"}})
-    );
-}
-
-#[test]
-fn threaded_uncertain_settings_keep_both_provider_references_until_confirmation() {
-    use garcon_base::reference_retention::SendReferenceWrites;
-    let root = tempfile::tempdir().unwrap();
-    let workspace = root.path().to_str().unwrap();
-    let writer = Arc::new(FaultWriter::default());
-    let writes = Arc::new(SendReferenceWrites::default());
-    let keys = Arc::new(Mutex::new(Vec::new()));
-    let options = SettingsStoreOptions {
-        retain_provider_references: Some(Arc::new({
-            let writes = writes.clone();
-            let keys = keys.clone();
-            move |next, previous| {
-                let ids: Vec<_> = next.iter().chain(previous).cloned().collect();
-                keys.lock().unwrap().push(ids.clone());
-                Ok(writes.retain(ids))
-            }
-        })),
-        ..Default::default()
-    };
-    let store = thread_runtime()
-        .block_on(SettingsStore::open_with_writer(
-            workspace,
-            options,
-            writer.clone(),
-            None,
-        ))
-        .unwrap();
-    let select = |id| json!({"chatTitle": {"apiProviderId": id}});
-    thread_runtime().block_on(async {
-        store
-            .set_ui_settings(select("old").as_object().unwrap())
-            .await
-            .unwrap();
-    });
-    let seen = Arc::new(AtomicUsize::new(0));
-    let _stop = store.on_change(Arc::new({
-        let seen = seen.clone();
-        let writes = writes.clone();
-        move |_| {
-            assert!(!writes.contains("old") && !writes.contains("candidate"));
-            seen.fetch_add(1, Ordering::Relaxed);
-            Ok(())
-        }
-    }));
-    *writer.failure.lock().unwrap() = Some(true);
-    thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                thread_runtime().block_on(async {
-                    assert!(
-                        store
-                            .set_ui_settings(select("candidate").as_object().unwrap())
-                            .await
-                            .is_err()
-                    );
-                })
-            })
-            .join()
-            .unwrap();
-        assert!(store.references_api_provider("old"));
-        assert!(store.references_api_provider("candidate"));
-        assert_eq!(seen.load(Ordering::Relaxed), 0);
-        *writer.failure.lock().unwrap() = None;
-        scope
-            .spawn(|| {
-                thread_runtime()
-                    .block_on(store.confirm_durability())
-                    .unwrap()
-            })
-            .join()
-            .unwrap();
-    });
-    assert_eq!(seen.load(Ordering::Relaxed), 1);
-    assert!(
-        keys.lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .iter()
-            .any(|id| id == "old")
-    );
-    assert!(!store.references_api_provider("old"));
-    assert!(store.references_api_provider("candidate"));
-}
-
 #[derive(Default)]
 struct PausedWriter {
-    pause: AtomicBool,
-    held_search: Mutex<Option<String>>,
+    pause: Cell<bool>,
+    held_search: RefCell<Option<String>>,
     started: Notify,
     proceed: Notify,
     real: JsonFileStore,
@@ -223,8 +24,8 @@ struct PausedWriter {
 #[async_trait::async_trait(?Send)]
 impl SettingsWriter for PausedWriter {
     async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
-        if self.pause.load(Ordering::Relaxed) {
-            *self.held_search.lock().unwrap() =
+        if self.pause.get() {
+            *self.held_search.borrow_mut() =
                 settings.saved_chat_searches.first().map(|s| s.id.clone());
             self.started.notify_one();
             self.proceed.notified().await;
@@ -251,15 +52,15 @@ async fn a_cancelled_catalog_waiter_does_not_cancel_the_settings_write() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let writer = Arc::new(PausedWriter::default());
-            let store = LocalSettingsStore::open_with_writer(
+            let writer = Rc::new(PausedWriter::default());
+            let store = SettingsStore::open_with_writer(
                 root.path().to_str().unwrap(),
                 Default::default(),
                 writer.clone(),
             )
             .await
             .unwrap();
-            writer.pause.store(true, Ordering::Relaxed);
+            writer.pause.set(true);
             let waiter = tokio::task::spawn_local({
                 let store = store.clone();
                 async move { store.add_saved_search(saved_search_fixture()).await }
@@ -270,10 +71,9 @@ async fn a_cancelled_catalog_waiter_does_not_cancel_the_settings_write() {
             assert!(waiter.await.unwrap_err().is_cancelled());
             writer.proceed.notify_one();
             store.drain_catalog_mutations().await;
-            let reopened =
-                LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
-                    .await
-                    .unwrap();
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
             assert_eq!(reopened.saved_searches()[0].id, "fixture");
         })
         .await;
@@ -284,15 +84,15 @@ async fn a_polled_catalog_request_keeps_its_place_ahead_of_a_later_settings_save
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let writer = Arc::new(PausedWriter::default());
-            let store = LocalSettingsStore::open_with_writer(
+            let writer = Rc::new(PausedWriter::default());
+            let store = SettingsStore::open_with_writer(
                 root.path().to_str().unwrap(),
                 Default::default(),
                 writer.clone(),
             )
             .await
             .unwrap();
-            writer.pause.store(true, Ordering::Relaxed);
+            writer.pause.set(true);
             let mut catalog = pin!(store.add_saved_search(saved_search_fixture()));
             let replacement = json!({"ui": {}, "paths": {}, "chatNames": {}});
             let mut later_save = pin!(store.save_settings(&replacement));
@@ -313,7 +113,7 @@ async fn a_polled_catalog_request_keeps_its_place_ahead_of_a_later_settings_save
             .await;
             entered.await;
             assert_eq!(
-                writer.held_search.lock().unwrap().as_deref(),
+                writer.held_search.borrow().as_deref(),
                 Some("fixture"),
                 "the earlier catalog request must reach the held writer first"
             );
@@ -322,7 +122,7 @@ async fn a_polled_catalog_request_keeps_its_place_ahead_of_a_later_settings_save
                 "the held write is not published"
             );
 
-            writer.pause.store(false, Ordering::Relaxed);
+            writer.pause.set(false);
             writer.proceed.notify_one();
             catalog.await.unwrap();
             assert_eq!(store.saved_searches()[0].id, "fixture");
@@ -335,17 +135,16 @@ async fn a_polled_catalog_request_keeps_its_place_ahead_of_a_later_settings_save
 
 #[derive(Default)]
 struct FaultWriter {
-    failure: Mutex<Option<bool>>,
-    writes: AtomicUsize,
+    failure: Cell<Option<bool>>,
+    writes: Cell<usize>,
     real: JsonFileStore,
 }
 
 #[async_trait::async_trait(?Send)]
 impl SettingsWriter for FaultWriter {
     async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
-        self.writes.fetch_add(1, Ordering::Relaxed);
-        let failure = *self.failure.lock().unwrap();
-        if let Some(renamed) = failure {
+        self.writes.set(self.writes.get() + 1);
+        if let Some(renamed) = self.failure.get() {
             if renamed {
                 self.real.write(path, settings).await?;
             }
@@ -362,17 +161,14 @@ impl SettingsWriter for FaultWriter {
 async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is_confirmed() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().to_str().unwrap();
-    let writer = Arc::new(FaultWriter::default());
+    let writer = Rc::new(FaultWriter::default());
     let guard_active = Rc::new(Cell::new(false));
-    let shared_active = Arc::new(AtomicBool::new(false));
-    let store = LocalSettingsStore::open_with_writer(
+    let store = SettingsStore::open_with_writer(
         workspace,
-        LocalSettingsStoreOptions {
+        SettingsStoreOptions {
             retain_provider_references: Some(Rc::new({
                 let guard_active = Rc::clone(&guard_active);
-                let shared_active = shared_active.clone();
                 move |_, _| {
-                    assert!(shared_active.load(Ordering::Relaxed));
                     assert!(!guard_active.replace(true));
                     let guard_active = Rc::clone(&guard_active);
                     Ok(ReferenceLease::new(move || {
@@ -380,21 +176,6 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
                     }))
                 }
             })),
-            shared: SettingsStoreOptions {
-                retain_provider_references: Some(Arc::new({
-                    let shared_active = shared_active.clone();
-                    move |_, _| {
-                        assert!(!shared_active.swap(true, Ordering::Relaxed));
-                        let shared_active = shared_active.clone();
-                        Ok(garcon_base::reference_retention::SendReferenceLease::new(
-                            move || {
-                                assert!(shared_active.swap(false, Ordering::Relaxed));
-                            },
-                        ))
-                    }
-                })),
-                ..Default::default()
-            },
             ..Default::default()
         },
         writer.clone(),
@@ -406,7 +187,6 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
     let stop = store.on_change({
         let notifications = Rc::clone(&notifications);
         Rc::new(move |event| {
-            assert!(!shared_active.load(Ordering::Relaxed));
             assert!(
                 !guard_active.get(),
                 "provider write guard reaches the listener"
@@ -415,20 +195,13 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
             Ok(())
         })
     });
-    assert!(
-        store
-            .shared()
-            .set_ui_settings(select("bypass").as_object().unwrap())
-            .await
-            .is_err()
-    );
     store
         .set_ui_settings(select("old").as_object().unwrap())
         .await
         .unwrap();
     assert_eq!(&*notifications.borrow(), &[SettingsChange::RemoteSettings]);
     notifications.borrow_mut().clear();
-    *writer.failure.lock().unwrap() = Some(false);
+    writer.failure.set(Some(false));
     assert!(
         store
             .set_ui_settings(select("never").as_object().unwrap())
@@ -437,7 +210,7 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
     );
     assert!(!store.references_api_provider("never"));
     assert!(store.references_api_provider("old"));
-    *writer.failure.lock().unwrap() = Some(true);
+    writer.failure.set(Some(true));
     assert!(
         store
             .set_ui_settings(select("candidate").as_object().unwrap())
@@ -453,7 +226,7 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
     assert!(notifications.borrow().is_empty());
     assert!(store.confirm_durability().await.is_err());
     assert!(notifications.borrow().is_empty());
-    *writer.failure.lock().unwrap() = None;
+    writer.failure.set(None);
     store.confirm_durability().await.unwrap();
     assert_eq!(&*notifications.borrow(), &[SettingsChange::RemoteSettings]);
     assert!(!store.references_api_provider("old"));
@@ -471,7 +244,7 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
 async fn serializes_settings_writes_on_one_cache_and_preserves_unrelated_fields() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().to_str().unwrap();
-    let store = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+    let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .unwrap();
     assert!(!root.path().join("project-settings.json").exists());
@@ -485,7 +258,7 @@ async fn serializes_settings_writes_on_one_cache_and_preserves_unrelated_fields(
     );
     ui.unwrap();
     features.unwrap();
-    let stored = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+    let stored = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .unwrap();
     assert!(stored.feature_settings().transcript_search.enabled);
@@ -504,9 +277,9 @@ async fn serializes_settings_writes_on_one_cache_and_preserves_unrelated_fields(
 #[tokio::test]
 async fn invalid_ui_generation_selection_uses_the_validation_error_class() {
     let root = tempfile::tempdir().unwrap();
-    let store = LocalSettingsStore::open(
+    let store = SettingsStore::open(
         root.path().to_str().unwrap(),
-        LocalSettingsStoreOptions::default(),
+        SettingsStoreOptions::default(),
     )
     .await
     .unwrap();
@@ -534,7 +307,7 @@ async fn assert_non_object_settings_are_quarantined(bytes: &[u8]) {
     let workspace = root.path().to_str().unwrap();
     let file = root.path().join("project-settings.json");
     tokio::fs::write(&file, bytes).await.unwrap();
-    let error = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+    let error = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .err()
         .unwrap();
@@ -550,7 +323,7 @@ async fn assert_non_object_settings_are_quarantined(bytes: &[u8]) {
     assert_eq!(error_metadata(source).name, "TypeError");
     assert!(!file.exists());
     assert!(
-        LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+        SettingsStore::open(workspace, SettingsStoreOptions::default())
             .await
             .is_err()
     );
@@ -568,9 +341,9 @@ async fn assert_non_object_settings_are_quarantined(bytes: &[u8]) {
 #[tokio::test]
 async fn only_pinned_order_changes_bump_remote_settings_and_chat_names_use_byte_limits() {
     let root = tempfile::tempdir().unwrap();
-    let store = LocalSettingsStore::open(
+    let store = SettingsStore::open(
         root.path().to_str().unwrap(),
-        LocalSettingsStoreOptions::default(),
+        SettingsStoreOptions::default(),
     )
     .await
     .unwrap();
@@ -617,9 +390,9 @@ async fn only_pinned_order_changes_bump_remote_settings_and_chat_names_use_byte_
 #[tokio::test]
 async fn merges_executor_path_patches_and_preserves_recents_and_other_executors() {
     let root = tempfile::tempdir().unwrap();
-    let store = LocalSettingsStore::open(
+    let store = SettingsStore::open(
         root.path().to_str().unwrap(),
-        LocalSettingsStoreOptions::default(),
+        SettingsStoreOptions::default(),
     )
     .await
     .unwrap();
@@ -678,7 +451,7 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         );
     };
     run_bun("write").await;
-    let store = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+    let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .unwrap();
     assert_eq!(store.ui_settings()["appIdentity"]["title"], "Bun Title");
@@ -736,7 +509,7 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         .await;
     drop(store);
     run_bun("verify-and-update").await;
-    let store = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+    let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .unwrap();
     assert_eq!(store.ui_settings()["appIdentity"]["title"], "Rust Title");
@@ -781,10 +554,10 @@ mod desired_archive_state {
         (response.order_group, response.changed)
     }
 
-    async fn uncertain_store(workspace: &str, writer: Arc<FaultWriter>) -> Rc<LocalSettingsStore> {
-        let store = LocalSettingsStore::open_with_writer(
+    async fn uncertain_store(workspace: &str, writer: Rc<FaultWriter>) -> Rc<SettingsStore> {
+        let store = SettingsStore::open_with_writer(
             workspace,
-            LocalSettingsStoreOptions::default(),
+            SettingsStoreOptions::default(),
             writer.clone(),
         )
         .await
@@ -793,7 +566,7 @@ mod desired_archive_state {
         store
     }
 
-    fn list_events(store: &Rc<LocalSettingsStore>) -> (Rc<RefCell<Vec<String>>>, Subscription) {
+    fn list_events(store: &Rc<SettingsStore>) -> (Rc<RefCell<Vec<String>>>, Subscription) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let stop = store.on_change({
             let events = events.clone();
@@ -823,9 +596,9 @@ mod desired_archive_state {
         ] {
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().to_str().unwrap();
-            let writer = Arc::new(FaultWriter::default());
+            let writer = Rc::new(FaultWriter::default());
             let store =
-                LocalSettingsStore::open_with_writer(workspace, Default::default(), writer.clone())
+                SettingsStore::open_with_writer(workspace, Default::default(), writer.clone())
                     .await
                     .unwrap();
             let archived = matches!(operation, Operation::Archive);
@@ -834,7 +607,7 @@ mod desired_archive_state {
                 initial["archivedChatIds"] = json!(["a"]);
             }
             store.save_settings(&initial).await.unwrap();
-            *writer.failure.lock().unwrap() = Some(true);
+            writer.failure.set(Some(true));
 
             let result = match operation {
                 Operation::Archive | Operation::Unarchive => store.toggle_archive("a").await,
@@ -842,15 +615,12 @@ mod desired_archive_state {
             };
             assert!(result.is_err());
             assert_eq!(store.is_archived("a"), archived);
-            let writes_after_mutation = writer.writes.load(Ordering::Relaxed);
-            *writer.failure.lock().unwrap() = None;
+            let writes_after_mutation = writer.writes.get();
+            writer.failure.set(None);
 
             assert_eq!(store.confirm_archive_state("a").await.unwrap(), archived);
-            assert_eq!(
-                writer.writes.load(Ordering::Relaxed),
-                writes_after_mutation + 1
-            );
-            let reopened = LocalSettingsStore::open(workspace, Default::default())
+            assert_eq!(writer.writes.get(), writes_after_mutation + 1);
+            let reopened = SettingsStore::open(workspace, Default::default())
                 .await
                 .unwrap();
             assert_eq!(reopened.is_archived("a"), archived);
@@ -863,11 +633,11 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let writer = Arc::new(FaultWriter::default());
+                let writer = Rc::new(FaultWriter::default());
                 let store = uncertain_store(workspace, writer.clone()).await;
                 let (events, _stop) = list_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(
                     store
                         .set_archived("a".to_owned(), true, |id| KNOWN.contains(&id))
@@ -875,7 +645,7 @@ mod desired_archive_state {
                         .is_err()
                 );
                 assert!(events.borrow().is_empty());
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 assert_eq!(
                     state(
                         &store
@@ -889,10 +659,9 @@ mod desired_archive_state {
                 store.drain_catalog_mutations().await;
                 drop(store);
                 drop(_stop);
-                let reopened =
-                    LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
-                        .await
-                        .unwrap();
+                let reopened = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
                 assert!(!reopened.is_archived("a"));
                 assert_eq!(reopened.snapshot().normal_chat_ids, ["a"]);
                 assert_eq!(
@@ -908,14 +677,14 @@ mod desired_archive_state {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let writer = Arc::new(FaultWriter::default());
+                let writer = Rc::new(FaultWriter::default());
                 let store = uncertain_store(root.path().to_str().unwrap(), writer.clone()).await;
                 let (events, _stop) = list_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.toggle_archive("a").await.is_err());
                 assert!(events.borrow().is_empty());
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 assert_eq!(
                     state(
                         &store
@@ -933,8 +702,8 @@ mod desired_archive_state {
 
     #[derive(Default)]
     struct PausedFaultWriter {
-        failure: Mutex<Option<bool>>,
-        pause: AtomicBool,
+        failure: Cell<Option<bool>>,
+        pause: Cell<bool>,
         started: Notify,
         proceed: Notify,
         real: JsonFileStore,
@@ -943,8 +712,7 @@ mod desired_archive_state {
     #[async_trait::async_trait(?Send)]
     impl SettingsWriter for PausedFaultWriter {
         async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
-            let failure = *self.failure.lock().unwrap();
-            if let Some(renamed) = failure {
+            if let Some(renamed) = self.failure.get() {
                 if renamed {
                     self.real.write(path, settings).await?;
                 }
@@ -953,7 +721,7 @@ mod desired_archive_state {
                     source: "synthetic write failure".into(),
                 });
             }
-            if self.pause.swap(false, Ordering::Relaxed) {
+            if self.pause.replace(false) {
                 self.started.notify_one();
                 self.proceed.notified().await;
             }
@@ -969,7 +737,7 @@ mod desired_archive_state {
         garcon_js::json::from_slice(&std::fs::read(settings_file(workspace)).unwrap()).unwrap()
     }
 
-    fn title_events(store: &Rc<LocalSettingsStore>) -> (Rc<RefCell<Vec<String>>>, Subscription) {
+    fn title_events(store: &Rc<SettingsStore>) -> (Rc<RefCell<Vec<String>>>, Subscription) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let stop = store.on_change({
             let events = events.clone();
@@ -989,10 +757,10 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let writer = Arc::new(FaultWriter::default());
-                let store = LocalSettingsStore::open_with_writer(
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
                     workspace,
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                     writer.clone(),
                 )
                 .await
@@ -1007,11 +775,11 @@ mod desired_archive_state {
                 )
                 .unwrap();
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.reload().await.is_err());
                 assert!(store.set_session_name("abc", "Desired").await.is_err());
 
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 let update = store.set_session_name("abc", "Desired").await.unwrap();
                 assert_eq!((update.title.as_str(), update.changed), ("Desired", false));
             })
@@ -1024,17 +792,17 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let writer = Arc::new(FaultWriter::default());
-                let store = LocalSettingsStore::open_with_writer(
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
                     workspace,
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                     writer.clone(),
                 )
                 .await
                 .unwrap();
                 let (events, _stop) = title_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.set_session_name("abc", "A").await.is_err());
                 let mut external = on_disk(workspace);
                 external["chatNames"]["abc"] = json!("B");
@@ -1043,7 +811,7 @@ mod desired_archive_state {
                     serde_json::to_vec(&external).unwrap(),
                 )
                 .unwrap();
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
 
                 store.reload().await.unwrap();
                 store.confirm_durability().await.unwrap();
@@ -1061,20 +829,20 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let writer = Arc::new(PausedFaultWriter::default());
-                let store = LocalSettingsStore::open_with_writer(
+                let writer = Rc::new(PausedFaultWriter::default());
+                let store = SettingsStore::open_with_writer(
                     workspace,
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                     writer.clone(),
                 )
                 .await
                 .unwrap();
                 let (events, _stop) = title_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.set_session_name("abc", "A").await.is_err());
-                *writer.failure.lock().unwrap() = None;
-                writer.pause.store(true, Ordering::Relaxed);
+                writer.failure.set(None);
+                writer.pause.set(true);
                 let confirmation = tokio::task::spawn_local({
                     let store = store.clone();
                     async move { store.confirm_durability().await }
@@ -1116,10 +884,10 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let writer = Arc::new(FaultWriter::default());
-                let store = LocalSettingsStore::open_with_writer(
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
                     workspace,
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                     writer.clone(),
                 )
                 .await
@@ -1127,10 +895,10 @@ mod desired_archive_state {
                 store.set_session_name("abc", "Original").await.unwrap();
                 let (events, _stop) = title_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.set_session_name("abc", "Replacement").await.is_err());
                 assert!(events.borrow().is_empty());
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 let update = store.set_session_name("abc", "Original").await.unwrap();
                 assert_eq!((update.title.as_str(), update.changed), ("Original", true));
 
@@ -1145,19 +913,19 @@ mod desired_archive_state {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let writer = Arc::new(FaultWriter::default());
-                let store = LocalSettingsStore::open_with_writer(
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
                     root.path().to_str().unwrap(),
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                     writer.clone(),
                 )
                 .await
                 .unwrap();
                 let (events, _stop) = title_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.set_session_name("abc", "Desired").await.is_err());
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 let update = store.set_session_name("abc", "Desired").await.unwrap();
 
                 assert_eq!((update.title.as_str(), update.changed), ("Desired", false));
@@ -1172,10 +940,9 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let store =
-                    LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
-                        .await
-                        .unwrap();
+                let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
                 store
                     .set_ui_settings(json!({"theme": "light"}).as_object().unwrap())
                     .await
@@ -1201,11 +968,11 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let writer = Arc::new(FaultWriter::default());
+                let writer = Rc::new(FaultWriter::default());
                 let store = uncertain_store(workspace, writer.clone()).await;
                 let (events, _stop) = list_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(
                     store
                         .set_pinned("a".to_owned(), true, |id| KNOWN.contains(&id))
@@ -1213,7 +980,7 @@ mod desired_archive_state {
                         .is_err()
                 );
                 assert!(events.borrow().is_empty());
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 assert_eq!(
                     state(
                         &store
@@ -1227,10 +994,9 @@ mod desired_archive_state {
                 store.drain_catalog_mutations().await;
                 drop(store);
                 drop(_stop);
-                let reopened =
-                    LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
-                        .await
-                        .unwrap();
+                let reopened = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
                 assert!(reopened.snapshot().pinned_chat_ids.is_empty());
                 assert_eq!(reopened.snapshot().normal_chat_ids, ["a"]);
                 assert_eq!(
@@ -1246,14 +1012,14 @@ mod desired_archive_state {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let writer = Arc::new(FaultWriter::default());
+                let writer = Rc::new(FaultWriter::default());
                 let store = uncertain_store(root.path().to_str().unwrap(), writer.clone()).await;
                 let (events, _stop) = list_events(&store);
 
-                *writer.failure.lock().unwrap() = Some(true);
+                writer.failure.set(Some(true));
                 assert!(store.toggle_pin("a").await.is_err());
                 assert!(events.borrow().is_empty());
-                *writer.failure.lock().unwrap() = None;
+                writer.failure.set(None);
                 assert_eq!(
                     state(
                         &store
@@ -1286,7 +1052,7 @@ mod desired_archive_state {
             json!({"ui": {"theme": "dark"}, "paths": {"lastDir": "/home"},
                 "chatNames": {"123": "my chat"}}),
         );
-        let store = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+        let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
             .await
             .unwrap();
 
@@ -1302,9 +1068,9 @@ mod desired_archive_state {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let store = LocalSettingsStore::open(
+                let store = SettingsStore::open(
                     root.path().to_str().unwrap(),
-                    LocalSettingsStoreOptions::default(),
+                    SettingsStoreOptions::default(),
                 )
                 .await
                 .unwrap();
@@ -1327,10 +1093,9 @@ mod desired_archive_state {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let workspace = root.path().to_str().unwrap();
-                let store =
-                    LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
-                        .await
-                        .unwrap();
+                let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
                 store
                     .save_settings(&json!({"ui": {}, "paths": {}, "chatNames": {}}))
                     .await
@@ -1356,7 +1121,7 @@ mod desired_archive_state {
             json!({"ui": {"theme": "dark"}, "paths": {}, "chatNames": {}, "version": 3,
                 "chatSortOrder": "date", "projects": {}}),
         );
-        let store = LocalSettingsStore::open(workspace, LocalSettingsStoreOptions::default())
+        let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
             .await
             .unwrap();
 
@@ -1378,7 +1143,7 @@ mod desired_archive_state {
     #[tokio::test]
     async fn returns_empty_settings_for_missing_file() {
         let root = tempfile::tempdir().unwrap();
-        let store = LocalSettingsStore::open(root.path().to_str().unwrap(), Default::default())
+        let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
             .await
             .unwrap();
 
@@ -1416,7 +1181,7 @@ mod desired_archive_state {
                     "agentSettingsById": {"codex": {"ownerId": "wrong", "schemaVersion": 1, "values": {}}}}}
             }}),
         );
-        let store = LocalSettingsStore::open(workspace, Default::default())
+        let store = SettingsStore::open(workspace, Default::default())
             .await
             .unwrap();
 

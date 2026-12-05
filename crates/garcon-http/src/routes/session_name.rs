@@ -7,7 +7,7 @@ use garcon_contract::{
     chat_title_contracts::{UpdateChatTitleResponse, parse_update_chat_title_request},
     error_codes::ErrorCode,
 };
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 use http::{Method, StatusCode};
 use serde_json::Value;
 
@@ -19,7 +19,7 @@ use crate::{
 };
 
 pub fn create_session_name_routes(
-    settings: &Rc<LocalSettingsStore>,
+    settings: &Rc<SettingsStore>,
     registry: Rc<ChatRegistry>,
 ) -> RouteMap<Route> {
     let settings = settings.clone();
@@ -44,11 +44,7 @@ pub fn create_session_name_routes(
     )])
 }
 
-async fn rename(
-    settings: &LocalSettingsStore,
-    registry: &ChatRegistry,
-    body: &Value,
-) -> RouteResult {
+async fn rename(settings: &SettingsStore, registry: &ChatRegistry, body: &Value) -> RouteResult {
     let Some(request) = parse_update_chat_title_request(body) else {
         return Ok(route_error(
             "Invalid chat title request",

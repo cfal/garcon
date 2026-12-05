@@ -9,6 +9,7 @@ use garcon_interface::{
 use indexmap::IndexMap;
 
 pub const DEFAULT_AGENT_RESOURCE_LIMIT: usize = 4096;
+pub const MAX_PENDING_PERMISSIONS_PER_CHAT: usize = 16;
 
 pub struct AgentResourceTable<K, T> {
     pub scope: AgentResourceScope,
@@ -32,26 +33,38 @@ impl<K: Clone + Eq, T> AgentResourceTable<K, T> {
         value: T,
         new_id: impl FnOnce() -> String,
     ) -> ExecutorResult<AgentResourceRef<K>> {
+        self.try_add(value, new_id)?.ok_or_else(budget_exhausted)
+    }
+
+    /// Returns no reference when the budget is exhausted. Other refusals stay errors.
+    pub(super) fn try_add(
+        &self,
+        value: T,
+        new_id: impl FnOnce() -> String,
+    ) -> ExecutorResult<Option<AgentResourceRef<K>>> {
         let reference = create_agent_resource_ref(self.scope.clone(), self.kind.clone(), new_id);
-        self.bind(&reference, value)?;
-        Ok(reference)
+        Ok(self.try_bind(&reference, value)?.then_some(reference))
     }
 
     pub fn bind(&self, reference: &AgentResourceRef<K>, value: T) -> ExecutorResult<()> {
+        if self.try_bind(reference, value)? {
+            Ok(())
+        } else {
+            Err(budget_exhausted())
+        }
+    }
+
+    fn try_bind(&self, reference: &AgentResourceRef<K>, value: T) -> ExecutorResult<bool> {
         self.validate(reference)?;
         let mut entries = self.entries.borrow_mut();
         if entries.contains_key(&reference.id) {
             return Err(stale("Resource is already bound").into());
         }
         if entries.len() >= self.limit {
-            return Err(AgentCallError::new(
-                AgentDeliveryOutcome::Rejected,
-                "Resource budget exhausted",
-            )
-            .into());
+            return Ok(false);
         }
         entries.insert(reference.id.clone(), value);
-        Ok(())
+        Ok(true)
     }
 
     pub fn get(&self, reference: &AgentResourceRef<K>) -> ExecutorResult<T>
@@ -89,6 +102,14 @@ impl<K: Clone + Eq, T> AgentResourceTable<K, T> {
             .collect()
     }
 
+    pub fn count_where(&self, mut predicate: impl FnMut(&T) -> bool) -> usize {
+        self.entries
+            .borrow()
+            .values()
+            .filter(|value| predicate(value))
+            .count()
+    }
+
     pub fn clear(&self) {
         self.entries.take();
     }
@@ -105,6 +126,10 @@ impl<K: Clone + Eq, T> AgentResourceTable<K, T> {
         }
         Ok(())
     }
+}
+
+fn budget_exhausted() -> Box<dyn std::error::Error> {
+    AgentCallError::new(AgentDeliveryOutcome::Rejected, "Resource budget exhausted").into()
 }
 
 pub(super) fn stale(message: &str) -> AgentCallError {

@@ -15,7 +15,7 @@ enum VerificationError {
 }
 
 #[async_trait::async_trait(?Send)]
-pub trait Passwords: Send + Sync {
+pub trait Passwords {
     async fn verify(&self, password: &str, hash: &str) -> Result<bool, BoxError>;
     async fn hash(&self, password: &str) -> Result<String, BoxError>;
 }

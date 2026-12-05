@@ -11,6 +11,7 @@ const things = new Map<string, string>(
   existsSync(statePath) ? (JSON.parse(readFileSync(statePath, 'utf8')).things as Array<[string, string]>) : [],
 );
 const authDisabled = process.argv.includes('--disable-auth');
+const closeReload = process.argv.includes('--close-reload');
 // What it does with its things when it stops: save them, save others, or
 // nothing, although it answered every request alike.
 const diskWrite = process.argv.includes('--lose-disk-write') ? 'lose' : process.argv.includes('--wrong-disk-write') ? 'wrong' : 'save';
@@ -29,6 +30,7 @@ const server = Bun.serve({
     const path = url.pathname;
     if (path === '/probe-invalid-head') return new Response(null, { headers: { 'Content-Type': 'invalid' } });
     if (path === '/probe-ws' && server.upgrade(request)) return;
+    if (closeReload && path === '/ws' && server.upgrade(request)) return;
     if (path === '/api/v1/auth/login') {
       // As the original, it signs nobody in while authentication is disabled.
       if (authDisabled) {
@@ -66,7 +68,12 @@ const server = Bun.serve({
   },
   websocket: {
     message(socket, data) {
-      const request = JSON.parse(String(data)) as { type: string; clientRequestId?: string };
+      const request = JSON.parse(String(data)) as { type: string; clientRequestId?: string; chatId?: string };
+      if (closeReload && request.type === 'chat-reload') {
+        socket.send(JSON.stringify({ ...request, type: 'chat-reload-progress', phase: 'preparing', rows: 0 }));
+        socket.close(4001, 'no reply');
+        return;
+      }
       if (request.type === 'terminal-detach') {
         const reply = { type: 'terminal-terminated', terminalId: 'probe', attachmentId: 'wanted' };
         socket.send(JSON.stringify({ ...reply, attachmentId: 'another-attachment' }));

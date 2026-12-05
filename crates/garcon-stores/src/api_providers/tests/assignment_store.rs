@@ -2,6 +2,32 @@ use super::*;
 
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_assignment_seed_write_does_not_report_initialization() {
+    use garcon_cases::child_test::{file_size_limited_test_dir, run_file_size_limited_test};
+    use std::io::ErrorKind;
+
+    use super::super::assignments::ASSIGNMENT_FILE;
+
+    if let Some(dir) = file_size_limited_test_dir() {
+        let result = ApiProviderAssignmentStore::initialize_fresh_workspace(&dir).await;
+        let length = std::fs::metadata(dir.join(ASSIGNMENT_FILE)).unwrap().len();
+        assert!(
+            matches!(&result, Err(error) if error.kind() == ErrorKind::FileTooLarge),
+            "expected the seed write error, got {result:?}; seed length: {length}"
+        );
+        assert_eq!(length, 0, "a failed exclusive seed remains fail-closed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    run_file_size_limited_test(
+        "api_providers::tests::assignment_store::failed_assignment_seed_write_does_not_report_initialization",
+        dir.path(),
+    )
+    .await;
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     store: Rc<ApiProviderStore>,

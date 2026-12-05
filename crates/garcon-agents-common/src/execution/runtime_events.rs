@@ -143,6 +143,7 @@ pub enum AgentRuntimeEvent {
         working_directory: Option<CommandWorkingDirectory>,
     },
     Steerable,
+    PublicationGap,
 }
 
 pub type AgentRuntimePublisher = Rc<dyn Fn(AgentRuntimeEvent)>;
@@ -166,6 +167,7 @@ pub fn runtime_event_type(event: &AgentRuntimeEvent) -> &'static str {
         AgentRuntimeEvent::Permission { .. } => "permission",
         AgentRuntimeEvent::RunEnded { .. } => "run-ended",
         AgentRuntimeEvent::Steerable => "steerable",
+        AgentRuntimeEvent::PublicationGap => "publication-gap",
     }
 }
 
