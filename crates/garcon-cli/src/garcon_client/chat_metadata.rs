@@ -190,8 +190,7 @@ impl GarconClient {
             description: format!("the add-row command for chat {}", request.chat_id),
             ambiguous: |error| {
                 !matches!(error, GarconClientError::Http(error)
-                    if error.status == 503 && matches!(error.error_code.as_deref(),
-                        Some("TRANSCRIPT_WORK_BUSY" | "SERVER_SHUTTING_DOWN")))
+                    if error.status == 503 && error.error_code.as_deref() == Some("SERVER_SHUTTING_DOWN"))
                     && is_ambiguous_submission_error(error)
             },
         };

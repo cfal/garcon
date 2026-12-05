@@ -15,7 +15,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
   'browser-logout': 'Owns its browser-session and Local/remote execution matrix.',
   'cli-ipc-grants': 'Exercises the delegated CLI grant and revocation in both remote dial directions.',
-  'cli-row-admission-policy': 'Owns controller-only capacity cases and CLI forwarding through both worker gateways.',
+  'cli-row-admission-policy': 'Exercises Local validation and CLI row publication through both worker gateways.',
   'settings-generation-discovery': 'Uses worker-dials for Local discovery and browser-only generation route checks.',
   'settings-write-error': 'Uses a Linux Local controller and restart to verify failed settings persistence.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',

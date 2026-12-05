@@ -1,9 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    error::Error,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::subscription::Subscription;
@@ -89,21 +84,6 @@ pub struct AppendChatRowInput<'a> {
     pub content: &'a str,
 }
 
-/// The controller gives this capability to its chat owners, not to request handlers.
-pub struct LedgerWriter {
-    service: Rc<TranscriptLedgerService>,
-}
-
-impl LedgerWriter {
-    pub fn append_chat_row(
-        &self,
-        chat_id: &str,
-        input: AppendChatRowInput<'_>,
-    ) -> LedgerResult<AppendChatRowResult> {
-        self.service.append_chat_row(chat_id, input)
-    }
-}
-
 pub type LedgerListenerErrorHandler = dyn Fn(Box<dyn Error>);
 
 #[derive(Default)]
@@ -123,7 +103,6 @@ pub struct TranscriptLedgerService {
     notifications: Rc<CommitNotifications>,
     producers: ProducerState,
     prepared_inputs: RefCell<HashMap<(String, String), Rc<InputComposition>>>,
-    ledger_writer_issued: Cell<bool>,
 }
 
 impl TranscriptLedgerService {
@@ -144,7 +123,6 @@ impl TranscriptLedgerService {
             )),
             producers,
             prepared_inputs: RefCell::default(),
-            ledger_writer_issued: Cell::new(false),
         }
     }
 
@@ -183,16 +161,8 @@ impl TranscriptLedgerService {
         self.notifications.capture_after_dispatch(chat_id, capture)
     }
 
-    pub fn take_ledger_writer(self: &Rc<Self>) -> Option<LedgerWriter> {
-        if self.ledger_writer_issued.replace(true) {
-            return None;
-        }
-        Some(LedgerWriter {
-            service: self.clone(),
-        })
-    }
-
-    fn append_chat_row(
+    /// The caller checks ownership under the shared chat mutation lock before calling.
+    pub fn append_chat_row(
         &self,
         chat_id: &str,
         input: AppendChatRowInput<'_>,
@@ -223,15 +193,6 @@ impl TranscriptLedgerService {
             });
         }
         Ok(result)
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn append_chat_row_for_test(
-        &self,
-        chat_id: &str,
-        input: AppendChatRowInput<'_>,
-    ) -> LedgerResult<AppendChatRowResult> {
-        self.append_chat_row(chat_id, input)
     }
 
     pub fn replace_current_view(
