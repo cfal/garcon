@@ -559,10 +559,14 @@ export class AgentRuntimeRouter {
         response: claim.decision.response, decision,
       }, { dispatchDeadline: deadline });
     } catch (error) {
-      if (error instanceof AgentCallError && error.outcome === 'not-dispatched') {
-        this.#ledger.abandonPermissionResolution(claim);
-      } else {
-        this.#ledger.retirePermissionResolution(claim);
+      try {
+        if (error instanceof AgentCallError && error.outcome === 'not-dispatched') {
+          this.#ledger.abandonPermissionResolution(claim);
+        } else {
+          this.#ledger.retirePermissionResolution(claim);
+        }
+      } catch (cleanupError) {
+        logger.warn('Unable to settle permission claim after failed delivery', { chatId, error: cleanupError });
       }
       throw error;
     }

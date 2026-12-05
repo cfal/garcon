@@ -136,7 +136,7 @@ impl AgentPermissions for Ports {
             pending.await?;
         }
         let outcome = match self.mode.as_str() {
-            "lost" => {
+            "lost" | "lost-restore-failed" => {
                 return Err(ExecutorSessionLostError::new(
                     AgentDeliveryOutcome::NotDispatched,
                     "Connection lost",
@@ -233,6 +233,7 @@ struct Claim {
     response: AgentPermissionResponseRef,
     effects: Effects,
     done: Rc<Notify>,
+    restore_fails: bool,
 }
 
 impl RouterPermissionClaim for Claim {
@@ -244,7 +245,11 @@ impl RouterPermissionClaim for Claim {
             .borrow_mut()
             .push(json!(["abandon", self.response.id]));
         self.done.notify_one();
-        Ok(())
+        if self.restore_fails {
+            Err("Synthetic failure reading the permission view".into())
+        } else {
+            Ok(())
+        }
     }
     fn retire(self: Box<Self>) -> ExecutionOperationResult<()> {
         self.effects
@@ -308,6 +313,7 @@ impl RuntimeRouterLedger for Ports {
         Ok(Box::new(Claim {
             effects: self.effects.clone(),
             done: self.claim_done.clone(),
+            restore_fails: self.mode == "lost-restore-failed",
             response: AgentResourceRef {
                 id: control.permission_occurrence_id.clone(),
                 kind: AgentPermissionResponseKind::PermissionResponse,
@@ -489,10 +495,19 @@ fn runtime_router_control_recordings() {
 }
 
 #[tokio::test]
-async fn definite_session_loss_abandons_the_claim_for_retry() {
-    let trace = permission_trace("lost").await;
-    assert_eq!(trace["value"]["outcome"], "not-dispatched");
-    assert_eq!(trace["effects"][3], json!(["abandon", OCCURRENCE]));
+async fn definite_session_loss_survives_failed_claim_restoration() {
+    for mode in ["lost", "lost-restore-failed"] {
+        let (router, ports) = fixture(mode);
+        let error = router
+            .resolve_permission(CHAT, OCCURRENCE, decision(), &control(), 1000.0)
+            .await
+            .unwrap_err();
+        assert_eq!(ports.effects.borrow()[3], json!(["abandon", OCCURRENCE]));
+        assert!(error.is::<ExecutorSessionLostError>(), "{mode}: {error}");
+        let delivery = as_agent_call_error(error.as_ref()).unwrap();
+        assert_eq!(delivery.outcome, AgentDeliveryOutcome::NotDispatched);
+        assert_eq!(error.to_string(), "Connection lost");
+    }
 }
 
 #[tokio::test]
