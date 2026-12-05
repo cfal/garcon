@@ -5,7 +5,7 @@ import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { GarconTestClient } from './garcon-client.js';
 import { createIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
-import { throwingRejectionOf } from './promise-assertions.js';
+import { rejectionOf, throwingRejectionOf } from './promise-assertions.js';
 
 class HeldSettingsSocket extends EventTarget {
   readonly held = new Deferred<MessageEvent<string>>();
@@ -14,8 +14,9 @@ class HeldSettingsSocket extends EventTarget {
   version: number | undefined;
   #released = false;
 
-  constructor(url: string, protocols: string[]) {
+  constructor(url: string, protocols: string[], version?: number) {
     super();
+    this.version = version;
     this.#socket = new WebSocket(url, protocols);
     for (const type of ['open', 'error', 'close']) {
       this.#socket.addEventListener(type, () => this.dispatchEvent(new Event(type)));
@@ -46,6 +47,42 @@ class HeldSettingsSocket extends EventTarget {
     if (frame) this.dispatchEvent(frame);
   }
 }
+
+test('fixture creation rejects at the setup barrier when its own revision is held', async () => {
+  const connect = GarconTestClient.connect;
+  const socket = new Deferred<HeldSettingsSocket>();
+  const intercept = spyOn(GarconTestClient, 'connect').mockImplementationOnce((url, options) =>
+    connect.call(GarconTestClient, url, {
+      ...options,
+      createWebSocket: (wsUrl, protocols) => {
+        const gated = new HeldSettingsSocket(wsUrl, protocols, 1);
+        socket.resolve(gated);
+        return gated;
+      },
+    }));
+  let fixture: IntegrationFixture | undefined;
+  const creating = createIntegrationFixture({ executionBackend: 'in-process' }).then(value => {
+    fixture = value;
+    return value;
+  });
+  const rejected = rejectionOf(creating);
+  void rejected.catch(() => undefined);
+  try {
+    const gated = await withTimeout(socket.promise, 8_000, () => 'Fixture setup socket did not attach');
+    const held = await withTimeout(gated.held.promise, 8_000, () => 'Fixture setup revision did not reach the held socket');
+    expect(JSON.parse(held.data)).toMatchObject({
+      type: 'settings-changed', settings: { version: 1, ui: { chatTitle: { enabled: false } } },
+    });
+    expect(await rejected).toMatchObject({
+      message: expect.stringContaining('Timed out waiting for fixture setup settings revision 1 on the primary socket.'),
+    });
+    expect(gated.closeStarted.settled).toBe(true);
+  } finally {
+    intercept.mockRestore();
+    await creating.catch(() => undefined);
+    await fixture?.dispose();
+  }
+}, 35_000);
 
 async function withHeldSocket(run: (fixture: IntegrationFixture, socket: HeldSettingsSocket) => Promise<void>): Promise<void> {
   const connect = GarconTestClient.connect;
