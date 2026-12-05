@@ -44,7 +44,7 @@ use garcon_ledger::{
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerAdmissionError, LedgerKey, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
 use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet};
@@ -338,7 +338,7 @@ async fn observes_terminal_before_dispatch_and_records_it_after_acceptance() {
 async fn records_interruption_once_and_rejects_late_phases() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             f.progress
                 .report(AgentStartProgressPhase::PreparingContext, None)
                 .unwrap();
@@ -368,7 +368,9 @@ struct ProgressLedger {
     root: tempfile::TempDir,
 }
 
-fn initialize_progress_view(store: &TranscriptLedgerStore, view: &str) {
+async fn initialize_progress_view(store: &Rc<TranscriptLedgerStore>, view: &str) -> LedgerKey {
+    let key = store.register_chat_key(CHAT).unwrap();
+    let _pin = store.ensure_open_pinned(&key).await.unwrap();
     store
         .initialize_current_view(
             CHAT,
@@ -379,24 +381,26 @@ fn initialize_progress_view(store: &TranscriptLedgerStore, view: &str) {
             },
         )
         .unwrap();
+    key
 }
 
 impl ProgressLedger {
-    fn new() -> Self {
+    async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Rc::new(
-            TranscriptLedgerStore::new(&root.path().to_string_lossy(), Default::default()).unwrap(),
+            TranscriptLedgerStore::new_managed(&root.path().to_string_lossy(), Default::default())
+                .unwrap(),
         );
-        initialize_progress_view(&store, VIEW);
+        initialize_progress_view(&store, VIEW).await;
         let ledger = Rc::new(TranscriptLedgerService::new(
-            store.clone(),
+            Rc::clone(&store),
             Default::default(),
         ));
         let signal = CancellationToken::new();
         let tasks = TaskTracker::new();
         let progress = AgentStartProgress::new(
             Rc::new(AgentCommandLedgerNotices {
-                store: store.clone(),
+                store: Rc::clone(&store),
                 service: ledger.clone(),
             }),
             &ledger,
@@ -441,7 +445,7 @@ async fn appends_persistent_phase_history_without_affecting_context_or_the_froze
     LocalSet::new()
         .run_until(async {
             use AgentStartProgressPhase::*;
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             for phase in [
                 PreparingContext,
                 CompactingContext,
@@ -515,7 +519,7 @@ async fn preserves_a_committed_outcome_when_abort_precedes_notification() {
                     &["starting-agent"][..],
                 ),
             ] {
-                let f = ProgressLedger::new();
+                let f = ProgressLedger::new().await;
                 let lease = f.ledger.open_producer(CHAT, "test").unwrap();
                 f.ledger.begin_run(CHAT, Some(STARTUP_TURN)).unwrap();
                 f.progress
@@ -550,7 +554,7 @@ async fn preserves_a_committed_outcome_when_abort_precedes_notification() {
 async fn keeps_interruption_when_abort_precedes_a_later_terminal_commit() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             let lease = f.ledger.open_producer(CHAT, "test").unwrap();
             f.ledger.begin_run(CHAT, Some(STARTUP_TURN)).unwrap();
             f.progress
@@ -591,7 +595,7 @@ async fn retains_an_actionable_domain_failure_without_leaking_unknown_exception_
                 (&internal, prefix.to_owned()),
             ];
             for (error, expected) in cases {
-                let f = ProgressLedger::new();
+                let f = ProgressLedger::new().await;
                 f.progress.fail(error);
                 f.drain().await;
                 let rows = f.store.current_rows(CHAT).unwrap();
@@ -606,13 +610,27 @@ async fn retains_an_actionable_domain_failure_without_leaking_unknown_exception_
 async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
-            f.store.delete_chat(CHAT).unwrap();
-            f.progress
+            let f = ProgressLedger::new().await;
+            let old = f.store.capture_chat_key(CHAT).unwrap();
+            let mut deleting = std::pin::pin!(f.store.delete_chat(&old));
+            assert!(
+                futures::poll!(&mut deleting).is_pending(),
+                "The old progress pin delays deletion"
+            );
+            let error = f
+                .progress
                 .report(AgentStartProgressPhase::StartingAgent, None)
-                .unwrap();
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(LedgerAdmissionError::Retired)
+            ));
+            f.progress.dispose();
+            deleting.await.unwrap();
             assert!(!f.root.path().join(CHAT).exists());
-            initialize_progress_view(&f.store, "22222222-2222-4222-8222-222222222222");
+            let replacement =
+                initialize_progress_view(&f.store, "22222222-2222-4222-8222-222222222222").await;
+            assert!(old != replacement);
             f.progress
                 .report(AgentStartProgressPhase::StartingAgent, None)
                 .unwrap();
@@ -647,13 +665,14 @@ impl AgentCommandNotices for ProgressWriteFailure {
 async fn does_not_let_a_failed_outcome_write_replace_the_startup_error() {
     LocalSet::new()
         .run_until(async {
-            let f = ProgressLedger::new();
+            let f = ProgressLedger::new().await;
             f.progress.dispose();
             let failing = Rc::new(ProgressWriteFailure {
                 writes: Cell::new(0),
             });
+            let notices: Rc<dyn AgentCommandNotices> = failing.clone();
             let progress = AgentStartProgress::new(
-                failing.clone(),
+                notices,
                 &f.ledger,
                 CHAT,
                 STARTUP_TURN,
