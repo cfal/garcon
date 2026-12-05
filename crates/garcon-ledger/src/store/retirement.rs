@@ -350,7 +350,13 @@ mod tests {
 
                 drop(statement);
                 store.close_managed_chat(&failed).await.unwrap();
-                drop(store.ensure_open_pinned(&failed).await.unwrap());
+                assert!(matches!(
+                    store.ensure_open_pinned(&failed).await,
+                    Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::Retired))
+                ));
+                let retry = store.capture_chat_key(failed.chat_id()).unwrap();
+                assert!(failed != retry);
+                drop(store.ensure_open_pinned(&retry).await.unwrap());
                 store.close_managed_for_shutdown().await.unwrap();
             })
             .await;
