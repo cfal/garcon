@@ -98,10 +98,11 @@ fn decode_candidate(row: &Row<'_>) -> LedgerResult<LedgerRow> {
 #[cfg(test)]
 mod measurement {
     use super::*;
-    use std::time::Instant;
+    use std::{rc::Rc, time::Instant};
 
     use garcon_contract::chat_types::{ChatMessage, parse_chat_message};
     use serde_json::json;
+    use tokio::task::LocalSet;
 
     use crate::{
         contracts::LedgerRowDraft,
@@ -110,9 +111,13 @@ mod measurement {
         store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
     };
 
-    #[test]
+    #[tokio::test]
     #[ignore = "measures loop time on a warm literal-only ledger"]
-    fn measure_literal_history_scans() {
+    async fn measure_literal_history_scans() {
+        LocalSet::new().run_until(measure_on_managed_writer()).await;
+    }
+
+    async fn measure_on_managed_writer() {
         const AT: &str = "2026-01-01T00:00:00.000Z";
         let draft = |literal| {
             let mut message = json!({
@@ -137,11 +142,15 @@ mod measurement {
 
         for count in [1_000, 10_000, 100_000] {
             let root = tempfile::tempdir().unwrap();
-            let store = TranscriptLedgerStore::new(
-                root.path().to_str().unwrap(),
-                TranscriptLedgerStoreOptions::default(),
-            )
-            .unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    TranscriptLedgerStoreOptions::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("chat").unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
             let view = store
                 .initialize_current_view(
                     "chat",
@@ -188,6 +197,8 @@ mod measurement {
                     Ok(())
                 })
                 .unwrap();
+            drop(pin);
+            store.close_managed_for_shutdown().await.unwrap();
             let summary = |mut samples: Vec<std::time::Duration>| {
                 samples.sort_unstable();
                 let ms = |i: usize| samples[i].as_secs_f64() * 1000.0;
