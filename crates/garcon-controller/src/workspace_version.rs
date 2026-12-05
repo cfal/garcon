@@ -133,6 +133,7 @@ async fn initialize_fresh_workspace(workspace_dir: &Path) -> Result<(), Box<dyn 
             .open(workspace_dir.join(ASSIGNMENT_FILE))
             .await?;
         file.write_all(suffix).await?;
+        file.flush().await?;
         file.sync_all().await?;
         drop(file);
         sync_directory(workspace_dir).await?;

@@ -342,6 +342,7 @@ async fn backup_file(
     let mut candidate = options.open(&path).await?;
     let written = async {
         candidate.write_all(source).await?;
+        candidate.flush().await?;
         candidate.sync_all().await?;
         drop(candidate);
         sync_directory(native::dirname(file_path)).await

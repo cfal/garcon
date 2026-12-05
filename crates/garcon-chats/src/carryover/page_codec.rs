@@ -190,6 +190,7 @@ pub async fn write_encoded_carry_over_page(
     options.mode(0o600);
     let mut file = options.open(path).await?;
     file.write_all(&page.bytes).await?;
+    file.flush().await?;
     file.sync_all().await
 }
 
