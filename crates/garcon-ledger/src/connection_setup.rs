@@ -20,6 +20,7 @@ use crate::{
     directories::{chmod, ensure_ledger_chat_directory},
     errors::LedgerError,
     file_stat::stat_size_if_exists,
+    input_composition::ResendCache,
     session_query::SESSION_INDEX_SQL,
     sqlite_operations::{
         LedgerResult, SqliteError, as_error, next_ordinal, non_negative_integer, run_query,
@@ -72,12 +73,13 @@ pub fn open_connection(
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
 ) -> LedgerResult<ConnectionEntry> {
-    open_connection_observed(
+    open_connection_with_resend(
         root_directory,
         chat_id,
         synchronous,
         retained_staging_views,
         &mut ShippingObserver,
+        false,
     )
 }
 
@@ -129,15 +131,42 @@ pub(crate) fn open_connection_observed(
     retained_staging_views: &HashSet<String>,
     observer: &mut impl OpenObserver,
 ) -> LedgerResult<ConnectionEntry> {
+    open_connection_with_resend(
+        root_directory,
+        chat_id,
+        synchronous,
+        retained_staging_views,
+        observer,
+        true,
+    )
+}
+
+fn open_connection_with_resend(
+    root_directory: &str,
+    chat_id: &str,
+    synchronous: LedgerSynchronous,
+    retained_staging_views: &HashSet<String>,
+    observer: &mut impl OpenObserver,
+    hydrate_resend: bool,
+) -> LedgerResult<ConnectionEntry> {
     measure_open(&Instant::now, observer, |timings, observer| {
-        open_connection_timed(
+        let mut entry = open_connection_timed(
             root_directory,
             chat_id,
             synchronous,
             retained_staging_views,
             observer,
             timings,
-        )
+        )?;
+        if hydrate_resend && let Some(view) = &entry.current {
+            // Only the serving read/write boundary may fence a corrupt row.
+            if let Ok(cache) = timings.measure("resendTail", || {
+                ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
+            }) {
+                *entry.resend.get_mut() = cache;
+            }
+        }
+        Ok(entry)
     })
 }
 
@@ -201,6 +230,7 @@ fn open_connection_timed(
         db,
         current,
         next_ordinal: ordinal,
+        resend: Default::default(),
     })
 }
 
@@ -389,6 +419,7 @@ pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<Trans
 }
 
 pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
+    *entry.resend.get_mut() = ResendCache::default();
     let current = validated_current_view(&load_views(&entry.db)?)?;
     let ordinal = match &current {
         Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,

@@ -1,8 +1,10 @@
-use std::error::Error;
+use std::{cell::RefCell, error::Error};
 
 use rusqlite::Connection;
 
-use crate::{contracts::TranscriptView, sqlite_operations::SqliteError};
+use crate::{
+    contracts::TranscriptView, input_composition::ResendCache, sqlite_operations::SqliteError,
+};
 
 #[derive(Debug)]
 pub struct ViewRecord {
@@ -30,4 +32,5 @@ pub struct ConnectionEntry {
     pub db: Connection,
     pub current: Option<TranscriptView>,
     pub next_ordinal: u64,
+    pub(crate) resend: RefCell<ResendCache>,
 }

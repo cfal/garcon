@@ -357,6 +357,7 @@ impl TranscriptLedgerStore {
             })?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            *entry.resend.get_mut() = Default::default();
             Ok(())
         })?;
         receipt.disarm();

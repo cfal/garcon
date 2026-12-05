@@ -110,6 +110,7 @@ impl TranscriptLedgerStore {
                 };
                 entry.current = Some(view.clone());
                 entry.next_ordinal = input.rows.len() as u64 + 1;
+                *entry.resend.get_mut() = Default::default();
                 Ok(Some(view))
             })
         }
@@ -225,6 +226,7 @@ impl TranscriptLedgerStore {
             let promoted = to_view(&staging)?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = staging_next_ordinal;
+            *entry.resend.get_mut() = Default::default();
             Ok(promoted)
         })
     }

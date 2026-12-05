@@ -37,7 +37,7 @@ use crate::{
     errors::{LedgerCodecError, LedgerError},
     failure_fences::{LedgerFailureFences, SharedLedgerFailure},
     file_stat::stat_size_if_exists,
-    input_composition::{compose_input_prompt, read_resend_candidates},
+    input_composition::{ResendCache, compose_input_prompt, read_resend_candidates},
     input_submission::{matching_input_submission, read_submission},
     native_activity_query::read_provider_activity_watermark,
     preamble_application::{has_preamble_boundary_proof, prepare_preamble_input},
@@ -283,7 +283,7 @@ impl TranscriptLedgerStore {
             None => (self.create_view_id)()?,
         };
         let encoded = encode_drafts(input.rows)?;
-        materialize_rows(&view_id, &encoded, 1)?;
+        let rows = materialize_rows(&view_id, &encoded, 1)?;
         self.write(chat_id, |entry| {
             if let Some(current) = &entry.current {
                 return Ok(current.clone());
@@ -315,6 +315,9 @@ impl TranscriptLedgerStore {
             };
             entry.current = Some(view.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            let mut cache = ResendCache::new_view(&view.view_id);
+            cache.record(&view.view_id, &rows);
+            *entry.resend.get_mut() = cache;
             Ok(view)
         })
     }
@@ -337,6 +340,7 @@ impl TranscriptLedgerStore {
                 insert_encoded_rows(&entry.db, expected_view_id, &encoded, first_ordinal)
             })?;
             entry.next_ordinal += drafts.len() as u64;
+            entry.resend.get_mut().record(expected_view_id, &rows);
             Ok(rows)
         })
     }
@@ -383,7 +387,7 @@ impl TranscriptLedgerStore {
             let committed_rows = materialize_rows(request.view_id, &encoded, first_ordinal)?;
             // INFALLIBLE: preparing preambles always produces a final input draft.
             let input = committed_rows.last().expect("prepared input row").clone();
-            let prompt = run_transaction(&entry.db, || {
+            let (prompt, scanned) = run_transaction(&entry.db, || {
                 insert_encoded_rows(&entry.db, request.view_id, &encoded, first_ordinal)?;
                 if prepared.detail.steer
                     || prepared
@@ -394,12 +398,19 @@ impl TranscriptLedgerStore {
                         .and_then(|metadata| metadata.content_mode)
                         == Some(ChatContentMode::Literal)
                 {
-                    Ok(vec![input.clone()])
+                    Ok((vec![input.clone()], None))
                 } else {
                     compose_input_prompt(entry, request.view_id, &input, request.excluded_ordinals)
                 }
             })?;
             entry.next_ordinal += committed_rows.len() as u64;
+            if let Some(cache) = scanned {
+                *entry.resend.get_mut() = cache;
+            }
+            entry
+                .resend
+                .get_mut()
+                .record(request.view_id, &committed_rows);
             Ok(InputComposition {
                 input,
                 committed_rows,
@@ -900,6 +911,7 @@ fn append_notice(
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
+    entry.resend.get_mut().record(view_id, &rows);
     // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))
 }
