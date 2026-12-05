@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "lifecycle leaves register against this driver")]
-
 use std::{future::Future, path::PathBuf, pin::Pin};
 
 use garcon_ledger::storage_gate::{IoReceipt, StorageIoHold};

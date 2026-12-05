@@ -172,7 +172,7 @@ pub(super) async fn start_managed_with_provider(
     let mut resources = ControllerResources::default();
     resources.startup_observer.store_constructor = Some(Box::new(move |root, mut options| {
         options.connection_cache_size = Some(cache_size);
-        Ok(TranscriptLedgerStore::new_managed(root, options)?)
+        TranscriptLedgerStore::new_managed(root, options)
     }));
     Controller::start_with_resources(
         config,

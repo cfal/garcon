@@ -88,7 +88,6 @@ fn ticket_url(chat: &str, view: &str) -> String {
     format!("chats/ticket-source?chatId={chat}&transcriptViewId={view}&ordinal=1")
 }
 
-#[allow(dead_code, reason = "registered by the shared lifecycle capture")]
 pub(super) async fn capture(
     gate: &Gate<'_>,
     healthy: &TranscriptViewId,
@@ -279,9 +278,8 @@ async fn start_managed_test_controller(root: &Path, provider: &Rc<Provider>) -> 
     config.project_base_path = root.to_str().unwrap().into();
     let local = Rc::new(Local::new(config.project_base_path.clone(), provider));
     let mut resources = ControllerResources::default();
-    resources.startup_observer.store_constructor = Some(Box::new(|root, options| {
-        Ok(TranscriptLedgerStore::new_managed(root, options)?)
-    }));
+    resources.startup_observer.store_constructor =
+        Some(Box::new(TranscriptLedgerStore::new_managed));
     Controller::start_with_resources(
         config,
         async move |_| Ok(Some(local as Rc<dyn ExecutionRuntimeApi>)),

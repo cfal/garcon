@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "lifecycle leaves register against this collector")]
-
 use std::path::PathBuf;
 
 use super::*;

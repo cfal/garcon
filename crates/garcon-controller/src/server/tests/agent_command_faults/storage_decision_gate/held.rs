@@ -1,10 +1,6 @@
 use std::{collections::HashMap, sync::mpsc, time::Instant};
 
 mod lifecycle;
-#[allow(
-    unused_imports,
-    reason = "lifecycle leaves register against this driver"
-)]
 pub(super) use lifecycle::{
     BoundedScanEvidence, CellEvidence, CellTrial, EnteredHold, TailPageEvidence, TrialSpec,
     TrialVariant, WarmWriterEvidence, WriterSettings, observe_sqlite, run_cell,
