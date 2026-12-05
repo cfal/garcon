@@ -97,7 +97,10 @@ impl TranscriptLedgerStore {
         let Ok(slot) = residency.slot_mut(&key) else {
             return;
         };
-        if let Err(error) = result {
+        if slot.deleting {
+            // The terminal Delete now owns this slot, including failed custody.
+            slot.registration = Registration::ReleaseFailed;
+        } else if let Err(error) = result {
             slot.registration = Registration::ReleaseFailed;
             LOGGER.error(&format!(
                 "Provisional ledger retirement failed for {chat_id}: {error}"
