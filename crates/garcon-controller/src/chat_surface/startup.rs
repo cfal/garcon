@@ -1058,6 +1058,7 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         if self.ledger.has_managed_lifecycle() {
+            self.http_workspace_writes.wait().await;
             self.ledger.drain_commit_notifications().await;
             record_error(
                 &mut error,
