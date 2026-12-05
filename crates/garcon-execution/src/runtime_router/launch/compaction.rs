@@ -38,9 +38,7 @@ impl RegisteredTurnRunner {
                 None => self.options.adoption.ensure_unmanaged(chat, signal).await?,
             };
             let pin = self.options.ledger.ensure_open_pinned_if_managed(key.as_ref()).await?;
-            if pin.is_some() {
-                Self::assert_admission(&run_options)?;
-            }
+            Self::assert_admission(&run_options)?;
             let entry = require_chat_for_launch(&self.options.chats, chat, None)?;
             let agent_session_id = entry.agent_session_id.clone()
                 .filter(|id| !id.is_empty())
