@@ -1,0 +1,554 @@
+use crate::{blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt};
+use garcon_base::log::Logger;
+use tokio_util::task::TaskTracker;
+
+use super::*;
+use crate::store::LOGGER;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::store) enum CheckoutReason {
+    Close,
+    Delete,
+    HandoffFull,
+    StageBatch,
+}
+
+impl CheckoutReason {
+    fn returns_writer(self) -> bool {
+        matches!(self, Self::HandoffFull | Self::StageBatch)
+    }
+}
+
+pub(in crate::store) struct CheckoutTicket {
+    key: LedgerKey,
+    serial: u64,
+}
+
+pub(super) struct Checkout {
+    serial: u64,
+    reason: CheckoutReason,
+    phase: CheckoutPhase,
+    was_deleting: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckoutPhase {
+    Reserved,
+    Taken { has_entry: bool },
+    Closed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::store) enum DrainMode {
+    Reset,
+    Shutdown,
+}
+
+pub(in crate::store) struct DrainTicket {
+    mode: DrainMode,
+    serial: u64,
+}
+
+impl Slot {
+    fn checkout(&self, ticket: &CheckoutTicket) -> Result<&Checkout, Admission> {
+        self.checkout
+            .as_ref()
+            .filter(|checkout| checkout.serial == ticket.serial)
+            .ok_or(Admission::Retired)
+    }
+
+    fn checkout_mut(&mut self, ticket: &CheckoutTicket) -> Result<&mut Checkout, Admission> {
+        self.checkout
+            .as_mut()
+            .filter(|checkout| checkout.serial == ticket.serial)
+            .ok_or(Admission::Retired)
+    }
+
+    fn transfers_pending(&self) -> bool {
+        self.checkout.is_some()
+            || self.opening.is_some()
+            || self.registration == Registration::Releasing
+    }
+}
+
+impl Residency {
+    pub(super) fn start_checkout(
+        &mut self,
+        key: &LedgerKey,
+        reason: CheckoutReason,
+    ) -> LedgerResult<CheckoutTicket> {
+        let serial = self.next_serial();
+        let slot = self.slot_mut(key)?;
+        if slot.checkout.is_some() {
+            return Err(Admission::CheckoutBusy.into());
+        }
+        slot.checkout = Some(Checkout {
+            serial,
+            reason,
+            phase: CheckoutPhase::Reserved,
+            was_deleting: slot.deleting,
+        });
+        slot.deleting |= reason == CheckoutReason::Delete;
+        Ok(CheckoutTicket {
+            key: key.clone(),
+            serial,
+        })
+    }
+
+    fn check_drain(&self, ticket: &DrainTicket) -> Result<(), Admission> {
+        if matches!(self.drain, Drain::Running { serial, mode } if serial == ticket.serial && mode == ticket.mode)
+        {
+            Ok(())
+        } else {
+            Err(Admission::Retired)
+        }
+    }
+
+    pub(super) fn signal(&self) {
+        self.changed.notify_waiters();
+        self.trim.notify_one();
+    }
+}
+
+impl TranscriptLedgerStore {
+    pub(in crate::store) fn opener(&self) -> LedgerResult<Rc<LedgerOpener>> {
+        Ok(self.state.borrow().connections.managed()?.opener.clone())
+    }
+
+    pub(in crate::store) fn lifecycle_tasks(&self) -> &TaskTracker {
+        &self.lifecycle_tasks
+    }
+
+    pub(in crate::store) fn idle_eviction_candidate(&self) -> Option<LedgerKey> {
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        let residency = cache.residency.as_ref()?;
+        residency.require_admitting().ok()?;
+        let mut idle = cache
+            .entries
+            .keys()
+            .filter_map(|id| residency.slots.get(id.as_str()))
+            .filter(|slot| cache.is_idle(slot));
+        let first = idle.next()?;
+        idle.nth(cache.cache_size - 1)?;
+        Some(first.key.clone())
+    }
+
+    pub(in crate::store) async fn wait_for_idle_trim(&self) {
+        let trim = self
+            .state
+            .borrow()
+            .connections
+            .residency
+            .as_ref()
+            .map(|r| r.trim.clone());
+        if let Some(trim) = trim {
+            trim.notified().await;
+        }
+    }
+
+    pub(in crate::store) fn try_begin_idle_checkout(
+        &self,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<CheckoutTicket>> {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.managed()?;
+        if residency.require_admitting().is_err()
+            || !residency.slot(key).is_ok_and(|slot| cache.is_idle(slot))
+        {
+            return Ok(None);
+        }
+        cache
+            .managed_mut()?
+            .start_checkout(key, CheckoutReason::Close)
+            .map(Some)
+    }
+
+    pub(in crate::store) fn begin_checkout(
+        &self,
+        key: &LedgerKey,
+        reason: CheckoutReason,
+    ) -> LedgerResult<CheckoutTicket> {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.managed()?;
+        residency.require_admitting()?;
+        if reason != CheckoutReason::Delete {
+            residency.slot(key)?.require_live()?;
+        }
+        if reason.returns_writer() {
+            if let Some(failure) = state
+                .fences
+                .write_failure(&key.chat_id)
+                .or_else(|| state.connections.open_failure(&key.chat_id))
+            {
+                return Err(failure);
+            }
+        }
+        state.connections.managed_mut()?.start_checkout(key, reason)
+    }
+
+    pub(in crate::store) async fn wait_checkout(
+        &self,
+        ticket: &CheckoutTicket,
+    ) -> LedgerResult<()> {
+        loop {
+            let changed = {
+                let state = self.state.borrow();
+                let residency = state.connections.managed()?;
+                let slot = residency.slot(&ticket.key)?;
+                let checkout = slot.checkout(ticket)?;
+                if checkout.phase != CheckoutPhase::Reserved {
+                    return Err(Admission::Retired.into());
+                }
+                if !slot.pinned() && slot.opening.is_none() {
+                    return Ok(());
+                }
+                residency.changed.clone()
+            };
+            changed.notified().await;
+        }
+    }
+
+    pub(in crate::store) fn cancel_checkout(&self, ticket: CheckoutTicket) -> LedgerResult<()> {
+        let mut state = self.state.borrow_mut();
+        let residency = state.connections.managed_mut()?;
+        let slot = residency.slot_mut(&ticket.key)?;
+        let checkout = slot.checkout(&ticket)?;
+        if checkout.phase != CheckoutPhase::Reserved {
+            return Err(Admission::Retired.into());
+        }
+        slot.deleting = checkout.was_deleting;
+        slot.checkout = None;
+        residency.signal();
+        Ok(())
+    }
+
+    pub(in crate::store) fn take_entry(
+        &self,
+        ticket: &CheckoutTicket,
+    ) -> LedgerResult<Option<ConnectionEntry>> {
+        let mut state = self.state.borrow_mut();
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *state;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let held = residency.opener.holds_failed_close(&ticket.key);
+        let slot = residency.slot_mut(&ticket.key)?;
+        let checkout = slot.checkout(ticket)?;
+        if checkout.phase != CheckoutPhase::Reserved || slot.pinned() || slot.opening.is_some() {
+            return Err(Admission::CheckoutBusy.into());
+        }
+        let chat_id = ticket.key.chat_id.as_ref();
+        if slot.close_unknown {
+            return Err(cache.open_failures[chat_id].fenced(chat_id));
+        }
+        if checkout.reason.returns_writer() {
+            if let Some(failure) = fences.write_failure(chat_id).or_else(|| {
+                cache
+                    .open_failures
+                    .get(chat_id)
+                    .map(|failure| failure.fenced(chat_id))
+            }) {
+                return Err(failure);
+            }
+            if !cache.entries.contains_key(chat_id) {
+                return Err(Admission::NotInstalled.into());
+            }
+        }
+        let entry = cache
+            .entries
+            .shift_remove(chat_id)
+            .or_else(|| cache.failed_close.shift_remove(chat_id));
+        slot.pins = None;
+        let entry = if entry.is_none() && held {
+            residency.opener.take_failed_close(&ticket.key)
+        } else {
+            entry
+        };
+        residency.slot_mut(&ticket.key)?.checkout_mut(ticket)?.phase = CheckoutPhase::Taken {
+            has_entry: entry.is_some(),
+        };
+        Ok(entry)
+    }
+
+    pub(in crate::store) fn finish_return<T>(
+        &self,
+        ticket: CheckoutTicket,
+        entry: ConnectionEntry,
+        outcome: LedgerResult<T>,
+    ) -> LedgerResult<T> {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        if !residency
+            .slot(&ticket.key)
+            .and_then(|slot| slot.checkout(&ticket))
+            .is_ok_and(|checkout| {
+                checkout.reason.returns_writer()
+                    && checkout.phase == (CheckoutPhase::Taken { has_entry: true })
+            })
+        {
+            residency.opener.close_off_loop(ticket.key, entry);
+            return outcome.and(Err(Admission::Retired.into()));
+        }
+        let pins = residency.new_pins();
+        let slot = residency.slot_mut(&ticket.key)?;
+        slot.update_view(&entry);
+        slot.pins = Some(pins);
+        slot.checkout = None;
+        cache.entries.insert(ticket.key.chat_id.to_string(), entry);
+        residency.signal();
+        outcome
+    }
+
+    pub(in crate::store) fn finish_return_lost(
+        &self,
+        ticket: CheckoutTicket,
+        failure: tokio::task::JoinError,
+    ) -> LedgerResult<()> {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let slot = residency.slot_mut(&ticket.key)?;
+        let checkout = slot.checkout(&ticket)?;
+        if !checkout.reason.returns_writer()
+            || checkout.phase != (CheckoutPhase::Taken { has_entry: true })
+        {
+            return Err(Admission::Retired.into());
+        }
+        slot.close_unknown = true;
+        slot.checkout = None;
+        let chat_id = ticket.key.chat_id.as_ref();
+        let failure = SharedLedgerFailure::new(Box::new(failure));
+        cache.open_failures.insert(chat_id.into(), failure.clone());
+        residency.signal();
+        Err(failure.fenced(chat_id))
+    }
+
+    pub(in crate::store) fn finish_close(
+        &self,
+        ticket: &CheckoutTicket,
+        outcome: Option<CloseOutcome>,
+    ) -> LedgerResult<()> {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let chat_id = ticket.key.chat_id.as_ref();
+        let matched = residency
+            .slot(&ticket.key)
+            .and_then(|slot| slot.checkout(ticket))
+            .is_ok_and(|checkout| {
+                !checkout.reason.returns_writer()
+                    && checkout.phase
+                        == (CheckoutPhase::Taken {
+                            has_entry: outcome.is_some(),
+                        })
+            });
+        if !matched {
+            if let Some(CloseOutcome::CloseFailed { entry, .. }) = outcome {
+                residency.opener.close_off_loop(ticket.key.clone(), entry);
+            }
+            return Err(Admission::Retired.into());
+        }
+        let slot = residency.slot_mut(&ticket.key)?;
+        let reason = slot.checkout(ticket)?.reason;
+        let result = match outcome.map(CloseOutcome::into_close_attempt).transpose() {
+            Ok(
+                None
+                | Some(ConnectionCloseAttempt::Closed {
+                    checkpoint_failure: None,
+                }),
+            ) => Ok(()),
+            Ok(Some(ConnectionCloseAttempt::Closed {
+                checkpoint_failure: Some(error),
+            })) => {
+                LOGGER.warn(&format!(
+                    "Passive checkpoint failed on ledger close {chat_id} {error}"
+                ));
+                Ok(())
+            }
+            Ok(Some(ConnectionCloseAttempt::Failed { entry, failure })) => {
+                cache.failed_close.insert(chat_id.into(), *entry);
+                cache.open_failures.insert(
+                    chat_id.into(),
+                    SharedLedgerFailure::new(Box::new(failure.clone())),
+                );
+                Err(Box::new(failure) as Box<dyn std::error::Error>)
+            }
+            Err(failure) => {
+                slot.close_unknown = true;
+                cache
+                    .open_failures
+                    .insert(chat_id.into(), SharedLedgerFailure::new(failure.to_error()));
+                Err(failure.to_error())
+            }
+        };
+        if result.is_ok() && reason == CheckoutReason::Delete {
+            slot.checkout_mut(ticket)?.phase = CheckoutPhase::Closed;
+        } else {
+            slot.checkout = None;
+        }
+        residency.signal();
+        result
+    }
+
+    pub(in crate::store) fn finish_delete(
+        &self,
+        ticket: CheckoutTicket,
+        outcome: LedgerResult<()>,
+    ) -> LedgerResult<()> {
+        let mut state = self.state.borrow_mut();
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *state;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let slot = residency.slot_mut(&ticket.key)?;
+        if slot.checkout(&ticket)?.phase != CheckoutPhase::Closed {
+            return Err(Admission::CheckoutBusy.into());
+        }
+        slot.checkout = None;
+        if outcome.is_ok() {
+            let chat_id = ticket.key.chat_id.as_ref();
+            cache.open_failures.shift_remove(chat_id);
+            fences.delete(chat_id);
+            self.staging.abandon(chat_id);
+            residency.slots.shift_remove(chat_id);
+        }
+        residency.signal();
+        outcome
+    }
+
+    pub(in crate::store) fn begin_ledger_drain(
+        &self,
+        mut mode: DrainMode,
+    ) -> LedgerResult<DrainTicket> {
+        let mut state = self.state.borrow_mut();
+        let residency = state.connections.managed_mut()?;
+        match residency.drain {
+            Drain::Running { .. } => return Err(Admission::CheckoutBusy.into()),
+            Drain::Sealed | Drain::Failed(DrainMode::Shutdown) => mode = DrainMode::Shutdown,
+            Drain::Open | Drain::Failed(DrainMode::Reset) => {}
+        }
+        let serial = residency.next_serial();
+        residency.drain = Drain::Running { serial, mode };
+        if mode == DrainMode::Shutdown {
+            residency.opener.seal();
+        }
+        residency.signal();
+        Ok(DrainTicket { mode, serial })
+    }
+
+    pub(in crate::store) async fn wait_for_ledger_transfers(
+        &self,
+        drain: &DrainTicket,
+    ) -> LedgerResult<()> {
+        loop {
+            let changed = {
+                let state = self.state.borrow();
+                let residency = state.connections.managed()?;
+                residency.check_drain(drain)?;
+                if !residency.slots.values().any(Slot::transfers_pending) {
+                    return Ok(());
+                }
+                residency.changed.clone()
+            };
+            changed.notified().await;
+        }
+    }
+
+    pub(in crate::store) fn ledger_drain_keys(
+        &self,
+        drain: &DrainTicket,
+    ) -> LedgerResult<Vec<LedgerKey>> {
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        let residency = cache.managed()?;
+        residency.check_drain(drain)?;
+        if residency.slots.values().any(Slot::transfers_pending) {
+            return Err(Admission::CheckoutBusy.into());
+        }
+        Ok(residency
+            .slots
+            .values()
+            .filter(|slot| {
+                let id = slot.key.chat_id.as_ref();
+                cache.entries.contains_key(id)
+                    || cache.failed_close.contains_key(id)
+                    || residency.opener.holds_failed_close(&slot.key)
+                    || slot.close_unknown
+            })
+            .map(|slot| slot.key.clone())
+            .collect())
+    }
+
+    pub(in crate::store) fn begin_drain_checkout(
+        &self,
+        drain: &DrainTicket,
+        key: &LedgerKey,
+    ) -> LedgerResult<CheckoutTicket> {
+        let mut state = self.state.borrow_mut();
+        let residency = state.connections.managed_mut()?;
+        residency.check_drain(drain)?;
+        residency.start_checkout(key, CheckoutReason::Close)
+    }
+
+    pub(in crate::store) fn finish_ledger_drain(
+        &self,
+        drain: DrainTicket,
+        outcome: LedgerResult<()>,
+    ) -> LedgerResult<()> {
+        let mut state = self.state.borrow_mut();
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *state;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        residency.check_drain(&drain)?;
+        let result = outcome.and_then(|()| {
+            if !cache.entries.is_empty()
+                || !cache.failed_close.is_empty()
+                || residency.slots.values().any(|slot| {
+                    slot.transfers_pending()
+                        || slot.close_unknown
+                        || residency.opener.holds_failed_close(&slot.key)
+                        || (drain.mode == DrainMode::Reset
+                            && (slot.deleting || slot.registration == Registration::ReleaseFailed))
+                })
+            {
+                return Err(Admission::CheckoutBusy.into());
+            }
+            Ok(())
+        });
+        if result.is_ok() {
+            self.staging.abandon_all();
+            self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
+            cache.open_failures.clear();
+            fences.clear();
+            residency.epoch += 1;
+            match drain.mode {
+                DrainMode::Reset => {
+                    residency
+                        .slots
+                        .retain(|_, slot| slot.registration == Registration::Registered);
+                    for slot in residency.slots.values_mut() {
+                        slot.key.epoch = residency.epoch;
+                        slot.mirror = ViewMirror::Unprobed;
+                    }
+                    residency.drain = Drain::Open;
+                }
+                DrainMode::Shutdown => {
+                    residency.slots.clear();
+                    residency.drain = Drain::Sealed;
+                }
+            }
+        } else {
+            residency.drain = Drain::Failed(drain.mode);
+        }
+        residency.signal();
+        result
+    }
+}
