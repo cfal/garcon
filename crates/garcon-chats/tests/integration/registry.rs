@@ -14,8 +14,9 @@ use garcon_chats::{
     registry_entry_codec::normalize_chat_registry_entry,
     store::{
         ChatMutationDurability, ChatRegistry, ChatRegistryOptions, ChatRegistryPatch,
-        ChatRemovalReason, NativeSessionLookupResult, NewChatRegistryEntry, ReconciledDurability,
-        RegistryDurability, RegistryError, RegistryEvent, RegistryWriteFailure, RegistryWriter,
+        ChatRemovalReason, NativeSessionLookupResult, NewChatRegistryEntry, PreparedRemoval,
+        ReconciledDurability, RegistryDurability, RegistryError, RegistryEvent,
+        RegistryWriteFailure, RegistryWriter,
     },
 };
 use garcon_contract::{
@@ -37,6 +38,77 @@ const REMOTE: &str = "1783725900000201";
 const THIRD: &str = "1783725900000202";
 const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 const TIME: &str = "2026-01-01T00:00:00.000Z";
+
+#[tokio::test]
+async fn prepared_removal_rechecks_incarnation_without_treating_an_edit_as_replacement() {
+    LocalSet::new()
+        .run_until(async {
+            for replace in [false, true] {
+                let root = directory();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                add(&registry, LOCAL);
+                let (enter, entered) = oneshot::channel();
+                let (release, held) = oneshot::channel();
+                let used = Rc::new(Cell::new(false));
+                let dropped = Rc::new(Cell::new(false));
+                registry.set_removal_preparer(Rc::new({
+                    let gate = RefCell::new(Some((enter, held)));
+                    let used = used.clone();
+                    let dropped = dropped.clone();
+                    move |chat| {
+                        assert_eq!(chat, id(LOCAL));
+                        let (enter, held) = gate.take().unwrap();
+                        let used = used.clone();
+                        let dropped = garcon_base::panic_containment::defer({
+                            let dropped = dropped.clone();
+                            move || dropped.set(true)
+                        });
+                        Box::pin(async move {
+                            enter.send(()).unwrap();
+                            held.await.unwrap();
+                            Some(PreparedRemoval::new(move || {
+                                let _dropped = dropped;
+                                used.set(true);
+                            }))
+                        })
+                    }
+                }));
+                let remove = tokio::task::spawn_local({
+                    let registry = registry.clone();
+                    async move {
+                        registry
+                            .remove_chat_prepared(LOCAL, ChatRemovalReason::UserDeletion)
+                            .await
+                    }
+                });
+                entered.await.unwrap();
+                if replace {
+                    assert!(
+                        registry
+                            .remove_chat(LOCAL, ChatRemovalReason::UserDeletion)
+                            .unwrap()
+                    );
+                    add(&registry, LOCAL);
+                } else {
+                    registry
+                        .update_chat(
+                            LOCAL,
+                            ChatRegistryPatch {
+                                model: Some("changed-model".into()),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+                release.send(()).unwrap();
+                assert_eq!(remove.await.unwrap().unwrap(), !replace);
+                assert_eq!(registry.has_chat(LOCAL), replace);
+                assert_eq!(used.get(), !replace);
+                assert!(dropped.get());
+            }
+        })
+        .await;
+}
 
 fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()

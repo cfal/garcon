@@ -546,6 +546,215 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
 
 #[tokio::test]
 async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
+    assert_definite_start_rejection(false).await;
+}
+
+#[tokio::test]
+async fn review_removal_credits_do_not_hold_fanout_or_unrelated_serving() {
+    assert_definite_start_rejection(true).await;
+}
+
+#[tokio::test]
+async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reuse() {
+    use super::transcript_publication::Browser;
+    use garcon_chats::store::ChatRegistry;
+    use garcon_execution::listener_dispatch::ListenerWork;
+    use garcon_ledger::{
+        service::TranscriptCommitEvent,
+        storage_gate::{IoKind, Recorder},
+        store::LedgerAdmissionError,
+    };
+    use rusqlite::{Connection, OpenFlags};
+
+    LocalSet::new().run_until(async {
+        let recorder = Recorder::shared();
+        let _loop_marker = recorder.mark_controller_loop();
+        let mut resources = ControllerResources::default();
+        resources.startup_observer.store_constructor = Some(Box::new(|root, options| {
+            TranscriptLedgerStore::new_managed(root, options)
+        }));
+        let f = Fixture::open_with_resources(tempfile::tempdir().unwrap(), false,
+            Rc::new(Provider::default()), None, None, resources).await;
+        let surface = f.controller.chats();
+        let runtime = surface.execution.runtime.registry.clone();
+        let registry = surface.registry();
+        let path = f.db.parent().unwrap().with_file_name(CHILD).join("ledger.sqlite");
+        let mut browser = Browser::connect(&f.controller).await;
+        browser.send(json!({"type":"ws-ping","clientRequestId":"managed-start-ready","sentAt":0})).await;
+        assert_eq!(timeout(WAIT, browser.next_matching(&["ws-pong"])).await.unwrap()["clientRequestId"], "managed-start-ready");
+        let mut credits = Vec::new();
+        for id in ["first", "second", "third", "fourth"] {
+            credits.push(timeout(WAIT, f.controller.reviews().prepare_chat_removal(id.to_owned())).await.unwrap().unwrap());
+        }
+        let mut close = f.store.hold_next_physical_close_for_test(CHILD).unwrap();
+        let (starting, begun) = oneshot::channel();
+        f.provider.before_start.set(Some(Box::new({
+            let ledger = f.ledger.clone();
+            let store = f.store.clone();
+            let runtime = runtime.clone();
+            move |request| {
+                let run = &request.context.run_id;
+                assert_eq!(request.context.chat_id, CHILD);
+                assert_eq!(ledger.active_run_id(CHILD).as_ref(), Some(run));
+                let producer = runtime.runtime_sessions().producer(CHILD).unwrap();
+                assert!(!producer.closed());
+                let key = store.capture_chat_key(CHILD).unwrap();
+                let view = store.existing_current_view(CHILD).unwrap().unwrap().view_id;
+                starting.send((run.clone(), key, view, producer)).ok().unwrap();
+                Err("synthetic definite managed launch rejection".into())
+            }
+        })));
+        let (entered, committed) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        let (settled, listener_released) = oneshot::channel();
+        let gate = Cell::new(Some((entered, held, settled)));
+        let _listener = runtime.subscribe_transcript_commits(Rc::new(move |event| {
+            if let TranscriptCommitEvent::RunEnded { chat_id, run_id, row, .. } = event.as_ref()
+                && chat_id == CHILD
+                && let Some((entered, held, settled)) = gate.take()
+            {
+                assert!(matches!(row.data, LedgerRowData::RunEnded { outcome: RunOutcome::Failed, .. }));
+                entered.send((run_id.clone(), row.ordinal)).unwrap();
+                return ListenerWork::Pending(Box::pin(async move {
+                    held.await?;
+                    settled.send(()).unwrap();
+                    Ok(())
+                }));
+            }
+            ListenerWork::Synchronous(Ok(()))
+        }));
+
+        let replied = Cell::new(false);
+        let (reply, (turn, key, old_view, stalled)) = tokio::join!(async {
+            let reply = f.http("POST", "start", f.start_input()).await;
+            replied.set(true);
+            reply
+        }, async {
+            let (turn, key, view, producer) = timeout(WAIT, begun).await.expect("provider did not observe begin_run").unwrap();
+            let (failed, ordinal) = timeout(WAIT, committed).await.expect("rejection did not commit its terminal row").unwrap();
+            assert_eq!(failed, turn);
+            let read = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let outcome: String = read.query_row("SELECT json_extract(payload_json, '$.value.outcome') FROM transcript_rows WHERE view_id = ? AND ordinal = ? AND kind = 'run-ended'",
+                (view.as_str(), i64::try_from(ordinal).unwrap()), |row| row.get(0)).unwrap();
+            assert_eq!(outcome, "failed");
+            read.close().unwrap();
+            timeout(WAIT, async {
+                loop {
+                    let event = browser.next_matching(&["chat-messages", "chat-session-deleted", "agent-run-failed"]).await;
+                    if event["chatId"] != CHILD { continue; }
+                    assert_eq!(event["type"], "chat-messages", "terminal or deletion overtook its row: {event}");
+                    if event["turnId"] == turn && event["lastOrdinal"] == ordinal { break; }
+                }
+            }).await.expect("the committed terminal row did not fan out");
+            assert!(registry.has_chat(CHILD), "removal bypassed the reserved reviews credits");
+            drop(credits);
+            timeout(WAIT, async {
+                loop {
+                    let event = browser.next_matching(&["chat-session-deleted", "agent-run-failed"]).await;
+                    if event["chatId"] == CHILD {
+                        assert_eq!(event["type"], "chat-session-deleted", "failure overtook registry removal: {event}");
+                        break;
+                    }
+                }
+            }).await.expect("released reviews credits did not allow registry removal");
+            release.send(()).unwrap();
+            timeout(WAIT, listener_released).await.expect("commit listener did not resume").unwrap();
+            timeout(WAIT, async {
+                loop {
+                    match f.store.capture_chat_key(CHILD) {
+                        Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)) => break,
+                        Ok(found) => assert_eq!(found, key),
+                        Err(error) => panic!("Unexpected key state before physical retirement: {error}"),
+                    }
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("compensation did not reach keyed retirement");
+            assert!(!registry.has_chat(CHILD));
+            let disk = ChatRegistry::open(registry.path().parent().unwrap()).await.unwrap();
+            assert!(!disk.has_chat(CHILD), "removal had not committed to the registry on disk");
+            assert!(path.is_file());
+            assert!(!replied.get());
+            eprintln!("begin_run, definite rejection, committed terminal, reviews and listener released, durable removal and Retired key witnessed");
+
+            let stalled = match timeout(Duration::from_secs(2), close.entered()).await {
+                Ok(entered) => {
+                    entered.unwrap();
+                    assert!(producer.closed(), "physical close began before the failed lease retired");
+                    assert!(!replied.get());
+                    close.release();
+                    false
+                }
+                Err(_) => {
+                    assert!(!producer.closed(), "physical close stalled after the producer already retired");
+                    assert!(!replied.get());
+                    assert!(recorder.take_io().is_empty());
+                    drop(close);
+                    producer.close().unwrap();
+                    true
+                }
+            };
+            (turn, key, view, stalled)
+        });
+        assert_eq!(reply.0, 500, "{}", reply.2);
+        if stalled {
+            f.close().await;
+            panic!("compensation waited on its own live producer after durable removal; explicitly closing that lease unblocked the HTTP 500");
+        }
+        let receipts = recorder.take_io();
+        let [receipt] = receipts.as_slice() else { panic!("expected one physical close receipt") };
+        assert_eq!(receipt.kind, IoKind::PhysicalClose);
+        assert!(receipt.success && !receipt.entered_on_loop);
+        assert!(!path.parent().unwrap().exists());
+        let record = surface.execution.start_commands.ledger.get_record(&format!("chat-start:{CHILD}:start-request")).await.unwrap();
+        assert_eq!(record.status, CommandLedgerStatus::Failed);
+        assert_eq!(record.turn_id.as_deref(), Some(turn.as_str()));
+
+        f.ledger.drain_commit_notifications().await;
+        browser.send(json!({"type":"ws-ping","clientRequestId":"managed-start-finished","sentAt":0})).await;
+        let mut tail = Vec::new();
+        timeout(WAIT, async {
+            loop {
+                let event = browser.next_matching(&["chat-processing-updated", "chat-activity-updated", "agent-run-failed", "agent-run-finished", "ws-pong"]).await;
+                if event["type"] == "ws-pong" {
+                    assert_eq!(event["clientRequestId"], "managed-start-finished");
+                    break;
+                }
+                if event["chatId"] == CHILD { tail.push(event); }
+            }
+        }).await.expect("terminal delivery did not settle");
+        let [idle, failure] = tail.as_slice() else { panic!("expected idle followed by exactly one terminal: {tail:?}") };
+        assert_eq!(idle["type"], "chat-processing-updated");
+        assert_eq!(idle["phase"], Value::Null);
+        assert_eq!(failure["type"], "agent-run-failed");
+        assert_eq!(failure["turnId"], turn);
+        assert_eq!(failure["clientRequestId"], "start-request");
+        assert_eq!(failure["error"], "synthetic definite managed launch rejection");
+
+        let (started, launched) = oneshot::channel();
+        f.provider.start.set(Some(started));
+        let mut next = f.start_input();
+        next["clientRequestId"] = json!("same-id-request");
+        next["clientMessageId"] = json!("same-id-message");
+        next["command"] = json!("Synthetic clean successor");
+        let (status, _, reply) = f.http("POST", "start", next).await;
+        assert_eq!(status, 202, "{reply}");
+        assert_eq!(timeout(WAIT, launched).await.unwrap().unwrap().chat, CHILD);
+        let successor = f.store.capture_chat_key(CHILD).unwrap();
+        assert_ne!(key, successor);
+        let pin = f.store.pin_installed(&successor).unwrap();
+        let new_view = f.store.current_view_for_pin(&successor, &pin).unwrap().unwrap().view_id;
+        assert_ne!(old_view, new_view);
+        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let evidence: (i64, i64) = db.query_row("SELECT count(*) FILTER (WHERE view_id = ? AND client_message_id = 'same-id-message'), count(*) FILTER (WHERE view_id = ? OR kind = 'run-ended') FROM transcript_rows",
+            (new_view.as_str(), old_view.as_str()), |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(evidence, (1, 0));
+        db.close().unwrap();
+        drop(pin);
+        f.close().await;
+    }).await;
+}
+
+async fn assert_definite_start_rejection(hold_review_removal: bool) {
     use super::transcript_publication::Browser;
     use garcon_execution::listener_dispatch::ListenerWork;
     use garcon_ledger::service::TranscriptCommitEvent;
@@ -556,6 +765,16 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
             .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
             .await;
         browser.next_matching(&["ws-pong"]).await;
+
+        let mut credits = Vec::new();
+        let mut other = if hold_review_removal {
+            for id in ["first", "second", "third", "fourth"] {
+                credits.push(f.controller.reviews().prepare_chat_removal(id.to_owned()).await.unwrap());
+            }
+            Some(Browser::connect(&f.controller).await)
+        } else {
+            None
+        };
 
         let (entered, committed) = oneshot::channel();
         let (release, held) = oneshot::channel();
@@ -614,7 +833,18 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
                         continue;
                     }
                     match event["type"].as_str().unwrap() {
-                        "chat-messages" if event["turnId"] == turn => saw_terminal_row = true,
+                        "chat-messages" if event["turnId"] == turn => {
+                            saw_terminal_row = true;
+                            if let Some(mut other) = other.take() {
+                                other.send(json!({"type":"ws-ping","clientRequestId":"during-review-removal","sentAt":0})).await;
+                                let pong = other.next_matching(&["ws-pong"]).await;
+                                assert_eq!(pong["clientRequestId"], "during-review-removal");
+                                let unrelated = super::super::ticket_exchange(f.controller.address, "GET", "/tickets/bootstrap", "").await;
+                                assert!(unrelated.starts_with("HTTP/1.1 200 "), "{unrelated}");
+                                assert!(f.controller.chats().registry().has_chat(CHILD), "failed-start removal bypassed the held lifecycle credits");
+                                drop(credits.pop());
+                            }
+                        },
                         "chat-messages" => {}
                         "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
                         "chat-session-deleted" => break,

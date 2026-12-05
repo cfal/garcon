@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     process::Command,
     time::Duration,
@@ -19,12 +19,14 @@ use garcon_contract::{
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
-use garcon_execution::command_ledger::{CommandLedgerOptions, LedgerAcceptInput};
+use garcon_execution::command_ledger::{CommandLedger, CommandLedgerOptions, LedgerAcceptInput};
 use garcon_http::{
     http_request::request_url,
     http_route_types::{HttpRouteContext, ServerPrincipal},
     listener::Listener,
-    routes::pull_request_reviews::create_pull_request_review_routes,
+    routes::pull_request_reviews_worker::{
+        PullRequestReviewRoutes as WorkerRoutes, ReviewRequest, create_pull_request_review_routes,
+    },
 };
 use garcon_interface::{
     git::ExecutionGhService, producer::AgentFinalResponse, resources::ExecutorCallOptions,
@@ -32,6 +34,10 @@ use garcon_interface::{
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::contracts::{
     LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRow, LedgerRowData, transcript_view_id,
+};
+use garcon_stores::pull_request_reviews::{
+    database::NormalPayload,
+    store::{ReviewStoreTestOptions, use_store_options_for_next_open},
 };
 use serde::Deserialize;
 use tokio::{
@@ -42,8 +48,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::*;
-use crate::pull_request_reviews::runner::ScheduledReviewStart;
+use super::{PullRequestReviewsRuntime as WorkerReviews, *};
+use crate::pull_request_reviews::commands::ScheduledReviewStart;
 
 const REPOSITORY: &str = "repository-1";
 const AT: &str = "2026-01-01T00:00:00.000Z";
@@ -277,7 +283,7 @@ impl ExecutionGhService for Gh {
     }
 }
 
-fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Commands>, Rc<Gh>) {
+fn fixture_deps(root: &Path, populated: bool) -> (PullRequestReviewsDeps, Rc<Commands>, Rc<Gh>) {
     if populated {
         seed(root);
     }
@@ -311,27 +317,27 @@ fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Comma
         create_gate: RefCell::default(),
         create_started: Notify::new(),
     });
-    let reviews = PullRequestReviewsRuntime::initialize(
-        root,
-        PullRequestReviewsDeps {
-            executors: Rc::new(Executors(gh.clone())),
-            host: Rc::new(Host),
-            commands: commands.clone(),
-            turns: ledger,
-            archive: Rc::new(Host),
-            retain_executor_references: None,
-            on_invalidated: Rc::new(|_| Ok(())),
-            clock,
-        },
-    );
-    (reviews, commands, gh)
+    let deps = PullRequestReviewsDeps {
+        executors: Rc::new(Executors(gh.clone())),
+        host: Rc::new(Host),
+        commands: commands.clone(),
+        turns: ledger,
+        archive: Rc::new(Host),
+        retain_executor_references: None,
+        on_invalidated: Rc::new(|_| Ok(())),
+        clock,
+    };
+    (deps, commands, gh)
 }
 
-fn complete_seeded_review(reviews: &PullRequestReviewsRuntime) {
-    reviews
-        .service()
-        .unwrap()
-        .store
+async fn worker_fixture(root: &Path, populated: bool) -> (WorkerReviews, Rc<Commands>, Rc<Gh>) {
+    let (deps, commands, gh) = fixture_deps(root, populated);
+    let prepared = prepare_reviews(root, deps.clock.now_ms()).await;
+    (WorkerReviews::bind(prepared, deps), commands, gh)
+}
+
+fn complete_review(store: &PullRequestReviewStore) {
+    store
         .update_run(
             "run-1",
             |mut run| {
@@ -344,19 +350,42 @@ fn complete_seeded_review(reviews: &PullRequestReviewsRuntime) {
         .unwrap();
 }
 
+async fn worker_with_completed_review(root: &Path) -> (WorkerReviews, Rc<Gh>) {
+    let (deps, _, gh) = fixture_deps(root, true);
+    complete_review(&PullRequestReviewStore::open(root).unwrap());
+    let prepared = prepare_reviews(root, deps.clock.now_ms()).await;
+    (WorkerReviews::bind(prepared, deps), gh)
+}
+
 #[tokio::test]
 async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
+            let (commit_entered, committed) = tokio::sync::oneshot::channel();
+            let (commit_release, held) = std::sync::mpsc::sync_channel(1);
+            let commit_entered = Cell::new(Some(commit_entered));
+            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+                before_commit: Some(Box::new(move |tx| {
+                    let status: String = tx.query_row(
+                        "SELECT json_extract(payload_json, '$.post.status') FROM review_runs WHERE id = 'run-1'",
+                        [], |row| row.get(0),
+                    )?;
+                    if status == "posted" && let Some(entered) = commit_entered.take() {
+                        entered.send(()).unwrap();
+                        held.recv_timeout(Duration::from_secs(5))?;
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            });
+            let (reviews, gh) = worker_with_completed_review(root.path()).await;
             let reviews = Rc::new(reviews);
-            complete_seeded_review(&reviews);
             let (release, gate) = tokio::sync::oneshot::channel();
             gh.create_gate.replace(Some(gate));
             let operation = spawn_local({
                 let reviews = reviews.clone();
-                async move { reviews.post_run("run-1").await }
+                async move { reviews.post_run(&ReviewRequest::testing(), "run-1").await }
             });
             tokio::time::timeout(Duration::from_secs(5), gh.create_started.notified())
                 .await
@@ -365,37 +394,27 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
             assert!(operation.await.unwrap_err().is_cancelled());
             assert!(
                 reviews
-                    .service()
-                    .unwrap()
-                    .poster
-                    .is_posting_repository(REPOSITORY)
-            );
-            assert!(
-                reviews
-                    .abandon_post("run-1")
+                    .abandon_post(&ReviewRequest::testing(), "run-1")
+                    .await
                     .unwrap_err()
                     .to_string()
                     .contains("still being posted")
             );
-            reviews.stop();
-            assert!(
-                tokio::time::timeout(Duration::ZERO, reviews.drain())
-                    .await
-                    .is_err()
-            );
-            assert!(reviews.service().unwrap().store.available());
             release.send(()).unwrap();
-            tokio::time::timeout(Duration::from_secs(5), reviews.drain())
+            tokio::time::timeout(Duration::from_secs(5), committed)
                 .await
+                .unwrap()
                 .unwrap();
-            assert!(
-                !reviews
-                    .service()
-                    .unwrap()
-                    .poster
-                    .is_posting_repository(REPOSITORY)
-            );
-            reviews.close();
+            let stopped = reviews.stop_observer_for_test();
+            let close = spawn_local({
+                let reviews = reviews.clone();
+                async move { reviews.close().await }
+            });
+            tokio::time::timeout(Duration::from_secs(5), stopped.cancelled()).await.unwrap();
+            assert!(reviews.check_database().is_ok());
+            assert!(!close.is_finished());
+            commit_release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), close).await.unwrap().unwrap();
             let reopened = PullRequestReviewStore::open(root.path()).unwrap();
             assert_eq!(
                 reopened
@@ -413,29 +432,25 @@ async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn forced_shutdown_keeps_an_unconfirmed_post_recoverable() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
+            let (reviews, gh) = worker_with_completed_review(root.path()).await;
             let reviews = Rc::new(reviews);
-            complete_seeded_review(&reviews);
             let (release, gate) = tokio::sync::oneshot::channel();
             gh.create_gate.replace(Some(gate));
             let operation = spawn_local({
                 let reviews = reviews.clone();
-                async move { reviews.post_run("run-1").await }
+                async move { reviews.post_run(&ReviewRequest::testing(), "run-1").await }
             });
             tokio::time::timeout(Duration::from_secs(5), gh.create_started.notified())
                 .await
                 .unwrap();
-            reviews.stop();
-            reviews.cancel_pending();
-            reviews.drain().await;
+            reviews.close().await;
             assert!(release.send(()).is_err());
             assert!(operation.await.unwrap().is_err());
-            reviews.close();
             let stored = PullRequestReviewStore::open(root.path())
                 .unwrap()
                 .get_run("run-1")
@@ -450,12 +465,12 @@ async fn forced_shutdown_keeps_an_unconfirmed_post_recoverable() {
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn shutdown_drains_a_parked_scan_without_publishing_its_stale_result() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
+            let (reviews, _, gh) = worker_fixture(root.path(), true).await;
             let (release, wait) = tokio::sync::oneshot::channel();
             gh.stale_read.replace(Some(("b".repeat(40), wait)));
             reviews.start().unwrap();
@@ -463,117 +478,142 @@ async fn shutdown_drains_a_parked_scan_without_publishing_its_stale_result() {
                 .await
                 .unwrap();
             reviews.stop();
-            assert!(
-                tokio::time::timeout(Duration::ZERO, reviews.drain())
-                    .await
-                    .is_err()
-            );
-            let store = &reviews.service().unwrap().store;
-            assert!(store.available());
+            assert!(reviews.check_database().is_ok());
             release.send(()).unwrap();
-            tokio::time::timeout(Duration::from_secs(5), reviews.drain())
+            tokio::time::timeout(Duration::from_secs(5), reviews.close())
                 .await
                 .unwrap();
+            let store = PullRequestReviewStore::open(root.path()).unwrap();
             assert_eq!(gh.read_count.get(), 1);
             assert_eq!(
                 store.pulls(REPOSITORY).unwrap()[0].head_ref_oid,
                 gh.pulls[0].head_ref_oid
             );
-            reviews.close();
-            assert!(!store.available());
+            assert!(reviews.check_database().is_err());
         })
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn scan_started_before_a_review_write_cannot_invalidate_the_review() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
+            let (reviews, _, gh) = worker_fixture(root.path(), true).await;
             let (release, wait) = tokio::sync::oneshot::channel();
             gh.stale_read.replace(Some(("b".repeat(40), wait)));
             reviews.start().unwrap();
             tokio::time::timeout(Duration::from_secs(5), gh.read_started.notified())
                 .await
                 .unwrap();
-            let store = &reviews.service().unwrap().store;
-            store
-                .update_run(
-                    "run-1",
-                    |mut run| {
-                        run.state = PullRequestReviewRunState::Completed;
-                        run.payload.reviewed_sha = Some(run.head_sha.clone());
-                        Some(run)
-                    },
-                    Some(Some("Synthetic review.")),
-                )
+            reviews
+                .storage_for_test()
+                .db()
+                .reserve_settlement(NormalPayload::Small)
+                .await
+                .unwrap()
+                .write(|store| {
+                    complete_review(store);
+                    Ok(())
+                })
+                .unwrap()
+                .await
                 .unwrap();
             release.send(()).unwrap();
             tokio::time::timeout(Duration::from_secs(5), gh.read_repeated.notified())
                 .await
                 .unwrap();
+            let caller = ReviewRequest::testing();
             assert_eq!(
-                reviews.run_detail("run-1").unwrap().run.state,
+                reviews
+                    .run_detail(&caller, "run-1")
+                    .await
+                    .unwrap()
+                    .run
+                    .state,
                 PullRequestReviewRunState::Completed
             );
             assert_eq!(
-                store.pulls(REPOSITORY).unwrap()[0].head_ref_oid,
+                reviews.snapshot(&caller).await.unwrap().inbox[0]
+                    .pull
+                    .head_ref_oid,
                 gh.pulls[0].head_ref_oid
             );
-            reviews.stop();
-            reviews.drain().await;
-            reviews.close();
+            reviews.close().await;
         })
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn retains_unknown_delivery_and_reconciles_the_same_comment_without_posting_twice() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, _, gh) = fixture(root.path(), true);
-            let store = &reviews.service().unwrap().store;
-            store
-                .update_run(
-                    "run-1",
-                    |mut run| {
-                        run.state = PullRequestReviewRunState::Completed;
-                        run.payload.reviewed_sha = Some(run.head_sha.clone());
-                        Some(run)
-                    },
-                    Some(Some("Synthetic review.")),
-                )
-                .unwrap();
+            let (reviews, gh) = worker_with_completed_review(root.path()).await;
+            let caller = ReviewRequest::testing();
             gh.deliveries
                 .borrow_mut()
                 .push_back(GitServiceErrorCode::GIT_MUTATION_OUTCOME_UNKNOWN);
-            let initial = reviews.post_run("run-1").await.unwrap();
+            let (initial, readback) = reviews.post_run(&caller, "run-1").await.unwrap();
             assert_eq!(initial.post.status, PullRequestReviewPostStatus::Unknown);
             assert_eq!(initial.post.actor.as_ref(), Some(&gh.actor));
-            assert_eq!(reviews.recovery_runs(None).unwrap().runs.len(), 1);
-            assert!(reviews.remove(REPOSITORY).is_err());
-            let confirmed = reviews.post_run("run-1").await.unwrap();
+            assert_eq!(readback.recent_runs[0].post, initial.post);
+            assert_eq!(
+                reviews
+                    .recovery_runs(&caller, None)
+                    .await
+                    .unwrap()
+                    .runs
+                    .len(),
+                1
+            );
+            assert!(reviews.remove(&caller, REPOSITORY).await.is_err());
+            let (confirmed, readback) = reviews.post_run(&caller, "run-1").await.unwrap();
             assert_eq!(confirmed.post.status, PullRequestReviewPostStatus::Posted);
             assert!(confirmed.post.comment_url.is_some());
-            assert!(reviews.recovery_runs(None).unwrap().runs.is_empty());
+            assert_eq!(readback.recent_runs[0].post, confirmed.post);
+            assert!(
+                reviews
+                    .recovery_runs(&caller, None)
+                    .await
+                    .unwrap()
+                    .runs
+                    .is_empty()
+            );
             assert_eq!(gh.create_attempts.get(), 1);
-            reviews.stop();
-            reviews.drain().await;
-            reviews.close();
+            reviews.close().await;
         })
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+async fn wait_for_permission_timer(reviews: &WorkerReviews, id: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !reviews.permission_timer_armed_for_test(id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn advance_to_permission_timeout(advance: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(advance).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
 async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (reviews, commands, gh) = fixture(root.path(), true);
+            let (reviews, commands, gh) = worker_fixture(root.path(), true).await;
             reviews.start().unwrap();
-            let run = reviews.review(REPOSITORY, Number(7.0)).unwrap();
+            let caller = ReviewRequest::testing();
+            let (run, _) = reviews
+                .review(&caller, REPOSITORY, Number(7.0))
+                .await
+                .unwrap();
             assert_eq!(run.state, PullRequestReviewRunState::Reviewing);
             commands.wait_for_launch.notified().await;
             let view = transcript_view_id("view-1").unwrap();
@@ -605,23 +645,35 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
                     }),
                 })
                 .unwrap();
+            wait_for_permission_timer(&reviews, &run.id).await;
             assert_eq!(
-                reviews.run_detail(&run.id).unwrap().run.state,
-                PullRequestReviewRunState::NeedsInput
+                reviews
+                    .run_detail(&caller, &run.id)
+                    .await
+                    .unwrap()
+                    .run
+                    .state,
+                PullRequestReviewRunState::NeedsInput,
             );
-            tokio::time::advance(Duration::from_secs(30 * 60)).await;
-            commands.stopped.notified().await;
+            advance_to_permission_timeout(Duration::from_secs(30 * 60)).await;
+            tokio::time::timeout(Duration::from_secs(5), commands.stopped.notified())
+                .await
+                .unwrap();
+            wait_for_permission_timer(&reviews, &run.id).await;
             assert!(
                 reviews
-                    .run_detail(&run.id)
+                    .run_detail(&caller, &run.id)
+                    .await
                     .unwrap()
                     .run
                     .message
                     .unwrap()
                     .contains("Retrying.")
             );
-            tokio::time::advance(Duration::from_secs(30)).await;
-            commands.stopped.notified().await;
+            advance_to_permission_timeout(Duration::from_secs(30)).await;
+            tokio::time::timeout(Duration::from_secs(5), commands.stopped.notified())
+                .await
+                .unwrap();
             assert_ne!(commands.stops.borrow()[0], commands.stops.borrow()[1]);
             commands
                 .ledger
@@ -642,19 +694,22 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
                 .mark_public_terminal("chat-1", "turn-1", None)
                 .await
                 .unwrap();
-            for _ in 0..5 {
-                tokio::task::yield_now().await;
-            }
-            let settled = reviews.run_detail(&run.id).unwrap();
-            assert_eq!(settled.run.state, PullRequestReviewRunState::Failed);
+            let settled = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let detail = reviews.run_detail(&caller, &run.id).await.unwrap();
+                    if detail.run.state == PullRequestReviewRunState::Failed {
+                        break detail;
+                    }
+                }
+            })
+            .await
+            .unwrap();
             assert_eq!(
                 settled.run.message.as_deref(),
                 Some("A permission request timed out, so this review cannot be published.")
             );
             assert_eq!(gh.create_attempts.get(), 0);
-            reviews.stop();
-            reviews.drain().await;
-            reviews.close();
+            reviews.close().await;
         })
         .await;
 }
@@ -804,7 +859,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         let raw = include_str!("../../../../../parity/golden/pull-request-reviews.json");
         let exchanges = recorded_http_exchanges(source, raw);
         let root = tempfile::tempdir().unwrap();
-        let (reviews, _, gh) = fixture(root.path(), false);
+        let (reviews, _, gh) = worker_fixture(root.path(), false).await;
         let reviews = Rc::new(reviews);
         let routes = Rc::new(create_pull_request_review_routes(reviews.clone()));
         let listener = Listener::bind("0.0.0.0", 0, 64 * 1024, 5).await.unwrap();
@@ -844,9 +899,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         assert_eq!(gh.create_attempts.get(), 0);
         shutdown.cancel();
         task.await.unwrap();
-        reviews.stop();
-        reviews.drain().await;
-        reviews.close();
+        reviews.close().await;
     }).await;
 }
 
@@ -854,11 +907,11 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
 async fn review_runtime_keeps_every_provider_referenced_when_storage_is_closed() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let (reviews, _, _) = fixture(root.path(), false);
+        let (reviews, _, _) = worker_fixture(root.path(), false).await;
         assert!(!reviews.references_api_provider("provider"));
         let settings = serde_json::to_value(DEFAULT_PULL_REQUEST_REVIEW_SETTINGS).unwrap();
         reviews
-            .connect(&serde_json::json!({
+            .connect(&ReviewRequest::testing(), &serde_json::json!({
                 "target": {
                     "type": "new-chat", "agentId": "claude", "projectPath": "/work/app", "model": "model",
                     "apiProviderId": "provider", "modelEndpointId": null, "modelProtocol": null,
@@ -871,9 +924,7 @@ async fn review_runtime_keeps_every_provider_referenced_when_storage_is_closed()
             .unwrap();
         assert!(reviews.references_api_provider("provider"));
         assert!(!reviews.references_api_provider("other"));
-        reviews.stop();
-        reviews.drain().await;
-        reviews.close();
+        reviews.close().await;
         assert!(reviews.references_api_provider("provider"));
         assert!(reviews.references_api_provider("other"));
     }).await;

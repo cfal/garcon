@@ -59,6 +59,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 }),
                 settings: settings.clone(),
                 metadata,
+                transcript_service: Rc::new(TranscriptLedgerService::new(transcripts.clone(), Default::default())),
                 transcript_store: transcripts,
                 logger: Rc::new(garcon_base::log::create_logger("test")),
                 new_id: Rc::new(|| "synthetic-owner".into()),
@@ -76,7 +77,7 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 target: None,
                 signal: None,
                 registered: Cell::new(false),
-                ledger_owned: Cell::new(false),
+                ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),
                 compensated: Cell::new(false),
             };
@@ -135,6 +136,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 remove_failed_start: Rc::new(|_| unreachable!("Unregistered seed rollback")),
                 settings,
                 metadata,
+                transcript_service: Rc::new(TranscriptLedgerService::new(store.clone(), Default::default())),
                 transcript_store: store.clone(),
                 logger: Rc::new(garcon_base::log::create_logger("test")),
                 new_id: Rc::new(|| "synthetic-owner".into()),
@@ -149,7 +151,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 target: Some(target),
                 signal: None,
                 registered: Cell::new(false),
-                ledger_owned: Cell::new(false),
+                ledger_custody: Cell::new(StartLedgerCustody::Unowned),
                 title_owned: Cell::new(false),
                 compensated: Cell::new(false),
             };

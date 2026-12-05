@@ -20,7 +20,9 @@ use garcon_contract::{
     },
 };
 use garcon_execution::command_ledger::TURN_RESULT_BYTE_LIMIT;
-use garcon_http::routes::pull_request_reviews::PullRequestReviewRoutes;
+use garcon_http::routes::pull_request_reviews_worker::{
+    PullRequestReviewRoutes, ReviewRequest, create_pull_request_review_routes as routes,
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Number;
 use garcon_ledger::{
@@ -30,10 +32,13 @@ use garcon_ledger::{
     },
     service::TranscriptCommitEvent,
 };
-use garcon_stores::pull_request_reviews::store::{PullRequestReviewStore, ReviewRunCursor};
+use garcon_stores::pull_request_reviews::{
+    database::NormalPayload,
+    store::{PullRequestReviewStore, ReviewRunCursor},
+};
 use serde_json::{Value, json};
 
-use super::{setup::PullRequestReviewsRuntime, test_support::*};
+use super::{super::test_support::*, PullRequestReviewsRuntime};
 
 const API: &str = "/api/v1/pull-request-reviews";
 const FIRST: Number = Number(7.0);
@@ -42,8 +47,32 @@ const MINUTE: u64 = 60_000;
 const PERMISSION_A: &str = "11111111-1111-4111-8111-111111111111";
 const PERMISSION_B: &str = "22222222-2222-4222-8222-222222222222";
 
-fn run_state(fixture: &Service) -> Option<State> {
-    fixture.latest_run().map(|run| run.state)
+fn access() -> ReviewRequest {
+    ReviewRequest::testing()
+}
+
+async fn latest_run(fixture: &WorkerService) -> Option<PullRequestReviewRun> {
+    fixture
+        .reviews
+        .snapshot(&access())
+        .await
+        .unwrap()
+        .inbox
+        .into_iter()
+        .next()
+        .and_then(|entry| entry.latest_run)
+}
+
+async fn run_state(fixture: &WorkerService) -> Option<State> {
+    latest_run(fixture).await.map(|run| run.state)
+}
+
+async fn until_async(mut condition: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !condition().await {}
+    })
+    .await
+    .expect("the review condition was not reached");
 }
 
 fn assert_error<T: Debug>(result: ExecutorResult<T>, expected: &str) {
@@ -55,9 +84,33 @@ fn assert_error<T: Debug>(result: ExecutorResult<T>, expected: &str) {
 }
 
 async fn shutdown(reviews: &PullRequestReviewsRuntime) {
-    reviews.stop();
-    reviews.drain().await;
-    reviews.close();
+    reviews.close().await;
+}
+
+async fn wait_for_scan_to_settle(reviews: &PullRequestReviewsRuntime) {
+    let scanner = &reviews.service().unwrap().scanner;
+    until(|| scanner.is_idle_for_test()).await;
+}
+
+async fn start(reviews: &PullRequestReviewsRuntime) {
+    reviews.start().unwrap();
+    wait_for_scan_to_settle(reviews).await;
+}
+
+async fn read_storage<T: Send + 'static>(
+    reviews: &PullRequestReviewsRuntime,
+    read: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+) -> T {
+    reviews
+        .storage_for_test()
+        .db()
+        .reserve_settlement(NormalPayload::Small)
+        .await
+        .unwrap()
+        .read(read)
+        .unwrap()
+        .await
+        .unwrap()
 }
 
 fn update(repository: &PullRequestReviewRepository, destination: Value, changes: Value) -> Value {
@@ -78,26 +131,37 @@ fn review(sha: &str) -> String {
 }
 
 async fn start_review(
-    fixture: &Service,
+    fixture: &WorkerService,
     repository: &str,
     number: Number,
     chat: &str,
 ) -> PullRequestReviewRun {
-    let run = fixture.reviews.review(repository, number).unwrap();
+    let (run, _) = fixture
+        .reviews
+        .review(&access(), repository, number)
+        .await
+        .unwrap();
     until(|| fixture.commands.started(chat)).await;
     run
 }
 
 async fn finish_review(
-    fixture: &Service,
+    fixture: &WorkerService,
     repository: &str,
     number: Number,
     chat: &str,
     reviewed: &str,
 ) {
     fixture.commands.finish_turn(chat, reviewed).await;
-    until(|| {
-        fixture.reviews.runs(repository, number, None).unwrap().runs[0].state == State::Completed
+    until_async(async || {
+        fixture
+            .reviews
+            .runs(&access(), repository, number, None)
+            .await
+            .unwrap()
+            .runs[0]
+            .state
+            == State::Completed
     })
     .await;
 }
@@ -115,8 +179,8 @@ fn request_path(route: &str, params: &[(&str, &str)]) -> String {
 #[tokio::test]
 async fn requires_explicit_abandonment_confirmation_and_retains_the_audit_across_restart() {
     on_local_set(async {
-        let (root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         let text = review(HEAD);
         seed_history(root.path(), &repository.id, 1, &text, true);
         let server = serve(routes(fixture.reviews.clone())).await;
@@ -127,7 +191,16 @@ async fn requires_explicit_abandonment_confirmation_and_retains_the_audit_across
         ] {
             assert_eq!(server.fetch("POST", &path, Some(&body)).await.0, 400);
         }
-        assert_eq!(fixture.reviews.recovery_runs(None).unwrap().runs.len(), 1);
+        assert_eq!(
+            fixture
+                .reviews
+                .recovery_runs(&access(), None)
+                .await
+                .unwrap()
+                .runs
+                .len(),
+            1
+        );
         let (status, body) = server
             .json(
                 "POST",
@@ -143,20 +216,32 @@ async fn requires_explicit_abandonment_confirmation_and_retains_the_audit_across
         server.stop().await;
         shutdown(&fixture.reviews).await;
 
-        let restarted = service(root.path(), NOW, vec![pull(json!({}))]);
-        let detail = restarted.reviews.run_detail("history-000").unwrap();
+        let restarted = worker_service(root.path(), NOW, vec![pull(json!({}))]).await;
+        let detail = restarted
+            .reviews
+            .run_detail(&access(), "history-000")
+            .await
+            .unwrap();
         assert_eq!(detail.review.as_deref(), Some(text.as_str()));
         assert_eq!(detail.run.post.status, Post::Abandoned);
         assert!(
             restarted
                 .reviews
-                .recovery_runs(None)
+                .recovery_runs(&access(), None)
+                .await
                 .unwrap()
                 .runs
                 .is_empty()
         );
-        assert_error(restarted.reviews.post_run("history-000").await, "abandoned");
-        restarted.reviews.remove(&repository.id).unwrap();
+        assert_error(
+            restarted.reviews.post_run(&access(), "history-000").await,
+            "abandoned",
+        );
+        restarted
+            .reviews
+            .remove(&access(), &repository.id)
+            .await
+            .unwrap();
         shutdown(&restarted.reviews).await;
     })
     .await;
@@ -166,8 +251,8 @@ async fn requires_explicit_abandonment_confirmation_and_retains_the_audit_across
 async fn paginates_maximum_size_review_history_without_serializing_bodies_or_blocking_health_requests()
  {
     on_local_set(async {
-        let (root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         let text = "x".repeat(TURN_RESULT_BYTE_LIMIT);
         seed_history(root.path(), &repository.id, 50, &text, false);
         let server = serve(routes(fixture.reviews.clone())).await;
@@ -230,8 +315,8 @@ async fn paginates_maximum_size_review_history_without_serializing_bodies_or_blo
 #[tokio::test]
 async fn keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_cap() {
     on_local_set(async {
-        let (root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         seed_history(root.path(), &repository.id, 101, &review(HEAD), true);
         let store = PullRequestReviewStore::open(root.path()).unwrap();
         store
@@ -241,7 +326,7 @@ async fn keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_
                 Some(&[]),
             )
             .unwrap();
-        let snapshot = fixture.reviews.snapshot().unwrap();
+        let snapshot = fixture.reviews.snapshot(&access()).await.unwrap();
         assert!(snapshot.inbox.is_empty());
         assert!(
             snapshot
@@ -249,7 +334,10 @@ async fn keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_
                 .iter()
                 .all(|run| run.id != "history-000")
         );
-        assert_error(fixture.reviews.remove(&repository.id), "unconfirmed post");
+        assert_error(
+            fixture.reviews.remove(&access(), &repository.id).await,
+            "unconfirmed post",
+        );
         let server = serve(routes(fixture.reviews.clone())).await;
         let mut recovered = Vec::new();
         let mut cursor = None::<String>;
@@ -284,11 +372,16 @@ async fn keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_
                 None,
             )
             .unwrap();
-        fixture.reviews.post_run("history-000").await.unwrap();
+        fixture
+            .reviews
+            .post_run(&access(), "history-000")
+            .await
+            .unwrap();
         assert_ne!(
             fixture
                 .reviews
-                .run_detail("history-000")
+                .run_detail(&access(), "history-000")
+                .await
                 .unwrap()
                 .run
                 .post
@@ -298,7 +391,8 @@ async fn keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_
         assert!(
             fixture
                 .reviews
-                .recovery_runs(None)
+                .recovery_runs(&access(), None)
+                .await
                 .unwrap()
                 .runs
                 .iter()
@@ -315,21 +409,22 @@ async fn keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_
 async fn invalidates_only_the_pull_request_whose_review_history_changed() {
     on_local_set(async {
         let (root, fixture) =
-            service_at(NOW, vec![pull(json!({})), pull(json!({"number": 8}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+            worker_service_at(NOW, vec![pull(json!({})), pull(json!({"number": 8}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         seed_history(root.path(), &repository.id, 1, "Synthetic review", false);
         let store = PullRequestReviewStore::open(root.path()).unwrap();
-        let revisions = || {
+        let revisions = async || {
             fixture
                 .reviews
-                .snapshot()
+                .snapshot(&access())
+                .await
                 .unwrap()
                 .inbox
                 .iter()
                 .map(|entry| (entry.pull.number, entry.history_revision))
                 .collect::<Vec<_>>()
         };
-        let before = revisions();
+        let before = revisions().await;
         store
             .record_scan(
                 &repository.id,
@@ -337,7 +432,7 @@ async fn invalidates_only_the_pull_request_whose_review_history_changed() {
                 Some(&fixture.github.pulls.borrow()),
             )
             .unwrap();
-        assert_eq!(revisions(), before);
+        assert_eq!(revisions().await, before);
         store
             .update_run(
                 "history-000",
@@ -357,12 +452,13 @@ async fn invalidates_only_the_pull_request_whose_review_history_changed() {
         assert_eq!(
             fixture
                 .reviews
-                .runs(&repository.id, FIRST, None)
+                .runs(&access(), &repository.id, FIRST, None)
+                .await
                 .unwrap()
                 .revision,
             *revision
         );
-        assert_eq!(revisions(), expected);
+        assert_eq!(revisions().await, expected);
         shutdown(&fixture.reviews).await;
     })
     .await;
@@ -371,8 +467,8 @@ async fn invalidates_only_the_pull_request_whose_review_history_changed() {
 #[tokio::test]
 async fn keeps_history_pages_in_newest_insertion_order_when_run_timestamps_tie() {
     on_local_set(async {
-        let (root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         seed_history(root.path(), &repository.id, 21, "Synthetic review", false);
         database(root.path())
             .execute(
@@ -380,14 +476,19 @@ async fn keeps_history_pages_in_newest_insertion_order_when_run_timestamps_tie()
                 [],
             )
             .unwrap();
-        let first = fixture.reviews.runs(&repository.id, FIRST, None).unwrap();
-        assert_eq!(first.runs[0].id, fixture.latest_run().unwrap().id);
+        let first = fixture
+            .reviews
+            .runs(&access(), &repository.id, FIRST, None)
+            .await
+            .unwrap();
+        assert_eq!(first.runs[0].id, latest_run(&fixture).await.unwrap().id);
         assert_eq!(first.runs[0].id, "history-020");
         let (created_at, sequence) =
             garcon_js::json::from_str(&first.next_cursor.unwrap()).unwrap();
         let page = fixture
             .reviews
             .runs(
+                &access(),
                 &repository.id,
                 FIRST,
                 Some(&ReviewRunCursor {
@@ -395,6 +496,7 @@ async fn keeps_history_pages_in_newest_insertion_order_when_run_timestamps_tie()
                     sequence,
                 }),
             )
+            .await
             .unwrap();
         assert_eq!(
             page.runs
@@ -411,14 +513,14 @@ async fn keeps_history_pages_in_newest_insertion_order_when_run_timestamps_tie()
 #[tokio::test]
 async fn starts_enterprise_reviews_with_code_links_to_the_saved_repository_host() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         fixture.gh.list.always(resolve(list_result(
             fixture.github.pulls.borrow().clone(),
             "acme/app",
             "https://git.example.invalid/acme/app",
         )));
-        connect(&fixture.reviews, json!({"autoReview": true})).await;
-        fixture.reviews.start().unwrap();
+        connect_worker(&fixture.reviews, json!({"autoReview": true})).await;
+        start(&fixture.reviews).await;
         until(|| fixture.commands.started("chat-1")).await;
         {
             let starts = fixture.commands.starts.borrow();
@@ -437,13 +539,13 @@ async fn starts_enterprise_reviews_with_code_links_to_the_saved_repository_host(
 #[tokio::test]
 async fn reviews_a_new_pull_request_automatically_and_posts_the_review_as_a_comment() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        connect(
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        connect_worker(
             &fixture.reviews,
             json!({"autoReview": true, "autoPost": true}),
         )
         .await;
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         until(|| fixture.commands.started("chat-1")).await;
         {
             let starts = fixture.commands.starts.borrow();
@@ -454,16 +556,16 @@ async fn reviews_a_new_pull_request_automatically_and_posts_the_review_as_a_comm
             );
             assert_eq!(starts[0].tags, ["auto-review"]);
         }
-        assert_eq!(run_state(&fixture), Some(State::Reviewing));
+        assert_eq!(run_state(&fixture).await, Some(State::Reviewing));
         let text = format!("No findings.\n\n{}", review(HEAD));
         fixture.commands.finish_turn("chat-1", &text).await;
-        until(|| {
-            fixture
-                .latest_run()
+        until_async(async || {
+            latest_run(&fixture)
+                .await
                 .is_some_and(|run| run.post.status == Post::Posted)
         })
         .await;
-        let run = fixture.latest_run().unwrap();
+        let run = latest_run(&fixture).await.unwrap();
         assert_eq!(run.state, State::Completed);
         assert_eq!(run.reviewed_sha.as_deref(), Some(HEAD));
         assert_eq!(run.chat_id.as_deref(), Some("chat-1"));
@@ -481,42 +583,61 @@ async fn reviews_a_new_pull_request_automatically_and_posts_the_review_as_a_comm
 #[tokio::test]
 async fn invalidates_a_completed_review_immediately_when_its_chat_is_deleted() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         let text = format!("No findings.\n\n{}", review(HEAD));
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &text).await;
-        settle().await;
-        let before = fixture.reviews.snapshot().unwrap().revision;
-        assert!(fixture.latest_run().unwrap().chat_available);
+        wait_for_scan_to_settle(&fixture.reviews).await;
+        let before = fixture.reviews.snapshot(&access()).await.unwrap().revision;
+        assert!(latest_run(&fixture).await.unwrap().chat_available);
         fixture.invalidated.borrow_mut().clear();
         fixture.host.has_chat.set(false);
-        fixture.reviews.handle_chat_removed("chat-1").unwrap();
+        observe_removed_chat(&fixture.reviews, "chat-1").await;
         until(|| !fixture.invalidated.borrow().is_empty()).await;
-        let after = fixture.reviews.snapshot().unwrap().revision;
+        let after = fixture.reviews.snapshot(&access()).await.unwrap().revision;
         assert!(after > before);
         assert_eq!(*fixture.invalidated.borrow(), [after]);
-        let latest = fixture.latest_run().unwrap();
+        let latest = latest_run(&fixture).await.unwrap();
         assert_eq!(latest.state, State::Completed);
         assert!(latest.chat_id.is_none());
         assert!(!latest.chat_available);
-        let detail = fixture.reviews.run_detail(&run.id).unwrap();
+        let detail = fixture
+            .reviews
+            .run_detail(&access(), &run.id)
+            .await
+            .unwrap();
         assert!(detail.run.chat_id.is_none());
         assert!(!detail.run.chat_available);
         assert_eq!(detail.review.as_deref(), Some(text.as_str()));
         fixture.invalidated.borrow_mut().clear();
-        fixture
-            .reviews
-            .handle_chat_removed("unrelated-chat")
-            .unwrap();
-        fixture.reviews.handle_chat_removed("chat-1").unwrap();
+        observe_removed_chat(&fixture.reviews, "unrelated-chat").await;
+        observe_removed_chat(&fixture.reviews, "chat-1").await;
         settle().await;
         assert!(fixture.invalidated.borrow().is_empty());
-        assert_eq!(fixture.reviews.snapshot().unwrap().revision, after);
+        assert_eq!(
+            fixture.reviews.snapshot(&access()).await.unwrap().revision,
+            after
+        );
         shutdown(&fixture.reviews).await;
     })
     .await;
+}
+
+async fn observe_removed_chat(reviews: &PullRequestReviewsRuntime, chat: &str) {
+    let chat = chat.to_owned();
+    reviews
+        .storage_for_test()
+        .db()
+        .reserve_removal()
+        .await
+        .unwrap()
+        .unwrap()
+        .write(move |store| store.mark_chat_removed(&chat))
+        .unwrap()
+        .await
+        .unwrap();
 }
 
 fn permission(reviews: &PullRequestReviewsRuntime, chat: &str, ordinal: u64, data: LedgerRowData) {
@@ -558,18 +679,30 @@ fn request_permission(reviews: &PullRequestReviewsRuntime, chat: &str, id: &str,
     );
 }
 
-async fn advance(fixture: &Service, milliseconds: u64) {
+async fn advance(fixture: &WorkerService, milliseconds: u64) {
     fixture.clock.advance(milliseconds.try_into().unwrap());
+    tokio::time::pause();
     tokio::time::advance(Duration::from_millis(milliseconds)).await;
+    tokio::time::resume();
     settle().await;
 }
 
-#[tokio::test(start_paused = true)]
+async fn wait_for_permission_timer(reviews: &PullRequestReviewsRuntime, id: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !reviews.permission_timer_armed_for_test(id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the review did not arm its permission timer");
+}
+
+#[tokio::test]
 async fn tracks_a_permission_committed_before_startup_returns_and_arms_its_timeout() {
     on_local_set(async {
         for expire in [false, true] {
-            let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-            let repository = connect(&fixture.reviews, json!({})).await;
+            let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+            let repository = connect_worker(&fixture.reviews, json!({})).await;
             let reviews = Rc::downgrade(&fixture.reviews);
             fixture
                 .commands
@@ -577,13 +710,14 @@ async fn tracks_a_permission_committed_before_startup_returns_and_arms_its_timeo
                 .replace(Some(Box::new(move |chat| {
                     request_permission(&reviews.upgrade().unwrap(), chat, PERMISSION_A, 1);
                 })));
-            fixture.reviews.start().unwrap();
-            start_review(&fixture, &repository.id, FIRST, "chat-1").await;
-            assert_eq!(run_state(&fixture), Some(State::NeedsInput));
-            advance(&fixture, 30 * MINUTE - 1).await;
+            start(&fixture.reviews).await;
+            let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
+            wait_for_permission_timer(&fixture.reviews, &run.id).await;
+            assert_eq!(run_state(&fixture).await, Some(State::NeedsInput));
+            advance(&fixture, 30 * MINUTE - 1_000).await;
             assert!(fixture.commands.stops.borrow().is_empty());
             if expire {
-                advance(&fixture, 1).await;
+                advance(&fixture, 1_000).await;
                 until(|| fixture.commands.stops.borrow().len() == 1).await;
                 assert_eq!(fixture.commands.stops.borrow()[0].chat_id, "chat-1");
             } else {
@@ -595,14 +729,15 @@ async fn tracks_a_permission_committed_before_startup_returns_and_arms_its_timeo
     .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn gives_an_overlapping_permission_its_own_timeout_after_the_older_request_resolves() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({"autoPost": true})).await;
-        fixture.reviews.start().unwrap();
-        start_review(&fixture, &repository.id, FIRST, "chat-1").await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
+        start(&fixture.reviews).await;
+        let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         request_permission(&fixture.reviews, "chat-1", PERMISSION_A, 1);
+        wait_for_permission_timer(&fixture.reviews, &run.id).await;
         advance(&fixture, 20 * MINUTE).await;
         request_permission(&fixture.reviews, "chat-1", PERMISSION_B, 2);
         advance(&fixture, MINUTE).await;
@@ -623,14 +758,14 @@ async fn gives_an_overlapping_permission_its_own_timeout_after_the_older_request
         );
         advance(&fixture, 9 * MINUTE).await;
         assert!(fixture.commands.stops.borrow().is_empty());
-        assert_eq!(run_state(&fixture), Some(State::NeedsInput));
+        assert_eq!(run_state(&fixture).await, Some(State::NeedsInput));
         advance(&fixture, 19 * MINUTE).await;
         assert!(fixture.commands.stops.borrow().is_empty());
         advance(&fixture, MINUTE).await;
         until(|| fixture.commands.stops.borrow().len() == 1).await;
         fixture.commands.finish_turn("chat-1", &review(HEAD)).await;
-        until(|| run_state(&fixture) == Some(State::Failed)).await;
-        assert_eq!(fixture.latest_run().unwrap().post.status, Post::None);
+        until_async(async || run_state(&fixture).await == Some(State::Failed)).await;
+        assert_eq!(latest_run(&fixture).await.unwrap().post.status, Post::None);
         shutdown(&fixture.reviews).await;
     })
     .await;
@@ -639,21 +774,21 @@ async fn gives_an_overlapping_permission_its_own_timeout_after_the_older_request
 #[tokio::test]
 async fn surfaces_a_resolved_failed_stop_and_permits_a_fresh_manual_retry() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         fixture
             .commands
             .stop_once
             .borrow_mut()
             .push_back(StopAnswer::Outcome(ChatStopOutcome::Failed));
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         assert_error(
-            fixture.reviews.stop_run(&run.id).await,
+            fixture.reviews.stop_run(&access(), &run.id).await,
             "could not be stopped",
         );
-        assert_eq!(run_state(&fixture), Some(State::Reviewing));
-        fixture.reviews.stop_run(&run.id).await.unwrap();
+        assert_eq!(run_state(&fixture).await, Some(State::Reviewing));
+        fixture.reviews.stop_run(&access(), &run.id).await.unwrap();
         {
             let stops = fixture.commands.stops.borrow();
             assert_eq!(stops.len(), 2);
@@ -666,17 +801,18 @@ async fn surfaces_a_resolved_failed_stop_and_permits_a_fresh_manual_retry() {
 
 async fn permission_timeout_stop(failure: StopAnswer) {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({"autoPost": true})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
         fixture.commands.stop_once.borrow_mut().push_back(failure);
-        fixture.reviews.start().unwrap();
-        start_review(&fixture, &repository.id, FIRST, "chat-1").await;
+        start(&fixture.reviews).await;
+        let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         request_permission(&fixture.reviews, "chat-1", PERMISSION_A, 1);
+        wait_for_permission_timer(&fixture.reviews, &run.id).await;
         advance(&fixture, 30 * MINUTE).await;
         until(|| fixture.commands.stops.borrow().len() == 1).await;
         assert!(
-            fixture
-                .latest_run()
+            latest_run(&fixture)
+                .await
                 .unwrap()
                 .message
                 .unwrap()
@@ -691,8 +827,8 @@ async fn permission_timeout_stop(failure: StopAnswer) {
             assert_ne!(stops[0].client_request_id, stops[1].client_request_id);
         }
         fixture.commands.finish_turn("chat-1", &review(HEAD)).await;
-        until(|| run_state(&fixture) == Some(State::Failed)).await;
-        assert_eq!(fixture.latest_run().unwrap().post.status, Post::None);
+        until_async(async || run_state(&fixture).await == Some(State::Failed)).await;
+        assert_eq!(latest_run(&fixture).await.unwrap().post.status, Post::None);
         advance(&fixture, 30_000).await;
         assert_eq!(fixture.commands.stops.borrow().len(), 2);
         shutdown(&fixture.reviews).await;
@@ -700,13 +836,13 @@ async fn permission_timeout_stop(failure: StopAnswer) {
     .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn retries_permission_timeout_stop_after_failed_outcome_with_a_fresh_identity_until_terminal()
 {
     permission_timeout_stop(StopAnswer::Outcome(ChatStopOutcome::Failed)).await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn retries_permission_timeout_stop_after_throw_with_a_fresh_identity_until_terminal() {
     permission_timeout_stop(StopAnswer::Reject("Executor unavailable".into())).await;
 }
@@ -715,31 +851,43 @@ async fn retries_permission_timeout_stop_after_throw_with_a_fresh_identity_until
 async fn retains_a_repository_and_its_review_while_a_comment_is_being_delivered() {
     on_local_set(async {
         let (_root, fixture) =
-            service_at(NOW, vec![pull(json!({})), pull(json!({"number": 8}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+            worker_service_at(NOW, vec![pull(json!({})), pull(json!({"number": 8}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         let (answer, pending) = deferred();
         fixture.gh.create.once(answer);
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         let posting = tokio::task::spawn_local({
             let reviews = fixture.reviews.clone();
             let id = run.id.clone();
-            async move { reviews.post_run(&id).await }
+            async move { reviews.post_run(&access(), &id).await }
         });
         pending.started().await;
-        assert_error(fixture.reviews.remove(&repository.id), "being posted");
+        assert_error(
+            fixture.reviews.remove(&access(), &repository.id).await,
+            "being posted",
+        );
         let mut destination = saved_target(&repository);
         destination["executorId"] = json!(REMOTE);
         assert_error(
             fixture
                 .reviews
-                .update(&repository.id, &update(&repository, destination, json!({})))
+                .update(
+                    &access(),
+                    &repository.id,
+                    &update(&repository, destination, json!({})),
+                )
                 .await,
             "being posted",
         );
         assert_eq!(
-            fixture.reviews.snapshot().unwrap().repositories[0]
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories[0]
                 .input
                 .target,
             repository.input.target
@@ -747,14 +895,15 @@ async fn retains_a_repository_and_its_review_while_a_comment_is_being_delivered(
         assert_eq!(
             fixture
                 .reviews
-                .runs(&repository.id, FIRST, None)
+                .runs(&access(), &repository.id, FIRST, None)
+                .await
                 .unwrap()
                 .runs
                 .len(),
             1
         );
         assert_error(
-            fixture.reviews.post_run(&run.id).await,
+            fixture.reviews.post_run(&access(), &run.id).await,
             "already being posted",
         );
         let another = start_review(&fixture, &repository.id, SECOND, "chat-2").await;
@@ -762,21 +911,37 @@ async fn retains_a_repository_and_its_review_while_a_comment_is_being_delivered(
         assert_eq!(
             fixture
                 .reviews
-                .post_run(&another.id)
+                .post_run(&access(), &another.id)
                 .await
                 .unwrap()
+                .0
                 .post
                 .status,
             Post::Posted
         );
-        assert_error(fixture.reviews.remove(&repository.id), "being posted");
+        assert_error(
+            fixture.reviews.remove(&access(), &repository.id).await,
+            "being posted",
+        );
         pending.release(scoped(PullRequestCommentRef {
             id: "held-comment".into(),
             url: "https://git.example.invalid/comment".into(),
         }));
-        assert_eq!(posting.await.unwrap().unwrap().post.status, Post::Posted);
-        fixture.reviews.remove(&repository.id).unwrap();
-        assert!(fixture.reviews.snapshot().unwrap().repositories.is_empty());
+        assert_eq!(posting.await.unwrap().unwrap().0.post.status, Post::Posted);
+        fixture
+            .reviews
+            .remove(&access(), &repository.id)
+            .await
+            .unwrap();
+        assert!(
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories
+                .is_empty()
+        );
         shutdown(&fixture.reviews).await;
     })
     .await;
@@ -785,17 +950,24 @@ async fn retains_a_repository_and_its_review_while_a_comment_is_being_delivered(
 #[tokio::test]
 async fn keeps_an_unknown_post_on_its_original_executor_until_reconciliation() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         fixture.gh.create.once(reject(GitServiceError::new(
             GitServiceErrorCode::GIT_MUTATION_OUTCOME_UNKNOWN,
             "Reply lost",
         )));
-        fixture.reviews.start().unwrap();
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         assert_eq!(
-            fixture.reviews.post_run(&run.id).await.unwrap().post.status,
+            fixture
+                .reviews
+                .post_run(&access(), &run.id)
+                .await
+                .unwrap()
+                .0
+                .post
+                .status,
             Post::Unknown
         );
         let mut destination = saved_target(&repository);
@@ -803,13 +975,18 @@ async fn keeps_an_unknown_post_on_its_original_executor_until_reconciliation() {
         assert_error(
             fixture
                 .reviews
-                .update(&repository.id, &update(&repository, destination, json!({})))
+                .update(
+                    &access(),
+                    &repository.id,
+                    &update(&repository, destination, json!({})),
+                )
                 .await,
             "unconfirmed post",
         );
         let updated = fixture
             .reviews
             .update(
+                &access(),
                 &repository.id,
                 &update(
                     &repository,
@@ -818,18 +995,45 @@ async fn keeps_an_unknown_post_on_its_original_executor_until_reconciliation() {
                 ),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         assert!(!updated.input.settings.auto_post);
-        assert_error(fixture.reviews.remove(&repository.id), "unconfirmed post");
-        let page = fixture.reviews.runs(&repository.id, FIRST, None).unwrap();
+        assert_error(
+            fixture.reviews.remove(&access(), &repository.id).await,
+            "unconfirmed post",
+        );
+        let page = fixture
+            .reviews
+            .runs(&access(), &repository.id, FIRST, None)
+            .await
+            .unwrap();
         assert_eq!(page.runs[0].id, run.id);
         assert_eq!(page.runs[0].post.status, Post::Unknown);
         assert_eq!(
-            fixture.reviews.post_run(&run.id).await.unwrap().post.status,
+            fixture
+                .reviews
+                .post_run(&access(), &run.id)
+                .await
+                .unwrap()
+                .0
+                .post
+                .status,
             Post::Posted
         );
-        fixture.reviews.remove(&repository.id).unwrap();
-        assert!(fixture.reviews.snapshot().unwrap().repositories.is_empty());
+        fixture
+            .reviews
+            .remove(&access(), &repository.id)
+            .await
+            .unwrap();
+        assert!(
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories
+                .is_empty()
+        );
         shutdown(&fixture.reviews).await;
     })
     .await;
@@ -838,30 +1042,44 @@ async fn keeps_an_unknown_post_on_its_original_executor_until_reconciliation() {
 #[tokio::test]
 async fn retries_failed_archival_on_the_next_successful_scan() {
     on_local_set(async {
-        let (root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         let first_attempt = fixture.archive.gated(Some("Transient archive failure"));
-        fixture.reviews.start().unwrap();
+        let retry = fixture.archive.gated(None);
+        start(&fixture.reviews).await;
+
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         fixture.github.pulls.borrow_mut().clear();
-        fixture.reviews.scan(Some(&repository.id)).unwrap();
+        fixture
+            .reviews
+            .scan(&access(), Some(&repository.id))
+            .await
+            .unwrap();
         first_attempt.started().await;
         first_attempt.release();
-        settle().await;
-        let store = PullRequestReviewStore::open(root.path()).unwrap();
-        let archived = || {
-            store
-                .get_run(&run.id)
+        wait_for_scan_to_settle(&fixture.reviews).await;
+        let archived = async || {
+            let id = run.id.clone();
+            read_storage(&fixture.reviews, move |store| store.run(&id))
+                .await
                 .unwrap()
-                .unwrap()
-                .run
                 .payload
                 .chat_archived
         };
-        assert!(!archived());
-        fixture.reviews.scan(Some(&repository.id)).unwrap();
-        until(archived).await;
+        assert!(!archived().await);
+        assert_eq!(*fixture.archive.calls.borrow(), ["chat-1"]);
+        fixture
+            .reviews
+            .scan(&access(), Some(&repository.id))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), retry.started())
+            .await
+            .expect("the next scan must retry the failed archival");
+        assert!(!archived().await);
+        retry.release();
+        until_async(archived).await;
         assert_eq!(*fixture.archive.calls.borrow(), ["chat-1", "chat-1"]);
         shutdown(&fixture.reviews).await;
     })
@@ -871,15 +1089,15 @@ async fn retries_failed_archival_on_the_next_successful_scan() {
 #[tokio::test]
 async fn keeps_an_unpublished_review_until_it_is_posted_and_refuses_to_post_after_new_commits() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({"autoPost": false})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({"autoPost": false})).await;
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         assert!(fixture.github.bodies().is_empty());
         *fixture.github.pulls.borrow_mut() = vec![pull(json!({"headRefOid": NEXT_HEAD}))];
-        fixture.reviews.post_run(&run.id).await.unwrap();
-        let latest = fixture.latest_run().unwrap();
+        fixture.reviews.post_run(&access(), &run.id).await.unwrap();
+        let latest = latest_run(&fixture).await.unwrap();
         assert_eq!(
             (latest.state, latest.post.status),
             (State::Outdated, Post::Stale)
@@ -893,15 +1111,18 @@ async fn keeps_an_unpublished_review_until_it_is_posted_and_refuses_to_post_afte
 #[tokio::test]
 async fn keeps_reviews_unpublished_by_default_and_allows_an_explicit_manual_post() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
-        assert_eq!(fixture.latest_run().unwrap().post.status, Post::None);
+        assert_eq!(latest_run(&fixture).await.unwrap().post.status, Post::None);
         assert!(fixture.github.bodies().is_empty());
-        fixture.reviews.post_run(&run.id).await.unwrap();
-        assert_eq!(fixture.latest_run().unwrap().post.status, Post::Posted);
+        fixture.reviews.post_run(&access(), &run.id).await.unwrap();
+        assert_eq!(
+            latest_run(&fixture).await.unwrap().post.status,
+            Post::Posted
+        );
         assert_eq!(fixture.github.bodies().len(), 1);
         shutdown(&fixture.reviews).await;
     })
@@ -911,13 +1132,14 @@ async fn keeps_reviews_unpublished_by_default_and_allows_an_explicit_manual_post
 #[tokio::test]
 async fn does_not_automatically_post_when_the_repository_checkbox_is_cleared_during_a_review() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({"autoPost": true})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
+        start(&fixture.reviews).await;
         start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         fixture
             .reviews
             .update(
+                &access(),
                 &repository.id,
                 &update(
                     &repository,
@@ -928,7 +1150,7 @@ async fn does_not_automatically_post_when_the_repository_checkbox_is_cleared_dur
             .await
             .unwrap();
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
-        assert_eq!(fixture.latest_run().unwrap().post.status, Post::None);
+        assert_eq!(latest_run(&fixture).await.unwrap().post.status, Post::None);
         assert!(fixture.github.bodies().is_empty());
         shutdown(&fixture.reviews).await;
     })
@@ -938,13 +1160,17 @@ async fn does_not_automatically_post_when_the_repository_checkbox_is_cleared_dur
 #[tokio::test]
 async fn fails_a_review_whose_response_names_no_commit() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
+        start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         fixture.commands.finish_turn("chat-1", "Looks fine.").await;
-        until(|| run_state(&fixture) == Some(State::Failed)).await;
-        let result = fixture.reviews.run_detail(&run.id).unwrap();
+        until_async(async || run_state(&fixture).await == Some(State::Failed)).await;
+        let result = fixture
+            .reviews
+            .run_detail(&access(), &run.id)
+            .await
+            .unwrap();
         assert_eq!(
             result.run.message.as_deref(),
             Some("The review does not name the commit it reviewed.")
@@ -958,15 +1184,15 @@ async fn fails_a_review_whose_response_names_no_commit() {
 #[tokio::test]
 async fn marks_reviews_that_were_running_when_the_controller_stopped_as_interrupted() {
     on_local_set(async {
-        let (root, first) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&first.reviews, json!({})).await;
-        first.reviews.start().unwrap();
+        let (root, first) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&first.reviews, json!({})).await;
+        start(&first.reviews).await;
         start_review(&first, &repository.id, FIRST, "chat-1").await;
-        assert_eq!(run_state(&first), Some(State::Reviewing));
+        assert_eq!(run_state(&first).await, Some(State::Reviewing));
         shutdown(&first.reviews).await;
-        let restarted = service(root.path(), NOW, vec![pull(json!({}))]);
-        restarted.reviews.start().unwrap();
-        assert_eq!(run_state(&restarted), Some(State::Interrupted));
+        let restarted = worker_service(root.path(), NOW, vec![pull(json!({}))]).await;
+        start(&restarted.reviews).await;
+        assert_eq!(run_state(&restarted).await, Some(State::Interrupted));
         shutdown(&restarted.reviews).await;
     })
     .await;
@@ -975,24 +1201,28 @@ async fn marks_reviews_that_were_running_when_the_controller_stopped_as_interrup
 #[tokio::test]
 async fn reopens_saved_repositories_and_review_text_without_schema_version_metadata() {
     on_local_set(async {
-        let (root, first) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&first.reviews, json!({})).await;
-        first.reviews.start().unwrap();
+        let (root, first) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&first.reviews, json!({})).await;
+        start(&first.reviews).await;
         let run = start_review(&first, &repository.id, FIRST, "chat-1").await;
         let text = format!("No findings.\n\n{}", review(HEAD));
         finish_review(&first, &repository.id, FIRST, "chat-1", &text).await;
-        let revision = first.reviews.snapshot().unwrap().revision;
+        let revision = read_storage(&first.reviews, PullRequestReviewStore::revision).await;
         shutdown(&first.reviews).await;
         let user_version: u32 = database(root.path())
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(user_version, 0);
-        let reopened = service(root.path(), NOW, vec![pull(json!({}))]);
-        let snapshot = reopened.reviews.snapshot().unwrap();
+        let reopened = worker_service(root.path(), NOW, vec![pull(json!({}))]).await;
+        let snapshot = reopened.reviews.snapshot(&access()).await.unwrap();
         assert_eq!(snapshot.revision, revision);
         assert_eq!(snapshot.repositories.len(), 1);
         assert_eq!(snapshot.repositories[0].id, repository.id);
-        let detail = reopened.reviews.run_detail(&run.id).unwrap();
+        let detail = reopened
+            .reviews
+            .run_detail(&access(), &run.id)
+            .await
+            .unwrap();
         assert_eq!(detail.run.id, run.id);
         assert_eq!(detail.run.state, State::Completed);
         assert_eq!(detail.review.as_deref(), Some(text.as_str()));
@@ -1005,24 +1235,43 @@ async fn reopens_saved_repositories_and_review_text_without_schema_version_metad
 async fn runs_one_review_per_repository_within_the_workspace_concurrency_limit() {
     on_local_set(async {
         let (_root, fixture) =
-            service_at(NOW, vec![pull(json!({})), pull(json!({"number": 8}))]).await;
-        let local = connect(&fixture.reviews, json!({})).await;
+            worker_service_at(NOW, vec![pull(json!({})), pull(json!({"number": 8}))]).await;
+        let local = connect_worker(&fixture.reviews, json!({})).await;
         let remote = fixture
             .reviews
-            .connect(&json!({
-                "target": target(Some(REMOTE), "/work/app"), "settings": default_settings(),
-            }))
+            .connect(
+                &access(),
+                &json!({
+                    "target": target(Some(REMOTE), "/work/app"), "settings": default_settings(),
+                }),
+            )
+            .await
+            .unwrap()
+            .0;
+        start(&fixture.reviews).await;
+        let first = fixture
+            .reviews
+            .review(&access(), &local.id, FIRST)
+            .await
+            .unwrap()
+            .0;
+        let queued = fixture
+            .reviews
+            .review(&access(), &local.id, SECOND)
+            .await
+            .unwrap()
+            .0;
+        fixture
+            .reviews
+            .review(&access(), &remote.id, FIRST)
             .await
             .unwrap();
-        fixture.reviews.start().unwrap();
-        let first = fixture.reviews.review(&local.id, FIRST).unwrap();
-        let queued = fixture.reviews.review(&local.id, SECOND).unwrap();
-        fixture.reviews.review(&remote.id, FIRST).unwrap();
         until(|| fixture.commands.started("chat-2")).await;
         assert_eq!(fixture.commands.starts.borrow().len(), 2);
         let second = fixture
             .reviews
-            .runs(&local.id, SECOND, None)
+            .runs(&access(), &local.id, SECOND, None)
+            .await
             .unwrap()
             .runs
             .remove(0);
@@ -1031,9 +1280,19 @@ async fn runs_one_review_per_repository_within_the_workspace_concurrency_limit()
         assert!(second.chat_id.is_none());
         fixture.commands.finish_turn("chat-1", &review(HEAD)).await;
         until(|| fixture.commands.started("chat-3")).await;
-        let current = fixture.reviews.run_detail(&first.id).unwrap().run;
+        let current = fixture
+            .reviews
+            .run_detail(&access(), &first.id)
+            .await
+            .unwrap()
+            .run;
         assert_eq!(current.state, State::Completed);
-        let second = fixture.reviews.run_detail(&queued.id).unwrap().run;
+        let second = fixture
+            .reviews
+            .run_detail(&access(), &queued.id)
+            .await
+            .unwrap()
+            .run;
         assert_eq!(second.state, State::Reviewing);
         assert_eq!(second.chat_id.as_deref(), Some("chat-3"));
         assert_eq!(fixture.commands.starts.borrow()[2].chat_id, "chat-3");
@@ -1045,22 +1304,22 @@ async fn runs_one_review_per_repository_within_the_workspace_concurrency_limit()
 #[tokio::test]
 async fn posts_a_review_of_the_live_head_even_when_the_scanner_cached_the_preceding_head() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({"autoPost": true})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({"autoPost": true})).await;
+        start(&fixture.reviews).await;
         start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         *fixture.github.pulls.borrow_mut() = vec![pull(json!({"headRefOid": NEXT_HEAD}))];
         fixture
             .commands
             .finish_turn("chat-1", &review(NEXT_HEAD))
             .await;
-        until(|| {
-            fixture
-                .latest_run()
+        until_async(async || {
+            latest_run(&fixture)
+                .await
                 .is_some_and(|run| run.post.status == Post::Posted)
         })
         .await;
-        let latest = fixture.latest_run().unwrap();
+        let latest = latest_run(&fixture).await.unwrap();
         assert_eq!(latest.state, State::Completed);
         assert_eq!(latest.reviewed_sha.as_deref(), Some(NEXT_HEAD));
         assert_eq!(fixture.github.bodies().len(), 1);
@@ -1072,36 +1331,45 @@ async fn posts_a_review_of_the_live_head_even_when_the_scanner_cached_the_preced
 #[tokio::test]
 async fn continues_scanning_other_pull_requests_when_a_push_arrives_during_a_review() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({"autoReview": true})).await;
-        fixture.reviews.start().unwrap();
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({"autoReview": true})).await;
+        start(&fixture.reviews).await;
         until(|| fixture.commands.started("chat-1")).await;
         *fixture.github.pulls.borrow_mut() = vec![
             pull(json!({"headRefOid": NEXT_HEAD})),
             pull(json!({"number": 8})),
         ];
-        fixture.reviews.scan(Some(&repository.id)).unwrap();
-        let runs = |number| {
+        fixture
+            .reviews
+            .scan(&access(), Some(&repository.id))
+            .await
+            .unwrap();
+        let runs = async |number| {
             fixture
                 .reviews
-                .runs(&repository.id, number, None)
+                .runs(&access(), &repository.id, number, None)
+                .await
                 .unwrap()
                 .runs
         };
-        until(|| runs(SECOND).len() == 1).await;
-        let first = runs(FIRST);
+        until_async(async || runs(SECOND).await.len() == 1).await;
+        let first = runs(FIRST).await;
         assert_eq!(first.len(), 1);
         assert_eq!(
             (first[0].state, first[0].head_sha.as_str()),
             (State::Reviewing, HEAD)
         );
-        assert_eq!(runs(SECOND)[0].state, State::Queued);
+        assert_eq!(runs(SECOND).await[0].state, State::Queued);
         assert_eq!(fixture.commands.starts.borrow().len(), 1);
         fixture.commands.finish_turn("chat-1", &review(HEAD)).await;
         until(|| fixture.commands.started("chat-2")).await;
-        fixture.reviews.scan(Some(&repository.id)).unwrap();
-        until(|| runs(FIRST).len() == 2).await;
-        let first = runs(FIRST);
+        fixture
+            .reviews
+            .scan(&access(), Some(&repository.id))
+            .await
+            .unwrap();
+        until_async(async || runs(FIRST).await.len() == 2).await;
+        let first = runs(FIRST).await;
         assert_eq!(
             (first[0].state, first[0].head_sha.as_str()),
             (State::Queued, NEXT_HEAD)
@@ -1118,8 +1386,8 @@ async fn continues_scanning_other_pull_requests_when_a_push_arrives_during_a_rev
 #[tokio::test]
 async fn allows_disabling_reviews_and_automatic_posting_while_the_preserved_executor_is_offline() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(
             &fixture.reviews,
             json!({"autoReview": true, "autoPost": true}),
         )
@@ -1131,6 +1399,7 @@ async fn allows_disabling_reviews_and_automatic_posting_while_the_preserved_exec
         let updated = fixture
             .reviews
             .update(
+                &access(),
                 &repository.id,
                 &update(
                     &repository,
@@ -1141,7 +1410,8 @@ async fn allows_disabling_reviews_and_automatic_posting_while_the_preserved_exec
                 ),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         assert!(!updated.input.settings.auto_review);
         assert!(!updated.input.settings.auto_post);
         let mut destination = saved_target(&repository);
@@ -1149,7 +1419,11 @@ async fn allows_disabling_reviews_and_automatic_posting_while_the_preserved_exec
         assert_error(
             fixture
                 .reviews
-                .update(&repository.id, &update(&updated, destination, json!({})))
+                .update(
+                    &access(),
+                    &repository.id,
+                    &update(&updated, destination, json!({})),
+                )
                 .await,
             "Executor offline",
         );
@@ -1162,7 +1436,7 @@ async fn allows_disabling_reviews_and_automatic_posting_while_the_preserved_exec
 async fn preserves_a_validated_literal_prompt_when_changing_settings_after_a_cold_offline_restart()
 {
     on_local_set(async {
-        let (root, first) = service_at(NOW, vec![pull(json!({}))]).await;
+        let (root, first) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         first.host.literal.set(true);
         let mut destination = target(Some(REMOTE), "/work/app");
         destination["agentId"] = json!("shell");
@@ -1172,11 +1446,15 @@ async fn preserves_a_validated_literal_prompt_when_changing_settings_after_a_col
         settings["autoPost"] = json!(true);
         let repository = first
             .reviews
-            .connect(&json!({"target": destination, "settings": settings}))
+            .connect(
+                &access(),
+                &json!({"target": destination, "settings": settings}),
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         shutdown(&first.reviews).await;
-        let restarted = service(root.path(), NOW, vec![pull(json!({}))]);
+        let restarted = worker_service(root.path(), NOW, vec![pull(json!({}))]).await;
         restarted
             .host
             .ready_error
@@ -1188,6 +1466,7 @@ async fn preserves_a_validated_literal_prompt_when_changing_settings_after_a_col
         let updated = restarted
             .reviews
             .update(
+                &access(),
                 &repository.id,
                 &update(
                     &repository,
@@ -1198,7 +1477,8 @@ async fn preserves_a_validated_literal_prompt_when_changing_settings_after_a_col
                 ),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         assert_eq!(updated.input.settings.prompt, "/review");
         assert!(!updated.input.settings.auto_review);
         assert!(!updated.input.settings.auto_post);
@@ -1207,6 +1487,7 @@ async fn preserves_a_validated_literal_prompt_when_changing_settings_after_a_col
             restarted
                 .reviews
                 .update(
+                    &access(),
                     &repository.id,
                     &update(
                         &updated,
@@ -1227,12 +1508,13 @@ async fn preserves_a_validated_literal_prompt_when_changing_settings_after_a_col
 #[tokio::test]
 async fn rejects_slash_commands_when_updating_a_preserved_conversation_target() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         assert_error(
             fixture
                 .reviews
                 .update(
+                    &access(),
                     &repository.id,
                     &update(
                         &repository,
@@ -1246,7 +1528,12 @@ async fn rejects_slash_commands_when_updating_a_preserved_conversation_target() 
             "cannot start with a slash command",
         );
         assert_eq!(
-            fixture.reviews.snapshot().unwrap().repositories[0]
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories[0]
                 .input
                 .settings
                 .prompt,
@@ -1260,26 +1547,40 @@ async fn rejects_slash_commands_when_updating_a_preserved_conversation_target() 
 #[tokio::test]
 async fn refuses_to_move_a_connection_onto_an_executor_that_already_owns_this_repository() {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let local = connect(&fixture.reviews, json!({})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let local = connect_worker(&fixture.reviews, json!({})).await;
         let remote = fixture
             .reviews
-            .connect(&json!({
-                "target": target(Some(REMOTE), "/work/app"), "settings": default_settings(),
-            }))
+            .connect(
+                &access(),
+                &json!({
+                    "target": target(Some(REMOTE), "/work/app"), "settings": default_settings(),
+                }),
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         assert_error(
             fixture
                 .reviews
                 .update(
+                    &access(),
                     &remote.id,
                     &update(&remote, saved_target(&local), json!({})),
                 )
                 .await,
             "already connected",
         );
-        assert_eq!(fixture.reviews.snapshot().unwrap().repositories.len(), 2);
+        assert_eq!(
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories
+                .len(),
+            2
+        );
         shutdown(&fixture.reviews).await;
     })
     .await;
@@ -1289,8 +1590,8 @@ async fn refuses_to_move_a_connection_onto_an_executor_that_already_owns_this_re
 async fn refuses_to_move_a_connection_to_a_checkout_with_the_same_repository_name_on_another_host()
 {
     on_local_set(async {
-        let (_root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
-        let repository = connect(&fixture.reviews, json!({})).await;
+        let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
+        let repository = connect_worker(&fixture.reviews, json!({})).await;
         fixture.gh.list.always(resolve(list_result(
             fixture.github.pulls.borrow().clone(),
             &repository.name_with_owner,
@@ -1301,12 +1602,21 @@ async fn refuses_to_move_a_connection_to_a_checkout_with_the_same_repository_nam
         assert_error(
             fixture
                 .reviews
-                .update(&repository.id, &update(&repository, destination, json!({})))
+                .update(
+                    &access(),
+                    &repository.id,
+                    &update(&repository, destination, json!({})),
+                )
                 .await,
             "not a checkout",
         );
         assert_eq!(
-            fixture.reviews.snapshot().unwrap().repositories[0]
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories[0]
                 .input
                 .target,
             repository.input.target
@@ -1319,7 +1629,7 @@ async fn refuses_to_move_a_connection_to_a_checkout_with_the_same_repository_nam
 #[tokio::test]
 async fn serializes_concurrent_connects_at_the_repository_limit() {
     on_local_set(async {
-        let (root, fixture) = service_at(NOW, vec![pull(json!({}))]).await;
+        let (root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let store = PullRequestReviewStore::open(root.path()).unwrap();
         for index in 0..PULL_REQUEST_REVIEW_MAX_REPOSITORIES - 1 {
             let name = format!("acme/seed-{index}");
@@ -1335,9 +1645,11 @@ async fn serializes_concurrent_connects_at_the_repository_limit() {
         let local = json!({"target": target(None, "/work/app"), "settings": default_settings()});
         let remote =
             json!({"target": target(Some(REMOTE), "/work/app"), "settings": default_settings()});
+        let local_access = access();
+        let remote_access = access();
         let (local, remote) = tokio::join!(
-            fixture.reviews.connect(&local),
-            fixture.reviews.connect(&remote)
+            fixture.reviews.connect(&local_access, &local),
+            fixture.reviews.connect(&remote_access, &remote)
         );
         match (local, remote) {
             (Ok(_), Err(failure)) | (Err(failure), Ok(_)) => {
@@ -1345,7 +1657,16 @@ async fn serializes_concurrent_connects_at_the_repository_limit() {
             }
             other => panic!("expected one success and one failure, got {other:?}"),
         }
-        assert_eq!(fixture.reviews.snapshot().unwrap().repositories.len(), 50);
+        assert_eq!(
+            fixture
+                .reviews
+                .snapshot(&access())
+                .await
+                .unwrap()
+                .repositories
+                .len(),
+            50
+        );
         shutdown(&fixture.reviews).await;
     })
     .await;

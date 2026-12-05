@@ -391,6 +391,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) catalog_model: Cell<Option<(&'static str, bool)>>,
     listeners: Rc<ListenerSet<Listener>>,
     pub(super) start: Cell<Option<oneshot::Sender<Launch>>>,
+    pub(super) started_review: Cell<Option<oneshot::Sender<HeldRun>>>,
     pub(super) start_release: Cell<Option<oneshot::Receiver<()>>>,
     pub(super) start_count: Cell<usize>,
     pub(super) resumed: RefCell<Vec<String>>,
@@ -435,6 +436,49 @@ pub(super) struct HeldRun {
 }
 
 impl HeldRun {
+    pub(super) fn chat_id(&self) -> &str {
+        &self.context.chat_id
+    }
+
+    pub(super) fn run_id(&self) -> &str {
+        &self.context.run_id
+    }
+
+    pub(super) fn permission(&self, permission: AgentProducerPermission) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
+                run_id: self.context.run_id.clone(),
+                permission,
+            }),
+        )
+    }
+
+    pub(super) fn request_permission(&self, occurrence: &str) -> ExecutorResult<()> {
+        self.permission(AgentProducerPermission::Requested {
+            lifecycle: AgentRequestedPermission::Requested {
+                permission_occurrence_id: occurrence.into(),
+                requested_tool: Box::new(ToolUseChatMessage::Bash {
+                    timestamp: super::AT.into(),
+                    tool_id: "synthetic-tool".into(),
+                    command: "printf synthetic".into(),
+                    description: None,
+                }),
+                options: vec![],
+                reason: None,
+            },
+            decision: AgentPermissionResponseCapability {
+                permission_occurrence_id: occurrence.into(),
+                response: create_agent_resource_ref(
+                    self.context.producer_binding.scope.clone(),
+                    AgentPermissionResponseKind::PermissionResponse,
+                    || "synthetic-permission-handle".into(),
+                ),
+            },
+        })
+    }
+
     pub(super) fn steerable(&self) -> ExecutorResult<()> {
         publish(
             &self.listeners,
@@ -446,14 +490,19 @@ impl HeldRun {
     }
 
     pub(super) fn finish(self) -> ExecutorResult<()> {
+        self.finish_with(None)
+    }
+
+    pub(super) fn finish_with(
+        self,
+        final_response: Option<garcon_interface::producer::AgentFinalResponse>,
+    ) -> ExecutorResult<()> {
         publish(
             &self.listeners,
             &self.context,
             AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
                 run_id: self.context.run_id.clone(),
-                outcome: AgentRunOutcome::Finished {
-                    final_response: None,
-                },
+                outcome: AgentRunOutcome::Finished { final_response },
                 working_directory: None,
             }),
         )
@@ -613,7 +662,17 @@ impl AgentExecutionV5 for Provider {
             )?;
             reply.await??;
         }
-        Ok(handle(&context))
+        let handle = handle(&context);
+        if let Some(started) = self.started_review.take() {
+            started
+                .send(HeldRun {
+                    context,
+                    listeners: self.listeners.clone(),
+                })
+                .ok()
+                .unwrap();
+        }
+        Ok(handle)
     }
 
     async fn resume(

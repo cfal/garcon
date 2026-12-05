@@ -30,6 +30,7 @@
 		getModelCatalog,
 		getLocalSettings,
 		getProjectResolution,
+		getPullRequestReviews,
 		getTerminalRegistry,
 		getWs,
 		getWorkspaceCoordinator,
@@ -118,9 +119,10 @@
 	const processingReconciler = getChatProcessingReconciler();
 	const subagentToolbar = new SubagentToolbarState();
 	const chatTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
+	const pullRequestReviews = getPullRequestReviews();
 	const conversationUi: ConversationUiState = new ConversationUiState((chatId, control) => {
 		conversationPanels.reconcileQueuedSteers(chatId, control);
-	});
+	}, (instance) => pullRequestReviews.confirmServerInstance(instance));
 	const asyncQuestions = new AsyncQuestionController();
 	setAsyncQuestionController(asyncQuestions);
 	setConversationUi(conversationUi);

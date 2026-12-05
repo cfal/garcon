@@ -127,7 +127,7 @@ impl PreparedTicketService {
     }
 }
 
-pub struct TicketReader<'a>(TicketPermit<'a>);
+pub struct TicketReader(TicketPermit);
 
 impl TicketService {
     pub async fn open(
@@ -144,11 +144,11 @@ impl TicketService {
         self.db.store_id()
     }
 
-    pub async fn reader<'a>(
-        &'a self,
-        signal: &'a CancellationToken,
+    pub async fn reader(
+        &self,
+        signal: &CancellationToken,
         check: impl FnOnce() -> Result<()>,
-    ) -> Result<TicketReader<'a>> {
+    ) -> Result<TicketReader> {
         let permit = self.db.reserve(signal).await?;
         check()?;
         Ok(TicketReader(permit))
@@ -273,7 +273,7 @@ impl TicketService {
     }
 }
 
-impl TicketReader<'_> {
+impl TicketReader {
     pub async fn bootstrap(self, authority: &TicketAuthority) -> Result<TicketBootstrap> {
         let viewer_key = ticket_authority_key(authority);
         self.0

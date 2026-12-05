@@ -5,11 +5,13 @@ mod mutations;
 use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
     error::Error,
+    future::Future,
     io,
     path::{Path, PathBuf},
+    pin::Pin,
     rc::Rc,
     time::Duration,
 };
@@ -42,6 +44,16 @@ pub use mutations::{
 };
 
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;
+type RemovalPreparation = Pin<Box<dyn Future<Output = Option<PreparedRemoval>>>>;
+pub type RemovalPreparer = dyn Fn(ChatId) -> RemovalPreparation;
+
+pub struct PreparedRemoval(Box<dyn FnOnce()>);
+
+impl PreparedRemoval {
+    pub fn new(removed: impl FnOnce() + 'static) -> Self {
+        Self(Box::new(removed))
+    }
+}
 pub type RegistryListener = Rc<RegistryCallback>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +210,7 @@ pub struct ChatRegistry {
     write_lock: Mutex<()>,
     persistence: Persistence,
     listeners: ListenerSet<RegistryCallback>,
+    removal_preparer: OnceCell<Rc<RemovalPreparer>>,
     writes: tokio_util::task::TaskTracker,
 }
 
@@ -262,6 +275,7 @@ impl ChatRegistry {
             write_lock: Mutex::new(()),
             persistence: Persistence::default(),
             listeners: ListenerSet::default(),
+            removal_preparer: OnceCell::new(),
             writes: tokio_util::task::TaskTracker::new(),
             state: RefCell::new(State {
                 snapshot,
@@ -311,6 +325,13 @@ impl ChatRegistry {
             .snapshot
             .sessions
             .contains_key(&IdLookup(chat_id))
+    }
+
+    pub fn set_removal_preparer(&self, prepare: Rc<RemovalPreparer>) {
+        assert!(
+            self.removal_preparer.set(prepare).is_ok(),
+            "chat removal preparer installed twice"
+        );
     }
 
     pub fn get_chat(&self, chat_id: &str) -> Option<ChatRegistryEntry> {

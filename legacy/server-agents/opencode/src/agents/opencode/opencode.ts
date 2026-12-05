@@ -952,6 +952,10 @@ export class OpenCodeRuntime {
   }
 
   #handleGlobalSSEEvent(client: any, event: SSEEvent): void {
+    if (event.type === 'permission.replied') {
+      this.#decisions.handleReply(event);
+      return;
+    }
     const sessionId = extractSessionId(event);
     if (!sessionId) {
       if (event.type !== 'server.heartbeat') {

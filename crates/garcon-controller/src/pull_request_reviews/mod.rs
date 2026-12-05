@@ -8,17 +8,19 @@ use garcon_interface::{git::ExecutionGhService, resources::ExecutorResult};
 
 pub mod commands;
 pub mod host;
-pub mod poster;
-pub mod runner;
-pub mod scanner;
+pub mod permission_delivery;
+pub mod poster_worker;
+pub mod review_removal;
+pub mod runner_dispatch;
+pub mod runner_worker;
+pub mod scanner_worker;
 pub mod selection;
-pub mod service;
-pub mod setup;
+pub mod service_worker;
+pub mod setup_worker;
+pub mod storage;
 
 #[cfg(test)]
 mod test_support;
-#[cfg(test)]
-mod tests;
 
 #[async_trait(?Send)]
 pub trait GhServiceSource {

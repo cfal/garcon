@@ -1,5 +1,3 @@
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { PermissionRequestMessage } from '../../../contract/chat-types.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
@@ -10,8 +8,8 @@ import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live-agent.js';
+import { withApprovalTools } from '../../support/opencode-approval-fixture.js';
 import {
-  openCodePaths,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -129,12 +127,14 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
     }
   }, 120_000);
 
-  test('auto-denies the excess approval and shows the native cascade at turn settlement', async () => {
+  test('auto-denies the excess approval and frees the cascaded slots before turn settlement', async () => {
     const markers = Array.from({ length: 17 }, (_, index) => `approval-${index + 1}`);
     const callId = 'call_parallel_approvals';
+    const refill = 'fresh-approval';
     const reply = 'SCRIPTED_OPENCODE_APPROVAL_LIMIT_DONE';
     environment.model.scriptTurn([chatCompletionsToolUse(callId, 'parallel_approvals', {})]);
-    const held = environment.model.scriptHeldTurn([chatCompletionsText(reply)]);
+    const held = environment.model.scriptHeldTurn([chatCompletionsToolUse('call_refill_approval', 'refill_approval', {})]);
+    environment.model.scriptTurn([chatCompletionsText(reply)]);
     try {
       await withIntegrationFixture('opencode-approval-limit', async (fixture) => {
         const { client } = fixture;
@@ -148,7 +148,13 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
           await waitForOverflow(client, chatId, cursor);
           const result = await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () =>
             'OpenCode did not return the tool result after automatic rejection.');
-          const visible = await pendingRequests(client, chatId);
+          await client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+              && event.messages.some(({ message }) => message.type === 'tool-result' && message.toolId === callId),
+            'the parallel approval tool result', { ...WAIT, afterIndex: cursor },
+          );
+          const rowsWhileHeld = broadcastRows(client, chatId, cursor);
+          const visible = messagesOfType(rowsWhileHeld, 'permission-request');
           expect(visible).toHaveLength(16);
           const seen = new Set(visible.map(approvalMarker));
           expect(seen.size).toBe(16);
@@ -157,56 +163,48 @@ describe.skipIf(process.platform !== 'linux' || !native)('scripted OpenCode pend
           expect(output?.toolCallId).toBe(callId);
           expect(JSON.parse(output!.content)).toEqual(Object.fromEntries(markers.map(marker => [
             marker,
-            seen.has(marker) ? 'cascade' : 'auto-denied',
+            seen.has(marker) ? 'cascade' : 'directly-denied',
           ])));
-          expect(messagesOfType((await client.getMessages(chatId)).messages, 'permission-cancelled')).toEqual([]);
+          const ids = visible.map(row => row.permissionOccurrenceId).sort();
+          expect(await pendingRequests(client, chatId)).toEqual([]);
+          expect(messagesOfType(rowsWhileHeld, 'permission-cancelled').map(row => row.permissionOccurrenceId).sort()).toEqual(ids);
+          const heldTranscript = await client.getMessages(chatId);
+          expect(messagesOfType(heldTranscript.messages, 'permission-cancelled').map(row => row.permissionOccurrenceId).sort()).toEqual(ids);
+          expect(messagesOfType(heldTranscript.messages, 'permission-resolved')).toEqual([]);
 
           held.release();
+          const replacement = await client.waitForTransientPermission(chatId, row => approvalMarker(row.message) === refill,
+            { ...WAIT, afterIndex: cursor });
+          expect((await pendingRequests(client, chatId)).map(row => row.permissionOccurrenceId))
+            .toEqual([replacement.permissionOccurrenceId]);
+          expect(await client.sendPermissionDecision({
+            clientRequestId: crypto.randomUUID(), chatId,
+            permissionOccurrenceId: replacement.permissionOccurrenceId, allow: true, alwaysAllow: false,
+          })).toMatchObject({ status: 'accepted' });
           await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
           const transcript = await client.getMessages(chatId);
-          const ids = visible.map(row => row.permissionOccurrenceId).sort();
+          const requested = [...ids, replacement.permissionOccurrenceId].sort();
           expect(messagesOfType(transcript.messages, 'permission-request').map(row => row.permissionOccurrenceId).sort())
-            .toEqual(ids);
+            .toEqual(requested);
           expect(messagesOfType(transcript.messages, 'permission-cancelled').map(row => row.permissionOccurrenceId).sort())
             .toEqual(ids);
-          expect(messagesOfType(transcript.messages, 'permission-resolved')).toEqual([]);
+          expect(messagesOfType(transcript.messages, 'permission-resolved')).toEqual([
+            expect.objectContaining({ permissionOccurrenceId: replacement.permissionOccurrenceId, allowed: true }),
+          ]);
+          expect(messagesOfType(transcript.messages, 'tool-result').find(row => row.toolId === 'call_refill_approval'))
+            .toMatchObject({ isError: false });
           expect(messagesOfType(transcript.messages, 'permission-expired')).toEqual([]);
           expect(await pendingRequests(client, chatId)).toEqual([]);
           expectNotice(transcript.messages);
           const rows = broadcastRows(client, chatId, cursor);
-          expect(messagesOfType(rows, 'permission-request').map(row => row.permissionOccurrenceId).sort()).toEqual(ids);
+          expect(messagesOfType(rows, 'permission-request').map(row => row.permissionOccurrenceId).sort()).toEqual(requested);
           expect(messagesOfType(rows, 'permission-cancelled').map(row => row.permissionOccurrenceId).sort()).toEqual(ids);
           expect(messagesOfType(rows, 'permission-expired')).toEqual([]);
           expectNotice(rows);
         } finally {
           held.release();
         }
-      }, {
-        ...environment,
-        async prepareWorkspace(dirs) {
-          await environment.prepareWorkspace(dirs);
-          const tools = join(openCodePaths(dirs).globalConfig, 'tools');
-          await mkdir(tools, { recursive: true });
-          await writeFile(join(tools, 'parallel_approvals.js'), `
-export default {
-  description: 'Request concurrent approvals without running commands.',
-  args: {},
-  async execute(_args, context) {
-    const markers = ${JSON.stringify(markers)};
-    const results = await Promise.all(markers.map(async (marker) => {
-      try {
-        await context.ask({ permission: 'bash', patterns: [marker], always: [], metadata: { command: marker } });
-        return [marker, 'allowed'];
-      } catch (error) {
-        return [marker, String(error).includes('User denied tool use') ? 'auto-denied' : 'cascade'];
-      }
-    }));
-    return JSON.stringify(Object.fromEntries(results));
-  },
-};
-`);
-        },
-      });
+      }, withApprovalTools(environment, { parallel_approvals: markers, refill_approval: [refill] }));
     } finally {
       held.release();
     }

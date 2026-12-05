@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { PermissionDecisionPayload } from '@garcon/contract/chat-command-contracts';
 import { errorMessage } from '@garcon/server-agent-common/lib/errors';
 import type { AgentRuntimeOperation } from '@garcon/server-agent-common/execution/runtime-events';
+import { AgentCallError } from '@garcon/server-agent-interface';
 import type {
   OpenCodeOperationEventSource,
   OpenCodeOperationRoute,
@@ -13,6 +14,7 @@ import {
 import { convertOpencodePermissionTool } from './permission-tool-converter.js';
 import {
   isOpenCodeNotFoundResult,
+  openCodeResultStatus,
   throwOpenCodeResultError,
   withOpenCodeRequestScope,
 } from './sdk-result.js';
@@ -100,8 +102,10 @@ interface PendingOpenCodePermission {
   readonly permissionOccurrenceId: string;
   readonly originalRequestId: string;
   readonly agentSessionId: string;
+  readonly nativeSessionId: string | undefined;
   readonly directory?: string;
   readonly operation: AgentRuntimeOperation;
+  answer: 'pending' | 'answering' | { readonly replyReason: string };
 }
 
 type OpenCodeDecisionControllerOptions = OpenCodeQuestionControllerOptions;
@@ -150,12 +154,15 @@ export class OpenCodeDecisionController {
       return true;
     }
     const permissionOccurrenceId = crypto.randomUUID();
+    const nativeSessionId: unknown = event.properties?.sessionID;
     const pending: PendingOpenCodePermission = {
       permissionOccurrenceId,
       originalRequestId: permission.requestId,
       agentSessionId: route.sessionId,
+      nativeSessionId: typeof nativeSessionId === 'string' ? nativeSessionId : undefined,
       directory: route.directory,
       operation: route.turn.operation,
+      answer: 'pending',
     };
     this.#pending.add(pending);
     const requestedTool = convertOpencodePermissionTool(
@@ -180,22 +187,41 @@ export class OpenCodeDecisionController {
     return true;
   }
 
+  handleReply(event: SSEEvent): void {
+    const nativeSessionId: unknown = event.properties?.sessionID;
+    const requestId: unknown = event.properties?.requestID;
+    if (typeof nativeSessionId !== 'string' || typeof requestId !== 'string') return;
+    const reply: unknown = event.properties?.reply;
+    const reason = reply === 'reject' || reply === 'always' || reply === 'once'
+      ? `provider-replied-${reply}` : 'cancelled';
+    for (const pending of this.#pending) {
+      if (pending.nativeSessionId !== nativeSessionId || pending.originalRequestId !== requestId) continue;
+      if (pending.answer === 'pending') this.#cancel(pending, reason);
+      else if (pending.answer === 'answering') pending.answer = { replyReason: reason };
+      return;
+    }
+  }
+
+  #cancel(pending: PendingOpenCodePermission, reason: string): void {
+    if (!this.#pending.delete(pending)) return;
+    this.options.publish(pending.agentSessionId, pending.operation, {
+      type: 'permission',
+      runId: pending.operation.runId,
+      lifecycle: {
+        kind: 'cancelled',
+        permissionOccurrenceId: pending.permissionOccurrenceId,
+        reason,
+      },
+    });
+  }
+
   cancelForSession(
     agentSessionId: string,
     reason: 'cancelled' | 'session-complete' | 'aborted',
   ): void {
     for (const pending of [...this.#pending]) {
       if (pending.agentSessionId !== agentSessionId) continue;
-      this.#pending.delete(pending);
-      this.options.publish(agentSessionId, pending.operation, {
-        type: 'permission',
-        runId: pending.operation.runId,
-        lifecycle: {
-          kind: 'cancelled',
-          permissionOccurrenceId: pending.permissionOccurrenceId,
-          reason,
-        },
-      });
+      this.#cancel(pending, reason);
     }
     this.#questions.cancelForSession(agentSessionId, reason);
   }
@@ -242,25 +268,41 @@ export class OpenCodeDecisionController {
     pending: PendingOpenCodePermission,
     decision: Pick<PermissionDecisionPayload, 'allow' | 'alwaysAllow'>,
   ): Promise<void> {
-    if (!this.#pending.has(pending)) {
-      throw new Error('OpenCode permission occurrence is no longer pending');
+    if (!this.#pending.has(pending) || pending.answer !== 'pending') {
+      throw new AgentCallError('rejected', 'OpenCode permission occurrence is no longer pending');
     }
+    // OpenCode publishes the stream reply before completing the HTTP request.
+    pending.answer = 'answering';
     const allow = Boolean(decision?.allow);
     const reply = mapPermissionDecision(decision);
-    const client = await this.options.getClient();
-    const result = await this.options.runScopedRequest(
-      'OpenCode permission reply',
-      { directory: pending.directory },
-      (signal, requestScope) => client.permission.reply(
-        withOpenCodeRequestScope({
-          requestID: pending.originalRequestId,
-          reply,
-          message: allow ? undefined : 'User denied tool use',
-        }, requestScope),
-        { signal },
-      ),
-    );
-    throwOpenCodeResultError(result, 'OpenCode permission reply failed');
-    this.#pending.delete(pending);
+    let dispatched = false;
+    try {
+      const client = await this.options.getClient();
+      dispatched = true;
+      const result = await this.options.runScopedRequest(
+        'OpenCode permission reply',
+        { directory: pending.directory },
+        (signal, requestScope) => client.permission.reply(
+          withOpenCodeRequestScope({
+            requestID: pending.originalRequestId,
+            reply,
+            message: allow ? undefined : 'User denied tool use',
+          }, requestScope),
+          { signal },
+        ),
+      );
+      if (openCodeResultStatus(result) === 404) {
+        this.#cancel(pending, this.#observedReplyReason(pending) ?? 'cancelled');
+        throw new AgentCallError('rejected', 'OpenCode permission occurrence is no longer pending');
+      }
+      throwOpenCodeResultError(result, 'OpenCode permission reply failed');
+    } finally {
+      if (!dispatched && pending.answer === 'answering') pending.answer = 'pending';
+      else this.#pending.delete(pending);
+    }
+  }
+
+  #observedReplyReason(pending: PendingOpenCodePermission): string | undefined {
+    return typeof pending.answer === 'object' ? pending.answer.replyReason : undefined;
   }
 }
