@@ -697,6 +697,7 @@ pub fn describe(event: AgentRuntimeEvent) -> Value {
             }),
         },
         AgentRuntimeEvent::Steerable => json!({ "type": "steerable" }),
+        AgentRuntimeEvent::PublicationGap => json!({ "type": "publication-gap" }),
         AgentRuntimeEvent::Session { .. } => json!({ "type": "session" }),
         AgentRuntimeEvent::Notice { .. } => json!({ "type": "notice" }),
         AgentRuntimeEvent::Permission { .. } => json!({ "type": "permission" }),
