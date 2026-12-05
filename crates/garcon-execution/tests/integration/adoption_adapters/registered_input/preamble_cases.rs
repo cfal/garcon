@@ -402,18 +402,21 @@ async fn checks_input_identity_without_executor_inventory() {
             assert!(
                 adapter
                     .has_matching_input(CHAT, &message, &options)
+                    .await
                     .unwrap()
             );
             let (_, unknown) = input("missing", &message.content);
             assert!(
                 !adapter
                     .has_matching_input(CHAT, &message, &unknown)
+                    .await
                     .unwrap()
             );
             let (changed, _) = input("accepted", "changed input");
             assert!(
                 adapter
                     .has_matching_input(CHAT, &changed, &options)
+                    .await
                     .is_err()
             );
             assert!(lookups.borrow().is_empty());

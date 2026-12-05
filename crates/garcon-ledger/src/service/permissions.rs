@@ -452,9 +452,15 @@ impl TranscriptLedgerService {
                 #[cfg(feature = "test-support")]
                 {
                     let mut armed = self.producers.fail_permission_restore.borrow_mut();
-                    if armed.as_ref().is_some_and(|control| control == &claim.control()) {
+                    if armed
+                        .as_ref()
+                        .is_some_and(|control| control == &claim.control())
+                    {
                         armed.take();
-                        return Err(std::io::Error::other("Synthetic failure reading permission restoration view").into());
+                        return Err(std::io::Error::other(
+                            "Synthetic failure reading permission restoration view",
+                        )
+                        .into());
                     }
                 }
                 self.current_view_id(&claim.chat_id)
@@ -468,7 +474,9 @@ impl TranscriptLedgerService {
 
     #[cfg(feature = "test-support")]
     pub fn fail_next_permission_restore_read_for_test(&self, control: RetiredPermissionControl) {
-        self.producers.fail_permission_restore.replace(Some(control));
+        self.producers
+            .fail_permission_restore
+            .replace(Some(control));
     }
 
     pub fn retire_permission_resolution(&self, claim: &Rc<PermissionResolutionClaim>) {

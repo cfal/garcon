@@ -11,9 +11,7 @@ use garcon_base::{
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{contain_sync, defer},
 };
-use garcon_ledger::{
-    store::{LedgerKey, TranscriptLedgerStore, in_ledger_callback},
-};
+use garcon_ledger::store::{LedgerKey, TranscriptLedgerStore, in_ledger_callback};
 
 use crate::{
     chat_execution_control_operations::{
@@ -32,8 +30,8 @@ use crate::{
     turn_identity::TurnCommandType,
     types::{
         AgentTurnRunnerPort, DrainSuppressionReason, ExecutionOperationResult,
-        LocalExecutionFuture, ProjectAdmissionPort, QueuedAttachmentAdmissionPort,
-        PreparedTurnLedger, execution_turn_identity,
+        LocalExecutionFuture, PreparedTurnLedger, ProjectAdmissionPort,
+        QueuedAttachmentAdmissionPort, execution_turn_identity,
     },
 };
 
@@ -194,7 +192,10 @@ pub struct QueueDrainLedger {
 }
 
 impl QueueDrainLedger {
-    pub fn capture(ledger: Rc<TranscriptLedgerStore>, chat: &str) -> ExecutionOperationResult<Self> {
+    pub fn capture(
+        ledger: Rc<TranscriptLedgerStore>,
+        chat: &str,
+    ) -> ExecutionOperationResult<Self> {
         let key = ledger.capture_chat_key(chat)?;
         Ok(Self { ledger, key })
     }
@@ -319,22 +320,34 @@ impl QueueDrainer {
                     Box::new(|| {
                         Box::pin(controls.dequeue_next_turn(
                             chat_id,
-                            Box::new(|input| in_ledger_callback(|| {
-                                let result =
-                                    self.admit_dequeue(chat_id, input, &mut options, &mut admission)?;
-                                if !matches!(result, DequeuedTurnAdmission::Discarded)
-                                    && let (Some(ledger), Some(pin)) = (ledger, pin.take())
-                                {
-                                    let view = ledger.ledger.current_view_for_pin(&ledger.key, &pin)?
-                                        .ok_or_else(|| format!("Admitted queue input has no view for {chat_id}"))?;
-                                    prepared = Some(PreparedTurnLedger {
-                                        key: ledger.key.clone(),
-                                        pin,
-                                        view: view.view_id,
-                                    });
-                                }
-                                Ok(result)
-                            })),
+                            Box::new(|input| {
+                                in_ledger_callback(|| {
+                                    let result = self.admit_dequeue(
+                                        chat_id,
+                                        input,
+                                        &mut options,
+                                        &mut admission,
+                                    )?;
+                                    if !matches!(result, DequeuedTurnAdmission::Discarded)
+                                        && let (Some(ledger), Some(pin)) = (ledger, pin.take())
+                                    {
+                                        let view = ledger
+                                            .ledger
+                                            .current_view_for_pin(&ledger.key, &pin)?
+                                            .ok_or_else(|| {
+                                                format!(
+                                                    "Admitted queue input has no view for {chat_id}"
+                                                )
+                                            })?;
+                                        prepared = Some(PreparedTurnLedger {
+                                            key: ledger.key.clone(),
+                                            pin,
+                                            view: view.view_id,
+                                        });
+                                    }
+                                    Ok(result)
+                                })
+                            }),
                         ))
                     }),
                 )
@@ -545,7 +558,8 @@ impl QueueDrainer {
         }
         finalization.settle(QueuedTurnFinalizationOutcome::Committed);
         attempt.mark_launching();
-        self.run_entry(chat_id, input, options, &attempt, prepared).await
+        self.run_entry(chat_id, input, options, &attempt, prepared)
+            .await
     }
 
     async fn run_entry(

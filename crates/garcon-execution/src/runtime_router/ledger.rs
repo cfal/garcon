@@ -41,7 +41,10 @@ impl RouterPermissionClaim for PermissionClaim {
         self: Box<Self>,
         decision: PermissionDecisionPayload,
     ) -> ExecutionOperationResult<()> {
-        in_ledger_callback(|| self.ledger.complete_permission_resolution(&self.claim, decision))?;
+        in_ledger_callback(|| {
+            self.ledger
+                .complete_permission_resolution(&self.claim, decision)
+        })?;
         Ok(())
     }
 }

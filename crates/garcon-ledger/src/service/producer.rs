@@ -136,10 +136,7 @@ impl TranscriptLedgerService {
         self.store.ensure_open_pinned(key).await
     }
 
-    pub async fn probe_existing_pinned(
-        &self,
-        key: &LedgerKey,
-    ) -> LedgerResult<Option<LedgerPin>> {
+    pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
         self.store.probe_existing_pinned(key).await
     }
 
@@ -194,22 +191,24 @@ impl TranscriptLedgerService {
         let weak = Rc::downgrade(self);
         let closing_service = weak.clone();
         let lease = ProducerLease::with_disposition(
-            move |lease, event, settled| in_ledger_callback(|| {
-                let service = weak.upgrade().ok_or(TranscriptSinkClosedError)?;
-                if !service.current_producer(&chat, lease) {
-                    return Err(TranscriptSinkClosedError.into());
-                }
-                let _pin = publishing_pin.upgrade().ok_or(TranscriptSinkClosedError)?;
-                match service.publish(&chat, &view_id, &owner, event, settled) {
-                    Err(error) if is_fenced(error.as_ref()) => {
-                        if let Some(run_id) = service.active_run_id(&chat) {
-                            service.abandon_run(&chat, &run_id)?;
-                        }
-                        Err(error)
+            move |lease, event, settled| {
+                in_ledger_callback(|| {
+                    let service = weak.upgrade().ok_or(TranscriptSinkClosedError)?;
+                    if !service.current_producer(&chat, lease) {
+                        return Err(TranscriptSinkClosedError.into());
                     }
-                    result => result,
-                }
-            }),
+                    let _pin = publishing_pin.upgrade().ok_or(TranscriptSinkClosedError)?;
+                    match service.publish(&chat, &view_id, &owner, event, settled) {
+                        Err(error) if is_fenced(error.as_ref()) => {
+                            if let Some(run_id) = service.active_run_id(&chat) {
+                                service.abandon_run(&chat, &run_id)?;
+                            }
+                            Err(error)
+                        }
+                        result => result,
+                    }
+                })
+            },
             move |lease| {
                 let _pin = pin;
                 if let Some(service) = closing_service.upgrade() {

@@ -113,7 +113,8 @@ impl Turns {
                     connection_cache_size: Some(1),
                     ..Default::default()
                 },
-            ).unwrap(),
+            )
+            .unwrap(),
         );
         let key = store.register_chat_key(CHAT).unwrap();
         let pin = store.ensure_open_pinned(&key).await.unwrap();
