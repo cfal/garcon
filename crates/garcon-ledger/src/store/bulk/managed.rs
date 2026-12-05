@@ -239,7 +239,7 @@ impl Stage {
                 async move {
                     match job.await {
                         Ok((entry, result)) => {
-                            store.finish_staging_return(ticket, entry, result).map(Some)
+                            store.finish_fenced_return(ticket, entry, result).map(Some)
                         }
                         Err(error) => store.finish_return_lost(ticket, error).map(|()| None),
                     }

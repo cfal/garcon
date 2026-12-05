@@ -463,7 +463,7 @@ impl TranscriptLedgerStore {
         Err(failure.fenced(chat_id))
     }
 
-    pub(in crate::store) fn finish_staging_return<T>(
+    pub(in crate::store) fn finish_fenced_return<T>(
         &self,
         ticket: CheckoutTicket,
         entry: ConnectionEntry,

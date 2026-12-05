@@ -448,7 +448,14 @@ async fn full_sql_failure_returns_the_writer_into_the_terminal_delete_fence() {
             let mut close = store.hold_next_physical_close_for_test("target").unwrap();
             held.release();
             let full_error = timeout(WAIT, full).await.unwrap().unwrap_err();
-            assert!(full_error.is::<crate::sqlite_operations::QueryFailure>());
+            assert!(matches!(
+                full_error.downcast_ref(),
+                Some(crate::errors::LedgerError::Fenced { .. })
+            ));
+            assert_eq!(
+                crate::errors::safe_fence_diagnostic(full_error.as_ref()).cause_code,
+                "SQLITE_AUTH",
+            );
             timeout(WAIT, close.entered()).await.unwrap().unwrap();
             assert_retired(&store, &key);
             close.release();
