@@ -317,7 +317,11 @@ impl TerminalReturn {
             .borrow_mut()
             .complete_return(reservation, ControlWork::TerminalReturn(result.clone()));
         if let Err(rejected) = offered {
-            return Err(producer_refusal(rejected.reason));
+            // This return retires owner state, not the terminal already registered in Q1.
+            return match rejected.reason {
+                super::Refusal::Stale | super::Refusal::Fenced | super::Refusal::Sealed => Ok(()),
+                reason => Err(producer_refusal(reason)),
+            };
         }
         self.owner.slot.wake.notify_one();
         self.owner.pump();

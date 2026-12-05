@@ -19,6 +19,7 @@ use super::{transcript_publication::Browser, *};
 
 mod inline_order;
 mod shutdown;
+mod terminal_return;
 
 const OTHER: &str = "2222222222222222";
 const STOP: &str = "stop-queued-behind-owner";

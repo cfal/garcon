@@ -60,10 +60,10 @@ use garcon_interface::{
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
-        AgentLifecycle, AgentMigration, AgentSteerFailureOutcome, AgentSteerRequest,
-        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
-        AgentSteering, AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
-        AgentTranslateLegacySettingsRequest,
+        AgentLifecycle, AgentLiteralExecution, AgentMigration, AgentSteerFailureOutcome,
+        AgentSteerRequest, AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind,
+        AgentSteerTargetRequest, AgentSteering, AgentTranslateLegacyModelRequest,
+        AgentTranslateLegacyNativeSessionRequest, AgentTranslateLegacySettingsRequest,
     },
     terminals::ExecutionTerminalService,
     transcript::AgentNativeSessionRef,
@@ -145,7 +145,13 @@ impl Local {
                 },
                 configuration: vec![],
             },
-            literal_execution: None,
+            literal_execution: provider
+                .literal_execution
+                .get()
+                .then(|| AgentLiteralExecution {
+                    selection_label: "Synthetic format".into(),
+                    input_format_by_model: json!({(MODEL): "plain"}).into(),
+                }),
             attachments: None,
             execution: provider.clone(),
             producers: provider.clone(),
@@ -406,6 +412,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) start_terminal_outcome: Cell<Option<AgentRunOutcome>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) held_terminal: Cell<Option<oneshot::Sender<HeldRun>>>,
+    pub(super) literal_execution: Cell<bool>,
     pub(super) raw_ingress: RefCell<Option<Rc<RawIngress>>>,
     pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,

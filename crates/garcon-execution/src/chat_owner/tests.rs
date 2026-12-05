@@ -28,6 +28,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::row_workflow::{CHAT_LIMIT, CLI_ROW_VIEW_ID_MAX_BYTES, WORKSPACE_LIMIT};
 
+mod return_authority;
+
 const CHAT: &str = "1000000000000001";
 const SERVER: &str = "synthetic-owner-server";
 
