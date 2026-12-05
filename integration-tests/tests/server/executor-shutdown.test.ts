@@ -99,7 +99,6 @@ test.skipIf(process.platform === 'win32')('shutdown does not wait for automatic 
     const { client, dirs, garcon } = fixture;
     const revisionIs = (version: number) => (event: PrimaryWsServerMessage): event is SettingsChangedMessage =>
       event.type === 'settings-changed' && event.settings.version === version;
-    await client.waitForEvent(revisionIs(fixture.setupSettingsVersion), 'initial settings revision');
     const settingsMark = client.markEvents();
     const saved = await client.updateSettings({ ui: { chatTitle: { enabled: true } } });
     expect(saved.settings.version).toBe(fixture.setupSettingsVersion + 1);

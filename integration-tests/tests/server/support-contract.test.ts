@@ -2118,7 +2118,7 @@ describe('startup preferences observation', () => {
         child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
       ]);
       expect(status, stdout + stderr).toBe(0);
-      expect(stderr).toContain('4 pass');
+      expect(stderr).toContain('5 pass');
     } finally {
       await rm(trace, { recursive: true, force: true });
     }

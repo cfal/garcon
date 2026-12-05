@@ -17,6 +17,7 @@ import {
   DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID,
   type AgentId,
 } from '../../contract/agents.js';
+import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import { FakeAnthropicServer } from './fake-anthropic-server.js';
 import { FakeOpenAiServer } from './fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from './fake-openai-responses-server.js';
@@ -432,6 +433,7 @@ export class IntegrationFixture {
       } satisfies DirectTestAgents;
       const titleAgent = directAgents[options.chatTitleAgent ?? 'openAi'];
       const hasExplicitTitleAgent = options.chatTitleAgent !== undefined;
+      const setupCursor = client.markEvents();
       const setup = await client.updateSettings({
         ui: {
           chatTitle: options.chatTitleEnabled || hasExplicitTitleAgent ? {
@@ -446,6 +448,12 @@ export class IntegrationFixture {
           } : { enabled: false },
         },
       });
+      await client.waitForEvent(
+        (event): event is SettingsChangedMessage => event.type === 'settings-changed'
+          && event.settings.version === setup.settings.version,
+        `fixture setup settings revision ${setup.settings.version} on the primary socket`,
+        { afterIndex: setupCursor },
+      );
       return new IntegrationFixture({
         dirs,
         executionDirs,
