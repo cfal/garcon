@@ -233,6 +233,8 @@ impl TranscriptLedgerStore {
         };
         let joined = CancellationToken::new();
         admission.0.joined.replace(Some(joined.clone()));
+        #[cfg(feature = "test-support")]
+        let (send_io, receive_io) = std::sync::mpsc::channel();
         let worker = tokio::task::spawn_blocking(move || {
             if token.is_cancelled() {
                 return Err(ReadOutcomeError::Replaced);
@@ -248,18 +250,32 @@ impl TranscriptLedgerStore {
             }
             #[cfg(feature = "test-support")]
             let mut between_pages = between_pages;
-            read_ledger_run_outcome(&path, &view_name, before_ordinal, &token, || {
+            read_ledger_run_outcome(
+                &path,
+                &view_name,
+                before_ordinal,
+                &token,
                 #[cfg(feature = "test-support")]
-                if let Some((entered, release)) = between_pages.take() {
-                    let _ = entered.send(());
-                    let _ = release.blocking_recv();
-                }
-            })
+                |db| {
+                    use crate::storage_gate::{IoKind, enter_io};
+                    if let Some(operation) = enter_io(IoKind::ActivityBetweenPages, db) {
+                        let _ = send_io.send(operation);
+                    }
+                    if let Some((entered, release)) = between_pages.take() {
+                        let _ = entered.send(());
+                        let _ = release.blocking_recv();
+                    }
+                },
+            )
         });
         // The join belongs to the store's drain, not to the request polling it.
         let (send, receive) = oneshot::channel();
         tokio::spawn(async move {
             let result = worker.await;
+            #[cfg(feature = "test-support")]
+            for operation in receive_io.try_iter() {
+                operation.finish(true);
+            }
             drop(permit);
             joined.cancel();
             let _ = send.send(result);
@@ -357,7 +373,7 @@ fn read_ledger_run_outcome(
     view_id: &str,
     before_ordinal: u64,
     token: &CancellationToken,
-    mut between_pages: impl FnMut(),
+    #[cfg(feature = "test-support")] mut between_pages: impl FnMut(&Connection),
 ) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     #[cfg(feature = "test-support")]
@@ -384,7 +400,8 @@ fn read_ledger_run_outcome(
             OutcomePage::Done(outcome) => return Ok(outcome),
             OutcomePage::More(cursor) => before = cursor,
         }
-        between_pages();
+        #[cfg(feature = "test-support")]
+        between_pages(&db);
     }
 }
 
