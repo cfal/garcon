@@ -1,0 +1,318 @@
+use std::{error::Error, fmt, io, rc::Rc, sync::Arc};
+
+use garcon_base::{
+    domain_error::{DomainError, DomainErrorKind},
+    errors::{DiagnosticError, ErrorMetadata, NamedError, SharedDiagnosticError, error_metadata},
+    executor_disconnect::ExecutorSessionLostError,
+    path_boundary::{ProjectBoundaryError, ProjectPathError},
+    ticket_error::TicketDomainError,
+};
+use garcon_contract::{
+    error_codes::ErrorCode,
+    git_error::GitServiceError,
+    terminal_error::TerminalError,
+    tickets::{Ticket, TicketComment, TicketErrorCode},
+};
+use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationError},
+    model_discovery_error::ModelDiscoveryUnavailableError,
+};
+
+/// Carries the operation's error, without carrying its thread-affine sources.
+#[derive(Debug)]
+pub struct OwnedExecutorError(Box<dyn Error + Send + Sync>);
+
+impl OwnedExecutorError {
+    pub fn from_local(error: Box<dyn Error>) -> Self {
+        macro_rules! retain {
+            ($error:expr, $ty:ty) => {
+                match $error.downcast::<$ty>() {
+                    Ok(error) => return Self(error),
+                    Err(error) => error,
+                }
+            };
+        }
+        let error = match error.downcast::<DomainError>() {
+            Ok(error) => {
+                let DomainError {
+                    code,
+                    message,
+                    status,
+                    retryable,
+                    kind,
+                    cause,
+                } = *error;
+                return Self(Box::new(OwnedDomain {
+                    code,
+                    message,
+                    status,
+                    retryable,
+                    kind,
+                    cause: cause.map(Self::from_local),
+                }));
+            }
+            Err(error) => error,
+        };
+        let error = match error.downcast::<TicketDomainError>() {
+            Ok(error) => {
+                return Self(Box::new(OwnedTicket {
+                    message: error.message.clone(),
+                    code: error.code,
+                    current_ticket: error.current_ticket,
+                    current_comment: error.current_comment,
+                }));
+            }
+            Err(error) => error,
+        };
+        let error = retain!(error, AgentCallError);
+        let error = retain!(error, AgentIntegrationError);
+        let error = retain!(error, ExecutorSessionLostError);
+        let error = retain!(error, NamedError);
+        let error = retain!(error, ModelDiscoveryUnavailableError);
+        let error = retain!(error, ProjectBoundaryError);
+        let error = retain!(error, ProjectPathError);
+        let error = retain!(error, GitServiceError);
+        let error = retain!(error, TerminalError);
+        let error = retain!(error, io::Error);
+        if let Some(cause) = error
+            .downcast_ref::<SharedDiagnosticError>()
+            .and_then(Error::source)
+            .and_then(|source| source.downcast_ref::<SharedCause>())
+        {
+            return Self(Box::new(SharedCause(cause.0.clone())));
+        }
+        Self(Box::new(DiagnosticSnapshot::capture(error.as_ref(), 16)))
+    }
+
+    /// Restores concrete errors used by the existing service and HTTP mappings.
+    pub fn into_local(self) -> Box<dyn Error> {
+        let error = match self.0.downcast::<OwnedDomain>() {
+            Ok(error) => {
+                let OwnedDomain {
+                    code,
+                    message,
+                    status,
+                    retryable,
+                    kind,
+                    cause,
+                } = *error;
+                return Box::new(DomainError {
+                    code,
+                    message,
+                    status,
+                    retryable,
+                    kind,
+                    cause: cause.map(Self::into_local),
+                });
+            }
+            Err(error) => error,
+        };
+        let error = match error.downcast::<OwnedTicket>() {
+            Ok(error) => {
+                let OwnedTicket {
+                    message,
+                    code,
+                    current_ticket,
+                    current_comment,
+                } = *error;
+                return Box::new(TicketDomainError::new(
+                    code,
+                    message,
+                    current_ticket,
+                    current_comment,
+                ));
+            }
+            Err(error) => error,
+        };
+        let error = match error.downcast::<SharedCause>() {
+            Ok(cause) => return Box::new(cause.0.shared_reason()),
+            Err(error) => error,
+        };
+        match error.downcast::<DiagnosticSnapshot>() {
+            Ok(error) => Box::new(SharedDiagnosticError::from_diagnostic(*error)),
+            Err(error) => error,
+        }
+    }
+
+    pub(super) fn delivery(outcome: AgentDeliveryOutcome, message: &'static str) -> Self {
+        Self(Box::new(AgentCallError::new(outcome, message)))
+    }
+
+    pub(super) fn shared_reason(self: &Arc<Self>) -> SharedDiagnosticError {
+        let error = self.0.as_ref();
+        let metadata = if let Some(error) = error.downcast_ref::<OwnedDomain>() {
+            ErrorMetadata::coded(error.kind.name(), error.code.as_str())
+        } else if let Some(error) = error.downcast_ref::<OwnedTicket>() {
+            ErrorMetadata::coded(
+                TicketDomainError::NAME,
+                ErrorCode::from(error.code).as_str(),
+            )
+        } else if let Some(error) = error.downcast_ref::<DiagnosticSnapshot>() {
+            error.diagnostic_metadata()
+        } else {
+            error_metadata(error)
+        };
+        let source: Rc<dyn Error> = match error.downcast_ref::<NamedError>() {
+            Some(error) => Rc::new(NamedError {
+                name: error.name.clone(),
+                code: error.code.clone(),
+                message: error.message.clone(),
+            }),
+            None => Rc::new(SharedCause(self.clone())),
+        };
+        SharedDiagnosticError::new(source, metadata)
+    }
+}
+
+impl fmt::Display for OwnedExecutorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl Error for OwnedExecutorError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.source()
+    }
+}
+
+#[derive(Debug)]
+struct SharedCause(Arc<OwnedExecutorError>);
+
+impl fmt::Display for SharedCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl Error for SharedCause {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(self.0.as_ref().0.as_ref())
+    }
+}
+
+#[derive(Debug)]
+struct OwnedDomain {
+    code: ErrorCode,
+    message: String,
+    status: u16,
+    retryable: bool,
+    kind: DomainErrorKind,
+    cause: Option<OwnedExecutorError>,
+}
+
+#[derive(Debug)]
+struct OwnedTicket {
+    message: String,
+    code: TicketErrorCode,
+    current_ticket: Option<Ticket>,
+    current_comment: Option<TicketComment>,
+}
+
+#[derive(Debug)]
+struct DiagnosticSnapshot {
+    named: NamedError,
+    cause: Option<Box<Self>>,
+}
+
+impl DiagnosticSnapshot {
+    fn capture(error: &(dyn Error + 'static), depth: u8) -> Self {
+        let metadata = error_metadata(error);
+        Self {
+            named: NamedError {
+                name: metadata.name.into(),
+                code: metadata.code.map(str::to_owned),
+                message: error.to_string(),
+            },
+            cause: (depth > 0)
+                .then(|| error.source())
+                .flatten()
+                .map(|cause| Box::new(Self::capture(cause, depth - 1))),
+        }
+    }
+}
+
+impl fmt::Display for DiagnosticSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.named.fmt(f)
+    }
+}
+impl Error for DiagnosticSnapshot {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.cause.as_deref().map(|error| error as &dyn Error)
+    }
+}
+impl DiagnosticError for DiagnosticSnapshot {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        self.named.diagnostic_metadata()
+    }
+}
+
+macro_rules! message_error {
+    ($type:ty) => {
+        impl fmt::Display for $type {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.message)
+            }
+        }
+    };
+}
+message_error!(OwnedDomain);
+message_error!(OwnedTicket);
+impl Error for OwnedDomain {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.cause
+            .as_ref()
+            .map(|cause| cause.0.as_ref() as &dyn Error)
+    }
+}
+impl Error for OwnedTicket {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::project_resolution::ProjectUnavailableReason;
+
+    #[test]
+    fn domain_errors_keep_http_status_subtype_and_their_named_cause() {
+        fn send_sync<T: Send + Sync>() {}
+        send_sync::<OwnedExecutorError>();
+        for status in [404, 409, 413, 422] {
+            let mut error = DomainError::new_project_unavailable(
+                "/checkout",
+                ProjectUnavailableReason::NotFound,
+            );
+            error.status = status;
+            error.retryable = status == 409;
+            let kind = error.kind.clone();
+            let message = error.message.clone();
+            let error = error.with_cause(Box::new(NamedError {
+                name: "AbortError".into(),
+                code: Some("USER_STOP".into()),
+                message: "Stopped".into(),
+            }));
+            let error = OwnedExecutorError::from_local(Box::new(error)).into_local();
+            let error = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(
+                (error.code, error.status, error.retryable),
+                (ErrorCode::PROJECT_UNAVAILABLE, status, status == 409)
+            );
+            assert_eq!(
+                (error.message.as_str(), &error.kind),
+                (message.as_str(), &kind)
+            );
+            let cause = error
+                .source()
+                .unwrap()
+                .downcast_ref::<NamedError>()
+                .unwrap();
+            assert_eq!(
+                (
+                    cause.name.as_str(),
+                    cause.code.as_deref(),
+                    cause.message.as_str()
+                ),
+                ("AbortError", Some("USER_STOP"), "Stopped")
+            );
+        }
+    }
+}

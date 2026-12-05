@@ -10,10 +10,13 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-controller.workspace = true
 garcon-executor.workspace = true
 garcon-interface.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc.workspace = true
