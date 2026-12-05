@@ -267,6 +267,10 @@ jobs:
           evidence="$RUNNER_TEMP/storage-gate-evidence"
           workspace="$RUNNER_TEMP/storage-direct-bind-workspace"
           mkdir "$workspace"
+          findmnt --target "$RUNNER_TEMP/storage-direct-workspace" --output SOURCE,MAJ:MIN,FSTYPE,TARGET,OPTIONS \
+            > "$evidence/storage-direct-native-findmnt.txt" 2>&1 || echo '::warning::Could not read the native SQLite measurement mount'
+          findmnt --target "$workspace" --output SOURCE,MAJ:MIN,FSTYPE,TARGET,OPTIONS \
+            > "$evidence/storage-direct-bind-source-findmnt.txt" 2>&1 || echo '::warning::Could not read the bind-source SQLite measurement mount'
           cargo test --locked --release -p garcon-controller --lib --no-run --message-format=json > "$RUNNER_TEMP/direct-build.jsonl"
           mapfile -t binaries < <(jq -r 'select(.reason == "compiler-artifact" and .target.name == "garcon_controller" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/direct-build.jsonl")
           test "${#binaries[@]}" -eq 1
@@ -282,6 +286,38 @@ jobs:
             2>&1 | tee "$evidence/storage-direct-bind.log"
           jq -e '.complete and (.rounds | length == 12) and .metadata.storageContext == "container-bind" and .metadata.bindMount != null' \
             "$evidence/storage-direct-bind.json"
+      - name: Measure warm inline history scans
+        if: >-
+          inputs.capture && inputs.capture-direct && inputs.score-serving &&
+          inputs.lifecycle-stops == 'all' && inputs.inline-control == 'none' &&
+          inputs.lifecycle-inline-control == ''
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then scratch=$(cygpath -u "$scratch"); fi
+          log="$scratch/storage-gate-evidence/storage-inline-history-scans.log"
+          export CARGO_TERM_COLOR=never
+          if ! cargo test --locked --release -p garcon-ledger --lib input_composition::measurement::measure_literal_history_scans \
+            -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"; then
+            echo '::warning::Warm inline history scan test failed; see storage-inline-history-scans.log'
+            exit 1
+          fi
+          if ! awk '
+            BEGIN {
+              ms = "[0-9]+[.][0-9][0-9][0-9]"
+              triple = "\\(" ms ", " ms ", " ms "\\)"
+              measurements = "^(1000|10000|100000) rows, min/median/max ms: compose=" triple " resend=" triple "$"
+            }
+            { sub(/\r$/, ""); sub(/^test input_composition::measurement::measure_literal_history_scans [.][.][.] /, "") }
+            /^test result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; / { passed++ }
+            /^[0-9]+ rows, min\/median\/max ms: / { rows++; if ($0 ~ measurements) seen[$1]++ }
+            END { exit !(passed == 1 && rows == 3 && seen[1000] == 1 && seen[10000] == 1 && seen[100000] == 1) }
+          ' "$log"; then
+            echo '::warning::Expected one passing history scan test with compose and resend min/median/max at 1k, 10k and 100k'
+            exit 1
+          fi
       - name: Retain timing evidence
         if: always()
         uses: actions/upload-artifact@v4
