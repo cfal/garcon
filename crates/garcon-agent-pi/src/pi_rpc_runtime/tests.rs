@@ -4,7 +4,10 @@ use garcon_agents_common::{
     direct::conformance_host::conformance_host,
     execution::runtime_events::{AgentRuntimeOperation, PrepareDelivery},
 };
-use tokio::{process::Command, task::LocalSet};
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_interface::execution::AgentExecutionAdmission;
+use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::{
@@ -38,6 +41,7 @@ fn steerable_session(runtime: &PiRpcRuntime) -> Session {
         PiRpcClientOptions {
             on_event: Rc::new(|_| {}),
             on_malformed: Rc::new(|_| {}),
+            on_stdout_overflow: Rc::new(|_| {}),
         },
     );
     let id = "pi-steer-session";
@@ -83,6 +87,164 @@ fn steerable_session(runtime: &PiRpcRuntime) -> Session {
         .insert(id.to_owned(), session.clone());
     runtime.0.live.borrow_mut().push(session.clone());
     session
+}
+
+#[tokio::test]
+async fn oversized_stdout_retires_the_session_and_fails_the_active_turn() {
+    LocalSet::new()
+        .run_until(timeout(std::time::Duration::from_secs(12), async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime);
+            let (process, _held_client, turn) = {
+                let state = session.borrow();
+                (
+                    state.process.clone().unwrap(),
+                    state.client.clone().unwrap(),
+                    state.turn.clone().unwrap(),
+                )
+            };
+            let published = Rc::new(RefCell::new(Vec::new()));
+            turn.borrow_mut().operation.publish = Rc::new({
+                let published = published.clone();
+                move |event| published.borrow_mut().push(event)
+            });
+            let accepted = Rc::new(RefCell::new(Vec::new()));
+            let frame = br#"{"type":"within_limit"}"#;
+            let (mut stdout, read) = tokio::io::duplex(128);
+            let client = PiRpcClient::new_with_stdout_cap(
+                Some(Box::new(tokio::io::sink())),
+                Some(Box::new(read)),
+                process.exit_receiver(),
+                process.killed_flag(),
+                PiRpcClientOptions {
+                    on_event: Rc::new({
+                        let accepted = accepted.clone();
+                        move |event| accepted.borrow_mut().push(event["type"].clone())
+                    }),
+                    on_malformed: Rc::new(|_| panic!("expected a framed event")),
+                    on_stdout_overflow: Rc::new({
+                        let runtime = runtime.clone();
+                        let session = Rc::downgrade(&session);
+                        move |message| runtime.handle_stdout_overflow(&session.upgrade().unwrap(), 0, message)
+                    }),
+                },
+                frame.len(),
+            );
+            session.borrow_mut().client = Some(client.clone());
+            let pending = client.send_unbounded(command("get_state", []), None);
+            stdout.write_all(frame).await.unwrap();
+            stdout.write_all(b"\n").await.unwrap();
+            stdout.write_all(&vec![b'x'; frame.len() + 1]).await.unwrap();
+
+            let failure = timeout(std::time::Duration::from_secs(5), pending)
+                .await
+                .unwrap_or_else(|_| panic!(
+                    "Pi RPC did not fail the pending call after {} oversized frame bytes without LF",
+                    frame.len() + 1
+                ))
+                .unwrap_err();
+            let failure = failure.downcast_ref::<PiRpcTransportError>().unwrap();
+            let message = "Pi RPC emitted an oversized JSON frame";
+            assert_eq!(failure.to_string(), message);
+            assert_eq!(*accepted.borrow(), ["within_limit"]);
+            assert!(matches!(
+                published.borrow().as_slice(),
+                [AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Failed { error: Some(detail) }, .. }]
+                    if detail.code == "PROVIDER_FAILURE" && detail.message.as_deref() == Some(message)
+            ));
+            assert!(client.exited().await.is_some());
+            let retired = session.borrow().exit_promise.clone().unwrap();
+            retired.await.unwrap();
+            assert!(runtime.0.sessions.borrow().is_empty());
+            assert_eq!(client.check_stdout().unwrap_err().to_string(), message);
+        }))
+        .await
+        .expect("Pi RPC did not complete oversized stdout teardown");
+}
+
+#[derive(Default)]
+struct PromptAdmission {
+    signal: CancellationToken,
+    started: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for PromptAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.signal
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        self.started.set(true);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn idle_stdout_overflow_rejects_dispatch_before_marking_the_run_started() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime);
+            let process = session.borrow().process.clone().unwrap();
+            let (observed, overflow) = oneshot::channel();
+            let observed = RefCell::new(Some(observed));
+            let client = PiRpcClient::new_with_stdout_cap(
+                Some(Box::new(tokio::io::sink())),
+                Some(Box::new(&b"xx"[..])),
+                process.exit_receiver(),
+                process.killed_flag(),
+                PiRpcClientOptions {
+                    on_event: Rc::new(|_| panic!("unexpected stdout event")),
+                    on_malformed: Rc::new(|_| panic!("unexpected malformed frame")),
+                    on_stdout_overflow: Rc::new(move |_| {
+                        observed.take().unwrap().send(()).unwrap()
+                    }),
+                },
+                1,
+            );
+            {
+                let mut session = session.borrow_mut();
+                session.state = SessionState::Idle;
+                session.turn = None;
+                session.client = Some(client);
+            }
+            timeout(std::time::Duration::from_secs(5), overflow)
+                .await
+                .expect("Pi RPC did not report overflow after two bytes with a one-byte cap")
+                .unwrap();
+            let admission = Rc::new(PromptAdmission::default());
+            let request = PiExecutionRequest {
+                chat_id: "chat-1".into(),
+                project_path: "/synthetic".into(),
+                model: "fake/model".into(),
+                permission_mode: PermissionMode::Default,
+                thinking_mode: ThinkingMode::None,
+                operation: AgentRuntimeOperation {
+                    run_id: "idle-overflow".into(),
+                    publish: Rc::new(|_| panic!("unexpected runtime event")),
+                },
+                execution_admission: Some(admission.clone()),
+                command: "hello".into(),
+                images: vec![],
+                env_overrides: None,
+            };
+            let prompt =
+                prepare_pi_rpc_prompt(&request.command, request.permission_mode, &[]).unwrap();
+            let result = runtime.dispatch_prompt(&session, &request, prompt).await;
+            runtime.shutdown().await.unwrap();
+            let error = result.err().expect("overflow must reject the prompt");
+            let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+            assert_eq!(error.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+            assert_eq!(error.message, "Pi RPC emitted an oversized JSON frame");
+            assert!(
+                !admission.started.get(),
+                "overflowed client marked the run started"
+            );
+        })
+        .await;
 }
 
 fn steer_request(
