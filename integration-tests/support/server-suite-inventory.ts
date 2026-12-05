@@ -1,5 +1,9 @@
 import type { ExecutionBackend } from './execution-backend.js';
 
+export const DISTRIBUTION_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
+  'standalone-remote-capabilities': 'Requires packaged standalone and combined controllers plus the standalone worker.',
+});
+
 // New server suites join all three lanes unless an explicit exception is recorded here.
 export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze({
   'auth-request-bounds': 'Controller HTTP authentication body limits; no executor dispatch.',
@@ -72,5 +76,9 @@ export function scanServerSuiteFiles(cwd: string): string[] {
 }
 
 export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {
-  return files.filter(file => backend === 'in-process' || !SINGLE_RUN_SUITES[serverSuiteName(file)]).sort();
+  return files.filter(file => {
+    const name = serverSuiteName(file);
+    return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
+      && (backend === 'in-process' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
+  }).sort();
 }

@@ -2,11 +2,14 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
+import { DISTRIBUTION_SERVER_SUITES } from '../../integration-tests/support/server-suite-inventory.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const scripts = directory => JSON.parse(readFileSync(resolve(root, directory, 'package.json'), 'utf8')).scripts;
 const rootScripts = scripts('.');
 const integrationScripts = scripts('integration-tests');
+const distributionSuites = Object.keys(DISTRIBUTION_SERVER_SUITES).map(name =>
+  `integration-tests/tests/server/${name}.test.ts`);
 const directoryLanes = [
   { directory: 'sacs', timeout: 120000 },
   { directory: 'e2e', timeout: 60000 },
@@ -26,7 +29,8 @@ const lanes = [
   { name: 'native launcher', include: ['native/tests/*.test.js'] },
   { name: 'web logic', include: ['web/src/**/*.logic.test.ts'] },
   { name: 'web ui', include: ['web/src/**/*.test.ts'], exclude: ['web/src/**/*.logic.test.ts'] },
-  { name: 'integration server', include: ['integration-tests/tests/server/*.test.{ts,js}'] },
+  { name: 'integration server', include: ['integration-tests/tests/server/*.test.{ts,js}'], exclude: distributionSuites },
+  { name: 'integration distribution', include: distributionSuites },
   ...directoryLanes.map(({ directory }) => ({
     name: directory, include: [`integration-tests/tests/${directory}/**/*.{test,spec}.{js,jsx,ts,tsx}`],
   })),
@@ -82,8 +86,10 @@ test('inventory patterns match the executable discovery commands', () => {
     cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process' },
   });
   expect(runner.exitCode).toBe(0);
-  expect(runner.stdout.toString().trim().split('\n'))
-    .toEqual([...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })].sort());
+  expect(runner.stdout.toString().trim().split('\n')).toEqual(
+    [...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })]
+      .filter(file => owners(`integration-tests/${file}`).includes('integration server')).sort(),
+  );
 
   const config = ts.createSourceFile('vitest.config.ts', readFileSync(resolve(root, 'web/vitest.config.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
   const patterns = [];
