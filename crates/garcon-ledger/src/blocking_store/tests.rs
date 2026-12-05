@@ -36,17 +36,18 @@ type Report = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct Probes {
-    gates: Mutex<HashMap<String, OpenGate>>,
+    gates: Mutex<HashMap<String, Gate>>,
+    settlements: Mutex<HashMap<String, Gate>>,
     report: Mutex<Option<Report>>,
     submitted: AtomicUsize,
 }
 
 pub(super) struct OpenProbes {
-    gate: Option<OpenGate>,
+    gate: Option<Gate>,
     report: Option<Report>,
 }
 
-struct OpenGate {
+struct Gate {
     entered: oneshot::Sender<()>,
     release: Option<mpsc::Receiver<()>>,
     panic: bool,
@@ -67,6 +68,13 @@ impl Probes {
 
     pub(super) fn submitted(&self) {
         self.submitted.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(super) fn before_waking(&self, chat_id: &str) {
+        let gate = self.settlements.lock().unwrap().remove(chat_id);
+        if let Some(gate) = gate {
+            gate.hold();
+        }
     }
 }
 
@@ -90,7 +98,18 @@ impl OpenObserver for OpenProbes {
     }
 }
 
-impl OpenGate {
+impl Gate {
+    fn held(panic: bool) -> (Self, Hold) {
+        let (entered_tx, entered) = oneshot::channel();
+        let (release, release_rx) = mpsc::channel();
+        let gate = Self {
+            entered: entered_tx,
+            release: Some(release_rx),
+            panic,
+        };
+        (gate, Hold { entered, release })
+    }
+
     // A dropped `Hold` releases the gate, so a failing test never strands
     // a blocking thread.
     fn hold(self) {
@@ -122,17 +141,18 @@ impl BlockingLedgerStore {
     }
 
     fn gate_next_open(&self, chat_id: &str, panic: bool) -> Hold {
-        let (entered_tx, entered) = oneshot::channel();
-        let (release, release_rx) = mpsc::channel();
-        self.install_gate(
-            chat_id,
-            OpenGate {
-                entered: entered_tx,
-                release: Some(release_rx),
-                panic,
-            },
-        );
-        Hold { entered, release }
+        let (gate, hold) = Gate::held(panic);
+        self.install_gate(chat_id, gate);
+        hold
+    }
+
+    // Parks the chat's next settlement on its worker thread after its slot is
+    // pruned and before its waiters can see it done.
+    fn hold_next_settlement(&self, chat_id: &str) -> Hold {
+        let (gate, hold) = Gate::held(false);
+        let mut settlements = self.shared.probes.settlements.lock().unwrap();
+        assert!(settlements.insert(chat_id.into(), gate).is_none());
+        hold
     }
 
     // Signals when the next open reaches its journal-mode pragma, without holding it.
@@ -140,7 +160,7 @@ impl BlockingLedgerStore {
         let (entered_tx, entered) = oneshot::channel();
         self.install_gate(
             chat_id,
-            OpenGate {
+            Gate {
                 entered: entered_tx,
                 release: None,
                 panic: false,
@@ -149,7 +169,7 @@ impl BlockingLedgerStore {
         entered
     }
 
-    fn install_gate(&self, chat_id: &str, gate: OpenGate) {
+    fn install_gate(&self, chat_id: &str, gate: Gate) {
         assert!(
             self.shared
                 .probes
@@ -267,8 +287,9 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
         assert!(held.is_current());
 
         // An unheld open can be slow enough to report on its own, so only the
-        // held open's report is identified: the two phases after the hook
-        // cover at least the hold, which no open finished within it can.
+        // held open's report is identified: the hook fires inside its
+        // journal-mode phase, which therefore spans the hold, and no open
+        // finished within the hold can.
         let lines = lines.lock().unwrap();
         let phase =
             |phases: &serde_json::Map<String, Value>, name: &str| phases[name].as_f64().unwrap();
@@ -279,7 +300,7 @@ fn a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat() {
             })
             .filter(|payload: &Value| {
                 let phases = payload["phasesMs"].as_object().unwrap();
-                phase(phases, "busyTimeout") + phase(phases, "journalMode") >= held_ms
+                phase(phases, "journalMode") >= held_ms
             })
             .collect();
         let [payload] = held_reports.as_slice() else {
@@ -321,6 +342,34 @@ fn settled_closes_and_retirements_leave_no_chat_state() {
         let retirement = store.retire_chat(CHAT).unwrap();
         let settled = retirement.settled();
         drop(retirement);
+        timeout(WAIT, settled).await.unwrap();
+        assert!(!store.has_chat_state());
+    });
+}
+
+#[test]
+fn a_settlement_resolves_only_after_its_chat_state_is_gone() {
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = store(&root);
+        drop(store.acquire(CHAT).await.unwrap());
+        let mut paused = store.hold_next_settlement(CHAT);
+        let mut settled = Box::pin(store.close_chat(CHAT).settled());
+        // The close is parked on a worker thread between its two steps while
+        // this thread waits for it.
+        paused.entered().await;
+        let resolved = poll!(&mut settled).is_ready();
+        let present = store.has_chat_state();
+        assert!(
+            !resolved && !present,
+            "resolved: {resolved}, chat state present: {present}"
+        );
+        paused.release();
         timeout(WAIT, settled).await.unwrap();
         assert!(!store.has_chat_state());
     });

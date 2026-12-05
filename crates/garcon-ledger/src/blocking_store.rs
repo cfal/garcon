@@ -456,7 +456,7 @@ impl Shared {
             .completion
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(completion);
-        flight.settled.mark_then(|| self.prune(&chat_id));
+        self.settle(&chat_id, &flight.settled);
     }
 
     fn is_current(&self, chat_id: &str, flight: &Flight) -> bool {
@@ -530,7 +530,7 @@ impl Shared {
             self.work.spawn(async move {
                 let chat_id = entry.chat_id.clone();
                 close_on_blocking_pool(entry).await;
-                settled.mark_then(|| shared.prune(&chat_id));
+                shared.settle(&chat_id, &settled);
             });
         }
         slot.settling.retain(|settled| !settled.is_done());
@@ -542,6 +542,26 @@ impl Shared {
         if state.chats.get_mut(chat_id).is_some_and(ChatSlot::is_idle) {
             state.chats.remove(chat_id);
         }
+    }
+
+    /// Forgets a finished settlement and prunes its chat's slot if that left
+    /// it idle, then wakes its waiters, so no waiter sees the settlement done
+    /// while the idle slot remains.
+    fn settle(&self, chat_id: &str, settled: &Arc<Settled>) {
+        {
+            let mut state = self.lock();
+            let idle = state.chats.get_mut(chat_id).is_some_and(|slot| {
+                slot.settling
+                    .retain(|pending| !Arc::ptr_eq(pending, settled));
+                slot.is_idle()
+            });
+            if idle {
+                state.chats.remove(chat_id);
+            }
+        }
+        #[cfg(test)]
+        self.probes.before_waking(chat_id);
+        settled.mark();
     }
 }
 
@@ -603,11 +623,8 @@ impl Flight {
 }
 
 impl Settled {
-    // Waiters wake after `before_waking`, so a settled close has already
-    // pruned its chat's idle slot.
-    fn mark_then(&self, before_waking: impl FnOnce()) {
+    fn mark(&self) {
         self.done.store(true, Ordering::Release);
-        before_waking();
         self.notify.notify_waiters();
     }
 
