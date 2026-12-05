@@ -438,7 +438,11 @@ async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_wa
         garcon_cases::child_test::run_passing_child_test(child).await;
         return;
     }
-    let recorder = crate::storage_gate::Recorder::install();
+    let recorder = crate::storage_gate::Recorder::shared();
+    assert!(std::ptr::eq(
+        recorder,
+        crate::storage_gate::Recorder::shared()
+    ));
     managed(async |root, store| {
         let key = store.register_chat_key("target").unwrap();
         let pin = store.ensure_open_pinned(&key).await.unwrap();
