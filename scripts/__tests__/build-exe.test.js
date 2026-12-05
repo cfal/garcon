@@ -81,6 +81,21 @@ done
         GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
       },
     }),
+    run('Verify executor capabilities without Local in both dial directions', String.raw`set -euo pipefail
+sha256sum "$GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY" "$GARCON_TEST_RUST_CONTROLLER_BINARY" "$GARCON_TEST_RUST_EXECUTOR_BINARY"
+log="$RUNNER_TEMP/standalone-remote-capabilities.log"
+bun test --max-concurrency=1 tests/server/standalone-remote-capabilities.test.ts 2>&1 | tee "$log"
+grep -Eq '^\s*3 pass\s*$' "$log"
+if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then exit 1; fi
+`, {
+      'working-directory': 'integration-tests',
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-server`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+      },
+    }),
     run('Install the x86-64 musl toolchain', [
       'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
       'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
@@ -254,6 +269,7 @@ describe('Rust packaging', () => {
     'Check private controller IPC and public browser isolation',
     'Test independent native CLI restarts in both dial directions',
     'Verify remote provider credential release on the shipped controller and executor',
+    'Verify executor capabilities without Local in both dial directions',
     'Upload the static Linux executor',
     'Upload original replay failure evidence',
     'Upload native replay failure evidence',

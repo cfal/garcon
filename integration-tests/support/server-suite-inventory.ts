@@ -1,5 +1,9 @@
 import type { ExecutionBackend } from './execution-backend.js';
 
+export const DISTRIBUTION_SERVER_SUITES: Readonly<Record<string, string>> = Object.freeze({
+  'standalone-remote-capabilities': 'Requires packaged standalone and combined controllers plus the standalone worker.',
+});
+
 export const PI_SCHEDULE_RESULT_TITLE = 'pi accepts a schedule with explicit selection and receives its private result through its real binary';
 
 export const SERVER_TITLE_PLATFORM_LIMITS = Object.freeze({
@@ -84,5 +88,9 @@ export function scanServerSuiteFiles(cwd: string): string[] {
 }
 
 export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {
-  return files.filter(file => backend === 'in-process' || !SINGLE_RUN_SUITES[serverSuiteName(file)]).sort();
+  return files.filter(file => {
+    const name = serverSuiteName(file);
+    return !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, name)
+      && (backend === 'in-process' || !Object.hasOwn(SINGLE_RUN_SUITES, name));
+  }).sort();
 }
