@@ -10,16 +10,20 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
+garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-controller.workspace = true
 garcon-executor.workspace = true
+garcon-executor-facade.workspace = true
 garcon-interface.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 bytes = "1"
 futures.workspace = true
 garcon-agent-opencode = { path = "../garcon-agent-opencode" }

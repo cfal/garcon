@@ -24,8 +24,14 @@ fn role(package: &str) -> Option<Role> {
         "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-ipc"
         | "garcon-js" | "garcon-link" | "garcon-outbound" | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
-        "garcon-controller" | "garcon-stores" | "garcon-ledger" | "garcon-search"
-        | "garcon-chats" | "garcon-execution" | "garcon-http" => Some(Role::Controller),
+        "garcon-controller"
+        | "garcon-stores"
+        | "garcon-ledger"
+        | "garcon-search"
+        | "garcon-chats"
+        | "garcon-execution"
+        | "garcon-executor-facade"
+        | "garcon-http" => Some(Role::Controller),
         "garcon-cli" => Some(Role::Client),
         "garcon-server" | "garcon-bench" => Some(Role::Composition),
         name if name.starts_with("garcon-agent-") => Some(Role::Executor),
@@ -226,6 +232,16 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             }
             if !members.contains(&dependency_id) {
                 continue;
+            }
+            if name == "garcon-executor-facade"
+                && !matches!(
+                    dependency,
+                    "garcon-contract" | "garcon-interface" | "garcon-base"
+                )
+            {
+                violations.push(format!(
+                    "{name} is a controller leaf and depends on {dependency}"
+                ));
             }
             if let Some(to) = role(dependency)
                 && !may_depend_on(from, to)
@@ -1203,7 +1219,7 @@ fn codex_groups_integration_tests_except_process_isolated_fixtures() {
 /// Integration-test binaries in each workspace crate. Each links its crate and
 /// dev-dependencies once more, so a crate gains or loses one only on purpose,
 /// in the commit that updates this table.
-const TEST_BINARIES: [(&str, usize); 34] = [
+const TEST_BINARIES: [(&str, usize); 35] = [
     ("garcon-agent-amp", 5),
     ("garcon-agent-antigravity", 3),
     ("garcon-agent-claude", 5),
@@ -1226,6 +1242,7 @@ const TEST_BINARIES: [(&str, usize); 34] = [
     ("garcon-controller", 3),
     ("garcon-execution", 4),
     ("garcon-executor", 2),
+    ("garcon-executor-facade", 0),
     ("garcon-http", 4),
     ("garcon-interface", 2),
     ("garcon-ipc", 0),
@@ -1641,7 +1658,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
 /// arguments and constants included. Every site is a reviewed internal
 /// invariant; the table changes only on purpose, in the commit that adds or
 /// removes one.
-const PANIC_SITES: [(&str, [usize; 6]); 32] = [
+const PANIC_SITES: [(&str, [usize; 6]); 33] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 3, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
@@ -1668,6 +1685,7 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-controller", [0, 0, 3, 0, 0, 0]),
     ("garcon-execution", [0, 0, 21, 0, 0, 2]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
+    ("garcon-executor-facade", [0, 0, 0, 0, 0, 0]),
     ("garcon-http", [0, 0, 21, 0, 0, 2]),
     ("garcon-interface", [0, 0, 0, 0, 0, 0]),
     ("garcon-ipc", [0, 0, 0, 0, 0, 0]),
