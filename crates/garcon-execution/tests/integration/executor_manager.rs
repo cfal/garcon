@@ -376,14 +376,13 @@ async fn offline_local_starts_and_lists_without_runtime_information() {
     LocalSet::new()
         .run_until(async {
             let local = Rc::new(Runtime::new("local", ExecutorAvailability::Offline));
-            local
-                .info
-                .borrow_mut()
-                .integration_ids
-                .push("unavailable-agent".into());
+            let agent = "unavailable-agent";
+            local.info.borrow_mut().integration_ids.push(agent.into());
             let (_root, manager, _remote) = fixture_with_local(local).await;
             assert!(!manager.is_ready("local"));
             assert!(!manager.is_reconnecting("local"));
+            assert_eq!(manager.known_agent_support(agent, Some("local")), None);
+            assert_eq!(manager.known_agent_support(agent, None), None);
             assert_eq!(
                 manager.instance_id("local").unwrap_err().code,
                 ErrorCode::EXECUTOR_UNAVAILABLE
@@ -391,7 +390,7 @@ async fn offline_local_starts_and_lists_without_runtime_information() {
             assert!(
                 manager
                     .known_integration(&AgentExecutionTarget {
-                        agent_id: "unavailable-agent".into(),
+                        agent_id: agent.into(),
                         executor_id: "local".into(),
                     })
                     .is_none()

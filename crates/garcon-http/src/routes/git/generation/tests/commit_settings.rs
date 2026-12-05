@@ -260,12 +260,21 @@ fn query(calls: &[Call], repository: &str, generator: &str, agent: &str) -> Valu
 
 #[tokio::test]
 async fn selects_repository_and_explicit_model_executors_independently() {
-    let (status, body, calls) = post(json!({}), json!({"executorId": REPO,"generationExecutorId": GENERATOR,"agentId":"codex","model":"synthetic"}), false).await;
+    let (status, body, calls) = post(
+        json!({"agentId":"claude","model":"saved-model","apiProviderId":"saved-provider",
+            "modelEndpointId":"saved-endpoint","customPrompt":"Saved preferences {{diff}}",
+            "useCommonDirPrefix":true}),
+        json!({"executorId": REPO,"generationExecutorId": GENERATOR,"agentId":"codex","model":"synthetic"}),
+        false,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        query(&calls, REPO, GENERATOR, "codex")["model"],
-        "synthetic"
-    );
+    let query = query(&calls, REPO, GENERATOR, "codex");
+    assert_eq!(query["model"], "synthetic");
+    assert!(query["provider"].is_null());
+    assert!(query["endpoint"].is_null());
+    assert_eq!(query["prompt"], "Saved preferences +synthetic");
+    assert_eq!(body["directoryPrefix"], "sample");
 }
 
 #[tokio::test]
@@ -382,6 +391,16 @@ async fn reports_an_unavailable_explicit_generation_executor_before_reading_the_
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["errorCode"], "EXECUTOR_UNAVAILABLE");
     assert_eq!(calls, [Call::Effort(GENERATOR.into(), "codex".into())]);
+
+    let (status, body, calls) = post(
+        json!({"agentId":"claude","model":"saved-model"}),
+        json!({"executorId": REPO,"generationExecutorId": GENERATOR}),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert!(calls.is_empty());
 }
 
 #[tokio::test]
