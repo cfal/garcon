@@ -4,6 +4,7 @@ use garcon_base::{
     domain_error::{DomainError, DomainErrorKind},
     errors::{DiagnosticError, ErrorMetadata, NamedError, SharedDiagnosticError, error_metadata},
     executor_disconnect::ExecutorSessionLostError,
+    keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
     ticket_error::TicketDomainError,
 };
@@ -68,6 +69,7 @@ impl OwnedExecutorError {
         let error = retain!(error, AgentIntegrationError);
         let error = retain!(error, ExecutorSessionLostError);
         let error = retain!(error, NamedError);
+        let error = retain!(error, LockAborted);
         let error = retain!(error, ModelDiscoveryUnavailableError);
         let error = retain!(error, ProjectBoundaryError);
         let error = retain!(error, ProjectPathError);
@@ -290,6 +292,13 @@ mod tests {
 
     fn round_trip(error: impl Error + 'static) -> Box<dyn Error> {
         OwnedExecutorError::from_local(Box::new(error)).into_local()
+    }
+
+    #[test]
+    fn a_cancelled_lock_keeps_its_concrete_abort_type() {
+        let actual = round_trip(LockAborted);
+        assert_eq!(actual.downcast_ref::<LockAborted>(), Some(&LockAborted));
+        assert_eq!(error_metadata(actual.as_ref()).name, LockAborted::NAME);
     }
 
     #[test]
