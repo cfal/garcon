@@ -7,6 +7,10 @@ on:
         description: Also capture new measurements on the selected ref
         default: false
         type: boolean
+      capture-direct:
+        description: Measure direct SQLite append and page reads on native storage and a Linux container bind mount
+        default: false
+        type: boolean
       milestone:
         description: Label for a new capture
         default: pre-owner-cutover
@@ -79,7 +83,7 @@ jobs:
           retention-days: 90
 
   capture-storage-evidence:
-    if: github.event_name == 'workflow_dispatch' && inputs.capture
+    if: github.event_name == 'workflow_dispatch' && (inputs.capture || inputs.capture-direct)
     strategy:
       fail-fast: false
       matrix:
@@ -99,6 +103,7 @@ jobs:
         with:
           key: storage-decision-gate
       - name: Capture held I/O and warm storage measurements
+        if: inputs.capture
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -116,7 +121,7 @@ jobs:
             $env:TMPDIR = $scratch.FullName
             $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
           }
-          cargo test --locked --release -p garcon-controller --lib storage_decision_gate:: -- --ignored --test-threads=1 --nocapture 2>&1 |
+          cargo test --locked --release -p garcon-controller --lib storage_decision_gate::captures_storage_decision_gate -- --ignored --test-threads=1 --nocapture 2>&1 |
             Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-gate.log')
           $code = $LASTEXITCODE
           if ($code -ne 0) { exit $code }
@@ -125,6 +130,49 @@ jobs:
           if (-not $artifact.complete -or $artifact.held_io.Count -ne 78 -or $artifact.warm_latency.Count -ne 9) {
             throw 'Incomplete storage gate JSON artifact'
           }
+      - name: Capture native direct SQLite measurements
+        if: inputs.capture-direct
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -Force -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-direct-workspace')
+          $env:GARCON_GATE_DIRECT_OUTPUT = Join-Path $evidence.FullName 'storage-direct-native.json'
+          $env:GARCON_GATE_DIRECT_ROOT = $scratch.FullName
+          if ($IsWindows) {
+            $drive = [IO.Path]::GetPathRoot($scratch.FullName).Substring(0, 1)
+            $env:GARCON_GATE_FILESYSTEM = (Get-Volume -DriveLetter $drive).FileSystem
+          } else {
+            $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
+          }
+          cargo test --locked --release -p garcon-controller --lib storage_decision_gate::direct::captures_direct_storage -- --ignored --nocapture 2>&1 |
+            Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-direct-native.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $artifact = Get-Content -Raw $env:GARCON_GATE_DIRECT_OUTPUT | ConvertFrom-Json
+          if (-not $artifact.complete -or $artifact.rounds.Count -ne 12) { throw 'Incomplete direct SQLite capture' }
+      - name: Capture direct SQLite measurements on a bind mount
+        if: inputs.capture-direct && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/storage-gate-evidence"
+          workspace="$RUNNER_TEMP/storage-direct-bind-workspace"
+          mkdir "$workspace"
+          cargo test --locked --release -p garcon-controller --lib --no-run --message-format=json > "$RUNNER_TEMP/direct-build.jsonl"
+          mapfile -t binaries < <(jq -r 'select(.reason == "compiler-artifact" and .target.name == "garcon_controller" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/direct-build.jsonl")
+          test "\${#binaries[@]}" -eq 1
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$workspace,target=/workspace" \
+            --mount "type=bind,source=$evidence,target=/evidence" \
+            --mount "type=bind,source=\${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \
+            -e GARCON_GATE_DIRECT_ROOT=/workspace -e GARCON_GATE_DIRECT_OUTPUT=/evidence/storage-direct-bind.json \
+            -e GARCON_GATE_STORAGE_CONTEXT=container-bind -e "GARCON_GATE_FILESYSTEM=$(stat -f -c %T "$workspace")" \
+            -e "GARCON_GATE_DIRECT_COMMIT=$GITHUB_SHA" -e "GARCON_GATE_DIRECT_RUST=$(rustc --version)" \
+            -e ImageOS -e ImageVersion ubuntu:26.04 \
+            /usr/local/bin/storage-gate storage_decision_gate::direct::captures_direct_storage --ignored --nocapture \
+            2>&1 | tee "$evidence/storage-direct-bind.log"
+          jq -e '.complete and (.rounds | length == 12) and .metadata.storageContext == "container-bind" and .metadata.bindMount != null' \
+            "$evidence/storage-direct-bind.json"
       - name: Retain timing evidence
         if: always()
         uses: actions/upload-artifact@v4

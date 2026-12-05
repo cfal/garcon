@@ -1,3 +1,4 @@
+mod direct;
 mod held;
 mod warm;
 mod wire;
@@ -169,7 +170,7 @@ fn command(program: &str, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn metadata(root: &Path) -> Value {
+fn binary_digest() -> String {
     let path = std::env::current_exe().unwrap();
     let mut file = std::fs::File::open(&path).unwrap();
     let mut hash = Sha256::new();
@@ -181,6 +182,10 @@ fn metadata(root: &Path) -> Value {
         }
         hash.update(&chunk[..size]);
     }
+    format!("{:x}", hash.finalize())
+}
+
+fn metadata(root: &Path) -> Value {
     let libc = if cfg!(target_env = "musl") {
         "musl"
     } else if cfg!(target_os = "linux") {
@@ -190,7 +195,7 @@ fn metadata(root: &Path) -> Value {
     };
     json!({
         "commitSha": command("git", &["rev-parse", "HEAD"]),
-        "binarySha256": format!("{:x}", hash.finalize()),
+        "binarySha256": binary_digest(),
         "binaryKind": "garcon-controller --lib test harness",
         "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "libc": libc,
         "allocator": "system",
