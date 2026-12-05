@@ -1,8 +1,11 @@
+mod direct;
 mod existing_readers;
 mod handoff_full;
 mod held;
 mod lease_admission;
+mod lifecycle_report;
 mod physical_lifecycle;
+mod sqlite_observer;
 mod warm;
 mod wire;
 
@@ -173,7 +176,7 @@ fn command(program: &str, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-fn metadata(root: &Path) -> Value {
+fn binary_digest() -> String {
     let path = std::env::current_exe().unwrap();
     let mut file = std::fs::File::open(&path).unwrap();
     let mut hash = Sha256::new();
@@ -185,6 +188,10 @@ fn metadata(root: &Path) -> Value {
         }
         hash.update(&chunk[..size]);
     }
+    format!("{:x}", hash.finalize())
+}
+
+fn metadata(root: &Path) -> Value {
     let libc = if cfg!(target_env = "musl") {
         "musl"
     } else if cfg!(target_os = "linux") {
@@ -194,7 +201,7 @@ fn metadata(root: &Path) -> Value {
     };
     json!({
         "commitSha": command("git", &["rev-parse", "HEAD"]),
-        "binarySha256": format!("{:x}", hash.finalize()),
+        "binarySha256": binary_digest(),
         "binaryKind": "garcon-controller --lib test harness",
         "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "libc": libc,
         "allocator": "system",
@@ -215,16 +222,20 @@ async fn captures_storage_decision_gate() {
     let output = std::env::var_os("GARCON_GATE_OUTPUT")
         .expect("set GARCON_GATE_OUTPUT to the JSON artifact path");
     let root = tempfile::tempdir().unwrap();
+    let diagnostic = std::env::var("GARCON_GATE_APPEND_WAL_TRACE").as_deref() == Ok("1");
     let mut artifact = json!({
-        "schemaVersion": 1, "metadata": metadata(root.path()), "held_io": [],
+        "schemaVersion": 1, "releaseBoundary": "before-unlock", "extendedServingGate": !diagnostic,
+        "appendCheckpointDiagnostic": diagnostic, "metadata": metadata(root.path()), "held_io": [],
         "warm_latency": [], "warm_read": null, "memory": null,
     });
     let write = |value: &Value| {
         std::fs::write(&output, serde_json::to_vec_pretty(value).unwrap()).unwrap();
     };
+    let recorder = Recorder::install();
+    artifact["inlineControl"] = json!(null);
     write(&artifact);
     let result = std::panic::AssertUnwindSafe(LocalSet::new().run_until(async {
-        let recorder = Recorder::install();
+        let _loop_marker = recorder.mark_controller_loop();
         let logs = Logs::default();
         let mut config = config(root.path());
         config.project_base_path = root.path().to_str().unwrap().into();
@@ -255,14 +266,22 @@ async fn captures_storage_decision_gate() {
             ledger: commands.transcript_service.clone(),
         };
         let view = gate.seed(HEALTHY_CHAT).await;
+        artifact["healthyProbe"] = json!({"chatId": HEALTHY_CHAT, "viewId": view.as_str()});
         let idle = warm::idle(&gate, view.as_str()).await;
-        held::run(&gate, view.as_str(), |trial| {
+        if diagnostic {
+            recorder.observe_appends(sqlite_observer::append_receipt);
+        }
+        held::run(&gate, view.as_str(), diagnostic, |trial| {
             artifact["held_io"].as_array_mut().unwrap().push(trial);
             write(&artifact);
         })
         .await;
         artifact["held_io_summary"] = held::summarize(&artifact["held_io"]);
         write(&artifact);
+        if diagnostic {
+            controller.shutdown().await.unwrap();
+            return;
+        }
         let (read, loaded) = warm::run(&gate, |round| {
             artifact["warm_latency"].as_array_mut().unwrap().push(round);
             write(&artifact);
@@ -278,6 +297,7 @@ async fn captures_storage_decision_gate() {
     }))
     .catch_unwind()
     .await;
+    artifact["sqliteThreads"] = json!(recorder.sqlite_threads());
     artifact["complete"] = json!(result.is_ok());
     if let Err(ref panic) = result {
         artifact["error"] = json!(

@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     marker::PhantomData,
     path::{Path, PathBuf},
     rc::Rc,
@@ -10,7 +10,7 @@ use std::{
         Arc, Mutex, OnceLock,
         mpsc::{self, SyncSender},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -36,6 +36,21 @@ pub struct Recorder {
     io: Mutex<Vec<IoReceipt>>,
     slow_opens: Mutex<Vec<serde_json::Value>>,
     loop_io: Mutex<LoopIoCounts>,
+    sqlite_threads: Mutex<BTreeMap<&'static str, ThreadCounts>>,
+    append_observer: OnceLock<AppendObserver>,
+}
+
+type AppendObserver = fn(
+    &rusqlite::Connection,
+    &Recorder,
+    &mut dyn FnMut() -> LedgerResult<()>,
+) -> (LedgerResult<()>, serde_json::Value);
+
+#[derive(Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadCounts {
+    on_loop: usize,
+    off_loop: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -73,8 +88,10 @@ pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
 #[derive(Default)]
 pub struct RowStamps {
     pub admission: Option<Instant>,
+    pub commit_start: Option<Instant>,
     pub commit: Option<Instant>,
     pub registration: Option<Instant>,
+    pub checkpoint_trace: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -85,6 +102,10 @@ pub enum IoKind {
     PhysicalClose,
     TrashRename,
     ActivityBetweenPages,
+    EvictionClose,
+    ExplicitClose,
+    WarmWriter,
+    BulkStage,
 }
 
 struct ArmedIo {
@@ -94,11 +115,15 @@ struct ArmedIo {
 }
 
 enum IoSignal {
-    Observe(SyncSender<Instant>),
+    Observe {
+        entered: SyncSender<Instant>,
+        release: Option<mpsc::Receiver<()>>,
+    },
     Hold {
         id: Arc<()>,
         entered: oneshot::Sender<Instant>,
         release: mpsc::Receiver<()>,
+        force_physical_close_inline: bool,
     },
 }
 
@@ -141,12 +166,14 @@ pub struct IoReceipt {
     pub entered_us: u64,
     pub completed_us: u64,
     pub success: bool,
+    pub entered_on_loop: bool,
 }
 
 pub struct IoOperation {
     recorder: &'static Recorder,
     kind: IoKind,
     started: Instant,
+    entered_on_loop: bool,
 }
 
 impl Recorder {
@@ -170,6 +197,8 @@ impl Recorder {
             io: Mutex::default(),
             slow_opens: Mutex::default(),
             loop_io: Mutex::default(),
+            sqlite_threads: Mutex::default(),
+            append_observer: OnceLock::new(),
         }
     }
 
@@ -189,7 +218,37 @@ impl Recorder {
             .unwrap()
     }
 
+    pub fn sqlite_threads(&self) -> BTreeMap<&'static str, ThreadCounts> {
+        self.sqlite_threads.lock().unwrap().clone()
+    }
+
+    pub fn observe_appends(&self, observer: AppendObserver) {
+        assert!(self.append_observer.set(observer).is_ok());
+    }
+
+    pub fn observes_appends(&self) -> bool {
+        self.append_observer.get().is_some()
+    }
+
+    pub fn on_loop(&self) -> bool {
+        CONTROLLER_LOOP.with(Cell::get)
+    }
+
+    fn tracks_row(&self, id: &str) -> bool {
+        id.starts_with(ROW_PREFIX) || (self.observes_appends() && id.starts_with("held-"))
+    }
+
     pub fn arm(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
+        self.arm_baseline(path, kind, entered, None);
+    }
+
+    pub fn arm_baseline(
+        &self,
+        path: PathBuf,
+        kind: IoKind,
+        entered: SyncSender<Instant>,
+        release: Option<mpsc::Receiver<()>>,
+    ) {
         let mut armed = self.armed.lock().unwrap();
         assert!(
             armed.is_none(),
@@ -198,7 +257,7 @@ impl Recorder {
         *armed = Some(ArmedIo {
             path,
             kind,
-            signal: IoSignal::Observe(entered),
+            signal: IoSignal::Observe { entered, release },
         });
     }
 
@@ -230,7 +289,19 @@ impl Recorder {
     }
 }
 
-fn measured_id(row: &LedgerRow) -> Option<&str> {
+pub(crate) fn sqlite_entry(point: &'static str) {
+    if let Some(recorder) = RECORDER.get() {
+        let mut points = recorder.sqlite_threads.lock().unwrap();
+        let counts = points.entry(point).or_default();
+        if recorder.on_loop() {
+            counts.on_loop += 1;
+        } else {
+            counts.off_loop += 1;
+        }
+    }
+}
+
+fn measured_id<'a>(recorder: &Recorder, row: &'a LedgerRow) -> Option<&'a str> {
     let LedgerRowData::Notice {
         detail: LedgerNoticeDetail::CliRow(detail),
         ..
@@ -238,9 +309,8 @@ fn measured_id(row: &LedgerRow) -> Option<&str> {
     else {
         return None;
     };
-    detail
-        .client_message_id
-        .starts_with(ROW_PREFIX)
+    recorder
+        .tracks_row(&detail.client_message_id)
         .then_some(&detail.client_message_id)
 }
 
@@ -250,14 +320,21 @@ pub fn admission_start() -> Option<Instant> {
 
 pub fn admitted(id: &str, started: Option<Instant>) {
     if let (Some(recorder), Some(started)) = (RECORDER.get(), started)
-        && id.starts_with(ROW_PREFIX)
+        && recorder.tracks_row(id)
     {
         recorder.stamp(id, |row| &mut row.admission, started);
     }
 }
 
-pub(crate) fn around_append<T>(row: &LedgerRow, work: impl FnOnce() -> T) -> T {
-    let Some(id) = RECORDER.get().and_then(|_| measured_id(row)) else {
+pub(crate) fn around_append(
+    db: &rusqlite::Connection,
+    row: &LedgerRow,
+    mut work: impl FnMut() -> LedgerResult<()>,
+) -> LedgerResult<()> {
+    let Some((recorder, id)) = RECORDER
+        .get()
+        .and_then(|recorder| measured_id(recorder, row).map(|id| (recorder, id)))
+    else {
         return work();
     };
     struct Reset;
@@ -270,7 +347,33 @@ pub(crate) fn around_append<T>(row: &LedgerRow, work: impl FnOnce() -> T) -> T {
         assert!(context.borrow_mut().replace(id.to_owned()).is_none());
     });
     let _reset = Reset;
-    work()
+    if let Some(observer) = recorder.append_observer.get() {
+        let (result, receipt) = observer(db, recorder, &mut work);
+        let mut rows = recorder.rows.lock().unwrap();
+        assert!(
+            rows.entry(id.to_owned())
+                .or_default()
+                .checkpoint_trace
+                .replace(receipt)
+                .is_none()
+        );
+        result
+    } else {
+        work()
+    }
+}
+
+pub(crate) fn commit_started() {
+    if let Some(recorder) = RECORDER
+        .get()
+        .filter(|recorder| recorder.observes_appends())
+    {
+        APPEND.with(|context| {
+            if let Some(id) = context.borrow().as_deref() {
+                recorder.stamp(id, |row| &mut row.commit_start, Instant::now());
+            }
+        });
+    }
 }
 
 pub(crate) fn committed() {
@@ -286,7 +389,7 @@ pub(crate) fn committed() {
 pub(crate) fn registered(rows: &[LedgerRow]) {
     if let Some(recorder) = RECORDER.get() {
         let at = Instant::now();
-        for id in rows.iter().filter_map(measured_id) {
+        for id in rows.iter().filter_map(|row| measured_id(recorder, row)) {
             recorder.stamp(id, |row| &mut row.registration, at);
         }
     }
@@ -302,6 +405,18 @@ pub(crate) fn slow_open(line: &str) {
 }
 
 pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHold> {
+    hold_io(kind, path, false)
+}
+
+pub fn hold_physical_close_on_loop_for_test(path: PathBuf) -> LedgerResult<StorageIoHold> {
+    hold_io(IoKind::PhysicalClose, path, true)
+}
+
+fn hold_io(
+    kind: IoKind,
+    path: PathBuf,
+    force_physical_close_inline: bool,
+) -> LedgerResult<StorageIoHold> {
     let recorder = RECORDER
         .get()
         .ok_or("Storage gate recorder is not installed")?;
@@ -319,6 +434,7 @@ pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHo
             id: id.clone(),
             entered,
             release: wait,
+            force_physical_close_inline,
         },
     });
     Ok(StorageIoHold {
@@ -327,6 +443,28 @@ pub fn hold_io_for_test(kind: IoKind, path: PathBuf) -> LedgerResult<StorageIoHo
         entered: Some(receive),
         release,
     })
+}
+
+pub(crate) fn force_physical_close_inline(db: &rusqlite::Connection) -> bool {
+    !CONTROLLER_LOOP.with(Cell::get)
+        && RECORDER.get().is_some_and(|recorder| {
+            recorder
+                .armed
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|armed| {
+                    armed.kind == IoKind::PhysicalClose
+                        && db.path().is_some_and(|path| Path::new(path) == armed.path)
+                        && matches!(
+                            &armed.signal,
+                            IoSignal::Hold {
+                                force_physical_close_inline: true,
+                                ..
+                            }
+                        )
+                })
+        })
 }
 
 fn loop_count(record: impl FnOnce(&mut LoopIoCounts)) {
@@ -374,6 +512,7 @@ pub fn track_handle(db: &mut rusqlite::Connection) {
 
 pub(crate) fn enter_io(kind: IoKind, db: &rusqlite::Connection) -> Option<IoOperation> {
     if kind == IoKind::FullCheckpoint {
+        sqlite_entry("fullCheckpoint");
         loop_count(|counts| {
             counts.sqlite_on_loop += 1;
             counts.lifecycle_sqlite_on_loop += 1;
@@ -395,8 +534,13 @@ pub(crate) fn enter_path_io(kind: IoKind, path: &Path) -> Option<IoOperation> {
     let signal = armed.take().unwrap().signal;
     drop(armed);
     match signal {
-        IoSignal::Observe(entered) => {
+        IoSignal::Observe { entered, release } => {
             let _ = entered.try_send(started);
+            if let Some(release) = release {
+                release
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("storage hold was not released");
+            }
         }
         IoSignal::Hold {
             entered, release, ..
@@ -410,6 +554,7 @@ pub(crate) fn enter_path_io(kind: IoKind, path: &Path) -> Option<IoOperation> {
         recorder,
         kind,
         started,
+        entered_on_loop: CONTROLLER_LOOP.with(Cell::get),
     })
 }
 
@@ -421,6 +566,7 @@ impl IoOperation {
             entered_us: self.recorder.micros(self.started),
             completed_us: self.recorder.micros(completed),
             success,
+            entered_on_loop: self.entered_on_loop,
         });
     }
 }

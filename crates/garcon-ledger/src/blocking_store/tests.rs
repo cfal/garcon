@@ -1110,6 +1110,76 @@ fn a_close_settles_only_after_the_ledger_files_are_released() {
     });
 }
 
+#[cfg(feature = "test-support")]
+#[test]
+#[ignore = "runs alone with the shared serving recorder"]
+fn physical_close_only_plant_leaves_passive_off_loop() {
+    use crate::storage_gate::{IoKind, hold_io_for_test, hold_physical_close_on_loop_for_test};
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::thread;
+
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    LocalSet::new().block_on(&runtime, async {
+        let recorder = storage_gate();
+        let _controller_loop = recorder.mark_controller_loop();
+        let loop_thread = thread::current().id();
+
+        for forced in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let opener = opener(&root);
+            let installer = Rc::new(Installer::default());
+            let flight = start(&opener, CHAT, OpenMode::AcquireOrCreate, &installer);
+            assert!(matches!(settle(&flight).await, FlightResult::Installed));
+            let mut entry = installer.take_entry();
+            let path = PathBuf::from(entry.db.path().unwrap());
+            let (checkpoint, prepared) = mpsc::channel();
+            entry.db.authorizer(Some(move |auth: AuthContext<'_>| {
+                if matches!(auth.action, AuthAction::Pragma { pragma_name, .. } if pragma_name.eq_ignore_ascii_case("wal_checkpoint")) {
+                    checkpoint.send(thread::current().id()).unwrap();
+                }
+                Authorization::Allow
+            })).unwrap();
+            let mut held = if forced {
+                hold_physical_close_on_loop_for_test(path)
+            } else {
+                hold_io_for_test(IoKind::PhysicalClose, path)
+            }.unwrap();
+            let (request, available) = oneshot::channel();
+            let (ack, reply) = mpsc::sync_channel(1);
+            let released = Arc::new(AtomicBool::new(false));
+            let release_stamp = released.clone();
+            let probe = tokio::spawn(async move {
+                available.await.unwrap();
+                ack.send(release_stamp.load(Ordering::SeqCst)).unwrap();
+            });
+            let driver = thread::spawn(move || {
+                let clock = Builder::new_current_thread().enable_time().build().unwrap();
+                clock.block_on(async { timeout(WAIT, held.entered()).await.unwrap().unwrap() });
+                assert_ne!(prepared.recv_timeout(WAIT).unwrap(), loop_thread, "PASSIVE moved onto the loop");
+                request.send(()).unwrap();
+                if !forced {
+                    assert!(!reply.recv_timeout(WAIT).unwrap(), "off-loop close did not allow progress before release");
+                }
+                released.store(true, Ordering::SeqCst);
+                held.release();
+                if forced {
+                    assert!(reply.recv_timeout(WAIT).unwrap(), "inline close let the loop progress before release");
+                }
+            });
+
+            close_entry(&opener, entry).await;
+            timeout(WAIT, probe).await.unwrap().unwrap();
+            driver.join().unwrap();
+            let receipts = recorder.take_io();
+            let [receipt] = receipts.as_slice() else { panic!("expected one physical close receipt") };
+            assert_eq!(receipt.kind, IoKind::PhysicalClose);
+            assert_eq!(receipt.entered_on_loop, forced);
+            assert!(receipt.success);
+            assert_physically_closed(root.path(), CHAT);
+        }
+    });
+}
+
 #[test]
 fn a_refused_close_returns_the_open_handle_with_its_typed_failure() {
     on_both_runtimes(|| async {
