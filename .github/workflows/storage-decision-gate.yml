@@ -99,7 +99,9 @@ jobs:
       matrix:
         platform: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 60
+    timeout-minutes: >-
+      ${{ inputs.capture && inputs.score-serving && inputs.lifecycle-stops == 'all' &&
+        inputs.inline-control == 'none' && 120 || 60 }}
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
