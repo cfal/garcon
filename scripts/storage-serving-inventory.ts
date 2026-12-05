@@ -22,6 +22,14 @@ export const shutdownCell = 'Shutdown and exceptional exit';
 export const shutdownCases = ['normal', 'dropped-waiter', 'startup-unwind', 'terminal-close-failure'] as const;
 const lifecycleStops = new Set<string>(ledgerCells.map(cell => cell.integratedAt));
 
+const requiredVariants: Readonly<Record<string, { holds: Readonly<Record<string, string>>; inverseHold: string }>> = {
+  'Cold open / probe': { holds: { 'existing-only': 'cold_open', create: 'cold_open' }, inverseHold: 'cold_open' },
+  'Lease and synchronous callback admission': { holds: { local: 'cold_open', remote: 'cold_open' }, inverseHold: 'cold_open' },
+  'Delete and recreate': { holds: { 'live-reader': 'activity_reader', 'pending-open': 'cold_open', 'trash-rename': 'trash_rename' },
+    inverseHold: 'trash_rename' },
+  'Handoff FULL': { holds: { 'live-reader': 'activity_reader', full: 'full_checkpoint' }, inverseHold: 'full_checkpoint' },
+};
+
 export function ledgerLifecycleInventory(integrated: unknown = [...lifecycleStops]) {
   assert(Array.isArray(integrated) && integrated.every(stop => typeof stop === 'string' && lifecycleStops.has(stop)),
     'unknown ledger lifecycle integration stop');
@@ -40,6 +48,26 @@ export function ledgerLifecycleInventory(integrated: unknown = [...lifecycleStop
 }
 
 export type LedgerLifecycleInventory = ReturnType<typeof ledgerLifecycleInventory>;
+
+export function lifecycleVariants(kind: string, inventory?: LedgerLifecycleInventory) {
+  return inventory && !inventory.expectedInline.includes(kind) && Object.hasOwn(requiredVariants, kind) ? requiredVariants[kind] : undefined;
+}
+
+export function lifecycleHoldKind(kind: string, inventory?: LedgerLifecycleInventory) {
+  if (!inventory) return kind;
+  switch (kind) {
+    case 'Cold open / probe':
+    case 'Checkout, pins and view mirror':
+    case 'Existing-only readers, delayed work and bootstrap': return 'cold_open';
+    case 'Handoff FULL': return 'full_checkpoint';
+    case 'Idle eviction': return inventory.expectedInline.includes(kind) ? 'eviction_close' : 'physical_close';
+    case 'Explicit last close': return inventory.expectedInline.includes(kind) ? 'explicit_close' : 'physical_close';
+    case 'Bulk staging': return 'bulk_stage';
+    case 'last_run_outcome': return 'activity_reader';
+    case 'rows_after': return 'between-pages';
+    default: return kind;
+  }
+}
 
 const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const size = (value: unknown, length: number): value is unknown[] => Array.isArray(value) && value.length === length;

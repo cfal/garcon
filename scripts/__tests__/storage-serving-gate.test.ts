@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { scoreServingPair } from '../storage-serving-gate.js';
-import { ledgerLifecycleInventory } from '../storage-serving-inventory.js';
+import { ledgerLifecycleInventory, lifecycleHoldKind, lifecycleVariants } from '../storage-serving-inventory.js';
 
 const kinds = ['cold_open', 'full_checkpoint', 'eviction_close', 'explicit_close', 'bulk_stage', 'warm_writer'];
 const families = ['auth', 'ping', 'append'] as const;
@@ -272,8 +272,11 @@ function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Pla
   const report = fixture(os, sample => plant?.(sample) ?? (sample.held && inventory.expectedInline.includes(sample.kind)
     ? { completedUs: sample.release + 1000 } : undefined), true, inventory.kinds);
   const held_io = report.held_io.map(trial => {
+    const scenarios = lifecycleVariants(trial.kind, inventory);
+    const variants = Object.keys(scenarios?.holds ?? {});
+    const variant = variants.length ? variants[(trial.trial - 1) % variants.length] : undefined;
     if (inventory.expectedInline.includes(trial.kind)) trial.sqlite.enteredOnLoop = true;
-    else if (trial.kind === 'Idle eviction' || trial.kind === 'Explicit last close') trial.sqlite.kind = 'physical_close';
+    trial.sqlite.kind = scenarios && variant ? scenarios.holds[variant]! : lifecycleHoldKind(trial.kind, inventory);
     let boundedScan;
     if (trial.kind === 'rows_after') {
       const { enteredUs, releasedUs } = trial;
@@ -283,7 +286,7 @@ function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Pla
           afterOrdinal: 1, lastOrdinal: 1001, throughOrdinal: 1005 }, nextPageEnteredUs: resumedUs + 1, nextPageAfterOrdinal: 1001 };
       Reflect.deleteProperty(trial, 'sqlite');
     }
-    return { ...trial, boundedScan };
+    return { ...trial, boundedScan, variant };
   });
   const shutdownLease = inventory.shutdown ? ['normal', 'dropped-waiter', 'startup-unwind', 'terminal-close-failure'].map(scenario => ({
     scenario, enteredUs: 1, deniedUs: 3, releasedUs: 4, retiredUs: 5, acquiredUs: 6, reopenedUs: 7, denial: 'in-use',
@@ -416,4 +419,39 @@ test.each(['Idle eviction', 'Explicit last close'])('%s requires the physical cl
   const trial = linux.held_io.find(trial => trial.held && trial.kind === kind)!;
   trial.sqlite.kind = kind;
   expect(() => scoreServingPair(linux, lifecycleFixture('windows'), false, null, decisionInventory)).toThrow('required physical_close operation did not settle');
+});
+
+test.each([
+  ['Cold open / probe', 'create', 'existing-only'],
+  ['Lease and synchronous callback admission', 'remote', 'local'],
+  ['Delete and recreate', 'trash-rename', 'live-reader'],
+  ['Handoff FULL', 'live-reader', 'full'],
+])('a named %s cell does not substitute for its %s hold variant', (kind, missing, replacement) => {
+  const windows = lifecycleFixture('windows');
+  for (const trial of windows.held_io.filter(trial => trial.held && trial.kind === kind && trial.variant === missing)) {
+    trial.variant = replacement;
+    trial.sqlite.kind = lifecycleVariants(kind, decisionInventory)!.holds[replacement]!;
+  }
+  expect(() => scoreServingPair(lifecycleFixture('linux'), windows, false, null, decisionInventory)).toThrow('hold variants: missing');
+});
+
+test('a Handoff FULL inverse moves only FULL, leaving its live reader variant healthy', () => {
+  const kind = 'Handoff FULL';
+  const make = (os: string) => {
+    const report = lifecycleFixture(os, decisionInventory, sample => sample.kind === kind && sample.held && sample.trial % 2 === 0
+      ? { completedUs: sample.release + 1000 } : undefined);
+    report.inlineControl = kind;
+    for (const trial of report.held_io.filter(trial => trial.kind === kind && trial.held && trial.variant === 'full')) {
+      trial.sqlite.enteredOnLoop = true;
+      trial.sqlite.forcedInline = true;
+    }
+    return report;
+  };
+  const linux = make('linux');
+  const windows = make('windows');
+  const run = () => scoreServingPair(linux, windows, false, kind, decisionInventory);
+  expect(run().inlineControl?.verified).toBe(true);
+  const liveReader = linux.held_io.find(trial => trial.kind === kind && trial.variant === 'live-reader' && trial.held)!;
+  liveReader.sqlite.enteredOnLoop = true;
+  expect(run().inlineControl?.verified).toBe(false);
 });

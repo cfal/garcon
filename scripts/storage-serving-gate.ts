@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { array, flag, parseJson, readBytes, record, runGateCli, type RecordValue } from './storage-gate-validation.js';
-import { baselineKinds, extendedKinds, ledgerLifecycleInventory, readServingHold, verifyBoundedScan,
+import { baselineKinds, extendedKinds, ledgerLifecycleInventory, lifecycleHoldKind, lifecycleVariants, readServingHold, verifyBoundedScan,
   verifyBoundedScanRejections, verifyShutdownLease, verifyStorageReportInventory,
   type LedgerLifecycleInventory } from './storage-serving-inventory.js';
 
@@ -146,7 +146,14 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const inlineBaseline = lifecycle?.expectedInline.includes(kind) === true;
       const stockWriter = lifecycle !== undefined && kind === 'warm_writer';
       const boundedScan = lifecycle !== undefined && kind === 'rows_after';
-      const physicalClose = lifecycle !== undefined && !inlineBaseline && (kind === 'Idle eviction' || kind === 'Explicit last close');
+      const variants = lifecycleVariants(kind, lifecycle);
+      if (variants) {
+        const observed = cellTrials.map(({ raw, id }) => {
+          assert(typeof raw.variant === 'string' && Object.hasOwn(variants.holds, raw.variant), `${path}/${id}: invalid hold variant`);
+          return raw.variant;
+        });
+        keys([...new Set(observed)], Object.keys(variants.holds), `${path}/hold variants`);
+      }
       const trialScores = cellTrials.map(({ raw: trial, id }) => {
         const label = `${path}/${id}`;
         const entry = integer(trial.enteredUs, `${label}/enteredUs`);
@@ -156,13 +163,15 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
         assert(unlocked >= release, `${label}: release stamped after unlock`);
         const hold = readServingHold(trial, kind, lifecycle, label);
         const completed = integer(hold.completedUs, `${label}/hold/completedUs`);
-        const operation = boundedScan ? 'between-pages' : physicalClose ? 'physical_close' : kind;
+        const variant = variants && typeof trial.variant === 'string' ? trial.variant : undefined;
+        const operation = variant && variants ? variants.holds[variant] : lifecycleHoldKind(kind, lifecycle);
+        const selectedInline = held && kind === inline && (!variants || operation === variants.inverseHold);
         assert(hold.success === true && hold.kind === operation && hold.enteredUs === entry &&
           completed >= (held ? release : entry), `${label}: required ${operation} operation did not settle`);
         const enteredOnLoop = boundedScan ? verifyBoundedScan(hold, entry, release, held, `${label}/boundedScan`)
           : !historical && flag(hold.enteredOnLoop, `${label}/sqlite/enteredOnLoop`);
         const forcedInline = !boundedScan && !historical && flag(hold.forcedInline, `${label}/sqlite/forcedInline`);
-        assert(!forcedInline || (enteredOnLoop && held && kind === inline), `${label}: contradictory inline dispatch receipt`);
+        assert(!forcedInline || (enteredOnLoop && selectedInline), `${label}: contradictory inline dispatch receipt`);
         const wrongThread = inlineBaseline || stockWriter || boundedScan ? !enteredOnLoop : enteredOnLoop && kind !== 'warm_writer' && !forcedInline;
         const matchedWriterSettings = stockWriter || isStockWriterCell({ kind, held })
           ? stockWriterSettings(record(trial.writerSettings, `${label}/writerSettings`)) : true;
@@ -202,7 +211,10 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
         }
         windows.set(trial, { entry, end });
         const inlineBlock = enteredOnLoop && blockedWithRecovery;
-        return { trial: id, probes, stalls, enteredOnLoop, forcedInline, wrongThread, matchedWriterSettings, inlineBlock, stockWriterWait };
+        const healthy = stalls.length === 0 && !wrongThread && matchedWriterSettings && probes.every(probe =>
+          probe.counts.beforeRelease > 0 && probe.raw.every(sample => sample.progress !== null && sample.progress < p99LimitUs));
+        return { trial: id, variant, probes, stalls, enteredOnLoop, forcedInline, wrongThread, matchedWriterSettings,
+          inlineBlock, selectedInline, stockWriterWait, healthy };
       });
       const probes = families.map(family => {
         const perTrial = trialScores.flatMap(trial => trial.probes.filter(probe => probe.family === family)
@@ -238,8 +250,12 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const accepted = expectedRed === 'stock-writer-lock' ? !pass && stockWriterWaitTrials.length === 10
         : expectedRed === 'inline-baseline' ? !pass && trialScores.every(trial => trial.inlineBlock && !trial.forcedInline)
         : pass;
+      const inlineControlVerified = !pass && inlineBlockTrials.length > 0 && trialScores.every(trial =>
+        trial.selectedInline ? trial.forcedInline && trial.inlineBlock : trial.healthy);
       return { kind, held, probes, stalls, inlineTrials, forcedInlineTrials, wrongThreadTrials, inlineBlockTrials, stockWriterWaitTrials,
-        wrongWriterSettingsTrials, pass, accepted, expectedRed };
+        wrongWriterSettingsTrials, pass, accepted, expectedRed, inlineControlVerified,
+        ...(variants && { variantTrials: Object.fromEntries(Object.keys(variants.holds).map(variant =>
+          [variant, trialScores.filter(trial => trial.variant === variant).map(trial => trial.trial)])) }) };
     });
   });
   let previousEnd = 0;
@@ -268,7 +284,7 @@ export function scoreServingPair(linux: unknown, windows: unknown, historical = 
   assert.equal(results[0]!.commitSha, results[1]!.commitSha, 'Linux and Windows captures are from different commits');
   const inlineControl = inline === null ? null : { kind: inline, verified: results.every(result =>
     result.cells.every(cell => cell.held && cell.kind === inline
-      ? !cell.pass && cell.inlineBlockTrials.length === 10
+      ? cell.inlineControlVerified
       : cell.accepted)) };
   return { schemaVersion: 1, historical, inlineControl, ...(lifecycle && { integratedStoragePaths: lifecycle.integrated }),
     results, pass: results.every(result => result.pass),
