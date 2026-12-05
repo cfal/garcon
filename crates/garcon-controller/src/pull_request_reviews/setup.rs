@@ -1,6 +1,6 @@
 //! Ports `legacy/server/controller/pull-request-reviews/setup.ts`.
 
-use garcon_base::{reference_retention::RetainReferences, tracked_tasks::TrackedTasks};
+use garcon_base::tracked_tasks::TrackedTasks;
 use std::{cell::Cell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -10,10 +10,9 @@ use garcon_contract::pull_request_reviews::{
     PullRequestReviewRunDetail, PullRequestReviewRunsResponse, PullRequestReviewTrigger,
     PullRequestReviewsSnapshot,
 };
-use garcon_execution::command_ledger::CommandLedger;
 use garcon_http::routes::pull_request_reviews::PullRequestReviewRoutes;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Clock, Number, clock::to_iso_string};
+use garcon_js::{Number, clock::to_iso_string};
 use garcon_ledger::service::TranscriptCommitEvent;
 use garcon_stores::pull_request_reviews::{
     errors::{review_conflict, review_not_found, review_storage_unavailable},
@@ -22,25 +21,13 @@ use garcon_stores::pull_request_reviews::{
 use serde_json::Value;
 
 use super::{
-    GhServiceSource,
     poster::PullRequestReviewPoster,
-    runner::{PullRequestReviewRunner, PullRequestReviewRunnerDeps, ReviewCommands},
-    scanner::{ArchiveReviewChat, PullRequestReviewScanner, PullRequestReviewScannerDeps},
-    service::{
-        PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps, ReviewRepositoryHost,
-    },
+    runner::{PullRequestReviewRunner, PullRequestReviewRunnerDeps},
+    scanner::{PullRequestReviewScanner, PullRequestReviewScannerDeps},
+    service::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
 };
 
-pub struct PullRequestReviewsDeps {
-    pub executors: Rc<dyn GhServiceSource>,
-    pub host: Rc<dyn ReviewRepositoryHost>,
-    pub commands: Rc<dyn ReviewCommands>,
-    pub turns: Rc<CommandLedger>,
-    pub archive: Rc<dyn ArchiveReviewChat>,
-    pub retain_executor_references: Option<RetainReferences>,
-    pub on_invalidated: Rc<dyn Fn(u64) -> ExecutorResult<()>>,
-    pub clock: Rc<dyn Clock>,
-}
+pub(super) use super::setup_worker::PullRequestReviewsDeps;
 
 pub struct PullRequestReviewsRuntime {
     service: Option<PullRequestReviews>,
@@ -106,16 +93,6 @@ impl PullRequestReviewsRuntime {
         if let Some(service) = &self.service {
             service.store.close();
         }
-    }
-
-    /// Fails closed while review storage is unavailable.
-    pub fn references_api_provider(&self, id: &str) -> bool {
-        self.service.as_ref().is_none_or(|service| {
-            service
-                .repositories
-                .references_api_provider(id)
-                .unwrap_or(true)
-        })
     }
 
     pub fn handle_transcript_commit(&self, event: &TranscriptCommitEvent) -> ExecutorResult<()> {

@@ -19,12 +19,14 @@ use garcon_contract::{
     },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
-use garcon_execution::command_ledger::{CommandLedgerOptions, LedgerAcceptInput};
+use garcon_execution::command_ledger::{CommandLedger, CommandLedgerOptions, LedgerAcceptInput};
 use garcon_http::{
     http_request::request_url,
     http_route_types::{HttpRouteContext, ServerPrincipal},
     listener::Listener,
-    routes::pull_request_reviews::create_pull_request_review_routes,
+    routes::pull_request_reviews_worker::{
+        PullRequestReviewRoutes as WorkerRoutes, ReviewRequest, create_pull_request_review_routes,
+    },
 };
 use garcon_interface::{
     git::ExecutionGhService, producer::AgentFinalResponse, resources::ExecutorCallOptions,
@@ -43,7 +45,13 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::pull_request_reviews::runner::ScheduledReviewStart;
+use crate::pull_request_reviews::{
+    GhServiceSource,
+    commands::{ReviewCommands, ScheduledReviewStart},
+    host::ReviewRepositoryHost,
+    scanner_worker::ArchiveReviewChat,
+    setup_worker::{PullRequestReviewsRuntime as WorkerReviews, prepare_reviews},
+};
 
 const REPOSITORY: &str = "repository-1";
 const AT: &str = "2026-01-01T00:00:00.000Z";
@@ -277,7 +285,7 @@ impl ExecutionGhService for Gh {
     }
 }
 
-fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Commands>, Rc<Gh>) {
+fn fixture_deps(root: &Path, populated: bool) -> (PullRequestReviewsDeps, Rc<Commands>, Rc<Gh>) {
     if populated {
         seed(root);
     }
@@ -311,20 +319,32 @@ fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Comma
         create_gate: RefCell::default(),
         create_started: Notify::new(),
     });
-    let reviews = PullRequestReviewsRuntime::initialize(
-        root,
-        PullRequestReviewsDeps {
-            executors: Rc::new(Executors(gh.clone())),
-            host: Rc::new(Host),
-            commands: commands.clone(),
-            turns: ledger,
-            archive: Rc::new(Host),
-            retain_executor_references: None,
-            on_invalidated: Rc::new(|_| Ok(())),
-            clock,
-        },
-    );
-    (reviews, commands, gh)
+    let deps = PullRequestReviewsDeps {
+        executors: Rc::new(Executors(gh.clone())),
+        host: Rc::new(Host),
+        commands: commands.clone(),
+        turns: ledger,
+        archive: Rc::new(Host),
+        retain_executor_references: None,
+        on_invalidated: Rc::new(|_| Ok(())),
+        clock,
+    };
+    (deps, commands, gh)
+}
+
+fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Commands>, Rc<Gh>) {
+    let (deps, commands, gh) = fixture_deps(root, populated);
+    (
+        PullRequestReviewsRuntime::initialize(root, deps),
+        commands,
+        gh,
+    )
+}
+
+async fn worker_fixture(root: &Path, populated: bool) -> (WorkerReviews, Rc<Commands>, Rc<Gh>) {
+    let (deps, commands, gh) = fixture_deps(root, populated);
+    let prepared = prepare_reviews(root, deps.clock.now_ms()).await;
+    (WorkerReviews::bind(prepared, deps), commands, gh)
 }
 
 fn complete_seeded_review(reviews: &PullRequestReviewsRuntime) {
@@ -804,7 +824,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         let raw = include_str!("../../../../../parity/golden/pull-request-reviews.json");
         let exchanges = recorded_http_exchanges(source, raw);
         let root = tempfile::tempdir().unwrap();
-        let (reviews, _, gh) = fixture(root.path(), false);
+        let (reviews, _, gh) = worker_fixture(root.path(), false).await;
         let reviews = Rc::new(reviews);
         let routes = Rc::new(create_pull_request_review_routes(reviews.clone()));
         let listener = Listener::bind("0.0.0.0", 0, 64 * 1024, 5).await.unwrap();
@@ -844,9 +864,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         assert_eq!(gh.create_attempts.get(), 0);
         shutdown.cancel();
         task.await.unwrap();
-        reviews.stop();
-        reviews.drain().await;
-        reviews.close();
+        reviews.close().await;
     }).await;
 }
 
@@ -854,11 +872,11 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
 async fn review_runtime_keeps_every_provider_referenced_when_storage_is_closed() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let (reviews, _, _) = fixture(root.path(), false);
+        let (reviews, _, _) = worker_fixture(root.path(), false).await;
         assert!(!reviews.references_api_provider("provider"));
         let settings = serde_json::to_value(DEFAULT_PULL_REQUEST_REVIEW_SETTINGS).unwrap();
         reviews
-            .connect(&serde_json::json!({
+            .connect(&ReviewRequest::testing(), &serde_json::json!({
                 "target": {
                     "type": "new-chat", "agentId": "claude", "projectPath": "/work/app", "model": "model",
                     "apiProviderId": "provider", "modelEndpointId": null, "modelProtocol": null,
@@ -871,9 +889,7 @@ async fn review_runtime_keeps_every_provider_referenced_when_storage_is_closed()
             .unwrap();
         assert!(reviews.references_api_provider("provider"));
         assert!(!reviews.references_api_provider("other"));
-        reviews.stop();
-        reviews.drain().await;
-        reviews.close();
+        reviews.close().await;
         assert!(reviews.references_api_provider("provider"));
         assert!(reviews.references_api_provider("other"));
     }).await;

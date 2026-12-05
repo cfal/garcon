@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-use async_trait::async_trait;
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{ErrorInput, error_message},
@@ -38,6 +37,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     GhServiceSource,
+    scanner_worker::ArchiveReviewChat,
     selection::{AutoReviewDecision, AutoReviewInput, ReviewEligibilityInput, decide_auto_review},
 };
 
@@ -57,11 +57,6 @@ pub trait ReviewScanRunner {
         pull: &PullRequestSummary,
     ) -> ExecutorResult<()>;
     fn pump(self: Rc<Self>) -> ExecutorResult<()>;
-}
-
-#[async_trait(?Send)]
-pub trait ArchiveReviewChat {
-    async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()>;
 }
 
 pub struct PullRequestReviewScannerDeps {

@@ -19,7 +19,19 @@ use garcon_stores::{
     api_providers::store::ApiProviderStore, pull_request_reviews::errors::review_invalid,
 };
 
-use super::service::ReviewRepositoryHost;
+pub trait ReviewRepositoryHost {
+    fn validate_target(&self, target: &NewChatScheduledPromptTarget) -> ExecutorResult<()>;
+    fn execution_policy(
+        &self,
+        target: &NewChatScheduledPromptTarget,
+    ) -> ExecutorResult<AgentExecutionPolicy>;
+    fn has_chat(&self, chat_id: &str) -> bool;
+    fn retain_provider_references(
+        &self,
+        next: &[String],
+        current: &[String],
+    ) -> ExecutorResult<Option<ReferenceLease>>;
+}
 
 pub struct WorkspaceReviewHost {
     pub directory: Rc<AgentDirectory>,

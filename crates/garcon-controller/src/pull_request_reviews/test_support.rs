@@ -66,9 +66,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     GhServiceSource,
-    runner::{ReviewCommands, ScheduledReviewStart},
-    scanner::ArchiveReviewChat,
-    service::ReviewRepositoryHost,
+    commands::{ReviewCommands, ScheduledReviewStart},
+    host::ReviewRepositoryHost,
+    scanner_worker::ArchiveReviewChat,
     setup::{PullRequestReviewsDeps, PullRequestReviewsRuntime},
 };
 

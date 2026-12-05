@@ -10,12 +10,16 @@ use garcon_contract::pull_request_reviews::{
     PullRequestReviewRunsResponse, PullRequestReviewsSnapshot,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, date_parse::date_parse, is_safe_integer, json::as_number, utf16};
+use garcon_js::Number;
 use garcon_stores::pull_request_reviews::{errors::review_invalid, store::ReviewRunCursor};
 use http::{Method, StatusCode};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use url::Url;
+
+use super::pull_request_reviews_worker::{
+    field_id, object, page_cursor, required_id, required_number,
+};
 
 use crate::{
     compose_routes::RouteMap,
@@ -233,62 +237,6 @@ async fn handle(
         }
     };
     Ok(reply)
-}
-
-pub(super) fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
-    raw.as_object()
-        .ok_or_else(|| review_invalid("A JSON object is required").into())
-}
-
-pub(super) fn field_id<'a>(object: &'a Map<String, Value>, field: &str) -> ExecutorResult<&'a str> {
-    required_id(object.get(field).and_then(Value::as_str), field)
-}
-
-pub(super) fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a str> {
-    value
-        .filter(|id| !id.is_empty() && utf16::len(id) <= 128)
-        .ok_or_else(|| review_invalid(format!("{field} is required")).into())
-}
-
-pub(super) fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
-    let number = match value {
-        Some(Value::String(text))
-            if text
-                .as_bytes()
-                .first()
-                .is_some_and(|byte| matches!(byte, b'1'..=b'9'))
-                && text.len() <= 16
-                && text.bytes().all(|byte| byte.is_ascii_digit()) =>
-        {
-            text.parse::<f64>().ok()
-        }
-        Some(value) => as_number(value),
-        None => None,
-    };
-    number
-        .filter(|&number| is_safe_integer(number) && number > 0.0)
-        .map(Number)
-        .ok_or_else(|| review_invalid("number is required").into())
-}
-
-pub(super) fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    let invalid = || review_invalid("cursor is invalid");
-    if utf16::len(value) <= 512
-        && let Ok((created_at, sequence)) = garcon_js::json::from_str::<(String, Number)>(value)
-        && utf16::len(&created_at) <= 32
-        && date_parse(&created_at).is_some()
-        && is_safe_integer(sequence.0)
-        && sequence.0 > 0.0
-    {
-        return Ok(Some(ReviewRunCursor {
-            created_at,
-            sequence: sequence.0 as i64,
-        }));
-    }
-    Err(invalid().into())
 }
 
 #[cfg(test)]

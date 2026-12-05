@@ -1,6 +1,6 @@
 //! Ports `legacy/server/controller/pull-request-reviews/service.ts`.
 
-use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
+use garcon_base::reference_retention::RetainReferences;
 use std::{collections::HashMap, rc::Rc};
 
 use garcon_contract::{
@@ -26,23 +26,9 @@ use garcon_stores::pull_request_reviews::{
 use serde_json::Value;
 
 use super::{
-    GhServiceSource, poster::PullRequestReviewPoster, runner::PullRequestReviewRunner,
-    scanner::PullRequestReviewScanner,
+    GhServiceSource, host::ReviewRepositoryHost, poster::PullRequestReviewPoster,
+    runner::PullRequestReviewRunner, scanner::PullRequestReviewScanner,
 };
-
-pub trait ReviewRepositoryHost {
-    fn validate_target(&self, target: &NewChatScheduledPromptTarget) -> ExecutorResult<()>;
-    fn execution_policy(
-        &self,
-        target: &NewChatScheduledPromptTarget,
-    ) -> ExecutorResult<AgentExecutionPolicy>;
-    fn has_chat(&self, chat_id: &str) -> bool;
-    fn retain_provider_references(
-        &self,
-        next: &[String],
-        current: &[String],
-    ) -> ExecutorResult<Option<ReferenceLease>>;
-}
 
 pub struct PullRequestReviewRepositoriesDeps {
     pub store: Rc<PullRequestReviewStore>,
@@ -262,18 +248,6 @@ impl PullRequestReviewRepositories {
         self.publish(None, Some(&current), || {
             self.0.store.delete_repository(id).map(|_| ())
         })
-    }
-
-    pub fn references_api_provider(&self, id: &str) -> ExecutorResult<bool> {
-        if !self.0.store.available() {
-            return Ok(true);
-        }
-        Ok(self
-            .0
-            .store
-            .list_repositories()?
-            .iter()
-            .any(|repository| target(&repository.input).api_provider_id.as_deref() == Some(id)))
     }
 
     fn validate(

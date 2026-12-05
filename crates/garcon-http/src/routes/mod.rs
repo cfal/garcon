@@ -37,6 +37,7 @@ pub mod preambles;
 mod project_path_resolver;
 pub mod project_resolution;
 pub mod prompt_refinement;
+#[cfg(any(test, feature = "test-support"))]
 pub mod pull_request_reviews;
 pub mod pull_request_reviews_worker;
 pub mod saved_searches;

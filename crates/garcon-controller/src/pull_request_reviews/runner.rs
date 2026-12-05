@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     event_loop::microtask_hop,
@@ -16,7 +15,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     agent_turn_receipt::{AgentTurnInterruptionReason, AgentTurnOutput, AgentTurnReceipt},
-    chat_stop::{ChatStopOutcome, is_stop_satisfied},
+    chat_stop::is_stop_satisfied,
     gh::PullRequestSummary,
     pull_request_reviews::{
         PULL_REQUEST_REVIEW_MAX_RUNNING, PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES,
@@ -26,7 +25,6 @@ use garcon_contract::{
         is_active_pull_request_review_run, parse_reviewed_commit,
         render_pull_request_review_prompt,
     },
-    scheduled_prompts::NewChatScheduledPromptTarget,
     tags::normalize_tags,
 };
 use garcon_execution::{
@@ -47,6 +45,7 @@ use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 use super::{
+    commands::{ReviewCommands, ScheduledReviewStart},
     poster::PullRequestReviewPoster,
     scanner::{DAY_MS, ReviewScanRunner},
     selection::{AutoReviewDecision, ReviewEligibilityInput, decide_queued_auto_review},
@@ -57,26 +56,6 @@ mod tests;
 
 const PERMISSION_STOP_RETRY: Duration = Duration::from_secs(30);
 const PERMISSION_TIMEOUT_MS: i64 = PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES as i64 * 60_000;
-
-pub struct ScheduledReviewStart {
-    pub chat_id: String,
-    pub client_request_id: String,
-    pub client_message_id: String,
-    pub command: String,
-    pub target: NewChatScheduledPromptTarget,
-}
-
-#[async_trait(?Send)]
-pub trait ReviewCommands {
-    fn allocate_chat_id(&self) -> ExecutorResult<String>;
-    async fn submit_start(&self, input: ScheduledReviewStart) -> ExecutorResult<Option<String>>;
-    async fn submit_stop(
-        &self,
-        chat_id: &str,
-        client_request_id: &str,
-    ) -> ExecutorResult<ChatStopOutcome>;
-    async fn set_chat_name(&self, chat_id: &str, name: &str) -> ExecutorResult<()>;
-}
 
 pub struct PullRequestReviewRunnerDeps {
     pub store: Rc<PullRequestReviewStore>,

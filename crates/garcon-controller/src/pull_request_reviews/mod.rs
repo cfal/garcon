@@ -9,18 +9,23 @@ use garcon_interface::{git::ExecutionGhService, resources::ExecutorResult};
 pub mod commands;
 pub mod host;
 pub mod permission_delivery;
-pub mod poster;
+#[cfg(test)]
+mod poster;
 pub mod poster_worker;
 pub mod review_removal;
-pub mod runner;
+#[cfg(test)]
+mod runner;
 pub mod runner_dispatch;
 pub mod runner_worker;
-pub mod scanner;
+#[cfg(test)]
+mod scanner;
 pub mod scanner_worker;
 pub mod selection;
-pub mod service;
+#[cfg(test)]
+mod service;
 pub mod service_worker;
-pub mod setup;
+#[cfg(test)]
+mod setup;
 pub mod setup_worker;
 pub mod storage;
 

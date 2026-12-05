@@ -33,9 +33,9 @@ use serde_json::Value;
 
 use super::{
     GhServiceSource,
+    host::ReviewRepositoryHost,
     poster_worker::{PostAuthority, PullRequestReviewPoster},
     scanner_worker::PullRequestReviewScanner,
-    service::ReviewRepositoryHost,
     storage::ReviewStorage,
 };
 

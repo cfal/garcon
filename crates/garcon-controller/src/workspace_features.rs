@@ -36,7 +36,7 @@ use crate::{
     pull_request_reviews::{
         commands::WorkspaceReviewCommands,
         host::WorkspaceReviewHost,
-        scanner::ArchiveReviewChat,
+        scanner_worker::ArchiveReviewChat,
         setup_worker::{
             PreparedPullRequestReviews, PullRequestReviewsDeps, PullRequestReviewsRuntime,
         },

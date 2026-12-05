@@ -27,13 +27,12 @@ use serde_json::Value;
 
 use super::{
     GhServiceSource,
+    commands::ReviewCommands,
+    host::ReviewRepositoryHost,
     poster_worker::{PostAuthority, PullRequestReviewPoster},
     review_removal::prepare_review_removal,
-    runner::ReviewCommands,
     runner_worker::{ReviewRunner, RunnerDeps},
-    scanner::ArchiveReviewChat,
-    scanner_worker::{PullRequestReviewScanner, PullRequestReviewScannerDeps},
-    service::ReviewRepositoryHost,
+    scanner_worker::{ArchiveReviewChat, PullRequestReviewScanner, PullRequestReviewScannerDeps},
     service_worker::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
     storage::ReviewStorage,
 };

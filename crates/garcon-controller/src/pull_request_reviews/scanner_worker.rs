@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use async_trait::async_trait;
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{ErrorInput, error_message},
@@ -37,13 +38,18 @@ use indexmap::IndexMap;
 use tokio::time::{self, Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
-use super::{GhServiceSource, scanner::ArchiveReviewChat, storage::ReviewStorage};
+use super::{GhServiceSource, storage::ReviewStorage};
 
 const TICK: Duration = Duration::from_secs(30);
 const SCAN_INTERVAL_MS: i64 = PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES as i64 * 60_000;
 const MAX_CONCURRENT_SCANS: usize = 4;
 const DAY_MS: i64 = 24 * 60 * 60_000;
 const CLOSED_RUN_RETENTION_MS: i64 = 30 * DAY_MS;
+
+#[async_trait(?Send)]
+pub trait ArchiveReviewChat {
+    async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()>;
+}
 
 pub struct PullRequestReviewScannerDeps {
     pub store: Rc<ReviewStorage>,
