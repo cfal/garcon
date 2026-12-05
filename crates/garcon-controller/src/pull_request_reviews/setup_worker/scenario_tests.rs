@@ -48,14 +48,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::*;
-use crate::pull_request_reviews::{
-    GhServiceSource,
-    commands::{ReviewCommands, ScheduledReviewStart},
-    host::ReviewRepositoryHost,
-    scanner_worker::ArchiveReviewChat,
-    setup_worker::{PullRequestReviewsRuntime as WorkerReviews, prepare_reviews},
-};
+use super::{PullRequestReviewsRuntime as WorkerReviews, *};
+use crate::pull_request_reviews::commands::ScheduledReviewStart;
 
 const REPOSITORY: &str = "repository-1";
 const AT: &str = "2026-01-01T00:00:00.000Z";
@@ -592,7 +586,7 @@ async fn retains_unknown_delivery_and_reconciles_the_same_comment_without_postin
         .await;
 }
 
-async fn advance_to_permission_timeout(reviews: &WorkerReviews, id: &str, advance: Duration) {
+async fn wait_for_permission_timer(reviews: &WorkerReviews, id: &str) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !reviews.permission_timer_armed_for_test(id) {
             tokio::task::yield_now().await;
@@ -600,6 +594,9 @@ async fn advance_to_permission_timeout(reviews: &WorkerReviews, id: &str, advanc
     })
     .await
     .unwrap();
+}
+
+async fn advance_to_permission_timeout(advance: Duration) {
     tokio::time::pause();
     tokio::time::advance(advance).await;
     tokio::time::resume();
@@ -648,11 +645,21 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
                     }),
                 })
                 .unwrap();
-            advance_to_permission_timeout(&reviews, &run.id, Duration::from_secs(30 * 60)).await;
+            wait_for_permission_timer(&reviews, &run.id).await;
+            assert_eq!(
+                reviews
+                    .run_detail(&caller, &run.id)
+                    .await
+                    .unwrap()
+                    .run
+                    .state,
+                PullRequestReviewRunState::NeedsInput,
+            );
+            advance_to_permission_timeout(Duration::from_secs(30 * 60)).await;
             tokio::time::timeout(Duration::from_secs(5), commands.stopped.notified())
                 .await
                 .unwrap();
-            advance_to_permission_timeout(&reviews, &run.id, Duration::from_secs(30)).await;
+            wait_for_permission_timer(&reviews, &run.id).await;
             assert!(
                 reviews
                     .run_detail(&caller, &run.id)
@@ -663,6 +670,7 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
                     .unwrap()
                     .contains("Retrying.")
             );
+            advance_to_permission_timeout(Duration::from_secs(30)).await;
             tokio::time::timeout(Duration::from_secs(5), commands.stopped.notified())
                 .await
                 .unwrap();

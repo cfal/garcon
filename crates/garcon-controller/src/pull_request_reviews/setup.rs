@@ -312,6 +312,3 @@ impl PullRequestReviewRoutes for PullRequestReviewsRuntime {
         Ok(service.repositories.project_run(run.run))
     }
 }
-
-#[cfg(test)]
-mod tests;

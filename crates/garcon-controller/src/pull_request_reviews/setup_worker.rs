@@ -465,3 +465,6 @@ async fn read<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scenario_tests;
