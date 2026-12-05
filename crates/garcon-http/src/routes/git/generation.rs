@@ -275,19 +275,28 @@ async fn generate_commit(
         Err(error) => return error.response(),
     };
     validate_git_request(method, &json!({"projectPath": project, "files": files}))?;
+    let ui = settings.ui_settings();
+    let persisted = &ui.as_value()["commitMessage"];
+    let explicit = match generation_selection::routing_executor(fields).and_then(|executor| {
+        generation_selection::explicit_override(persisted, executor.as_deref(), fields)
+    }) {
+        Ok(explicit) => explicit,
+        Err(error) => return error.response(),
+    };
     if let Err(error) = generation_selection::validate(fields) {
         return error.response();
     }
-
     let signal = create_generation_request_signal(Some(external), GENERATION_PROVIDER_TIMEOUT_MS);
-    let ui = settings.ui_settings();
-    let persisted = &ui.as_value()["commitMessage"];
-    let context =
-        resolve_generation_context_for_selection(discovery, persisted, Some(&signal)).await?;
-    let selection = resolve_effective_generation_config(persisted, &context)?;
-    let mut model = match generation_selection::resolve(persisted, selection, fields) {
-        Ok(model) => model,
-        Err(error) => return error.response(),
+    let mut model = if let Some(explicit) = explicit {
+        explicit
+    } else {
+        let context =
+            resolve_generation_context_for_selection(discovery, persisted, Some(&signal)).await?;
+        let selection = resolve_effective_generation_config(persisted, &context)?;
+        match generation_selection::resolve(persisted, selection, fields) {
+            Ok(model) => model,
+            Err(error) => return error.response(),
+        }
     };
     if !model.agent_id.is_empty() {
         let descriptor = (|| {
