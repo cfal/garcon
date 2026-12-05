@@ -1,4 +1,5 @@
 pub(super) mod collector;
+mod idle_delete;
 
 use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
@@ -28,20 +29,32 @@ async fn wait_for_io_entry(hold: &mut StorageIoHold) -> Instant {
         .expect("the held lifecycle operation dropped its entry receipt")
 }
 
-pub(super) struct ServingWitness {
+pub(super) struct ServingWitness<T = ()> {
     entered: Instant,
     auth: Duration,
     pong: Duration,
     durable_row_and_fanout: Duration,
+    followup: T,
 }
 
 pub(super) async fn witness_lifecycle_hold(
     gate: &Gate<'_>,
     view: &TranscriptViewId,
     id: String,
-    mut hold: StorageIoHold,
+    hold: StorageIoHold,
     before_release: impl Future<Output = ()> + Send + 'static,
 ) -> (oneshot::Receiver<Instant>, JoinHandle<ServingWitness>) {
+    witness_lifecycle_hold_with_followup(gate, view, id, hold, before_release, || Ok(())).await
+}
+
+async fn witness_lifecycle_hold_with_followup<T: Send + 'static>(
+    gate: &Gate<'_>,
+    view: &TranscriptViewId,
+    id: String,
+    mut hold: StorageIoHold,
+    before_release: impl Future<Output = ()> + Send + 'static,
+    arm_after: impl FnOnce() -> LedgerResult<T> + Send + 'static,
+) -> (oneshot::Receiver<Instant>, JoinHandle<ServingWitness<T>>) {
     let client = gate.client.clone();
     let view = view.as_str().to_owned();
     let key = gate.store.capture_chat_key(HEALTHY_CHAT).unwrap();
@@ -97,12 +110,14 @@ pub(super) async fn witness_lifecycle_hold(
         timeout(WAIT, before_release)
             .await
             .expect("the lifecycle ordering assertion did not settle while held");
+        let followup = arm_after().expect("could not arm the next physical operation");
         hold.release();
         ServingWitness {
             entered,
             auth,
             pong,
             durable_row_and_fanout,
+            followup,
         }
     }));
     timeout(WAIT, receive_ready).await.unwrap().unwrap();
@@ -124,12 +139,21 @@ pub(super) async fn start_managed_with_logs(
     cache_size: usize,
     logs: Logs,
 ) -> Controller {
+    start_managed(root, cache_size, logs, |local| local).await
+}
+
+async fn start_managed(
+    root: &Path,
+    cache_size: usize,
+    logs: Logs,
+    configure: impl FnOnce(Local) -> Local,
+) -> Controller {
     let mut config = config(root);
     config.project_base_path = root.to_str().unwrap().into();
-    let local = Local::new(
+    let local = configure(Local::new(
         config.project_base_path.clone(),
         &Rc::new(Provider::default()),
-    )
+    ))
     .with_agent(&Rc::new(Provider::default()), "codex");
     let mut resources = ControllerResources::default();
     resources.startup_observer.store_constructor = Some(Box::new(move |root, mut options| {
