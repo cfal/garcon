@@ -1267,6 +1267,7 @@ async fn native_routes_cover_the_original_inventory() {
             "POST /api/v1/agents/cli-updates",
             "POST /api/v1/api-providers/models",
             "POST /api/v1/api-providers/test",
+            "GET /api/v1/app/generation/effective",
             "POST /api/v1/app/generation/test",
             "POST /api/v1/chats/title/generate",
             "POST /api/v1/prompts/refine",

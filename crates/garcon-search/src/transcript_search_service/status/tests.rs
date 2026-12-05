@@ -22,6 +22,7 @@ use crate::{
     schema::{close_search_database, open_search_database},
     transcript_search_service::{
         SearchFrameSource, TranscriptSearchServiceOptions, TranscriptSearchSyncFrame,
+        TranscriptSearchSyncRequest,
         tests::{Logs, directory, eventually, row, service, sync_request},
     },
     worker_protocol::WorkerFailure,
@@ -39,6 +40,11 @@ thread_local! {
         const { RefCell::new(None) };
     static RETRY_TIMERS: RefCell<Option<mpsc::UnboundedSender<Instant>>> =
         const { RefCell::new(None) };
+    static INLINE_COUNTS: Cell<Option<SearchStatusCounts>> = const { Cell::new(None) };
+}
+
+pub(super) fn take_inline_counts() -> Option<SearchStatusCounts> {
+    INLINE_COUNTS.with(Cell::take)
 }
 
 pub(super) fn retry_scheduled(deadline: Instant) {
@@ -111,6 +117,11 @@ fn hold_count_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
                     held.send(command).ok().unwrap();
                     continue;
                 }
+                IndexerRequest::SyncBegin { .. } => Ok(IndexerEvent::SyncAccepted {
+                    indexed_through: 0,
+                    current: false,
+                    stale_rows: false,
+                }),
                 IndexerRequest::ChatStates => Ok(IndexerEvent::ChatStates { states: vec![] }),
                 IndexerRequest::Close => {
                     close_search_database(db.take().unwrap()).unwrap();
@@ -145,36 +156,45 @@ fn held_count_service(
     (service, held)
 }
 
-async fn with_paused_time(failure: &str, test: impl Future<Output = ()>) {
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("search status watchdog expired while waiting for {0}")]
+struct WatchdogExpired(&'static str);
+
+async fn with_paused_time(
+    stage: &Cell<&'static str>,
+    watchdog_limit: Duration,
+    test: impl Future<Output = ()>,
+) -> Result<(), WatchdogExpired> {
     let (started, ready) = oneshot::channel();
     let (expired, watchdog) = oneshot::channel();
     let (release, frozen) = std::sync::mpsc::channel::<()>();
     // The indexer is on a real thread; keep Tokio from advancing while it replies.
     let guard = tokio::task::spawn_blocking(move || {
         let _ = started.send(());
-        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
-            frozen.recv_timeout(Duration::from_secs(20))
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = frozen.recv_timeout(watchdog_limit)
         {
             let _ = expired.send(());
         }
     });
     ready.await.unwrap();
     tokio::time::pause();
-    tokio::select! {
-        () = test => {},
-        _ = watchdog => panic!("{failure}"),
-    }
+    let result = tokio::select! {
+        () = test => Ok(()),
+        _ = watchdog => Err(WatchdogExpired(stage.get())),
+    };
     drop(release);
     guard.await.unwrap();
-    tokio::time::resume();
+    // A successful body ends paused; a timeout can also catch an unpaused worker join.
+    if result.is_ok() {
+        tokio::time::resume();
+    }
+    result
 }
 
-async fn with_paused_retry_time(test: impl Future<Output = ()>) {
-    with_paused_time(
-        "expected count retry or recovery publication did not arrive",
-        test,
-    )
-    .await;
+async fn paused_status_test(stage: &Cell<&'static str>, test: impl Future<Output = ()>) {
+    with_paused_time(stage, Duration::from_secs(20), test)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 async fn finish_retry_shutdown(
@@ -211,21 +231,41 @@ async fn advance_to(at: Instant) {
     tokio::time::advance(at.saturating_duration_since(Instant::now())).await;
 }
 
-struct GatedRows(VecDeque<oneshot::Receiver<()>>);
+struct GatedRows {
+    rows: VecDeque<oneshot::Receiver<()>>,
+    entered: Option<oneshot::Sender<()>>,
+}
 
 #[async_trait(?Send)]
 impl SearchFrameSource for GatedRows {
     async fn next(&mut self) -> Result<Option<TranscriptSearchSyncFrame>, Box<dyn Error>> {
-        let Some(release) = self.0.pop_front() else {
+        let Some(release) = self.rows.pop_front() else {
             return Ok(None);
         };
+        if let Some(entered) = self.entered.take() {
+            entered.send(()).unwrap();
+        }
         release.await?;
-        let ordinal = if self.0.is_empty() { 2 } else { 1 };
+        let ordinal = if self.rows.is_empty() { 2 } else { 1 };
         Ok(Some(TranscriptSearchSyncFrame {
             rows: vec![row(ordinal, "synthetic publication row")],
             advance_to: ordinal,
         }))
     }
+}
+
+fn publication_request(
+    head: oneshot::Receiver<()>,
+    tail: oneshot::Receiver<()>,
+    entered: Option<oneshot::Sender<()>>,
+) -> TranscriptSearchSyncRequest {
+    let source = RefCell::new(Some(GatedRows {
+        rows: VecDeque::from([head, tail]),
+        entered,
+    }));
+    let mut request = sync_request("publication-chat", 2, vec![]);
+    request.source = Rc::new(move |_| Box::new(source.borrow_mut().take().unwrap()));
+    request
 }
 
 async fn computed_status(
@@ -241,7 +281,9 @@ async fn computed_status(
     }
 }
 
-async fn run_publication_schedule(sample: bool) {
+const INITIAL_PROGRESS: &str = "initial ingest progress at position zero";
+
+async fn run_publication_schedule(sample: bool, stage: &Cell<&'static str>) {
     use TranscriptSearchPhase::{Degraded, Ready, Rebuilding};
 
     let dir = directory();
@@ -255,6 +297,7 @@ async fn run_publication_schedule(sample: bool) {
         clock.clone(),
     );
     service.enable(&CancellationToken::new()).await.unwrap();
+    stage.set("startup count snapshot");
     computed_status(&service, |status| status.phase == Degraded).await;
 
     let (publish, mut published) = mpsc::unbounded_channel();
@@ -270,10 +313,9 @@ async fn run_publication_schedule(sample: bool) {
 
     let (first, head) = oneshot::channel();
     let (last, tail) = oneshot::channel();
-    let gates = RefCell::new(Some(VecDeque::from([head, tail])));
-    let mut request = sync_request("publication-chat", 2, vec![]);
-    request.source = Rc::new(move |_| Box::new(GatedRows(gates.borrow_mut().take().unwrap())));
+    let request = publication_request(head, tail, None);
     let start = Instant::now();
+    stage.set(INITIAL_PROGRESS);
     let sync = tokio::task::spawn_local({
         let service = service.clone();
         async move { service.sync_chat(request).await }
@@ -286,6 +328,7 @@ async fn run_publication_schedule(sample: bool) {
     advance_to(start + Duration::from_millis(100)).await;
     clock.advance(100);
     first.send(()).unwrap();
+    stage.set("first row's progress snapshot");
     let latest = computed_status(&service, |status| {
         status.active_chat.is_some_and(|p| p.position == 1)
     })
@@ -314,6 +357,7 @@ async fn run_publication_schedule(sample: bool) {
             "sample preceded the first deadline"
         );
         advance_to(start + Duration::from_millis(251)).await;
+        stage.set("first coalescing sample");
         assert_eq!(published.recv().await.unwrap(), latest);
         advance_to(start + Duration::from_millis(510)).await;
         yield_now().await;
@@ -332,10 +376,12 @@ async fn run_publication_schedule(sample: bool) {
                 .expect("progress must be pending"),
         )
     };
+    stage.set("final row and sync completion");
     last.send(()).unwrap();
     sync.await.unwrap().unwrap();
     scope.chat_settled().unwrap();
     scope.complete().unwrap();
+    stage.set("settled Ready snapshot");
     let settled = computed_status(&service, |status| status.phase == Ready).await;
     let ready = published
         .try_recv()
@@ -378,6 +424,7 @@ async fn run_publication_schedule(sample: bool) {
     );
 
     drop(listener);
+    stage.set("worker shutdown");
     // Joining the real worker threads can sleep after their exit notification.
     tokio::time::resume();
     service.close().await;
@@ -386,21 +433,113 @@ async fn run_publication_schedule(sample: bool) {
 
 #[tokio::test]
 async fn samples_latest_progress_at_the_first_deadline() {
+    let stage = Cell::new("search worker startup");
     LocalSet::new()
-        .run_until(with_paused_time(
-            "expected the held rebuilding sample at the first 250 ms deadline",
-            run_publication_schedule(true),
+        .run_until(paused_status_test(
+            &stage,
+            run_publication_schedule(true, &stage),
         ))
         .await;
 }
 
 #[tokio::test]
 async fn ready_preempts_a_pending_progress_sample() {
+    let stage = Cell::new("search worker startup");
     LocalSet::new()
-        .run_until(with_paused_time(
-            "ready did not finish with the coalescing clock held",
-            run_publication_schedule(false),
+        .run_until(paused_status_test(
+            &stage,
+            run_publication_schedule(false, &stage),
         ))
+        .await;
+}
+
+#[tokio::test]
+async fn inline_count_snapshot_includes_progress_before_first_row() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            service.enable(&CancellationToken::new()).await.unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
+            // The next counts readback can finish in note_durable's first poll.
+            INLINE_COUNTS.with(|counts| {
+                counts.set(Some(SearchStatusCounts {
+                    pending: 1,
+                    backlog_rows: 2,
+                    ..empty_counts()
+                }))
+            });
+            let (first, head) = oneshot::channel();
+            let (last, tail) = oneshot::channel();
+            let (entered, source) = oneshot::channel();
+            let request = publication_request(head, tail, Some(entered));
+            let sync = tokio::task::spawn_local({
+                let service = service.clone();
+                async move { service.sync_chat(request).await }
+            });
+            timeout(Duration::from_secs(10), source)
+                .await
+                .expect("first row source was not entered")
+                .unwrap();
+            assert!(
+                take_inline_counts().is_none(),
+                "counts did not complete inline"
+            );
+            let progress = service.ingest.borrow().progress.unwrap();
+            assert_eq!((progress.position, progress.total), (0, 2));
+            assert_eq!(
+                service.status().active_chat,
+                Some(progress),
+                "cached initial progress must match ingest before the first row is released",
+            );
+            first.send(()).unwrap();
+            last.send(()).unwrap();
+            sync.await.unwrap().unwrap();
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn held_initial_counts_reply_expires_at_the_progress_watchdog() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let (service, mut held) = held_count_service(dir.path());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            reply_counts(
+                timeout(Duration::from_secs(10), held.recv()).await.unwrap().unwrap(),
+                Some(empty_counts()),
+            );
+            eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
+            let (_first, head) = oneshot::channel();
+            let (_last, tail) = oneshot::channel();
+            let (entered, source) = oneshot::channel();
+            let request = publication_request(head, tail, Some(entered));
+            let sync = tokio::task::spawn_local({
+                let service = service.clone();
+                async move { service.sync_chat(request).await }
+            });
+            timeout(Duration::from_secs(10), source).await.unwrap().unwrap();
+            let counts = timeout(Duration::from_secs(10), held.recv()).await.unwrap().unwrap();
+            assert!(matches!(counts.request, IndexerRequest::StatusSnapshot));
+            // The real fixture worker forwarded the request. Its reply is still open
+            // when the watchdog fires, with no startup or filesystem work in the budget.
+            let stage = Cell::new(INITIAL_PROGRESS);
+            let expired = with_paused_time(&stage, Duration::from_millis(25), async {
+                computed_status(&service, |status| status.active_chat.is_some()).await;
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(
+                expired.to_string(),
+                "search status watchdog expired while waiting for initial ingest progress at position zero",
+            );
+            tokio::time::resume();
+            drop(counts);
+            service.close().await;
+            assert!(sync.await.unwrap().is_err());
+        })
         .await;
 }
 
@@ -416,8 +555,9 @@ async fn fence_indexer(service: &Rc<TranscriptSearchService>) {
 
 #[tokio::test]
 async fn repeated_count_readback_failure_recovers_without_an_external_trigger() {
+    let stage = Cell::new("search worker startup");
     LocalSet::new()
-        .run_until(with_paused_retry_time(async {
+        .run_until(paused_status_test(&stage, async {
             let dir = directory();
             let (service, mut held) = held_count_service(dir.path());
             let (timers, mut armed) = mpsc::unbounded_channel();
@@ -430,6 +570,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             resync.chat_settled().unwrap();
             resync.complete().unwrap();
             service.enable(&CancellationToken::new()).await.unwrap();
+            stage.set("startup count request");
             let initial = held.recv().await.unwrap();
             let epoch = initial.identity.epoch;
             reply_counts(
@@ -439,6 +580,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
                     ..empty_counts()
                 }),
             );
+            stage.set("initial Ready publication");
             let before = loop {
                 let status = statuses.recv().await.unwrap();
                 if status.phase == TranscriptSearchPhase::Ready {
@@ -448,8 +590,10 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             assert_eq!(before.chats.indexed, 1);
 
             service.note_durable();
+            stage.set("first count retry request");
             for delay in [1, 5] {
                 reply_counts(held.recv().await.unwrap(), None);
+                stage.set("count retry deadline");
                 let deadline = armed.recv().await.unwrap();
                 assert_eq!(
                     deadline.duration_since(Instant::now()),
@@ -457,6 +601,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
                 );
                 assert_eq!(service.status(), before);
                 advance_to(deadline - Duration::from_millis(10)).await;
+                stage.set("indexer fence before count retry");
                 fence_indexer(&service).await;
                 assert!(matches!(
                     held.try_recv(),
@@ -467,6 +612,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
                     Err(mpsc::error::TryRecvError::Empty)
                 ));
                 advance_to(deadline + Duration::from_millis(1)).await;
+                stage.set("count retry request");
             }
             let third = held.recv().await.unwrap();
             assert_eq!(third.identity.epoch, epoch);
@@ -478,6 +624,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
                     ..empty_counts()
                 }),
             );
+            stage.set("recovered status publication");
             let after = statuses.recv().await.unwrap();
             assert_eq!(
                 (after.chats.indexed, after.chats.pending, after.backlog_rows),
@@ -485,6 +632,7 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             );
             assert_eq!(service.status(), after);
             tokio::time::advance(Duration::from_secs(31)).await;
+            stage.set("indexer fence after count recovery");
             fence_indexer(&service).await;
             assert!(matches!(
                 statuses.try_recv(),
@@ -496,7 +644,9 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             ));
 
             service.note_durable();
+            stage.set("count request after recovery");
             reply_counts(held.recv().await.unwrap(), None);
+            stage.set("reset count retry deadline");
             let deadline = armed.recv().await.unwrap();
             assert_eq!(
                 deadline.duration_since(Instant::now()),
@@ -506,19 +656,22 @@ async fn repeated_count_readback_failure_recovers_without_an_external_trigger() 
             service.note_durable();
             assert_eq!(service.status(), after);
             advance_to(deadline - Duration::from_millis(10)).await;
+            stage.set("indexer fence before shutdown");
             fence_indexer(&service).await;
             assert!(matches!(
                 held.try_recv(),
                 Err(mpsc::error::TryRecvError::Empty)
             ));
+            stage.set("worker shutdown with a pending count retry");
             finish_retry_shutdown(&service, service.close()).await;
         }))
         .await;
 }
 
 async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
+    let stage = Cell::new("search worker startup");
     LocalSet::new()
-        .run_until(with_paused_retry_time(async {
+        .run_until(paused_status_test(&stage, async {
             let dir = directory();
             let (service, mut held) = held_count_service(dir.path());
             let (timers, mut armed) = mpsc::unbounded_channel();
@@ -527,7 +680,9 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
             service.enable(&signal).await.unwrap();
             let delays: &[u64] = if disable { &[1, 5, 30, 30] } else { &[1] };
             for (index, &delay) in delays.iter().enumerate() {
+                stage.set("count request before lifecycle cancellation");
                 reply_counts(held.recv().await.unwrap(), None);
+                stage.set("count retry deadline before lifecycle cancellation");
                 let deadline = armed.recv().await.unwrap();
                 assert_eq!(
                     deadline.duration_since(Instant::now()),
@@ -537,6 +692,11 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
                     advance_to(deadline + Duration::from_millis(1)).await;
                 }
             }
+            stage.set(if disable {
+                "disable and delete with a pending count retry"
+            } else {
+                "close with a pending count retry"
+            });
             finish_retry_shutdown(&service, async {
                 if disable {
                     service.disable_and_delete(&signal).await.unwrap();
@@ -546,8 +706,10 @@ async fn cancelled_lifecycle_drops_held_count_retry(disable: bool) {
             })
             .await;
             tokio::time::advance(Duration::from_secs(31)).await;
+            stage.set("retirement of the old indexer");
             assert!(held.recv().await.is_none());
             if disable {
+                stage.set("close after disabling");
                 service.close().await;
             }
         }))

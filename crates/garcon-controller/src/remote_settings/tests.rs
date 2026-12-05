@@ -17,6 +17,8 @@ use tokio::task::LocalSet;
 
 use super::*;
 
+mod effective_generation;
+
 const CANDIDATES: &[&str] = &["claude", "codex", "amp", "factory"];
 const OTHERS: &[&str] = &[
     "antigravity",

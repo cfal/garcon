@@ -1,5 +1,5 @@
 {
-  "shutdown abandons a held Local settings probe when no turn is running": {
+  "idle shutdown exits while the Local generation GET is held": {
     "projection": 8,
     "broadcastOrder": {
       "1": {
@@ -78,11 +78,6 @@
           {
             "chatId": "{{chatId1}}",
             "reason": "chat-added",
-            "type": "chat-list-refresh-requested"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "reason": "pinned-toggled",
             "type": "chat-list-refresh-requested"
           }
         ]
@@ -691,11 +686,6 @@
           "working"
         ],
         [
-          null,
-          "settings-changed",
-          2
-        ],
-        [
           "{{chatId1}}",
           "chat-messages",
           3,
@@ -728,9 +718,9 @@
           "finished"
         ],
         [
-          "{{chatId1}}",
-          "chat-list-refresh-requested",
-          "pinned-toggled"
+          null,
+          "settings-changed",
+          2
         ]
       ]
     },
@@ -750,7 +740,7 @@
       }
     }
   },
-  "shutdown aborts an active turn before waiting on a dependent settings snapshot": {
+  "shutdown aborts an active turn while the Local generation GET is held": {
     "projection": 8,
     "broadcastOrder": {
       "1": {
@@ -795,11 +785,6 @@
           {
             "chatId": "{{chatId1}}",
             "reason": "chat-added",
-            "type": "chat-list-refresh-requested"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "reason": "pinned-toggled",
             "type": "chat-list-refresh-requested"
           }
         ]
@@ -1289,11 +1274,6 @@
           null,
           "settings-changed",
           2
-        ],
-        [
-          "{{chatId1}}",
-          "chat-list-refresh-requested",
-          "pinned-toggled"
         ]
       ]
     },

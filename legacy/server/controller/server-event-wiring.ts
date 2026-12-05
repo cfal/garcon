@@ -679,11 +679,10 @@ export function wireServerEvents({
     agentRegistry.discardTurn(chatId);
     transientFeeds.deleteChat(chatId);
     deleteSearchChat(chatId);
+    const receipts = removalReason === 'user-deletion' ? commandLedger.captureChatDeletion(chatId) : null;
     scheduleChatTask(chatId, 'chat removal settlement', async () => {
       broadcast(new ChatSessionDeletedWsMessage(chatId));
-      if (removalReason === 'user-deletion') {
-        await commandLedger.markChatInterrupted(chatId, 'chat-deleted');
-      }
+      if (receipts) await commandLedger.settleChatDeletion(receipts);
       pullRequestReviews.handleChatRemoved(chatId);
     });
     shareStore.revokeShareByChatId(chatId).catch((err) => {
