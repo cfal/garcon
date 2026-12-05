@@ -151,7 +151,7 @@ async fn check(f: &Fixture, revocation: Revocation) {
     let (hold, successor) = oneshot::channel();
     f.provider.held_terminal.set(Some(hold));
     release.send(()).unwrap();
-    wiring.wait_for_idle().await.unwrap();
+    let drained = wiring.wait_for_idle().await;
     assert!(!weak_slot(), "obsolete terminal return retained its slot");
     let expected_status = if failed {
         CommandLedgerStatus::Failed
@@ -161,8 +161,9 @@ async fn check(f: &Fixture, revocation: Revocation) {
     assert_eq!(
         commands.get_turn_record(CHAT, turn).await.unwrap().status,
         expected_status,
-        "{revocation:?} erased the committed terminal's command receipt"
+        "{revocation:?} erased the committed terminal's command receipt: {drained:?}"
     );
+    drained.unwrap();
     let record = receipt.await.unwrap().unwrap();
     assert_eq!(record.status, expected_status);
     assert!(record.public_terminal_at().is_some());
