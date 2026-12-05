@@ -697,8 +697,10 @@ impl ConnectionCache {
     }
 
     fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
-        self.open_failures
-            .get(chat_id)
+        self.residency
+            .as_ref()
+            .and_then(|residency| residency.close_failure(chat_id))
+            .or_else(|| self.open_failures.get(chat_id))
             .map(|failure| failure.fenced(chat_id))
     }
 
