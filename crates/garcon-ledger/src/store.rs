@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    mem,
     rc::Rc,
     sync::LazyLock,
 };
@@ -20,7 +19,7 @@ use garcon_js::{
     path::native,
 };
 use indexmap::IndexMap;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use crate::{
     codec::{cli_row_fingerprint, parse_ledger_cli_row_notice_detail},
@@ -30,7 +29,7 @@ use crate::{
     },
     contracts::{
         AppendChatRowRequest, AppendChatRowResult, AppendInputRequest,
-        AppendSelectionChangeNoticeResult, InputComposition, LedgerCheckpoint, LedgerNoticeDetail,
+        AppendSelectionChangeNoticeResult, InputComposition, LedgerNoticeDetail,
         LedgerPreambleSelectionChangedNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
         LedgerUserInputDetail, PREAMBLES_UPDATED_MESSAGE, TranscriptNativeActivityState,
         TranscriptPage, TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id,
@@ -44,7 +43,7 @@ use crate::{
     preamble_application::{has_preamble_boundary_proof, prepare_preamble_input},
     raw_page::read_raw_page,
     session_query::find_current_session,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_query, run_transaction},
+    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
     staging_views::{StagingViews, encode_drafts, insert_encoded_rows, materialize_rows},
 };
 
@@ -54,7 +53,9 @@ pub use activity::ActivityReadFault;
 mod anchors;
 mod bulk;
 mod cleanup;
+mod handoff_checkpoint;
 mod read_pages;
+mod retirement;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
 pub use bulk::StageViewInput;
 
@@ -525,89 +526,6 @@ impl TranscriptLedgerStore {
             entry.current = Some(current.clone());
             Ok(current)
         })
-    }
-
-    pub fn checkpoint_for_handoff(&self, chat_id: &str) -> LedgerResult<LedgerCheckpoint> {
-        self.write(chat_id, |entry| {
-            let current = require_current(entry)?;
-            #[cfg(feature = "test-support")]
-            let timing = crate::storage_gate::enter_io(
-                crate::storage_gate::IoKind::FullCheckpoint,
-                &entry.db,
-            );
-            let checkpoint = run_query(|| {
-                entry
-                    .db
-                    .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                        ))
-                    })
-                    .optional()
-            });
-            #[cfg(feature = "test-support")]
-            if let Some(timing) = timing {
-                timing.finish(matches!(checkpoint, Ok(Some((0, log, done))) if log == done));
-            }
-            let checkpoint = checkpoint?;
-            let Some((busy_frames, log_frames, checkpointed_frames)) = checkpoint else {
-                return Err(
-                    LedgerError::Schema("Transcript checkpoint returned no result".into()).into(),
-                );
-            };
-            if busy_frames != 0 || log_frames != checkpointed_frames {
-                return Err(LedgerError::IncompleteCheckpoint {
-                    busy_frames,
-                    log_frames,
-                    checkpointed_frames,
-                }
-                .into());
-            }
-            Ok(LedgerCheckpoint {
-                view_id: current.view_id.clone(),
-                ordinal: entry.next_ordinal - 1,
-                log_frames,
-                checkpointed_frames,
-            })
-        })
-    }
-
-    pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
-        self.activity_reads.retire(chat_id);
-        self.staging.abandon(chat_id);
-        let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
-        let entry = cache
-            .entries
-            .shift_remove(chat_id)
-            .or_else(|| cache.failed_close.shift_remove(chat_id));
-        entry.map(|entry| cache.close_entry(entry)).transpose()?;
-        Ok(())
-    }
-
-    pub fn close(&self) -> LedgerResult<()> {
-        self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
-        self.activity_reads.close();
-        self.staging.abandon_all();
-        let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
-        let mut entries = mem::take(&mut cache.failed_close);
-        entries.extend(mem::take(&mut cache.entries));
-        let mut first_failure = None;
-        for (_, entry) in entries {
-            if let Err(error) = cache.close_entry(entry)
-                && first_failure.is_none()
-            {
-                first_failure = Some(error);
-            }
-        }
-        if cache.failed_close.is_empty() {
-            cache.open_failures.clear();
-            state.fences.clear();
-        }
-        first_failure.map_or(Ok(()), Err)
     }
 
     pub(crate) fn activity_tracker(&self) -> Option<Rc<ActivityTracker>> {
