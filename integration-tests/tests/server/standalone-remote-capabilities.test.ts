@@ -10,6 +10,7 @@ import { parseChatListResponse } from '../../../contract/chat-list.js';
 import { parseExecutors } from '../../../contract/executors.js';
 import { CATALOG_INSTANCE_HEADER, LOGIN_AGENT_QUERY, type ModelCatalogResponse } from '../../../contract/model-catalog.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import type { ChatProcessingSnapshotResult } from '../../../contract/ws-events.js';
 import { withTimeout } from '../../support/deferred.js';
 import { GarconApiError, type DirectStartInput } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -380,7 +381,7 @@ async function assertProcessingProjections(fixture: IntegrationFixture, chatId: 
   const assistantTexts = snapshot.transcript.messages.flatMap(({ message }) =>
     message.type === 'assistant-message' ? [message.content] : []);
   expect(assistantTexts).toEqual(active ? [] : [WORKER_ANSWER]);
-  const processing = { outcome: 'snapshot', chats: active ? [{ chatId, phase }] : [] };
+  const processing: ChatProcessingSnapshotResult = { outcome: 'snapshot', chats: active ? [{ chatId, phase }] : [] };
   const pong = await client.ping();
   expect(pong.processing).toEqual(processing);
   const reconnect = await client.reconnectState([chatId]);
