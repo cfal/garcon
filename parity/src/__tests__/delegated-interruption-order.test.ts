@@ -27,13 +27,13 @@ async function frames(lane: typeof lanes[number]): Promise<TraceRecord[]> {
   const order = array(object(trace.receiveOrder)['1']);
   const counts = new Map<string, number>();
   return order.flatMap((tuple, index): TraceRecord[] => {
-    const [chat, type] = array(tuple);
+    const [chat, type, ...discriminators] = array(tuple);
     if (!(typeof chat === 'string' || chat === null) || typeof type !== 'string') throw new Error('Invalid fixture tuple');
     const group = traceGroup(chat, type);
     if (!Object.hasOwn(broadcasts, group)) return [];
     const count = counts.get(group) ?? 0;
     const value = array(object(broadcasts[group])['1'])[count]!;
-    expect(receiveEvent(chat, type, value)).toEqual(tuple);
+    expect(receiveEvent(chat, type, value)).toEqual([chat, type, ...discriminators]);
     counts.set(group, count + 1);
     return [{ test: title, socket: 1, stream: 'broadcasts', group, value, order: index }];
   });
