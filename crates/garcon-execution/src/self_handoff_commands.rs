@@ -3,7 +3,10 @@
 use std::{cell::Cell, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::log::{Logger, create_logger};
+use garcon_base::{
+    domain_error::DomainError,
+    log::{Logger, create_logger},
+};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     metadata_store::MetadataIndex,
@@ -112,6 +115,12 @@ impl SelfHandoffCommands {
             session.support.throw_recorded_execution_failure(record)?;
         }
         let target_exists = session.support.chats.has_chat(chat);
+        if !target_exists
+            && session.transcripts.uses_managed_residency()
+            && self.ownership.has_pending(chat)
+        {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
         if target_exists && (prior.is_none() || retrying_failure) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,

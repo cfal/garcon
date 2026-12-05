@@ -1,13 +1,94 @@
+use garcon_execution::command_ledger::command_ledger_key;
 use garcon_ledger::storage_gate::{IoKind, hold_io_for_test};
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
     physical_lifecycle::{
-        assert_completed_hold, hold_activity_reader, seed_writer, serving_gate,
-        start_managed_controller, witness_lifecycle_hold,
+        assert_completed_hold, fail_delete_at_trash_rename, hold_activity_reader, seed_writer,
+        serving_gate, start_managed_controller, witness_lifecycle_hold,
     },
     *,
 };
+
+#[tokio::test]
+#[ignore = "opt-in physical ledger lifecycle gate"]
+async fn continuation_refuses_an_unsettled_startup_delete_before_command_acceptance() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let controller = start_managed_controller(root.path(), 10).await;
+            let gate = serving_gate(&controller, root.path()).await;
+            seed_writer(&gate, HEALTHY_CHAT).await;
+            seed_writer(&gate, CHAT).await;
+            let path = gate.database(CHAT).parent().unwrap().to_owned();
+            fail_delete_at_trash_rename(&gate, CHAT).await;
+            controller.shutdown().await.unwrap();
+            tokio::fs::remove_dir_all(&path).await.unwrap();
+            tokio::fs::write(&path, b"synthetic unresolved retirement")
+                .await
+                .unwrap();
+
+            let controller = start_managed_controller(root.path(), 10).await;
+            assert!(controller.chats().ownership.has_pending(CHAT));
+            let client = Client::login(controller.address).await;
+            let request = json!({
+                "sourceChatId": HEALTHY_CHAT, "chatId": CHAT,
+                "clientRequestId": "continuation-after-retirement",
+                "clientMessageId": "continuation-after-retirement-message",
+                "command": "Continue the synthetic conversation.",
+            });
+            let key = command_ledger_key("fork-run", CHAT, "continuation-after-retirement");
+            let (status, body) = client
+                .exchange("POST", "chats/handoff-run", request.clone())
+                .await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["errorCode"], "OWNERSHIP_TRANSFER_PENDING");
+            assert!(
+                controller
+                    .chats()
+                    .execution
+                    .start_commands
+                    .ledger
+                    .get_record(&key)
+                    .await
+                    .is_none()
+            );
+            assert_eq!(
+                tokio::fs::read(&path).await.unwrap(),
+                b"synthetic unresolved retirement"
+            );
+            controller.shutdown().await.unwrap();
+
+            tokio::fs::remove_file(&path).await.unwrap();
+            let controller = start_managed_controller(root.path(), 10).await;
+            controller
+                .chats()
+                .ownership
+                .wait_for_provider_cleanup()
+                .await;
+            assert!(!controller.chats().ownership.has_pending(CHAT));
+            let client = Client::login(controller.address).await;
+            let (status, body) = client.exchange("POST", "chats/handoff-run", request).await;
+            assert_ne!(
+                body["errorCode"], "OWNERSHIP_TRANSFER_PENDING",
+                "{status}: {body}"
+            );
+            // Unit 9 supplies managed seeding; this pins acceptance independently of that step.
+            assert!(
+                controller
+                    .chats()
+                    .execution
+                    .start_commands
+                    .ledger
+                    .get_record(&key)
+                    .await
+                    .is_some(),
+                "{status}: {body}"
+            );
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
 
 #[tokio::test]
 #[ignore = "opt-in physical ledger lifecycle gate"]

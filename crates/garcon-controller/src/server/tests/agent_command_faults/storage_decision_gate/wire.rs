@@ -15,6 +15,14 @@ pub(super) struct Client {
 
 impl Client {
     pub(super) async fn register(address: SocketAddr) -> Self {
+        Self::authenticate(address, "auth/register").await
+    }
+
+    pub(super) async fn login(address: SocketAddr) -> Self {
+        Self::authenticate(address, "auth/login").await
+    }
+
+    async fn authenticate(address: SocketAddr, route: &str) -> Self {
         let mut client = Self {
             address,
             token: String::new(),
@@ -22,7 +30,7 @@ impl Client {
         let response = client
             .request(
                 "POST",
-                "auth/register",
+                route,
                 json!({
                     "username": "storage-gate", "password": "synthetic-gate-password",
                 }),
@@ -30,7 +38,7 @@ impl Client {
             .await;
         client.token = response["token"]
             .as_str()
-            .expect("register returned no token")
+            .expect("authentication returned no token")
             .into();
         client
     }
