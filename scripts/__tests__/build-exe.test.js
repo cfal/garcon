@@ -104,10 +104,23 @@ bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
     action('Upload the static Linux executor', 'actions/upload-artifact', {
       name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
     }),
-    run('Replay recordings against the original', 'bun run parity:replay'),
+    run('Replay recordings against the original',
+      'bun run parity:replay --report "$RUNNER_TEMP/replay-original.md" --reload-jsonl "$RUNNER_TEMP/replay-original-reloads.jsonl"',
+      { id: 'replay_original' }),
+    action('Upload original replay failure evidence', 'actions/upload-artifact', {
+      name: 'original-replay-failure-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/replay-original.md\n${{ runner.temp }}/replay-original-reloads.jsonl\n',
+      'if-no-files-found': 'error',
+    }, { if: "failure() && steps.replay_original.outcome == 'failure'" }),
     run('Replay recordings against the native controller',
-      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`),
-    run('Check the committed native replay report', 'git diff --exit-code parity/replay-report-native.md'),
+      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"`,
+      { id: 'replay_native' }),
+    action('Upload native replay failure evidence', 'actions/upload-artifact', {
+      name: 'native-replay-failure-${{ github.run_attempt }}',
+      path: '${{ runner.temp }}/replay-native.md\n${{ runner.temp }}/replay-native-reloads.jsonl\n',
+      'if-no-files-found': 'error',
+    }, { if: "failure() && steps.replay_native.outcome == 'failure'" }),
+    run('Check the committed native replay report', 'diff -u parity/replay-report-native.md "$RUNNER_TEMP/replay-native.md"'),
   ]);
 }
 
@@ -242,6 +255,8 @@ describe('Rust packaging', () => {
     'Test independent native CLI restarts in both dial directions',
     'Verify remote provider credential release on the shipped controller and executor',
     'Upload the static Linux executor',
+    'Upload original replay failure evidence',
+    'Upload native replay failure evidence',
     'Check the committed native replay report',
   ])('rejects a reusable dist workflow without %s', async (removed) => {
     const dist = await readWorkflow('rust-dist');

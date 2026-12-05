@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
@@ -25,6 +25,32 @@ test('replay under /tmp uses the native approval label and still fails real mism
   expect(result.exitCode).toBe(1);
   expect(result.stdout.toString()).toContain('Build: `native`');
   expect(result.stdout.toString()).toContain('FAIL duplicate-http-headers/');
+});
+
+test('replay retains an incomplete report and raw frames when the peer closes before the reload terminal', () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'parity-replay-evidence-'));
+  try {
+    const report = resolve(root, 'replay.md');
+    const reloads = resolve(root, 'reloads.jsonl');
+    const scenario = 'chat-run-reload-seeded';
+    const step = 'reject-reload-unknown-chat';
+    const result = Bun.spawnSync([process.execPath, cli, 'replay', '--build', `${process.execPath} ${probe} --close-reload`,
+      '--scenario', scenario, '--report', report, '--reload-jsonl', reloads], { env: recordingEnv });
+    expect(result.exitCode).toBe(1);
+    const failure = `scenario ${scenario} failed: ${step}: missing chat-reloaded or client-request-error after peer close 4001 (no reply)`;
+    expect(result.stderr.toString()).toContain(failure);
+    const evidence = JSON.parse(readFileSync(reloads, 'utf8').trim());
+    expect(evidence).toMatchObject({
+      scenario, step, stop: 'peer close', rawCount: 1, close: { code: 4001, reason: 'no reply' },
+      frames: [{ elapsedMs: expect.any(Number), frame: { type: 'chat-reload-progress', phase: 'preparing', rows: 0 } }],
+    });
+    const contents = readFileSync(report, 'utf8');
+    expect(contents).toContain('Incomplete replay');
+    expect(contents).toContain(failure);
+    expect(contents).toContain('last phase preparing');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('scenario replay refuses a longer temporary root before comparing any cases', () => {

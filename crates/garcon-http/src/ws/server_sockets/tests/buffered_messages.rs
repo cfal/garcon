@@ -29,6 +29,7 @@ use garcon_ledger::{
 };
 use serde_json::json;
 use tokio::io::{AsyncWriteExt, DuplexStream};
+use tokio::sync::oneshot;
 
 use crate::{
     server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
@@ -74,16 +75,19 @@ async fn buffered_pair(
 ) -> (DuplexStream, impl Future<Output = ()> + 'static + use<>) {
     let first = serde_json::to_vec(&first).unwrap();
     let second = serde_json::to_vec(&second).unwrap();
-    buffered_frames(sockets, &first, &second).await
+    buffered_frames(sockets, &first, Some(&second)).await
 }
 
 async fn buffered_frames(
     sockets: &Rc<BrowserSockets>,
     first: &[u8],
-    second: &[u8],
+    second: Option<&[u8]>,
 ) -> (DuplexStream, impl Future<Output = ()> + 'static + use<>) {
     let (server, mut client) = tokio::io::duplex(4096);
-    let wire = [client_frame(1, first), client_frame(1, second)].concat();
+    let mut wire = client_frame(1, first);
+    if let Some(second) = second {
+        wire.extend(client_frame(1, second));
+    }
     client.write_all(&wire).await.unwrap();
     let sockets = sockets.clone();
     let reservation = sockets.admission.try_reserve(Uuid::new_v4()).unwrap();
@@ -125,7 +129,7 @@ async fn buffered_dispatch_matches_buns_first_hop_before_the_second_message() {
                 handler.clone(),
             )
             .await;
-            let (mut client, driver) = buffered_frames(&fixture.sockets, b"1", b"2").await;
+            let (mut client, driver) = buffered_frames(&fixture.sockets, b"1", Some(b"2")).await;
             let driver = tokio::task::spawn_local(driver);
             tokio::time::timeout(Duration::from_secs(3), async {
                 assert_eq!(server_frame(&mut client).await, (0x81, b"1".to_vec()));
@@ -166,7 +170,15 @@ async fn reply(client: &mut DuplexStream) -> Value {
     garcon_js::json::from_slice(&body).unwrap()
 }
 
-struct ReadyView(Rc<TranscriptLedgerStore>);
+struct ReloadHold {
+    entered: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+}
+
+struct ReadyView {
+    store: Rc<TranscriptLedgerStore>,
+    reload_hold: RefCell<Option<ReloadHold>>,
+}
 
 impl TranscriptViewAdoption for ReadyView {
     fn ensure<'a>(
@@ -176,9 +188,14 @@ impl TranscriptViewAdoption for ReadyView {
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             if signal.is_some() {
+                let hold = self.reload_hold.borrow_mut().take();
+                if let Some(hold) = hold {
+                    let _ = hold.entered.send(());
+                    hold.release.await?;
+                }
                 return Err("synthetic reload adoption failure".into());
             }
-            Ok(self.0.existing_current_view(chat_id)?.unwrap())
+            Ok(self.store.existing_current_view(chat_id)?.unwrap())
         })
     }
 }
@@ -243,6 +260,15 @@ impl TranscriptMutationExecution for Unused {
 }
 
 async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
+    chat_replies_with_reload_hold(first, Some(second), count, None).await
+}
+
+async fn chat_replies_with_reload_hold(
+    first: Value,
+    second: Option<Value>,
+    count: usize,
+    hold: Option<(ReloadHold, oneshot::Receiver<()>, oneshot::Sender<()>)>,
+) -> Vec<Value> {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
         root.path().join("chats.json"),
@@ -276,7 +302,14 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
         store.clone(),
         Default::default(),
     ));
-    let adoption = Rc::new(ReadyView(store.clone()));
+    let (reload_hold, held) = match hold {
+        Some((hold, entered, release)) => (Some(hold), Some((entered, release))),
+        None => (None, None),
+    };
+    let adoption = Rc::new(ReadyView {
+        store: store.clone(),
+        reload_hold: RefCell::new(reload_hold),
+    });
     let reader = Rc::new(TranscriptViewReader::new(store.clone(), adoption.clone()));
     let processing = Rc::new(ChatProcessingActivity {
         running: Rc::new(Idle),
@@ -350,10 +383,32 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
         Rc::new(handler),
     )
     .await;
-    let (mut client, driver) = buffered_pair(&fixture.sockets, first, second).await;
+    let first = serde_json::to_vec(&first).unwrap();
+    let second = second.map(|frame| serde_json::to_vec(&frame).unwrap());
+    let (mut client, driver) = buffered_frames(&fixture.sockets, &first, second.as_deref()).await;
     let driver = tokio::task::spawn_local(driver);
     let mut replies = Vec::new();
-    for _ in 0..count {
+    if let Some((entered, release)) = held {
+        tokio::time::timeout(Duration::from_secs(3), entered)
+            .await
+            .expect("reload did not enter held adoption")
+            .unwrap();
+        let preparing = reply(&mut client).await;
+        let (opcode, bytes) =
+            tokio::time::timeout(Duration::from_secs(3), server_frame(&mut client))
+                .await
+                .expect("held reload did not emit its raw heartbeat");
+        assert_eq!(opcode, 0x81);
+        let heartbeat: Value = garcon_js::json::from_slice(&bytes).unwrap();
+        assert_eq!(preparing, heartbeat);
+        assert_eq!(heartbeat["type"], "chat-reload-progress");
+        assert_eq!(heartbeat["phase"], "preparing");
+        assert_eq!(heartbeat["clientRequestId"], "reload");
+        assert_eq!(heartbeat["chatId"], CHAT);
+        replies.extend([preparing, heartbeat]);
+        release.send(()).unwrap();
+    }
+    for _ in replies.len()..count {
         replies.push(reply(&mut client).await);
     }
     drop(client);
@@ -366,6 +421,30 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
 
 fn reload() -> Value {
     json!({"type":"chat-reload","chatId":CHAT,"clientRequestId":"reload"})
+}
+
+#[tokio::test]
+async fn reload_reports_a_raw_heartbeat_before_held_adoption_can_finish() {
+    LocalSet::new()
+        .run_until(async {
+            let (entered, wait_for_entry) = oneshot::channel();
+            let (release, wait_for_release) = oneshot::channel();
+            let hold = ReloadHold {
+                entered,
+                release: wait_for_release,
+            };
+            let replies = chat_replies_with_reload_hold(
+                reload(),
+                None,
+                3,
+                Some((hold, wait_for_entry, release)),
+            )
+            .await;
+            assert_eq!(replies[2]["type"], "client-request-error");
+            assert_eq!(replies[2]["clientRequestId"], "reload");
+            assert_eq!(replies[2]["code"], "HISTORY_LOAD_FAILED");
+        })
+        .await;
 }
 
 #[tokio::test]

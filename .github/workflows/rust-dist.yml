@@ -156,10 +156,32 @@ jobs:
       # The original must replay its own recordings, so a TypeScript change to
       # recorded behavior fails here until the recordings are made again.
       - name: Replay recordings against the original
-        run: bun run parity:replay
+        id: replay_original
+        run: bun run parity:replay --report "$RUNNER_TEMP/replay-original.md" --reload-jsonl "$RUNNER_TEMP/replay-original-reloads.jsonl"
+
+      - name: Upload original replay failure evidence
+        if: failure() && steps.replay_original.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: original-replay-failure-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/replay-original.md
+            ${{ runner.temp }}/replay-original-reloads.jsonl
+          if-no-files-found: error
 
       - name: Replay recordings against the native controller
-        run: bun parity/cli.ts replay --build target/dist/garcon-server --report parity/replay-report-native.md
+        id: replay_native
+        run: bun parity/cli.ts replay --build target/dist/garcon-server --report "$RUNNER_TEMP/replay-native.md" --reload-jsonl "$RUNNER_TEMP/replay-native-reloads.jsonl"
+
+      - name: Upload native replay failure evidence
+        if: failure() && steps.replay_native.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-replay-failure-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/replay-native.md
+            ${{ runner.temp }}/replay-native-reloads.jsonl
+          if-no-files-found: error
 
       - name: Check the committed native replay report
-        run: git diff --exit-code parity/replay-report-native.md
+        run: diff -u parity/replay-report-native.md "$RUNNER_TEMP/replay-native.md"
