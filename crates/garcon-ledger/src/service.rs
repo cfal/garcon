@@ -277,6 +277,10 @@ impl TranscriptLedgerService {
         self.store.close()
     }
 
+    pub fn has_managed_lifecycle(&self) -> bool {
+        self.store.uses_managed_residency()
+    }
+
     pub fn close_for_shutdown(&self) -> LedgerResult<()> {
         let result = self.close();
         self.store.seal();

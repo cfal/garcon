@@ -502,6 +502,7 @@ pub(crate) async fn start_chat_surface(
         support: CommandSupport {
             chats: chats.clone(),
             adoption: execution.adoption.clone(),
+            transcripts: store.clone(),
             chat_mutation_lock: opened.chat_mutation_lock.clone(),
             now: Rc::new(performance_now_ms),
             tasks: TaskTracker::new(),
@@ -716,6 +717,8 @@ async fn open_chat_stores(
             ..Default::default()
         },
         activities,
+        #[cfg(test)]
+        None,
     )
     .await?;
     let ownership = match AgentOwnershipJournal::open(
