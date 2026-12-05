@@ -134,11 +134,31 @@ where
     T: AsRef<[u8]>,
     E: Into<Box<dyn Error>>,
 {
+    read_sdk_events_with_limit(body, signal, MAX_SSE_FRAME_BYTES)
+}
+
+const MAX_SSE_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+#[error("OpenCode event stream frame exceeds {limit} bytes")]
+pub(super) struct OpenCodeSseFrameTooLarge {
+    limit: usize,
+}
+
+pub(super) fn read_sdk_events_with_limit<T, E>(
+    body: impl Stream<Item = Result<T, E>> + 'static,
+    signal: AbortSignal,
+    max_frame_bytes: usize,
+) -> OpenCodeEnvelopes
+where
+    T: AsRef<[u8]>,
+    E: Into<Box<dyn Error>>,
+{
     let state = (Box::pin(body), signal, SdkEventFrames::default());
-    futures::stream::try_unfold(state, |(mut body, signal, mut frames)| async move {
+    futures::stream::try_unfold(state, move |(mut body, signal, mut frames)| async move {
         loop {
             if let Some(event) = frames.ready.pop_front() {
-                return Ok(Some((event, (body, signal, frames))));
+                return Ok(Some((event?, (body, signal, frames))));
             }
             let next = tokio::select! {
                 biased;
@@ -148,7 +168,9 @@ where
             let Some(chunk) = next else {
                 return Ok(None);
             };
-            frames.push(chunk.map_err(Into::into)?.as_ref());
+            if let Err(error) = frames.push(chunk.map_err(Into::into)?.as_ref(), max_frame_bytes) {
+                frames.ready.push_back(Err(error));
+            }
         }
     })
     .boxed_local()
@@ -157,46 +179,77 @@ where
 #[derive(Default)]
 struct SdkEventFrames {
     buffer: Vec<u8>,
-    checked_bom: bool,
-    ready: VecDeque<Value>,
+    frame_bytes: usize,
+    line_ending_bytes: usize,
+    finished_first_frame: bool,
+    ready: VecDeque<Result<Value, OpenCodeSseFrameTooLarge>>,
 }
 
 impl SdkEventFrames {
-    fn push(&mut self, bytes: &[u8]) {
-        let previous = self.buffer.len();
-        let mut bytes = bytes.iter().copied().peekable();
-        while let Some(byte) = bytes.next() {
-            if byte == b'\r' {
-                bytes.next_if_eq(&b'\n');
-                self.buffer.push(b'\n');
-            } else {
-                self.buffer.push(byte);
-            }
-        }
-        let mut start = 0;
-        let mut index = previous.saturating_sub(1);
-        if !self.checked_bom {
-            if self.buffer.len() < 3 && b"\xef\xbb\xbf".starts_with(&self.buffer) {
-                return;
-            }
-            self.checked_bom = true;
-            if self.buffer.starts_with(b"\xef\xbb\xbf") {
-                start = 3;
-                index = 3;
-            }
-        }
-        while index + 1 < self.buffer.len() {
-            if self.buffer[index..].starts_with(b"\n\n") {
-                if let Some(event) = sdk_frame_data(&self.buffer[start..index]) {
-                    self.ready.push_back(event);
+    fn push(
+        &mut self,
+        mut bytes: &[u8],
+        max_frame_bytes: usize,
+    ) -> Result<(), OpenCodeSseFrameTooLarge> {
+        while !bytes.is_empty() {
+            let len = bytes
+                .iter()
+                .position(|byte| matches!(byte, b'\r' | b'\n'))
+                .unwrap_or(bytes.len());
+            if len != 0 {
+                let next = self.frame_bytes + self.line_ending_bytes + len;
+                if next > max_frame_bytes {
+                    return Err(OpenCodeSseFrameTooLarge {
+                        limit: max_frame_bytes,
+                    });
                 }
-                index += 2;
-                start = index;
-            } else {
-                index += 1;
+                self.frame_bytes = next;
+                let len_with_ending =
+                    self.buffer.len() + len + usize::from(self.line_ending_bytes != 0);
+                if len_with_ending > self.buffer.capacity() {
+                    let cap = self
+                        .buffer
+                        .capacity()
+                        .saturating_mul(2)
+                        .min(max_frame_bytes);
+                    self.buffer
+                        .reserve_exact(len_with_ending.max(cap) - self.buffer.len());
+                }
+                if std::mem::take(&mut self.line_ending_bytes) != 0 {
+                    self.buffer.push(b'\n');
+                }
+                self.buffer.extend_from_slice(&bytes[..len]);
+                bytes = &bytes[len..];
             }
+            let Some(&byte) = bytes.first() else {
+                break;
+            };
+            let ending_bytes = if byte == b'\r' && bytes.get(1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            bytes = &bytes[ending_bytes..];
+            // One line ending can still be the start of the frame delimiter.
+            if self.line_ending_bytes == 0 {
+                self.line_ending_bytes = ending_bytes;
+                continue;
+            }
+            let frame = if std::mem::replace(&mut self.finished_first_frame, true) {
+                self.buffer.as_slice()
+            } else {
+                self.buffer
+                    .strip_prefix(b"\xef\xbb\xbf")
+                    .unwrap_or(&self.buffer)
+            };
+            if let Some(event) = sdk_frame_data(frame) {
+                self.ready.push_back(Ok(event));
+            }
+            self.buffer.clear();
+            self.frame_bytes = 0;
+            self.line_ending_bytes = 0;
         }
-        self.buffer.drain(..start);
+        Ok(())
     }
 }
 
@@ -445,4 +498,25 @@ fn open_code_error_message(error: &Map<String, Value>) -> String {
         .map(garcon_js::trim)
         .filter(|name| !name.is_empty());
     name.map_or_else(|| "OpenCode session failed".to_owned(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_the_wire_frame_before_buffering_the_overflowing_chunk() {
+        let frame = b": comment\r\ndata: accepted";
+        let limit = frame.len();
+        let mut frames = SdkEventFrames::default();
+        frames.push(frame, limit).unwrap();
+        frames.push(b"\r\n\r\n", limit).unwrap();
+        assert_eq!(frames.ready.pop_front().unwrap().unwrap(), "accepted");
+        frames.push(frame, limit).unwrap();
+        let buffered = frames.buffer.len();
+        assert_eq!(frames.push(b"x", limit).unwrap_err().limit, limit);
+        assert_eq!(frames.buffer.len(), buffered);
+        assert!(frames.buffer.capacity() <= limit);
+        assert!(frames.ready.is_empty());
+    }
 }

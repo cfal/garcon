@@ -40,10 +40,12 @@ use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
 use crate::lifecycle::process_exit_fence::TerminatingProcess;
+use crate::lifecycle::stdout_frame::{StdoutFrameTooLarge, append_stdout_frame};
 
 const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
 const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
+const MAX_OUTPUT_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
 
 pub use crate::lifecycle::process_control::TerminationSignal as AcpSignal;
@@ -305,6 +307,7 @@ struct TransportInner {
     me: OnceCell<Weak<TransportInner>>,
     spawn: AcpSpawn,
     request_timeout_ms: f64,
+    max_line_bytes: usize,
     shutdown: OnceCell<AcpShutdown>,
     state: RefCell<TransportState>,
     listeners: Listeners,
@@ -319,12 +322,17 @@ pub struct AcpTransport(Rc<TransportInner>);
 
 impl AcpTransport {
     pub fn new(options: AcpTransportOptions) -> Self {
+        Self::with_line_limit(options, MAX_OUTPUT_LINE_BYTES)
+    }
+
+    fn with_line_limit(options: AcpTransportOptions, max_line_bytes: usize) -> Self {
         let inner = Rc::new(TransportInner {
             me: OnceCell::new(),
             spawn: options.spawn.unwrap_or_else(|| Rc::new(pipe::spawn)),
             request_timeout_ms: options
                 .request_timeout_ms
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
+            max_line_bytes,
             shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
                 process: None,
@@ -688,6 +696,8 @@ impl TransportInner {
             state.output_holds = 0;
         }
         drop(self.take_held_output());
+        self.stdout_lines.replace(LineBuffer::new());
+        self.stderr_lines.replace(LineBuffer::new());
         self.reject_all_pending(&error);
         {
             let mut state = self.state.borrow_mut();
@@ -905,25 +915,34 @@ impl ReadTask {
 impl TransportInner {
     /// `consume`: decodes what a read returned, delivers the lines it
     /// completes, and ends the transport when stdout ends.
-    fn consume(&self, stream: Stream, value: Option<&[u8]>, generation: u64) -> ExecutorResult<()> {
+    fn consume(
+        &self,
+        stream: Stream,
+        value: Option<&[u8]>,
+        generation: u64,
+    ) -> ExecutorResult<usize> {
         let lines = match stream {
             Stream::Stdout => &self.stdout_lines,
             Stream::Stderr => &self.stderr_lines,
         };
-        let received = lines.borrow_mut().receive(value);
+        let mut received = Vec::new();
+        let received_all = lines
+            .borrow_mut()
+            .receive(value, self.max_line_bytes, &mut received);
         for line in &received {
             match stream {
                 Stream::Stdout => self.handle_stdout_line(line)?,
                 Stream::Stderr => self.emit_stderr(line),
             }
         }
+        received_all.map_err(|_| AcpLineTooLarge::new(stream, self.max_line_bytes))?;
         if value.is_none() && stream == Stream::Stdout && self.is_process(generation) {
             self.close_with_error(
                 shared_error("ACP transport stdout closed"),
                 AcpSignal::Sigkill,
             );
         }
-        Ok(())
+        Ok(lines.borrow().pending.len())
     }
 
     fn handle_stdout_line(&self, line: &str) -> ExecutorResult<()> {
@@ -981,6 +1000,7 @@ impl TransportInner {
         generation: u64,
     ) -> ReadTask {
         let transport = self.weak();
+        let max_line_bytes = self.max_line_bytes;
         let failure: Rc<ReadFailure> = Rc::new(ScopeGuard::new(Box::new({
             let transport = Weak::clone(&transport);
             move || {
@@ -995,7 +1015,13 @@ impl TransportInner {
         let task = spawn_local(async move {
             let read = contain_future(
                 "acp.transport.read_lines",
-                read_lines(&transport, stream, reader.as_mut(), generation),
+                read_lines(
+                    &transport,
+                    stream,
+                    reader.as_mut(),
+                    generation,
+                    max_line_bytes,
+                ),
             )
             .await;
             test_fault::maybe_panic("acp.transport.read_settled");
@@ -1087,6 +1113,42 @@ impl TransportInner {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("ACP {pipe} line exceeds {limit} bytes")]
+struct AcpLineTooLarge {
+    pipe: &'static str,
+    limit: usize,
+}
+
+impl AcpLineTooLarge {
+    fn new(stream: Stream, limit: usize) -> Self {
+        Self {
+            pipe: match stream {
+                Stream::Stdout => "stdout",
+                Stream::Stderr => "stderr",
+            },
+            limit,
+        }
+    }
+}
+
+// Held output cannot be decoded yet, but must still be checked on arrival.
+fn count_held_line_bytes(
+    bytes: &[u8],
+    line_bytes: &mut usize,
+    limit: usize,
+) -> Result<(), StdoutFrameTooLarge> {
+    for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let lf = part.ends_with(b"\n");
+        let len = *line_bytes + part.len() - usize::from(lf);
+        if len > limit {
+            return Err(StdoutFrameTooLarge);
+        }
+        *line_bytes = if lf { 0 } else { len };
+    }
+    Ok(())
+}
+
 /// Reads a pipe to its end, one chunk at a time, and hands each chunk to
 /// `consume`; output that arrives during a confirmed send is held for the
 /// send to publish in order.
@@ -1095,8 +1157,10 @@ async fn read_lines(
     stream: Stream,
     reader: &mut (dyn AsyncRead + Unpin),
     generation: u64,
+    max_line_bytes: usize,
 ) -> ExecutorResult<()> {
     let mut chunk = vec![0u8; READ_CHUNK];
+    let mut line_bytes = 0;
     loop {
         {
             let Some(inner) = transport.upgrade() else {
@@ -1116,6 +1180,8 @@ async fn read_lines(
         let value = (count > 0).then(|| &chunk[..count]);
         let held = inner.state.borrow().output_holds > 0;
         if held {
+            count_held_line_bytes(&chunk[..count], &mut line_bytes, max_line_bytes)
+                .map_err(|_| AcpLineTooLarge::new(stream, max_line_bytes))?;
             let mut state = inner.state.borrow_mut();
             state.held_bytes += value.map_or(0, <[u8]>::len).max(64);
             if state.held_bytes > MAX_OUTPUT_DURING_SEND {
@@ -1126,9 +1192,9 @@ async fn read_lines(
                 value: value.map(<[u8]>::to_vec),
             });
         } else {
-            inner.consume(stream, value, generation)?;
+            line_bytes = inner.consume(stream, value, generation)?;
         }
-        if value.is_none() {
+        if count == 0 {
             return Ok(());
         }
     }
@@ -1212,100 +1278,45 @@ fn flush(
     })
 }
 
-/// The decoded text of one pipe, split into lines as it arrives.
+/// One pipe's bounded pending line. UTF-8 decoding waits for LF or EOF.
 struct LineBuffer {
-    text: String,
     pending: Vec<u8>,
-    at_start: bool,
 }
 
 impl LineBuffer {
     fn new() -> Self {
         Self {
-            text: String::new(),
             pending: Vec::new(),
-            at_start: true,
         }
     }
 
-    /// Appends what a read returned and returns the lines it completes;
+    /// Appends what a read returned and records the lines it completes;
     /// `None` ends the stream, which completes an unterminated last line.
-    fn receive(&mut self, value: Option<&[u8]>) -> Vec<String> {
-        let last = value.is_none();
-        let decoded = self.decode(value.unwrap_or(&[]), last);
-        self.text.push_str(&decoded);
-        let mut lines: Vec<String> = std::mem::take(&mut self.text)
-            .split('\n')
-            .map(str::to_owned)
-            .collect();
-        if !last {
-            self.text = lines.pop().unwrap_or_default();
-        }
-        lines
-            .iter()
-            .filter_map(|line| {
-                let trimmed = trim(line);
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            })
-            .collect()
-    }
-
-    /// `TextDecoder` over a byte stream: an incomplete sequence waits for
-    /// more bytes, a malformed one reads as U+FFFD, and a byte order mark at
-    /// the start is dropped.
-    fn decode(&mut self, bytes: &[u8], last: bool) -> String {
-        let mut input = std::mem::take(&mut self.pending);
-        input.extend_from_slice(bytes);
-        let split = if last {
-            input.len()
-        } else {
-            incomplete_tail(&input)
+    fn receive(
+        &mut self,
+        value: Option<&[u8]>,
+        limit: usize,
+        lines: &mut Vec<String>,
+    ) -> Result<(), StdoutFrameTooLarge> {
+        let Some(bytes) = value else {
+            lines.extend(decode_line(&std::mem::take(&mut self.pending)));
+            return Ok(());
         };
-        self.pending.extend_from_slice(&input[split..]);
-        let mut text = String::from_utf8_lossy(&input[..split]).into_owned();
-        if self.at_start && split > 0 {
-            self.at_start = false;
-            if let Some(rest) = text.strip_prefix('\u{feff}') {
-                text = rest.to_owned();
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            append_stdout_frame(&mut self.pending, part, limit)?;
+            if part.ends_with(b"\n") {
+                lines.extend(decode_line(&self.pending));
+                self.pending.clear();
             }
         }
-        text
+        Ok(())
     }
 }
 
-/// The start of the longest suffix of `input` that begins a UTF-8 sequence
-/// the next read may complete.
-fn incomplete_tail(input: &[u8]) -> usize {
-    (1..=3.min(input.len()))
-        .map(|length| input.len() - length)
-        .find(|&start| starts_sequence(&input[start..]))
-        .unwrap_or(input.len())
-}
-
-/// Whether `bytes` is the beginning of a UTF-8 sequence that needs more
-/// bytes to be complete or malformed.
-fn starts_sequence(bytes: &[u8]) -> bool {
-    let Some((&lead, rest)) = bytes.split_first() else {
-        return false;
-    };
-    let (expected, lowest, highest) = match lead {
-        0xC2..=0xDF => (2, 0x80, 0xBF),
-        0xE0 => (3, 0xA0, 0xBF),
-        0xE1..=0xEC | 0xEE..=0xEF => (3, 0x80, 0xBF),
-        0xED => (3, 0x80, 0x9F),
-        0xF0 => (4, 0x90, 0xBF),
-        0xF1..=0xF3 => (4, 0x80, 0xBF),
-        0xF4 => (4, 0x80, 0x8F),
-        _ => return false,
-    };
-    if bytes.len() >= expected {
-        return false;
-    }
-    match rest.split_first() {
-        None => true,
-        Some((&second, _)) if !(lowest..=highest).contains(&second) => false,
-        Some(_) => rest.iter().all(|&byte| (0x80..=0xBF).contains(&byte)),
-    }
+fn decode_line(bytes: &[u8]) -> Option<String> {
+    let decoded = String::from_utf8_lossy(bytes);
+    let line = trim(&decoded);
+    (!line.is_empty()).then(|| line.to_owned())
 }
 
 #[cfg(test)]
