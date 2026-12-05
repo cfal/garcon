@@ -37,6 +37,8 @@ pub enum LedgerAdmissionError {
     NotInstalled,
     #[error("Transcript ledger writer is reserved for maintenance")]
     CheckoutBusy,
+    #[error("Transcript seeding is unavailable for the managed ledger store")]
+    SeedUnavailable,
 }
 
 use LedgerAdmissionError as Admission;

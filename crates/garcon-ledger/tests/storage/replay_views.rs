@@ -220,7 +220,7 @@ async fn anchor_replay_and_prefix_pages_match_bun_on_both_writers() {
     let native_root = tempfile::tempdir().unwrap();
     let native = store(native_root.path());
     native
-        .seed_current_view(
+        .seed_current_view_unmanaged(
             "ledger",
             InitializeViewInput {
                 view_id: Some(transcript_view_id("read-interop").unwrap()),

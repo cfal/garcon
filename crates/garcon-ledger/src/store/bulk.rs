@@ -13,8 +13,8 @@ use crate::{
 };
 
 use super::{
-    InitializeViewInput, TranscriptLedgerStore, assert_current, require_current,
-    validate_content_start_ordinal,
+    InitializeViewInput, LedgerAdmissionError, LedgerKey, TranscriptLedgerStore, assert_current,
+    require_current, validate_content_start_ordinal,
 };
 
 pub struct StageViewInput<'a> {
@@ -32,10 +32,21 @@ struct ViewContext<'a> {
 
 impl TranscriptLedgerStore {
     pub async fn seed_current_view(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        input: InitializeViewInput<'_>,
+    ) -> LedgerResult<TranscriptView> {
+        self.seed_current_view_unmanaged(key.chat_id(), input).await
+    }
+
+    pub async fn seed_current_view_unmanaged(
         &self,
         chat_id: &str,
         input: InitializeViewInput<'_>,
     ) -> LedgerResult<TranscriptView> {
+        if self.uses_managed_residency() {
+            return Err(LedgerAdmissionError::SeedUnavailable.into());
+        }
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         if self.staging.fits_one_transaction(input.rows) {
             return self.initialize_current_view(chat_id, input);
