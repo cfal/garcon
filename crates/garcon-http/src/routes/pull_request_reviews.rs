@@ -235,22 +235,22 @@ async fn handle(
     Ok(reply)
 }
 
-fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
+pub(super) fn object(raw: &Value) -> ExecutorResult<&Map<String, Value>> {
     raw.as_object()
         .ok_or_else(|| review_invalid("A JSON object is required").into())
 }
 
-fn field_id<'a>(object: &'a Map<String, Value>, field: &str) -> ExecutorResult<&'a str> {
+pub(super) fn field_id<'a>(object: &'a Map<String, Value>, field: &str) -> ExecutorResult<&'a str> {
     required_id(object.get(field).and_then(Value::as_str), field)
 }
 
-fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a str> {
+pub(super) fn required_id<'a>(value: Option<&'a str>, field: &str) -> ExecutorResult<&'a str> {
     value
         .filter(|id| !id.is_empty() && utf16::len(id) <= 128)
         .ok_or_else(|| review_invalid(format!("{field} is required")).into())
 }
 
-fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
+pub(super) fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
     let number = match value {
         Some(Value::String(text))
             if text
@@ -271,7 +271,7 @@ fn required_number(value: Option<&Value>) -> ExecutorResult<Number> {
         .ok_or_else(|| review_invalid("number is required").into())
 }
 
-fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
+pub(super) fn page_cursor(value: Option<&str>) -> ExecutorResult<Option<ReviewRunCursor>> {
     let Some(value) = value else {
         return Ok(None);
     };

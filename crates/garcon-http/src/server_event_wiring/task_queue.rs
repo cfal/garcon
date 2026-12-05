@@ -1,24 +1,20 @@
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    error::Error,
-    future::{Future, ready},
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::HashMap, error::Error, future::Future, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared, join_all};
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
     log::{Logger, ScopedLogger, create_logger},
-    panic_containment::{PanicReport, contain_future, contain_sync, defer},
+    panic_containment::{PanicReport, contain_future, defer},
 };
 use garcon_interface::resources::ExecutorResult;
 use tokio::sync::oneshot;
+#[cfg(test)]
+use {garcon_base::panic_containment::contain_sync, std::future::ready};
 
 pub(super) type Completion = Shared<LocalBoxFuture<'static, ()>>;
 enum FanoutContinuation {
-    Sync(Box<dyn FnOnce(&ChatTaskQueue)>),
     #[cfg(test)]
+    Sync(Box<dyn FnOnce(&ChatTaskQueue)>),
     Async(LocalBoxFuture<'static, ()>),
 }
 
@@ -80,6 +76,7 @@ impl ChatTaskQueue {
             .cloned()
     }
 
+    #[cfg(test)]
     pub(super) fn after_fanout(
         &self,
         chat_id: &str,
@@ -101,7 +98,6 @@ impl ChatTaskQueue {
         async move { receive.await? }.boxed_local()
     }
 
-    #[cfg(test)]
     pub(super) fn after_fanout_async(
         self: &Rc<Self>,
         chat_id: &str,
@@ -140,6 +136,7 @@ impl ChatTaskQueue {
         async move { receive.await? }.boxed_local()
     }
 
+    #[cfg(test)]
     fn run_after_fanout(&self, work: impl FnOnce() -> ExecutorResult<()>) -> ExecutorResult<()> {
         match contain_sync("event_wiring.after_fanout", work) {
             Ok(result) => result,
@@ -224,8 +221,8 @@ impl ChatTaskQueue {
                     let Some(work) = work else { break };
                     for continuation in work {
                         match continuation {
-                            FanoutContinuation::Sync(run) => run(&queue),
                             #[cfg(test)]
+                            FanoutContinuation::Sync(run) => run(&queue),
                             FanoutContinuation::Async(run) => run.await,
                         }
                     }
@@ -261,8 +258,8 @@ impl ChatTaskQueue {
         if let Some(work) = after_fanout {
             for continuation in work {
                 match continuation {
-                    FanoutContinuation::Sync(run) => run(self),
                     #[cfg(test)]
+                    FanoutContinuation::Sync(run) => run(self),
                     FanoutContinuation::Async(_) => {}
                 }
             }

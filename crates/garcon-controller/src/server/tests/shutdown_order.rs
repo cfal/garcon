@@ -12,7 +12,6 @@ use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
 use garcon_contract::{error_codes::ErrorCode, server_runtime::CLI_SERVER_INSTANCE_HEADER};
-use garcon_http::routes::pull_request_reviews::PullRequestReviewRoutes;
 use garcon_stores::tickets::setup::TicketRuntime;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -26,7 +25,7 @@ use super::{
     Controller, ControllerResources, Subscription, TEST_SHUTDOWN_TIMEOUT, build_server_runtime,
     cli_endpoint, config, create_logger, workspace_write_shutdown::start_with_http_chats,
 };
-use crate::pull_request_reviews::setup::PullRequestReviewsRuntime;
+use crate::pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 
 #[tokio::test]
 async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
@@ -99,7 +98,7 @@ fn check_lease_on_drop(
         let stores = stores.clone();
         move |tickets: Rc<TicketRuntime>, reviews: Rc<PullRequestReviewsRuntime>| {
             assert!(tickets.service().is_ok());
-            assert!(reviews.snapshot().is_ok());
+            assert!(reviews.check_database().is_ok());
             stores.replace(Some((tickets, reviews)));
         }
     };
@@ -126,7 +125,7 @@ fn check_lease_on_drop(
             };
             [
                 ticket_error.and_then(code),
-                reviews.snapshot().err().and_then(code),
+                reviews.check_database().err().and_then(code),
             ]
         });
         let lease_held = std::thread::spawn(move || {

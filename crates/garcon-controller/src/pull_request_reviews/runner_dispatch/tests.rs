@@ -7,7 +7,7 @@ use serde_json::json;
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::pull_request_reviews::test_support::{HEAD, NOW, pull, scan, stored_repository};
+use crate::pull_request_reviews::test_support::{NOW, pull, scan, stored_repository};
 
 async fn database() -> (tempfile::TempDir, ReviewDb, Rc<RefCell<Vec<u64>>>) {
     let root = tempfile::tempdir().unwrap();

@@ -21,6 +21,7 @@ pub mod selection;
 pub mod service;
 pub mod service_worker;
 pub mod setup;
+pub mod setup_worker;
 pub mod storage;
 
 #[cfg(test)]

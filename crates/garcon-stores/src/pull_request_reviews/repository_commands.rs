@@ -3,7 +3,8 @@ use std::error::Error;
 use garcon_contract::{
     gh::PullRequestSummary,
     pull_request_reviews::{
-        PullRequestReviewRepository, PullRequestReviewRepositoryInput, PullRequestReviewScan,
+        PullRequestReviewNewChatTarget, PullRequestReviewRepository,
+        PullRequestReviewRepositoryInput, PullRequestReviewScan,
     },
 };
 use garcon_js::{clock::to_iso_string, date_parse::date_parse};
@@ -55,11 +56,7 @@ impl PullRequestReviewStore {
             )
             .into());
         }
-        let target = match &update.input.target {
-            garcon_contract::pull_request_reviews::PullRequestReviewNewChatTarget::NewChat(
-                target,
-            ) => target,
-        };
+        let PullRequestReviewNewChatTarget::NewChat(target) = &update.input.target;
         if current.executor_id()
             != garcon_contract::executors::effective_executor_id(target.executor_id.as_deref())
             || current.target().project_path != target.project_path

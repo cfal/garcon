@@ -2,19 +2,12 @@
 //! surface: what `server.ts` adds to the command service and the browser
 //! event wiring for the two features.
 
-use std::{path::Path, rc::Rc};
+use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{
-    keyed_lock::KeyedLock,
-    log::{Logger, create_logger},
-    subscription::Subscription,
-    tracked_tasks::TrackedTasks,
-};
+use garcon_base::{keyed_lock::KeyedLock, subscription::Subscription, tracked_tasks::TrackedTasks};
 use garcon_chats::{
-    chat_id_allocator::ChatIdAllocator,
-    metadata_store::MetadataIndex,
-    store::{ChatRegistry, RegistryEvent},
+    chat_id_allocator::ChatIdAllocator, metadata_store::MetadataIndex, store::ChatRegistry,
 };
 use garcon_contract::ws_revision_invalidations::PullRequestReviewsInvalidatedMessage;
 use garcon_execution::{
@@ -25,7 +18,7 @@ use garcon_http::{
     http_route_types::Route,
     routes::{
         app_settings::create_app_settings_routes,
-        pull_request_reviews::create_pull_request_review_routes,
+        pull_request_reviews_worker::create_pull_request_review_routes,
         telegram::{TelegramRouteServices, create_telegram_routes},
     },
     ws::{BrowserSockets, CHAT_TOPIC},
@@ -44,7 +37,9 @@ use crate::{
         commands::WorkspaceReviewCommands,
         host::WorkspaceReviewHost,
         scanner::ArchiveReviewChat,
-        setup::{PullRequestReviewsDeps, PullRequestReviewsRuntime},
+        setup_worker::{
+            PreparedPullRequestReviews, PullRequestReviewsDeps, PullRequestReviewsRuntime,
+        },
     },
     remote_settings::WorkspaceSettings,
     search::settings_coordinator::TranscriptSearchSettingsCoordinator,
@@ -60,7 +55,7 @@ thread_local! {
 }
 
 pub struct WorkspaceFeaturesOptions<'a> {
-    pub workspace: &'a Path,
+    pub prepared_reviews: PreparedPullRequestReviews,
     pub execution: &'a ExecutionHandles,
     pub registry: Rc<ChatRegistry>,
     pub chat_ids: Rc<ChatIdAllocator>,
@@ -87,7 +82,7 @@ pub struct WorkspaceFeatures {
 }
 
 struct Observers {
-    reviews: Option<[Subscription; 2]>,
+    reviews: Option<Subscription>,
     tracker: Rc<AttentionTracker>,
     settings_broadcast: SettingsBroadcast,
 }
@@ -96,7 +91,7 @@ pub fn compose_workspace_features(
     options: WorkspaceFeaturesOptions<'_>,
 ) -> ExecutorResult<WorkspaceFeatures> {
     let WorkspaceFeaturesOptions {
-        workspace,
+        prepared_reviews,
         execution,
         registry,
         chat_ids,
@@ -109,8 +104,8 @@ pub fn compose_workspace_features(
         project_base_path,
         search_settings,
     } = options;
-    let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
-        workspace,
+    let reviews = Rc::new(PullRequestReviewsRuntime::bind(
+        prepared_reviews,
         PullRequestReviewsDeps {
             executors: execution.runtime.manager.clone(),
             host: Rc::new(WorkspaceReviewHost {
@@ -191,23 +186,20 @@ pub fn compose_workspace_features(
             }
         }),
     );
-    // The original settles a review's chat removal in a background task, so a
-    // failed read is logged and never fails the removal itself.
-    let off_chat_removed = registry.subscribe(Rc::new({
+    registry.set_removal_preparer(Rc::new({
         let reviews = Rc::downgrade(&reviews);
-        move |event| {
-            if let RegistryEvent::ChatRemoved(chat, _) = event
-                && let Some(reviews) = reviews.upgrade()
-                && let Err(error) = reviews.handle_chat_removed(chat)
-            {
-                create_logger("pull-request-reviews")
-                    .warn(&format!("Review chat removal failed: {error}"));
-            }
-            Ok(())
+        move |chat| {
+            let reviews = reviews.clone();
+            Box::pin(async move {
+                reviews
+                    .upgrade()?
+                    .prepare_chat_removal(chat.to_string())
+                    .await
+            })
         }
     }));
     let observers = Observers {
-        reviews: Some([off_transcript, off_chat_removed]),
+        reviews: Some(off_transcript),
         tracker,
         settings_broadcast,
     };
@@ -285,7 +277,7 @@ impl WorkspaceFeatures {
     pub fn start(&self) -> ExecutorResult<()> {
         #[cfg(test)]
         if CLOSE_REVIEWS_ON_START.replace(false) {
-            self.reviews.close();
+            self.reviews.close_blocking();
         }
         self.reviews.start()
     }
@@ -311,13 +303,10 @@ impl WorkspaceFeatures {
         self.telegram_persistence.clone()
     }
 
-    pub fn close(&self) {
-        // Bun stops the review producers but does not join reviews, attention
-        // deliveries, or settings broadcasts before exiting.
-        self.reviews.cancel_pending();
+    pub async fn close(&self) {
         self.observers.tracker.cancel_pending();
         self.observers.settings_broadcast.cancel_pending();
-        self.reviews.close();
+        self.reviews.close().await;
     }
 
     pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
@@ -330,5 +319,14 @@ impl WorkspaceFeatures {
 
     pub fn routes(&self) -> &RouteMap<Route> {
         &self.routes
+    }
+}
+
+impl Drop for WorkspaceFeatures {
+    fn drop(&mut self) {
+        self.stop();
+        self.observers.tracker.cancel_pending();
+        self.observers.settings_broadcast.cancel_pending();
+        self.reviews.close_blocking();
     }
 }

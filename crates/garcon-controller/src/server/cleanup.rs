@@ -25,7 +25,7 @@ use crate::{
 pub(super) type ObserveStores = Box<
     dyn FnOnce(
         Rc<garcon_stores::tickets::setup::TicketRuntime>,
-        Rc<crate::pull_request_reviews::setup::PullRequestReviewsRuntime>,
+        Rc<crate::pull_request_reviews::setup_worker::PullRequestReviewsRuntime>,
     ),
 >;
 
@@ -87,10 +87,7 @@ impl Drop for ControllerResources {
         if let Some(scheduled) = &self.scheduled {
             scheduled.stop();
         }
-        if let Some(features) = &mut self.features {
-            features.stop();
-            features.close();
-        }
+        drop(self.features.take());
         drop(self.tickets.take());
     }
 }
@@ -282,7 +279,7 @@ impl ControllerResources {
             closed!("workspace writes drain");
             writes.wait().await;
         }
-        close!(features, |features| features.close());
+        close!(features, |features| features.close().await);
         close!(tickets, |tickets| tickets.close().await);
         for owner in persistence {
             owner.wait().await;

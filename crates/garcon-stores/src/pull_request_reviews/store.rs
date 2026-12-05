@@ -140,6 +140,7 @@ pub struct StoredRunPage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct ReviewRunCursor {
     pub created_at: String,
     pub sequence: i64,
