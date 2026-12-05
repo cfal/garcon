@@ -32,7 +32,8 @@ pub(crate) enum Refused {
 
 type Job<D, C> = Box<dyn FnOnce(&D) -> Finished<C> + Send>;
 type Reply = Box<dyn FnOnce(OwnedSemaphorePermit) + Send>;
-type Queued<T> = (T, OwnedSemaphorePermit);
+// On abandonment, release the FIFO slot before anything the job or reply owns.
+type Queued<T> = (OwnedSemaphorePermit, T);
 type JobSender<D, C> = mpsc::Sender<Queued<Job<D, C>>>;
 
 struct Finished<C> {
@@ -44,6 +45,7 @@ struct Inbox<D, C> {
     pending: Mutex<Option<JobSender<D, C>>>,
     normal: Arc<Semaphore>,
     lifecycle: Arc<Semaphore>,
+    sealed: CancellationToken,
 }
 
 impl<D, C> Inbox<D, C> {
@@ -54,6 +56,7 @@ impl<D, C> Inbox<D, C> {
             .take();
         self.normal.close();
         self.lifecycle.close();
+        self.sealed.cancel();
     }
 }
 
@@ -63,10 +66,10 @@ pub(crate) struct Worker<D, C> {
     completions: TaskTracker,
 }
 
-pub(crate) struct Permit<'a, D, C> {
-    inbox: &'a Inbox<D, C>,
+pub(crate) struct Permit<D, C> {
+    inbox: Arc<Inbox<D, C>>,
     permit: OwnedSemaphorePermit,
-    cancel: &'a CancellationToken,
+    cancel: CancellationToken,
 }
 
 impl<D: 'static, C: Send + 'static> Worker<D, C> {
@@ -85,6 +88,7 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
             pending: Mutex::new(Some(pending)),
             normal: Arc::new(Semaphore::new(normal)),
             lifecycle: Arc::new(Semaphore::new(lifecycle)),
+            sealed: CancellationToken::new(),
         });
         let thread = thread::Builder::new()
             .name(name.into())
@@ -101,7 +105,7 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
                     if opened.send(metadata).is_err() {
                         return;
                     }
-                    while let Some((job, permit)) = jobs.blocking_recv() {
+                    while let Some((permit, job)) = jobs.blocking_recv() {
                         let Some(outcome) =
                             contained(name, "SQLite worker panicked; storage fenced.", || job(&db))
                         else {
@@ -113,7 +117,7 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
                             inbox.seal();
                         }
                         // The same permit covers the command and its completion, so delivery cannot block the worker.
-                        if settled.try_send((outcome, permit)).is_err() || !available {
+                        if settled.try_send((permit, outcome)).is_err() || !available {
                             break;
                         }
                     }
@@ -125,7 +129,7 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
             completions: TaskTracker::new(),
         };
         worker.completions.spawn_local(async move {
-            while let Some((outcome, permit)) = finished.recv().await {
+            while let Some((permit, outcome)) = finished.recv().await {
                 if let Some(committed) = outcome.committed {
                     contained(name, "SQLite commit publication panicked.", || {
                         publish(committed)
@@ -137,11 +141,14 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
         Ok((worker, ready.await.ok()))
     }
 
-    pub(crate) async fn reserve<'a>(
-        &'a self,
+    pub(crate) async fn reserve(
+        &self,
         class: Class,
-        cancel: &'a CancellationToken,
-    ) -> Result<Permit<'a, D, C>, Refused> {
+        cancel: &CancellationToken,
+    ) -> Result<Permit<D, C>, Refused> {
+        if self.is_sealed() {
+            return Err(Refused::Closed);
+        }
         let pool = match class {
             Class::Normal => &self.inbox.normal,
             Class::Lifecycle => &self.inbox.lifecycle,
@@ -155,9 +162,9 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
             return Err(Refused::Cancelled);
         }
         Ok(Permit {
-            inbox: &self.inbox,
+            inbox: self.inbox.clone(),
             permit,
-            cancel,
+            cancel: cancel.clone(),
         })
     }
 
@@ -172,6 +179,14 @@ impl<D: 'static, C: Send + 'static> Worker<D, C> {
 }
 
 impl<D, C> Worker<D, C> {
+    pub(crate) fn sealed(&self) -> &CancellationToken {
+        &self.inbox.sealed
+    }
+
+    pub(crate) fn is_sealed(&self) -> bool {
+        self.sealed().is_cancelled()
+    }
+
     pub(crate) fn close_blocking(&self) {
         self.inbox.seal();
         join(&self.thread);
@@ -183,18 +198,27 @@ impl<D, C> Worker<D, C> {
     }
 }
 
-impl<D: 'static, C: Send + 'static> Permit<'_, D, C> {
+impl<D: 'static, C: Send + 'static> Permit<D, C> {
     pub(crate) async fn call<T: Send + 'static>(
         self,
         call: impl FnOnce(&D) -> (T, Option<C>) + Send + 'static,
     ) -> Result<T, Refused> {
+        self.submit(call, None::<()>)?.await
+    }
+
+    pub(crate) fn submit<T: Send + 'static>(
+        self,
+        call: impl FnOnce(&D) -> (T, Option<C>) + Send + 'static,
+        delivery_guard: Option<impl Send + 'static>,
+    ) -> Result<impl Future<Output = Result<T, Refused>>, Refused> {
         let (send, receive) = oneshot::channel();
         let job: Job<D, C> = Box::new(move |db| {
             let (result, committed) = call(db);
             Finished {
                 committed,
                 reply: Box::new(move |permit| {
-                    let _ = send.send((result, permit));
+                    let _delivery_guard = delivery_guard;
+                    let _ = send.send((permit, result));
                 }),
             }
         });
@@ -209,14 +233,16 @@ impl<D: 'static, C: Send + 'static> Permit<'_, D, C> {
                 return Err(Refused::Cancelled);
             }
             pending
-                .try_send((job, self.permit))
+                .try_send((self.permit, job))
                 .map_err(|_| Refused::Closed)?;
         }
-        let (result, _permit) = receive.await.map_err(|_| {
-            self.inbox.seal();
-            Refused::Closed
-        })?;
-        Ok(result)
+        Ok(async move {
+            let (_permit, result) = receive.await.map_err(|_| {
+                self.inbox.seal();
+                Refused::Closed
+            })?;
+            Ok(result)
+        })
     }
 }
 

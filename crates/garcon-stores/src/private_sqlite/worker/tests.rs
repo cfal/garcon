@@ -94,6 +94,67 @@ async fn full_normal_quota_cancels_before_admission_and_dropped_write_still_sett
 }
 
 #[tokio::test]
+async fn submit_admits_before_poll_and_retains_the_delivery_guard_for_a_dropped_reply() {
+    LocalSet::new()
+        .run_until(async {
+            let bytes = Arc::new(Semaphore::new(1));
+            let delivery_guard = bytes.clone().try_acquire_owned().unwrap();
+            let (published, publication) = oneshot::channel();
+            let mut published = Some(published);
+            let observed_bytes = bytes.clone();
+            let (worker, _) = Worker::open(
+                "test-sqlite",
+                (1, 0),
+                database,
+                |_| true,
+                move |()| {
+                    let _ = published
+                        .take()
+                        .unwrap()
+                        .send(observed_bytes.available_permits());
+                },
+            )
+            .await
+            .unwrap();
+            let sealed = worker.sealed().clone();
+            let permit = worker
+                .reserve(Class::Normal, &CancellationToken::new())
+                .await
+                .unwrap();
+            let (entered, held) = oneshot::channel();
+            let (release, released) = sync_channel(1);
+            let reply = permit
+                .submit(
+                    move |db| {
+                        let tx = db.unchecked_transaction().unwrap();
+                        tx.execute("INSERT INTO changes VALUES (1)", []).unwrap();
+                        entered.send(()).unwrap();
+                        released.recv_timeout(BOUND).unwrap();
+                        tx.commit().unwrap();
+                        ((), Some(()))
+                    },
+                    Some(delivery_guard),
+                )
+                .unwrap();
+            drop(reply);
+            tokio::time::timeout(BOUND, held).await.unwrap().unwrap();
+            assert_eq!(bytes.available_permits(), 0);
+            release.send(()).unwrap();
+            assert_eq!(
+                tokio::time::timeout(BOUND, publication)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            worker.close().await;
+            assert!(sealed.is_cancelled() && worker.is_sealed());
+            assert_eq!(bytes.available_permits(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn panicking_job_rolls_back_and_fences_the_worker_before_reopen() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<crate::tickets::TicketDb>();
