@@ -48,6 +48,55 @@ const exact = (actual: string[], expected: string[], what: string) =>
 const families = ['auth', 'ping', 'append'];
 const rounds = [1, 8, 64].flatMap(sockets => [1, 2, 3].map(round => `${sockets}/${round}`));
 
+export function readServingHold(trial: Record<string, unknown>, kind: string, inventory: LedgerLifecycleInventory | undefined, path: string) {
+  if (inventory && kind === 'rows_after') {
+    assert(trial.sqlite == null, `${path}: rows_after holds between pages, not inside a SQL call`);
+    return record(trial.boundedScan, `${path}/boundedScan`);
+  }
+  return record(trial.sqlite, `${path}/sqlite`);
+}
+
+export function verifyBoundedScan(raw: Record<string, unknown>, entry: number, release: number, held: boolean, path: string) {
+  const page = record(raw.page, `${path}/page`);
+  const { startedUs, completedUs, rows, afterOrdinal, lastOrdinal, throughOrdinal } = page;
+  // Mirrors the row bound of the actual scanner; a shorter page can hit its payload limit.
+  assert(numeric(rows) && rows > 0 && rows <= 1000 && numeric(afterOrdinal) && numeric(lastOrdinal) &&
+    numeric(throughOrdinal) && lastOrdinal - afterOrdinal >= rows && lastOrdinal < throughOrdinal &&
+    numeric(startedUs) && numeric(completedUs) && startedUs <= completedUs && completedUs <= entry,
+  `${path}: did not witness a bounded nonterminal page and cursor advance`);
+  const { resumedUs, nextPageEnteredUs, nextPageAfterOrdinal } = raw;
+  assert(numeric(resumedUs) && resumedUs >= (held ? release : entry) && numeric(nextPageEnteredUs) &&
+    nextPageEnteredUs >= resumedUs && numeric(raw.completedUs) && nextPageEnteredUs <= raw.completedUs &&
+    nextPageAfterOrdinal === lastOrdinal, `${path}: did not resume at the captured cursor after the between-page hold`);
+  return flag(page.enteredOnLoop, `${path}/page/enteredOnLoop`);
+}
+
+export function verifyBoundedScanRejections(value: unknown) {
+  const cases = array(value, 'rows_after rejections').map((raw, i) => record(raw, `rows_after rejections[${i}]`));
+  exact(cases.map((receipt, i) => {
+    assert(typeof receipt.scenario === 'string', `rows_after rejections[${i}]: missing scenario`);
+    return receipt.scenario;
+  }), ['corrupt-row', 'stale-view'], 'rows_after: missing or duplicate invalidation witness');
+  for (const receipt of cases) {
+    const path = `rows_after/${receipt.scenario}`;
+    const before = record(receipt.boundaryBefore, `${path}/boundaryBefore`);
+    const after = record(receipt.boundaryAfter, `${path}/boundaryAfter`);
+    const { scannedViewId, lastPageOrdinal, rejectedOrdinal, outcome } = receipt;
+    assert(typeof before.viewId === 'string' && before.viewId.length > 0 && numeric(before.ordinal) &&
+      after.viewId === before.viewId && after.ordinal === before.ordinal, `${path}: rejected scan changed the durable boundary`);
+    assert(typeof scannedViewId === 'string' && scannedViewId.length > 0 && numeric(lastPageOrdinal) && lastPageOrdinal > 0,
+      `${path}: no page reached before invalidation`);
+    if (receipt.scenario === 'stale-view') {
+      assert(scannedViewId !== before.viewId && outcome === 'stale-view', `${path}: no fenced successor view`);
+    } else {
+      assert(scannedViewId === before.viewId && numeric(rejectedOrdinal) && rejectedOrdinal > lastPageOrdinal &&
+        receipt.rowKind === 'notice' &&
+        outcome === 'undecodable-row', `${path}: no later corrupt non-marker row rejection`);
+    }
+  }
+  return cases;
+}
+
 export function verifyStorageReportInventory(input: unknown, inventory?: LedgerLifecycleInventory) {
   const report = record(input, 'storage report');
   assert(report.schemaVersion === 1 && report.complete === true, 'incomplete or unsupported storage report');
@@ -65,8 +114,8 @@ export function verifyStorageReportInventory(input: unknown, inventory?: LedgerL
   for (const trial of trials) {
     const label = `${trial.kind}/${trial.held}/${trial.trial}`;
     const { enteredUs, releasedUs } = trial;
-    const sqlite = record(trial.sqlite, `${label}/sqlite`);
-    assert(numeric(enteredUs) && numeric(releasedUs) && enteredUs < releasedUs && sqlite.success === true,
+    const hold = readServingHold(trial, String(trial.kind), inventory, label);
+    assert(numeric(enteredUs) && numeric(releasedUs) && enteredUs < releasedUs && hold.success === true,
       `${label}: required storage barrier not witnessed`);
     const probes = record(trial.probes, `${label}/probes`);
     for (const family of families) {

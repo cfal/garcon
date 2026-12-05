@@ -271,14 +271,32 @@ const decisionInventory = ledgerLifecycleInventory();
 function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Plant) {
   const report = fixture(os, sample => plant?.(sample) ?? (sample.held && inventory.expectedInline.includes(sample.kind)
     ? { completedUs: sample.release + 1000 } : undefined), true, inventory.kinds);
-  for (const trial of report.held_io) {
+  const held_io = report.held_io.map(trial => {
     if (inventory.expectedInline.includes(trial.kind)) trial.sqlite.enteredOnLoop = true;
-  }
+    else if (trial.kind === 'Idle eviction' || trial.kind === 'Explicit last close') trial.sqlite.kind = 'physical_close';
+    let boundedScan;
+    if (trial.kind === 'rows_after') {
+      const { enteredUs, releasedUs } = trial;
+      const resumedUs = (trial.held ? releasedUs : enteredUs) + 15;
+      boundedScan = { kind: 'between-pages', success: true, enteredUs, resumedUs, completedUs: resumedUs + 20,
+        page: { startedUs: enteredUs - 10, completedUs: enteredUs - 1, enteredOnLoop: true, rows: 1000,
+          afterOrdinal: 1, lastOrdinal: 1001, throughOrdinal: 1005 }, nextPageEnteredUs: resumedUs + 1, nextPageAfterOrdinal: 1001 };
+      Reflect.deleteProperty(trial, 'sqlite');
+    }
+    return { ...trial, boundedScan };
+  });
   const shutdownLease = inventory.shutdown ? ['normal', 'dropped-waiter', 'startup-unwind', 'terminal-close-failure'].map(scenario => ({
     scenario, enteredUs: 1, deniedUs: 3, releasedUs: 4, retiredUs: 5, acquiredUs: 6, reopenedUs: 7, denial: 'in-use',
     ...(scenario === 'terminal-close-failure' ? { retirement: 'process-exit', errorDroppedUs: 2 } : { retirement: 'physical-close' }),
   })) : undefined;
-  return { ...report, ledgerLifecycleGate: true, shutdownLease };
+  const boundary = { viewId: 'active', ordinal: 1 };
+  const boundedScanRejections = inventory.kinds.includes('rows_after') ? [
+    { scenario: 'stale-view', outcome: 'stale-view', scannedViewId: 'retired', lastPageOrdinal: 1001,
+      boundaryBefore: { ...boundary }, boundaryAfter: { ...boundary } },
+    { scenario: 'corrupt-row', outcome: 'undecodable-row', scannedViewId: 'active', lastPageOrdinal: 1001,
+      rejectedOrdinal: 1002, rowKind: 'notice', boundaryBefore: { ...boundary }, boundaryAfter: { ...boundary } },
+  ] : undefined;
+  return { ...report, held_io, ledgerLifecycleGate: true, shutdownLease, boundedScanRejections };
 }
 
 test('the decision inventory includes all named holds and the stock writer on each platform', () => {
@@ -331,10 +349,71 @@ test('an integrated operation cannot retain its inline baseline classification',
   });
   const unlocked = baseline.results[0]!.cells.find(cell => !cell.held && cell.kind === 'Idle eviction');
   expect(unlocked).toMatchObject({ pass: true, expectedRed: null, inlineTrials: [1, 2, 3] });
-  expect(scoreServingPair(linux, windows, false, null, integrated).lifecyclePass).toBe(false);
+  expect(() => scoreServingPair(linux, windows, false, null, integrated)).toThrow('required physical_close operation did not settle');
   const healthy = lifecycleFixture('linux', integrated);
   const lostProbe = lifecycleFixture('windows', before, sample => sample.held && sample.kind === 'Idle eviction' &&
     sample.family === 'ping' && sample.trial === 1 && sample.index === 1 ? { completedUs: null } : undefined);
   expect(scoreServingPair(linux, lostProbe, false, null, before).lifecyclePass).toBe(false);
   expect(scoreServingPair(healthy, lifecycleFixture('windows', integrated), false, null, integrated).lifecyclePass).toBe(true);
+});
+
+test.each([false, true])('one recovered append cannot excuse 23 post-release refusals (inverse: %s)', inverse => {
+  const kind = 'Idle eviction';
+  const inventory = ledgerLifecycleInventory(inverse ? ['open-probe', 'physical-close'] : ['open-probe']);
+  const make = (os: string) => {
+    const report = lifecycleFixture(os, inventory, sample => sample.held && sample.kind === kind && (inverse ||
+      (os === 'linux' && sample.family === 'append' && sample.trial === 3 && sample.index !== 0))
+      ? { completedUs: sample.release + 999, refused: os === 'linux' && sample.family === 'append' &&
+        sample.trial === 3 && sample.index !== 0 } : undefined);
+    if (inverse) {
+      report.inlineControl = kind;
+      for (const trial of report.held_io.filter(trial => trial.held && trial.kind === kind)) {
+        trial.sqlite.enteredOnLoop = true;
+        trial.sqlite.forcedInline = true;
+      }
+    }
+    return report;
+  };
+  const verdict = scoreServingPair(make('linux'), make('windows'), false, inverse ? kind : null, inventory);
+  const cell = verdict.results[0]!.cells.find(cell => cell.held && cell.kind === kind)!;
+  expect(cell.probes.find(probe => probe.family === 'append')!.refusals).toBe(23);
+  expect(inverse ? verdict.inlineControl?.verified : verdict.lifecyclePass).toBe(false);
+});
+
+test.each(['thread', 'pragma'])('an unlocked stock writer with a mismatched %s cannot qualify', changed => {
+  const linux = lifecycleFixture('linux');
+  const unlocked = linux.held_io.find(trial => !trial.held && trial.kind === 'warm_writer')!;
+  if (changed === 'thread') unlocked.sqlite.enteredOnLoop = false;
+  else unlocked.writerSettings!.busyTimeoutMs = 0;
+  const verdict = scoreServingPair(linux, lifecycleFixture('windows'), false, null, decisionInventory);
+  expect(verdict.lifecyclePass).toBe(false);
+});
+
+test('bounded SQL may run on the loop while the tail scan yields between pages', () => {
+  const linux = lifecycleFixture('linux');
+  const windows = lifecycleFixture('windows');
+  const run = () => scoreServingPair(linux, windows, false, null, decisionInventory);
+  expect(run().results[0]!.cells.find(cell => cell.kind === 'rows_after' && cell.held)).toMatchObject({
+    pass: true, inlineTrials: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  });
+  const activity = linux.held_io.find(trial => trial.kind === 'last_run_outcome' && trial.held)!;
+  activity.sqlite.enteredOnLoop = true;
+  expect(run().lifecyclePass).toBe(false);
+});
+
+test.each(['bound', 'yield', 'cursor', 'stale-view', 'corrupt-row'])('rows_after requires its %s evidence', control => {
+  const linux = lifecycleFixture('linux');
+  const trial = linux.held_io.find(trial => trial.kind === 'rows_after' && trial.held)!;
+  if (control === 'bound') trial.boundedScan!.page.rows = 1001;
+  else if (control === 'yield') trial.boundedScan!.resumedUs = trial.releasedUs - 1;
+  else if (control === 'cursor') trial.boundedScan!.nextPageAfterOrdinal++;
+  else linux.boundedScanRejections!.find(receipt => receipt.scenario === control)!.boundaryAfter.ordinal++;
+  expect(() => scoreServingPair(linux, lifecycleFixture('windows'), false, null, decisionInventory)).toThrow(/rows_after/);
+});
+
+test.each(['Idle eviction', 'Explicit last close'])('%s requires the physical close receipt after migration', kind => {
+  const linux = lifecycleFixture('linux');
+  const trial = linux.held_io.find(trial => trial.held && trial.kind === kind)!;
+  trial.sqlite.kind = kind;
+  expect(() => scoreServingPair(linux, lifecycleFixture('windows'), false, null, decisionInventory)).toThrow('required physical_close operation did not settle');
 });

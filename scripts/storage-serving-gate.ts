@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { array, flag, parseJson, readBytes, record, runGateCli, type RecordValue } from './storage-gate-validation.js';
-import { baselineKinds, extendedKinds, ledgerLifecycleInventory, verifyShutdownLease, verifyStorageReportInventory,
+import { baselineKinds, extendedKinds, ledgerLifecycleInventory, readServingHold, verifyBoundedScan,
+  verifyBoundedScanRejections, verifyShutdownLease, verifyStorageReportInventory,
   type LedgerLifecycleInventory } from './storage-serving-inventory.js';
 
 const platforms = ['linux', 'windows'] as const;
 const inlineKinds = extendedKinds.filter(kind => kind !== 'warm_writer');
 const isStockWriterCell = (cell: { kind: string; held: boolean }) => cell.kind === 'warm_writer' && cell.held;
+const stockWriterSettings = (writer: RecordValue) => writer.journalMode === 'wal' && writer.synchronous === 1 &&
+  writer.busyTimeoutMs === 5000 && writer.autoCheckpointPages === 1000;
 const families = ['auth', 'ping', 'append'] as const;
 const sampleCount = 24;
 const tickUs = 50_000;
@@ -105,6 +108,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
   assert.equal(report.ledgerLifecycleGate === true, lifecycle !== undefined, `${platform}: wrong serving inventory`);
   const shutdown = lifecycle && verifyShutdownLease(report.shutdownLease, lifecycle.shutdown);
   const kinds = lifecycle?.kinds ?? (historical ? baselineKinds : extendedKinds);
+  const boundedScanRejections = lifecycle?.kinds.includes('rows_after') ? verifyBoundedScanRejections(report.boundedScanRejections) : undefined;
 
   const trials = array(report.held_io, `${platform}/held_io`).map((raw, index) => {
     const path = `${platform}/held_io[${index}]`;
@@ -140,6 +144,9 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const reports = record(cellSummary.probes, `${path}/reported probes`);
       keys(Object.keys(reports), [...families], path);
       const inlineBaseline = lifecycle?.expectedInline.includes(kind) === true;
+      const stockWriter = lifecycle !== undefined && kind === 'warm_writer';
+      const boundedScan = lifecycle !== undefined && kind === 'rows_after';
+      const physicalClose = lifecycle !== undefined && !inlineBaseline && (kind === 'Idle eviction' || kind === 'Explicit last close');
       const trialScores = cellTrials.map(({ raw: trial, id }) => {
         const label = `${path}/${id}`;
         const entry = integer(trial.enteredUs, `${label}/enteredUs`);
@@ -147,14 +154,18 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
         assert(release - entry >= tickUs * sampleCount, `${label}: hold window did not cover the schedule`);
         const unlocked = historical ? release : integer(trial.unlockCompletedUs, `${label}/unlockCompletedUs`);
         assert(unlocked >= release, `${label}: release stamped after unlock`);
-        const sqlite = record(trial.sqlite, `${label}/sqlite`);
-        const sqliteCompleted = integer(sqlite.completedUs, `${label}/sqlite/completedUs`);
-        assert(sqlite.success === true && sqlite.kind === kind && sqlite.enteredUs === entry &&
-          sqliteCompleted >= (held ? release : entry), `${label}: required SQLite operation did not settle`);
-        const enteredOnLoop = !historical && flag(sqlite.enteredOnLoop, `${label}/sqlite/enteredOnLoop`);
-        const forcedInline = !historical && flag(sqlite.forcedInline, `${label}/sqlite/forcedInline`);
+        const hold = readServingHold(trial, kind, lifecycle, label);
+        const completed = integer(hold.completedUs, `${label}/hold/completedUs`);
+        const operation = boundedScan ? 'between-pages' : physicalClose ? 'physical_close' : kind;
+        assert(hold.success === true && hold.kind === operation && hold.enteredUs === entry &&
+          completed >= (held ? release : entry), `${label}: required ${operation} operation did not settle`);
+        const enteredOnLoop = boundedScan ? verifyBoundedScan(hold, entry, release, held, `${label}/boundedScan`)
+          : !historical && flag(hold.enteredOnLoop, `${label}/sqlite/enteredOnLoop`);
+        const forcedInline = !boundedScan && !historical && flag(hold.forcedInline, `${label}/sqlite/forcedInline`);
         assert(!forcedInline || (enteredOnLoop && held && kind === inline), `${label}: contradictory inline dispatch receipt`);
-        const wrongThread = inlineBaseline ? !enteredOnLoop : enteredOnLoop && kind !== 'warm_writer' && !forcedInline;
+        const wrongThread = inlineBaseline || stockWriter || boundedScan ? !enteredOnLoop : enteredOnLoop && kind !== 'warm_writer' && !forcedInline;
+        const matchedWriterSettings = stockWriter || isStockWriterCell({ kind, held })
+          ? stockWriterSettings(record(trial.writerSettings, `${label}/writerSettings`)) : true;
         const samples = record(trial.probes, `${label}/probes`);
         const claimed = record(trial.counts, `${label}/counts`);
         keys(Object.keys(samples), [...families], label);
@@ -173,27 +184,25 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
             `${label}: invalid loop warning`);
           return { atUs, line };
         });
-        let end = Math.max(unlocked, sqliteCompleted, ...probes.flatMap(probe => probe.raw.map(sample => sample.lastUs)),
+        let end = Math.max(unlocked, completed, ...probes.flatMap(probe => probe.raw.map(sample => sample.lastUs)),
           ...stalls.map(stall => stall.atUs));
         const blockedWithRecovery = probes.every(probe =>
-          probe.counts.beforeRelease === 0 && probe.counts.afterRelease > 0 && probe.counts.timeouts === 0 &&
+          probe.counts.afterRelease === sampleCount &&
           probe.raw.every(sample => sample.sent >= entry && sample.sent < release &&
             sample.firstResponse !== null && sample.firstResponse >= release));
         let stockWriterWait = false;
         if (isStockWriterCell({ kind, held })) {
-          const writer = record(trial.writerSettings, `${label}/writerSettings`);
           const lock = record(trial.warmWriterLock, `${label}/warmWriterLock`);
           const acquired = integer(lock.acquiredUs, `${label}/warmWriterLock/acquiredUs`);
           const verified = integer(lock.verifiedUs, `${label}/warmWriterLock/verifiedUs`);
-          assert(lock.mode === 'begin_immediate' && acquired <= entry && verified >= sqliteCompleted && lock.committedOrdinal === 2,
+          assert(lock.mode === 'begin_immediate' && acquired <= entry && verified >= completed && lock.committedOrdinal === 2,
             `${label}: competing writer did not acquire the lock and verify the eventual append`);
           end = Math.max(end, verified);
-          stockWriterWait = enteredOnLoop && writer.journalMode === 'wal' && writer.synchronous === 1 &&
-            writer.busyTimeoutMs === 5000 && writer.autoCheckpointPages === 1000 && blockedWithRecovery;
+          stockWriterWait = enteredOnLoop && matchedWriterSettings && blockedWithRecovery;
         }
         windows.set(trial, { entry, end });
         const inlineBlock = enteredOnLoop && blockedWithRecovery;
-        return { trial: id, probes, stalls, enteredOnLoop, forcedInline, wrongThread, inlineBlock, stockWriterWait };
+        return { trial: id, probes, stalls, enteredOnLoop, forcedInline, wrongThread, matchedWriterSettings, inlineBlock, stockWriterWait };
       });
       const probes = families.map(family => {
         const perTrial = trialScores.flatMap(trial => trial.probes.filter(probe => probe.family === family)
@@ -222,14 +231,15 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const wrongThreadTrials = trialScores.filter(trial => trial.wrongThread).map(trial => trial.trial);
       const inlineBlockTrials = trialScores.filter(trial => trial.forcedInline && trial.inlineBlock).map(trial => trial.trial);
       const stockWriterWaitTrials = trialScores.filter(trial => trial.stockWriterWait).map(trial => trial.trial);
-      const pass = stalls.length === 0 && wrongThreadTrials.length === 0 && probes.every(probe => probe.pass);
+      const wrongWriterSettingsTrials = trialScores.filter(trial => !trial.matchedWriterSettings).map(trial => trial.trial);
+      const pass = stalls.length === 0 && wrongThreadTrials.length === 0 && wrongWriterSettingsTrials.length === 0 && probes.every(probe => probe.pass);
       const expectedRed = isStockWriterCell({ kind, held }) ? 'stock-writer-lock'
         : held && inlineBaseline ? 'inline-baseline' : null;
       const accepted = expectedRed === 'stock-writer-lock' ? !pass && stockWriterWaitTrials.length === 10
         : expectedRed === 'inline-baseline' ? !pass && trialScores.every(trial => trial.inlineBlock && !trial.forcedInline)
         : pass;
       return { kind, held, probes, stalls, inlineTrials, forcedInlineTrials, wrongThreadTrials, inlineBlockTrials, stockWriterWaitTrials,
-        pass, accepted, expectedRed };
+        wrongWriterSettingsTrials, pass, accepted, expectedRed };
     });
   });
   let previousEnd = 0;
@@ -239,6 +249,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
     previousEnd = end;
   }
   return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells, ...(shutdown && { shutdown }),
+    ...(boundedScanRejections && { boundedScanRejections }),
     pass: !historical && cells.every(cell => cell.pass),
     lifecyclePass: !historical && cells.every(cell => cell.accepted) };
 }
@@ -251,7 +262,7 @@ export function scoreServingPair(linux: unknown, windows: unknown, historical = 
   lifecycle?: LedgerLifecycleInventory) {
   assert(!historical || (!lifecycle && inline === null), 'historical scoring cannot enable lifecycle or inline trials');
   if (inline !== null) assert(lifecycle
-    ? lifecycle.kinds.includes(inline) && inline !== 'warm_writer' && !lifecycle.expectedInline.includes(inline)
+    ? lifecycle.kinds.includes(inline) && inline !== 'warm_writer' && inline !== 'rows_after' && !lifecycle.expectedInline.includes(inline)
     : inlineKinds.some(kind => kind === inline), 'expected an integrated inline control kind');
   const results = platforms.map((platform, index) => scoreReport([linux, windows][index], platform, historical, inline, lifecycle));
   assert.equal(results[0]!.commitSha, results[1]!.commitSha, 'Linux and Windows captures are from different commits');
