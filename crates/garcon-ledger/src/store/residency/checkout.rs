@@ -375,6 +375,7 @@ impl TranscriptLedgerStore {
             }
             return Err(Admission::Retired.into());
         }
+        let epoch = residency.epoch;
         let slot = residency.slot_mut(&ticket.key)?;
         let reason = slot.checkout(ticket)?.reason;
         let physical_attempt = outcome.is_some();
@@ -408,6 +409,12 @@ impl TranscriptLedgerStore {
         };
         if result.is_ok() && physical_attempt && reason == CheckoutReason::Close {
             slot.close_failure = None;
+            if slot.rekey_after_close && !slot.deleting {
+                slot.key.epoch = epoch;
+                slot.mirror = ViewMirror::Unprobed;
+                slot.rekey_after_close = false;
+                self.staging.abandon(chat_id);
+            }
         }
         if result.is_ok() && reason == CheckoutReason::Delete {
             slot.checkout_mut(ticket)?.phase = CheckoutPhase::Closed;
@@ -523,6 +530,53 @@ impl TranscriptLedgerStore {
         residency.start_checkout(key, CheckoutReason::Close)
     }
 
+    /// Called only after the complete per-key reset close loop reported a local
+    /// failure. Unknown or global failures use `finish_ledger_drain`.
+    pub(in crate::store) fn finish_ledger_reset_after_close_failures(
+        &self,
+        drain: DrainTicket,
+        error: Box<dyn std::error::Error>,
+    ) -> LedgerResult<()> {
+        if drain.mode != DrainMode::Reset {
+            return self.finish_ledger_drain(drain, Err(error));
+        }
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        residency.check_drain(&drain)?;
+        let opener = &residency.opener;
+        let failed_close = &cache.failed_close;
+        let retain_custody = |slot: &Slot| {
+            slot.deleting
+                || slot.close_unknown
+                || failed_close.contains_key(slot.key.chat_id())
+                || opener.holds_failed_close(&slot.key)
+        };
+        if !cache.entries.is_empty()
+            || residency.slots.values().any(Slot::transfers_pending)
+            || !residency.slots.values().any(retain_custody)
+        {
+            residency.drain = Drain::Failed(DrainMode::Reset);
+        } else {
+            self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
+            residency.epoch += 1;
+            residency.slots.retain(|chat_id, slot| {
+                if retain_custody(slot) {
+                    slot.rekey_after_close = true;
+                    return true;
+                }
+                self.staging.abandon(chat_id);
+                slot.key.epoch = residency.epoch;
+                slot.mirror = ViewMirror::Unprobed;
+                slot.rekey_after_close = false;
+                slot.registration == Registration::Registered
+            });
+            residency.drain = Drain::Open;
+        }
+        residency.signal();
+        Err(error)
+    }
+
     pub(in crate::store) fn finish_ledger_drain(
         &self,
         drain: DrainTicket,
@@ -563,6 +617,7 @@ impl TranscriptLedgerStore {
                     for slot in residency.slots.values_mut() {
                         slot.key.epoch = residency.epoch;
                         slot.mirror = ViewMirror::Unprobed;
+                        slot.rekey_after_close = false;
                     }
                     residency.drain = Drain::Open;
                 }

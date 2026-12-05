@@ -1,6 +1,11 @@
 use super::*;
 use crate::store::residency::tests::managed;
-use crate::{errors::safe_fence_diagnostic, sqlite_operations::SqliteError};
+use crate::{
+    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
+    errors::safe_fence_diagnostic,
+    sqlite_operations::SqliteError,
+    store::InitializeViewInput,
+};
 
 #[tokio::test]
 async fn passive_checkpoint_failure_does_not_leave_a_close_fence() {
@@ -111,6 +116,128 @@ async fn explicit_retry_clears_only_its_failed_physical_close_fence() {
                 assert_eq!(store.write(chat, |_| Ok(())).is_err(), write_fenced);
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_partial_reset_rekeys_only_the_writers_proven_closed() {
+    managed(async |_, store| {
+        let a = store.register_chat_key("a").unwrap();
+        let b = store.register_chat_key("b").unwrap();
+        let a_pin = store.ensure_open_pinned(&a).await.unwrap();
+        let b_pin = store.ensure_open_pinned(&b).await.unwrap();
+        let view = store
+            .initialize_current_view(
+                "b",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        let statement = store.hold_writer_statement_for_test("a").unwrap();
+        drop((a_pin, b_pin));
+        let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
+        let mut stale_b = std::pin::pin!(store.ensure_open_pinned(&b));
+        assert!(futures::poll!(stale_b.as_mut()).is_pending());
+        store.wait_for_ledger_transfers(&reset).await.unwrap();
+        let opener = store.opener().unwrap();
+        let mut failure = None;
+        for key in store.ledger_drain_keys(&reset).unwrap() {
+            let ticket = store.begin_drain_checkout(&reset, &key).unwrap();
+            let entry = store.take_entry(&ticket).unwrap().unwrap();
+            let outcome = opener.close_off_loop(key.clone(), entry).outcome().await;
+            let result = store.finish_close(&ticket, Some(outcome));
+            if key == a {
+                failure = Some(result.unwrap_err());
+            } else {
+                result.unwrap();
+            }
+        }
+        assert!(futures::poll!(stale_b.as_mut()).is_pending());
+        let failure = failure.unwrap();
+        let message = failure.to_string();
+        let reported = store
+            .finish_ledger_reset_after_close_failures(reset, failure)
+            .unwrap_err();
+        assert!(reported.is::<SqliteError>());
+        assert_eq!(reported.to_string(), message);
+        assert_eq!(
+            stale_b.await.err().unwrap().downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        let fresh_b = store.capture_chat_key("b").unwrap();
+        assert_ne!(fresh_b, b);
+        let pin = store
+            .probe_existing_pinned(&fresh_b)
+            .await
+            .unwrap()
+            .unwrap();
+        let result = store
+            .append(
+                "b",
+                &view.view_id,
+                &[LedgerRowDraft {
+                    at: "2026-01-01T00:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "fresh work".into(),
+                        detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                    },
+                }],
+            )
+            .unwrap();
+        assert_eq!(result[0].ordinal, 1);
+        assert_eq!(store.current_rows("b").unwrap(), result);
+        drop(pin);
+        assert_eq!(store.capture_chat_key("a").unwrap(), a);
+        assert_eq!(
+            safe_fence_diagnostic(store.ensure_open_pinned(&a).await.err().unwrap().as_ref())
+                .cause_code,
+            "SQLITE_BUSY"
+        );
+
+        drop(statement);
+        let retry = store.begin_checkout(&a, CheckoutReason::Close).unwrap();
+        let entry = store.take_entry(&retry).unwrap().unwrap();
+        let outcome = opener.close_off_loop(a.clone(), entry).outcome().await;
+        store.finish_close(&retry, Some(outcome)).unwrap();
+        assert_eq!(
+            store
+                .ensure_open_pinned(&a)
+                .await
+                .err()
+                .unwrap()
+                .downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        let fresh_a = store.capture_chat_key("a").unwrap();
+        assert_ne!(fresh_a, a);
+        drop(store.ensure_open_pinned(&fresh_a).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unlocalized_reset_failure_keeps_admission_sealed() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
+        let error = store
+            .finish_ledger_drain(reset, Err("global reset failure".into()))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "global reset failure");
+        assert_eq!(
+            store
+                .ensure_open_pinned(&key)
+                .await
+                .err()
+                .unwrap()
+                .downcast_ref(),
+            Some(&Admission::CheckoutBusy)
+        );
     })
     .await;
 }
