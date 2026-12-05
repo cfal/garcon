@@ -318,12 +318,22 @@ impl AgentCommandReplies {
         if !self.current(source, attempt)? {
             return Ok(None);
         }
+        if attempt.key.is_none() {
+            return Ok(Some(ReplyPin { _pin: None }));
+        }
         let Some(pin) =
             pin_captured_chat(self.context.notices.as_ref(), attempt.key.as_ref()).await?
         else {
             return Ok(None);
         };
         Ok(self.current(source, attempt)?.then_some(pin))
+    }
+
+    pub fn can_deliver(&self, source: &ReplySource, attempt: &ReplyAttempt) -> LedgerResult<bool> {
+        if attempt.key.is_none() {
+            return Ok(!attempt.is_cancelled());
+        }
+        self.current(source, attempt)
     }
 
     pub fn record(

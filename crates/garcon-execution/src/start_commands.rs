@@ -418,7 +418,15 @@ impl StartCommands {
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
-        if self.support.chats.has_chat(chat_id) {
+        let managed = self.transcript_service.has_managed_lifecycle();
+        if self.support.chats.has_chat(chat_id)
+            || (!managed
+                && start.snapshot.is_some()
+                && self
+                    .transcript_store
+                    .existing_current_view(chat_id)?
+                    .is_some())
+        {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
                 format!("Session already exists: {chat_id}"),
@@ -426,7 +434,7 @@ impl StartCommands {
             )
             .into());
         }
-        let snapshot_target = if start.snapshot.is_some() {
+        let snapshot_target = if managed && start.snapshot.is_some() {
             let target = self
                 .transcript_store
                 .reserve_prospective_chat(chat_id)
@@ -776,7 +784,10 @@ impl DirectInputPreparation for StartPreparation {
         let id = &self.entry.id;
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
-            if self.chats.has_chat(id) {
+            let target = self.snapshot_target.as_ref();
+            if self.chats.has_chat(id)
+                || (target.is_none() && self.transcript_store.existing_current_view(id)?.is_some())
+            {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Snapshot target already exists",
@@ -784,25 +795,39 @@ impl DirectInputPreparation for StartPreparation {
                 )
                 .into());
             }
-            let target = self
-                .snapshot_target
-                .as_ref()
-                .ok_or("Snapshot target is not reserved")?;
-            assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
+            if let Some(target) = target {
+                assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
+            }
             let rows = snapshot
                 .frozen_rows(&self.transcript_store, context.signal)
                 .await?;
-            delegated::check_signal(self.signal.as_ref())?;
-            (context.assert_admission_active)()?;
-            if self.chats.has_chat(id) {
-                return Err(validation(
-                    ErrorCode::CHAT_ID_COLLISION,
-                    "Snapshot target already exists",
-                    409,
-                )
-                .into());
+            if target.is_some() {
+                delegated::check_signal(self.signal.as_ref())?;
+                (context.assert_admission_active)()?;
+                if self.chats.has_chat(id) {
+                    return Err(validation(
+                        ErrorCode::CHAT_ID_COLLISION,
+                        "Snapshot target already exists",
+                        409,
+                    )
+                    .into());
+                }
+                self.seed_and_register(&rows, &context).await?;
+            } else {
+                self.seed_owned.set(true);
+                self.transcript_store
+                    .seed_current_view_unmanaged(
+                        id,
+                        garcon_ledger::store::InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: rows.len() as u64 + 1,
+                            rows: &rows,
+                        },
+                    )
+                    .await?;
+                self.registered
+                    .set(self.chats.add_chat(self.entry_with_boundary())?);
             }
-            self.seed_and_register(&rows, &context).await?;
         } else {
             self.registered
                 .set(self.chats.add_chat(self.entry_with_boundary())?);
@@ -838,11 +863,11 @@ impl DirectInputPreparation for StartPreparation {
             self.chats.flush().await?;
         }
         if self.seed_owned.get() {
-            let target = self
-                .snapshot_target
-                .as_ref()
-                .ok_or("Snapshot target is not reserved")?;
-            self.transcript_store.delete_chat(target.key()).await?;
+            if let Some(target) = &self.snapshot_target {
+                self.transcript_store.delete_chat(target.key()).await?;
+            } else {
+                self.transcript_store.delete_chat_unmanaged(id)?;
+            }
         }
         if self.title_owned.get() {
             self.settings.remove_session_name(id).await?;

@@ -85,7 +85,7 @@ impl AgentChildTurnReplies {
                 if signal.is_cancelled() {
                     return Ok(());
                 }
-                if admission.recorded && child.replies.current(&address, &signal)? {
+                if admission.recorded && child.replies.can_deliver(&address, &signal)? {
                     child
                         .replies
                         .deliver(
@@ -131,7 +131,7 @@ impl AgentChildTurnReplies {
                 // Delivery starts after the original parent mutation promise resolves.
                 microtask_hop().await;
                 if let Some(recorded) = recorded
-                    && child.replies.current(&address, &signal)?
+                    && child.replies.can_deliver(&address, &signal)?
                 {
                     child.replies.deliver(&source, &recorded, &signal).await;
                 }

@@ -52,6 +52,9 @@ impl MetadataTranscriptSource for LedgerMetadataSource {
         &self,
         chat_id: &ChatId,
     ) -> LocalBoxFuture<'static, Result<Option<LedgerPin>, BoxError>> {
+        if !self.store.uses_managed_residency() {
+            return Box::pin(std::future::ready(Ok(None)));
+        }
         let key = self.store.capture_chat_key(chat_id);
         let store = self.store.clone();
         Box::pin(async move { store.probe_existing_pinned(&key?).await })

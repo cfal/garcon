@@ -80,16 +80,16 @@ pub trait InterAgentMessageAdoption {
 impl<C> InterAgentMessageAdoption for TranscriptAdoptionService<C> {
     async fn ensure(
         &self,
-        _chat_id: &str,
+        chat_id: &str,
         key: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> LedgerResult<TranscriptViewId> {
-        let key = key.ok_or("Inter-agent target is missing ledger admission")?;
-        Ok(
-            TranscriptViewAdoption::ensure(self, key, Some(TranscriptReadSignal::new(signal)))
-                .await?
-                .view_id,
-        )
+        let signal = Some(TranscriptReadSignal::new(signal));
+        Ok(match key {
+            Some(key) => TranscriptViewAdoption::ensure(self, key, signal).await?,
+            None => TranscriptAdoptionService::ensure(self, chat_id, signal).await?,
+        }
+        .view_id)
     }
 }
 
@@ -229,11 +229,12 @@ impl InterAgentMessageController {
                 return Ok(());
             };
             if signal.is_cancelled()
-                || !original_chat(notices, &input.source_chat_id, source_key)?
-                || notices
-                    .existing_current_view(&input.source_chat_id)?
-                    .as_ref()
-                    != Some(&input.source_view_id)
+                || (source_key.is_some()
+                    && (!original_chat(notices, &input.source_chat_id, source_key)?
+                        || notices
+                            .existing_current_view(&input.source_chat_id)?
+                            .as_ref()
+                            != Some(&input.source_view_id)))
             {
                 return Ok(());
             }
@@ -263,9 +264,6 @@ impl InterAgentMessageController {
     ) -> LedgerResult<DeliveryResult> {
         if target == source {
             return Ok(self.failed(input, target, Failure::SelfSend));
-        }
-        if !(self.options.chat_exists)(target.as_str()) {
-            return Ok(self.failed(input, target, Failure::TargetNotFound));
         }
         let target_key = match self.options.notices.capture_chat_key(target.as_str()) {
             Ok(key) => key,
@@ -428,7 +426,9 @@ impl InterAgentMessageController {
                     if !exists()? {
                         return Ok(self.failed(input, target, Failure::TargetNotFound).into());
                     }
-                    if notices.existing_current_view(target.as_str())?.as_ref() != Some(&view) {
+                    if target_key.is_some()
+                        && notices.existing_current_view(target.as_str())?.as_ref() != Some(&view)
+                    {
                         return Ok(self
                             .failed(input, target, Failure::TargetUnavailable)
                             .into());

@@ -156,9 +156,10 @@ impl ChatIdDiscoveryController {
             let ready = async {
                 let pin = pin_captured_chat(notices, attempt.key.as_ref()).await?;
                 if attempt.cancellation.is_cancelled()
-                    || !original_chat(notices, &input.chat_id, attempt.key.as_ref())?
-                    || notices.existing_current_view(&input.chat_id)?.as_ref()
-                        != Some(&input.view_id)
+                    || (attempt.key.is_some()
+                        && (!original_chat(notices, &input.chat_id, attempt.key.as_ref())?
+                            || notices.existing_current_view(&input.chat_id)?.as_ref()
+                                != Some(&input.view_id)))
                 {
                     return Ok::<_, Box<dyn Error>>(None);
                 }

@@ -487,13 +487,12 @@ async fn preserves_cancellation_and_degraded_history_instead_of_reporting_exhaus
     assert_eq!(fixture.resends.get(), 0);
 }
 
-struct ActivityProbe(Rc<Cell<usize>>);
+struct ActivityProbe(Cell<usize>);
 
 impl NativeActivityCheck for ActivityProbe {
     fn request_activation_check(&self, chat: &str) {
         assert_eq!(chat, CHAT);
-        let probes = self.0.clone();
-        tokio::task::spawn_local(async move { probes.set(probes.get() + 1) });
+        self.0.set(self.0.get() + 1);
     }
 }
 
@@ -516,7 +515,7 @@ impl TranscriptPageReader for ActivityProbe {
 async fn schedules_only_a_successful_initial_newest_activation_not_continuations_or_failed_reads() {
     LocalSet::new()
         .run_until(async {
-            let probe = Rc::new(ActivityProbe(Rc::new(Cell::new(0))));
+            let probe = Rc::new(ActivityProbe(Cell::new(0)));
             let begins = Rc::new(Notify::new());
             let release = Rc::new(Notify::new());
             let stage = Rc::new(Cell::new(0));

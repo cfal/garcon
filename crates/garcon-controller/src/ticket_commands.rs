@@ -263,7 +263,7 @@ impl TicketCommandController {
                 None,
             )
             .await??;
-        if deliver && self.replies.current(address, signal)? {
+        if deliver && self.replies.can_deliver(address, signal)? {
             let input = ServerControlInput {
                 content,
                 transcript_view_id: source.view_id.clone(),

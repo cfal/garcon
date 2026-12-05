@@ -13,8 +13,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::chat_message_reader::{TranscriptAnchorPageReader, TranscriptPageReader};
 
-pub trait NativeActivityCheck {
+pub trait NativeActivityCheck: 'static {
     fn request_activation_check(&self, chat_id: &str);
+
+    fn schedule_activation_check(self: Rc<Self>, chat_id: String) {
+        tokio::task::spawn_local(async move { self.request_activation_check(&chat_id) });
+    }
 }
 
 pub struct NativeActivityReaders {
@@ -25,7 +29,9 @@ pub struct NativeActivityReaders {
 
 impl NativeActivityReaders {
     fn schedule_check(&self, chat_id: &str) {
-        self.native_activity.request_activation_check(chat_id);
+        self.native_activity
+            .clone()
+            .schedule_activation_check(chat_id.to_owned());
     }
 }
 
@@ -139,13 +145,11 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Checks(Rc<RefCell<Vec<String>>>);
+    struct Checks(RefCell<Vec<String>>);
 
     impl NativeActivityCheck for Checks {
         fn request_activation_check(&self, chat_id: &str) {
-            let checks = self.0.clone();
-            let chat_id = chat_id.to_owned();
-            tokio::task::spawn_local(async move { checks.borrow_mut().push(chat_id) });
+            self.0.borrow_mut().push(chat_id.into());
         }
     }
 

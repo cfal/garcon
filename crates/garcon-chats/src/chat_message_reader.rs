@@ -106,6 +106,9 @@ impl TicketSourceReader for TranscriptViewReader {
         let key = self
             .capture_chat_key(&source.chat_id)
             .map_err(ticket_source_error)?;
+        let Some(key) = key else {
+            return self.resolve_ticket_source(source, Some(signal));
+        };
         let pin = self
             .probe_existing_pinned(&key)
             .await
