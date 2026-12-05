@@ -458,9 +458,30 @@ impl LedgerOpener {
         let outcome = if wanted {
             #[cfg(test)]
             self.probes.submitted();
-            tokio::task::spawn_blocking(move || request.run())
-                .await
-                .unwrap_or_else(OpenOutcome::lost)
+            #[cfg(feature = "test-support")]
+            {
+                use crate::storage_gate::{InlineIoKind, is_inline_io_armed};
+                use std::path::Path;
+
+                let path = garcon_js::path::native::join(&[
+                    &request.root_directory,
+                    &request.chat_id,
+                    "ledger.sqlite",
+                ]);
+                if is_inline_io_armed(InlineIoKind::ColdOpen, Path::new(&path)) {
+                    request.run()
+                } else {
+                    tokio::task::spawn_blocking(move || request.run())
+                        .await
+                        .unwrap_or_else(OpenOutcome::lost)
+                }
+            }
+            #[cfg(not(feature = "test-support"))]
+            {
+                tokio::task::spawn_blocking(move || request.run())
+                    .await
+                    .unwrap_or_else(OpenOutcome::lost)
+            }
         } else {
             OpenOutcome::Abandoned
         };

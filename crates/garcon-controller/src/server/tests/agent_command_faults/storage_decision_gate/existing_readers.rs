@@ -2,16 +2,21 @@ mod create_fence;
 mod ledger_outcomes;
 
 use garcon_chats::store::ChatRemovalReason;
-use garcon_ledger::store::LedgerAdmissionError;
-use rusqlite::{Connection, OpenFlags};
+use garcon_ledger::{
+    storage_gate::{InlineIoKind, IoKind},
+    store::LedgerAdmissionError,
+};
 
 use super::{
     super::{http_queue::start_held_run, transcript_publication::Browser},
+    held::{CellEvidence, CellTrial, observe_sqlite, run_cell, wait_for_sqlite_hold},
+    lifecycle_report::LifecycleCapture,
     physical_lifecycle::{serving_gate, start_managed_controller},
-    wire::{check_frame, row_content, verify_rows},
     *,
 };
 
+pub(super) const CELL: &str = "Existing-only readers, delayed work and bootstrap";
+const CAPTURE_TARGET: &str = "1111111111111135";
 const TARGET: &str = "1111111111111113";
 const MISSING: &str = "1111111111111114";
 const UNKNOWN: &str = "1111111111111115";
@@ -83,73 +88,86 @@ fn ticket_url(chat: &str, view: &str) -> String {
     format!("chats/ticket-source?chatId={chat}&transcriptViewId={view}&ordinal=1")
 }
 
-async fn check_cold_lookup(gate: &Gate<'_>, healthy: &TranscriptViewId, target: &TranscriptViewId) {
-    let key = gate.store.capture_chat_key(TARGET).unwrap();
-    gate.store.evict_if_idle(&key).await.unwrap();
-    assert_eq!(
-        gate.store
-            .existing_current_view(TARGET)
-            .unwrap()
-            .unwrap()
-            .view_id,
-        *target
-    );
-    let mut hold = gate.store.hold_next_cold_open_for_test(TARGET).unwrap();
-    let client = gate.client.clone();
-    let view = healthy.to_string();
-    let database = gate.database(HEALTHY_CHAT);
-    let (ready, prepared) = oneshot::channel();
+#[allow(dead_code, reason = "registered by the shared lifecycle capture")]
+pub(super) async fn capture(
+    gate: &Gate<'_>,
+    healthy: &TranscriptViewId,
+    capture: &mut LifecycleCapture,
+) {
+    let target = seed(gate, CAPTURE_TARGET, Some("G-1")).await;
+    cold_lookup_trials(gate, healthy, CAPTURE_TARGET, &target, |trial| {
+        capture.save_trial(trial);
+    })
+    .await;
+}
+
+async fn cold_lookup_trials(
+    gate: &Gate<'_>,
+    healthy: &TranscriptViewId,
+    chat: &str,
+    target: &TranscriptViewId,
+    mut save: impl FnMut(Value),
+) {
+    let key = gate.store.capture_chat_key(chat).unwrap();
     let before = gate.recorder.loop_io();
-    let driver = tokio::spawn(on_driver(async move {
-        let mut subscriber = client.subscribe(HEALTHY_CHAT, &view, 0).await;
-        let mut browser = client.socket().await;
-        ready.send(()).unwrap();
-        let entered = timeout(WAIT, hold.entered()).await.unwrap().unwrap();
-        timeout(SOCKET_TIMEOUT, async {
-            let authenticated = client.request("GET", "auth/user", Value::Null);
-            let pong = async {
-                browser
-                    .send(json!({"type": "ws-ping", "clientRequestId": "cold-target", "sentAt": 0}))
-                    .await;
-                let reply = browser.next_matching(&["ws-pong"]).await;
-                assert_eq!(reply["clientRequestId"], "cold-target");
+    let mut inline_opens = 0;
+    run_cell(
+        gate,
+        healthy.as_str(),
+        CELL,
+        &[],
+        async |trial| {
+            gate.store.evict_if_idle(&key).await.unwrap();
+            assert!(matches!(gate.store.pin_installed(&key), Err(error)
+                if matches!(error.downcast_ref(), Some(LedgerAdmissionError::NotInstalled))));
+            assert_eq!(
+                gate.store
+                    .existing_current_view(chat)
+                    .unwrap()
+                    .unwrap()
+                    .view_id,
+                *target,
+            );
+            let entered = if trial.force_inline {
+                wait_for_sqlite_hold(
+                    gate.store
+                        .hold_next_io_on_loop_for_test(chat, InlineIoKind::ColdOpen)
+                        .unwrap(),
+                )
+            } else if trial.held {
+                wait_for_sqlite_hold(gate.store.hold_next_cold_open_for_test(chat).unwrap())
+            } else {
+                observe_sqlite(gate.recorder, gate.database(chat), IoKind::ColdOpen)
             };
-            let committed = async {
-                let id = "during-cold-existing-lookup";
-                let ordinal = client.append(HEALTHY_CHAT, &view, id).await;
-                let event = subscriber.next_matching(&["chat-messages"]).await;
-                assert_eq!(
-                    check_frame(&event, HEALTHY_CHAT, &view, ordinal),
-                    row_content(id)
-                );
-                let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                    .unwrap();
-                verify_rows(&db, &view, &[(ordinal, id.into())]);
-            };
-            let (user, (), ()) = tokio::join!(authenticated, pong, committed);
-            assert_eq!(user["user"]["username"], "storage-gate");
-        })
-        .await
-        .expect("An unrelated authenticated request, pong, or durable subscribed row stalled.");
-        assert!(Instant::now() >= entered);
-        hold.release();
-    }));
-    timeout(WAIT, prepared).await.unwrap().unwrap();
-    let result = timeout(
-        WAIT,
-        gate.client
-            .request("GET", &ticket_url(TARGET, target.as_str()), Value::Null),
+            let client = gate.client.clone();
+            let view = target.to_string();
+            let url = ticket_url(chat, &view);
+            CellTrial {
+                entered,
+                run: Box::pin(async move {
+                    let result = client.request("GET", &url, Value::Null).await;
+                    assert_eq!(result["kind"], "found");
+                    assert_eq!(result["target"]["transcriptViewId"], view);
+                    assert_eq!(result["target"]["ordinal"], 2);
+                    CellEvidence::Sqlite
+                }),
+            }
+        },
+        |trial| {
+            let receipt = &trial["sqlite"];
+            assert_eq!(receipt["kind"], "cold_open");
+            assert_eq!(receipt["success"], true);
+            assert_eq!(receipt["enteredOnLoop"], receipt["forcedInline"]);
+            inline_opens += u64::from(receipt["forcedInline"].as_bool().unwrap());
+            save(trial);
+        },
     )
-    .await
-    .unwrap();
-    timeout(WAIT, driver).await.unwrap().unwrap();
-    assert_eq!(result["kind"], "found");
-    assert_eq!(result["target"]["ordinal"], 2);
+    .await;
     let after = gate.recorder.loop_io();
-    assert_eq!(before.opens_on_loop, after.opens_on_loop);
+    assert_eq!(before.opens_on_loop + inline_opens, after.opens_on_loop);
     assert_eq!(before.closes_on_loop, after.closes_on_loop);
     assert_eq!(
-        before.lifecycle_sqlite_on_loop,
+        before.lifecycle_sqlite_on_loop + inline_opens,
         after.lifecycle_sqlite_on_loop
     );
     assert_eq!(before.handle_drops_on_loop, after.handle_drops_on_loop);
@@ -230,9 +248,26 @@ async fn held_existing_ticket_lookup_serves_other_chats_and_cannot_follow_recrea
             for chat in [MISSING, UNKNOWN] {
                 assert!(!gate.database(chat).parent().unwrap().exists());
             }
-            check_cold_lookup(&gate, &healthy, &target).await;
+            let mut first_failure = None;
+            cold_lookup_trials(&gate, &healthy, TARGET, &target, |trial| {
+                for family in ["auth", "ping", "append"] {
+                    let counts = &trial["counts"][family];
+                    if counts["refusals"] != 0
+                        || counts["timeouts"] != 0
+                        || (trial["held"] == true && counts["beforeRelease"] == 0)
+                    {
+                        first_failure.get_or_insert_with(|| format!("{family}: {counts}"));
+                    }
+                }
+            })
+            .await;
             check_retired_lookup(&gate, &target).await;
             controller.shutdown().await.unwrap();
+            assert!(
+                first_failure.is_none(),
+                "Unrelated serving stalled: {}",
+                first_failure.unwrap_or_default()
+            );
         })
         .await;
 }
