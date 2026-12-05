@@ -6,7 +6,7 @@ use garcon_interface::{
     diagnostics::{SharedDiagnosticError, abort_error_with_message},
 };
 
-/// Transitional adapter until the provider signal can cross threads in Step 7.
+/// Transitional adapter until the provider signal can cross threads.
 pub(super) async fn with_local<T, F: Future<Output = T>>(
     signal: &ExecutorAbortSignal,
     run: impl FnOnce(AbortSignal) -> F,
