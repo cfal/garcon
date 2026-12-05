@@ -18,7 +18,9 @@ use std::{
 };
 
 use garcon_base::{
-    executor_disconnect::as_agent_call_error, unhandled_rejection_policy::UnhandledRejectionPolicy,
+    executor_disconnect::as_agent_call_error,
+    log::{Logger, create_logger},
+    unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
@@ -297,12 +299,17 @@ impl AgentRuntimeRouter {
                 )
                 .await;
             if let Err(error) = result {
-                if as_agent_call_error(error.as_ref())
+                let cleanup = if as_agent_call_error(error.as_ref())
                     .is_some_and(|error| error.outcome == AgentDeliveryOutcome::NotDispatched)
                 {
-                    claim.abandon()?;
+                    claim.abandon()
                 } else {
-                    claim.retire()?;
+                    claim.retire()
+                };
+                if let Err(cleanup_error) = cleanup {
+                    create_logger("agents:runtime-router").warn(&format!(
+                        "Unable to settle permission claim after failed delivery: {cleanup_error}"
+                    ));
                 }
                 return Err(error);
             }

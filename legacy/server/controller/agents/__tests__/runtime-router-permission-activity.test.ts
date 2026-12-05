@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,6 +68,26 @@ describe('permission response activity', () => {
     });
   });
 
+  it('keeps the provider refusal when restoring its permission claim cannot read the view', async () => {
+    await withPermission(async fixture => {
+      const responding = fixture.resolve();
+      await fixture.started.promise;
+      const primary = new AgentCallError('not-dispatched', 'Synthetic unavailable response');
+      const read = spyOn(fixture.store, 'currentView').mockImplementationOnce(() => {
+        throw new Error('Synthetic failure reading the permission view');
+      });
+      try {
+        fixture.release.reject(primary);
+        await expect(responding).rejects.toBe(primary);
+        expect(read).toHaveBeenCalledTimes(1);
+      } finally {
+        read.mockRestore();
+      }
+      expect(fixture.actionabilityChanges()).toEqual(['claimed']);
+      expect(fixture.ledger.currentRows(CHAT_ID).map(row => row.kind)).toEqual(['permission-requested']);
+    });
+  });
+
   for (const failure of [
     new AgentCallError('unknown', 'Synthetic uncertain response'),
     new AgentCallError('rejected', 'Synthetic expired response'),
@@ -125,6 +145,7 @@ describe('permission response activity', () => {
 
 interface PermissionFixture {
   readonly ledger: TranscriptLedgerService;
+  readonly store: TranscriptLedgerStore;
   readonly feed: ChatTransientFeedStore;
   readonly started: PromiseWithResolvers<void>;
   readonly release: PromiseWithResolvers<void>;
@@ -137,9 +158,8 @@ async function withPermission(check: (fixture: PermissionFixture) => Promise<voi
   const root = await mkdtemp(path.join(os.tmpdir(), 'garcon-permission-activity-'));
   const chats = new ChatRegistry(root);
   await chats.init();
-  const ledger = new TranscriptLedgerService(
-    new TranscriptLedgerStore(path.join(root, 'ledger')), { serverInstanceId: 'server-1' },
-  );
+  const store = new TranscriptLedgerStore(path.join(root, 'ledger'));
+  const ledger = new TranscriptLedgerService(store, { serverInstanceId: 'server-1' });
   const feed = new ChatTransientFeedStore('server-1');
   const actionability = mock((event: PermissionActionabilityChange) => feed.applyPermissionActionability(event));
   ledger.subscribe(event => { feed.apply(event); });
@@ -197,7 +217,7 @@ async function withPermission(check: (fixture: PermissionFixture) => Promise<voi
     });
     expect(activity()).toBe('pending-user-action');
     await check({
-      ledger, feed, started, release, activity,
+      ledger, store, feed, started, release, activity,
       actionabilityChanges: () => actionability.mock.calls.map(([event]) => event.actionability),
       resolve: () => router.resolvePermission(CHAT_ID, OCCURRENCE_ID, { allow: true }, control, interactiveDeadline()),
     });
