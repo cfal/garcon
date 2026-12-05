@@ -29,6 +29,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'workspace-writes-shutdown': 'Native-only controlled shutdown across the private listener and both gateway dial directions.',
   'remote-provider-credential-release': 'Uses a controller without Local Direct Chat Completions in both remote dial directions.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
+  'permission-delivery-cleanup-precedence': 'Exercises a claimed permission and a history read fence on a scripted remote worker.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',
   'claude-scripted-steering-protocol': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
   'codex-schema-compatibility': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
