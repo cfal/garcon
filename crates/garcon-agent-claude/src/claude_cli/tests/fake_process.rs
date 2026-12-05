@@ -790,6 +790,7 @@ impl Events {
                 AgentRuntimeEvent::Permission { .. } => "permission",
                 AgentRuntimeEvent::RunEnded { .. } => "run-ended",
                 AgentRuntimeEvent::Steerable => "steerable",
+                AgentRuntimeEvent::PublicationGap => "publication-gap",
             })
             .collect()
     }
