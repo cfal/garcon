@@ -255,25 +255,128 @@ fn sqlite_hold_receipt(
         receipt.entered_us, entered,
         "hold and SQLite receipt differ for {cell}"
     );
-    let mut sqlite = serde_json::to_value(receipt).unwrap();
-    if trial.variant == Some("live-reader")
-        && matches!(cell, "Delete and recreate" | "Handoff FULL")
-    {
+    let live_reader = trial.variant == Some("live-reader")
+        && matches!(cell, "Delete and recreate" | "Handoff FULL");
+    if cell == "last_run_outcome" || live_reader {
         assert_eq!(
-            sqlite["kind"], "activity_between_pages",
+            receipt.kind,
+            IoKind::ActivityBetweenPages,
             "wrong live-reader hold for {cell}"
         );
         assert!(
-            receipt.success && !receipt.entered_on_loop && !trial.force_inline,
+            receipt.success
+                && receipt.entered_on_loop == trial.force_inline
+                && (!live_reader || !trial.force_inline),
             "{cell} did not witness the live reader on its blocking worker"
         );
         assert!(
             receipt.completed_us >= if trial.held { released } else { entered },
-            "{cell} activity-reader boundary finished too early"
+            "{cell} joined the activity reader before releasing its hold"
         );
     }
+    let mut sqlite = serde_json::to_value(receipt).unwrap();
     sqlite["forcedInline"] = json!(trial.force_inline);
     sqlite
+}
+
+#[tokio::test]
+#[ignore = "runs alone with the shared storage recorder"]
+async fn live_activity_reader_receipt_covers_physical_join() {
+    use garcon_ledger::{contracts::LedgerNoticeDetail, store::ActivityReadFault};
+
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let recorder = Recorder::install();
+            let _loop_marker = recorder.mark_controller_loop();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    dir.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let chat = "synthetic-activity";
+            let key = store.register_chat_key(chat).unwrap();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            let row = LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Synthetic notice".into(),
+                    detail: LedgerNoticeDetail::Other(json!({}).into()),
+                },
+            };
+            let view = store
+                .initialize_current_view(
+                    chat,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &vec![row; 257],
+                    },
+                )
+                .unwrap()
+                .view_id;
+            let mut hold = store
+                .hold_next_activity_between_pages_for_test(chat)
+                .unwrap();
+            let (continued, after_release) = oneshot::channel();
+            let (allow_join, held_after_release) = oneshot::channel();
+            store.fault_next_activity_read(ActivityReadFault::HoldBetweenPages {
+                entered: continued,
+                release: held_after_release,
+            });
+
+            let mut read = std::pin::pin!(store.last_run_outcome(chat, &view));
+            let entered = tokio::select! {
+                at = timeout(WAIT, hold.entered()) => at.unwrap().unwrap(),
+                _ = &mut read => panic!("reader settled before entering its shared page hold"),
+            };
+            let mut retire = std::pin::pin!(store.retire_activity_readers(chat));
+            assert!(futures::poll!(retire.as_mut()).is_pending());
+            let released = Instant::now();
+            hold.release();
+            timeout(WAIT, after_release).await.unwrap().unwrap();
+            assert!(
+                recorder.take_io().is_empty(),
+                "releasing the page hold reported a physical join"
+            );
+            assert!(
+                futures::poll!(retire.as_mut()).is_pending(),
+                "retirement returned while the worker was still live"
+            );
+
+            let join_allowed = Instant::now();
+            allow_join.send(()).unwrap();
+            let retired = timeout(WAIT, retire).await.unwrap();
+            let receipts = recorder.take_io();
+            let trial = TrialSpec {
+                number: 1,
+                held: true,
+                variant: Some("live-reader"),
+                force_inline: false,
+            };
+            for cell in ["Delete and recreate", "Handoff FULL"] {
+                let sqlite = sqlite_hold_receipt(
+                    &receipts,
+                    cell,
+                    trial,
+                    recorder.micros(entered),
+                    recorder.micros(released),
+                );
+                assert_eq!(sqlite["kind"], "activity_between_pages");
+                assert!(sqlite["completedUs"].as_u64().unwrap() >= recorder.micros(join_allowed));
+            }
+            assert_eq!(
+                read.await.unwrap_err().to_string(),
+                "Ledger activity read was retired"
+            );
+            drop(retired);
+            drop(pin);
+            store.close().unwrap();
+        })
+        .await;
 }
 
 async fn measure(
