@@ -324,6 +324,24 @@ fn on_both_runtimes<F: Future<Output = ()>>(case: impl Fn() -> F) {
     }
 }
 
+/// The process-wide storage gate recorder, whose loop counters observe SQLite
+/// opens, closes and handle destruction on a thread marked as the loop.
+#[cfg(feature = "test-support")]
+fn storage_gate() -> &'static crate::storage_gate::Recorder {
+    static RECORDER: std::sync::OnceLock<&'static crate::storage_gate::Recorder> =
+        std::sync::OnceLock::new();
+    RECORDER.get_or_init(crate::storage_gate::Recorder::install)
+}
+
+#[cfg(feature = "test-support")]
+fn loop_lifecycle(counts: crate::storage_gate::LoopIoCounts) -> [u64; 3] {
+    [
+        counts.opens_on_loop,
+        counts.closes_on_loop,
+        counts.handle_drops_on_loop,
+    ]
+}
+
 fn incarnation() -> ChatIncarnation {
     ChatIncarnation::new("synthetic-incarnation")
 }
@@ -962,6 +980,10 @@ fn a_refused_close_nobody_waits_for_stays_in_custody() {
 #[test]
 fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
     on_both_runtimes(|| async {
+        #[cfg(feature = "test-support")]
+        let _loop = storage_gate().mark_controller_loop();
+        #[cfg(feature = "test-support")]
+        let before = loop_lifecycle(storage_gate().loop_io());
         let root = tempfile::tempdir().unwrap();
         let opener = opener(&root);
         let installer = Rc::new(Installer::default());
@@ -982,6 +1004,8 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         // Destroying the handle here would panic in rusqlite's drop, because
         // SQLite still refuses to close it.
         drop(close);
+        #[cfg(feature = "test-support")]
+        assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
         assert!(opener.holds_failed_close(&key(CHAT)));
         #[cfg(target_os = "linux")]
         assert!(holds_files_open(root.path(), CHAT));
@@ -994,6 +1018,9 @@ fn a_refused_close_delivered_to_a_dropped_flight_stays_in_custody() {
         };
         assert_eq!(connection.key, key(CHAT));
         assert_eq!(connection.handle, RetainedHandle::LeftOpen);
+        // No open, close or handle destruction ran on the loop.
+        #[cfg(feature = "test-support")]
+        assert_eq!(loop_lifecycle(storage_gate().loop_io()), before);
     });
 }
 
