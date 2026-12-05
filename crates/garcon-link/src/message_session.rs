@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
+use garcon_base::listener_set::ListenerSet;
 use garcon_base::subscription::Subscription;
 use garcon_js::is_safe_integer;
 use tokio::task::{JoinHandle, spawn_local};
@@ -90,10 +91,42 @@ struct State {
     closed_queues: Option<MessageQueueSnapshot>,
 }
 
+struct LocalCapacity {
+    listeners: Rc<ListenerSet<dyn Fn()>>,
+    pump: JoinHandle<()>,
+}
+
+impl LocalCapacity {
+    fn new(budget: &MessageQueueBudget) -> Self {
+        let listeners = Rc::new(ListenerSet::<dyn Fn()>::default());
+        let mut changes = budget.capacity_changes();
+        let pump = spawn_local({
+            let listeners = Rc::clone(&listeners);
+            async move {
+                while changes.changed().await {
+                    for listener in listeners.iter_live() {
+                        listener();
+                    }
+                    // A listener can release more credit; deliver that pulse on another turn.
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+        Self { listeners, pump }
+    }
+}
+
+impl Drop for LocalCapacity {
+    fn drop(&mut self) {
+        self.pump.abort();
+    }
+}
+
 pub struct MessageSession {
     options: MessageSessionOptions,
     limits: Limits,
     state: RefCell<State>,
+    capacity: RefCell<Option<LocalCapacity>>,
     #[cfg(feature = "test-support")]
     test_send_hook: RefCell<Option<TestSendHook>>,
     #[cfg(feature = "test-support")]
@@ -121,6 +154,7 @@ impl MessageSession {
             options,
             limits,
             state: RefCell::default(),
+            capacity: RefCell::default(),
             #[cfg(feature = "test-support")]
             test_send_hook: RefCell::default(),
             #[cfg(feature = "test-support")]
@@ -214,10 +248,14 @@ impl MessageSession {
     }
 
     pub fn on_capacity(&self, listener: Rc<dyn Fn()>) -> Option<Subscription> {
-        self.options
-            .budget
-            .as_ref()
-            .map(|budget| budget.on_capacity(listener))
+        let budget = self.options.budget.as_ref()?;
+        Some(
+            self.capacity
+                .borrow_mut()
+                .get_or_insert_with(|| LocalCapacity::new(budget))
+                .listeners
+                .subscribe_unique(listener),
+        )
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
@@ -486,6 +524,8 @@ impl MessageSessionAttachment {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::message_queue_budget::{LaneQueueSnapshot, MessageQueueLimits};
     use crate::rpc_lane::BulkControlType;
@@ -543,20 +583,20 @@ mod tests {
     async fn queue_diagnostics_retain_pre_close_pressure_and_ages_without_retaining_payloads() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let now = Rc::new(Cell::new(100.0));
+                let now = Arc::new(AtomicU64::new(100));
                 let budget = Rc::new(MessageQueueBudget::with_clock(
                     MessageQueueLimits::default(),
                     {
-                        let now = Rc::clone(&now);
-                        move || now.get()
+                        let now = Arc::clone(&now);
+                        move || now.load(Ordering::Relaxed) as f64
                     },
                 ));
                 let (primary, _) = session(&budget, RpcLane::Primary, false);
                 let (bulk, _) = session(&budget, RpcLane::Bulk, false);
                 assert!(primary.send("synthetic-primary".to_owned()).is_ok());
-                now.set(120.0);
+                now.store(120, Ordering::Relaxed);
                 assert!(bulk.send("synthetic-bulk".to_owned()).is_ok());
-                now.set(150.0);
+                now.store(150, Ordering::Relaxed);
                 let snapshot = MessageQueueSnapshot {
                     total: LaneQueueSnapshot {
                         bytes: 31,
@@ -576,7 +616,7 @@ mod tests {
                 };
                 assert_eq!(primary.queue_snapshot(), Some(snapshot));
                 primary.close(None);
-                now.set(200.0);
+                now.store(200, Ordering::Relaxed);
                 assert_eq!(primary.queue_snapshot(), Some(snapshot));
                 assert_eq!(
                     bulk.queue_snapshot().unwrap().total,

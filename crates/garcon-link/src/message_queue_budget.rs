@@ -1,13 +1,12 @@
 //! Ports `legacy/server/remote/transport/message-queue-budget.ts`.
 
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
-use garcon_js::{math_round, performance_now_ms};
+use garcon_js::math_round;
 use serde::Serialize;
-use tokio::task::spawn_local;
+use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::limits::{
     BULK_CONTROL_RESERVE_BYTES, BULK_CONTROL_RESERVE_MESSAGES, BULK_QUEUE_BYTES,
@@ -80,17 +79,13 @@ impl Queued {
     }
 }
 
-type CapacityListener = Rc<dyn Fn()>;
-
 #[derive(Default)]
 struct State {
     primary: Queued,
     bulk: Queued,
     control_bytes: usize,
     control_messages: usize,
-    notifying: bool,
     next_id: u64,
-    listeners: Rc<ListenerSet<dyn Fn()>>,
 }
 
 impl State {
@@ -115,10 +110,29 @@ impl State {
     }
 }
 
+struct SharedBudget {
+    state: Mutex<State>,
+    capacity: watch::Sender<()>,
+}
+
+impl SharedBudget {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub struct MessageQueueBudget {
     limits: MessageQueueLimits,
-    state: Rc<RefCell<State>>,
-    now: Rc<dyn Fn() -> f64>,
+    shared: Arc<SharedBudget>,
+    now: Arc<dyn Fn() -> f64 + Send + Sync>,
+}
+
+pub struct CapacityChanges(watch::Receiver<()>);
+
+impl CapacityChanges {
+    pub async fn changed(&mut self) -> bool {
+        self.0.changed().await.is_ok()
+    }
 }
 
 impl Default for MessageQueueBudget {
@@ -129,28 +143,35 @@ impl Default for MessageQueueBudget {
 
 impl MessageQueueBudget {
     pub fn new(limits: MessageQueueLimits) -> Self {
-        Self::with_clock(limits, performance_now_ms)
+        let origin = Instant::now();
+        Self::with_clock(limits, move || origin.elapsed().as_secs_f64() * 1000.0)
     }
 
-    pub fn with_clock(limits: MessageQueueLimits, now: impl Fn() -> f64 + 'static) -> Self {
+    pub fn with_clock(
+        limits: MessageQueueLimits,
+        now: impl Fn() -> f64 + Send + Sync + 'static,
+    ) -> Self {
         Self {
             limits,
-            state: Rc::default(),
-            now: Rc::new(now),
+            shared: Arc::new(SharedBudget {
+                state: Mutex::default(),
+                capacity: watch::channel(()).0,
+            }),
+            now: Arc::new(now),
         }
     }
 
     pub fn queued_bytes(&self) -> usize {
-        self.state.borrow().queued_bytes()
+        self.shared.state().queued_bytes()
     }
 
     pub fn queued_messages(&self) -> usize {
-        self.state.borrow().queued_messages()
+        self.shared.state().queued_messages()
     }
 
     pub fn snapshot(&self) -> MessageQueueSnapshot {
         let now = (self.now)();
-        let state = self.state.borrow();
+        let state = self.shared.state();
         let primary = state.primary.snapshot(now);
         let bulk = state.bulk.snapshot(now);
         MessageQueueSnapshot {
@@ -165,7 +186,10 @@ impl MessageQueueBudget {
     }
 
     pub fn can_admit(&self, lane: RpcLane, bytes: usize) -> bool {
-        let state = self.state.borrow();
+        self.admits_ordinary(&self.shared.state(), lane, bytes)
+    }
+
+    fn admits_ordinary(&self, state: &State, lane: RpcLane, bytes: usize) -> bool {
         self.limits
             .bytes
             .checked_sub(self.limits.control_bytes)
@@ -181,7 +205,10 @@ impl MessageQueueBudget {
     }
 
     pub fn can_admit_control(&self, bytes: usize) -> bool {
-        let state = self.state.borrow();
+        self.admits_control(&self.shared.state(), bytes)
+    }
+
+    fn admits_control(&self, state: &State, bytes: usize) -> bool {
         state.queued_bytes().saturating_add(bytes) <= self.limits.bytes
             && state.queued_messages() < self.limits.messages
             && state.control_bytes.saturating_add(bytes) <= self.limits.control_bytes
@@ -193,24 +220,18 @@ impl MessageQueueBudget {
         lane: RpcLane,
         bytes: usize,
     ) -> Result<MessageQueueReservation, QueueBudgetExhausted> {
-        if !self.can_admit(lane, bytes) {
-            return Err(QueueBudgetExhausted::Message);
-        }
-        Ok(self.reserve_queued(lane, bytes, false))
+        self.reserve_queued(lane, bytes, false)
     }
 
     pub fn reserve_control(
         &self,
         bytes: usize,
     ) -> Result<MessageQueueReservation, QueueBudgetExhausted> {
-        if !self.can_admit_control(bytes) {
-            return Err(QueueBudgetExhausted::Control);
-        }
-        Ok(self.reserve_queued(RpcLane::Primary, bytes, true))
+        self.reserve_queued(RpcLane::Primary, bytes, true)
     }
 
-    pub fn on_capacity(&self, listener: CapacityListener) -> Subscription {
-        self.state.borrow().listeners.subscribe_unique(listener)
+    pub fn capacity_changes(&self) -> CapacityChanges {
+        CapacityChanges(self.shared.capacity.subscribe())
     }
 
     fn reserve_queued(
@@ -218,9 +239,16 @@ impl MessageQueueBudget {
         lane: RpcLane,
         bytes: usize,
         control: bool,
-    ) -> MessageQueueReservation {
+    ) -> Result<MessageQueueReservation, QueueBudgetExhausted> {
         let at = (self.now)();
-        let mut state = self.state.borrow_mut();
+        let mut state = self.shared.state();
+        if control {
+            if !self.admits_control(&state, bytes) {
+                return Err(QueueBudgetExhausted::Control);
+            }
+        } else if !self.admits_ordinary(&state, lane, bytes) {
+            return Err(QueueBudgetExhausted::Message);
+        }
         let id = state.allocate_id();
         let queued = state.lane(lane);
         queued.entries.insert(id, at);
@@ -229,20 +257,18 @@ impl MessageQueueBudget {
             state.control_bytes += bytes;
             state.control_messages += 1;
         }
-        MessageQueueReservation {
-            state: Rc::clone(&self.state),
-            released: Cell::new(false),
+        Ok(MessageQueueReservation {
+            shared: Arc::clone(&self.shared),
             id,
             lane,
             bytes,
             control,
-        }
+        })
     }
 }
 
 pub struct MessageQueueReservation {
-    state: Rc<RefCell<State>>,
-    released: Cell<bool>,
+    shared: Arc<SharedBudget>,
     id: u64,
     lane: RpcLane,
     bytes: usize,
@@ -251,38 +277,34 @@ pub struct MessageQueueReservation {
 
 impl MessageQueueReservation {
     pub fn release(&self) {
-        if self.released.replace(true) {
-            return;
+        {
+            let mut state = self.shared.state();
+            let queued = state.lane(self.lane);
+            if queued.entries.remove(&self.id).is_none() {
+                return;
+            }
+            queued.bytes -= self.bytes;
+            if self.control {
+                state.control_bytes -= self.bytes;
+                state.control_messages -= 1;
+            }
         }
-        let mut state = self.state.borrow_mut();
-        let queued = state.lane(self.lane);
-        queued.entries.remove(&self.id);
-        queued.bytes -= self.bytes;
-        if self.control {
-            state.control_bytes -= self.bytes;
-            state.control_messages -= 1;
-        }
-        if !state.notifying {
-            state.notifying = true;
-            let state = Rc::clone(&self.state);
-            spawn_local(async move { notify_capacity(&state) });
-        }
+        self.shared.capacity.send_replace(());
     }
 }
 
-fn notify_capacity(state: &RefCell<State>) {
-    let listeners = {
-        let mut state = state.borrow_mut();
-        state.notifying = false;
-        state.listeners.clone()
-    };
-    for listener in listeners.iter_live() {
-        listener();
+impl Drop for MessageQueueReservation {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use futures::FutureExt;
+
     use super::*;
 
     #[tokio::test]
@@ -362,19 +384,14 @@ mod tests {
                 ];
                 assert!(!budget.can_admit_control(0));
                 assert_eq!(budget.queued_messages(), 4);
-                let notified = Rc::new(Cell::new(0));
-                let unsubscribe = budget.on_capacity(Rc::new({
-                    let notified = Rc::clone(&notified);
-                    move || notified.set(notified.get() + 1)
-                }));
+                let mut capacity = budget.capacity_changes();
+                assert_eq!(capacity.changed().now_or_never(), None);
                 bulk.release();
                 bulk.release();
                 primary.release();
-                assert_eq!(notified.get(), 0);
-                tokio::task::yield_now().await;
-                assert_eq!(notified.get(), 1);
+                assert_eq!(capacity.changed().now_or_never(), Some(true));
+                assert_eq!(capacity.changed().now_or_never(), None);
                 assert!(budget.can_admit(RpcLane::Primary, 1));
-                drop(unsubscribe);
                 for control in controls {
                     control.release();
                 }
@@ -445,15 +462,15 @@ mod tests {
     async fn queue_snapshot_ages_the_oldest_reservation_per_lane() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let now = Rc::new(Cell::new(100.0));
+                let now = Arc::new(AtomicU64::new(100));
                 let budget = MessageQueueBudget::with_clock(MessageQueueLimits::default(), {
-                    let now = Rc::clone(&now);
-                    move || now.get()
+                    let now = Arc::clone(&now);
+                    move || now.load(Ordering::Relaxed) as f64
                 });
                 let first = budget.reserve(RpcLane::Primary, 17).unwrap();
-                now.set(120.0);
+                now.store(120, Ordering::Relaxed);
                 let second = budget.reserve(RpcLane::Bulk, 14).unwrap();
-                now.set(150.0);
+                now.store(150, Ordering::Relaxed);
                 let snapshot = budget.snapshot();
                 assert_eq!(
                     snapshot.total,
@@ -466,7 +483,7 @@ mod tests {
                 assert_eq!(snapshot.primary.oldest_age_ms, 50);
                 assert_eq!(snapshot.bulk.oldest_age_ms, 30);
                 first.release();
-                now.set(200.0);
+                now.store(200, Ordering::Relaxed);
                 assert_eq!(
                     budget.snapshot().total,
                     LaneQueueSnapshot {
