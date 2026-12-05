@@ -33,13 +33,14 @@ use garcon_interface::producer::AgentEstablishedSession;
 use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{
-        LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
+        LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId,
         is_presentation_only_provider_row,
     },
     preamble_history::PreambleHistoryCollector,
     projection::frozen_conversation_drafts,
     store::{
-        InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
+        InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal,
+        TranscriptWatermark,
     },
 };
 use garcon_stores::settings::SettingsStore;
@@ -161,9 +162,16 @@ impl ForkChatService {
         } = input;
         signal.check()?;
         let started_at = self.clock.now_ms();
+        let source_key = self.ledger.capture_chat_key(source_chat_id)?;
+        let source_pin = self
+            .ledger
+            .probe_existing_pinned(&source_key)
+            .await?
+            .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+        signal.check()?;
         let source_view = self
             .ledger
-            .current_view(source_chat_id)?
+            .current_view_for_pin(&source_key, &source_pin)?
             .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
         let watermark = self.ledger.high_watermark(source_chat_id)?;
         let ordinal = up_to_ordinal.unwrap_or(watermark.ordinal);
@@ -182,6 +190,7 @@ impl ForkChatService {
                 ready(Ok(rows))
             })
             .await?;
+        drop(source_pin);
         signal.check()?;
         if matches!(rows.last().map(|row| &row.data), Some(LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. })
             if is_preamble_application_notice_detail(detail))
@@ -254,19 +263,31 @@ impl ForkChatService {
         }
         let collision =
             || -> Box<dyn Error> { format!("Chat ID collision: {target_chat_id}").into() };
-        match self.ledger.current_view(target_chat_id) {
-            Ok(None) => {}
-            Ok(Some(_)) => {
-                return Err(self
-                    .discard_after_failure(collision(), cleanup.as_ref(), None)
-                    .await);
+        let target = async {
+            if self.registry.has_chat(target_chat_id) {
+                return Err(collision());
             }
+            let target = self.ledger.reserve_prospective_chat(target_chat_id).await?;
+            if let Some(pin) = self.ledger.probe_existing_pinned(target.key()).await?
+                && self
+                    .ledger
+                    .current_view_for_pin(target.key(), &pin)?
+                    .is_some()
+            {
+                return Err(collision());
+            }
+            signal.check()?;
+            Ok(target)
+        }
+        .await;
+        let target = match target {
+            Ok(target) => target,
             Err(error) => {
                 return Err(self
                     .discard_after_failure(error, cleanup.as_ref(), None)
                     .await);
             }
-        }
+        };
         let native_seed = if let Some(fork) = &cleanup {
             let history = async {
                 let mut evidence = PreambleHistoryCollector::default();
@@ -335,9 +356,29 @@ impl ForkChatService {
             if let Some(native_seed) = native_seed {
                 drafts.extend(native_seed);
             }
-            self.ledger
+            signal.check()?;
+            if self.registry.has_chat(target_chat_id) {
+                return Err(collision());
+            }
+            if self.ledger.capture_chat_key(source_chat_id)? != source_key
+                || self
+                    .ledger
+                    .existing_current_view(source_chat_id)?
+                    .as_ref()
+                    .is_none_or(|view| view.view_id != source_view.view_id)
+                || !self
+                    .registry
+                    .get_chat(source_chat_id)
+                    .is_some_and(|current| {
+                        current.agent_ownership_epoch == source.agent_ownership_epoch
+                    })
+            {
+                return Err(unavailable("Source transcript changed while forking").into());
+            }
+            let seeded = self
+                .ledger
                 .seed_current_view(
-                    target_chat_id,
+                    target.key(),
                     InitializeViewInput {
                         view_id: None,
                         content_start_ordinal: copied_rows as u64 + 1,
@@ -345,11 +386,11 @@ impl ForkChatService {
                     },
                 )
                 .await?;
-            Ok(copied_rows)
+            Ok((seeded, copied_rows))
         }
         .await;
-        let copied_rows = match seed {
-            Ok(copied) => copied,
+        let (seeded, copied_rows) = match seed {
+            Ok(seeded) => seeded,
             Err(error) => {
                 return Err(self
                     .discard_after_failure(error, cleanup.as_ref(), None)
@@ -361,15 +402,18 @@ impl ForkChatService {
             .as_ref()
             .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
         let entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
-        let added = self.registry.add_chat(NewChatRegistryEntry {
-            id: target_chat_id.clone(),
-            entry,
-        });
-        if !matches!(added, Ok(true)) {
-            let failure = added
-                .err()
-                .map_or_else(collision, |error| Box::new(error) as Box<dyn Error>);
-            self.ledger.delete_chat(target_chat_id)?;
+        if let Err(failure) = self
+            .register_seeded_fork(
+                target.key(),
+                &seeded.view_id,
+                NewChatRegistryEntry {
+                    id: target_chat_id.clone(),
+                    entry,
+                },
+                signal,
+            )
+            .await
+        {
             return Err(self
                 .discard_after_failure(failure, cleanup.as_ref(), None)
                 .await);
@@ -429,6 +473,56 @@ impl ForkChatService {
             native_cleanup: cleanup,
             rollback,
         })
+    }
+
+    async fn register_seeded_fork(
+        &self,
+        key: &LedgerKey,
+        view: &TranscriptViewId,
+        entry: NewChatRegistryEntry,
+        signal: TranscriptReadSignal<'_>,
+    ) -> ExecutionOperationResult<()> {
+        let chat = entry.id.clone();
+        let collision = || -> Box<dyn Error> { format!("Chat ID collision: {chat}").into() };
+        let result = async {
+            let pin = self
+                .ledger
+                .probe_existing_pinned(key)
+                .await?
+                .ok_or("Seeded fork target is no longer available")?;
+            signal.check()?;
+            if self.registry.has_chat(&chat) {
+                return Err(collision());
+            }
+            if self
+                .ledger
+                .current_view_for_pin(key, &pin)?
+                .as_ref()
+                .is_none_or(|current| &current.view_id != view)
+            {
+                return Err("Seeded fork target changed before registration".into());
+            }
+            if self.ledger.register_chat_key(&chat)? != *key {
+                return Err("Fork registration did not promote the seeded ledger".into());
+            }
+            if !self.registry.add_chat(entry)? {
+                return Err(collision());
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(failure) = result {
+            let failure = match self.ledger.delete_chat(key).await {
+                Ok(()) => failure,
+                Err(rollback) => Box::new(ForkCleanupErrors {
+                    message: format!("Failed to roll back fork ledger {chat}"),
+                    primary: failure,
+                    other: vec![rollback],
+                }),
+            };
+            return Err(failure);
+        }
+        Ok(())
     }
 
     async fn discard_after_failure(

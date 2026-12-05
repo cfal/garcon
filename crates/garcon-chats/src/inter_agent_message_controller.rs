@@ -19,14 +19,18 @@ use garcon_contract::{
     },
 };
 use garcon_ledger::{
-    adoption::TranscriptAdoptionService, contracts::TranscriptViewId,
-    sqlite_operations::LedgerResult, store::TranscriptReadSignal,
+    adoption::TranscriptAdoptionService,
+    contracts::TranscriptViewId,
+    sqlite_operations::LedgerResult,
+    store::{LedgerKey, TranscriptReadSignal},
+    view_reader::TranscriptViewAdoption,
 };
 use indexmap::IndexMap;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{
     AgentCommandNotice, AgentCommandNotices, ServerControlInput, ServerControlReceipt,
+    original_chat, pin_captured_chat, retired,
 };
 
 pub struct InterAgentMessageRequest {
@@ -67,6 +71,7 @@ pub trait InterAgentMessageAdoption {
     async fn ensure(
         &self,
         chat_id: &str,
+        key: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> LedgerResult<TranscriptViewId>;
 }
@@ -75,13 +80,16 @@ pub trait InterAgentMessageAdoption {
 impl<C> InterAgentMessageAdoption for TranscriptAdoptionService<C> {
     async fn ensure(
         &self,
-        chat_id: &str,
+        _chat_id: &str,
+        key: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> LedgerResult<TranscriptViewId> {
-        Ok(self
-            .ensure(chat_id, Some(TranscriptReadSignal::new(signal)))
-            .await?
-            .view_id)
+        let key = key.ok_or("Inter-agent target is missing ledger admission")?;
+        Ok(
+            TranscriptViewAdoption::ensure(self, key, Some(TranscriptReadSignal::new(signal)))
+                .await?
+                .view_id,
+        )
     }
 }
 
@@ -123,6 +131,13 @@ impl InterAgentMessageController {
     }
 
     pub fn request(self: &Rc<Self>, input: InterAgentMessageRequest) {
+        let source_key = match self.options.notices.capture_chat_key(&input.source_chat_id) {
+            Ok(key) => key,
+            Err(error) => {
+                self.report(error.as_ref(), &input, None, "source-admission");
+                return;
+            }
+        };
         let attempt = Rc::new(CancellationToken::new());
         self.attempts
             .borrow_mut()
@@ -131,7 +146,9 @@ impl InterAgentMessageController {
             .push(attempt.clone());
         let controller = self.clone();
         let mut delivery = Box::pin(async move {
-            controller.deliver(&input, &attempt).await;
+            controller
+                .deliver(&input, source_key.as_ref(), &attempt)
+                .await;
             let mut by_chat = controller.attempts.borrow_mut();
             if let Some(attempts) = by_chat.get_mut(&input.source_chat_id) {
                 attempts.retain(|other| !Rc::ptr_eq(other, &attempt));
@@ -162,7 +179,12 @@ impl InterAgentMessageController {
         }
     }
 
-    async fn deliver(&self, input: &InterAgentMessageRequest, signal: &CancellationToken) {
+    async fn deliver(
+        &self,
+        input: &InterAgentMessageRequest,
+        source_key: Option<&LedgerKey>,
+        signal: &CancellationToken,
+    ) {
         let results = if !(self.options.is_enabled)() {
             failed_recipients(input, Failure::Disabled)
         } else {
@@ -198,19 +220,36 @@ impl InterAgentMessageController {
                 }
             }
         };
-        if signal.is_cancelled() {
-            return;
+        let outcome = async {
+            if signal.is_cancelled() {
+                return Ok(());
+            }
+            let notices = self.options.notices.as_ref();
+            let Some(_pin) = pin_captured_chat(notices, source_key).await? else {
+                return Ok(());
+            };
+            if signal.is_cancelled()
+                || !original_chat(notices, &input.source_chat_id, source_key)?
+                || notices
+                    .existing_current_view(&input.source_chat_id)?
+                    .as_ref()
+                    != Some(&input.source_view_id)
+            {
+                return Ok(());
+            }
+            notices.append_notice(
+                &input.source_chat_id,
+                &input.source_view_id,
+                AgentCommandNotice {
+                    title: INTER_AGENT_MESSAGE_NOTICE_TITLE.to_owned(),
+                    content: input.body.clone(),
+                    detail: TranscriptNoticeDetail::InterAgentMessageOutcome { results },
+                    at: Some(input.request_at.clone()),
+                },
+            )
         }
-        if let Err(error) = self.options.notices.append_notice(
-            &input.source_chat_id,
-            &input.source_view_id,
-            AgentCommandNotice {
-                title: INTER_AGENT_MESSAGE_NOTICE_TITLE.to_owned(),
-                content: input.body.clone(),
-                detail: TranscriptNoticeDetail::InterAgentMessageOutcome { results },
-                at: Some(input.request_at.clone()),
-            },
-        ) {
+        .await;
+        if let Err(error) = outcome {
             self.report(error.as_ref(), input, None, "source-outcome");
         }
     }
@@ -225,6 +264,17 @@ impl InterAgentMessageController {
         if target == source {
             return Ok(self.failed(input, target, Failure::SelfSend));
         }
+        if !(self.options.chat_exists)(target.as_str()) {
+            return Ok(self.failed(input, target, Failure::TargetNotFound));
+        }
+        let target_key = match self.options.notices.capture_chat_key(target.as_str()) {
+            Ok(key) => key,
+            Err(error) if retired(error.as_ref()) => {
+                return Ok(self.failed(input, target, Failure::TargetNotFound));
+            }
+            Err(error) => return Err(error),
+        };
+        let target_key = target_key.as_ref();
         self.deliveries
             .run_exclusive(
                 target.as_str(),
@@ -234,6 +284,7 @@ impl InterAgentMessageController {
                             input,
                             source,
                             target,
+                            target_key,
                             signal,
                             |control, deadline| async move {
                                 let offer = self
@@ -247,6 +298,17 @@ impl InterAgentMessageController {
                                     )
                                     .await?;
                                 check_signal(signal)?;
+                                if !original_chat(
+                                    self.options.notices.as_ref(),
+                                    target.as_str(),
+                                    target_key,
+                                )? {
+                                    return Ok(TargetStep::Done(self.failed(
+                                        input,
+                                        target,
+                                        Failure::TargetNotFound,
+                                    )));
+                                }
                                 match offer {
                                     InterAgentControlOffer::AfterTurn(turn) => {
                                         Ok(TargetStep::AfterTurn(turn))
@@ -282,19 +344,26 @@ impl InterAgentMessageController {
                         settled = turn => settled?,
                     }
                     let result = self
-                        .with_target(input, source, target, signal, |control, _| async move {
-                            self.options
-                                .execution
-                                .queue_server_control_input(target.as_str(), control, signal)
-                                .await?;
-                            check_signal(signal)?;
-                            Ok(self.result(
-                                input,
-                                DeliveryResult::Queued {
-                                    chat_id: target.clone(),
-                                },
-                            ))
-                        })
+                        .with_target(
+                            input,
+                            source,
+                            target,
+                            target_key,
+                            signal,
+                            |control, _| async move {
+                                self.options
+                                    .execution
+                                    .queue_server_control_input(target.as_str(), control, signal)
+                                    .await?;
+                                check_signal(signal)?;
+                                Ok(self.result(
+                                    input,
+                                    DeliveryResult::Queued {
+                                        chat_id: target.clone(),
+                                    },
+                                ))
+                            },
+                        )
                         .await?;
                     Ok(result)
                 },
@@ -308,6 +377,7 @@ impl InterAgentMessageController {
         input: &InterAgentMessageRequest,
         source: &ChatId,
         target: &ChatId,
+        target_key: Option<&LedgerKey>,
         signal: &CancellationToken,
         step: F,
     ) -> LedgerResult<T>
@@ -323,13 +393,23 @@ impl InterAgentMessageController {
                 &format!("chat:{target}"),
                 || async {
                     check_signal(signal)?;
-                    let exists = || (self.options.chat_exists)(target.as_str());
-                    if !exists() {
+                    let notices = self.options.notices.as_ref();
+                    let exists = || {
+                        Ok::<_, Box<dyn Error>>(
+                            (self.options.chat_exists)(target.as_str())
+                                && original_chat(notices, target.as_str(), target_key)?,
+                        )
+                    };
+                    if !exists()? {
                         return Ok(self.failed(input, target, Failure::TargetNotFound).into());
                     }
-                    let adopted = self.options.adoption.ensure(target.as_str(), signal).await;
+                    let adopted = self
+                        .options
+                        .adoption
+                        .ensure(target.as_str(), target_key, signal)
+                        .await;
                     check_signal(signal)?;
-                    if !exists() {
+                    if !exists()? {
                         return Ok(self.failed(input, target, Failure::TargetNotFound).into());
                     }
                     let view = match adopted {
@@ -341,6 +421,18 @@ impl InterAgentMessageController {
                                 .into());
                         }
                     };
+                    let Some(_pin) = pin_captured_chat(notices, target_key).await? else {
+                        return Ok(self.failed(input, target, Failure::TargetNotFound).into());
+                    };
+                    check_signal(signal)?;
+                    if !exists()? {
+                        return Ok(self.failed(input, target, Failure::TargetNotFound).into());
+                    }
+                    if notices.existing_current_view(target.as_str())?.as_ref() != Some(&view) {
+                        return Ok(self
+                            .failed(input, target, Failure::TargetUnavailable)
+                            .into());
+                    }
                     let from = (!input.hide_sender).then_some(source);
                     let control = ServerControlInput {
                         content: garcon_message_content(from, &input.body),

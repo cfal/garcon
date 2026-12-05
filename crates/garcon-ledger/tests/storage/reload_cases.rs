@@ -157,10 +157,10 @@ async fn atomically_repeats_replacement_while_preserving_one_frozen_conversation
                 let replaced = f.cutover().await.unwrap();
                 assert_ne!(replaced.view_id, previous);
                 assert_eq!(replaced.content_start_ordinal, 3);
-                assert!(f.store.rows_after(CHAT, &previous, 0, None).is_err());
+                assert!(f.store.replay_rows(CHAT, &previous, 0, 0, 1).is_err());
                 assert!(
                     f.store
-                        .rows_after(CHAT, &transcript_view_id(SOURCE).unwrap(), 0, None)
+                        .replay_rows(CHAT, &transcript_view_id(SOURCE).unwrap(), 0, 0, 1)
                         .is_err()
                 );
                 let rows = f.store.current_rows(CHAT).unwrap();
@@ -383,7 +383,7 @@ async fn cuts_over_validly_empty_history_and_uses_the_late_session_fact() {
                 );
                 assert!(
                     f.store
-                        .rows_after(CHAT, &transcript_view_id(SOURCE).unwrap(), 0, None)
+                        .replay_rows(CHAT, &transcript_view_id(SOURCE).unwrap(), 0, 0, 1)
                         .is_err()
                 );
                 f.finish().await;

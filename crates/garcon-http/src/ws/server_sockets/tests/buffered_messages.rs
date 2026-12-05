@@ -183,7 +183,7 @@ struct ReadyView {
 impl TranscriptViewAdoption for ReadyView {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
@@ -195,7 +195,7 @@ impl TranscriptViewAdoption for ReadyView {
                 }
                 return Err("synthetic reload adoption failure".into());
             }
-            Ok(self.store.existing_current_view(chat_id)?.unwrap())
+            Ok(self.store.existing_current_view(key.chat_id())?.unwrap())
         })
     }
 }

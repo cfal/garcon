@@ -7,7 +7,7 @@ use garcon_base::{
     log::{Logger, create_logger},
 };
 use garcon_chats::{
-    chat_message_reader::{ResendCandidates, TranscriptPageReader},
+    chat_message_reader::{CaptureResendRead, TranscriptPageReader},
     chat_processing_activity::ChatProcessingActivity,
     store::ChatRegistry,
 };
@@ -40,7 +40,7 @@ pub struct ChatMessagesRoutes {
     pub registry: Rc<ChatRegistry>,
     pub pages: Rc<dyn TranscriptPageReader>,
     pub processing: Rc<ChatProcessingActivity>,
-    pub resend_candidates: Rc<ResendCandidates>,
+    pub resend_candidates: Rc<CaptureResendRead>,
 }
 
 pub fn create_chat_messages_routes(deps: &Rc<ChatMessagesRoutes>) -> RouteMap<Route> {
@@ -86,6 +86,7 @@ async fn get_messages(
         Err(error) => return invalid(error),
     };
     let work = async {
+        let read_resend = (deps.resend_candidates)(&chat_id)?;
         let page = deps
             .pages
             .page(
@@ -105,7 +106,7 @@ async fn get_messages(
             return stale_transcript_view();
         }
         let resend_candidates = if deps.processing.phase(&chat_id).is_none() {
-            (deps.resend_candidates)(&chat_id)?
+            read_resend(page.transcript_view_id.clone(), signal.clone()).await?
         } else {
             vec![]
         };

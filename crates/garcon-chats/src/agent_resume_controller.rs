@@ -176,9 +176,9 @@ impl AgentResumeController {
                                 }
                             }
                         };
-                        if !replies.current(&address, &signal)? {
+                        let Some(_pin) = replies.pin_current(&address, &signal).await? else {
                             return Ok(None);
-                        }
+                        };
                         let detail =
                             AgentChildOutcomeNoticeDetail::AgentResumeOutcome(ChildResultBase {
                                 request: command.request,

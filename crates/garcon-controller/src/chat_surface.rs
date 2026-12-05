@@ -24,7 +24,7 @@ use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
-    chat_message_reader::ResendCandidates,
+    chat_message_reader::{CaptureResendRead, ResendCandidates, ResendRead},
     chat_processing_activity::{ChatProcessingActivity, RunningChatSource, TurnReservationSource},
     chat_row_service::ChatRowService,
     chat_transient_feed::ChatTransientFeedStore,
@@ -75,9 +75,12 @@ use garcon_ledger::{
         TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService,
         TranscriptFrozenHistory,
     },
-    contracts::LedgerRowData,
+    contracts::{LedgerRowData, transcript_view_id},
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptWatermark},
+    store::{
+        TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptReadSignal,
+        TranscriptWatermark,
+    },
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -92,6 +95,10 @@ pub(crate) struct ChatReadStorage {
     pub transcript: TranscriptStorage,
 }
 
+#[cfg(test)]
+pub(crate) type TranscriptStoreConstructor =
+    Box<dyn FnOnce(&str, TranscriptLedgerStoreOptions) -> ExecutorResult<TranscriptLedgerStore>>;
+
 impl ChatReadStorage {
     pub(crate) async fn open(
         workspace: &Path,
@@ -99,11 +106,19 @@ impl ChatReadStorage {
         settings_options: SettingsStoreOptions,
         ledger_options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
+        #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
         let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
-        let transcript =
-            TranscriptStorage::open(workspace, &registry, ledger_options, activities).await?;
+        let transcript = TranscriptStorage::open(
+            workspace,
+            &registry,
+            ledger_options,
+            activities,
+            #[cfg(test)]
+            store_constructor,
+        )
+        .await?;
         Ok(Self {
             registry,
             settings,
@@ -164,6 +179,54 @@ pub(crate) struct TranscriptStorage {
     pub service: Rc<TranscriptLedgerService>,
 }
 
+pub(crate) async fn bootstrap_ledger_views(
+    store: &Rc<TranscriptLedgerStore>,
+    registry: &ChatRegistry,
+) -> ExecutorResult<()> {
+    use futures::{StreamExt, TryStreamExt, stream};
+    use garcon_base::{event_loop::yield_to_event_loop, log::create_logger};
+    use garcon_ledger::{
+        errors::LedgerError,
+        store::{LedgerAdmissionError, ProbeFailure},
+    };
+
+    const CONCURRENT_PROBES: usize = 4;
+    const PROBE_ATTEMPTS: usize = 3;
+
+    stream::iter(registry.list_chat_ids())
+        .map(|chat_id| async move {
+            let result = async {
+                let key = store.register_chat_key(chat_id.as_str())?;
+                let mut attempts = 1;
+                loop {
+                    match store.probe_existing_pinned(&key).await {
+                        Ok(_) => break Ok(()),
+                        Err(error) if error.is::<ProbeFailure>() && attempts < PROBE_ATTEMPTS => {
+                            attempts += 1;
+                            yield_to_event_loop().await;
+                        }
+                        Err(error) => break Err(error),
+                    }
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Sealed)) {
+                    return Err(error);
+                }
+                if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
+                    create_logger("ledger:bootstrap").warn(&format!(
+                        "Could not observe the ledger for chat {chat_id}: {error}"
+                    ));
+                }
+            }
+            Ok(())
+        })
+        .buffer_unordered(CONCURRENT_PROBES)
+        .try_for_each(|()| std::future::ready(Ok(())))
+        .await
+}
+
 impl TranscriptStorage {
     // The registry and settings have loaded before the ledger root can be cleaned.
     async fn open(
@@ -171,14 +234,21 @@ impl TranscriptStorage {
         registry: &ChatRegistry,
         options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
+        #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
     ) -> ExecutorResult<Self> {
-        let store = Rc::new(TranscriptLedgerStore::new(
-            &workspace.join("transcript-ledgers").to_string_lossy(),
-            TranscriptLedgerStoreOptions {
-                activity_tracker: Some(activities),
-                ..Default::default()
-            },
-        )?);
+        let root = workspace.join("transcript-ledgers");
+        let root = root.to_string_lossy();
+        let store_options = TranscriptLedgerStoreOptions {
+            activity_tracker: Some(activities),
+            ..Default::default()
+        };
+        let construct = TranscriptLedgerStore::new;
+        #[cfg(test)]
+        let construct = |root: &str, options| match store_constructor {
+            Some(constructor) => constructor(root, options),
+            None => construct(root, options),
+        };
+        let store = Rc::new(construct(&root, store_options)?);
         let registered = registry.loaded_from_disk().then(|| {
             registry
                 .list_chat_ids()
@@ -301,15 +371,51 @@ impl ChatReadStartup {
             let read_resends = read_resends.clone();
             move |chat_id| read_resends(chat_id, None)
         });
+        let capture_resend_read: Rc<CaptureResendRead> = Rc::new({
+            let processing = processing.clone();
+            let reader = reader.clone();
+            let resend_candidates = resend_candidates.clone();
+            move |chat_id| -> ExecutorResult<ResendRead> {
+                let key = reader.capture_chat_key(chat_id)?;
+                let chat_id = chat_id.to_owned();
+                let processing = processing.clone();
+                let reader = reader.clone();
+                let resend_candidates = resend_candidates.clone();
+                Ok(Box::new(move |view, cancellation| {
+                    Box::pin(async move {
+                        let view = transcript_view_id(&view)?;
+                        let signal = TranscriptReadSignal::new(&cancellation);
+                        signal.check()?;
+                        let _pin = reader
+                            .pin_current_view(&key, &chat_id, &view, Some(signal))
+                            .await?;
+                        if processing.phase(&chat_id).is_none() {
+                            resend_candidates(&chat_id)
+                        } else {
+                            Ok(vec![])
+                        }
+                    })
+                }))
+            }
+        });
         let history_reads = Rc::new(NativeActivityReaders {
             pages: reader.clone(),
             anchors: reader.clone(),
             native_activity: Rc::new(NativeTranscriptActivity::new(
                 NativeTranscriptActivityOptions {
                     registry: self.registry.clone(),
+                    store: self.transcript.store.clone(),
                     read_binding: {
                         let ledger = self.transcript.service.clone();
-                        Rc::new(move |chat_id| activity_binding(&ledger, chat_id))
+                        Rc::new(move |key| {
+                            let ledger = ledger.clone();
+                            Box::pin(async move {
+                                let Some(_pin) = ledger.probe_existing_pinned(&key).await? else {
+                                    return Ok(None);
+                                };
+                                activity_binding(&ledger, key.chat_id())
+                            })
+                        })
                     },
                     probe_for: {
                         let directory = self.ports.directory;
@@ -360,13 +466,13 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 pages: history_reads.clone(),
                 processing: processing.clone(),
-                resend_candidates: resend_candidates.clone(),
+                resend_candidates: capture_resend_read.clone(),
             })),
             &create_combined_message_routes(&Rc::new(CombinedMessageRoutes {
                 registry: self.registry.clone(),
                 reader: history_reads,
                 processing: processing.clone(),
-                resend_candidates: resend_candidates.clone(),
+                resend_candidates: capture_resend_read,
             })),
             &create_chat_row_routes(&Rc::new(ChatRowService {
                 registry: self.registry.clone(),
