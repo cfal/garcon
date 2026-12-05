@@ -739,7 +739,7 @@ impl ExecutorManager {
 
     fn known_integrations(&self, executor_id: &str) -> Option<Integrations> {
         if executor_id == LOCAL_EXECUTOR_ID {
-            self.local.as_ref()?;
+            self.local_info.as_ref()?;
             return Some(self.local_integrations.clone());
         }
         self.entry(executor_id)?.known_integrations.borrow().clone()

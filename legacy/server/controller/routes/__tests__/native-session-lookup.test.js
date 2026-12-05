@@ -6,6 +6,7 @@ import { createNativeSessionLookupRoutes } from '../native-session-lookup.ts';
 
 const CHAT_ID = '1783725900000200';
 const OTHER_CHAT_ID = '1783725900000201';
+const REMOTE = '33333333-3333-4333-8333-333333333333';
 const ROUTE = '/api/v1/chats/lookup-native-session';
 
 const registry = {
@@ -51,6 +52,20 @@ describe('POST /api/v1/chats/lookup-native-session', () => {
     expect(registry.lookupNativeSession.mock.calls).toEqual([
       ['session-123', undefined],
       ['session-123', 'codex'],
+    ]);
+
+    agents.knownAgentSupport.mockReturnValueOnce(undefined).mockReturnValueOnce(undefined);
+    const match = await invoke({ nativeSessionId: 'session-123', agent: 'codex', executorId: REMOTE });
+    expect(match.response.status).toBe(200);
+    expect(match.body).toEqual({ chatId: CHAT_ID });
+
+    registry.lookupNativeSession.mockReturnValueOnce({ status: 'not-found' });
+    const miss = await invoke({ nativeSessionId: 'missing', agent: 'codex', executorId: REMOTE });
+    expect(miss.response.status).toBe(404);
+    expect(miss.body).toMatchObject({ errorCode: 'NATIVE_SESSION_NOT_FOUND' });
+    expect(registry.lookupNativeSession.mock.calls.slice(-2)).toEqual([
+      ['session-123', 'codex', REMOTE],
+      ['missing', 'codex', REMOTE],
     ]);
   });
 
