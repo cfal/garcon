@@ -58,11 +58,12 @@ impl Peer {
         gate: &Gate<'_>,
         executable: &Path,
         direction: DialDirection,
+        source_chat: &str,
     ) -> (Self, PipeWriter) {
         let project = tempfile::tempdir_in(gate.root).unwrap();
         let port = gate.controller.address.port();
         let registered = gate.client.request("POST", "executors", json!({
-            "direction": "executor-connects", "label": format!("Callback fixture {direction:?}"),
+            "direction": "executor-connects", "label": format!("Callback fixture {source_chat}"),
             "noTls": true, "advertisedUrl": format!("ws://127.0.0.1:{port}/fixture/executor/{{executorId}}"),
         })).await;
         let executor = registered["id"].as_str().unwrap().to_owned();
@@ -216,7 +217,6 @@ async fn arm_remote_trial<'a>(
     settled: Option<oneshot::Sender<()>>,
 ) -> CellTrial<'a> {
     assert_eq!(spec.variant, Some("remote"));
-    let (mut peer, mut stdin) = Peer::connect(gate, executable, direction).await;
     let source_chat = format!(
         "{:016}",
         1_111_111_111_130_000_u64
@@ -224,6 +224,7 @@ async fn arm_remote_trial<'a>(
             + 2 * u64::from(spec.held)
             + u64::from(matches!(direction, DialDirection::WorkerDials))
     );
+    let (mut peer, mut stdin) = Peer::connect(gate, executable, direction, &source_chat).await;
     let (status, response) = gate.client.exchange("POST", "chats/start", json!({
         "origin":"interactive", "chatId":source_chat, "executorId":peer.executor, "agentId":REMOTE_AGENT,
         "projectPath":peer.project.path().canonicalize().unwrap(), "model":"fixture",
@@ -601,7 +602,15 @@ async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions()
                 logs,
             };
             let (_, cold) = seed_writer(&gate, COLD).await;
-            for direction in [DialDirection::ControllerDials, DialDirection::WorkerDials] {
+            use DialDirection::{ControllerDials, WorkerDials};
+            for (direction, number, held) in [
+                (ControllerDials, 1, true),
+                (WorkerDials, 1, true),
+                (ControllerDials, 2, true),
+                (WorkerDials, 2, true),
+                (ControllerDials, 1, false),
+                (WorkerDials, 1, false),
+            ] {
                 let (settled, evidence) = oneshot::channel();
                 let CellTrial { entered, run } = arm_remote_trial(
                     &gate,
@@ -609,21 +618,27 @@ async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions()
                     direction,
                     &cold,
                     TrialSpec {
-                        number: 1,
-                        held: true,
+                        number,
+                        held,
                         variant: Some("remote"),
                         force_inline: false,
                     },
-                    Some(settled),
+                    held.then_some(settled),
                 )
                 .await;
                 let driver = tokio::spawn(on_driver(async move {
                     let hold = entered.await;
-                    let result = timeout(WAIT, evidence).await;
+                    let result = if held {
+                        Some(timeout(WAIT, evidence).await)
+                    } else {
+                        None
+                    };
                     (hold.release)();
-                    result
-                        .expect("callback evidence did not settle during the real hold")
-                        .unwrap();
+                    if let Some(result) = result {
+                        result
+                            .expect("callback evidence did not settle during the real hold")
+                            .unwrap();
+                    }
                     hold.at
                 }));
                 let (result, entry) = timeout(WAIT * 3, async { tokio::join!(run, driver) })
@@ -637,6 +652,7 @@ async fn held_remote_callbacks_keep_the_two_bound_terminals_in_both_directions()
                 assert_eq!(receipt.kind, IoKind::ColdOpen);
                 assert_eq!(receipt.entered_us, recorder.micros(entry.unwrap()));
                 assert!(receipt.success && !receipt.entered_on_loop);
+                eprintln!("callback enrollment {direction:?} trial={number} held={held} passed");
             }
             controller.shutdown().await.unwrap();
         })
