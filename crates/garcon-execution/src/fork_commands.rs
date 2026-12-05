@@ -324,10 +324,17 @@ impl ForkCommands {
             )
             .into());
         }
-        let ledger_key = session
-            .transcripts
-            .capture_chat_key(&input.source_chat_id)?;
-        let view = session.support.adoption.ensure(&ledger_key, signal).await?;
+        let adoption = &session.support.adoption;
+        let view = if session.transcripts.uses_managed_residency() {
+            let key = session
+                .transcripts
+                .capture_chat_key(&input.source_chat_id)?;
+            adoption.ensure(&key, signal).await?
+        } else {
+            adoption
+                .ensure_unmanaged(&input.source_chat_id, signal)
+                .await?
+        };
         if let Some(signal) = signal {
             signal.check()?;
         }

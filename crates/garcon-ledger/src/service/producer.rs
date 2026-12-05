@@ -132,8 +132,25 @@ impl TranscriptLedgerService {
         self.store.capture_chat_key(chat)
     }
 
+    pub fn capture_chat_key_if_managed(&self, chat: &str) -> LedgerResult<Option<LedgerKey>> {
+        self.has_managed_lifecycle()
+            .then(|| self.capture_chat_key(chat))
+            .transpose()
+    }
+
     pub async fn ensure_open_pinned(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
         self.store.ensure_open_pinned(key).await
+    }
+
+    pub async fn ensure_open_pinned_if_managed(
+        &self,
+        key: Option<&LedgerKey>,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        if let Some(key) = key {
+            self.ensure_open_pinned(key).await.map(Some)
+        } else {
+            Ok(None)
+        }
     }
 
     pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {

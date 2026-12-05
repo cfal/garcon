@@ -66,14 +66,17 @@ impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        Box::pin(async {
-            Ok(self
-                .0
-                .current_view(&key.chat_id)?
-                .expect("initialized view"))
-        })
+        Box::pin(async { Ok(self.0.current_view(chat)?.expect("initialized view")) })
     }
 }
 

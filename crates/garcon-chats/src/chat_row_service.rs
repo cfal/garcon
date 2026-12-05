@@ -44,12 +44,13 @@ impl ChatRowService {
         signal: &CancellationToken,
     ) -> ExecutorResult<ChatRowTargetResponse> {
         self.require_chat(chat_id)?;
-        let key = self.ledger.capture_chat_key(chat_id)?;
-        let view = self
-            .adoption
-            .ensure(&key, Some(TranscriptReadSignal::new(signal)))
-            .await
-            .map_err(|error| self.map_transcript_error(error))?;
+        let key = self.ledger.capture_chat_key_if_managed(chat_id)?;
+        let signal = Some(TranscriptReadSignal::new(signal));
+        let view = match &key {
+            Some(key) => self.adoption.ensure(key, signal).await,
+            None => self.adoption.ensure_unmanaged(chat_id, signal).await,
+        }
+        .map_err(|error| self.map_transcript_error(error))?;
         Ok(ChatRowTargetResponse {
             success: true,
             chat_id: chat_id.into(),
@@ -64,18 +65,20 @@ impl ChatRowService {
     ) -> ExecutorResult<AddChatRowResponse> {
         let chat_id = input.chat_id.as_str();
         self.require_chat(chat_id)?;
-        let key = self.ledger.capture_chat_key(chat_id)?;
-        self.adoption
-            .ensure(&key, Some(TranscriptReadSignal::new(signal)))
-            .await
-            .map_err(|error| self.map_transcript_error(error))?;
+        let key = self.ledger.capture_chat_key_if_managed(chat_id)?;
+        let read_signal = Some(TranscriptReadSignal::new(signal));
+        match &key {
+            Some(key) => self.adoption.ensure(key, read_signal).await,
+            None => self.adoption.ensure_unmanaged(chat_id, read_signal).await,
+        }
+        .map_err(|error| self.map_transcript_error(error))?;
         self.chat_mutation_lock
             .run_exclusive(
                 &format!("chat:{chat_id}"),
                 || async {
                     let _pin = self
                         .ledger
-                        .ensure_open_pinned(&key)
+                        .ensure_open_pinned_if_managed(key.as_ref())
                         .await
                         .map_err(|error| self.map_transcript_error(error))?;
                     self.require_chat(chat_id)?;
@@ -210,9 +213,17 @@ mod tests {
         fn ensure<'a>(
             &'a self,
             key: &'a garcon_ledger::store::LedgerKey,
+            signal: Option<TranscriptReadSignal<'a>>,
+        ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
+            self.ensure_unmanaged(key.chat_id(), signal)
+        }
+
+        fn ensure_unmanaged<'a>(
+            &'a self,
+            chat: &'a str,
             _signal: Option<TranscriptReadSignal<'a>>,
         ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
-            assert_eq!(key.chat_id.as_ref(), CHAT);
+            assert_eq!(chat, CHAT);
             ready(Ok(self.0.clone())).boxed_local()
         }
     }
