@@ -60,7 +60,7 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
     const scheduled = integer(sample.scheduledUs, `${label}/scheduledUs`);
     const sent = integer(sample.sentUs, `${label}/sentUs`);
     const completed = nullableInteger(sample.completedUs, `${label}/completedUs`);
-    let reply = completed;
+    let firstResponse = completed;
     assert.equal(scheduled, entry + index * tickUs, `${label}: wrong or duplicate scheduled position`);
     assert(sent >= scheduled && (completed === null || completed >= sent), `${label}: noncausal timestamps`);
     const refused = flag(sample.refused, `${label}/refused`);
@@ -76,7 +76,7 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
         const durable = integer(witness.durableUs, `${label}/durableUs`);
         assert(http >= sent && socket >= sent && durable >= socket && completed === Math.max(http, durable),
           `${label}: append completion does not include the HTTP reply, socket payload and durable read`);
-        reply = http;
+        firstResponse = Math.min(http, socket);
       } else {
         assert(sample.appendWitness === null, `${label}: unexpected append witness`);
       }
@@ -91,7 +91,7 @@ function scoreSamples(values: unknown, family: string, entry: number, release: n
     const progress = refused ? null : observed;
     assert.equal(sample.progressLatencyUs, progress, `${label}: inconsistent progress latency`);
     return { before: progress !== null && completed! >= entry && completed! < release, progress, observed, refused, timedOut,
-      sent, reply, lastUs: completed ?? sent };
+      sent, firstResponse, lastUs: completed ?? sent };
   });
 }
 
@@ -184,7 +184,8 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
           ...stalls.map(stall => stall.atUs));
         const blockedWithRecovery = probes.every(probe =>
           probe.counts.beforeRelease === 0 && probe.counts.afterRelease > 0 && probe.counts.timeouts === 0 &&
-          probe.raw.every(sample => sample.sent >= entry && sample.sent < release && sample.reply !== null && sample.reply >= release));
+          probe.raw.every(sample => sample.sent >= entry && sample.sent < release &&
+            sample.firstResponse !== null && sample.firstResponse >= release));
         let stockWriterWait = false;
         if (isStockWriterCell({ kind, held })) {
           const writer = record(trial.writerSettings, `${label}/writerSettings`);

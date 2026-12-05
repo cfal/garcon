@@ -237,3 +237,20 @@ test('a lost ping is not the known stock warm-writer failure', () => {
   expect(result.pass).toBe(false);
   expect(result.lifecyclePass).toBe(false);
 });
+
+test.each(['cold_open', 'warm_writer'] as const)('a durable socket row before unlock contradicts %s blockage', kind => {
+  const make = (os: string) => kind === 'cold_open' ? inverse(os, kind) : fixture(os, undefined, true);
+  const linux = make('linux');
+  const trial = linux.held_io.find(value => value.kind === kind && value.held)!;
+  const sample = trial.probes.append[0]!;
+  Object.assign(sample.appendWitness!, { socketUs: sample.sentUs + 500, durableUs: sample.sentUs + 600, httpUs: sample.completedUs });
+  const result = scoreServingPair(linux, make('windows'), false, kind === 'cold_open' ? kind : null);
+  expect(kind === 'cold_open' ? result.inlineControl?.verified : result.lifecyclePass).toBe(false);
+});
+
+test('an HTTP acknowledgement before unlock cannot hide behind a later durable read', () => {
+  const linux = inverse('linux', 'cold_open');
+  const sample = linux.held_io.find(cold)!.probes.append[0]!;
+  sample.appendWitness!.httpUs = sample.sentUs + 500;
+  expect(scoreServingPair(linux, inverse('windows', 'cold_open'), false, 'cold_open').inlineControl?.verified).toBe(false);
+});
