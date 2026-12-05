@@ -313,7 +313,7 @@ async fn assert_old_key_fenced(gate: &Gate<'_>, key: &LedgerKey) {
 
 async fn assert_http_start_refused(gate: &Gate<'_>) {
     let request = "idle-delete-same-id";
-    let (status, body) = gate.client.exchange("POST", "start", json!({
+    let (status, body) = gate.client.exchange("POST", "chats/start", json!({
         "origin": "interactive", "clientRequestId": request, "clientMessageId": "idle-delete-message",
         "chatId": CHAT, "agentId": AGENT, "model": MODEL, "projectPath": gate.root,
         "agentSettings": settings(), "command": "Synthetic start during idle deletion",
