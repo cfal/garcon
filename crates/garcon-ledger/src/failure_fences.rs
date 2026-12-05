@@ -102,10 +102,7 @@ impl LedgerFailureFences {
             Ok(value) => return Ok(value),
             Err(error) => as_error(error),
         };
-        let (error, read) = match classify_write_error(entry, error, rehydrate) {
-            Ok(failure) => failure,
-            Err(domain) => return Err(domain),
-        };
+        let (error, read) = classify_write_error(entry, error, rehydrate)?;
         Err(self.record_write_failure(chat_id, error, read))
     }
 

@@ -487,7 +487,7 @@ pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
         .err()
         .map(as_error);
     #[cfg(feature = "test-support")]
-    let closed = if crate::storage_gate::force_physical_close_inline(&entry.db) {
+    let closed = (if crate::storage_gate::force_physical_close_inline(&entry.db) {
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let db = entry.db;
         tokio::spawn(async move {
@@ -498,7 +498,8 @@ pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
             .expect("physical close plant did not settle")
     } else {
         close_sqlite_handle(entry.db)
-    };
+    })
+    .map_err(|failure| *failure);
     #[cfg(not(feature = "test-support"))]
     let closed = entry.db.close();
     match closed {
@@ -511,12 +512,12 @@ pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
 }
 
 #[cfg(feature = "test-support")]
-fn close_sqlite_handle(db: Connection) -> Result<(), (Connection, rusqlite::Error)> {
+fn close_sqlite_handle(db: Connection) -> Result<(), Box<(Connection, rusqlite::Error)>> {
     let receipt = crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &db);
     crate::storage_gate::sqlite_entry("closeHandle");
     let result = db.close();
     if let Some(receipt) = receipt {
         receipt.finish(result.is_ok());
     }
-    result
+    result.map_err(Box::new)
 }
