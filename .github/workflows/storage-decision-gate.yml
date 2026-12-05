@@ -15,6 +15,11 @@ on:
         description: Require the paired Linux and Windows serving gate (also enable capture)
         default: false
         type: boolean
+      inline-control:
+        description: Restore only the selected operation to the loop (negative control)
+        default: none
+        type: choice
+        options: [none, cold_open, full_checkpoint]
   push:
     branches: [main]
     paths:
@@ -100,6 +105,8 @@ jobs:
           $evidence = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
           $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-workspace')
           $env:GARCON_GATE_OUTPUT = Join-Path $evidence.FullName 'storage-gate.json'
+          $inline = '${{ inputs.inline-control }}'
+          if ($inline -and $inline -ne 'none') { $env:GARCON_GATE_INLINE_CONTROL = $inline }
           $env:TEMP = $scratch.FullName
           $env:TMP = $scratch.FullName
           if ($IsWindows) {
@@ -147,12 +154,16 @@ jobs:
           name: storage-gate-windows-latest-${{ github.run_attempt }}
           path: ${{ runner.temp }}/serving-windows
       - name: Score the paired serving captures
+        env:
+          INLINE_CONTROL: ${{ inputs.inline-control }}
         run: |
           set -euo pipefail
           for report in "$RUNNER_TEMP"/serving-{linux,windows}/storage-gate.json; do
             jq -e --arg sha "$GITHUB_SHA" '.metadata.commitSha == $sha' "$report"
           done
-          bun scripts/storage-serving-gate.ts \
+          flags=()
+          if [[ "$INLINE_CONTROL" != none ]]; then flags=(--inline-control "$INLINE_CONTROL"); fi
+          bun scripts/storage-serving-gate.ts "${flags[@]}" \
             "$RUNNER_TEMP/serving-linux/storage-gate.json" \
             "$RUNNER_TEMP/serving-windows/storage-gate.json" > "$RUNNER_TEMP/storage-serving-score.json"
       - name: Retain the serving verdict

@@ -34,7 +34,7 @@ function fixture(os: string, plant?: Plant) {
         refusals: samples.filter(x => x.refused).length, timeouts: samples.filter(x => x.timedOut).length };
     });
     return { kind, held, trial, enteredUs, releasedUs, unlockCompletedUs: releasedUs + 10,
-      sqlite: { kind, success: true, enteredUs, completedUs: releasedUs + 20 }, probes, counts, stalls: [] };
+      sqlite: { kind, success: true, enteredUs, completedUs: releasedUs + 20, enteredOnLoop: false, forcedInline: false }, probes, counts, stalls: [] };
   })));
   const distributions = (values: (number | null)[]) => {
     const observed = values.flatMap(value => value === null ? [] : [value]).sort((a, b) => a - b);
@@ -54,7 +54,7 @@ function fixture(os: string, plant?: Plant) {
         meets25MsP99: counts.timeouts === 0 && counts.refusals === 0 && stats.p99Us !== null && stats.p99Us < 25_000 };
     }) };
   }) }));
-  return { schemaVersion: 1, complete: true, releaseBoundary: 'before-unlock',
+  return { schemaVersion: 1, complete: true, releaseBoundary: 'before-unlock', inlineControl: null as string | null,
     metadata: { os, commitSha: 'a'.repeat(40), binarySha256: 'b'.repeat(64), sqliteDurability: 'WAL/NORMAL' }, held_io, held_io_summary };
 }
 
@@ -112,4 +112,27 @@ test('a repeated scheduled position cannot replace a missing sample', () => {
   const linux = fixture('linux');
   linux.held_io[0]!.probes.auth[1] = linux.held_io[0]!.probes.auth[0]!;
   expect(() => scoreServingPair(linux, fixture('windows'))).toThrow('wrong or duplicate scheduled position');
+});
+
+test.each(['cold_open', 'full_checkpoint'] as const)('requires the %s inline control to fail only its own cell', kind => {
+  const inlineFixture = (platform: string) => {
+    const report = fixture(platform, sample => sample.kind === kind && sample.held && sample.family === 'ping'
+      ? { completedUs: sample.release } : undefined);
+    report.inlineControl = kind;
+    for (const trial of report.held_io.filter(trial => trial.kind === kind)) {
+      trial.sqlite.enteredOnLoop = trial.sqlite.forcedInline = true;
+    }
+    return report;
+  };
+  const linux = inlineFixture('linux');
+  const windows = inlineFixture('windows');
+  const score = scoreServingPair(linux, windows, false, kind);
+  expect(score.pass).toBe(false);
+  expect(score.inlineControl?.verified).toBe(true);
+  const other = windows.held_io.find(trial => trial.kind !== kind && trial.held)!;
+  other.sqlite.enteredOnLoop = true;
+  expect(scoreServingPair(linux, windows, false, kind).inlineControl?.verified).toBe(false);
+  other.sqlite.enteredOnLoop = false;
+  windows.held_io.find(trial => trial.kind === kind && trial.held)!.sqlite.forcedInline = false;
+  expect(scoreServingPair(linux, windows, false, kind).inlineControl?.verified).toBe(false);
 });

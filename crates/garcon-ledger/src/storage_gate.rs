@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock, mpsc::SyncSender},
+    thread::{self, ThreadId},
     time::Instant,
 };
 
@@ -20,6 +21,8 @@ thread_local! {
 
 pub struct Recorder {
     origin: Instant,
+    loop_thread: ThreadId,
+    inline_control: Option<IoKind>,
     rows: Mutex<HashMap<String, RowStamps>>,
     armed: Mutex<Option<ArmedIo>>,
     io: Mutex<Vec<IoReceipt>>,
@@ -44,6 +47,7 @@ struct ArmedIo {
     path: PathBuf,
     kind: IoKind,
     entered: SyncSender<Instant>,
+    forced_inline: bool,
 }
 
 #[derive(Serialize)]
@@ -53,20 +57,32 @@ pub struct IoReceipt {
     pub entered_us: u64,
     pub completed_us: u64,
     pub success: bool,
+    pub entered_on_loop: bool,
+    pub forced_inline: bool,
 }
 
 pub struct IoOperation {
     recorder: &'static Recorder,
     kind: IoKind,
     started: Instant,
+    entered_on_loop: bool,
+    forced_inline: bool,
 }
 
 impl Recorder {
     pub fn install() -> &'static Self {
+        let inline_control = match std::env::var("GARCON_GATE_INLINE_CONTROL").as_deref() {
+            Ok("cold_open") => Some(IoKind::ColdOpen),
+            Ok("full_checkpoint") => Some(IoKind::FullCheckpoint),
+            Err(std::env::VarError::NotPresent) => None,
+            value => panic!("unknown inline storage control: {value:?}"),
+        };
         assert!(
             RECORDER
                 .set(Self {
                     origin: Instant::now(),
+                    loop_thread: thread::current().id(),
+                    inline_control,
                     rows: Mutex::default(),
                     armed: Mutex::default(),
                     io: Mutex::default(),
@@ -85,6 +101,10 @@ impl Recorder {
             .unwrap()
     }
 
+    pub fn inline_control(&self) -> Option<IoKind> {
+        self.inline_control
+    }
+
     pub fn arm(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
         let mut armed = self.armed.lock().unwrap();
         assert!(
@@ -95,6 +115,7 @@ impl Recorder {
             path,
             kind,
             entered,
+            forced_inline: false,
         });
     }
 
@@ -208,12 +229,34 @@ pub(crate) fn enter_io(kind: IoKind, db: &rusqlite::Connection) -> Option<IoOper
         return None;
     }
     let started = Instant::now();
-    let _ = armed.take().unwrap().entered.try_send(started);
+    let armed = armed.take().unwrap();
+    let _ = armed.entered.try_send(started);
     Some(IoOperation {
         recorder,
         kind,
         started,
+        entered_on_loop: thread::current().id() == recorder.loop_thread,
+        forced_inline: armed.forced_inline,
     })
+}
+
+/// Selects the inline branch at the serving dispatcher for the armed operation only.
+pub fn force_inline(kind: IoKind, path: &Path) -> bool {
+    let Some(recorder) = RECORDER
+        .get()
+        .filter(|recorder| recorder.inline_control == Some(kind))
+    else {
+        return false;
+    };
+    let mut armed = recorder.armed.lock().unwrap();
+    let Some(armed) = armed
+        .as_mut()
+        .filter(|armed| armed.kind == kind && armed.path == path)
+    else {
+        return false;
+    };
+    armed.forced_inline = true;
+    true
 }
 
 impl IoOperation {
@@ -224,6 +267,8 @@ impl IoOperation {
             entered_us: self.recorder.micros(self.started),
             completed_us: self.recorder.micros(completed),
             success,
+            entered_on_loop: self.entered_on_loop,
+            forced_inline: self.forced_inline,
         });
     }
 }

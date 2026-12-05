@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 const platforms = ['linux', 'windows'] as const;
 const kinds = ['cold_open', 'full_checkpoint'] as const;
+type Kind = typeof kinds[number];
 const families = ['auth', 'ping', 'append'] as const;
 const sampleCount = 24;
 const tickUs = 50_000;
@@ -93,7 +94,7 @@ function matches(raw: unknown, computed: RecordValue, path: string) {
   }
 }
 
-function scoreReport(input: unknown, platform: typeof platforms[number], historical: boolean) {
+function scoreReport(input: unknown, platform: typeof platforms[number], historical: boolean, inline: Kind | null) {
   const report = record(input, platform);
   const metadata = record(report.metadata, `${platform}/metadata`);
   assert(report.schemaVersion === 1 && report.complete === true, `${platform}: incomplete or unsupported capture`);
@@ -101,7 +102,10 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
   assert(typeof metadata.commitSha === 'string' && /^[0-9a-f]{40}$/.test(metadata.commitSha), `${platform}: missing commit identity`);
   assert(typeof metadata.binarySha256 === 'string' && /^[0-9a-f]{64}$/.test(metadata.binarySha256), `${platform}: missing executable identity`);
   assert.equal(metadata.sqliteDurability, 'WAL/NORMAL', `${platform}: wrong durability for the serving gate`);
-  if (!historical) assert.equal(report.releaseBoundary, 'before-unlock', `${platform}: no pre-unlock release stamp`);
+  if (!historical) {
+    assert.equal(report.releaseBoundary, 'before-unlock', `${platform}: no pre-unlock release stamp`);
+    assert.equal(report.inlineControl ?? null, inline, `${platform}: wrong inline control`);
+  }
 
   const trials = array(report.held_io, `${platform}/held_io`).map(raw => record(raw, `${platform}/trial`));
   keys(trials.map(trial => `${trial.kind}/${trial.held}/${trial.trial}`), kinds.flatMap(kind =>
@@ -129,6 +133,9 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
         const sqlite = record(trial.sqlite, `${label}/sqlite`);
         assert(sqlite.success === true && sqlite.kind === kind && sqlite.enteredUs === entry &&
           integer(sqlite.completedUs, `${label}/sqlite/completedUs`) >= (held ? release : entry), `${label}: required SQLite operation did not settle`);
+        const enteredOnLoop = inline === null ? null : flag(sqlite.enteredOnLoop, `${label}/sqlite/enteredOnLoop`);
+        const forcedInline = inline === null ? false : flag(sqlite.forcedInline, `${label}/sqlite/forcedInline`);
+        assert(!forcedInline || (enteredOnLoop && kind === inline), `${label}: inline switch did not select the observed loop operation`);
         const samples = record(trial.probes, `${label}/probes`);
         const claimed = record(trial.counts, `${label}/counts`);
         keys(Object.keys(samples), [...families], label);
@@ -147,7 +154,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
             `${label}: invalid loop warning`);
           return { atUs, line };
         });
-        return { trial: trial.trial, probes, stalls };
+        return { trial: trial.trial, probes, stalls, enteredOnLoop, forcedInline };
       });
       const probes = families.map(family => {
         const perTrial = trialScores.flatMap(trial => trial.probes.filter(probe => probe.family === family)
@@ -166,24 +173,34 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
           trials: perTrial.map(({ trial, counts }) => ({ trial, ...counts })), pass: meets25MsP99 && missingBeforeRelease.length === 0 };
       });
       const stalls = trialScores.flatMap(trial => trial.stalls.map(stall => ({ trial: trial.trial, ...stall })));
-      return { kind, held, probes, stalls, pass: stalls.length === 0 && probes.every(probe => probe.pass) };
+      const inlineTrials = trialScores.filter(trial => trial.enteredOnLoop).map(trial => trial.trial);
+      const forcedInlineTrials = trialScores.filter(trial => trial.forcedInline).map(trial => trial.trial);
+      return { kind, held, probes, stalls, inlineTrials, forcedInlineTrials,
+        pass: stalls.length === 0 && probes.every(probe => probe.pass) };
     });
   });
   return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells,
     pass: !historical && cells.every(cell => cell.pass) };
 }
 
-export function scoreServingPair(linux: unknown, windows: unknown, historical = false) {
-  const results = platforms.map((platform, index) => scoreReport([linux, windows][index], platform, historical));
+export function scoreServingPair(linux: unknown, windows: unknown, historical = false, inline: Kind | null = null) {
+  const results = platforms.map((platform, index) => scoreReport([linux, windows][index], platform, historical, inline));
   assert.equal(results[0]!.commitSha, results[1]!.commitSha, 'Linux and Windows captures are from different commits');
-  return { schemaVersion: 1, historical, results, pass: results.every(result => result.pass) };
+  const inlineControl = inline === null ? null : { kind: inline, verified: results.every(result =>
+    result.cells.every(cell => cell.held && cell.kind === inline
+      ? !cell.pass && cell.forcedInlineTrials.length === 10 && cell.probes.some(probe => probe.missingBeforeRelease.length > 0)
+      : cell.pass && (cell.kind === inline || cell.inlineTrials.length === 0))) };
+  return { schemaVersion: 1, historical, inlineControl, results, pass: results.every(result => result.pass) };
 }
 
 if (import.meta.main) {
   const [first, ...rest] = Bun.argv.slice(2);
   const historical = first === '--historical';
-  const paths = historical ? rest : [first, ...rest];
-  assert(paths.length === 2 && paths.every(Boolean), 'usage: bun scripts/storage-serving-gate.ts [--historical] LINUX.json WINDOWS.json');
+  const control = first === '--inline-control' ? rest.shift() : null;
+  assert(control === null || control === 'cold_open' || control === 'full_checkpoint', 'expected an individual inline control kind');
+  const paths = historical || control ? rest : [first, ...rest];
+  assert(paths.length === 2 && paths.every(Boolean),
+    'usage: bun scripts/storage-serving-gate.ts [--historical | --inline-control KIND] LINUX.json WINDOWS.json');
   const files = await Promise.all(paths.map(path => Bun.file(path!).bytes()));
   if (historical) {
     const index = await Bun.file(new URL('./runtime-gate-milestones.json', import.meta.url)).json();
@@ -194,7 +211,7 @@ if (import.meta.main) {
     }
   }
   const pair = files.map(bytes => JSON.parse(new TextDecoder().decode(bytes)) as unknown);
-  const score = scoreServingPair(pair[0], pair[1], historical);
+  const score = scoreServingPair(pair[0], pair[1], historical, control);
   console.log(JSON.stringify(score, null, 2));
-  if (!score.pass) process.exitCode = 1;
+  if (!(score.inlineControl?.verified ?? score.pass)) process.exitCode = 1;
 }

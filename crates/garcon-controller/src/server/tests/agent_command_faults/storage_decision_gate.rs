@@ -221,6 +221,7 @@ async fn captures_storage_decision_gate() {
     write(&artifact);
     let result = std::panic::AssertUnwindSafe(LocalSet::new().run_until(async {
         let recorder = Recorder::install();
+        artifact["inlineControl"] = json!(recorder.inline_control());
         let logs = Logs::default();
         let mut config = config(root.path());
         config.project_base_path = root.path().to_str().unwrap().into();
