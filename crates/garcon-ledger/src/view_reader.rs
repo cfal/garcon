@@ -43,6 +43,14 @@ pub trait TranscriptViewAdoption {
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>>;
 
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        _chat_id: &'a str,
+        _signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async { Err("Unmanaged transcript adoption is unavailable".into()) })
+    }
+
     fn repair_pinned_existing(
         &self,
         _key: &LedgerKey,

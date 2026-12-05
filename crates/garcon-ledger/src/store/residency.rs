@@ -344,7 +344,7 @@ enum Acquire {
 }
 
 impl TranscriptLedgerStore {
-    pub(crate) fn uses_managed_residency(&self) -> bool {
+    pub fn uses_managed_residency(&self) -> bool {
         self.state.borrow().connections.residency.is_some()
     }
 

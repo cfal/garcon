@@ -38,7 +38,8 @@ use crate::{
     imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
     sqlite_operations::LedgerResult,
     store::{
-        InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal,
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, TranscriptLedgerStore,
+        TranscriptReadSignal,
     },
     view_reader::TranscriptViewAdoption,
 };
@@ -161,6 +162,9 @@ impl<C> TranscriptAdoptionService<C> {
         chat_id: &str,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptView> {
+        if self.options.store.uses_managed_residency() {
+            return Err(LedgerAdmissionError::NotInstalled.into());
+        }
         self.registered_chat(chat_id)?;
         if let Some(view) = self.options.store.current_view(chat_id)? {
             self.repair_session_cache(chat_id)?;
@@ -492,15 +496,15 @@ impl<C> TranscriptViewAdoption for TranscriptAdoptionService<C> {
         key: &'a LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        if self.options.store.uses_managed_residency() {
-            Box::pin(self.ensure_existing_key(key, signal))
-        } else {
-            Box::pin(TranscriptAdoptionService::ensure(
-                self,
-                key.chat_id(),
-                signal,
-            ))
-        }
+        Box::pin(self.ensure_existing_key(key, signal))
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat_id: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(TranscriptAdoptionService::ensure(self, chat_id, signal))
     }
 
     fn repair_pinned_existing(
