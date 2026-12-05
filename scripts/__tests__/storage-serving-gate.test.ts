@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { scoreServingPair } from '../storage-serving-gate.js';
+import { ledgerLifecycleInventory } from '../storage-serving-inventory.js';
 
 const kinds = ['cold_open', 'full_checkpoint', 'eviction_close', 'explicit_close', 'bulk_stage', 'warm_writer'];
 const families = ['auth', 'ping', 'append'] as const;
@@ -10,10 +11,10 @@ const byFamily = <T>(fn: (family: Family) => T) =>
 type Plant = (context: { kind: string; held: boolean; trial: number; family: Family; index: number;
   scheduledUs: number; release: number }) => { completedUs: number | null; refused?: boolean } | undefined;
 
-function fixture(os: string, plant?: Plant, stockWarm = false) {
+function fixture(os: string, plant?: Plant, stockWarm = false, trialKinds = kinds) {
   let serial = 0;
   let ordinal = 1;
-  const held_io = kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => {
+  const held_io = trialKinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => {
     const trial = i + 1;
     const warm = kind === 'warm_writer';
     const enteredUs = ++serial * 10_000_000;
@@ -49,7 +50,7 @@ function fixture(os: string, plant?: Plant, stockWarm = false) {
     return { samples: values.length, timeouts: values.length - observed.length, p50Us: nth(50), p95Us: nth(95),
       p99Us: nth(99), p999Us: nth(99.9), maxUs: nth(100), maxCompletedUs: observed.at(-1) ?? null };
   };
-  const held_io_summary = kinds.map(kind => ({ kind, cells: [true, false].map(held => {
+  const held_io_summary = trialKinds.map(kind => ({ kind, cells: [true, false].map(held => {
     const trials = held_io.filter(trial => trial.kind === kind && trial.held === held);
     return { held, trials: trials.length, probes: byFamily(family => {
       const raw = trials.flatMap(trial => trial.probes[family]);
@@ -253,4 +254,75 @@ test('an HTTP acknowledgement before unlock cannot hide behind a later durable r
   const sample = linux.held_io.find(cold)!.probes.append[0]!;
   sample.appendWitness!.httpUs = sample.sentUs + 500;
   expect(scoreServingPair(linux, inverse('windows', 'cold_open'), false, 'cold_open').inlineControl?.verified).toBe(false);
+});
+
+const decisionInventory = ledgerLifecycleInventory();
+
+function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Plant) {
+  const report = fixture(os, sample => plant?.(sample) ?? (sample.held && inventory.expectedInline.includes(sample.kind)
+    ? { completedUs: sample.release + 1000 } : undefined), true, inventory.kinds);
+  for (const trial of report.held_io) {
+    if (trial.held && inventory.expectedInline.includes(trial.kind)) trial.sqlite.enteredOnLoop = true;
+  }
+  const shutdownLease = inventory.shutdown ? ['normal', 'dropped-waiter', 'startup-unwind', 'terminal-close-failure'].map(scenario => ({
+    scenario, enteredUs: 1, deniedUs: 3, releasedUs: 4, retiredUs: 5, acquiredUs: 6, reopenedUs: 7, denial: 'in-use',
+    ...(scenario === 'terminal-close-failure' ? { retirement: 'process-exit', errorDroppedUs: 2 } : { retirement: 'physical-close' }),
+  })) : undefined;
+  return { ...report, ledgerLifecycleGate: true, shutdownLease };
+}
+
+test('the decision inventory includes all named holds and the stock writer on each platform', () => {
+  const linux = lifecycleFixture('linux');
+  const windows = lifecycleFixture('windows');
+  const score = scoreServingPair(linux, windows, false, null, decisionInventory);
+  expect(score.results[0]!.cells.filter(cell => cell.held).map(cell => cell.kind)).toEqual([
+    'warm_writer', 'Cold open / probe', 'last_run_outcome', 'rows_after', 'Checkout, pins and view mirror',
+    'Lease and synchronous callback admission', 'Existing-only readers, delayed work and bootstrap', 'Idle eviction',
+    'Explicit last close', 'Delete and recreate', 'Handoff FULL', 'Bulk staging',
+  ]);
+  expect(score.results[0]!.shutdown?.name).toBe('Shutdown and exceptional exit');
+  expect(score.pass).toBe(false);
+  expect(score.lifecyclePass).toBe(true);
+  expect(() => scoreServingPair(fixture('linux'), windows, false, null, decisionInventory)).toThrow('wrong serving inventory');
+});
+
+test('a lifecycle cell missing from both samples and summary cannot disappear from the Windows inventory', () => {
+  const windows = lifecycleFixture('windows');
+  windows.held_io = windows.held_io.filter(trial => trial.kind !== 'Delete and recreate');
+  windows.held_io_summary = windows.held_io_summary.filter(summary => summary.kind !== 'Delete and recreate');
+  expect(() => scoreServingPair(lifecycleFixture('linux'), windows, false, null, decisionInventory)).toThrow('windows/trials: missing');
+});
+
+test('a one-shot lifecycle witness is not a complete serving trial', () => {
+  const windows = lifecycleFixture('windows');
+  windows.held_io.find(trial => trial.kind === 'last_run_outcome' && trial.held)!.probes.append.splice(1);
+  expect(() => scoreServingPair(lifecycleFixture('linux'), windows, false, null, decisionInventory)).toThrow('wrong scheduled sample count');
+});
+
+test('shutdown needs both exceptional evidence and a lease acquired after physical retirement', () => {
+  const windows = lifecycleFixture('windows');
+  const terminal = windows.shutdownLease!.pop()!;
+  const run = () => scoreServingPair(lifecycleFixture('linux'), windows, false, null, decisionInventory);
+  expect(run).toThrow('missing or duplicate lease witness');
+  windows.shutdownLease!.push(terminal);
+  windows.shutdownLease![0]!.acquiredUs = 4;
+  expect(run).toThrow('lease witness out of order');
+});
+
+test('an integrated operation cannot retain its inline baseline classification', () => {
+  const before = ledgerLifecycleInventory(['open-probe']);
+  const integrated = ledgerLifecycleInventory(['open-probe', 'physical-close']);
+  const linux = lifecycleFixture('linux', before);
+  const windows = lifecycleFixture('windows', before);
+  const baseline = scoreServingPair(linux, windows, false, null, before);
+  expect(baseline.lifecyclePass).toBe(true);
+  expect(baseline.results[0]!.cells.find(cell => cell.held && cell.kind === 'Idle eviction')).toMatchObject({
+    pass: false, expectedRed: 'inline-baseline', accepted: true,
+  });
+  expect(scoreServingPair(linux, windows, false, null, integrated).lifecyclePass).toBe(false);
+  const healthy = lifecycleFixture('linux', integrated);
+  const lostProbe = lifecycleFixture('windows', before, sample => sample.held && sample.kind === 'Idle eviction' &&
+    sample.family === 'ping' && sample.trial === 1 && sample.index === 1 ? { completedUs: null } : undefined);
+  expect(scoreServingPair(linux, lostProbe, false, null, before).lifecyclePass).toBe(false);
+  expect(scoreServingPair(healthy, lifecycleFixture('windows', integrated), false, null, integrated).lifecyclePass).toBe(true);
 });

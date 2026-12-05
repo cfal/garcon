@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { collect, preserveHistory, type MilestoneIndex } from '../runtime-gate-evidence.js';
+import { ledgerLifecycleInventory } from '../storage-serving-inventory.js';
 
 const commitSha = 'a'.repeat(40);
 const binarySha256 = 'b'.repeat(64);
 const archiveSha256 = 'c'.repeat(64);
 
-function report() {
-  const kinds = ['cold_open', 'full_checkpoint'];
+function report(kinds = ['cold_open', 'full_checkpoint']) {
   const sample = { scheduledUs: 1, observedLatencyUs: 2, timedOut: false, refused: false };
   return {
     schemaVersion: 1, complete: true, metadata: { commitSha, os: 'linux', binarySha256 },
@@ -76,4 +76,16 @@ test('retains an unsuccessful first result through a linked successful retry', (
   expect(() => collect(index, read)).toThrow('retry must link to the preceding attempt');
   row.hosted.linux = [retry];
   expect(() => preserveHistory(previous, index)).toThrow('prior attempts rewritten or deleted');
+});
+
+test('refuses a lifecycle pin with the samples and summary both missing an integrated cell', () => {
+  const integrated = ['open-probe', 'physical-close'];
+  const kinds = ledgerLifecycleInventory(integrated).kinds.filter(kind => kind !== 'Idle eviction');
+  const value = { ...report(kinds), ledgerLifecycleGate: true };
+  const { index, row, read } = fixture(value);
+  row.integratedStoragePaths = integrated;
+  expect(() => collect(index, read)).toThrow('required held I/O witness missing, duplicated, or filtered');
+  const previous = structuredClone(index);
+  row.integratedStoragePaths = ['open-probe'];
+  expect(() => preserveHistory(previous, index)).toThrow('serving inventory rewritten');
 });

@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict';
-import { verifyStorageReportInventory } from './runtime-gate-evidence.js';
+import { baselineKinds, extendedKinds, ledgerLifecycleInventory, verifyShutdownLease,
+  type LedgerLifecycleInventory } from './storage-serving-inventory.js';
 
 const platforms = ['linux', 'windows'] as const;
-const baselineKinds = ['cold_open', 'full_checkpoint'] as const;
-const lifecycleKinds = [...baselineKinds, 'eviction_close', 'explicit_close', 'bulk_stage'] as const;
-const allKinds = [...lifecycleKinds, 'warm_writer'] as const;
-type Kind = typeof lifecycleKinds[number];
+const inlineKinds = extendedKinds.filter(kind => kind !== 'warm_writer');
 const isStockWriterCell = (cell: { kind: string; held: boolean }) => cell.kind === 'warm_writer' && cell.held;
-const passesLifecycle = (cell: { kind: string; held: boolean; pass: boolean; stockWriterWaitTrials: number[] }) =>
-  isStockWriterCell(cell) ? !cell.pass && cell.stockWriterWaitTrials.length === 10 : cell.pass;
 const families = ['auth', 'ping', 'append'] as const;
 const sampleCount = 24;
 const tickUs = 50_000;
@@ -102,7 +98,8 @@ function matches(raw: unknown, computed: RecordValue, path: string) {
   }
 }
 
-function scoreReport(input: unknown, platform: typeof platforms[number], historical: boolean, inline: Kind | null) {
+function scoreReport(input: unknown, platform: typeof platforms[number], historical: boolean, inline: string | null,
+  lifecycle: LedgerLifecycleInventory | undefined) {
   const report = record(input, platform);
   const metadata = record(report.metadata, `${platform}/metadata`);
   assert(report.schemaVersion === 1 && report.complete === true, `${platform}: incomplete or unsupported capture`);
@@ -117,7 +114,9 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
     assert(typeof healthy.chatId === 'string' && healthy.chatId.length > 0 &&
       typeof healthy.viewId === 'string' && healthy.viewId.length > 0, `${platform}: missing healthy chat/view identity`);
   }
-  const kinds = historical ? baselineKinds : allKinds;
+  assert.equal(report.ledgerLifecycleGate === true, lifecycle !== undefined, `${platform}: wrong serving inventory`);
+  const shutdown = lifecycle && verifyShutdownLease(report.shutdownLease, lifecycle.shutdown);
+  const kinds = lifecycle?.kinds ?? (historical ? baselineKinds : extendedKinds);
 
   const trials = array(report.held_io, `${platform}/held_io`).map((raw, index) => {
     const path = `${platform}/held_io[${index}]`;
@@ -199,7 +198,7 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
             writer.busyTimeoutMs === 5000 && writer.autoCheckpointPages === 1000 && blockedWithRecovery;
         }
         windows.set(trial, { entry, end });
-        const inlineBlock = forcedInline && blockedWithRecovery;
+        const inlineBlock = enteredOnLoop && blockedWithRecovery;
         return { trial: id, probes, stalls, enteredOnLoop, forcedInline, wrongThread, inlineBlock, stockWriterWait };
       });
       const probes = families.map(family => {
@@ -227,10 +226,16 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
       const inlineTrials = trialScores.filter(trial => trial.enteredOnLoop).map(trial => trial.trial);
       const forcedInlineTrials = trialScores.filter(trial => trial.forcedInline).map(trial => trial.trial);
       const wrongThreadTrials = trialScores.filter(trial => trial.wrongThread).map(trial => trial.trial);
-      const inlineBlockTrials = trialScores.filter(trial => trial.inlineBlock).map(trial => trial.trial);
+      const inlineBlockTrials = trialScores.filter(trial => trial.forcedInline && trial.inlineBlock).map(trial => trial.trial);
       const stockWriterWaitTrials = trialScores.filter(trial => trial.stockWriterWait).map(trial => trial.trial);
+      const pass = stalls.length === 0 && wrongThreadTrials.length === 0 && probes.every(probe => probe.pass);
+      const expectedRed = isStockWriterCell({ kind, held }) ? 'stock-writer-lock'
+        : held && lifecycle?.expectedInline.includes(kind) ? 'inline-baseline' : null;
+      const accepted = expectedRed === 'stock-writer-lock' ? !pass && stockWriterWaitTrials.length === 10
+        : expectedRed === 'inline-baseline' ? !pass && trialScores.every(trial => trial.inlineBlock && !trial.forcedInline)
+        : pass;
       return { kind, held, probes, stalls, inlineTrials, forcedInlineTrials, wrongThreadTrials, inlineBlockTrials, stockWriterWaitTrials,
-        pass: stalls.length === 0 && wrongThreadTrials.length === 0 && probes.every(probe => probe.pass) };
+        pass, accepted, expectedRed };
     });
   });
   let previousEnd = 0;
@@ -239,31 +244,54 @@ function scoreReport(input: unknown, platform: typeof platforms[number], histori
     assert(entry >= previousEnd, `${platform}/${trial.kind}/${trial.held}/${trial.id}: overlapping or recycled trial window`);
     previousEnd = end;
   }
-  return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells,
+  return { platform, commitSha: metadata.commitSha, binarySha256: metadata.binarySha256, cells, ...(shutdown && { shutdown }),
     pass: !historical && cells.every(cell => cell.pass),
-    lifecyclePass: !historical && cells.every(passesLifecycle) };
+    lifecyclePass: !historical && cells.every(cell => cell.accepted) };
 }
 
-export function scoreServingPair(linux: unknown, windows: unknown, historical = false, inline: Kind | null = null) {
-  const results = platforms.map((platform, index) => scoreReport([linux, windows][index], platform, historical, inline));
+export function scoreLedgerLifecycleReport(report: unknown, platform: typeof platforms[number], inventory: LedgerLifecycleInventory) {
+  return scoreReport(report, platform, false, null, inventory);
+}
+
+export function scoreServingPair(linux: unknown, windows: unknown, historical = false, inline: string | null = null,
+  lifecycle?: LedgerLifecycleInventory) {
+  assert(!historical || (!lifecycle && inline === null), 'historical scoring cannot enable lifecycle or inline trials');
+  if (inline !== null) assert(lifecycle
+    ? lifecycle.kinds.includes(inline) && inline !== 'warm_writer' && !lifecycle.expectedInline.includes(inline)
+    : inlineKinds.some(kind => kind === inline), 'expected an integrated inline control kind');
+  const results = platforms.map((platform, index) => scoreReport([linux, windows][index], platform, historical, inline, lifecycle));
   assert.equal(results[0]!.commitSha, results[1]!.commitSha, 'Linux and Windows captures are from different commits');
   const inlineControl = inline === null ? null : { kind: inline, verified: results.every(result =>
     result.cells.every(cell => cell.held && cell.kind === inline
       ? !cell.pass && cell.inlineBlockTrials.length === 10
-      : passesLifecycle(cell))) };
-  return { schemaVersion: 1, historical, inlineControl, results, pass: results.every(result => result.pass),
+      : cell.accepted)) };
+  return { schemaVersion: 1, historical, inlineControl, ...(lifecycle && { integratedStoragePaths: lifecycle.integrated }),
+    results, pass: results.every(result => result.pass),
     lifecyclePass: results.every(result => result.lifecyclePass) };
 }
 
 if (import.meta.main) {
-  const [first, ...rest] = Bun.argv.slice(2);
+  const { verifyStorageReportInventory } = await import('./runtime-gate-evidence.js');
+  const rest = Bun.argv.slice(2);
+  let inventory: LedgerLifecycleInventory | undefined;
+  if (rest[0] === '--ledger-lifecycle') {
+    rest.shift();
+    inventory = ledgerLifecycleInventory();
+  } else if (rest[0] === '--ledger-lifecycle-stops') {
+    rest.shift();
+    const stops = rest.shift();
+    assert(stops, 'expected a comma-separated list of integrated storage paths');
+    inventory = ledgerLifecycleInventory(stops.split(','));
+  }
+  const first = rest[0];
   const historical = first === '--historical';
   const lifecycle = first === '--lifecycle';
+  if (historical || lifecycle || first === '--inline-control') rest.shift();
   const control = first === '--inline-control' ? rest.shift() : null;
-  assert(control === null || lifecycleKinds.some(kind => kind === control), 'expected an individual inline control kind');
-  const paths = historical || lifecycle || control ? rest : [first, ...rest];
+  assert(control !== undefined, 'expected an individual inline control kind');
+  const paths = rest;
   assert(paths.length === 2 && paths.every(Boolean),
-    'usage: bun scripts/storage-serving-gate.ts [--historical | --lifecycle | --inline-control KIND] LINUX.json WINDOWS.json');
+    'usage: bun scripts/storage-serving-gate.ts [--ledger-lifecycle | --ledger-lifecycle-stops STOPS] [--historical | --lifecycle | --inline-control KIND] LINUX.json WINDOWS.json');
   const files = await Promise.all(paths.map(path => Bun.file(path!).bytes()));
   if (historical) {
     const index = await Bun.file(new URL('./runtime-gate-milestones.json', import.meta.url)).json();
@@ -275,10 +303,10 @@ if (import.meta.main) {
   }
   const pair = files.map(bytes => {
     const report = JSON.parse(new TextDecoder().decode(bytes));
-    verifyStorageReportInventory(report);
+    verifyStorageReportInventory(report, inventory);
     return report as unknown;
   });
-  const score = scoreServingPair(pair[0], pair[1], historical, control as Kind | null);
+  const score = scoreServingPair(pair[0], pair[1], historical, control, inventory);
   console.log(JSON.stringify(score, null, 2));
-  if (!(score.inlineControl?.verified ?? (lifecycle ? score.lifecyclePass : score.pass))) process.exitCode = 1;
+  if (!(score.inlineControl?.verified ?? (lifecycle || inventory ? score.lifecyclePass : score.pass))) process.exitCode = 1;
 }

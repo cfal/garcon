@@ -3,13 +3,16 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { scoreLedgerLifecycleReport } from './storage-serving-gate.js';
+import { baselineKinds, extendedKinds, ledgerLifecycleInventory, verifyShutdownLease,
+  type LedgerLifecycleInventory } from './storage-serving-inventory.js';
 
 const platforms = ['linux', 'windows'] as const;
 type Platform = typeof platforms[number];
 type ReportPin = { reportSha256: string; binarySha256: string };
 type Attempt = { runId: number; artifactId: number; archiveSha256: string; retryOf?: number } &
   ({ result: 'complete' } & ReportPin | { result: 'failed' });
-type Milestone = { commitSha: string | null; hosted: Record<Platform, Attempt[]>; buildHostLinux?: ReportPin };
+type Milestone = { commitSha: string | null; hosted: Record<Platform, Attempt[]>; buildHostLinux?: ReportPin; integratedStoragePaths?: string[] };
 export type MilestoneIndex = { schemaVersion: 1; milestones: Record<string, Milestone> };
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -19,11 +22,10 @@ const count = (value: unknown) => typeof value === 'number' && Number.isSafeInte
 const size = (value: unknown, length: number): value is unknown[] => Array.isArray(value) && value.length === length;
 const exact = (actual: unknown[], expected: string[], what: string) =>
   assert.deepEqual(actual.sort(), expected.sort(), what);
-const baselineKinds = ['cold_open', 'full_checkpoint'];
 const probes = ['auth', 'ping', 'append'];
 const rounds = [1, 8, 64].flatMap(sockets => [1, 2, 3].map(round => `${sockets}/${round}`));
 
-function verifyReport(bytes: Uint8Array, pin: ReportPin, commit: string, platform: Platform) {
+function verifyReport(bytes: Uint8Array, pin: ReportPin, commit: string, platform: Platform, inventory?: LedgerLifecycleInventory) {
   assert(digest.test(pin.reportSha256) && digest.test(pin.binarySha256), 'invalid storage report pin');
   assert.equal(sha256(bytes), pin.reportSha256, 'storage report digest mismatch');
   const report = JSON.parse(new TextDecoder().decode(bytes));
@@ -31,15 +33,17 @@ function verifyReport(bytes: Uint8Array, pin: ReportPin, commit: string, platfor
   assert.equal(metadata.commitSha, commit, 'storage report commit mismatch');
   assert.equal(metadata.os, platform, 'storage report platform mismatch');
   assert.equal(metadata.binarySha256, pin.binarySha256, 'executable digest mismatch');
-  return verifyStorageReportInventory(report);
+  const measurements = verifyStorageReportInventory(report, inventory);
+  const lifecycleScore = inventory && scoreLedgerLifecycleReport(report, platform, inventory);
+  return { ...measurements, ...(lifecycleScore && { lifecycleScore }) };
 }
 
-export function verifyStorageReportInventory(report: ReturnType<typeof JSON.parse>) {
+export function verifyStorageReportInventory(report: ReturnType<typeof JSON.parse>, inventory?: LedgerLifecycleInventory) {
   const { metadata, complete, held_io, held_io_summary, warm_latency, warm_read, memory } = report;
-  const kinds = report.extendedServingGate === true
-    ? [...baselineKinds, 'eviction_close', 'explicit_close', 'warm_writer', 'bulk_stage']
-    : baselineKinds;
   assert(report.schemaVersion === 1 && complete === true, 'incomplete or unsupported storage report');
+  assert.equal(report.ledgerLifecycleGate === true, inventory !== undefined, 'wrong serving inventory for the measurement pin');
+  const shutdown = inventory && verifyShutdownLease(report.shutdownLease, inventory.shutdown);
+  const kinds = inventory?.kinds ?? (report.extendedServingGate === true ? extendedKinds : baselineKinds);
 
   exact(held_io.map((trial: { kind: string; held: boolean; trial: number }) => `${trial.kind}/${trial.held}/${trial.trial}`),
     kinds.flatMap(kind => [true, false].flatMap(held => Array.from({ length: held ? 10 : 3 }, (_, i) => `${kind}/${held}/${i + 1}`))),
@@ -68,7 +72,8 @@ export function verifyStorageReportInventory(report: ReturnType<typeof JSON.pars
   assert(size(warm_read?.samplesUs, 1000) && warm_read.samplesUs.every(count), 'missing warm read sample set');
   assert(memory?.unit === 'bytes' && positiveInteger(memory.idleAfterWarmup?.rssBytes) &&
     positiveInteger(memory.loadedPeakRssBytes), 'missing storage memory samples');
-  return { metadata, heldIo: held_io_summary, warmLatency: warm_latency.map(({ samplesUs: _, ...round }: Record<string, unknown>) => round),
+  return { metadata, heldIo: held_io_summary, ...(shutdown && { shutdown }),
+    warmLatency: warm_latency.map(({ samplesUs: _, ...round }: Record<string, unknown>) => round),
     warmRead: warm_read.summary, memory };
 }
 
@@ -76,6 +81,7 @@ export function preserveHistory(previous: MilestoneIndex, next: MilestoneIndex) 
   for (const [name, before] of Object.entries(previous.milestones)) {
     const after = next.milestones[name];
     assert(after && (!before.commitSha || before.commitSha === after.commitSha), `${name}: milestone pin rewritten`);
+    assert.deepEqual(after.integratedStoragePaths, before.integratedStoragePaths, `${name}: serving inventory rewritten`);
     if (before.buildHostLinux) assert.deepEqual(after.buildHostLinux, before.buildHostLinux, `${name}: build-host pin rewritten`);
     for (const platform of platforms) assert.deepEqual(after.hosted[platform].slice(0, before.hosted[platform].length),
       before.hosted[platform], `${name}/${platform}: prior attempts rewritten or deleted`);
@@ -86,9 +92,10 @@ export function collect(index: MilestoneIndex, readArtifact: (attempt: Attempt) 
   assert(index.schemaVersion === 1 && Object.keys(index.milestones).length > 0, 'missing or unsupported milestone index');
   const artifactIds = new Set<number>();
   let usedBuildHostReport = false;
-  const milestones = Object.entries(index.milestones).map(([name, { commitSha, hosted, buildHostLinux }]) => {
+  const milestones = Object.entries(index.milestones).map(([name, { commitSha, hosted, buildHostLinux, integratedStoragePaths }]) => {
     assert(commitSha === null || /^[a-f0-9]{40}$/.test(commitSha), `${name}: expected a full commit SHA`);
     exact(Object.keys(hosted), [...platforms], `${name}: missing or unknown hosted platform`);
+    const inventory = integratedStoragePaths === undefined ? undefined : ledgerLifecycleInventory(integratedStoragePaths);
     const witnesses = platforms.map(platform => {
       const attempts = hosted[platform].map((attempt, i, history) => {
         const { runId, artifactId, archiveSha256, retryOf, result } = attempt;
@@ -98,9 +105,10 @@ export function collect(index: MilestoneIndex, readArtifact: (attempt: Attempt) 
         artifactIds.add(artifactId);
         assert(result === 'complete' || result === 'failed', `${name}/${platform}: unknown result`);
         const bytes = readArtifact(attempt);
-        return { ...attempt, ...(result === 'complete' && { measurements: verifyReport(bytes, attempt, commitSha, platform) }) };
+        return { ...attempt, ...(result === 'complete' && { measurements: verifyReport(bytes, attempt, commitSha, platform, inventory) }) };
       });
-      return { platform, status: !attempts.length ? 'pending' : attempts.some(a => a.result === 'failed') ? 'failed' : 'verified', attempts };
+      const failed = attempts.some(a => a.result === 'failed' || a.measurements?.lifecycleScore?.lifecyclePass === false);
+      return { platform, status: !attempts.length ? 'pending' : failed ? 'failed' : 'verified', attempts };
     });
     let supplemental;
     if (buildHostLinux) {
@@ -108,9 +116,9 @@ export function collect(index: MilestoneIndex, readArtifact: (attempt: Attempt) 
       if (buildHostReport) assert(!usedBuildHostReport, 'ambiguous build-host report');
       usedBuildHostReport ||= Boolean(buildHostReport);
       supplemental = { ...buildHostLinux, status: buildHostReport ? 'verified' : 'indexed',
-        ...(buildHostReport && { measurements: verifyReport(buildHostReport, buildHostLinux, commitSha, 'linux') }) };
+        ...(buildHostReport && { measurements: verifyReport(buildHostReport, buildHostLinux, commitSha, 'linux', inventory) }) };
     }
-    return { name, commitSha, witnesses, buildHostLinux: supplemental };
+    return { name, commitSha, witnesses, buildHostLinux: supplemental, ...(inventory && { integratedStoragePaths: inventory.integrated }) };
   });
   assert(!buildHostReport || usedBuildHostReport, 'unregistered build-host report');
   return { schemaVersion: 1, complete: milestones.every(m => m.witnesses.every(w => w.status === 'verified')), milestones };
