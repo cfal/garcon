@@ -1113,8 +1113,118 @@ fn a_close_settles_only_after_the_ledger_files_are_released() {
 #[cfg(feature = "test-support")]
 #[test]
 #[ignore = "runs alone with the shared serving recorder"]
+fn cold_open_inverse_selects_only_the_armed_ledger() {
+    use crate::{
+        storage_gate::{InlineIoKind, IoKind, is_inline_io_armed},
+        store::TranscriptLedgerStore,
+    };
+    use std::thread;
+
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    LocalSet::new().block_on(&runtime, async {
+        let recorder = storage_gate();
+        let _controller_loop = recorder.mark_controller_loop();
+        for forced in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(&directory, Default::default()).unwrap(),
+            );
+            let target = store.register_chat_key(CHAT).unwrap();
+            let other = store.register_chat_key("other-chat").unwrap();
+            let target_path = Path::new(&directory).join(CHAT).join("ledger.sqlite");
+            let other_path = Path::new(&directory)
+                .join(other.chat_id())
+                .join("ledger.sqlite");
+            let kind = InlineIoKind::ColdOpen;
+            assert!(!is_inline_io_armed(kind, &target_path));
+            let mut held = if forced {
+                store.hold_next_io_on_loop_for_test(CHAT, kind)
+            } else {
+                store.hold_next_cold_open_for_test(CHAT)
+            }
+            .unwrap();
+            assert_eq!(is_inline_io_armed(kind, &target_path), forced);
+            assert!(!is_inline_io_armed(
+                InlineIoKind::FullCheckpoint,
+                &target_path
+            ));
+            assert!(!is_inline_io_armed(kind, &other_path));
+            assert!(
+                store
+                    .hold_next_io_on_loop_for_test(other.chat_id(), kind)
+                    .is_err()
+            );
+            let opened_on_loop = recorder.loop_io().opens_on_loop;
+            drop(store.ensure_open_pinned(&other).await.unwrap());
+            assert_eq!(recorder.loop_io().opens_on_loop, opened_on_loop);
+            assert!(
+                recorder.take_io().is_empty(),
+                "another chat consumed the hold"
+            );
+            assert_eq!(is_inline_io_armed(kind, &target_path), forced);
+
+            let (sample, poll_loop) = oneshot::channel();
+            let (ack, reply) = mpsc::sync_channel(1);
+            let probe = tokio::task::spawn_local(async move {
+                poll_loop.await.unwrap();
+                ack.send(()).unwrap();
+            });
+            let driver = thread::spawn(move || {
+                let clock = Builder::new_current_thread().enable_time().build().unwrap();
+                clock.block_on(async { timeout(WAIT, held.entered()).await.unwrap().unwrap() });
+                sample.send(()).unwrap();
+                if forced {
+                    assert!(
+                        matches!(
+                            reply.recv_timeout(STILL),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        ),
+                        "forced cold open did not hold the controller loop"
+                    );
+                } else {
+                    reply
+                        .recv_timeout(WAIT)
+                        .expect("ordinary cold open blocked the controller loop");
+                }
+                held.release();
+                if forced {
+                    reply.recv_timeout(WAIT).unwrap();
+                }
+            });
+            drop(
+                timeout(WAIT, store.ensure_open_pinned(&target))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+            timeout(WAIT, probe).await.unwrap().unwrap();
+            driver.join().unwrap();
+            let receipts = recorder.take_io();
+            let [receipt] = receipts.as_slice() else {
+                panic!("expected one cold-open receipt")
+            };
+            assert_eq!(receipt.kind, IoKind::ColdOpen);
+            assert_eq!(receipt.entered_on_loop, forced);
+            assert!(receipt.success);
+            assert_eq!(
+                recorder.loop_io().opens_on_loop,
+                opened_on_loop + u64::from(forced)
+            );
+            assert!(
+                !is_inline_io_armed(kind, &target_path),
+                "entry did not consume the hold"
+            );
+            store.close_managed_for_shutdown().await.unwrap();
+        }
+    });
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[ignore = "runs alone with the shared serving recorder"]
 fn physical_close_only_plant_leaves_passive_off_loop() {
-    use crate::storage_gate::{IoKind, hold_io_for_test, hold_physical_close_on_loop_for_test};
+    use crate::storage_gate::{InlineIoKind, IoKind, hold_io_for_test, hold_io_on_loop_for_test};
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
     use std::thread;
 
@@ -1140,7 +1250,7 @@ fn physical_close_only_plant_leaves_passive_off_loop() {
                 Authorization::Allow
             })).unwrap();
             let mut held = if forced {
-                hold_physical_close_on_loop_for_test(path)
+                hold_io_on_loop_for_test(InlineIoKind::PhysicalClose, path)
             } else {
                 hold_io_for_test(IoKind::PhysicalClose, path)
             }.unwrap();
