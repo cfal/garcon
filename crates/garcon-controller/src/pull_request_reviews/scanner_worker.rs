@@ -688,17 +688,22 @@ impl PullRequestReviewScanner {
         if !self.running() || self.deps.store.db().is_sealed() {
             return Ok(());
         }
+        // The archive succeeded even if the pull reopened while it was in flight.
         self.write(move |store| {
-            if store.is_run_pending_archival(&run, &chat)? {
-                store.update_run(
-                    &run,
-                    |mut current| {
+            store.update_run(
+                &run,
+                |mut current| {
+                    if current.payload.chat_id.as_deref() == Some(chat.as_str())
+                        && !current.payload.chat_archived
+                    {
                         current.payload.chat_archived = true;
                         Some(current)
-                    },
-                    None,
-                )?;
-            }
+                    } else {
+                        None
+                    }
+                },
+                None,
+            )?;
             Ok(())
         })
         .await

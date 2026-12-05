@@ -830,13 +830,13 @@ impl ArchiveReviewChat for Archive {
 
 /// Waits for spawned work to reach a state, as the original's `until` does.
 pub(super) async fn until(mut check: impl FnMut() -> bool) {
-    for _ in 0..4_000 {
-        if check() {
-            return;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !check() {
+            tokio::task::yield_now().await;
         }
-        tokio::task::yield_now().await;
-    }
-    assert!(check(), "the condition was not reached");
+    })
+    .await
+    .expect("the condition was not reached");
 }
 
 /// Lets spawned work run for a turn, as `await new Promise(setImmediate)` does.

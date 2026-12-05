@@ -292,16 +292,6 @@ async fn until_async(mut condition: impl AsyncFnMut() -> bool) {
     .expect("the review scan condition was not reached");
 }
 
-async fn until(mut condition: impl FnMut() -> bool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !condition() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the review scan condition was not reached");
-}
-
 fn list(pulls: Vec<PullRequestSummary>) -> PullRequestListResult {
     list_result(pulls, "acme/app", "https://github.com/acme/app")
 }
