@@ -383,7 +383,7 @@ async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin()
         "style": "custom", "customStyle": { "lightAccent": "#7c3aed", "darkAccent": "#c4b5fd" },
     });
     let row = source
-        .append_chat_row_for_test(
+        .append_chat_row(
             CHAT,
             AppendChatRowRequest {
                 view_id: &view,

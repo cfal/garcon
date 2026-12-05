@@ -168,7 +168,17 @@ describe('chat lifecycle', () => {
       expect(assistantContents(completed.messages)).toEqual(['Chat ID received.']);
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
         .toEqual([initialPrompt, disclosure]);
-      expect(accepted.turnId).toBeTruthy();
+      const answer = completed.messages.find(({ message }) =>
+        message.type === 'assistant-message' && message.content === 'Chat ID received.');
+      if (!answer) throw new Error('Missing disclosure response ordinal');
+      const span = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.transcriptViewId === completed.transcriptViewId
+          && event.lastOrdinal > answer.ordinal && event.turnId !== undefined && event.turnId !== accepted.turnId,
+        'identified disclosure terminal row', { afterIndex: finishCursor },
+      );
+      expect(await fixture.client.waitForTurnTerminal(chatId, span.turnId!, { afterIndex: finishCursor }))
+        .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
     });
   }, 120_000);
 

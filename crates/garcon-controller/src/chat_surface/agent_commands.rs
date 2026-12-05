@@ -28,7 +28,7 @@ use garcon_ledger::{
     store::TranscriptLedgerStore,
 };
 use garcon_stores::{
-    api_providers::service::ApiProviderService, settings::LocalSettingsStore,
+    api_providers::service::ApiProviderService, settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
 
@@ -51,7 +51,7 @@ pub(super) struct AgentCommandRuntime {
 
 pub(super) struct AgentCommandRuntimeOptions<'a> {
     pub execution: &'a ExecutionHandles,
-    pub settings: &'a Rc<LocalSettingsStore>,
+    pub settings: &'a Rc<SettingsStore>,
     pub ownership: Rc<AgentOwnershipJournal>,
     pub store: Rc<TranscriptLedgerStore>,
     pub ledger: Rc<TranscriptLedgerService>,
@@ -233,7 +233,7 @@ struct StopLifecycle {
     sessions: Rc<SessionCommands>,
     handoffs: Rc<AgentHandoffService>,
     ownership: Rc<AgentOwnershipJournal>,
-    settings: Rc<LocalSettingsStore>,
+    settings: Rc<SettingsStore>,
 }
 
 #[async_trait(?Send)]

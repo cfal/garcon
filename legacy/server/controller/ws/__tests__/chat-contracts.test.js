@@ -727,33 +727,58 @@ describe('chat WebSocket handler', () => {
 
   it('repeats the latest reload progress every second while the reload runs', async () => {
     const pending = deferred();
+    const heartbeat = Promise.withResolvers();
+    const terminal = Promise.withResolvers();
+    const seen = [];
     mockTranscriptReload.mockImplementationOnce(async (_chatId, { onProgress }) => {
       onProgress({ phase: 'reading', rows: 40 });
       onProgress({ phase: 'reading', rows: 90 });
       return pending.promise;
     });
 
-    const reloading = chatHandler.message(ws, {
-      type: 'chat-reload', chatId: '123', clientRequestId: 'req-slow',
+    sendWebSocketJson.mockImplementation((socket, payload) => socket.send(JSON.stringify(payload)) > 0);
+    const server = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch(request, listener) {
+        if (listener.upgrade(request)) return;
+        return new Response(null, { status: 400 });
+      },
+      websocket: {
+        message(socket, bytes) { return chatHandler.message(socket, JSON.parse(bytes.toString())); },
+      },
     });
-    await Bun.sleep(1_100);
-    pending.resolve({
-      transcriptViewId: 'view-2',
-      messages: [chatViewMessage],
-      lastOrdinal: 1,
-      pageOldestOrdinal: 1,
-      pageNewestOrdinal: 1,
-      hasMore: false,
-    });
-    await reloading;
-
-    const progress = sentPayloads().filter((payload) => payload.type === 'chat-reload-progress');
-    expect(progress.map(({ phase, rows }) => [phase, rows])).toEqual([
-      ['preparing', 0],
-      ['reading', 40],
-      ['reading', 90],
-    ]);
-    expect(lastSentPayload()).toMatchObject({ type: 'chat-reloaded', clientRequestId: 'req-slow' });
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}`);
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'chat-reload', chatId: '123', clientRequestId: 'req-slow' }));
+    socket.onmessage = event => {
+      const frame = JSON.parse(event.data);
+      if (frame.clientRequestId !== 'req-slow') return;
+      seen.push(frame);
+      if (frame.type === 'chat-reload-progress' && frame.rows === 90) heartbeat.resolve();
+      if (frame.type === 'chat-reloaded') terminal.resolve(frame);
+    };
+    const page = {
+      transcriptViewId: 'view-2', messages: [chatViewMessage], lastOrdinal: 1,
+      pageOldestOrdinal: 1, pageNewestOrdinal: 1, hasMore: false,
+    };
+    let timer;
+    try {
+      const watchdog = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('held reload did not emit its raw heartbeat and terminal')), 3_000);
+      });
+      await Promise.race([heartbeat.promise, watchdog]);
+      expect(seen.map(({ type, phase, rows }) => [type, phase, rows])).toEqual([
+        ['chat-reload-progress', 'preparing', 0],
+        ['chat-reload-progress', 'reading', 40],
+        ['chat-reload-progress', 'reading', 90],
+      ]);
+      pending.resolve(page);
+      expect(await Promise.race([terminal.promise, watchdog])).toMatchObject({ type: 'chat-reloaded', clientRequestId: 'req-slow' });
+    } finally {
+      clearTimeout(timer);
+      pending.resolve(page);
+      socket.close();
+      server.stop(true);
+    }
   });
 
   it('cancels a reload only for the requesting socket and reports the cancellation', async () => {

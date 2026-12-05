@@ -357,6 +357,7 @@ pub fn event_types(events: &Events) -> Vec<&'static str> {
             AgentRuntimeEvent::Permission { .. } => "permission",
             AgentRuntimeEvent::RunEnded { .. } => "run-ended",
             AgentRuntimeEvent::Steerable => "steerable",
+            AgentRuntimeEvent::PublicationGap => "publication-gap",
         })
         .collect()
 }

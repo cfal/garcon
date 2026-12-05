@@ -18,6 +18,18 @@ must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,
 launched directly from `legacy/`.
 
+Scenario recording and replay require the resolved temporary root to occupy
+the same four UTF-8 bytes as `/tmp` (also when serialized as JSON). Use
+`TMPDIR=/tmp` on Linux. A different width changes wire `Content-Length`
+for HEAD responses whose GET representation includes a fixture path; the
+harness rejects the setup rather than normalizing the length.
+
+The reload scenarios require a correlated result within 15 seconds, even if
+there is a quiet interval while the request is running. Only consecutive,
+identical progress frames before the result are folded. Use `--reload-jsonl`
+to retain the raw correlated frames, counts, timing and close reason, including
+when the reload capture fails.
+
 The benchmark driver now compares the original and the shipped `dist` build
 of native Rust directly.
 Its `--previous` input must come from the new two-stack format; the older

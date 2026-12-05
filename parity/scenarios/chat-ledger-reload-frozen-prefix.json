@@ -20,7 +20,7 @@
     { "name": "current-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{current-run.body.turnId}}", "waitForTurnReceipt": true } },
     { "name": "current-binding", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
     { "name": "old-view-page", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{original-view.body.transcriptViewId}}&limit=2" } },
-    { "name": "reload-current-binding", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload", "chatId": "1000000000000001" }], "frames": 4 } },
+    { "name": "reload-current-binding", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload", "chatId": "1000000000000001" }], "frames": 4, "waitForReloadTerminal": true } },
     { "name": "old-cursor-refused", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{original-view.body.transcriptViewId}}&beforeOrdinal={{old-view-page.body.nextBeforeOrdinal}}" } },
     { "name": "reloaded-view", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001" } },
     { "name": "restart-after-reload", "restart": true },

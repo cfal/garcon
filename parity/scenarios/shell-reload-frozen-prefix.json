@@ -19,7 +19,7 @@
     { "name": "current-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{original-view.body.transcriptViewId}}", "clientRequestId": "current-run", "clientMessageId": "current-input", "command": "printf 'Synthetic current output\\n'" } } },
     { "name": "current-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{current-run.body.turnId}}", "waitForTurnReceipt": true } },
     { "name": "current-binding", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
-    { "name": "reload-current-binding", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload", "chatId": "1000000000000001" }], "frames": 4 } },
+    { "name": "reload-current-binding", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload", "chatId": "1000000000000001" }], "frames": 4, "waitForReloadTerminal": true } },
     { "name": "old-view-rejected", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{original-view.body.transcriptViewId}}" } },
     { "name": "reloaded-view", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001" } },
     { "name": "restart-after-reload", "restart": true },

@@ -24,6 +24,9 @@ export interface GarconProcessOptions {
   port?: number;
   probeListener?: boolean;
   onListenerReady?: (baseUrl: string) => void;
+  requestShutdown?: () => Promise<void>;
+  launchPrefix?: readonly string[];
+  onLogLine?: (line: string) => void;
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
@@ -187,6 +190,8 @@ export class GarconProcess {
     ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
     private readonly configDir: string,
+    private readonly requestShutdown: (() => Promise<void>) | undefined,
+    onLogLine?: (line: string) => void,
   ) {
     this.#child = child;
     let readinessText = '';
@@ -200,7 +205,9 @@ export class GarconProcess {
       }
     };
     const captureLine = (line: string) => {
-      this.#logs.push(redactSensitiveEnvironmentText(line, redactedEnvironment));
+      const safeLine = redactSensitiveEnvironmentText(line, redactedEnvironment);
+      this.#logs.push(safeLine);
+      onLogLine?.(safeLine);
     };
     this.#stdoutPump = pumpLines(child.stdout, 'stdout', inspectText, captureLine);
     this.#stderrPump = pumpLines(child.stderr, 'stderr', inspectText, captureLine);
@@ -225,6 +232,7 @@ export class GarconProcess {
     const spawnedAt = performance.now();
     const child = Bun.spawn({
       cmd: [
+        ...(options.launchPrefix ?? []),
         ...launch.command,
         '--port',
         String(options.port ?? 0),
@@ -247,6 +255,8 @@ export class GarconProcess {
       ready,
       options.redactEnvironmentValues ? options.environment ?? {} : {},
       options.configDir,
+      options.requestShutdown,
+      options.onLogLine,
     );
 
     try {
@@ -324,9 +334,10 @@ export class GarconProcess {
     }
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
-    this.#child.kill('SIGTERM');
     let exitCode: number;
     try {
+      if (this.requestShutdown) await this.requestShutdown();
+      else this.#child.kill('SIGTERM');
       exitCode = await withTimeout(
         this.#child.exited,
         15_000,

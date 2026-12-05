@@ -7,13 +7,13 @@ use garcon_execution::{
 };
 use garcon_http::routes::chat_commands::ForkHandoffRoutes;
 use garcon_js::Clock;
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 
 use crate::execution::ExecutionHandles;
 
 pub(super) struct ForkHandoffOptions<'a> {
     pub execution: &'a ExecutionHandles,
-    pub settings: Rc<LocalSettingsStore>,
+    pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub ownership: Rc<AgentOwnershipJournal>,
     pub clock: Rc<dyn Clock>,

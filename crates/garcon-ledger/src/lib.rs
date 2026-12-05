@@ -31,6 +31,8 @@ pub mod service;
 pub mod session_query;
 pub mod sqlite_operations;
 pub mod staging_views;
+#[cfg(feature = "test-support")]
+pub mod storage_gate;
 pub mod store;
 pub mod ticket_outcome_query;
 pub mod view_mutation;

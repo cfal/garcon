@@ -38,7 +38,6 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
-garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true

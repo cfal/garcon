@@ -1,4 +1,4 @@
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 
 use super::*;
 
@@ -47,8 +47,8 @@ pub(super) async fn seed(workspace: &Path, native: Option<&Path>) {
     settings.ensure_in_normal(CHAT).await.unwrap();
 }
 
-async fn open_settings(workspace: &Path) -> Rc<LocalSettingsStore> {
-    LocalSettingsStore::open(workspace.to_str().unwrap(), Default::default())
+async fn open_settings(workspace: &Path) -> Rc<SettingsStore> {
+    SettingsStore::open(workspace.to_str().unwrap(), Default::default())
         .await
         .unwrap()
 }

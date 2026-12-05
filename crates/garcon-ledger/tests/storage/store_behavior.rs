@@ -340,7 +340,7 @@ fn tlv5_chat_row_02_appends_and_deduplicates_chat_rows_without_fencing() {
     };
     let message = "  notice content\n";
     let submit = |at: &str, message: &str, detail: &LedgerCliRowNoticeDetail| {
-        ledger.append_chat_row_for_test(
+        ledger.append_chat_row(
             "ledger",
             AppendChatRowRequest {
                 view_id: &view.view_id,
@@ -438,7 +438,7 @@ fn rejects_a_chat_row_collision_with_an_existing_user_input_without_fencing() {
         )
         .unwrap();
     let rejected = store
-        .append_chat_row_for_test(
+        .append_chat_row(
             "ledger",
             AppendChatRowRequest {
                 view_id: &view.view_id,

@@ -1,5 +1,5 @@
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
-use garcon_stores::settings::LocalSettingsStore;
+use garcon_stores::settings::SettingsStore;
 
 use super::*;
 
@@ -40,7 +40,7 @@ impl Fixture {
             "agentSettings":settings(),"title":"Synthetic child","command":"Initial prompt"})
     }
 
-    fn startup_preferences(&self) -> Rc<LocalSettingsStore> {
+    fn startup_preferences(&self) -> Rc<SettingsStore> {
         self.controller
             .chats()
             .execution
