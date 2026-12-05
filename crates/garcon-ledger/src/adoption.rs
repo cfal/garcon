@@ -32,11 +32,14 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
+    errors::LedgerError,
     garcon_command_request::notice,
     imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{
+        InitializeViewInput, LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal,
+    },
     view_reader::TranscriptViewAdoption,
 };
 
@@ -125,6 +128,32 @@ impl<C> TranscriptAdoptionService<C> {
             locks: KeyedLock::default(),
             clock,
         }
+    }
+
+    pub fn repair_pinned_existing(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+        expected_view_id: &TranscriptViewId,
+    ) -> LedgerResult<()> {
+        let chat_id = key.chat_id();
+        self.registered_chat(chat_id)?;
+        let current = self
+            .options
+            .store
+            .current_view_for_pin(key, pin)?
+            .ok_or_else(|| LedgerError::ViewNotInitialized {
+                chat_id: chat_id.into(),
+            })?;
+        if &current.view_id != expected_view_id {
+            return Err(LedgerError::StaleView {
+                chat_id: chat_id.into(),
+                requested_view_id: expected_view_id.to_string(),
+                current_view_id: current.view_id.to_string(),
+            }
+            .into());
+        }
+        self.repair_session_cache(chat_id)
     }
 
     pub async fn ensure(
