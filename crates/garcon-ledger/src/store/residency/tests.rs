@@ -1,0 +1,509 @@
+use std::path::Path;
+
+use futures::{FutureExt, poll};
+use tokio::task::LocalSet;
+
+use super::*;
+use crate::{
+    contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
+    errors::LedgerError,
+    store::InitializeViewInput,
+};
+
+async fn managed(test: impl AsyncFnOnce(&Path, Rc<TranscriptLedgerStore>)) {
+    let root = tempfile::tempdir().unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    TranscriptLedgerStoreOptions {
+                        connection_cache_size: Some(1),
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            );
+            test(root.path(), store.clone()).await;
+            drain(&store, DrainMode::Shutdown).await;
+        })
+        .await;
+}
+
+async fn take_and_close(store: &TranscriptLedgerStore, key: &LedgerKey, ticket: &CheckoutTicket) {
+    store.wait_checkout(ticket).await.unwrap();
+    let result = match store.take_entry(ticket).unwrap() {
+        Some(entry) => Some(
+            store
+                .opener()
+                .unwrap()
+                .close_off_loop(key.clone(), entry)
+                .outcome()
+                .await,
+        ),
+        None => None,
+    };
+    store.finish_close(ticket, result).unwrap();
+}
+
+async fn drain(store: &TranscriptLedgerStore, mode: DrainMode) {
+    let draining = store.begin_ledger_drain(mode).unwrap();
+    store.wait_for_ledger_transfers(&draining).await.unwrap();
+    for key in store.ledger_drain_keys(&draining).unwrap() {
+        let ticket = store.begin_drain_checkout(&draining, &key).unwrap();
+        take_and_close(store, &key, &ticket).await;
+    }
+    if mode == DrainMode::Shutdown {
+        assert!(matches!(
+            store.opener().unwrap().drain().await,
+            crate::blocking_store::DrainOutcome::Clean
+        ));
+    }
+    store.finish_ledger_drain(draining, Ok(())).unwrap();
+}
+
+fn error<T>(result: LedgerResult<T>) -> Box<dyn std::error::Error> {
+    result.err().expect("ledger should refuse")
+}
+
+#[tokio::test]
+async fn one_writer_survives_idle_pressure_and_preserves_the_full_mirror_after_rehydration() {
+    managed(async |root, store| {
+        let active = store.register_chat_key("active").unwrap();
+        let staging = store.register_chat_key("staging").unwrap();
+        let pin = store.ensure_open_pinned(&active).await.unwrap();
+        let other_pin = store.ensure_open_pinned(&staging).await.unwrap();
+        let initial = store
+            .initialize_current_view(
+                "active",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[LedgerRowDraft {
+                        at: "2026-01-01T00:00:00.000Z".into(),
+                        provider_meta: None,
+                        data: LedgerRowData::Notice {
+                            message: "synthetic".into(),
+                            detail: crate::contracts::LedgerNoticeDetail::Other(
+                                serde_json::json!({}).into(),
+                            ),
+                        },
+                    }],
+                },
+            )
+            .unwrap();
+        let advanced = store
+            .advance_content_start("active", &initial.view_id, 2)
+            .unwrap();
+        assert_eq!(
+            store.existing_current_view("active").unwrap(),
+            Some(advanced.clone())
+        );
+        let retained = transcript_view_id("staged-retention").unwrap();
+        store.staging.retain("staging", &retained);
+        drop(other_pin);
+
+        let first_idle = store.register_chat_key("idle1").unwrap();
+        drop(store.ensure_open_pinned(&first_idle).await.unwrap());
+        let second_idle = store.register_chat_key("idle2").unwrap();
+        drop(store.ensure_open_pinned(&second_idle).await.unwrap());
+        assert!(store.try_begin_idle_checkout(&active).unwrap().is_none());
+        assert!(store.try_begin_idle_checkout(&staging).unwrap().is_none());
+        assert_eq!(store.idle_eviction_candidate(), Some(first_idle.clone()));
+        let ticket = store.try_begin_idle_checkout(&first_idle).unwrap().unwrap();
+        take_and_close(&store, &first_idle, &ticket).await;
+
+        let failed = store.write("active", |entry| {
+            entry.current = None;
+            Err::<(), _>("synthetic write failure".into())
+        });
+        assert!(matches!(
+            error(failed).downcast_ref(),
+            Some(LedgerError::Fenced { .. })
+        ));
+        assert_eq!(
+            store.current_view_for_pin(&active, &pin).unwrap(),
+            Some(advanced.clone())
+        );
+        let fresh = rusqlite::Connection::open_with_flags(
+            root.join("active/ledger.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let from_sql = fresh.query_row(
+            "SELECT view_id, content_start_ordinal FROM transcript_views WHERE status = 'current'",
+            [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        ).unwrap();
+        assert_eq!(from_sql, (advanced.view_id.to_string(), 2));
+        drop(fresh);
+
+        drop(pin);
+        let ticket = store.try_begin_idle_checkout(&active).unwrap().unwrap();
+        take_and_close(&store, &active, &ticket).await;
+        assert_eq!(
+            store.existing_current_view("active").unwrap(),
+            Some(advanced.clone())
+        );
+        assert_eq!(
+            error(store.current_view("active")).downcast_ref(),
+            Some(&Admission::NotInstalled)
+        );
+        let again = store.probe_existing_pinned(&active).await.unwrap().unwrap();
+        assert_eq!(
+            store.current_view_for_pin(&active, &again).unwrap(),
+            Some(advanced)
+        );
+        store
+            .read("active", |entry| {
+                assert_eq!(
+                    entry
+                        .db
+                        .query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))?,
+                    1
+                );
+                assert_eq!(
+                    entry
+                        .db
+                        .query_row("PRAGMA busy_timeout", [], |row| row.get::<_, i64>(0))?,
+                    5000
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(
+            error(store.write::<()>("active", |_| panic!("write fence must survive eviction")))
+                .downcast_ref(),
+            Some(LedgerError::Fenced { .. })
+        ));
+        store.staging.release("staging", &retained);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn missing_registered_and_unprobed_are_distinct_through_prospective_reuse() {
+    managed(async |root, store| {
+        assert_eq!(
+            error(store.capture_chat_key("target")).downcast_ref(),
+            Some(&Admission::UnknownChat)
+        );
+        let prospective = store.reserve_prospective_chat("target").await.unwrap();
+        assert_eq!(
+            error(store.capture_chat_key("target")).downcast_ref(),
+            Some(&Admission::UnknownChat)
+        );
+        assert!(
+            store
+                .probe_existing_pinned(prospective.key())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(!root.join("target").exists());
+        let old = prospective.key().clone();
+        drop(prospective);
+        let next = store.reserve_prospective_chat("target").await.unwrap();
+        assert_ne!(*next.key(), old);
+        assert_eq!(
+            error(store.ensure_open_pinned(&old).await).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        let held = store.ensure_open_pinned(next.key()).await.unwrap();
+        assert_eq!(store.current_view_for_pin(next.key(), &held).unwrap(), None);
+        let view = store
+            .initialize_current_view(
+                "target",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        let registered = store.register_chat_key("target").unwrap();
+        assert_eq!(&registered, next.key());
+        drop(next);
+        assert_eq!(store.existing_current_view("target").unwrap(), Some(view));
+        assert_eq!(store.capture_chat_key("target").unwrap(), registered);
+        let cold = store.register_chat_key("cold").unwrap();
+        assert_eq!(
+            error(store.existing_current_view("cold")).downcast_ref(),
+            Some(&Admission::Unprobed)
+        );
+        assert!(store.probe_existing_pinned(&cold).await.unwrap().is_none());
+        assert_eq!(store.existing_current_view("cold").unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn checkout_drains_exact_pins_and_reset_invalidates_the_old_key() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("one").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        assert!(
+            store.ensure_open_pinned(&key).now_or_never().is_some(),
+            "warm pin must be immediate"
+        );
+        let ticket = store
+            .begin_checkout(&key, CheckoutReason::HandoffFull)
+            .unwrap();
+        let read = store.probe_existing_pinned(&key);
+        let mut read = std::pin::pin!(read);
+        assert!(poll!(read.as_mut()).is_pending());
+        {
+            let mut wait = std::pin::pin!(store.wait_checkout(&ticket));
+            assert!(poll!(wait.as_mut()).is_pending());
+            assert!(
+                store.current_view("one").is_ok(),
+                "admitted pin still serves while draining"
+            );
+            drop(pin);
+            wait.await.unwrap();
+        }
+        let entry = store.take_entry(&ticket).unwrap().unwrap();
+        assert_eq!(
+            error(store.current_view("one")).downcast_ref(),
+            Some(&Admission::NotInstalled)
+        );
+        assert!(poll!(read.as_mut()).is_pending());
+        store.finish_return(ticket, entry, Ok(())).unwrap();
+        drop(read.await.unwrap().unwrap());
+        drain(&store, DrainMode::Reset).await;
+        assert_eq!(
+            error(store.ensure_open_pinned(&key).await).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        let next = store.capture_chat_key("one").unwrap();
+        assert_ne!(key, next);
+        drop(store.probe_existing_pinned(&next).await.unwrap().unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn delete_ticket_holds_absence_until_the_rename_and_never_retargets_waiters() {
+    managed(async |root, store| {
+        let key = store.register_chat_key("target").unwrap();
+        drop(store.ensure_open_pinned(&key).await.unwrap());
+        let ticket = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
+        take_and_close(&store, &key, &ticket).await;
+        assert_eq!(
+            error(store.register_chat_key("target")).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        assert!(root.join("target/ledger.sqlite").exists());
+        std::fs::rename(root.join("target"), root.join("retired")).unwrap();
+        store.finish_delete(ticket, Ok(())).unwrap();
+        let next = store.register_chat_key("target").unwrap();
+        assert_ne!(key, next);
+        assert_eq!(
+            error(store.probe_existing_pinned(&key).await).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        assert!(store.probe_existing_pinned(&next).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn transient_probe_failure_is_not_absence_or_a_persistent_open_fence() {
+    managed(async |root, store| {
+        let key = store.register_chat_key("blocked").unwrap();
+        let non_directory = root.join("blocked");
+        std::fs::write(&non_directory, b"synthetic").unwrap();
+        let failure = error(store.probe_existing_pinned(&key).await);
+        assert_eq!(
+            failure.downcast_ref::<ProbeFailure>().unwrap().kind(),
+            std::io::ErrorKind::NotADirectory
+        );
+        assert_eq!(
+            error(store.existing_current_view("blocked")).downcast_ref(),
+            Some(&Admission::Unprobed)
+        );
+        std::fs::remove_file(non_directory).unwrap();
+        assert!(store.probe_existing_pinned(&key).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn failed_physical_close_retains_the_writer_through_delete_retry() {
+    managed(async |root, store| {
+        let key = store.register_chat_key("held").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        let statement = crate::store::close_tests::hold_statement(&store, "held");
+        drop(pin);
+        let ticket = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
+        store.wait_checkout(&ticket).await.unwrap();
+        let entry = store.take_entry(&ticket).unwrap().unwrap();
+        let outcome = store
+            .opener()
+            .unwrap()
+            .close_off_loop(key.clone(), entry)
+            .outcome()
+            .await;
+        let failure = error(store.finish_close(&ticket, Some(outcome)));
+        assert!(failure.is::<crate::sqlite_operations::SqliteError>());
+        assert_eq!(
+            error(store.finish_delete(ticket, Ok(()))).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        assert_eq!(
+            error(store.ensure_open_pinned(&key).await).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        assert!(root.join("held/ledger.sqlite").exists());
+        drop(statement);
+        let retry = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
+        store.wait_checkout(&retry).await.unwrap();
+        let entry = store
+            .take_entry(&retry)
+            .unwrap()
+            .expect("must retry the same detached writer");
+        let outcome = store
+            .opener()
+            .unwrap()
+            .close_off_loop(key.clone(), entry)
+            .outcome()
+            .await;
+        store.finish_close(&retry, Some(outcome)).unwrap();
+        std::fs::rename(root.join("held"), root.join("retired-held")).unwrap();
+        store.finish_delete(retry, Ok(())).unwrap();
+        assert_ne!(store.register_chat_key("held").unwrap(), key);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn lost_checkout_return_settles_without_proving_a_close_or_admitting_reuse() {
+    let root = tempfile::tempdir().unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("lost").unwrap();
+            drop(store.ensure_open_pinned(&key).await.unwrap());
+            let ticket = store
+                .begin_checkout(&key, CheckoutReason::HandoffFull)
+                .unwrap();
+            store.wait_checkout(&ticket).await.unwrap();
+            let entry = store.take_entry(&ticket).unwrap().unwrap();
+            let lost = tokio::task::spawn_blocking(move || {
+                drop(entry);
+                panic!("synthetic loss after taking the writer")
+            })
+            .await
+            .unwrap_err();
+            let failure = store.finish_return_lost(ticket, lost).unwrap_err();
+            assert!(failure.is::<LedgerError>());
+            let mut causes = failure.source();
+            assert!(
+                std::iter::from_fn(|| {
+                    let current = causes?;
+                    causes = current.source();
+                    Some(current)
+                })
+                .any(|cause| cause.is::<tokio::task::JoinError>())
+            );
+            assert!(error(store.existing_current_view("lost")).is::<LedgerError>());
+            assert!(error(store.ensure_open_pinned(&key).await).is::<LedgerError>());
+            let drain = store.begin_ledger_drain(DrainMode::Shutdown).unwrap();
+            store.wait_for_ledger_transfers(&drain).await.unwrap();
+            assert_eq!(store.ledger_drain_keys(&drain).unwrap(), [key.clone()]);
+            let close = store.begin_drain_checkout(&drain, &key).unwrap();
+            store.wait_checkout(&close).await.unwrap();
+            assert!(error(store.take_entry(&close)).is::<LedgerError>());
+            store.cancel_checkout(close).unwrap();
+            assert!(store.finish_ledger_drain(drain, Ok(())).is_err());
+        })
+        .await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters() {
+    const CHILD: &str = "GARCON_TEST_MANAGED_LEDGER_HOLD_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "store::residency::tests::held_open_transfers_to_retirement_and_never_serves_cancelled_or_late_waiters"])
+            .env(CHILD, "1");
+        garcon_cases::child_test::run_passing_child_test(child).await;
+        return;
+    }
+    let recorder = crate::storage_gate::Recorder::install();
+    managed(async |root, store| {
+        let key = store.register_chat_key("target").unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
+        store
+            .initialize_current_view(
+                "target",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        drop(pin);
+        let ticket = store.begin_checkout(&key, CheckoutReason::Close).unwrap();
+        take_and_close(&store, &key, &ticket).await;
+        let _controller_loop = recorder.mark_controller_loop();
+        let mut specimen = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage_gate::track_handle(&mut specimen);
+        drop(specimen);
+        let before = recorder.loop_io();
+        assert_eq!(
+            before.handle_drops_on_loop, 1,
+            "close trace must see implicit destruction"
+        );
+        let mut hold = store.hold_next_cold_open_for_test("target").unwrap();
+        let mut probe = Box::pin(store.probe_existing_pinned(&key));
+        assert!(poll!(probe.as_mut()).is_pending());
+        tokio::time::timeout(std::time::Duration::from_secs(5), hold.entered())
+            .await
+            .unwrap()
+            .unwrap();
+        let ticket_of = || {
+            let state = store.state.borrow();
+            state
+                .connections
+                .managed()
+                .unwrap()
+                .slot(&key)
+                .unwrap()
+                .opening
+                .as_ref()
+                .unwrap()
+                .flight
+                .ticket()
+        };
+        let original = ticket_of();
+        let mut create = Box::pin(store.ensure_open_pinned(&key));
+        assert!(poll!(create.as_mut()).is_pending());
+        assert_eq!(ticket_of(), original);
+        let ticket = store.begin_checkout(&key, CheckoutReason::Delete).unwrap();
+        drop(probe);
+        assert!(store.wait_checkout(&ticket).now_or_never().is_none());
+        hold.release();
+        take_and_close(&store, &key, &ticket).await;
+        assert_eq!(
+            error(create.await).downcast_ref(),
+            Some(&Admission::Retired)
+        );
+        std::fs::rename(root.join("target"), root.join("held-retired")).unwrap();
+        store.finish_delete(ticket, Ok(())).unwrap();
+        let counts = recorder.loop_io();
+        assert_eq!(counts.opens_on_loop, 0);
+        assert_eq!(counts.closes_on_loop, 0);
+        assert_eq!(counts.handle_drops_on_loop, before.handle_drops_on_loop);
+    })
+    .await;
+}

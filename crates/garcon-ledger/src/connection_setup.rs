@@ -72,23 +72,73 @@ pub fn open_connection(
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
 ) -> LedgerResult<ConnectionEntry> {
-    measure_open(
-        &Instant::now,
-        |line| {
-            #[cfg(feature = "test-support")]
-            crate::storage_gate::slow_open(line);
-            LOGGER.warn(line);
-        },
-        |timings| {
-            open_connection_timed(
-                root_directory,
-                chat_id,
-                synchronous,
-                retained_staging_views,
-                timings,
-            )
-        },
+    open_connection_observed(
+        root_directory,
+        chat_id,
+        synchronous,
+        retained_staging_views,
+        &mut ShippingObserver,
     )
+}
+
+/// Observes one ledger open: it wraps the journal-mode pragma, inside that
+/// phase's measurement, and receives the open's slow-open diagnostic.
+pub(crate) trait OpenObserver {
+    fn around_journal_mode(
+        &mut self,
+        db: &Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()>;
+    fn slow_open(&mut self, line: &str);
+}
+
+/// Runs the pragma and logs the diagnostic, as every shipping open does. With
+/// `test-support`, both also feed the storage decision gate's receipts.
+pub(crate) struct ShippingObserver;
+
+impl OpenObserver for ShippingObserver {
+    fn around_journal_mode(
+        &mut self,
+        db: &Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        #[cfg(feature = "test-support")]
+        let timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::ColdOpen, db);
+        #[cfg(not(feature = "test-support"))]
+        let _ = db;
+        let result = run();
+        #[cfg(feature = "test-support")]
+        if let Some(timing) = timing {
+            timing.finish(result.is_ok());
+        }
+        result
+    }
+
+    fn slow_open(&mut self, line: &str) {
+        #[cfg(feature = "test-support")]
+        crate::storage_gate::slow_open(line);
+        LOGGER.warn(line);
+    }
+}
+
+/// Runs [`open_connection`] under `observer`.
+pub(crate) fn open_connection_observed(
+    root_directory: &str,
+    chat_id: &str,
+    synchronous: LedgerSynchronous,
+    retained_staging_views: &HashSet<String>,
+    observer: &mut impl OpenObserver,
+) -> LedgerResult<ConnectionEntry> {
+    measure_open(&Instant::now, observer, |timings, observer| {
+        open_connection_timed(
+            root_directory,
+            chat_id,
+            synchronous,
+            retained_staging_views,
+            observer,
+            timings,
+        )
+    })
 }
 
 fn open_connection_timed(
@@ -96,6 +146,7 @@ fn open_connection_timed(
     chat_id: &str,
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
+    observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<ConnectionEntry> {
     let (directory, database_path, existed) = timings.measure("directoryAndMetadata", || {
@@ -105,9 +156,19 @@ fn open_connection_timed(
         Ok::<_, Box<dyn std::error::Error>>((directory, database_path, existed))
     })?;
     let db = timings
-        .measure("sqliteOpen", || Connection::open(&database_path))
+        .measure("sqliteOpen", || {
+            #[cfg(feature = "test-support")]
+            crate::storage_gate::sqlite_open_started();
+            Connection::open(&database_path)
+        })
         .map_err(as_error)?;
-    configure_connection(&db, synchronous, timings)?;
+    #[cfg(feature = "test-support")]
+    let db = {
+        let mut db = db;
+        crate::storage_gate::track_handle(&mut db);
+        db
+    };
+    configure_connection(&db, synchronous, observer, timings)?;
     if existed {
         let version = timings.measure("schema", || check_schema(&db))?;
         if version < LEDGER_SCHEMA_VERSION {
@@ -143,6 +204,7 @@ fn open_connection_timed(
 fn configure_connection(
     db: &Connection,
     synchronous: LedgerSynchronous,
+    observer: &mut impl OpenObserver,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<()> {
     // Setting the timeout before the journal mode lets setup wait for a
@@ -155,14 +217,7 @@ fn configure_connection(
         .map_err(as_error)?;
     timings
         .measure("journalMode", || {
-            #[cfg(feature = "test-support")]
-            let timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::ColdOpen, db);
-            let result = db.execute_batch("PRAGMA journal_mode = WAL");
-            #[cfg(feature = "test-support")]
-            if let Some(timing) = timing {
-                timing.finish(result.is_ok());
-            }
-            result
+            observer.around_journal_mode(db, || db.execute_batch("PRAGMA journal_mode = WAL"))
         })
         .map_err(as_error)?;
     timings
@@ -267,17 +322,17 @@ impl OpenTimings<'_> {
     }
 }
 
-fn measure_open<T>(
+fn measure_open<T, O: OpenObserver>(
     now: &dyn Fn() -> Instant,
-    report: impl FnOnce(&str),
-    work: impl FnOnce(&mut OpenTimings<'_>) -> LedgerResult<T>,
+    observer: &mut O,
+    work: impl FnOnce(&mut OpenTimings<'_>, &mut O) -> LedgerResult<T>,
 ) -> LedgerResult<T> {
     let started = now();
     let mut timings = OpenTimings {
         now,
         phases_ms: IndexMap::new(),
     };
-    let result = work(&mut timings);
+    let result = work(&mut timings, observer);
     let wall_ms = (now() - started).as_secs_f64() * 1000.0;
     if wall_ms >= STALL_REPORT_THRESHOLD_MS {
         #[derive(Serialize)]
@@ -294,7 +349,7 @@ fn measure_open<T>(
                 phases_ms: &timings.phases_ms,
                 succeeded: result.is_ok(),
             }) {
-                report(&format!("Slow ledger open {payload}"));
+                observer.slow_open(&format!("Slow ledger open {payload}"));
             }
         }));
     }
@@ -387,12 +442,22 @@ pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
 }
 
 pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_close_started();
     let checkpoint_failure = entry
         .db
         .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
         .err()
         .map(as_error);
-    match entry.db.close() {
+    #[cfg(feature = "test-support")]
+    let receipt =
+        crate::storage_gate::enter_io(crate::storage_gate::IoKind::PhysicalClose, &entry.db);
+    let closed = entry.db.close();
+    #[cfg(feature = "test-support")]
+    if let Some(receipt) = receipt {
+        receipt.finish(closed.is_ok());
+    }
+    match closed {
         Ok(()) => ConnectionCloseAttempt::Closed { checkpoint_failure },
         Err((db, failure)) => ConnectionCloseAttempt::Failed {
             entry: Box::new(ConnectionEntry { db, ..entry }),

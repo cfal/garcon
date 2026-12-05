@@ -2,6 +2,7 @@
 
 pub mod adoption;
 pub mod anchor_page;
+pub mod blocking_store;
 pub mod clear;
 pub mod codec;
 pub mod connection_entry;
