@@ -202,6 +202,16 @@ impl TranscriptViewAdoption for Adoption {
             self.delegate.ensure(key, signal).await
         })
     }
+
+    fn repair_pinned_existing(
+        &self,
+        key: &garcon_ledger::store::LedgerKey,
+        pin: &garcon_ledger::store::LedgerPin,
+        expected_view_id: &garcon_ledger::contracts::TranscriptViewId,
+    ) -> LedgerResult<()> {
+        self.delegate
+            .repair_pinned_existing(key, pin, expected_view_id)
+    }
 }
 
 struct ProjectSteering<'a> {

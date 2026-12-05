@@ -42,6 +42,15 @@ pub trait TranscriptViewAdoption {
         key: &'a LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>>;
+
+    fn repair_pinned_existing(
+        &self,
+        _key: &LedgerKey,
+        _pin: &LedgerPin,
+        _expected_view_id: &TranscriptViewId,
+    ) -> LedgerResult<()> {
+        Err("Pinned session-cache repair is unavailable".into())
+    }
 }
 
 pub struct TranscriptViewReader {
