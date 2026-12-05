@@ -31,7 +31,7 @@ const ACTIVITY_PAGE_ROWS: u32 = 256;
 
 pub(super) struct ActivityReads {
     active: RefCell<Vec<Rc<ActivityJob>>>,
-    retiring: RefCell<Vec<String>>,
+    retiring: RefCell<Vec<Rc<str>>>,
     sealed: Cell<bool>,
     worker: Arc<Semaphore>,
     #[cfg(feature = "test-support")]
@@ -56,7 +56,12 @@ impl ActivityReads {
         if self.sealed.get() {
             return Err("Ledger activity is closed".into());
         }
-        if self.retiring.borrow().iter().any(|id| id == chat_id) {
+        if self
+            .retiring
+            .borrow()
+            .iter()
+            .any(|id| id.as_ref() == chat_id)
+        {
             return Err("Ledger activity read was retired".into());
         }
         Ok(())
@@ -134,17 +139,15 @@ impl Drop for ActivityRead {
 
 struct ActivityRetirement<'a> {
     reads: &'a ActivityReads,
-    chat_id: String,
+    fence: Rc<str>,
 }
 
 impl Drop for ActivityRetirement<'_> {
     fn drop(&mut self) {
-        let mut retiring = self.reads.retiring.borrow_mut();
-        let index = retiring
-            .iter()
-            .position(|id| id == &self.chat_id)
-            .expect("activity retirement guard has a fence");
-        retiring.swap_remove(index);
+        self.reads
+            .retiring
+            .borrow_mut()
+            .retain(|fence| !Rc::ptr_eq(fence, &self.fence));
     }
 }
 
@@ -154,11 +157,9 @@ impl TranscriptLedgerStore {
     #[must_use = "hold the retirement guard through the protected operation"]
     pub async fn retire_activity_readers<'a>(&'a self, chat_id: &str) -> impl Drop + use<'a> {
         let reads = &self.activity_reads;
-        reads.retiring.borrow_mut().push(chat_id.into());
-        let guard = ActivityRetirement {
-            reads,
-            chat_id: chat_id.into(),
-        };
+        let fence = Rc::from(chat_id);
+        reads.retiring.borrow_mut().push(Rc::clone(&fence));
+        let guard = ActivityRetirement { reads, fence };
         reads.retire(chat_id);
         reads.drain(Some(chat_id)).await;
         guard
