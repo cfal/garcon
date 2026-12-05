@@ -94,3 +94,110 @@ fn decode_candidate(row: &Row<'_>) -> LedgerResult<LedgerRow> {
         &read_stored_row(row).map_err(as_error)?,
     )?)
 }
+
+#[cfg(test)]
+mod measurement {
+    use super::*;
+    use std::time::Instant;
+
+    use garcon_contract::chat_types::{ChatMessage, parse_chat_message};
+    use serde_json::json;
+
+    use crate::{
+        contracts::LedgerRowDraft,
+        input_submission::input_detail,
+        sqlite_operations::run_transaction,
+        store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+    };
+
+    #[test]
+    #[ignore = "measures loop time on a warm literal-only ledger"]
+    fn measure_literal_history_scans() {
+        const AT: &str = "2026-01-01T00:00:00.000Z";
+        let draft = |literal| {
+            let mut message = json!({
+                "type": "user-message",
+                "timestamp": AT,
+                "content": "Synthetic input",
+            });
+            if literal {
+                message["metadata"] = json!({"contentMode": "literal"});
+            }
+            let Some(ChatMessage::User(user)) = parse_chat_message(&message).unwrap() else {
+                panic!("expected user-message");
+            };
+            LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::UserInput {
+                    detail: input_detail(user, vec![], None, false),
+                },
+            }
+        };
+
+        for count in [1_000, 10_000, 100_000] {
+            let root = tempfile::tempdir().unwrap();
+            let store = TranscriptLedgerStore::new(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap();
+            let view = store
+                .initialize_current_view(
+                    "chat",
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap()
+                .view_id;
+            let rows = vec![draft(true); 1_000];
+            for _ in 0..count / rows.len() {
+                store.append("chat", &view, &rows).unwrap();
+            }
+
+            let current = crate::staging_views::materialize_rows(
+                &view,
+                &crate::staging_views::encode_drafts(&[draft(false)]).unwrap(),
+                count as u64 + 1,
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+            let (mut compose, mut resend) = (Vec::new(), Vec::new());
+            store
+                .read("chat", |entry| {
+                    for sample in 0..=10 {
+                        let (compose_time, prompt) = run_transaction(&entry.db, || {
+                            let started = Instant::now();
+                            let prompt = compose_input_prompt(entry, &view, &current, None)?;
+                            Ok((started.elapsed(), prompt))
+                        })?;
+                        assert_eq!(prompt, std::slice::from_ref(&current));
+                        let started = Instant::now();
+                        let candidates = read_resend_candidates(entry, &view, None)?;
+                        let resend_time = started.elapsed();
+                        assert!(candidates.is_empty());
+                        if sample > 0 {
+                            compose.push(compose_time);
+                            resend.push(resend_time);
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let summary = |mut samples: Vec<std::time::Duration>| {
+                samples.sort_unstable();
+                let ms = |i: usize| samples[i].as_secs_f64() * 1000.0;
+                (ms(0), (ms(4) + ms(5)) / 2.0, ms(9))
+            };
+            println!(
+                "{count} rows, min/median/max ms: compose={:.3?} resend={:.3?}",
+                summary(compose),
+                summary(resend)
+            );
+        }
+    }
+}
