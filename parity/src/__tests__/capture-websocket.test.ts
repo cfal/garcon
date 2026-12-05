@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict';
 import { describe, expect, test } from 'bun:test';
-import { captureStep, type CapturedSocket } from '../capture.js';
+import { captureStep, type CapturedSocket, type ReloadCaptureEvidence } from '../capture.js';
 import type { StartedServer } from '../environment.js';
 import { normalizeCapture } from '../normalize.js';
 import { resolvePlaceholders } from '../placeholders.js';
 import type { ScenarioStep } from '../scenario.js';
+import { firstDifference } from '../wildcard.js';
 
 // A controller stand-in for the WebSocket capture: `/ws-accept` upgrades,
 // answers, and closes; `/ws-keep` upgrades and answers, including the
@@ -67,10 +69,10 @@ function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): Starte
 }
 
 // What a step records, and what the recording holds after normalization.
-async function capture(step: ScenarioStep, reload?: Parameters<typeof standIn>[0]): Promise<{ raw: CapturedSocket; recorded: unknown }> {
+async function capture(step: ScenarioStep, reload?: Parameters<typeof standIn>[0], witness?: (evidence: ReloadCaptureEvidence) => void) {
   const server = standIn(reload);
   try {
-    const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date())) as CapturedSocket;
+    const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date()), { reload: witness }) as CapturedSocket;
     return { raw, recorded: normalizeCapture(raw, server) };
   } finally {
     await server.stop();
@@ -102,7 +104,7 @@ describe('captureStep on a WebSocket step', () => {
     expect(raw.refusal).toBeNull();
     expect(raw.frames).toEqual([{ type: 'ws-pong', clientRequestId: 'r1' }]);
     expect(raw.close).toEqual({ code: 4001, reason: 'answered' });
-    expect(recorded).toEqual(raw);
+    assert.deepEqual(recorded, raw);
   });
 
   test('records no close for an accepted connection that is still open when the step ends', async () => {
@@ -131,10 +133,15 @@ describe('captureStep on a WebSocket step', () => {
 
 const command = { clientRequestId: 'reload', chatId: '1000000000000001' };
 const progress = { ...command, type: 'chat-reload-progress', phase: 'preparing', rows: 0 };
+const reading = { ...progress, phase: 'reading' };
+const saving = { ...progress, phase: 'saving' };
 const success = { ...command, type: 'chat-reloaded' };
 const failure = { ...command, type: 'client-request-error', requestType: 'chat-reload', code: 'HISTORY_LOAD_FAILED' };
 const reloadStep: ScenarioStep = {
   name: 'reload', ws: { path: '/ws-reload', frames: 2, waitForReloadTerminal: true, send: [{ ...command, type: 'chat-reload' }] },
+};
+const sendFrames = (frames: unknown[]) => (socket: Bun.ServerWebSocket<string>) => {
+  for (const frame of frames) socket.send(JSON.stringify(frame));
 };
 
 describe('reload terminal capture', () => {
@@ -151,7 +158,58 @@ describe('reload terminal capture', () => {
   test('refuses a terminal after the frame limit without discarding extra progress', async () => {
     await expect(capture(reloadStep, socket => {
       for (const frame of [progress, { ...progress, rows: 1 }, success]) socket.send(JSON.stringify(frame));
-    })).rejects.toThrow('reload frame limit 2 exceeded before terminal: reload request reload');
+    })).rejects.toThrow('reload frame limit 2 exceeded: reload request reload');
+  });
+
+  test('folds only exact consecutive progress repeats before a delayed terminal and retains raw evidence', async () => {
+    const step: ScenarioStep = { ...reloadStep, ws: { ...reloadStep.ws!, frames: 4 } };
+    const expected = [progress, reading, saving, success];
+    const ordinary = await capture(step, sendFrames(expected));
+    const frames = [progress, progress, progress, reading, reading, saving];
+    let evidence: ReloadCaptureEvidence | undefined;
+    const repeated = await capture(step, socket => {
+      sendFrames(frames)(socket);
+      setTimeout(() => socket.send(JSON.stringify(success)), 600);
+    }, value => { evidence = value; });
+    expect(firstDifference(ordinary.recorded, repeated.recorded)).toBeNull();
+    expect(firstDifference(repeated.recorded, ordinary.recorded)).toBeNull();
+    expect(evidence?.frames.map(({ frame }) => frame)).toEqual([...frames, success]);
+    expect(evidence).toMatchObject({ rawCount: 7, retainedCount: 4 });
+    expect(evidence!.frames.at(-1)!.elapsedMs - evidence!.frames.at(-2)!.elapsedMs).toBeGreaterThan(400);
+  });
+
+  test('compares missing and reordered phases literally', async () => {
+    const step: ScenarioStep = { ...reloadStep, ws: { ...reloadStep.ws!, frames: 4 } };
+    const ordinary = await capture(step, sendFrames([progress, reading, saving, success]));
+    for (const frames of [[progress, saving, success], [progress, saving, reading, success]]) {
+      const changed = await capture(step, sendFrames(frames));
+      expect(firstDifference(ordinary.recorded, changed.recorded)?.path).toStartWith('$.frames');
+    }
+  });
+
+  for (const [reason, frames] of [
+    ['changed row count', [progress, reading, { ...reading, rows: 1 }, saving, success]],
+    ['changed payload field', [progress, reading, { ...reading, detail: true }, saving, success]],
+    ['non-consecutive repeat', [progress, reading, saving, reading, success]],
+    ['repeat with invalid rows', [progress, { ...reading, rows: -1 }, { ...reading, rows: -1 }, saving, success]],
+  ] as const) {
+    test(`does not fold ${reason}`, async () => {
+      const step: ScenarioStep = { ...reloadStep, ws: { ...reloadStep.ws!, frames: 4 } };
+      await expect(capture(step, sendFrames([...frames]))).rejects.toThrow('reload frame limit 4 exceeded');
+    });
+  }
+
+  test('rejects a duplicate terminal even when the first fills the frame limit', async () => {
+    await expect(capture(reloadStep, sendFrames([progress, success, success]))).rejects.toThrow('duplicate reload terminal');
+  });
+
+  test('rejects progress after the terminal even when the terminal fills the frame limit', async () => {
+    await expect(capture(reloadStep, sendFrames([progress, success, progress]))).rejects.toThrow('reload progress after terminal');
+  });
+
+  test('bounds raw repeats independently of the retained frame limit', async () => {
+    await expect(capture(reloadStep, sendFrames(Array.from({ length: 257 }, () => progress))))
+      .rejects.toThrow('raw reload frame limit 256 exceeded');
   });
 
   for (const [reason, terminal] of [
@@ -169,9 +227,17 @@ describe('reload terminal capture', () => {
     });
   }
 
-  test('fails at the absolute deadline when the peer remains open without a terminal', async () => {
-    await expect(capture(reloadStep, socket => socket.send(JSON.stringify(progress))))
-      .rejects.toThrow(/missing chat-reloaded or client-request-error after 15000 ms deadline.*last phase preparing/);
+  test('progress repeats alone do not renew the absolute deadline or complete the request', async () => {
+    let heartbeat: Timer | undefined;
+    try {
+      await expect(capture(reloadStep, socket => {
+        const send = () => socket.send(JSON.stringify(progress));
+        send();
+        heartbeat = setInterval(send, 500);
+      })).rejects.toThrow(/missing chat-reloaded or client-request-error after 15000 ms deadline.*1 retained of .*last phase preparing/);
+    } finally {
+      clearInterval(heartbeat);
+    }
   }, 20_000);
 
   test('leaves an upgrade refusal on the ordinary capture path', async () => {
@@ -180,10 +246,4 @@ describe('reload terminal capture', () => {
     expect(raw.refusal?.status).toBe(401);
   });
 
-  test('preserves an extra frame within the original quiet tail after a short result', async () => {
-    const { raw } = await capture({ ...reloadStep, ws: { ...reloadStep.ws!, frames: 4 } }, socket => {
-      for (const frame of [progress, failure, failure]) socket.send(JSON.stringify(frame));
-    });
-    expect(raw.frames).toEqual([progress, failure, failure]);
-  });
 });

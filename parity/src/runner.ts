@@ -1,4 +1,4 @@
-import { captureStep, IncompleteWebSocketCapture, type Capture, type HeadLengthEvidence } from './capture.js';
+import { captureStep, IncompleteWebSocketCapture, type Capture, type HeadLengthEvidence, type ReloadCaptureEvidence } from './capture.js';
 import { startServer, type ServerBuild } from './environment.js';
 import { InvalidHttpFraming } from './http-framing.js';
 import { diskNormalizer, normalizeCapture, volatileValues, type Normalization } from './normalize.js';
@@ -46,7 +46,7 @@ function fixedValues(scenario: Scenario): Normalization['fixed'] {
 // step stops the server and starts it again on the same directories. The last
 // case is what the server left in config/ and workspace/ after it stopped.
 export async function runScenario(repoRoot: string, build: ServerBuild, scenario: Scenario,
-  witnessHeads?: ReadonlySet<string>): Promise<CaseRun[]> {
+  witnessHeads?: ReadonlySet<string>, witnessReload?: (step: string, evidence: ReloadCaptureEvidence) => Promise<void>): Promise<CaseRun[]> {
   let server = await startServer(repoRoot, build, scenario.server);
   try {
     const runs: CaseRun[] = [];
@@ -85,9 +85,12 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
       for (const [value, placeholder] of placeholders.carried) carried.set(value, placeholder);
       let capture: Json;
       let headLengthEvidence: HeadLengthEvidence | undefined;
+      let reloadEvidence: ReloadCaptureEvidence | undefined;
       try {
-        const raw = await captureStep(server, step, placeholders, witnessHeads?.has(step.name)
-          ? evidence => { headLengthEvidence = evidence; } : undefined);
+        const raw = await captureStep(server, step, placeholders, {
+          ...(witnessHeads?.has(step.name) && { head: evidence => { headLengthEvidence = evidence; } }),
+          ...(witnessReload && { reload: evidence => { reloadEvidence = evidence; } }),
+        });
         captures.set(step.name, raw);
         if ('body' in raw && raw.body.kind === 'json') {
           for (const [value, placeholder] of responseIdentifiers(step.name, raw.body.value)) {
@@ -100,6 +103,8 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
           throw new Error(`${step.name}: ${error.message}`, { cause: error });
         }
         capture = { error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        if (witnessReload && reloadEvidence) await witnessReload(step.name, reloadEvidence);
       }
       runs.push({ name: step.name, capture, ...(headLengthEvidence && { headLengthEvidence }) });
     }

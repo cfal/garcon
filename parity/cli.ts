@@ -25,7 +25,7 @@ const repoRoot = resolve(import.meta.dir, '..');
 
 const usage = `Usage:
   bun parity/cli.ts record [--scenario <name>] [--any-bun]
-  bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>] [--http-jsonl <path> [--http-shape <path>]]
+  bun parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>] [--http-jsonl <path> [--http-shape <path>]] [--reload-jsonl <path>]
   bun parity/cli.ts unit record <module.ts> --tests <test file>... [--inputs <file.jsonl>] [--guard <function>:<argument index>=<guard>]... [--json <function>:<argument index>]... [--instances] [--any-bun] --out <dir>
   bun parity/cli.ts unit replay <dir>
 
@@ -60,7 +60,7 @@ async function record(scenarioName: string | undefined): Promise<void> {
 }
 
 async function replay(build: ServerBuild, scenarioName: string | undefined, reportPath: string | undefined,
-  httpPath: string | undefined, headLengths: SettingsHeadLengths | undefined): Promise<boolean> {
+  httpPath: string | undefined, headLengths: SettingsHeadLengths | undefined, reloadPath: string | undefined): Promise<boolean> {
   const results: ScenarioResult[] = [];
   const known = build.label === 'native'
     ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), build.label) : [];
@@ -70,21 +70,20 @@ async function replay(build: ServerBuild, scenarioName: string | undefined, repo
     const stale = known.find((entry) => !names.has(entry.name));
     if (stale) throw new Error(`Stale known difference for unknown scenario ${stale.name}`);
   }
-  const http = httpPath ? await open(resolve(repoRoot, httpPath), 'wx', 0o600) : undefined;
-  try {
-    for (const scenario of scenarios) {
-      const golden = await readGolden(repoRoot, scenario.name);
-      const witnessHeads = new Set(headLengths?.cases.filter(entry => entry.scenario === scenario.name).map(entry => entry.case));
-      const runs = golden ? await runScenario(repoRoot, build, scenario, witnessHeads) : [];
-      if (http) {
-        const rows = runs.filter(({ capture }) => isObject(capture) && isObject(capture.request) && Object.hasOwn(capture, 'body'));
-        await http.writeFile(rows.map(({ name, capture, headLengthEvidence }) =>
-          JSON.stringify({ scenario: scenario.name, case: name, value: capture, headLengthEvidence }) + '\n').join(''));
-      }
-      results.push(compareScenario(golden, runs, scenario.name, known));
+  await using http = httpPath ? await open(resolve(repoRoot, httpPath), 'wx', 0o600) : undefined;
+  await using reload = reloadPath ? await open(resolve(repoRoot, reloadPath), 'wx', 0o600) : undefined;
+  for (const scenario of scenarios) {
+    const golden = await readGolden(repoRoot, scenario.name);
+    const witnessHeads = new Set(headLengths?.cases.filter(entry => entry.scenario === scenario.name).map(entry => entry.case));
+    const runs = golden ? await runScenario(repoRoot, build, scenario, witnessHeads, reload ? async (step, evidence) => {
+      await reload.writeFile(JSON.stringify({ scenario: scenario.name, step, ...evidence }) + '\n');
+    } : undefined) : [];
+    if (http) {
+      const rows = runs.filter(({ capture }) => isObject(capture) && isObject(capture.request) && Object.hasOwn(capture, 'body'));
+      await http.writeFile(rows.map(({ name, capture, headLengthEvidence }) =>
+        JSON.stringify({ scenario: scenario.name, case: name, value: capture, headLengthEvidence }) + '\n').join(''));
     }
-  } finally {
-    await http?.close();
+    results.push(compareScenario(golden, runs, scenario.name, known));
   }
   const report = renderReport(build.label, results);
   if (reportPath) await writeFile(resolve(repoRoot, reportPath), report);
@@ -106,6 +105,7 @@ const { positionals, values } = parseArgs({
     report: { type: 'string' },
     'http-jsonl': { type: 'string' },
     'http-shape': { type: 'string' },
+    'reload-jsonl': { type: 'string' },
     // Records on another Bun than the pinned one.
     'any-bun': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
@@ -120,6 +120,7 @@ if (values.help || (command !== 'record' && command !== 'replay')) {
 if (values['http-shape'] && (command !== 'replay' || !values['http-jsonl'])) {
   throw new Error('--http-shape requires replay --http-jsonl');
 }
+if (values['reload-jsonl'] && command !== 'replay') throw new Error('--reload-jsonl requires replay');
 // The original behaves differently on another Bun, so a recording has to come from the pinned one.
 const bun = bunCheck(command, Bun.version, await pinnedBunVersion(repoRoot), values['any-bun'] === true);
 if (bun.refuse) {
@@ -147,6 +148,6 @@ if (command === 'record') {
   const build = values.build === undefined ? originalBuild() : commandBuild(values.build);
   const shape = values['http-shape'] && parseRemovalSpec(JSON.parse(await readFile(resolve(repoRoot, values['http-shape']), 'utf8')));
   if (values['http-shape'] && (!shape || !shape.headLengths)) throw new Error('--http-shape requires pinned settings HEAD cases');
-  const passed = await replay(build, values.scenario, values.report, values['http-jsonl'], shape ? shape.headLengths : undefined);
+  const passed = await replay(build, values.scenario, values.report, values['http-jsonl'], shape ? shape.headLengths : undefined, values['reload-jsonl']);
   process.exit(passed ? 0 : 1);
 }
