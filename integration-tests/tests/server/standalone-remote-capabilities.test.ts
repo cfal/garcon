@@ -381,7 +381,9 @@ async function assertProcessingProjections(fixture: IntegrationFixture, chatId: 
   const assistantTexts = snapshot.transcript.messages.flatMap(({ message }) =>
     message.type === 'assistant-message' ? [message.content] : []);
   expect(assistantTexts).toEqual(active ? [] : [WORKER_ANSWER]);
-  const processing: ChatProcessingSnapshotResult = { outcome: 'snapshot', chats: active ? [{ chatId, phase }] : [] };
+  const processing: ChatProcessingSnapshotResult = {
+    outcome: 'snapshot', chats: phase === null ? [] : [{ chatId, phase }],
+  };
   const pong = await client.ping();
   expect(pong.processing).toEqual(processing);
   const reconnect = await client.reconnectState([chatId]);
