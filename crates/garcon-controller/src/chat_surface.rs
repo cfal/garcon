@@ -164,6 +164,59 @@ pub(crate) struct TranscriptStorage {
     pub service: Rc<TranscriptLedgerService>,
 }
 
+pub(crate) async fn bootstrap_ledger_views(
+    store: &Rc<TranscriptLedgerStore>,
+    registry: &ChatRegistry,
+) -> ExecutorResult<()> {
+    use futures::{StreamExt, TryStreamExt, stream};
+    use garcon_base::{event_loop::yield_to_event_loop, log::create_logger};
+    use garcon_ledger::{
+        errors::LedgerError,
+        store::{LedgerAdmissionError, ProbeFailure},
+    };
+
+    const CONCURRENT_PROBES: usize = 4;
+    const PROBE_ATTEMPTS: usize = 3;
+
+    stream::iter(registry.list_chat_ids())
+        .map(|chat_id| async move {
+            let result = async {
+                let key = store.register_chat_key(chat_id.as_str())?;
+                let mut attempts = 1;
+                loop {
+                    match store.probe_existing_pinned(&key).await {
+                        Ok(_) => break Ok(()),
+                        Err(error)
+                            if error.is::<ProbeFailure>() && attempts < PROBE_ATTEMPTS =>
+                        {
+                            attempts += 1;
+                            yield_to_event_loop().await;
+                        }
+                        Err(error) => break Err(error),
+                    }
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                if matches!(
+                    error.downcast_ref(),
+                    Some(LedgerAdmissionError::Sealed)
+                ) {
+                    return Err(error);
+                }
+                if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
+                    create_logger("ledger:bootstrap").warn(&format!(
+                        "Could not observe the ledger for chat {chat_id}: {error}"
+                    ));
+                }
+            }
+            Ok(())
+        })
+        .buffer_unordered(CONCURRENT_PROBES)
+        .try_for_each(|()| std::future::ready(Ok(())))
+        .await
+}
+
 impl TranscriptStorage {
     // The registry and settings have loaded before the ledger root can be cleaned.
     async fn open(
