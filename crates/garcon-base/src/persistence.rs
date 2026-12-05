@@ -1,6 +1,6 @@
 //! Shutdown cancels admission to persistence, never an active lock owner.
 
-use std::{error::Error, future::Future, rc::Rc};
+use std::{error::Error, future::Future, sync::Arc};
 
 use garcon_contract::error_codes::ErrorCode;
 use tokio::sync::{Mutex, MutexGuard};
@@ -12,7 +12,7 @@ use tokio_util::{
 use crate::{domain_error::DomainError, keyed_lock::KeyedLock};
 
 #[derive(Clone, Default)]
-pub struct Persistence(Rc<State>);
+pub struct Persistence(Arc<State>);
 
 #[derive(Default)]
 struct State {
