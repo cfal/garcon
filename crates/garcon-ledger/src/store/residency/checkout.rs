@@ -44,6 +44,7 @@ pub(super) struct Checkout {
     phase: CheckoutPhase,
     was_deleting: bool,
     delete_after: Option<u64>,
+    prior_close_refused: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,7 +87,7 @@ impl Slot {
             || self.registration == Registration::Releasing
     }
 
-    fn settle_returning_checkout(&mut self) {
+    fn settle_checkout(&mut self, prior_close_refused: bool) {
         self.checkout = self.checkout.take().and_then(|checkout| {
             checkout.delete_after.map(|serial| Checkout {
                 serial,
@@ -94,6 +95,7 @@ impl Slot {
                 phase: CheckoutPhase::Reserved,
                 was_deleting: true,
                 delete_after: None,
+                prior_close_refused,
             })
         });
     }
@@ -108,11 +110,10 @@ impl Residency {
         let serial = self.next_serial();
         let slot = self.slot_mut(key)?;
         if let Some(checkout) = &mut slot.checkout {
-            if reason != CheckoutReason::Delete
-                || checkout.reason != CheckoutReason::StageBatch
-                || checkout.phase != (CheckoutPhase::Taken { has_entry: true })
-                || checkout.delete_after.is_some()
-            {
+            let may_join = checkout.reason == CheckoutReason::EvictIdle
+                || (checkout.reason == CheckoutReason::StageBatch
+                    && checkout.phase == (CheckoutPhase::Taken { has_entry: true }));
+            if reason != CheckoutReason::Delete || !may_join || checkout.delete_after.is_some() {
                 return Err(Admission::CheckoutBusy.into());
             }
             // Delete fences immediately, but the admitted batch still owns the writer.
@@ -124,6 +125,7 @@ impl Residency {
                 phase: CheckoutPhase::Reserved,
                 was_deleting: slot.deleting,
                 delete_after: None,
+                prior_close_refused: false,
             });
         }
         slot.deleting |= reason == CheckoutReason::Delete;
@@ -304,8 +306,8 @@ impl TranscriptLedgerStore {
         if checkout.phase != CheckoutPhase::Reserved {
             return Err(Admission::Retired.into());
         }
-        slot.deleting = checkout.was_deleting;
-        slot.checkout = None;
+        slot.deleting = checkout.was_deleting || checkout.delete_after.is_some();
+        slot.settle_checkout(false);
         residency.signal();
         Ok(())
     }
@@ -336,6 +338,12 @@ impl TranscriptLedgerStore {
                     }
                     .into()
                 },
+                |failure| failure.fenced(chat_id),
+            ));
+        }
+        if checkout.prior_close_refused {
+            return Err(slot.close_failure.as_ref().map_or_else(
+                || Admission::Retired.into(),
                 |failure| failure.fenced(chat_id),
             ));
         }
@@ -393,7 +401,7 @@ impl TranscriptLedgerStore {
         let slot = residency.slot_mut(&ticket.key)?;
         slot.update_view(&entry);
         slot.pins = Some(pins);
-        slot.settle_returning_checkout();
+        slot.settle_checkout(false);
         cache.entries.insert(ticket.key.chat_id.to_string(), entry);
         residency.signal();
         outcome
@@ -415,7 +423,7 @@ impl TranscriptLedgerStore {
             return Err(Admission::Retired.into());
         }
         slot.close_unknown = true;
-        slot.settle_returning_checkout();
+        slot.settle_checkout(false);
         let chat_id = ticket.key.chat_id.as_ref();
         let failure = SharedLedgerFailure::new(Box::new(failure));
         cache.open_failures.insert(chat_id.into(), failure.clone());
@@ -519,7 +527,7 @@ impl TranscriptLedgerStore {
         if result.is_ok() && reason == CheckoutReason::Delete {
             slot.checkout_mut(ticket)?.phase = CheckoutPhase::Closed;
         } else {
-            slot.checkout = None;
+            slot.settle_checkout(result.is_err() && !slot.close_unknown);
         }
         if prune_prospect {
             cache.open_failures.shift_remove(chat_id);
