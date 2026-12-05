@@ -16,7 +16,7 @@ import { defaultAgentIntegrations } from '../../../legacy/server/runtime/agents/
 import { ExecutionRuntime } from '../../../legacy/server/runtime/execution-runtime.js';
 import { withTimeout } from '../../support/deferred.js';
 import { remoteBackendsForTrace, type ExecutionBackend } from '../../support/execution-backend.js';
-import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
 import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
@@ -25,7 +25,7 @@ const native = process.env.GARCON_TEST_CONTROLLER === 'rust';
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const nativeController = process.env.GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY
   ?? join(repoRoot, 'target/release', process.platform === 'win32' ? 'garcon-controller.exe' : 'garcon-controller');
-const fixtureEnvironment = {
+const fixtureEnvironment: Pick<IntegrationFixtureOptions, 'serverEnvironment' | 'executorEnvironment'> = {
   serverEnvironment: native ? {} : {
     BUN_OPTIONS: '--preload ./integration-tests/support/reference-without-local-direct.ts',
   },
