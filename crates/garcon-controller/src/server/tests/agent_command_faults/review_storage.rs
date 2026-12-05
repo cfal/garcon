@@ -12,15 +12,22 @@ use garcon_base::workspace_lease::{
     AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME, WorkspaceLeaseOptions, acquire_workspace_lease,
 };
 use garcon_http::routes::pull_request_reviews_worker::{PullRequestReviewRoutes, ReviewRequest};
-use garcon_stores::pull_request_reviews::store::{
-    PullRequestReviewStore, ReviewStoreTestOptions, use_store_options_for_next_open,
+use garcon_stores::pull_request_reviews::{
+    database::NormalPayload,
+    store::{
+        PullRequestReviewStore, ReviewStoreTestOptions, StoredRepository,
+        use_store_options_for_next_open,
+    },
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
 
-use super::{super::ticket_exchange, transcript_publication::Browser, *};
+use super::{
+    super::ticket_exchange, http_runs::request_response_at, provider::HeldRun,
+    transcript_publication::Browser, *,
+};
 
 const REVIEW_ROOT: &str = "/pull-request-reviews";
 const REPOSITORY: &str = "repository-1";
@@ -42,22 +49,7 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     crate::workspace_version::open_workspace(&workspace)
         .await
         .unwrap();
-    let seed = Command::new("bun")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../garcon-stores/tests/pull_request_reviews_oracle.ts"
-            ),
-            "seed",
-        ])
-        .arg(&workspace)
-        .output()
-        .unwrap();
-    assert!(
-        seed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&seed.stderr)
-    );
+    seed_reviews(&workspace);
     let (release, released) = std::sync::mpsc::sync_channel(1);
     let (enter, entered) = oneshot::channel();
     let enter = Cell::new(Some(enter));
@@ -88,26 +80,11 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
         })),
         ..Default::default()
     });
+    // The initial scan of the seeded repository fails without a Local executor.
+    // Settle its invalidation before attaching the browsers for the later update.
     let controller = Controller::start_without_local(options).await.unwrap();
     let address = controller.address;
-    // The initial scan of the seeded repository fails without a Local executor.
-    // Its invalidation must precede the browsers used to witness the later update.
-    let mut boot = timeout(WAIT, async {
-        loop {
-            let response = ticket_exchange(address, "GET", REVIEW_ROOT, "").await;
-            assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
-            let snapshot: Value =
-                garcon_js::json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
-            let status = snapshot["repositories"][0]["scan"]["status"]
-                .as_str()
-                .unwrap();
-            if status != "ok" {
-                break snapshot;
-            }
-        }
-    })
-    .await
-    .expect("the initial review scan must settle before the browsers connect");
+    let mut boot = wait_for_boot_scan(&controller).await;
     let browsers = [
         Browser::connect(&controller).await,
         Browser::connect(&controller).await,
@@ -143,6 +120,46 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
     }
 }
 
+fn seed_reviews(workspace: &Path) {
+    let seed = Command::new("bun")
+        .args([
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../garcon-stores/tests/pull_request_reviews_oracle.ts"
+            ),
+            "seed",
+        ])
+        .arg(workspace)
+        .output()
+        .unwrap();
+    assert!(
+        seed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&seed.stderr)
+    );
+}
+
+async fn wait_for_boot_scan(controller: &Controller) -> Value {
+    timeout(WAIT, async {
+        loop {
+            let response = ticket_exchange(controller.address, "GET", REVIEW_ROOT, "").await;
+            assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+            let snapshot: Value =
+                garcon_js::json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            if snapshot["repositories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|repository| repository["scan"]["status"] != "ok")
+            {
+                break snapshot;
+            }
+        }
+    })
+    .await
+    .expect("the initial review scan must settle before the browsers connect")
+}
+
 fn committed(workspace: &Path) {
     let store = PullRequestReviewStore::open(workspace).unwrap();
     assert!(
@@ -153,6 +170,192 @@ fn committed(workspace: &Path) {
             .settings
             .auto_post
     );
+}
+
+fn seed_two_review_repositories(workspace: &Path, project: &str) -> String {
+    use garcon_contract::pull_request_reviews::PullRequestReviewNewChatTarget;
+
+    seed_reviews(workspace);
+    let store = PullRequestReviewStore::open(workspace).unwrap();
+    let seeded = store.require_repository(REPOSITORY).unwrap();
+    let mut repo = StoredRepository::from_repository(seeded.clone());
+    let PullRequestReviewNewChatTarget::NewChat(target) = &mut repo.input.target;
+    target.agent_id = AGENT.into();
+    target.model = MODEL.into();
+    target.project_path = project.into();
+    target.agent_settings_by_id = json!({(AGENT): settings()}).into();
+    store.update_repository(&repo).unwrap();
+    let pulls = store.pulls(REPOSITORY).unwrap();
+    repo.id = "repository-2".into();
+    repo.name_with_owner = "example/other".into();
+    repo.url = "https://github.com/example/other".into();
+    store
+        .insert_repository(&repo, &seeded.scan, &pulls)
+        .unwrap();
+    pulls[0].head_ref_oid.clone()
+}
+
+async fn launch_review(
+    controller: &Controller,
+    provider: &Provider,
+    repository: &str,
+) -> (String, HeldRun) {
+    let (start, started) = oneshot::channel();
+    provider.started_review.set(Some(start));
+    let (status, _, body) = request_response_at(
+        controller,
+        "POST",
+        "/fixture/api/v1/pull-request-reviews/runs",
+        &json!({"repositoryId": repository, "number": 7}).to_string(),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let response: Value = garcon_js::json::from_str(&body).unwrap();
+    let run = timeout(WAIT, started).await.unwrap().unwrap();
+    assert_eq!(response["run"]["chatId"], run.chat_id());
+    (response["run"]["id"].as_str().unwrap().to_owned(), run)
+}
+
+#[tokio::test]
+async fn two_review_permissions_and_the_attention_listener_progress_while_storage_is_held() {
+    use garcon_execution::listener_dispatch::ListenerWork;
+    use garcon_interface::producer::{
+        AgentFinalResponse, AgentProducerPermission, AgentTerminalPermission,
+    };
+    use garcon_ledger::service::TranscriptCommitEvent;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut options = config(root.path());
+            options.auth_disabled = true;
+            let project = root.path().to_str().unwrap().to_owned();
+            options.project_base_path.clone_from(&project);
+            let workspace = PathBuf::from(&options.workspace_dir);
+            std::fs::create_dir_all(&workspace).unwrap();
+            crate::workspace_version::open_workspace(&workspace).await.unwrap();
+            let head = seed_two_review_repositories(&workspace, &project);
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let (enter, entered) = oneshot::channel();
+            let entry = Cell::new(Some(enter));
+            let _hook = use_store_options_for_next_open(ReviewStoreTestOptions {
+                before_commit: Some(Box::new(move |tx| {
+                    if tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM review_runs WHERE state = 'needs-input')",
+                        [], |row| row.get::<_, bool>(0),
+                    )? && let Some(enter) = entry.take() {
+                        enter.send(()).unwrap();
+                        released.recv_timeout(WAIT)?;
+                    }
+                    Ok(())
+                })),
+                ..Default::default()
+            });
+            let provider = Rc::new(Provider::default());
+            let controller = Controller::start(options, Rc::new(Local::new(project, &provider)))
+                .await
+                .unwrap();
+            wait_for_boot_scan(&controller).await;
+            let mut first = Browser::connect(&controller).await;
+            let mut second = Browser::connect(&controller).await;
+            let (run_a, a) = launch_review(&controller, &provider, REPOSITORY).await;
+            let (run_b, b) = launch_review(&controller, &provider, "repository-2").await;
+            assert_eq!(provider.start_count.get(), 2);
+            let instance = http_runs::request(
+                &controller, "GET", &format!("queue?chatId={}", a.chat_id()), Value::Null,
+            ).await.2["control"]["serverInstanceId"].clone();
+
+            let chats = controller.chats();
+            let runtime = &chats.execution.runtime;
+            let attention = crate::attention_tracker::original_event_wiring::StartupAttentionProbe::attach(
+                true, &runtime.registry, &runtime.coordinator, &chats.registry(),
+            );
+            let observed = Rc::new(RefCell::new(Vec::new()));
+            let _audit = runtime.registry.subscribe_transcript_commits(Rc::new({
+                let (observed, a, b) = (observed.clone(), a.chat_id().to_owned(), b.chat_id().to_owned());
+                move |event| {
+                    let (chat_id, kind) = match event.as_ref() {
+                        TranscriptCommitEvent::Permission { chat_id, row, .. } => {
+                            (chat_id, row.data.kind())
+                        }
+                        TranscriptCommitEvent::RunEnded { chat_id, .. } => (chat_id, "run-ended"),
+                        _ => return ListenerWork::Synchronous(Ok(())),
+                    };
+                    if chat_id == &a || chat_id == &b {
+                        observed.borrow_mut().push((chat_id.clone(), kind));
+                    }
+                    ListenerWork::Synchronous(Ok(()))
+                }
+            }));
+            let reviews = controller.reviews();
+            let db = reviews.storage_for_test().db();
+            let mut normal = Vec::new();
+            for _ in 0..28 {
+                normal.push(db.reserve_settlement(NormalPayload::Small).await.unwrap());
+            }
+            let mut queued = std::pin::pin!(db.reserve_settlement(NormalPayload::Small));
+            assert!(futures::poll!(&mut queued).is_pending());
+            let occurrence = "synthetic-permission";
+            a.request_permission(occurrence).unwrap();
+            timeout(WAIT, entered).await.expect("the lifecycle write did not enter SQLite with all normal slots held").unwrap();
+            let ledger = &chats.execution.start_commands.transcript_service;
+            let chat_a = a.chat_id().to_owned();
+            let chat_b = b.chat_id().to_owned();
+            timeout(Duration::from_secs(4), async {
+                let (status, _, reply) = http_runs::request(
+                    &controller, "POST", "permissions/decision",
+                    json!({"clientRequestId":"review-decision","chatId":a.chat_id(),
+                        "permissionOccurrenceId":occurrence,"allow":true,"alwaysAllow":false,
+                        "control":{"serverInstanceId":instance,"chatId":a.chat_id(),"runId":a.run_id(),
+                            "permissionOccurrenceId":occurrence}
+                    }),
+                ).await;
+                assert_eq!(status, 200, "{reply}");
+                assert_eq!(reply["status"], "accepted");
+                b.request_permission(occurrence).unwrap();
+                b.permission(AgentProducerPermission::Terminal {
+                    lifecycle: AgentTerminalPermission::Expired { permission_occurrence_id: occurrence.into() },
+                }).unwrap();
+                ledger.drain_commit_notifications().await;
+                assert_eq!(attention.counts().1, 2, "Telegram did not observe both requested permissions");
+                for run in [a, b] {
+                    run.finish_with(Some(AgentFinalResponse::Text {
+                        text: format!("Reviewed commit: {head}"),
+                    })).unwrap();
+                }
+                ledger.drain_commit_notifications().await;
+                assert_eq!(observed.borrow().as_slice(), [
+                    (chat_a.clone(), "permission-requested"),
+                    (chat_a.clone(), "permission-resolved"),
+                    (chat_b.clone(), "permission-requested"),
+                    (chat_b.clone(), "permission-expired"),
+                    (chat_a.clone(), "run-ended"),
+                    (chat_b.clone(), "run-ended"),
+                ]);
+                let tickets = ticket_exchange(controller.address, "GET", "/tickets/bootstrap", "").await;
+                assert!(tickets.starts_with("HTTP/1.1 200 "), "{tickets}");
+                for (id, peer) in [("review-peer-a", &mut first), ("review-peer-b", &mut second)] {
+                    peer.send(json!({"type":"ws-ping","clientRequestId":id,"sentAt":0})).await;
+                    assert_eq!(peer.next_matching(&["ws-pong"]).await["clientRequestId"], id);
+                }
+            }).await.expect("the sequential transcript listeners and unrelated serving must finish before the review commit");
+            release.send(()).unwrap();
+            drop(normal);
+            timeout(WAIT, async {
+                loop {
+                    let req = ReviewRequest::testing();
+                    let a = reviews.run_detail(&req, &run_a).await.unwrap();
+                    let b = reviews.run_detail(&req, &run_b).await.unwrap();
+                    if a.run.state == garcon_contract::pull_request_reviews::PullRequestReviewRunState::Completed
+                        && b.run.state == a.run.state {
+                        break;
+                    }
+                }
+            }).await.expect("both held reviews must settle after release");
+            attention.stop_and_counts().await;
+            controller.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

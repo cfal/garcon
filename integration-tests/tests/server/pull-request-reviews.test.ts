@@ -11,9 +11,20 @@ import { withIntegrationFixture, type IntegrationFixture } from '../../support/i
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { waitForFileText } from '../../support/executor-bulk-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { withTimeout } from '../../support/deferred.js';
 
 const HEAD = 'a'.repeat(40);
 const NEXT_HEAD = 'b'.repeat(40);
+
+async function prepareGitHub(dirs: { root: string }): Promise<void> {
+  const bin = join(dirs.root, 'gh-bin');
+  await mkdir(bin);
+  await copyFile(new URL('../../../legacy/server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+  await chmod(join(bin, 'gh'), 0o755);
+  await symlink(process.execPath, join(bin, 'bun'));
+}
 
 async function latestRun(fixture: IntegrationFixture, until: (run: PullRequestReviewRun | null) => boolean, number = 7): Promise<PullRequestReviewRun | null> {
   const deadline = Date.now() + 30_000;
@@ -123,13 +134,72 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
     }, {
       executionBackend, projectRoots: 'separate',
       resolveServerEnvironment: dirs => ({ PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}` }),
-      prepareWorkspace: async dirs => {
-        const bin = join(dirs.root, 'gh-bin');
-        await mkdir(bin);
-        await copyFile(new URL('../../../legacy/server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
-        await chmod(join(bin, 'gh'), 0o755);
-        await symlink(process.execPath, join(bin, 'bun'));
-      },
+      prepareWorkspace: prepareGitHub,
     });
+  }, 90_000);
+}
+
+for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+  test(`a review leaves needs-input only after its real Claude permission settles (${executionBackend})`, async () => {
+    const environment = await startScriptedClaudeTestEnvironment();
+    const toolUseId = 'toolu_synthetic_review_permission';
+    const marker = 'review-permission-approved';
+    environment.model.scriptTurn([claudeToolUse(toolUseId, 'Bash', { command: `touch ${marker}` })]);
+    const continuation = environment.model.scriptHeldTurn([claudeText(`Reviewed commit: ${HEAD}`)]);
+    try {
+      await withIntegrationFixture(`review-permission-${executionBackend}`, async fixture => {
+        const project = fixture.executionDirs.project;
+        await initializeFixtureRepository(project);
+        await writeFile(join(project, 'gh-fixture.json'), JSON.stringify({
+          label: 'synthetic-worker', pulls: [{ number: 7, headRefOid: HEAD }],
+        }));
+        const connected = await fixture.client.post<PullRequestReviewMutationResponse>('/api/v1/pull-request-reviews/repositories', {
+          target: {
+            type: 'new-chat', executorId: fixture.client.executorId, agentId: 'claude', model: 'haiku', projectPath: project,
+            apiProviderId: null, modelEndpointId: null, modelProtocol: null, permissionMode: 'default', thinkingMode: 'low',
+            agentSettingsById: { claude: { ownerId: 'claude', schemaVersion: 1, values: {} } }, tags: [], preambleChoice: { mode: 'defaults' },
+          },
+          settings: { ...DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, autoPost: false, prompt: 'Inspect the synthetic pull request.' },
+        });
+        await fixture.client.post('/api/v1/pull-request-reviews/runs', { repositoryId: connected.snapshot.repositories[0].id, number: 7 });
+        const waiting = await latestRun(fixture, run => run?.state === 'needs-input');
+        expect(waiting?.state).toBe('needs-input');
+        expect(waiting?.chatId).toBeString();
+        const chatId = waiting!.chatId!;
+        const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
+        const permission = snapshot.transientFeed.rows.find(row => row.message.type === 'permission-request');
+        expect(permission).toBeDefined();
+        if (!permission) throw new Error('Needs-input review has no actionable permission.');
+        const control = {
+          serverInstanceId: snapshot.transientFeed.serverInstanceId, chatId, runId: permission.runId,
+          permissionOccurrenceId: permission.permissionOccurrenceId,
+        };
+        expect(await fixture.client.sendPermissionDecision({
+          clientRequestId: crypto.randomUUID(), chatId, permissionOccurrenceId: permission.permissionOccurrenceId,
+          allow: true, alwaysAllow: false, control,
+        })).toMatchObject({ status: 'accepted' });
+        const request = await withTimeout(continuation.requested, 10_000, () => 'Claude did not receive the review permission decision');
+        expect(request.body.messages).toEqual(expect.arrayContaining([expect.objectContaining({
+          role: 'user', content: expect.arrayContaining([expect.objectContaining({
+            type: 'tool_result', tool_use_id: toolUseId,
+          })]),
+        })]));
+        expect(await latestRun(fixture, run => run?.state === 'reviewing')).toMatchObject({ id: waiting!.id, state: 'reviewing' });
+        continuation.release();
+        expect(await latestRun(fixture, run => run?.state === 'completed')).toMatchObject({
+          id: waiting!.id, state: 'completed', reviewedSha: HEAD, post: { status: 'none' },
+        });
+        expect(await Bun.file(join(project, marker)).exists()).toBe(true);
+        environment.model.assertSettled();
+      }, {
+        executionBackend, projectRoots: 'separate',
+        serverEnvironment: environment.serverEnvironment,
+        resolveServerEnvironment: dirs => ({ PATH: `${join(dirs.root, 'gh-bin')}:${process.env.PATH}` }),
+        prepareWorkspace: prepareGitHub,
+      });
+    } finally {
+      continuation.release();
+      environment.dispose();
+    }
   }, 90_000);
 }
