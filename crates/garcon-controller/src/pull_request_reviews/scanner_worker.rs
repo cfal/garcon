@@ -40,6 +40,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{GhServiceSource, storage::ReviewStorage};
 
+#[cfg(test)]
+mod tests;
+
 const TICK: Duration = Duration::from_secs(30);
 const SCAN_INTERVAL_MS: i64 = PULL_REQUEST_REVIEW_SCAN_INTERVAL_MINUTES as i64 * 60_000;
 const MAX_CONCURRENT_SCANS: usize = 4;

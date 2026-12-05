@@ -3,9 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    future::Future,
     rc::Rc,
-    task::{Context, Waker},
     time::Duration,
 };
 
@@ -31,14 +29,13 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::super::{
-    poster::PullRequestReviewPoster,
-    runner::{PullRequestReviewRunner, PullRequestReviewRunnerDeps},
-    service::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
+    poster_worker::{PostAuthority, PullRequestReviewPoster},
+    service_worker::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
     test_support::*,
 };
 use super::{
-    DAY_MS, MAX_CONCURRENT_SCANS, PullRequestReviewScanner, PullRequestReviewScannerDeps,
-    ReviewScanRunner, SCAN_INTERVAL_MS, TICK,
+    CancellationToken, DAY_MS, MAX_CONCURRENT_SCANS, NormalPayload, PullRequestReviewScanner,
+    PullRequestReviewScannerDeps, ReviewStorage, SCAN_INTERVAL_MS, TICK,
 };
 
 const REPOSITORY: &str = "repository";
@@ -84,7 +81,7 @@ fn stored_run(id: &str) -> StoredRun {
 }
 
 fn repositories(
-    store: Rc<PullRequestReviewStore>,
+    store: Rc<ReviewStorage>,
     scanner: Rc<PullRequestReviewScanner>,
     clock: Rc<ManualClock>,
 ) -> PullRequestReviewRepositories {
@@ -94,50 +91,20 @@ fn repositories(
         unused(),
         unused(),
     ))));
-    let tasks = TrackedTasks::default();
-    let changed: Rc<dyn Fn()> = Rc::new(|| {});
     let poster = Rc::new(PullRequestReviewPoster::new(
         store.clone(),
         executors.clone(),
-        changed.clone(),
         clock.clone(),
-        tasks.clone(),
     ));
-    let turns = ledger(clock.clone());
-    let runner = Rc::new(PullRequestReviewRunner::new(PullRequestReviewRunnerDeps {
-        store: store.clone(),
-        poster: poster.clone(),
-        commands: Commands::new(turns.clone()),
-        turns,
-        changed: changed.clone(),
-        clock: clock.clone(),
-        tasks,
-    }));
     PullRequestReviewRepositories::new(PullRequestReviewRepositoriesDeps {
         store,
         executors,
         host: Host::new(),
         scanner,
         poster,
-        runner,
         retain_executor_references: None,
-        changed,
         clock,
     })
-}
-
-#[derive(Default)]
-struct ScanRunner(RefCell<Vec<String>>);
-
-impl ReviewScanRunner for ScanRunner {
-    fn enqueue_automatic(&self, _: &str, pull: &PullRequestSummary) -> ExecutorResult<()> {
-        self.0.borrow_mut().push(pull.head_ref_oid.clone());
-        Ok(())
-    }
-
-    fn pump(self: Rc<Self>) -> ExecutorResult<()> {
-        Ok(())
-    }
 }
 
 fn scan_pull(head: &str) -> PullRequestSummary {
@@ -145,10 +112,9 @@ fn scan_pull(head: &str) -> PullRequestSummary {
 }
 
 fn scanner(
-    store: Rc<PullRequestReviewStore>,
-    runner: Rc<ScanRunner>,
+    store: Rc<ReviewStorage>,
     archive: Rc<Archive>,
-    clock: Rc<ManualClock>,
+    clock: Rc<dyn Clock>,
     read: Answer<ListPullRequestsRequest, PullRequestListResult>,
 ) -> Rc<PullRequestReviewScanner> {
     Rc::new(PullRequestReviewScanner::new(
@@ -160,50 +126,53 @@ fn scanner(
                 unused(),
                 unused(),
             )))),
-            runner,
+            pump: Rc::new(|| {}),
             archive,
             clock,
-            changed: Rc::new(|| {}),
             tasks: TrackedTasks::default(),
         },
     ))
 }
 
+fn seed(workspace: &std::path::Path) -> PullRequestReviewStore {
+    let store = PullRequestReviewStore::open(workspace).unwrap();
+    store
+        .insert_repository(
+            &stored_repository(
+                REPOSITORY,
+                "acme/app",
+                "https://github.com/acme/app",
+                "/work/app",
+                &json!({"autoReview": true, "debounceMinutes": 0}),
+            ),
+            &scan(None),
+            &[scan_pull(HEAD)],
+        )
+        .unwrap();
+    let run = stored_run(RUN);
+    store.insert_run(&run).unwrap();
+    store
+}
+
 struct Fixture {
-    root: tempfile::TempDir,
-    store: Rc<PullRequestReviewStore>,
+    store: Rc<ReviewStorage>,
     clock: Rc<ManualClock>,
     archive: Rc<Archive>,
-    runner: Rc<ScanRunner>,
     run: StoredRun,
+    root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let store = Rc::new(PullRequestReviewStore::open(root.path()).unwrap());
-        store
-            .insert_repository(
-                &stored_repository(
-                    REPOSITORY,
-                    "acme/app",
-                    "https://github.com/acme/app",
-                    "/work/app",
-                    &json!({"autoReview": true, "debounceMinutes": 0}),
-                ),
-                &scan(None),
-                &[scan_pull(HEAD)],
-            )
-            .unwrap();
-        let run = stored_run(RUN);
-        store.insert_run(&run).unwrap();
+        drop(seed(root.path()));
+        let store = ReviewStorage::open(root.path(), MARCH).await.unwrap();
         Self {
             root,
             store,
-            run,
+            run: stored_run(RUN),
             clock: Rc::new(ManualClock::new(MARCH)),
             archive: Archive::new(),
-            runner: Rc::new(ScanRunner::default()),
         }
     }
 
@@ -213,24 +182,57 @@ impl Fixture {
     ) -> Rc<PullRequestReviewScanner> {
         scanner(
             self.store.clone(),
-            self.runner.clone(),
             self.archive.clone(),
             self.clock.clone(),
             read,
         )
     }
 
-    fn repository(&self, id: &str) -> PullRequestReviewRepository {
-        self.store.get_repository(id).unwrap().unwrap()
-    }
-
-    fn current_run(&self, id: &str) -> Option<StoredRun> {
-        self.store.get_run(id).unwrap().map(|detail| detail.run)
-    }
-
-    fn edit(&self, change: impl FnOnce(&mut StoredRun)) {
+    async fn read<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+    ) -> T {
         self.store
-            .update_run(
+            .db()
+            .reserve_settlement(NormalPayload::Small)
+            .await
+            .unwrap()
+            .read(job)
+            .unwrap()
+            .await
+            .unwrap()
+    }
+
+    async fn write<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&PullRequestReviewStore) -> ExecutorResult<T> + Send + 'static,
+    ) -> T {
+        self.store
+            .db()
+            .reserve_settlement(NormalPayload::Small)
+            .await
+            .unwrap()
+            .write(job)
+            .unwrap()
+            .await
+            .unwrap()
+    }
+
+    async fn repository(&self, id: &str) -> PullRequestReviewRepository {
+        let id = id.to_owned();
+        self.read(move |store| store.get_repository(&id))
+            .await
+            .unwrap()
+    }
+
+    async fn current_run(&self, id: &str) -> Option<StoredRun> {
+        let id = id.to_owned();
+        self.read(move |store| store.run(&id)).await
+    }
+
+    async fn edit(&self, change: impl FnOnce(&mut StoredRun) + Send + 'static) {
+        self.write(move |store| {
+            store.update_run(
                 RUN,
                 |mut run| {
                     change(&mut run);
@@ -238,35 +240,66 @@ impl Fixture {
                 },
                 None,
             )
-            .unwrap();
+        })
+        .await;
     }
 
-    fn second_run(&self) {
+    async fn second_run(&self) {
         let mut run = self.run.clone();
         run.id = SECOND.into();
         run.payload.chat_id = Some("second-chat".into());
-        self.store.insert_run(&run).unwrap();
+        self.write(move |store| store.insert_run(&run)).await;
     }
 
-    fn insert_repository(&self, repository: &StoredRepository) {
+    async fn insert_repository(&self, repository: StoredRepository) {
         let mut pending = scan(None);
         pending.status = ScanStatus::Pending;
-        self.store
-            .insert_repository(repository, &pending, &[])
-            .unwrap();
+        self.write(move |store| store.insert_repository(&repository, &pending, &[]))
+            .await;
     }
 
-    fn head(&self, repository: &str) -> Option<String> {
-        self.store
-            .pulls(repository)
-            .unwrap()
+    async fn head(&self, repository: &str) -> Option<String> {
+        let repository = repository.to_owned();
+        self.read(move |store| store.pulls(&repository))
+            .await
             .first()
             .map(|pull| pull.head_ref_oid.clone())
+    }
+
+    async fn close_pull(&self) {
+        let at = self.at();
+        self.write(move |store| store.record_scan(REPOSITORY, &scan(Some(&at)), Some(&[])))
+            .await;
     }
 
     fn at(&self) -> String {
         to_iso_string(self.clock.now_ms()).unwrap()
     }
+}
+
+async fn refresh(scanning: &Rc<PullRequestReviewScanner>, repository: Option<&str>) {
+    scanning
+        .request_scan(&CancellationToken::new(), || Ok(()), repository)
+        .await
+        .unwrap();
+}
+
+async fn until_async(mut condition: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !condition().await {}
+    })
+    .await
+    .expect("the review scan condition was not reached");
+}
+
+async fn until(mut condition: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !condition() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the review scan condition was not reached");
 }
 
 fn list(pulls: Vec<PullRequestSummary>) -> PullRequestListResult {
@@ -286,9 +319,9 @@ fn for_checkout(id: &str) -> StoredRepository {
 #[tokio::test]
 async fn scans_and_refreshes_a_healthy_repository_while_another_repository_read_is_deferred() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let healthy = for_checkout("healthy");
-        fixture.insert_repository(&healthy);
+        fixture.insert_repository(healthy.clone()).await;
         let (read, pending) = deferred();
         let healthy_reads = Rc::new(Cell::new(0));
         let deferred_reads = Rc::new(Cell::new(0));
@@ -317,12 +350,20 @@ async fn scans_and_refreshes_a_healthy_repository_while_another_repository_read_
             })
         });
         scanning.start();
-        until(|| fixture.repository(&healthy.id).scan.status == ScanStatus::Ok).await;
+        until_async(async || fixture.repository(&healthy.id).await.scan.status == ScanStatus::Ok)
+            .await;
         assert_eq!(deferred_reads.get(), 1);
-        assert!(fixture.repository(REPOSITORY).scan.scanned_at.is_none());
+        assert!(
+            fixture
+                .repository(REPOSITORY)
+                .await
+                .scan
+                .scanned_at
+                .is_none()
+        );
         fixture.clock.advance(1);
-        scanning.request_scan(Some(&healthy.id)).unwrap();
-        until(|| fixture.head(&healthy.id).as_deref() == Some(NEXT_HEAD)).await;
+        refresh(&scanning, Some(&healthy.id)).await;
+        until_async(async || fixture.head(&healthy.id).await.as_deref() == Some(NEXT_HEAD)).await;
         assert_eq!(healthy_reads.get(), 2);
         assert_eq!(deferred_reads.get(), 1);
         scanning.stop();
@@ -335,24 +376,27 @@ async fn scans_and_refreshes_a_healthy_repository_while_another_repository_read_
 #[tokio::test]
 async fn rejects_a_checkout_retargeted_to_the_same_owner_and_repository_on_a_different_host() {
     on_local_set(async {
-        let fixture = Fixture::new();
-        let before = fixture.repository(REPOSITORY);
+        let fixture = Fixture::new().await;
+        let before = fixture.repository(REPOSITORY).await;
         let scanning = fixture.scanner(resolve(list_result(
             vec![scan_pull(NEXT_HEAD)],
             "acme/app",
             "https://git.example.invalid/acme/app",
         )));
         scanning.start();
-        until(|| {
-            fixture.repository(REPOSITORY).scan.status == ScanStatus::Failed
-                || fixture.repository(REPOSITORY).url != before.url
+        until_async(async || {
+            fixture.repository(REPOSITORY).await.scan.status == ScanStatus::Failed
+                || fixture.repository(REPOSITORY).await.url != before.url
         })
         .await;
-        let after = fixture.repository(REPOSITORY);
+        let after = fixture.repository(REPOSITORY).await;
         assert_eq!(after.url, before.url);
         assert_eq!(after.scan.status, ScanStatus::Failed);
-        assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
-        assert_eq!(fixture.current_run(RUN).unwrap().state, State::Completed);
+        assert_eq!(fixture.head(REPOSITORY).await.as_deref(), Some(HEAD));
+        assert_eq!(
+            fixture.current_run(RUN).await.unwrap().state,
+            State::Completed
+        );
         scanning.stop();
     })
     .await;
@@ -394,9 +438,11 @@ impl PendingReads {
 #[tokio::test]
 async fn bounds_repository_scans_and_coalesces_repeated_refreshes_of_an_in_flight_repository() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         for index in 1..6 {
-            fixture.insert_repository(&for_checkout(&format!("app-{index}")));
+            fixture
+                .insert_repository(for_checkout(&format!("app-{index}")))
+                .await;
         }
         let reads = Rc::new(PendingReads {
             pending: RefCell::default(),
@@ -428,8 +474,8 @@ async fn bounds_repository_scans_and_coalesces_repeated_refreshes_of_an_in_fligh
         });
         scanning.start();
         until(|| reads.pending.borrow().len() == 4).await;
-        scanning.request_scan(Some(REPOSITORY)).unwrap();
-        scanning.request_scan(Some(REPOSITORY)).unwrap();
+        refresh(&scanning, Some(REPOSITORY)).await;
+        refresh(&scanning, Some(REPOSITORY)).await;
         assert_eq!(reads.count("app"), 1);
         assert_eq!(reads.pending.borrow()[0].0, "app");
         reads.release(0);
@@ -493,22 +539,30 @@ async fn archival_started(gate: &Gate) {
 #[tokio::test]
 async fn captures_the_scan_revision_before_the_caller_edits_a_run() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let HeldScan {
             scanning,
             pending,
             reads,
         } = first_list_held(&fixture, list(vec![scan_pull(HEAD)]));
         scanning.start();
-        fixture.edit(|run| run.payload.message = Some("Changed after scan admission".into()));
+        tokio::time::timeout(Duration::from_secs(5), pending.started())
+            .await
+            .unwrap();
+        fixture
+            .edit(|run| run.payload.message = Some("Changed after scan admission".into()))
+            .await;
         pending.release(scoped(list(vec![scan_pull(NEXT_HEAD)])));
-        until(|| reads.get() == 2 || fixture.head(REPOSITORY).as_deref() == Some(NEXT_HEAD)).await;
+        until_async(async || {
+            reads.get() == 2 || fixture.head(REPOSITORY).await.as_deref() == Some(NEXT_HEAD)
+        })
+        .await;
         assert_eq!(
             reads.get(),
             2,
             "the first result must be discarded and read again"
         );
-        assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
+        assert_eq!(fixture.head(REPOSITORY).await.as_deref(), Some(HEAD));
         scanning.stop();
         scanning.deps.tasks.close();
         scanning.deps.tasks.wait().await;
@@ -519,9 +573,11 @@ async fn captures_the_scan_revision_before_the_caller_edits_a_run() {
 #[tokio::test]
 async fn refills_scan_slots_after_ready_failures_outside_the_eager_scan_poll() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         for index in 0..MAX_CONCURRENT_SCANS {
-            fixture.insert_repository(&for_checkout(&format!("repo-{index}")));
+            fixture
+                .insert_repository(for_checkout(&format!("repo-{index}")))
+                .await;
         }
         let reads = Rc::new(Cell::new(0));
         let scanning = fixture.scanner({
@@ -533,7 +589,6 @@ async fn refills_scan_slots_after_ready_failures_outside_the_eager_scan_poll() {
         });
 
         scanning.start();
-        assert_eq!(reads.get(), MAX_CONCURRENT_SCANS);
         until(|| reads.get() == MAX_CONCURRENT_SCANS + 1).await;
         scanning.stop();
         scanning.deps.tasks.close();
@@ -546,8 +601,8 @@ async fn refills_scan_slots_after_ready_failures_outside_the_eager_scan_poll() {
 async fn a_panicked_scan_releases_its_slot_and_scans_again_only_on_request() {
     const FAULT: &str = "pull_request_reviews.test.list";
     on_local_set(async {
-        let fixture = Fixture::new();
-        fixture.insert_repository(&for_checkout("other"));
+        let fixture = Fixture::new().await;
+        fixture.insert_repository(for_checkout("other")).await;
         let reads = Rc::new(RefCell::new(Vec::<String>::new()));
         let scanning = fixture.scanner({
             let reads = reads.clone();
@@ -570,20 +625,17 @@ async fn a_panicked_scan_releases_its_slot_and_scans_again_only_on_request() {
                 })
             })
         });
-        {
-            let _fault = test_fault::arm_once(FAULT);
-            scanning.start();
-        }
-        until(|| scanning.state.borrow().scanning.is_empty()).await;
-        settle().await;
+        let _fault = test_fault::arm_once(FAULT);
+        scanning.start();
+        until(|| reads.borrow().len() == 2 && scanning.state.borrow().scanning.is_empty()).await;
         let mut scanned = reads.borrow().clone();
         scanned.sort();
         assert_eq!(scanned, ["/work/app", "/work/other"]);
-        assert_eq!(fixture.head("other").as_deref(), Some(NEXT_HEAD));
-        assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
+        assert_eq!(fixture.head("other").await.as_deref(), Some(NEXT_HEAD));
+        assert_eq!(fixture.head(REPOSITORY).await.as_deref(), Some(HEAD));
 
-        scanning.request_scan(Some(REPOSITORY)).unwrap();
-        until(|| fixture.head(REPOSITORY).as_deref() == Some(NEXT_HEAD)).await;
+        refresh(&scanning, Some(REPOSITORY)).await;
+        until_async(async || fixture.head(REPOSITORY).await.as_deref() == Some(NEXT_HEAD)).await;
         assert_eq!(reads.borrow().len(), 3);
         scanning.stop();
         scanning.deps.tasks.close();
@@ -597,22 +649,7 @@ fn scanner_with_clock(
     read: Answer<ListPullRequestsRequest, PullRequestListResult>,
     clock: Rc<dyn Clock>,
 ) -> Rc<PullRequestReviewScanner> {
-    Rc::new(PullRequestReviewScanner::new(
-        PullRequestReviewScannerDeps {
-            store: fixture.store.clone(),
-            executors: Rc::new(Executors(Rc::new(Gh::new(
-                read,
-                unused(),
-                unused(),
-                unused(),
-            )))),
-            runner: fixture.runner.clone(),
-            archive: fixture.archive.clone(),
-            clock,
-            changed: Rc::new(|| {}),
-            tasks: TrackedTasks::default(),
-        },
-    ))
+    scanner(fixture.store.clone(), fixture.archive.clone(), clock, read)
 }
 
 #[tokio::test]
@@ -634,7 +671,7 @@ async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
     }
 
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let reads = Rc::new(Cell::new(0));
         let read: Answer<ListPullRequestsRequest, PullRequestListResult> = {
             let reads = reads.clone();
@@ -645,11 +682,13 @@ async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
         };
         // The first read is the pass's time and the second the repository's attempt time.
         let clock = Rc::new(CountdownClock(fixture.clock.clone(), Cell::new(2)));
+        let invoked = clock.clone();
         let scanning = scanner_with_clock(&fixture, read, clock);
         scanning.start();
+        until(|| invoked.1.get() == 0 && !scanning.dispatching.get()).await;
         assert!(scanning.state.borrow().scanning.is_empty());
         assert_eq!(reads.get(), 0);
-        scanning.request_scan(Some(REPOSITORY)).unwrap();
+        refresh(&scanning, Some(REPOSITORY)).await;
         until(|| reads.get() == 1 && scanning.state.borrow().scanning.is_empty()).await;
         scanning.stop();
         scanning.deps.tasks.close();
@@ -660,21 +699,22 @@ async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
 
 #[tokio::test]
 async fn dropped_scan_and_maintenance_tasks_release_their_claims() {
-    let fixture = Fixture::new();
-    fixture.second_run();
-    fixture
-        .store
-        .record_scan(REPOSITORY, &scan(Some(&fixture.at())), Some(&[]))
-        .unwrap();
-    let held = fixture.archive.gated(None);
-    let (read, _pending) = deferred();
-    let scanning = fixture.scanner(read);
     let tasks = tokio::task::LocalSet::new();
-    tasks
+    let (fixture, scanning) = tasks
         .run_until(async {
+            let fixture = Fixture::new().await;
+            fixture.second_run().await;
+            fixture.close_pull().await;
+            let held = fixture.archive.gated(None);
+            let (read, pending) = deferred();
+            let scanning = fixture.scanner(read);
             scanning.start();
             scanning.request_maintenance(REPOSITORY, fixture.at());
             archival_started(&held).await;
+            tokio::time::timeout(Duration::from_secs(5), pending.started())
+                .await
+                .unwrap();
+            (fixture, scanning)
         })
         .await;
     {
@@ -683,24 +723,31 @@ async fn dropped_scan_and_maintenance_tasks_release_their_claims() {
         assert!(state.maintaining.contains(REPOSITORY));
     }
     drop(tasks);
-    let state = scanning.state.borrow();
-    assert!(state.scanning.is_empty());
-    assert!(state.maintaining.is_empty());
+    assert!(scanning.state.borrow().scanning.is_empty());
+    assert!(scanning.state.borrow().maintaining.is_empty());
+    fixture.store.close_blocking();
 }
 
-#[tokio::test(start_paused = true)]
+async fn advance_time(duration: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(duration).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
 async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
     const FAULT: &str = "pull_request_reviews.test.clock";
-    struct FaultClock(Rc<ManualClock>);
+    struct FaultClock(Rc<ManualClock>, Cell<usize>);
     impl Clock for FaultClock {
         fn now_ms(&self) -> i64 {
+            self.1.set(self.1.get() + 1);
             test_fault::maybe_panic(FAULT);
             self.0.now_ms()
         }
     }
 
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let reads = Rc::new(Cell::new(0));
         let read: Answer<ListPullRequestsRequest, PullRequestListResult> = {
             let reads = reads.clone();
@@ -709,20 +756,21 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
                 Box::pin(async { scoped(list(vec![scan_pull(HEAD)])) })
             })
         };
-        let scanning =
-            scanner_with_clock(&fixture, read, Rc::new(FaultClock(fixture.clock.clone())));
+        let clock = Rc::new(FaultClock(fixture.clock.clone(), Cell::new(0)));
+        let scanning = scanner_with_clock(&fixture, read, clock.clone());
         scanning.start();
-        until(|| scanning.state.borrow().scanning.is_empty()).await;
+        until(|| reads.get() == 1 && scanning.state.borrow().scanning.is_empty()).await;
         assert_eq!(reads.get(), 1);
 
         fixture.clock.advance(SCAN_INTERVAL_MS);
         {
+            let calls = clock.1.get();
             let _fault = test_fault::arm_once(FAULT);
-            tokio::time::advance(TICK).await;
-            settle().await;
+            advance_time(TICK).await;
+            until(|| clock.1.get() > calls && !scanning.dispatching.get()).await;
         }
         assert_eq!(reads.get(), 1);
-        tokio::time::advance(TICK).await;
+        advance_time(TICK).await;
         until(|| reads.get() == 2).await;
         scanning.stop();
         scanning.deps.tasks.close();
@@ -735,25 +783,34 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
 async fn a_panicked_history_maintenance_releases_the_repository_for_the_next_request() {
     const FAULT: &str = "pull_request_reviews.test.archive";
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         fixture.archive.once(|_| {
             test_fault::maybe_panic(FAULT);
             Box::pin(async { Ok(()) })
         });
         let retry = fixture.archive.gated(None);
         let scanning = fixture.scanner(resolve(list(Vec::new())));
-        {
-            let _fault = test_fault::arm_once(FAULT);
-            scanning.start();
-        }
-        until(|| scanning.state.borrow().maintaining.is_empty()).await;
+        let _fault = test_fault::arm_once(FAULT);
+        scanning.start();
+        until(|| {
+            !fixture.archive.calls.borrow().is_empty()
+                && scanning.state.borrow().maintaining.is_empty()
+        })
+        .await;
         assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
-        assert!(!fixture.current_run(RUN).unwrap().payload.chat_archived);
+        assert!(
+            !fixture
+                .current_run(RUN)
+                .await
+                .unwrap()
+                .payload
+                .chat_archived
+        );
         fixture.clock.advance(31 * DAY_MS);
-        scanning.request_scan(None).unwrap();
+        refresh(&scanning, None).await;
         archival_started(&retry).await;
         retry.release();
-        until(|| fixture.current_run(RUN).is_none()).await;
+        until_async(async || fixture.current_run(RUN).await.is_none()).await;
         assert_eq!(*fixture.archive.calls.borrow(), [CHAT, CHAT]);
         scanning.stop();
         scanning.deps.tasks.close();
@@ -763,20 +820,25 @@ async fn a_panicked_history_maintenance_releases_the_repository_for_the_next_req
 }
 
 #[tokio::test]
-async fn enters_the_first_archive_before_maintenance_returns() {
+async fn stops_before_a_second_archive_when_maintenance_is_already_in_flight() {
     on_local_set(async {
-        let fixture = Fixture::new();
-        fixture.second_run();
-        fixture
-            .store
-            .record_scan(REPOSITORY, &scan(Some(&fixture.at())), Some(&[]))
-            .unwrap();
+        let fixture = Fixture::new().await;
+        fixture.second_run().await;
+        fixture.close_pull().await;
         let held = fixture.archive.gated(None);
         let scanning = fixture.scanner(unused());
         scanning.state.borrow_mut().timer = Some(tokio_util::sync::CancellationToken::new());
         scanning.request_maintenance(REPOSITORY, fixture.at());
+        archival_started(&held).await;
         assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
-        assert!(!fixture.current_run(RUN).unwrap().payload.chat_archived);
+        assert!(
+            !fixture
+                .current_run(RUN)
+                .await
+                .unwrap()
+                .payload
+                .chat_archived
+        );
         scanning.stop();
         held.release();
         scanning.deps.tasks.close();
@@ -789,11 +851,13 @@ async fn enters_the_first_archive_before_maintenance_returns() {
 #[tokio::test]
 async fn discards_a_pending_old_head_list_when_a_review_settles_during_the_read() {
     on_local_set(async {
-        let fixture = Fixture::new();
-        fixture.edit(|run| {
-            run.state = State::Reviewing;
-            run.payload.reviewed_sha = None;
-        });
+        let fixture = Fixture::new().await;
+        fixture
+            .edit(|run| {
+                run.state = State::Reviewing;
+                run.payload.reviewed_sha = None;
+            })
+            .await;
         let HeldScan {
             scanning,
             pending,
@@ -801,18 +865,28 @@ async fn discards_a_pending_old_head_list_when_a_review_settles_during_the_read(
         } = first_list_held(&fixture, list(vec![scan_pull(NEXT_HEAD)]));
         scanning.start();
         until(|| reads.get() == 1).await;
-        fixture.edit(|run| {
-            run.state = State::Completed;
-            run.payload.reviewed_sha = Some(NEXT_HEAD.into());
-        });
+        fixture
+            .edit(|run| {
+                run.state = State::Completed;
+                run.payload.reviewed_sha = Some(NEXT_HEAD.into());
+            })
+            .await;
         pending.release(scoped(list(vec![scan_pull(HEAD)])));
-        until(|| {
-            fixture.head(REPOSITORY).as_deref() == Some(NEXT_HEAD)
-                || fixture.current_run(RUN).unwrap().state == State::Outdated
+        until_async(async || {
+            fixture.head(REPOSITORY).await.as_deref() == Some(NEXT_HEAD)
+                || fixture.current_run(RUN).await.unwrap().state == State::Outdated
         })
         .await;
-        assert_eq!(fixture.current_run(RUN).unwrap().state, State::Completed);
-        assert!(fixture.runner.0.borrow().is_empty());
+        assert_eq!(
+            fixture.current_run(RUN).await.unwrap().state,
+            State::Completed
+        );
+        assert!(
+            fixture
+                .read(PullRequestReviewStore::active_runs)
+                .await
+                .is_empty()
+        );
         assert_eq!(reads.get(), 2);
         scanning.stop();
     })
@@ -822,24 +896,38 @@ async fn discards_a_pending_old_head_list_when_a_review_settles_during_the_read(
 #[tokio::test]
 async fn retains_an_old_review_until_closure_retention_elapses_and_archival_succeeds() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let first = fixture.archive.gated(Some("Transient archive failure"));
         let retry = fixture.archive.gated(None);
         let scanning = fixture.scanner(resolve(list(Vec::new())));
         scanning.start();
         archival_started(&first).await;
-        assert!(!fixture.current_run(RUN).unwrap().payload.chat_archived);
+        assert!(
+            !fixture
+                .current_run(RUN)
+                .await
+                .unwrap()
+                .payload
+                .chat_archived
+        );
         first.release();
         settle().await;
         fixture.clock.advance(31 * DAY_MS);
-        scanning.request_scan(None).unwrap();
+        refresh(&scanning, None).await;
         archival_started(&retry).await;
-        assert!(!fixture.current_run(RUN).unwrap().payload.chat_archived);
+        assert!(
+            !fixture
+                .current_run(RUN)
+                .await
+                .unwrap()
+                .payload
+                .chat_archived
+        );
         retry.release();
-        until(|| fixture.current_run(RUN).is_none()).await;
+        until_async(async || fixture.current_run(RUN).await.is_none()).await;
         assert_eq!(*fixture.archive.calls.borrow(), [CHAT, CHAT]);
         scanning.stop();
-        fixture.store.close();
+        fixture.store.close().await;
         let reopened = PullRequestReviewStore::open(fixture.root.path()).unwrap();
         assert!(reopened.get_run(RUN).unwrap().is_none());
     })
@@ -849,7 +937,7 @@ async fn retains_an_old_review_until_closure_retention_elapses_and_archival_succ
 #[tokio::test]
 async fn reopening_a_pull_request_resets_its_closure_retention() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let pulls = Rc::new(RefCell::new(Vec::new()));
         let scanning = fixture.scanner({
             let pulls = pulls.clone();
@@ -859,26 +947,40 @@ async fn reopening_a_pull_request_resets_its_closure_retention() {
             })
         });
         scanning.start();
-        until(|| fixture.current_run(RUN).unwrap().payload.chat_archived).await;
-        fixture.clock.advance(29 * DAY_MS);
-        *pulls.borrow_mut() = vec![scan_pull(HEAD)];
-        scanning.request_scan(None).unwrap();
-        until(|| fixture.head(REPOSITORY).is_some()).await;
-        fixture.clock.advance(2 * DAY_MS);
-        pulls.borrow_mut().clear();
-        scanning.request_scan(None).unwrap();
-        until(|| fixture.head(REPOSITORY).is_none()).await;
-        assert!(fixture.current_run(RUN).is_some());
-        fixture.clock.advance(29 * DAY_MS);
-        scanning.request_scan(None).unwrap();
-        until(|| {
-            fixture.repository(REPOSITORY).scan.scanned_at.as_deref() == Some(fixture.at().as_str())
+        until_async(async || {
+            fixture
+                .current_run(RUN)
+                .await
+                .unwrap()
+                .payload
+                .chat_archived
         })
         .await;
-        assert!(fixture.current_run(RUN).is_some());
+        fixture.clock.advance(29 * DAY_MS);
+        *pulls.borrow_mut() = vec![scan_pull(HEAD)];
+        refresh(&scanning, None).await;
+        until_async(async || fixture.head(REPOSITORY).await.is_some()).await;
         fixture.clock.advance(2 * DAY_MS);
-        scanning.request_scan(None).unwrap();
-        until(|| fixture.current_run(RUN).is_none()).await;
+        pulls.borrow_mut().clear();
+        refresh(&scanning, None).await;
+        until_async(async || fixture.head(REPOSITORY).await.is_none()).await;
+        assert!(fixture.current_run(RUN).await.is_some());
+        fixture.clock.advance(29 * DAY_MS);
+        refresh(&scanning, None).await;
+        until_async(async || {
+            fixture
+                .repository(REPOSITORY)
+                .await
+                .scan
+                .scanned_at
+                .as_deref()
+                == Some(fixture.at().as_str())
+        })
+        .await;
+        assert!(fixture.current_run(RUN).await.is_some());
+        fixture.clock.advance(2 * DAY_MS);
+        refresh(&scanning, None).await;
+        until_async(async || fixture.current_run(RUN).await.is_none()).await;
         scanning.stop();
     })
     .await;
@@ -887,8 +989,8 @@ async fn reopening_a_pull_request_resets_its_closure_retention() {
 #[tokio::test]
 async fn does_not_continue_a_closed_history_archive_batch_after_shutdown_and_a_pending_failure() {
     on_local_set(async {
-        let fixture = Fixture::new();
-        fixture.second_run();
+        let fixture = Fixture::new().await;
+        fixture.second_run().await;
         let pending = fixture
             .archive
             .gated(Some("Archive interrupted during shutdown"));
@@ -899,7 +1001,14 @@ async fn does_not_continue_a_closed_history_archive_batch_after_shutdown_and_a_p
         pending.release();
         settle().await;
         assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
-        assert!(!fixture.current_run(SECOND).unwrap().payload.chat_archived);
+        assert!(
+            !fixture
+                .current_run(SECOND)
+                .await
+                .unwrap()
+                .payload
+                .chat_archived
+        );
     })
     .await;
 }
@@ -909,8 +1018,8 @@ async fn does_not_dispatch_remaining_archives_after_reopen_or_disconnect_while_a
  {
     on_local_set(async {
         for reopen in [false, true] {
-            let fixture = Fixture::new();
-            fixture.second_run();
+            let fixture = Fixture::new().await;
+            fixture.second_run().await;
             let pending = fixture.archive.gated(None);
             let pulls = Rc::new(RefCell::new(Vec::new()));
             let scanning = fixture.scanner({
@@ -925,13 +1034,12 @@ async fn does_not_dispatch_remaining_archives_after_reopen_or_disconnect_while_a
             if reopen {
                 *pulls.borrow_mut() = vec![scan_pull(HEAD)];
                 fixture.clock.advance(1);
-                scanning.request_scan(None).unwrap();
-                until(|| fixture.head(REPOSITORY).is_some()).await;
+                refresh(&scanning, None).await;
+                until_async(async || fixture.head(REPOSITORY).await.is_some()).await;
                 assert!(
                     fixture
-                        .store
-                        .closed_pulls(REPOSITORY, Number(0.0))
-                        .unwrap()
+                        .read(|store| store.closed_pulls(REPOSITORY, Number(0.0)))
+                        .await
                         .is_empty()
                 );
             } else {
@@ -940,18 +1048,47 @@ async fn does_not_dispatch_remaining_archives_after_reopen_or_disconnect_while_a
                     scanning.clone(),
                     fixture.clock.clone(),
                 );
-                repositories.remove(REPOSITORY).unwrap();
+                repositories
+                    .remove(
+                        &PostAuthority {
+                            signal: CancellationToken::new(),
+                            assert_current: Rc::new(|| Ok(())),
+                        },
+                        REPOSITORY,
+                    )
+                    .await
+                    .unwrap();
                 scanning.forget(REPOSITORY);
-                assert!(fixture.store.get_repository(REPOSITORY).unwrap().is_none());
+                assert!(
+                    fixture
+                        .read(|store| store.get_repository(REPOSITORY))
+                        .await
+                        .is_none()
+                );
             }
             pending.release();
             if reopen {
-                until(|| fixture.current_run(RUN).unwrap().payload.chat_archived).await;
-                assert!(!fixture.current_run(SECOND).unwrap().payload.chat_archived);
+                until_async(async || {
+                    fixture
+                        .current_run(RUN)
+                        .await
+                        .unwrap()
+                        .payload
+                        .chat_archived
+                })
+                .await;
+                assert!(
+                    !fixture
+                        .current_run(SECOND)
+                        .await
+                        .unwrap()
+                        .payload
+                        .chat_archived
+                );
             } else {
                 settle().await;
-                assert!(fixture.current_run(RUN).is_none());
-                assert!(fixture.current_run(SECOND).is_none());
+                assert!(fixture.current_run(RUN).await.is_none());
+                assert!(fixture.current_run(SECOND).await.is_none());
             }
             assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
             scanning.stop();
@@ -960,9 +1097,50 @@ async fn does_not_dispatch_remaining_archives_after_reopen_or_disconnect_while_a
     .await;
 }
 
+struct Seeded {
+    store: PullRequestReviewStore,
+    clock: ManualClock,
+    run: StoredRun,
+    _root: tempfile::TempDir,
+}
+
+impl Seeded {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = seed(root.path());
+        Self {
+            store,
+            clock: ManualClock::new(MARCH),
+            run: stored_run(RUN),
+            _root: root,
+        }
+    }
+
+    fn repository(&self, id: &str) -> PullRequestReviewRepository {
+        self.store.get_repository(id).unwrap().unwrap()
+    }
+
+    fn at(&self) -> String {
+        to_iso_string(self.clock.now_ms()).unwrap()
+    }
+
+    fn edit(&self, change: impl FnOnce(&mut StoredRun)) {
+        self.store
+            .update_run(
+                RUN,
+                |mut run| {
+                    change(&mut run);
+                    Some(run)
+                },
+                None,
+            )
+            .unwrap();
+    }
+}
+
 #[test]
 fn the_initial_schema_rejects_normalized_duplicate_repository_identities() {
-    let fixture = Fixture::new();
+    let fixture = Seeded::new();
     let mut duplicate = StoredRepository::from_repository(fixture.repository(REPOSITORY));
     duplicate.id = "duplicate".into();
     duplicate.name_with_owner = "ACME/APP".into();
@@ -977,7 +1155,7 @@ fn the_initial_schema_rejects_normalized_duplicate_repository_identities() {
 
 #[test]
 fn repository_uniqueness_includes_the_normalized_github_host_on_insert_and_update() {
-    let fixture = Fixture::new();
+    let fixture = Seeded::new();
     let original = fixture.repository(REPOSITORY);
     let mut enterprise = StoredRepository::from_repository(original.clone());
     enterprise.id = "enterprise".into();
@@ -1012,7 +1190,7 @@ fn repository_uniqueness_includes_the_normalized_github_host_on_insert_and_updat
 
 #[test]
 fn indexed_selection_preserves_head_aliases_attempt_counts_and_active_reviews_after_a_push() {
-    let fixture = Fixture::new();
+    let fixture = Seeded::new();
     let mut alias = fixture.run.clone();
     alias.id = "reviewed-alias".into();
     alias.head_sha = NEXT_HEAD.into();
@@ -1086,7 +1264,7 @@ fn indexed_selection_preserves_head_aliases_attempt_counts_and_active_reviews_af
 
 #[test]
 fn no_op_history_maintenance_keeps_the_snapshot_revision_stable() {
-    let fixture = Fixture::new();
+    let fixture = Seeded::new();
     let before = fixture.store.revision().unwrap();
     assert_eq!(
         fixture
@@ -1115,7 +1293,7 @@ fn no_op_history_maintenance_keeps_the_snapshot_revision_stable() {
 #[test]
 fn retains_unresolved_unknown_and_posted_history_past_closure_retention() {
     for status in [Post::Unknown, Post::Posted] {
-        let fixture = Fixture::new();
+        let fixture = Seeded::new();
         fixture.edit(|run| {
             run.payload.chat_archived = true;
             run.payload.post.status = status;
@@ -1152,7 +1330,7 @@ fn retains_unresolved_unknown_and_posted_history_past_closure_retention() {
 #[tokio::test]
 async fn a_run_update_during_a_list_read_repeats_the_scan_without_losing_its_posting_result() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let HeldScan {
             scanning,
             pending,
@@ -1161,17 +1339,19 @@ async fn a_run_update_during_a_list_read_repeats_the_scan_without_losing_its_pos
         scanning.start();
         until(|| reads.get() == 1).await;
         const COMMENT: &str = "https://git.example.invalid/comment";
-        fixture.edit(|run| {
-            run.payload.post.status = Post::Posted;
-            run.payload.post.comment_url = Some(COMMENT.into());
-        });
+        fixture
+            .edit(|run| {
+                run.payload.post.status = Post::Posted;
+                run.payload.post.comment_url = Some(COMMENT.into());
+            })
+            .await;
         pending.release(scoped(list(vec![scan_pull(NEXT_HEAD)])));
         until(|| reads.get() == 2).await;
-        let run = fixture.current_run(RUN).unwrap();
+        let run = fixture.current_run(RUN).await.unwrap();
         assert_eq!(run.state, State::Completed);
         assert_eq!(run.payload.post.status, Post::Posted);
         assert_eq!(run.payload.post.comment_url.as_deref(), Some(COMMENT));
-        assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
+        assert_eq!(fixture.head(REPOSITORY).await.as_deref(), Some(HEAD));
         scanning.stop();
     })
     .await;
@@ -1180,19 +1360,30 @@ async fn a_run_update_during_a_list_read_repeats_the_scan_without_losing_its_pos
 #[tokio::test]
 async fn accepts_a_case_only_repository_rename_and_refreshes_its_display_identity() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let scanning = fixture.scanner(resolve(list_result(
             vec![scan_pull(HEAD)],
             "Acme/App",
             "https://github.com/Acme/App",
         )));
         scanning.start();
-        until(|| fixture.repository(REPOSITORY).scan.scanned_at.is_some()).await;
-        let repository = fixture.repository(REPOSITORY);
+        until_async(async || {
+            fixture
+                .repository(REPOSITORY)
+                .await
+                .scan
+                .scanned_at
+                .is_some()
+        })
+        .await;
+        let repository = fixture.repository(REPOSITORY).await;
         assert_eq!(repository.name_with_owner, "Acme/App");
         assert_eq!(repository.url, "https://github.com/Acme/App");
         assert_eq!(repository.scan.status, ScanStatus::Ok);
-        assert_eq!(fixture.current_run(RUN).unwrap().state, State::Completed);
+        assert_eq!(
+            fixture.current_run(RUN).await.unwrap().state,
+            State::Completed
+        );
         scanning.stop();
     })
     .await;
@@ -1201,21 +1392,29 @@ async fn accepts_a_case_only_repository_rename_and_refreshes_its_display_identit
 #[tokio::test]
 async fn prunes_closed_runs_without_chats_while_preserving_active_work() {
     on_local_set(async {
-        let fixture = Fixture::new();
-        fixture.edit(|run| run.payload.chat_id = None);
+        let fixture = Fixture::new().await;
+        fixture.edit(|run| run.payload.chat_id = None).await;
         let mut active = fixture.run.clone();
         active.id = "active".into();
         active.state = State::Reviewing;
         active.payload.chat_id = None;
-        fixture.store.insert_run(&active).unwrap();
+        fixture.write(move |store| store.insert_run(&active)).await;
         let scanning = fixture.scanner(resolve(list(Vec::new())));
         scanning.start();
-        until(|| fixture.repository(REPOSITORY).scan.scanned_at.is_some()).await;
+        until_async(async || {
+            fixture
+                .repository(REPOSITORY)
+                .await
+                .scan
+                .scanned_at
+                .is_some()
+        })
+        .await;
         fixture.clock.advance(31 * DAY_MS);
-        scanning.request_scan(None).unwrap();
-        until(|| fixture.current_run(RUN).is_none()).await;
+        refresh(&scanning, None).await;
+        until_async(async || fixture.current_run(RUN).await.is_none()).await;
         assert_eq!(
-            fixture.current_run("active").unwrap().state,
+            fixture.current_run("active").await.unwrap().state,
             State::Reviewing
         );
         scanning.stop();
@@ -1255,7 +1454,7 @@ fn seed_many(fixture: &Fixture, runs: impl IntoIterator<Item = StoredRun>) {
 #[tokio::test]
 async fn snapshots_and_scans_read_bounded_payloads_with_a_large_retained_review_history() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let mut run = fixture.run.clone();
         run.payload.title = format!("Synthetic historical review {}", "x".repeat(512));
         run.payload.chat_id = None;
@@ -1271,44 +1470,34 @@ async fn snapshots_and_scans_read_bounded_payloads_with_a_large_retained_review_
             }),
         );
         let scanner = fixture.scanner(resolve(list(vec![scan_pull(HEAD)])));
-        let repos = repositories(
-            fixture.store.clone(),
-            scanner.clone(),
-            fixture.clock.clone(),
-        );
-        take_review_json_bytes();
-        assert_eq!(
-            repos.snapshot().unwrap().inbox[0]
-                .latest_run
-                .as_ref()
-                .unwrap()
-                .id,
-            RUN
-        );
+        fixture.read(|_| Ok(take_review_json_bytes())).await;
+        let rows = fixture.read(PullRequestReviewStore::snapshot_rows).await;
+        assert_eq!(rows.inbox[0].latest_run.as_ref().unwrap().id, RUN);
         scanner.start();
-        until(|| fixture.repository(REPOSITORY).scan.scanned_at.is_some()).await;
-        assert_eq!(fixture.current_run(RUN).unwrap().state, State::Completed);
-        assert!(take_review_json_bytes() < 512 * 1024);
+        until_async(async || {
+            fixture
+                .repository(REPOSITORY)
+                .await
+                .scan
+                .scanned_at
+                .is_some()
+        })
+        .await;
+        assert_eq!(
+            fixture.current_run(RUN).await.unwrap().state,
+            State::Completed
+        );
+        until(|| !scanner.dispatching.get() && scanner.state.borrow().scanning.is_empty()).await;
+        assert!(fixture.read(|_| Ok(take_review_json_bytes())).await < 512 * 1024);
         scanner.stop();
     })
     .await;
 }
 
-fn advance_without_yield(ms: u64) {
-    // The maintenance loop, not the test clock, must let the probe run.
-    let mut advance = std::pin::pin!(tokio::time::advance(Duration::from_millis(ms)));
-    assert!(
-        advance
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-            .is_pending()
-    );
-}
-
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn large_closed_history_maintenance_yields_during_archival_and_deletion_in_bounded_batches() {
     on_local_set(async {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let additional = REVIEW_HISTORY_BATCH_SIZE * 2 + 50;
         let last = format!("closed-{}", additional - 1);
         seed_many(
@@ -1320,19 +1509,15 @@ async fn large_closed_history_maintenance_yields_during_archival_and_deletion_in
                 run
             }),
         );
-        fixture
-            .store
-            .record_scan(REPOSITORY, &scan(Some(&fixture.at())), Some(&[]))
-            .unwrap();
+        fixture.close_pull().await;
         fixture.clock.advance(31 * DAY_MS);
 
         let mut sequence = 0;
         let mut read_sizes = Vec::new();
         loop {
             let batch = fixture
-                .store
-                .runs_to_archive(REPOSITORY, NUMBER, sequence)
-                .unwrap();
+                .read(move |store| store.runs_to_archive(REPOSITORY, NUMBER, sequence))
+                .await;
             read_sizes.push(batch.len());
             if batch.len() < REVIEW_HISTORY_BATCH_SIZE {
                 break;
@@ -1355,7 +1540,6 @@ async fn large_closed_history_maintenance_yields_during_archival_and_deletion_in
                     let progress = progress.clone();
                     Box::pin(async move {
                         archived.set(archived.get() + 1);
-                        advance_without_yield(6);
                         if index == 0 {
                             tokio::task::spawn_local(async move {
                                 progress.set(Some(archived.get()));
@@ -1373,49 +1557,44 @@ async fn large_closed_history_maintenance_yields_during_archival_and_deletion_in
         );
         let deletion_progress = Rc::new(Cell::new(false));
         let deleted = Rc::new(RefCell::new(Vec::new()));
-        let scanner = Rc::new(PullRequestReviewScanner::new(
-            PullRequestReviewScannerDeps {
-                store: fixture.store.clone(),
-                executors: Rc::new(Executors(Rc::new(Gh::new(
-                    resolve(list(Vec::new())),
-                    unused(),
-                    unused(),
-                    unused(),
-                )))),
-                runner: fixture.runner.clone(),
-                archive: fixture.archive.clone(),
-                clock: fixture.clock.clone(),
-                tasks: TrackedTasks::default(),
-                changed: Rc::new({
-                    let deleted = deleted.clone();
-                    let progress = deletion_progress.clone();
-                    let store = fixture.store.clone();
-                    let last = last.clone();
-                    move || {
-                        let current: i64 = remaining
-                            .query_row("SELECT count(*) FROM review_runs", [], |row| row.get(0))
-                            .unwrap();
-                        let current = usize::try_from(current).unwrap();
-                        let previous = before_deletions.replace(current);
-                        if previous > current {
-                            let mut deleted = deleted.borrow_mut();
-                            deleted.push(previous - current);
-                            advance_without_yield(11);
-                            if deleted.len() == 1 {
-                                let store = store.clone();
-                                let last = last.clone();
-                                let progress = progress.clone();
-                                tokio::task::spawn_local(async move {
-                                    progress.set(store.get_run(&last).unwrap().is_some());
-                                });
-                            }
-                        }
+        let scanner = fixture.scanner(resolve(list(Vec::new())));
+        fixture.store.bind_invalidation(Rc::new({
+            let deleted = deleted.clone();
+            let progress = deletion_progress.clone();
+            let store = fixture.store.clone();
+            let last = last.clone();
+            move |_| {
+                let current: i64 = remaining
+                    .query_row("SELECT count(*) FROM review_runs", [], |row| row.get(0))
+                    .unwrap();
+                let current = usize::try_from(current).unwrap();
+                let previous = before_deletions.replace(current);
+                if previous > current {
+                    let mut deleted = deleted.borrow_mut();
+                    deleted.push(previous - current);
+                    if deleted.len() == 1 {
+                        let store = store.clone();
+                        let last = last.clone();
+                        let progress = progress.clone();
+                        tokio::task::spawn_local(async move {
+                            let remaining = store
+                                .db()
+                                .reserve_settlement(NormalPayload::Small)
+                                .await
+                                .unwrap()
+                                .read(move |db| db.run(&last))
+                                .unwrap()
+                                .await
+                                .unwrap();
+                            progress.set(remaining.is_some());
+                        });
                     }
-                }),
-            },
-        ));
+                }
+                Ok(())
+            }
+        }));
         scanner.start();
-        until(|| fixture.current_run(&last).is_none()).await;
+        until_async(async || fixture.current_run(&last).await.is_none()).await;
         assert_eq!(archived.get(), additional + 1);
         assert!(
             matches!(archival_progress.get(), Some(count) if count > 0 && count < additional + 1)
