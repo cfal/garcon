@@ -108,6 +108,19 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
                 }
             }
             tokio::time::resume();
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => panic!("shutdown skipped the admitted revoke"),
+                () = async {
+                    while !closed.borrow().contains(&"workspace writes drain") {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+            assert!(
+                !closed.borrow().iter().any(|phase| matches!(*phase, "features" | "tickets")),
+                "workspace stores closed under an admitted revoke: {:?}", closed.borrow()
+            );
             assert!(closed.borrow().contains(&"chats"));
             assert!(futures::poll!(&mut shutdown).is_pending());
             assert!(lock.exists());

@@ -5,7 +5,7 @@ use garcon_base::{
 use tokio::sync::oneshot;
 
 use super::*;
-use crate::chat_surface::{StartupMetadataCloseGate, StartupObserver};
+use crate::chat_surface::StartupMetadataCloseGate;
 
 async fn refuses_bad_state_at_startup(file_name: &str, in_workspace: bool) {
     for is_directory in [false, true] {
@@ -77,13 +77,8 @@ async fn startup_repair_gate_belongs_to_the_controller_being_started() {
             let root = tempfile::tempdir().unwrap();
             let other_root = tempfile::tempdir().unwrap();
             let (release, hold) = oneshot::channel();
-            let resources = ControllerResources {
-                startup_observer: StartupObserver {
-                    repair: Some(hold),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
+            let mut resources = ControllerResources::default();
+            resources.startup_observer.repair = Some(hold);
 
             let other = Controller::start_without_local(config(other_root.path()))
                 .await
@@ -117,16 +112,11 @@ async fn failed_chat_surface_start_drains_metadata_before_releasing_the_lease() 
             let (arm, armed) = oneshot::channel();
             let (resume, wait) = oneshot::channel();
             let (closed, reached) = oneshot::channel();
-            let resources = ControllerResources {
-                startup_observer: StartupObserver {
-                    metadata_close: Some(StartupMetadataCloseGate {
-                        resume: wait,
-                        closed,
-                    }),
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
+            let mut resources = ControllerResources::default();
+            resources.startup_observer.metadata_close = Some(StartupMetadataCloseGate {
+                resume: wait,
+                closed,
+            });
             let outer_cleanup = resources.closed.clone();
 
             let other_root = tempfile::tempdir().unwrap();
@@ -205,16 +195,12 @@ async fn dropped_or_failed_setup_drops_both_startup_gates() {
                 let (release, repair) = oneshot::channel();
                 let (resume, wait) = oneshot::channel();
                 let (closed, mut reached) = oneshot::channel();
-                let resources = ControllerResources {
-                    startup_observer: StartupObserver {
-                        repair: Some(repair),
-                        metadata_close: Some(StartupMetadataCloseGate {
-                            resume: wait,
-                            closed,
-                        }),
-                    },
-                    ..Default::default()
-                };
+                let mut resources = ControllerResources::default();
+                resources.startup_observer.repair = Some(repair);
+                resources.startup_observer.metadata_close = Some(StartupMetadataCloseGate {
+                    resume: wait,
+                    closed,
+                });
                 let setup = Controller::start_with_resources(
                     config(root.path()),
                     async |_| Err("Synthetic Local setup failure".into()),

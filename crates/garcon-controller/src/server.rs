@@ -107,15 +107,21 @@ pub(crate) const TEST_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duratio
 pub struct Controller {
     pub address: SocketAddr,
     pub instance_id: String,
-    lease: ControllerLease,
     listener: RunningListener,
-    cli_stop: CancellationToken,
-    cli_listener: tokio::task::JoinHandle<Result<(), garcon_http::cli_listener::CloseError>>,
+    cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
+    // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
+    lease: ControllerLease,
     lease_lost: CancellationToken,
     fatal_shutdown: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
     logger: Rc<dyn Logger>,
+}
+
+struct StartingController {
+    // A cancelled bind must drop opened resources while still holding the lease.
+    resources: ControllerResources,
+    lease: ControllerLease,
 }
 
 /// Runs the controller-only binary on its server thread, without a Local executor.
@@ -243,7 +249,7 @@ impl Controller {
         start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Option<Rc<dyn ExecutionRuntimeApi>>>,
-        mut resources: ControllerResources,
+        resources: ControllerResources,
         logger: Rc<dyn Logger>,
         bind: impl AsyncFnOnce(&ServerConfig) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
@@ -268,15 +274,16 @@ impl Controller {
             }),
         )
         .await?;
-        let shutting_down = Rc::new(Cell::new(false));
-        let activities = resources.activities.clone();
+        let mut startup = StartingController { resources, lease };
+        let shutting_down = startup.resources.shutting_down.clone();
+        let activities = startup.resources.activities.clone();
         let result = bind_controller(
             &config,
-            &lease,
+            &startup.lease,
             Rc::clone(&shutting_down),
             &logger,
             start_local,
-            &mut resources,
+            &mut startup.resources,
             bind,
         )
         .await;
@@ -290,16 +297,17 @@ impl Controller {
             Ok(values) => values,
             Err(error) => {
                 shutting_down.set(true);
-                if let Err(cleanup) = resources.close(None, logger.as_ref()).await {
+                if let Err(cleanup) = startup.resources.close(None, None, logger.as_ref()).await {
                     logger.warn(&format!("Failed to clean up controller startup: {cleanup}"));
                 }
-                if let Err(release) = lease.release().await {
+                if let Err(release) = startup.lease.release().await {
                     logger.warn(&format!("Failed to release workspace lease: {release}"));
                 }
                 return Err(error);
             }
         };
-        resources.event_loop_reporting = Some(observe_event_loop(&activities, logger.clone()));
+        startup.resources.event_loop_reporting =
+            Some(observe_event_loop(&activities, logger.clone()));
         let listener_shutdown = CancellationToken::new();
         let cli_stop = CancellationToken::new();
         let cli_listener = tokio::task::spawn_local({
@@ -323,6 +331,10 @@ impl Controller {
                 }
             }
         });
+        let cli_listener = RunningListener {
+            task: cli_listener,
+            stop: cli_stop,
+        };
         let router = Rc::new(router);
         let listener = tokio::task::spawn_local({
             let stop = listener_shutdown.clone();
@@ -354,6 +366,10 @@ impl Controller {
                 }
             }
         });
+        let listener = RunningListener {
+            task: listener,
+            stop: listener_shutdown,
+        };
         log_server_ready(
             &logger.as_ref(),
             ServerListener {
@@ -363,23 +379,19 @@ impl Controller {
                 base_path: Some(&config.base_path),
             },
         );
-        if let Some(chats) = &resources.chats {
+        if let Some(chats) = &startup.resources.chats {
             chats.repair_metadata(
                 #[cfg(test)]
-                resources.startup_observer.repair.take(),
+                startup.resources.startup_observer.repair.take(),
             );
         }
         Ok(Self {
             address,
             instance_id,
-            lease,
-            listener: RunningListener {
-                task: listener,
-                stop: listener_shutdown,
-            },
-            cli_stop,
+            listener,
             cli_listener,
-            resources,
+            resources: startup.resources,
+            lease: startup.lease,
             lease_lost,
             fatal_shutdown,
             shutting_down,
@@ -422,15 +434,17 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
-        self.cli_stop.cancel();
+        self.cli_listener.stop.cancel();
         let cleanup = self
             .resources
-            .close(Some(self.listener), self.logger.as_ref())
+            .close(
+                Some(self.listener),
+                Some(self.cli_listener),
+                self.logger.as_ref(),
+            )
             .await;
-        let cli = self.cli_listener.await;
         let lease = self.lease.release().await;
         cleanup?;
-        cli??;
         lease?;
         Ok(())
     }
@@ -827,6 +841,10 @@ async fn bind_controller(
             activities.clone(),
         )));
     features.start()?;
+    #[cfg(test)]
+    if let Some(observe) = resources.before_listener_bind.take() {
+        observe(tickets.clone(), features.reviews());
+    }
     let (listener, address) = bind(config).await?;
     let cli_options = CliListenerOptions {
         web_origin: cli_web_origin(address)?,
@@ -893,6 +911,7 @@ mod tests {
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
+    mod shutdown_order;
     mod stalled_handoff;
     mod storage_startup;
     mod telegram_shutdown;
@@ -1150,9 +1169,10 @@ mod tests {
                         "chat settings",
                         "providers",
                         "catalogs",
-                        "features",
                         "boards",
                         "canvases",
+                        "workspace writes drain",
+                        "features",
                         "tickets",
                     ]
                 );
