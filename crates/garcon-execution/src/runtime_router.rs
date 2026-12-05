@@ -288,6 +288,7 @@ impl AgentRuntimeRouter {
             )
             .into());
         }
+        let chat_id = chat_id.to_owned();
         let mut operation = Box::pin(async move {
             let result = permissions
                 .respond(
@@ -308,7 +309,7 @@ impl AgentRuntimeRouter {
                 };
                 if let Err(cleanup_error) = cleanup {
                     create_logger("agents:runtime-router").warn(&format!(
-                        "Unable to settle permission claim after failed delivery: {cleanup_error}"
+                        "Unable to settle permission claim after failed delivery ({chat_id}): {cleanup_error}"
                     ));
                 }
                 return Err(error);

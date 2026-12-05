@@ -83,6 +83,7 @@ describe('permission response activity', () => {
       } finally {
         read.mockRestore();
       }
+      await expect(fixture.resolve()).rejects.toBeInstanceOf(PermissionNotActionableError);
       expect(fixture.actionabilityChanges()).toEqual(['claimed']);
       expect(fixture.ledger.currentRows(CHAT_ID).map(row => row.kind)).toEqual(['permission-requested']);
     });
