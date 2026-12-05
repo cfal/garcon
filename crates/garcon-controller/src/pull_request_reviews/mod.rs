@@ -10,6 +10,7 @@ pub mod commands;
 pub mod host;
 pub mod permission_delivery;
 pub mod poster;
+pub mod poster_worker;
 pub mod review_removal;
 pub mod runner;
 pub mod runner_dispatch;
