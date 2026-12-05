@@ -319,11 +319,13 @@ impl OpenCodeDecisionController {
         }
         // OpenCode publishes the stream reply before completing the HTTP request.
         pending.answer.set(AnswerState::Answering);
-        let _finish = garcon_base::panic_containment::defer(|| match pending.answer.get() {
-            AnswerState::Replied(_) => {
+        let dispatched = Cell::new(false);
+        let _finish = garcon_base::panic_containment::defer(|| {
+            if !dispatched.get() && pending.answer.get() == AnswerState::Answering {
+                pending.answer.set(AnswerState::Pending);
+            } else {
                 self.remove(&pending);
             }
-            _ => pending.answer.set(AnswerState::Pending),
         });
         let reply = permission_reply(decision.allow, decision.always_allow == Some(true));
         let client = (self.options.get_client)().await?;
@@ -337,6 +339,7 @@ impl OpenCodeDecisionController {
         if !decision.allow {
             body.insert("message".to_owned(), Value::from("User denied tool use"));
         }
+        dispatched.set(true);
         let result = self
             .options
             .run_request(
@@ -356,7 +359,6 @@ impl OpenCodeDecisionController {
             return Err(not_pending().into());
         }
         throw_open_code_result_error(&result, "OpenCode permission reply failed")?;
-        self.remove(&pending);
         Ok(())
     }
 }

@@ -14,6 +14,7 @@ use garcon_contract::{
     chat_modes::PermissionMode,
 };
 use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
     host::AgentLogger,
     producer::{
         AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
@@ -1914,7 +1915,7 @@ async fn drops_old_session_scoped_terminal_events_after_a_successor_binds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn keeps_an_exact_permission_capability_pending_after_a_failed_forward() {
+async fn retires_the_exact_permission_capability_after_an_ambiguous_forward() {
     LocalSet::new()
         .run_until(async {
             let mut fixture = fixture(&["session-1"]).await;
@@ -1944,10 +1945,14 @@ async fn keeps_an_exact_permission_capability_pending_after_a_failed_forward() {
                     .to_string(),
                 "permission reply failed"
             );
-            permission.decision.respond(deny()).await.unwrap();
+            let retired = permission.decision.respond(deny()).await.unwrap_err();
+            assert_eq!(
+                retired.downcast_ref::<AgentCallError>().unwrap().outcome,
+                AgentDeliveryOutcome::Rejected
+            );
             assert_eq!(
                 called(&[fixture.client()], OpenCodeRequest::PermissionReply),
-                2
+                1
             );
 
             fixture

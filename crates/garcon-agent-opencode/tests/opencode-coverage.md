@@ -260,7 +260,7 @@ All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs
 | reports a turn steerable once OpenCode records its prompt | `reports_a_turn_steerable_once_opencode_records_its_prompt` |
 | [TLV5-L07.03-OPENCODE-UNIT-01] publishes late named rows and permissions through the operation that produced them | `publishes_late_named_rows_and_permissions_through_the_operation_that_produced_them` |
 | drops old session-scoped terminal events after a successor binds | `drops_old_session_scoped_terminal_events_after_a_successor_binds` |
-| keeps an exact permission capability pending after a failed forward | `keeps_an_exact_permission_capability_pending_after_a_failed_forward` |
+| retires the exact permission capability after an ambiguous forward | `retires_the_exact_permission_capability_after_an_ambiguous_forward` |
 | [TLV5-PERM.01-OPENCODE-UNIT-01] [TLV5-PERM.04-OPENCODE-UNIT-01] keeps reused provider permission ids bound to separate decision capabilities | `keeps_reused_provider_permission_ids_bound_to_separate_decision_capabilities` |
 | [TLV5-L07.04-OPENCODE-UNIT-01] does not cross-route equal provider message identities from different sessions | `does_not_cross_route_equal_provider_message_identities_from_different_sessions` |
 | publishes separate automatic boundaries while hiding compaction summary chains | `publishes_separate_automatic_boundaries_while_hiding_compaction_summary_chains` |
@@ -271,6 +271,13 @@ All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs
 | does not adopt into another session after the owning route retires | `does_not_adopt_into_another_session_after_the_owning_route_retires` |
 | drops malformed compaction identities once without transcript content | `drops_malformed_compaction_identities_once_without_transcript_content` |
 | logs one fixed warning when compaction identities collide | `logs_one_fixed_warning_when_compaction_identities_collide` |
+
+## permission-dispatch.test.ts
+
+| Original title | Rust counterpart |
+| --- | --- |
+| permits retry when the permission client fails before dispatch | `src/agents/opencode/permissions/tests.rs`: `permission_client_failure_before_dispatch_allows_retry`. |
+| does not cancel an ambiguous answer after dispatch when the session settles | `src/agents/opencode/permissions/tests.rs`: `permission_failure_after_dispatch_does_not_cancel_at_settlement`. |
 
 ## permissions.test.js
 

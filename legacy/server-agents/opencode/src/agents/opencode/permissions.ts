@@ -275,8 +275,10 @@ export class OpenCodeDecisionController {
     pending.answer = 'answering';
     const allow = Boolean(decision?.allow);
     const reply = mapPermissionDecision(decision);
+    let dispatched = false;
     try {
       const client = await this.options.getClient();
+      dispatched = true;
       const result = await this.options.runScopedRequest(
         'OpenCode permission reply',
         { directory: pending.directory },
@@ -294,10 +296,9 @@ export class OpenCodeDecisionController {
         throw new AgentCallError('rejected', 'OpenCode permission occurrence is no longer pending');
       }
       throwOpenCodeResultError(result, 'OpenCode permission reply failed');
-      this.#pending.delete(pending);
     } finally {
-      if (this.#observedReplyReason(pending) !== undefined) this.#pending.delete(pending);
-      else pending.answer = 'pending';
+      if (!dispatched && pending.answer === 'answering') pending.answer = 'pending';
+      else this.#pending.delete(pending);
     }
   }
 

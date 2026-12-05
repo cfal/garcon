@@ -36,6 +36,13 @@ struct Fixture {
 }
 
 fn fixture(permission_mode: PermissionMode) -> Fixture {
+    fixture_with(permission_mode, |_| {})
+}
+
+fn fixture_with(
+    permission_mode: PermissionMode,
+    configure: impl FnOnce(&mut OpenCodeDecisionControllerOptions),
+) -> Fixture {
     let published = Rc::new(RefCell::new(Vec::new()));
     let (send, requests) = mpsc::unbounded_channel();
     let client: Rc<dyn OpenCodeClient> = Rc::new(OpenCodeSdkClient::new("http://127.0.0.1:9911"));
@@ -59,7 +66,7 @@ fn fixture(permission_mode: PermissionMode) -> Fixture {
             Some("/repo".to_owned()),
         )
         .expect("register fixture turn");
-    let options = OpenCodeDecisionControllerOptions {
+    let mut options = OpenCodeDecisionControllerOptions {
         logger,
         publish: Rc::new({
             let published = published.clone();
@@ -82,6 +89,7 @@ fn fixture(permission_mode: PermissionMode) -> Fixture {
         clock: Rc::new(ManualClock::new(1_700_000_000_000)),
         new_id: Rc::new(|| "occurrence".to_owned()),
     };
+    configure(&mut options);
     Fixture {
         controller: OpenCodeDecisionController::new(options),
         client,
@@ -96,8 +104,80 @@ fn fixture(permission_mode: PermissionMode) -> Fixture {
 
 fn permission() -> SseEvent {
     SseEvent { id: None, kind: "permission.asked".to_owned(), properties: json!({
-        "id": "provider-request", "permission": "bash", "tool": { "messageID": "assistant", "callID": "call" }
+        "sessionID": "session", "id": "provider-request", "permission": "bash", "tool": { "messageID": "assistant", "callID": "call" }
     }).as_object().cloned() }
+}
+
+#[tokio::test]
+async fn permission_client_failure_before_dispatch_allows_retry() {
+    let Fixture {
+        controller,
+        client,
+        route,
+        source,
+        published,
+        mut requests,
+    } = fixture_with(PermissionMode::Default, |options| {
+        let get_client = options.get_client.clone();
+        let first = Cell::new(true);
+        options.get_client = Rc::new(move || {
+            if first.replace(false) {
+                async { Err(std::io::Error::other("no provider client").into()) }.boxed_local()
+            } else {
+                get_client()
+            }
+        });
+    });
+    assert!(controller.handle(client, &permission(), &source, &route));
+    let response = requested(&published);
+    assert_eq!(
+        response.respond(deny()).await.unwrap_err().to_string(),
+        "no provider client"
+    );
+    assert!(requests.try_recv().is_err());
+    assert!(published.borrow().is_empty());
+    assert!(!controller.idle());
+    response.respond(deny()).await.unwrap();
+    assert_eq!(
+        requests.try_recv().unwrap().operation,
+        OpenCodeRequest::PermissionReply
+    );
+    assert!(controller.idle());
+}
+
+#[tokio::test]
+async fn permission_failure_after_dispatch_does_not_cancel_at_settlement() {
+    let Fixture {
+        controller,
+        client,
+        route,
+        source,
+        published,
+        ..
+    } = fixture_with(PermissionMode::Default, |options| {
+        options.run_scoped_request = Rc::new(|request| {
+            assert_eq!(request.operation, OpenCodeRequest::PermissionReply);
+            async {
+                Ok(OpenCodeSdkResult::failure(
+                    json!({"message": "reply failed"}),
+                    500,
+                ))
+            }
+            .boxed_local()
+        });
+    });
+    assert!(controller.handle(client, &permission(), &source, &route));
+    let response = requested(&published);
+    assert_eq!(
+        response.respond(deny()).await.unwrap_err().to_string(),
+        "reply failed"
+    );
+    controller.cancel_for_session("session", "session-complete");
+    assert!(
+        published.borrow().is_empty(),
+        "settlement published a cancellation for an ambiguous answer"
+    );
+    assert!(controller.idle());
 }
 
 fn requested(events: &RefCell<Vec<AgentRuntimeEvent>>) -> Rc<dyn RuntimePermissionResponse> {

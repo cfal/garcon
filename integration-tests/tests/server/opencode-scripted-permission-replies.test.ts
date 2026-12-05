@@ -15,7 +15,7 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { openCodePaths, scriptedOpenCodeStartRequest, startScriptedOpenCodeTestEnvironment } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-const FORMS = ['deny', 'always allow', 'racing 404', 'missing HTTP response'] as const;
+const FORMS = ['deny', 'always allow', 'racing 404', 'missing HTTP response', 'missing response before stream reply'] as const;
 const MARKERS = ['first-approval', 'second-approval', 'third-approval'];
 const CALL = 'call_parallel_approvals';
 const DONE = 'SCRIPTED_OPENCODE_PERMISSION_REPLIES_DONE';
@@ -44,7 +44,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
         const paths = await nativeReplyPaths(fixture);
         const firstPath = paths.get(MARKERS[0]!)!;
         const siblingPath = paths.get(MARKERS[1]!)!;
-        const allow = form === 'always allow';
+        const replyArrivesLate = form === 'missing response before stream reply';
+        const missingResponse = replyArrivesLate || form === 'missing HTTP response';
+        const allow = replyArrivesLate || form === 'always allow';
         const reason = allow ? 'provider-replied-always' : 'provider-replied-reject';
         const answer = (row: typeof first, value: boolean, alwaysAllow = false) => client.sendPermissionDecision({
           chatId, clientRequestId: crypto.randomUUID(), permissionOccurrenceId: row.permissionOccurrenceId,
@@ -72,6 +74,24 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
           }
           expect(await refused).toMatchObject(notActionable);
           expect(cancelledBeforeResponse).toEqual([other.permissionOccurrenceId]);
+        } else if (replyArrivesLate) {
+          const connection = await transport.activeGlobalConnectionId();
+          await transport.holdGlobalStreamThroughMarkers(connection, 'permission.replied', CALL);
+          try {
+            await transport.holdNextResponse(firstPath, { beforeHeaders: true });
+            const unknown = rejectionOf(answer(first, true, true));
+            void unknown.catch(() => {});
+            const response = await transport.heldResponse(firstPath);
+            expect(response.status).toBe(200);
+            await transport.waitForEndMarkerBuffered(connection);
+            await transport.dropResponse(response.id);
+            expect(await unknown).toMatchObject(outcomeUnknown);
+            expect(cancelled(await client.getMessages(chatId))).toEqual([]);
+          } finally {
+            await transport.releaseGlobalConnection(connection);
+          }
+          await waitForToolResult(client, chatId, cursor);
+          expect(cancelled(await client.getMessages(chatId))).toEqual(occurrences([sibling.message, other.message]));
         } else {
           await transport.holdNextResponse(firstPath, { beforeHeaders: true });
           const pending = answer(first, allow, allow);
@@ -88,9 +108,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
             else await transport.releaseResponse(response.id);
           }
           if (form === 'missing HTTP response') {
-            expect(await rejectionOf(pending)).toMatchObject({
-              status: 500, body: { errorCode: 'PERMISSION_DECISION_OUTCOME_UNKNOWN', retryable: false },
-            });
+            expect(await rejectionOf(pending)).toMatchObject(outcomeUnknown);
           } else {
             expect(await pending).toMatchObject({ status: 'accepted' });
             // A second provider reply could itself return 409. Holding it distinguishes that
@@ -116,7 +134,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
         expect(rows.filter(row => row.kind === 'permission-cancelled').map(row => row.value)
           .sort((a, b) => String(a.incarnation).localeCompare(String(b.incarnation))))
           .toEqual(expected.map(incarnation => ({ kind: 'cancelled', incarnation, reason })));
-        const resolved = form === 'missing HTTP response' ? [] : [
+        const resolved = missingResponse ? [] : [
           expect.objectContaining({ permissionOccurrenceId: first.permissionOccurrenceId, allowed: allow }),
         ];
         expect(messagesOfType((await client.getMessages(chatId)).messages, 'permission-resolved')).toEqual(resolved);
@@ -154,6 +172,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
 });
 
 const notActionable = { status: 409, body: { errorCode: 'PERMISSION_NOT_ACTIONABLE', retryable: false } };
+const outcomeUnknown = { status: 500, body: { errorCode: 'PERMISSION_DECISION_OUTCOME_UNKNOWN', retryable: false } };
 
 function occurrences(requests: readonly PermissionRequestMessage[]): string[] {
   return requests.map(row => row.permissionOccurrenceId).sort();

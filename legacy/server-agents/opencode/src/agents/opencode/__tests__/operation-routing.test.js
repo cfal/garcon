@@ -1431,11 +1431,9 @@ describe('OpenCode operation routing', () => {
     await runtime.shutdown();
   });
 
-  it('keeps an exact permission capability pending after a failed forward', async () => {
+  it('retires the exact permission capability after an ambiguous forward', async () => {
     const { eventStream, permissionReply, promptAsync, runtime } = createRuntime(['session-1']);
-    permissionReply
-      .mockRejectedValueOnce(new Error('permission reply failed'))
-      .mockResolvedValueOnce({});
+    permissionReply.mockRejectedValueOnce(new Error('permission reply failed'));
     const events = [];
     await runtime.startSession({
       command: 'first',
@@ -1473,8 +1471,8 @@ describe('OpenCode operation routing', () => {
 
     await expect(permission.decision.respond({ allow: true }))
       .rejects.toThrow('permission reply failed');
-    await expect(permission.decision.respond({ allow: false })).resolves.toBeUndefined();
-    expect(permissionReply).toHaveBeenCalledTimes(2);
+    await expect(permission.decision.respond({ allow: false })).rejects.toMatchObject({ outcome: 'rejected' });
+    expect(permissionReply).toHaveBeenCalledTimes(1);
 
     pushTerminal(eventStream, {
       eventId: 'event-05',
