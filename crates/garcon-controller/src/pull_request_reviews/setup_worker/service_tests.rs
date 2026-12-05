@@ -1021,7 +1021,9 @@ async fn retries_failed_archival_on_the_next_successful_scan() {
         let (_root, fixture) = worker_service_at(NOW, vec![pull(json!({}))]).await;
         let repository = connect_worker(&fixture.reviews, json!({})).await;
         let first_attempt = fixture.archive.gated(Some("Transient archive failure"));
+        let retry = fixture.archive.gated(None);
         fixture.reviews.start().unwrap();
+        wait_for_scan_to_settle(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
         finish_review(&fixture, &repository.id, FIRST, "chat-1", &review(HEAD)).await;
         fixture.github.pulls.borrow_mut().clear();
@@ -1053,11 +1055,17 @@ async fn retries_failed_archival_on_the_next_successful_scan() {
                 .chat_archived
         };
         assert!(!archived().await);
+        assert_eq!(*fixture.archive.calls.borrow(), ["chat-1"]);
         fixture
             .reviews
             .scan(&access(), Some(&repository.id))
             .await
             .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), retry.started())
+            .await
+            .expect("the next scan must retry the failed archival");
+        assert!(!archived().await);
+        retry.release();
         until_async(archived).await;
         assert_eq!(*fixture.archive.calls.borrow(), ["chat-1", "chat-1"]);
         shutdown(&fixture.reviews).await;
