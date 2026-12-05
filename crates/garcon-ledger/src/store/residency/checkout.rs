@@ -304,6 +304,30 @@ impl TranscriptLedgerStore {
         outcome
     }
 
+    pub(in crate::store) fn finish_return_lost(
+        &self,
+        ticket: CheckoutTicket,
+        failure: tokio::task::JoinError,
+    ) -> LedgerResult<()> {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
+        let slot = residency.slot_mut(&ticket.key)?;
+        let checkout = slot.checkout(&ticket)?;
+        if !checkout.reason.returns_writer()
+            || checkout.phase != (CheckoutPhase::Taken { has_entry: true })
+        {
+            return Err(Admission::Retired.into());
+        }
+        slot.close_unknown = true;
+        slot.checkout = None;
+        let chat_id = ticket.key.chat_id.as_ref();
+        let failure = SharedLedgerFailure::new(Box::new(failure));
+        cache.open_failures.insert(chat_id.into(), failure.clone());
+        residency.signal();
+        Err(failure.fenced(chat_id))
+    }
+
     pub(in crate::store) fn finish_close(
         &self,
         ticket: &CheckoutTicket,
