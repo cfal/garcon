@@ -86,12 +86,13 @@ impl HandoffCommands {
             let source = self.session.support.chats.get_chat(chat).ok_or_else(|| {
                 validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
             })?;
+            let ledger_key = self.session.transcripts.capture_chat_key(chat)?;
             reservation = Some(queue.reserve_transcript_snapshot(chat)?);
             assert_agent_handoff_idle(&queue.read_chat_execution_control(chat).await?, false)?;
             self.session
                 .support
                 .adoption
-                .ensure(chat, Some(TranscriptReadSignal::new(&signal)))
+                .ensure(&ledger_key, Some(TranscriptReadSignal::new(&signal)))
                 .await?;
             let target = self
                 .service

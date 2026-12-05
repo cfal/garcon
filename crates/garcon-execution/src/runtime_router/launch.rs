@@ -40,8 +40,7 @@ use garcon_ledger::{
     errors::LedgerError,
     producer_lease::ProducerLease,
     service::TranscriptLedgerService,
-    storage_gate::in_ledger_callback,
-    store::{LedgerKey, LedgerPin, TranscriptLedgerStore},
+    store::{LedgerKey, LedgerPin, TranscriptLedgerStore, in_ledger_callback},
     view_reader::TranscriptViewAdoption,
 };
 use garcon_stores::api_providers::endpoint_resolver::{

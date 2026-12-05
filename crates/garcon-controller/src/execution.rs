@@ -468,7 +468,7 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
             .has_chat(chat_id)
             .then(|| {
                 garcon_execution::queue_drainer::QueueDrainLedger::capture(
-                    self.transcript.clone(),
+                    self.ledger.clone(),
                     chat_id,
                 )
             })

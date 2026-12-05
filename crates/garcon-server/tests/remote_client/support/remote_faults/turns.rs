@@ -44,7 +44,7 @@ use garcon_ledger::{
     contracts::{LedgerRowData, RunOrigin, RunOutcome, TranscriptView, TranscriptViewId},
     service::{TranscriptCommitWork, TranscriptLedgerService},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{InitializeViewInput, LedgerKey, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
 use garcon_stores::api_providers::{
@@ -107,9 +107,16 @@ impl Turns {
         assert!(chats.add_chat(entry).unwrap());
         mark("initializing the transcript ledger");
         let store = Rc::new(
-            TranscriptLedgerStore::new(root.join("ledger").to_str().unwrap(), Default::default())
-                .unwrap(),
+            TranscriptLedgerStore::new_managed(
+                root.join("ledger").to_str().unwrap(),
+                garcon_ledger::store::TranscriptLedgerStoreOptions {
+                    connection_cache_size: Some(1),
+                    ..Default::default()
+                },
+            ).unwrap(),
         );
+        let key = store.register_chat_key(CHAT).unwrap();
+        let pin = store.ensure_open_pinned(&key).await.unwrap();
         store
             .initialize_current_view(
                 CHAT,
@@ -120,6 +127,7 @@ impl Turns {
                 },
             )
             .unwrap();
+        drop(pin);
         let ledger = Rc::new(TranscriptLedgerService::new(
             store.clone(),
             Default::default(),
@@ -252,6 +260,10 @@ impl Turns {
             .collect()
     }
 
+    pub fn store(&self) -> &Rc<TranscriptLedgerStore> {
+        &self.store
+    }
+
     pub fn reopen_producer(&self) {
         self.registry
             .runtime_sessions()
@@ -350,14 +362,15 @@ struct CurrentView(Rc<TranscriptLedgerStore>);
 impl TranscriptViewAdoption for CurrentView {
     fn ensure<'a>(
         &'a self,
-        chat: &'a str,
+        key: &'a LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             if let Some(signal) = signal {
                 signal.check()?;
             }
-            Ok(self.0.current_view(chat)?.unwrap())
+            let _pin = self.0.probe_existing_pinned(key).await?.unwrap();
+            Ok(self.0.current_view(&key.chat_id)?.unwrap())
         })
     }
 }

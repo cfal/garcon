@@ -324,10 +324,11 @@ impl ForkCommands {
             )
             .into());
         }
+        let ledger_key = session.transcripts.capture_chat_key(&input.source_chat_id)?;
         let view = session
             .support
             .adoption
-            .ensure(&input.source_chat_id, signal)
+            .ensure(&ledger_key, signal)
             .await?;
         if let Some(signal) = signal {
             signal.check()?;
