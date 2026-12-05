@@ -17,6 +17,9 @@ use super::{
     require_current, validate_content_start_ordinal,
 };
 
+mod managed;
+pub use managed::ManagedStagedView;
+
 pub struct StageViewInput<'a> {
     pub view_id: TranscriptViewId,
     pub content_start_ordinal: u64,
@@ -36,7 +39,8 @@ impl TranscriptLedgerStore {
         key: &LedgerKey,
         input: InitializeViewInput<'_>,
     ) -> LedgerResult<TranscriptView> {
-        self.seed_current_view_unmanaged(key.chat_id(), input).await
+        self.seed_managed_with(key, input, None, || Ok(()), |_, _, _| Ok(()))
+            .await
     }
 
     pub async fn seed_current_view_unmanaged(
@@ -172,8 +176,26 @@ impl TranscriptLedgerStore {
         expected_current_view_id: &TranscriptViewId,
         staging_view_id: &TranscriptViewId,
     ) -> LedgerResult<TranscriptView> {
+        let current =
+            self.promote_replacement(chat_id, expected_current_view_id, staging_view_id)?;
+        self.staging.release(chat_id, staging_view_id);
+        self.staging.retain(chat_id, expected_current_view_id);
+        self.staging.start_discard(
+            self.clone(),
+            chat_id.into(),
+            expected_current_view_id.clone(),
+        );
+        Ok(current)
+    }
+
+    fn promote_replacement(
+        &self,
+        chat_id: &str,
+        expected_current_view_id: &TranscriptViewId,
+        staging_view_id: &TranscriptViewId,
+    ) -> LedgerResult<TranscriptView> {
         let tracker = self.activity_tracker();
-        let current = self.write(chat_id, |entry| {
+        self.write(chat_id, |entry| {
             assert_current(entry, expected_current_view_id)?;
             let mut staging = view_record(&entry.db, staging_view_id, "staging")?
                 .ok_or_else(|| LedgerError::Schema("Transcript staging view is missing".into()))?;
@@ -199,15 +221,7 @@ impl TranscriptLedgerStore {
             entry.current = Some(promoted.clone());
             entry.next_ordinal = staging_next_ordinal;
             Ok(promoted)
-        })?;
-        self.staging.release(chat_id, staging_view_id);
-        self.staging.retain(chat_id, expected_current_view_id);
-        self.staging.start_discard(
-            self.clone(),
-            chat_id.into(),
-            expected_current_view_id.clone(),
-        );
-        Ok(current)
+        })
     }
 }
 

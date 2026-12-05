@@ -28,9 +28,9 @@ use crate::{
 
 use super::{encode_draft, insert_encoded_rows, materialize_rows};
 
-const BULK_WRITE_ROWS: usize = 500;
-const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
-const BULK_DELETE_ROWS: usize = 2000;
+pub(super) const BULK_WRITE_ROWS: usize = 500;
+pub(super) const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const BULK_DELETE_ROWS: usize = 2000;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:staging"));
 
 #[derive(Serialize)]

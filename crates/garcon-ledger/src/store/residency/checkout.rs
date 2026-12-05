@@ -2,6 +2,7 @@ use std::marker::PhantomData;
 
 use crate::{
     blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt, errors::LedgerError,
+    failure_fences::StagedWriteError,
 };
 use garcon_base::log::Logger;
 use tokio_util::task::TaskTracker;
@@ -203,6 +204,47 @@ impl TranscriptLedgerStore {
         state.connections.managed_mut()?.start_checkout(key, reason)
     }
 
+    pub(in crate::store) fn reserve_staging_checkout(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+    ) -> LedgerResult<Result<CheckoutTicket, Rc<Notify>>> {
+        let mut state = self.state.borrow_mut();
+        let cache = &state.connections;
+        let residency = cache.managed()?;
+        residency.require_admitting()?;
+        let slot = residency.slot(key)?;
+        slot.require_live()?;
+        let pins = slot.pins.as_ref().ok_or(Admission::NotInstalled)?;
+        if !Rc::ptr_eq(pins, &pin.0) {
+            return Err(Admission::Retired.into());
+        }
+        if let Some(failure) = state
+            .fences
+            .write_failure(key.chat_id())
+            .or_else(|| cache.open_failure(key.chat_id()))
+        {
+            return Err(failure);
+        }
+        if slot.checkout.is_some() || pins.count.get() != 1 || pins.pending.get() != 0 {
+            return Ok(Err(residency.changed.clone()));
+        }
+        let ticket = state
+            .connections
+            .managed_mut()?
+            .start_checkout(key, CheckoutReason::StageBatch)?;
+        Ok(Ok(ticket))
+    }
+
+    pub(in crate::store) fn require_staging_authority(&self, key: &LedgerKey) -> LedgerResult<()> {
+        self.require_open()?;
+        let state = self.state.borrow();
+        let residency = state.connections.managed()?;
+        residency.require_admitting()?;
+        residency.slot(key)?.require_live()?;
+        Ok(())
+    }
+
     pub(in crate::store) async fn wait_checkout(
         &self,
         ticket: &CheckoutTicket,
@@ -350,6 +392,20 @@ impl TranscriptLedgerStore {
         cache.open_failures.insert(chat_id.into(), failure.clone());
         residency.signal();
         Err(failure.fenced(chat_id))
+    }
+
+    pub(in crate::store) fn finish_staging_return<T>(
+        &self,
+        ticket: CheckoutTicket,
+        entry: ConnectionEntry,
+        result: Result<T, StagedWriteError>,
+    ) -> LedgerResult<T> {
+        let key = ticket.key.clone();
+        self.finish_return(ticket, entry, Ok(()))?;
+        self.state
+            .borrow_mut()
+            .fences
+            .settle_staged_write(key.chat_id(), result)
     }
 
     pub(in crate::store) fn finish_close(
