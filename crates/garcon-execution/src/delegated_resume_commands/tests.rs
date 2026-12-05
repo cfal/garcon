@@ -39,8 +39,16 @@ impl TranscriptViewAdoption for Adopter {
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
         Box::pin(async move {
-            assert_eq!(key.chat_id.as_ref(), CHILD);
+            assert_eq!(chat, CHILD);
             self.calls.set(self.calls.get() + 1);
             let signal = signal.expect("pre-admission adoption receives the source signal");
             self.entered.notify_one();
@@ -95,19 +103,8 @@ async fn fixture(
         }
         chats.add_chat(entry).unwrap();
     }
-    let transcripts = Rc::new(
-        TranscriptLedgerStore::new_managed(path.to_str().unwrap(), Default::default()).unwrap(),
-    );
-    let parent_key = transcripts.register_chat_key(PARENT).unwrap();
-    let child_key = transcripts.register_chat_key(CHILD).unwrap();
-    assert!(
-        transcripts
-            .probe_existing_pinned(&child_key)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    let _pin = transcripts.ensure_open_pinned(&parent_key).await.unwrap();
+    let transcripts =
+        Rc::new(TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap());
     let parent = transcripts
         .initialize_current_view(
             PARENT,

@@ -123,8 +123,13 @@ impl StartCommands {
                     view_id: snapshot.view_id.clone(),
                     ordinal: snapshot.ordinal,
                     key: self
-                        .transcript_store
-                        .capture_chat_key(snapshot.source_chat_id)?,
+                        .transcript_service
+                        .has_managed_lifecycle()
+                        .then(|| {
+                            self.transcript_store
+                                .capture_chat_key(snapshot.source_chat_id)
+                        })
+                        .transpose()?,
                 })
             })
             .transpose()?;
@@ -216,7 +221,7 @@ pub(super) struct StartSnapshot {
     pub view_id: TranscriptViewId,
     pub ordinal: u64,
     #[serde(skip)]
-    key: LedgerKey,
+    key: Option<LedgerKey>,
 }
 
 impl StartSnapshot {
@@ -249,18 +254,18 @@ impl StartSnapshot {
     async fn pin_source(
         &self,
         store: &Rc<TranscriptLedgerStore>,
-    ) -> ExecutionOperationResult<LedgerPin> {
-        store
-            .probe_existing_pinned(&self.key)
-            .await?
-            .ok_or_else(|| {
-                validation(
-                    ErrorCode::STALE_TRANSCRIPT_VIEW,
-                    "Snapshot is outside the current parent transcript",
-                    409,
-                )
-                .into()
-            })
+    ) -> ExecutionOperationResult<Option<LedgerPin>> {
+        let Some(key) = &self.key else {
+            return Ok(None);
+        };
+        let pin = store.probe_existing_pinned(key).await?.ok_or_else(|| {
+            validation(
+                ErrorCode::STALE_TRANSCRIPT_VIEW,
+                "Snapshot is outside the current parent transcript",
+                409,
+            )
+        })?;
+        Ok(Some(pin))
     }
 
     pub(super) fn lineage(&self) -> ChatLineage {
@@ -309,8 +314,13 @@ pub(super) async fn dispatch(
     admission: Rc<dyn AgentExecutionAdmission>,
     launch: DelegatedLaunch,
 ) -> ExecutionOperationResult<()> {
-    let key = owner.transcript_service.capture_chat_key(&chat)?;
-    let pin = owner.transcript_service.ensure_open_pinned(&key).await?;
+    let admission_pin = if owner.transcript_service.has_managed_lifecycle() {
+        let key = owner.transcript_service.capture_chat_key(&chat)?;
+        let pin = owner.transcript_service.ensure_open_pinned(&key).await?;
+        Some((key, pin))
+    } else {
+        None
+    };
     let progress = AgentStartProgress::new(
         Rc::new(AgentCommandLedgerNotices {
             store: owner.transcript_store.clone(),
@@ -355,19 +365,21 @@ pub(super) async fn dispatch(
         admission,
         progress: progress.clone(),
     }));
-    let prepared = PreparedTurnLedger {
-        key,
-        pin,
-        view: progress.view_id().clone(),
-    };
-    settle_launch(
-        &owner.transcript_service,
-        &chat,
-        &progress,
-        owner
-            .runner
-            .start_session_prepared(&command, options, prepared),
-    )
+    settle_launch(&owner.transcript_service, &chat, &progress, async {
+        if let Some((key, pin)) = admission_pin {
+            let prepared = PreparedTurnLedger {
+                key,
+                pin,
+                view: progress.view_id().clone(),
+            };
+            owner
+                .runner
+                .start_session_prepared(&command, options, prepared)
+                .await
+        } else {
+            owner.runner.start_session(&chat, &command, options).await
+        }
+    })
     .await
 }
 

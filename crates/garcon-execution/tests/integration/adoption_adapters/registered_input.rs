@@ -50,16 +50,19 @@ impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
         key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async {
             self.1.borrow_mut().push("adopt");
-            let pin = self
-                .0
-                .probe_existing_pinned(key)
-                .await?
-                .expect("test ledger");
-            Ok(self.0.current_view_for_pin(key, &pin)?.expect("test view"))
+            Ok(self.0.current_view(chat)?.expect("test view"))
         })
     }
 }
@@ -124,8 +127,7 @@ async fn fixture_with_registry(
         .unwrap();
     let ledger_root = root.path().join("ledger");
     let store = Rc::new(
-        TranscriptLedgerStore::new_managed(ledger_root.to_str().unwrap(), Default::default())
-            .unwrap(),
+        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap(),
     );
     let service = Rc::new(TranscriptLedgerService::new(
         store.clone(),
@@ -145,8 +147,6 @@ async fn fixture_with_registry(
     chat.entry.pending_preamble_boundary =
         matches!(scenario, "boundary" | "slash" | "repair" | "literal").then(boundary);
     chats.add_chat(chat).unwrap();
-    let key = store.register_chat_key(CHAT).unwrap();
-    let pin = store.ensure_open_pinned(&key).await.unwrap();
     if scenario != "missing-view" {
         store
             .initialize_current_view(
@@ -159,7 +159,6 @@ async fn fixture_with_registry(
             )
             .unwrap();
     }
-    drop(pin);
     let mut integration = fixture_integration(None, None, None);
     if scenario == "literal" {
         Rc::get_mut(&mut integration).unwrap().literal_execution = Some(AgentLiteralExecution {

@@ -166,10 +166,18 @@ impl TranscriptClearService {
         let chat_id = request.chat_id.as_str();
         let ledger = &self.0.ledger;
         let store = ledger.store();
-        let key = ledger.capture_chat_key(chat_id)?;
-        self.0.adoption.ensure(&key, Some(signal)).await?;
+        let key = ledger.capture_chat_key_if_managed(chat_id)?;
+        match &key {
+            Some(key) => self.0.adoption.ensure(key, Some(signal)).await?,
+            None => {
+                self.0
+                    .adoption
+                    .ensure_unmanaged(chat_id, Some(signal))
+                    .await?
+            }
+        };
         assert_empty_queue(self.0.execution.has_pending_turn_input(chat_id).await?)?;
-        let pin = ledger.ensure_open_pinned(&key).await?;
+        let pin = ledger.ensure_open_pinned_if_managed(key.as_ref()).await?;
         let current = store.current_view(chat_id)?.ok_or_else(session_not_found)?;
         self.assert_unchanged(request)?;
         signal.check()?;
@@ -187,7 +195,7 @@ impl TranscriptClearService {
                 }
             };
             let result = async {
-                let _pin = ledger.ensure_open_pinned(&key).await?;
+                let _pin = ledger.ensure_open_pinned_if_managed(key.as_ref()).await?;
                 self.0
                     .execution
                     .with_chat_execution_control(
@@ -218,7 +226,7 @@ impl TranscriptClearService {
             result
         }
         .await;
-        let _pin = ledger.ensure_open_pinned(&key).await?;
+        let _pin = ledger.ensure_open_pinned_if_managed(key.as_ref()).await?;
         (self.0.reopen_producer)(chat_id).and(result)
     }
 
@@ -228,7 +236,7 @@ impl TranscriptClearService {
         current: &TranscriptView,
         entry: &ClearChatEntry,
         signal: TranscriptReadSignal<'_>,
-        pin: LedgerPin,
+        pin: Option<LedgerPin>,
     ) -> LedgerResult<TranscriptView> {
         let store = self.0.ledger.store();
         let session = store.current_session(chat_id)?;
