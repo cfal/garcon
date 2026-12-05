@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
+import type { ChatActivityUpdatedMessage, ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { claudeToolUse } from '../../support/fake-claude-model.js';
@@ -52,7 +53,8 @@ test('reports a definitely undelivered permission when its claim cannot be resto
       proxy!.refuseConnections();
       proxy!.disconnect();
       await client.waitForEvent(
-        event => event.type === 'chat-processing-updated' && event.chatId === chatId && event.phase === 'reconnecting',
+        (event): event is ChatProcessingUpdatedMessage =>
+          event.type === 'chat-processing-updated' && event.chatId === chatId && event.phase === 'reconnecting',
         'the pending permission loses its executor link', { afterIndex: reconnectCursor },
       );
       const claimCursor = client.markEvents();
@@ -64,7 +66,8 @@ test('reports a definitely undelivered permission when its claim cannot be resto
       );
       try {
         await client.waitForEvent(
-          event => event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === 'working',
+          (event): event is ChatActivityUpdatedMessage =>
+            event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === 'working',
           'the still-live permission is claimed', { afterIndex: claimCursor, timeoutMs: 8_000 },
         );
         // Fence the warm view through a real history read, without retiring the
