@@ -25,6 +25,7 @@ import {
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadFromNativeHistory,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -104,6 +105,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         'opencode stop confirmation',
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectOpenCodeStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,
@@ -216,6 +218,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         'opencode stop confirmation',
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectOpenCodeStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,

@@ -19,6 +19,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   expectStoppedTurnEventOrder,
   LIVE_TURN_TIMEOUT_MS,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -96,6 +97,7 @@ describe('scripted Claude interrupt lifecycle', () => {
         `${chatId} chat-session-stopped`,
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,
