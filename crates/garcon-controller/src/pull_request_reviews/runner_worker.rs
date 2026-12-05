@@ -392,10 +392,12 @@ impl ReviewRunner {
             .follow_turn(&queued, &repository, &chat, &permissions)
             .await;
         self.retire(&queued.id, &chat, &permissions);
-        let skip = permissions.take_overflow();
-        if let Some(next) = result?
-            && !skip
-        {
+        if permissions.take_overflow() {
+            // The overflow owns terminal settlement; the next pump must see its result.
+            permissions.drain().await;
+            return result.map(|_| ());
+        }
+        if let Some(next) = result? {
             let runner = self.clone();
             self.deps
                 .storage
