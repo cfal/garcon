@@ -218,10 +218,10 @@ async fn captures_storage_decision_gate() {
     let write = |value: &Value| {
         std::fs::write(&output, serde_json::to_vec_pretty(value).unwrap()).unwrap();
     };
+    let recorder = Recorder::install();
+    artifact["inlineControl"] = json!(recorder.inline_control());
     write(&artifact);
     let result = std::panic::AssertUnwindSafe(LocalSet::new().run_until(async {
-        let recorder = Recorder::install();
-        artifact["inlineControl"] = json!(recorder.inline_control());
         let logs = Logs::default();
         let mut config = config(root.path());
         config.project_base_path = root.path().to_str().unwrap().into();
@@ -275,6 +275,7 @@ async fn captures_storage_decision_gate() {
     }))
     .catch_unwind()
     .await;
+    artifact["sqliteThreads"] = json!(recorder.sqlite_threads());
     artifact["complete"] = json!(result.is_ok());
     if let Err(ref panic) = result {
         artifact["error"] = json!(

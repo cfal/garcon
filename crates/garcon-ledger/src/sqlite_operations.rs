@@ -88,6 +88,8 @@ fn run_transaction_with_timings<T>(
     };
     let result: LedgerResult<T> = (|| {
         phase(WritePhase::Begin);
+        #[cfg(feature = "test-support")]
+        crate::storage_gate::sqlite_entry("beginTransaction");
         db.execute_batch("BEGIN IMMEDIATE").map_err(as_error)?;
         phase(WritePhase::Statements);
         let result = work().map_err(as_error)?;
@@ -146,6 +148,8 @@ pub struct QueryFailure(#[source] pub Box<dyn Error>);
 pub fn run_query<T, E: Into<Box<dyn Error>>>(
     work: impl FnOnce() -> Result<T, E>,
 ) -> LedgerResult<T> {
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_entry("query");
     work().map_err(|error| Box::new(QueryFailure(as_error(error))) as Box<dyn Error>)
 }
 

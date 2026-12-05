@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock, mpsc::SyncSender},
     thread::{self, ThreadId},
@@ -27,6 +27,14 @@ pub struct Recorder {
     armed: Mutex<Option<ArmedIo>>,
     io: Mutex<Vec<IoReceipt>>,
     slow_opens: Mutex<Vec<serde_json::Value>>,
+    sqlite_threads: Mutex<BTreeMap<&'static str, ThreadCounts>>,
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadCounts {
+    on_loop: usize,
+    off_loop: usize,
 }
 
 #[derive(Default)]
@@ -87,6 +95,7 @@ impl Recorder {
                     armed: Mutex::default(),
                     io: Mutex::default(),
                     slow_opens: Mutex::default(),
+                    sqlite_threads: Mutex::default(),
                 })
                 .is_ok(),
             "storage gate recorder is already installed"
@@ -103,6 +112,10 @@ impl Recorder {
 
     pub fn inline_control(&self) -> Option<IoKind> {
         self.inline_control
+    }
+
+    pub fn sqlite_threads(&self) -> BTreeMap<&'static str, ThreadCounts> {
+        self.sqlite_threads.lock().unwrap().clone()
     }
 
     pub fn arm(&self, path: PathBuf, kind: IoKind, entered: SyncSender<Instant>) {
@@ -144,6 +157,18 @@ impl Recorder {
             slot.replace(at).is_none(),
             "duplicate storage gate stamp for {id}"
         );
+    }
+}
+
+pub(crate) fn sqlite_entry(point: &'static str) {
+    if let Some(recorder) = RECORDER.get() {
+        let mut points = recorder.sqlite_threads.lock().unwrap();
+        let counts = points.entry(point).or_default();
+        if thread::current().id() == recorder.loop_thread {
+            counts.on_loop += 1;
+        } else {
+            counts.off_loop += 1;
+        }
     }
 }
 

@@ -535,6 +535,8 @@ impl TranscriptLedgerStore {
                 crate::storage_gate::IoKind::FullCheckpoint,
                 &entry.db,
             );
+            #[cfg(feature = "test-support")]
+            crate::storage_gate::sqlite_entry("fullCheckpoint");
             let checkpoint = run_query(|| {
                 entry
                     .db
