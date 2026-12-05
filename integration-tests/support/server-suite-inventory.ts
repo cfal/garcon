@@ -8,6 +8,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
   'cli-row-admission-policy': 'Owns controller-only capacity cases and CLI forwarding through both worker gateways.',
   'executor-cli-ipc-pairing': 'Exercises both remote dial directions with the CLI paired to its local endpoint.',
   'executor-cli-ipc-restart': 'Exercises both remote dial directions and replaces each native process independently.',
+  'executor-permission-stale-return': 'Owns the public permission outcome matrix with a controlled authenticated peer in both dial directions.',
   'executor-scripted-worker-replacement': 'Exercises a pending scripted provider turn and a fresh worker in both dial directions.',
   'runtime-base-path': 'Owns the root/nested mount and Local/remote transport matrix.',
   'claude-scripted-steering-protocol': 'Direct pinned CLI protocol; no Garcon executor dispatch.',
