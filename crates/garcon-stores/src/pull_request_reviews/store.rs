@@ -165,13 +165,58 @@ pub struct ReviewSelectionHistory {
 pub struct PullRequestReviewStore {
     database: RefCell<Option<Connection>>,
     run_revisions: RefCell<HashMap<String, u64>>,
+    #[cfg(any(test, feature = "test-support"))]
+    before_commit: Option<BeforeCommit>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type BeforeCommit = Box<dyn Fn(&Connection) -> Result<()> + Send>;
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
+pub struct ReviewStoreTestOptions {
+    pub after_database_open: Option<Box<dyn FnOnce() -> Result<()> + Send>>,
+    pub before_commit: Option<BeforeCommit>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static NEXT_TEST_OPTIONS: RefCell<Option<ReviewStoreTestOptions>> = const { RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn use_store_options_for_next_open(options: ReviewStoreTestOptions) -> impl Drop {
+    let previous = NEXT_TEST_OPTIONS.replace(Some(options));
+    garcon_base::panic_containment::defer(move || NEXT_TEST_OPTIONS.set(previous))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn take_store_test_options() -> ReviewStoreTestOptions {
+    NEXT_TEST_OPTIONS.take().unwrap_or_default()
 }
 
 impl PullRequestReviewStore {
     pub fn open(workspace_dir: &Path) -> Result<Self> {
+        Self::open_database(
+            workspace_dir,
+            #[cfg(any(test, feature = "test-support"))]
+            ReviewStoreTestOptions::default(),
+        )
+    }
+
+    pub(super) fn open_database(
+        workspace_dir: &Path,
+        #[cfg(any(test, feature = "test-support"))] options: ReviewStoreTestOptions,
+    ) -> Result<Self> {
         let path = workspace_dir.join("pull-request-reviews.sqlite");
         let open = || -> Result<Connection> {
-            let database = open_private_sqlite_database(&path, || Ok(()))?;
+            let database = open_private_sqlite_database(&path, || {
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(after_open) = options.after_database_open {
+                    after_open()?;
+                }
+                Ok(())
+            })?;
             configure_durable_sqlite(&database)?;
             let tx = Transaction::new_unchecked(&database, TransactionBehavior::Immediate)?;
             tx.execute_batch(&pull_request_review_schema())?;
@@ -184,6 +229,8 @@ impl PullRequestReviewStore {
             Ok(database) => Ok(Self {
                 database: RefCell::new(Some(database)),
                 run_revisions: RefCell::default(),
+                #[cfg(any(test, feature = "test-support"))]
+                before_commit: options.before_commit,
             }),
             Err(error) => {
                 log_fault("open failed", error.as_ref());
@@ -226,6 +273,10 @@ impl PullRequestReviewStore {
                     "UPDATE review_meta SET revision = revision + 1 WHERE singleton = 1",
                     [],
                 )?;
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(before_commit) = &self.before_commit {
+                    before_commit(&tx)?;
+                }
             }
             tx.commit()?;
             Ok(current)

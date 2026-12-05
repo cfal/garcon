@@ -17,6 +17,8 @@ async fn assert_pending<T>(mut future: Pin<&mut impl Future<Output = T>>) {
 }
 
 async fn db(path: &Path) -> ReviewDb {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ReviewDb>();
     let (db, ready) = timeout(BOUND, ReviewDb::open(path, 1_900_000_000_000, |_| {}))
         .await
         .unwrap()

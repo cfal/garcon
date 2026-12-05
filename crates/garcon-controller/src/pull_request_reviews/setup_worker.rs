@@ -99,6 +99,16 @@ impl PullRequestReviewsRuntime {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn seal_observer_for_test(&self) -> tokio_util::sync::CancellationToken {
+        self.service().unwrap().store.db().seal_observer_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stop_observer_for_test(&self) -> tokio_util::sync::CancellationToken {
+        self.service().unwrap().store.db().public_shutdown().clone()
+    }
+
     pub fn start(&self) -> ExecutorResult<()> {
         if let Some(service) = &self.service {
             if service.store.db().is_sealed() {
@@ -442,3 +452,6 @@ async fn read<T: Send + 'static>(
     request.assert_current()?;
     permit.read(command)?.await
 }
+
+#[cfg(test)]
+mod tests;

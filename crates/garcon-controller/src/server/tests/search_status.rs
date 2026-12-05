@@ -12,7 +12,14 @@ use garcon_contract::{
     chat_search::{TranscriptSearchPhase, TranscriptSearchStatusV1},
     ws_events::{ServerWsMessage, TranscriptSearchStatusMessage, parse_server_ws_message},
 };
-use garcon_stores::tickets::{setup::use_store_options_for_next_open, store::TicketStoreOptions};
+use garcon_stores::{
+    pull_request_reviews::store::{
+        ReviewStoreTestOptions, use_store_options_for_next_open as hold_review_open,
+    },
+    tickets::{
+        setup::use_store_options_for_next_open as hold_ticket_open, store::TicketStoreOptions,
+    },
+};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -173,26 +180,52 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
 
 #[tokio::test(start_paused = true)]
 async fn sends_the_startup_status_only_to_sockets_attached_before_its_publication() {
-    assert_startup_status_order(false).await;
+    assert_startup_status_order(None).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_held_ticket_open_cannot_consume_the_startup_search_publication() {
-    assert_startup_status_order(true).await;
+    assert_startup_status_order(Some(HeldDatabase::Tickets)).await;
 }
 
-async fn start_with_held_ticket_open(config: ServerConfig) -> (Controller, TcpStream) {
+#[tokio::test(start_paused = true)]
+async fn a_held_review_open_cannot_consume_the_startup_search_publication() {
+    assert_startup_status_order(Some(HeldDatabase::Reviews)).await;
+}
+
+enum HeldDatabase {
+    Tickets,
+    Reviews,
+}
+
+async fn start_with_held_database_open(
+    config: ServerConfig,
+    database: HeldDatabase,
+) -> (Controller, TcpStream) {
     let (opened, opening) = std::sync::mpsc::sync_channel(1);
     let (release, held) = std::sync::mpsc::sync_channel(1);
     let bound = Duration::from_secs(10);
-    let _options = use_store_options_for_next_open(TicketStoreOptions {
-        after_database_open: Some(Box::new(move || {
-            opened.send(())?;
-            held.recv_timeout(bound)?;
-            Ok(())
-        })),
-        ..Default::default()
-    });
+    let hold = move || {
+        opened.send(())?;
+        held.recv_timeout(bound)?;
+        Ok(())
+    };
+    let _ticket_options;
+    let _review_options;
+    match database {
+        HeldDatabase::Tickets => {
+            _ticket_options = hold_ticket_open(TicketStoreOptions {
+                after_database_open: Some(Box::new(hold)),
+                ..Default::default()
+            });
+        }
+        HeldDatabase::Reviews => {
+            _review_options = hold_review_open(ReviewStoreTestOptions {
+                after_database_open: Some(Box::new(hold)),
+                ..Default::default()
+            });
+        }
+    }
     // Keep Tokio's clock from auto-advancing until the first browser is attached.
     let (address, target) = oneshot::channel();
     let browser =
@@ -216,14 +249,14 @@ async fn start_with_held_ticket_open(config: ServerConfig) -> (Controller, TcpSt
     (controller, browser)
 }
 
-async fn assert_startup_status_order(hold_ticket_open: bool) {
+async fn assert_startup_status_order(held_database: Option<HeldDatabase>) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
-            let (controller, mut before) = if hold_ticket_open {
-                start_with_held_ticket_open(config).await
+            let (controller, mut before) = if let Some(database) = held_database {
+                start_with_held_database_open(config, database).await
             } else {
                 let controller = Controller::start_without_local(config).await.unwrap();
                 let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));

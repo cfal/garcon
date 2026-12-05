@@ -77,11 +77,18 @@ impl ReviewDb {
         publish: impl FnMut(ReviewCommit) + 'static,
     ) -> Result<(Self, Option<OpenedReviews>)> {
         let workspace = workspace.to_owned();
+        #[cfg(any(test, feature = "test-support"))]
+        let test_options = super::store::take_store_test_options();
         let (worker, ready) = Worker::open(
             "garcon-reviews-db",
             (28, 4),
             move || {
-                let store = PullRequestReviewStore::open(&workspace).ok()?;
+                let store = PullRequestReviewStore::open_database(
+                    &workspace,
+                    #[cfg(any(test, feature = "test-support"))]
+                    test_options,
+                )
+                .ok()?;
                 store
                     .interrupt_active_runs(&to_iso_string(now_ms).ok()?)
                     .ok()?;
@@ -121,6 +128,11 @@ impl ReviewDb {
 
     pub fn is_sealed(&self) -> bool {
         self.worker.is_sealed()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn seal_observer_for_test(&self) -> CancellationToken {
+        self.worker.sealed().clone()
     }
 
     pub fn stop_public(&self) {

@@ -74,11 +74,19 @@ struct State {
     generation: u64,
 }
 
+#[cfg(test)]
+struct EvaluationHold {
+    entered: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+}
+
 pub struct PullRequestReviewScanner {
     deps: PullRequestReviewScannerDeps,
     state: RefCell<State>,
     dispatching: Cell<bool>,
     dispatch_pending: Cell<bool>,
+    #[cfg(test)]
+    before_evaluation: Cell<Option<EvaluationHold>>,
 }
 
 impl PullRequestReviewScanner {
@@ -88,7 +96,29 @@ impl PullRequestReviewScanner {
             state: RefCell::default(),
             dispatching: Cell::new(false),
             dispatch_pending: Cell::new(false),
+            #[cfg(test)]
+            before_evaluation: Cell::new(None),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_before_evaluation(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (entered, observed) = tokio::sync::oneshot::channel();
+        let (release, wait) = tokio::sync::oneshot::channel();
+        assert!(
+            self.before_evaluation
+                .replace(Some(EvaluationHold {
+                    entered,
+                    release: wait
+                }))
+                .is_none()
+        );
+        (observed, release)
     }
 
     pub fn start(self: &Rc<Self>) {
@@ -332,6 +362,11 @@ impl PullRequestReviewScanner {
                 return Ok(());
             }
         };
+        #[cfg(test)]
+        if let Some(EvaluationHold { entered, release }) = self.before_evaluation.take() {
+            let _ = entered.send(());
+            let _ = release.await;
+        }
         self.evaluate(&repository, pulls, checkpoint, generation)
             .await?;
         (self.deps.pump)();
