@@ -61,13 +61,13 @@ pub struct PullRequestReviewPoster {
 }
 
 pub type PostReadback = (StoredRun, SnapshotRows);
-type PreparedPost = (
-    StoredRun,
-    StoredRepository,
-    GhRepositoryIdentity,
-    String,
-    Option<String>,
-);
+struct PreparedPost {
+    run: StoredRun,
+    repository: StoredRepository,
+    identity: GhRepositoryIdentity,
+    sha: String,
+    body: Option<String>,
+}
 
 #[derive(Clone)]
 pub struct PostAuthority {
@@ -195,13 +195,13 @@ impl PullRequestReviewPoster {
         let gate = self.wait_public(request, self.lock_reservations()).await?;
         let admission = Admission::Public(request);
         let run_id = run_id.to_owned();
-        let (run, repository, identity, sha, body) = self
+        let mut prepared = self
             .reserve(admission, NormalPayload::Small)
             .await?
             .read(move |store| prepare_post(store, &run_id))?
             .await?;
         admission.assert_current()?;
-        let key = posting_pull_key(&identity, run.number);
+        let key = posting_pull_key(&prepared.identity, prepared.run.number);
         if self.posting_pulls.borrow().contains_key(&key) {
             return Err(
                 review_conflict("A review of this pull request is already being posted.").into(),
@@ -209,7 +209,7 @@ impl PullRequestReviewPoster {
         }
         self.posting_pulls
             .borrow_mut()
-            .insert(key.clone(), run.repository_id.clone());
+            .insert(key.clone(), prepared.run.repository_id.clone());
         let posting = Posting {
             poster: self.clone(),
             key,
@@ -222,28 +222,20 @@ impl PullRequestReviewPoster {
             .spawn_local(async move {
                 let poster = posting.poster.clone();
                 let admission = Admission::Public(request.as_ref());
-                if body.is_none() {
+                let Some(body) = prepared.body.take() else {
                     return poster
                         .record_status(
                             admission,
-                            &run,
+                            &prepared.run,
                             PostStatus::TooLong,
                             "The review is longer than a GitHub comment allows.",
                             None,
                         )
                         .await;
-                }
+                };
                 let mut creating = false;
                 let result = match poster
-                    .deliver(
-                        admission,
-                        &run,
-                        &repository,
-                        identity,
-                        &sha,
-                        body.unwrap_or_default(),
-                        &mut creating,
-                    )
+                    .deliver(admission, &prepared, body, &mut creating)
                     .await
                 {
                     Ok(result) => Ok(result),
@@ -256,7 +248,7 @@ impl PullRequestReviewPoster {
                                 } else {
                                     admission
                                 },
-                                &run,
+                                &prepared.run,
                                 creating,
                                 error.as_ref(),
                             )
@@ -272,13 +264,18 @@ impl PullRequestReviewPoster {
     async fn deliver(
         &self,
         admission: Admission<'_>,
-        run: &StoredRun,
-        repository: &StoredRepository,
-        identity: GhRepositoryIdentity,
-        reviewed_sha: &str,
+        prepared: &PreparedPost,
         body: String,
         creating: &mut bool,
     ) -> ExecutorResult<PostReadback> {
+        let PreparedPost {
+            run,
+            repository,
+            identity,
+            sha,
+            ..
+        } = prepared;
+        let reviewed_sha = sha.as_str();
         let run_id = &run.id;
         let post = &run.payload.post;
         let executor = repository.executor_id();
@@ -310,7 +307,7 @@ impl PullRequestReviewPoster {
             )
             .await??
             .result;
-        if !same_gh_repository(&target.repository, &identity) {
+        if !same_gh_repository(&target.repository, identity) {
             return Err(review_conflict("The GitHub repository has changed. Reconnect the intended repository before posting.").into());
         }
         let actor = post.actor.as_ref().unwrap_or(&target.viewer);
@@ -372,7 +369,7 @@ impl PullRequestReviewPoster {
             })
             .await?;
             return self
-                .minimize_earlier(run_id, earlier, gh.as_ref(), project_path, &identity, actor)
+                .minimize_earlier(run_id, earlier, gh.as_ref(), project_path, identity, actor)
                 .await;
         }
         if post.status == PostStatus::Posted {
@@ -478,7 +475,7 @@ impl PullRequestReviewPoster {
             current.payload.post = post
         })
         .await?;
-        self.minimize_earlier(run_id, &own, gh.as_ref(), project_path, &identity, actor)
+        self.minimize_earlier(run_id, &own, gh.as_ref(), project_path, identity, actor)
             .await
     }
 
@@ -757,7 +754,13 @@ fn prepare_post(store: &PullRequestReviewStore, id: &str) -> ExecutorResult<Prep
             PostStatus::Unknown | PostStatus::Posted
         ))
     .then_some(body);
-    Ok((run, repository, identity, sha, body))
+    Ok(PreparedPost {
+        run,
+        repository,
+        identity,
+        sha,
+        body,
+    })
 }
 
 fn owned_by(comment: &PullRequestMarkedComment, actor: &GhActorIdentity) -> bool {
