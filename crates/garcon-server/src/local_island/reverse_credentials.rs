@@ -88,8 +88,8 @@ impl ReverseSender {
 impl ReverseReceiver {
     pub(super) fn service(mut self, resolve: CredentialResolver) -> JoinHandle<()> {
         tokio::spawn(async move {
-            // One lookup runs at a time. Cancellation or a dropped reply releases it;
-            // the queue bounds admission, not the resolver's service time.
+            // The controller resolver is synchronous and in-memory; revisit serial
+            // servicing only if it performs I/O. The queue bounds admission, not time.
             while let Some(mut call) = self.0.recv().await {
                 // This receiver belongs to one Local island. Only the host supplies the integration.
                 let origin = CredentialOrigin {
