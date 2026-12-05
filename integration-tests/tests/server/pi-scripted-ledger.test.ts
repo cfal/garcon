@@ -174,13 +174,16 @@ test('records one core interruption before a held Pi turn can finish', async () 
   try {
     await withIntegrationFixture('pi-ledger-stop', async (fixture) => {
       const chatId = fixture.newChatId();
-      await fixture.client.startChat(scriptedPiStartRequest({ chatId, projectPath: fixture.dirs.project, command: FIRST_INPUT }));
+      const started = await fixture.client.startChat(scriptedPiStartRequest({ chatId, projectPath: fixture.dirs.project, command: FIRST_INPUT }));
       await held.requested;
       const cursor = fixture.client.markEvents();
       try {
         const stopped = await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
         expect(stopped.outcome).toBe('interrupt-requested');
         await fixture.client.waitForProcessing(chatId, false, { afterIndex: cursor });
+        if (!started.turnId) throw new Error('Pi start did not return a turn identity');
+        expect(await fixture.client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor }))
+          .toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
         const rows = readRows(fixture, chatId);
         const terminals = rows.filter(row => row.kind === 'run-ended');
         expect(terminals).toHaveLength(1);
