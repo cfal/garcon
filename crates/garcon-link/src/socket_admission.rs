@@ -1,7 +1,6 @@
 //! Ports `legacy/server/remote/transport/socket-admission.ts`.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::rpc_lane::RpcLane;
 
@@ -25,7 +24,7 @@ impl Counts {
 }
 
 pub struct ExecutorSocketAdmission {
-    counts: Rc<Cell<Counts>>,
+    counts: Arc<Mutex<Counts>>,
     role_limit: usize,
     pending_limit: usize,
 }
@@ -39,23 +38,22 @@ impl Default for ExecutorSocketAdmission {
 impl ExecutorSocketAdmission {
     pub fn new(role_limit: usize, pending_limit: usize) -> Self {
         Self {
-            counts: Rc::default(),
+            counts: Arc::default(),
             role_limit,
             pending_limit,
         }
     }
 
     pub fn acquire(&self) -> Option<SocketAdmissionLease> {
-        let mut counts = self.counts.get();
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         if counts.pending >= self.pending_limit {
             return None;
         }
         counts.pending += 1;
-        self.counts.set(counts);
         Some(SocketAdmissionLease {
-            counts: Rc::clone(&self.counts),
+            counts: Arc::clone(&self.counts),
             role_limit: self.role_limit,
-            state: Cell::new(LeaseState::Pending),
+            state: Mutex::new(LeaseState::Pending),
         })
     }
 }
@@ -68,34 +66,32 @@ enum LeaseState {
 }
 
 pub struct SocketAdmissionLease {
-    counts: Rc<Cell<Counts>>,
+    counts: Arc<Mutex<Counts>>,
     role_limit: usize,
-    state: Cell<LeaseState>,
+    state: Mutex<LeaseState>,
 }
 
 impl SocketAdmissionLease {
     pub fn promote(&self, lane: RpcLane) -> bool {
-        let mut counts = self.counts.get();
-        if !matches!(self.state.get(), LeaseState::Pending)
-            || *counts.active(lane) >= self.role_limit
-        {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*state, LeaseState::Pending) || *counts.active(lane) >= self.role_limit {
             return false;
         }
         counts.pending -= 1;
         *counts.active(lane) += 1;
-        self.counts.set(counts);
-        self.state.set(LeaseState::Active(lane));
+        *state = LeaseState::Active(lane);
         true
     }
 
     pub fn release(&self) {
-        let mut counts = self.counts.get();
-        match self.state.replace(LeaseState::Released) {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match std::mem::replace(&mut *state, LeaseState::Released) {
             LeaseState::Pending => counts.pending -= 1,
             LeaseState::Active(lane) => *counts.active(lane) -= 1,
-            LeaseState::Released => return,
+            LeaseState::Released => {}
         }
-        self.counts.set(counts);
     }
 }
 
@@ -115,7 +111,10 @@ mod tests {
     fn a_lease_dropped_while_unwinding_returns_its_pending_or_lane_capacity_once() {
         let admission = ExecutorSocketAdmission::new(1, 1);
         let counts = || {
-            let counts = admission.counts.get();
+            let counts = admission
+                .counts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             (counts.pending, counts.primary, counts.bulk)
         };
         for lane in [None, Some(RpcLane::Primary), Some(RpcLane::Bulk)] {

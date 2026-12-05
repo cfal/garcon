@@ -22,6 +22,9 @@ use tokio::task::{LocalSet, yield_now};
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+#[path = "rpc_regressions/admission_concurrency.rs"]
+mod admission_concurrency;
+
 #[derive(Default)]
 struct Wire {
     blocked: Cell<bool>,

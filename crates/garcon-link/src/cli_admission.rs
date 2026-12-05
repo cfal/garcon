@@ -1,8 +1,8 @@
 //! Ports `legacy/server/remote/transport/cli-admission.ts`.
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
@@ -34,7 +34,7 @@ struct State {
 
 #[derive(Default)]
 pub struct CliAdmission {
-    state: Rc<RefCell<State>>,
+    state: Arc<Mutex<State>>,
 }
 
 impl CliAdmission {
@@ -44,7 +44,7 @@ impl CliAdmission {
         pool: CliPool,
         lane: RpcLane,
     ) -> Result<CliAdmissionLease, DomainError> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut counts = state
             .executors
             .get(executor_id)
@@ -74,29 +74,29 @@ impl CliAdmission {
         }
         state.executors.insert(executor_id.to_owned(), counts);
         Ok(CliAdmissionLease {
-            state: Rc::clone(&self.state),
+            state: Arc::clone(&self.state),
             executor_id: executor_id.to_owned(),
             pool,
             bulk_short,
-            released: Cell::new(false),
+            released: AtomicBool::new(false),
         })
     }
 }
 
 pub struct CliAdmissionLease {
-    state: Rc<RefCell<State>>,
+    state: Arc<Mutex<State>>,
     executor_id: String,
     pool: CliPool,
     bulk_short: bool,
-    released: Cell<bool>,
+    released: AtomicBool,
 }
 
 impl CliAdmissionLease {
     pub fn release(&self) {
-        if self.released.replace(true) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.released.swap(true, Ordering::Relaxed) {
             return;
         }
-        let mut state = self.state.borrow_mut();
         let State { executors, total } = &mut *state;
         *total.pool(self.pool) -= 1;
         if self.bulk_short {
@@ -128,11 +128,18 @@ mod tests {
 
     use super::*;
 
+    fn state(admission: &CliAdmission) -> std::sync::MutexGuard<'_, State> {
+        admission
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     #[test]
     fn a_lease_dropped_while_unwinding_returns_its_admission_once() {
         let admission = CliAdmission::default();
         let totals = || {
-            let total = admission.state.borrow().total;
+            let total = state(&admission).total;
             (total.short, total.long, total.bulk_short)
         };
         let unwound = contain_sync("test.cli_admission", || {
@@ -146,7 +153,7 @@ mod tests {
         });
         assert!(unwound.is_err());
         assert_eq!(totals(), (0, 0, 0));
-        assert!(admission.state.borrow().executors.is_empty());
+        assert!(state(&admission).executors.is_empty());
 
         let released = admission
             .acquire("synthetic", CliPool::Short, RpcLane::Bulk)
@@ -159,7 +166,7 @@ mod tests {
         assert_eq!(totals(), (1, 0, 1));
         drop(held);
         assert_eq!(totals(), (0, 0, 0));
-        assert!(admission.state.borrow().executors.is_empty());
+        assert!(state(&admission).executors.is_empty());
     }
 
     #[test]
@@ -221,7 +228,7 @@ mod tests {
         {
             lease.release();
         }
-        assert!(admission.state.borrow().executors.is_empty());
+        assert!(state(&admission).executors.is_empty());
     }
 
     #[test]
@@ -293,6 +300,6 @@ mod tests {
         for lease in [bulk_again, short_again, bulk_elsewhere_again, long] {
             lease.release();
         }
-        assert!(admission.state.borrow().executors.is_empty());
+        assert!(state(&admission).executors.is_empty());
     }
 }

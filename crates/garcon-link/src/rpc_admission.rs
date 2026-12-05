@@ -1,7 +1,7 @@
 //! Ports `legacy/server/remote/transport/rpc-admission.ts`.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use serde::Serialize;
@@ -18,7 +18,7 @@ pub struct RpcAdmissionSnapshot {
 
 #[derive(Clone)]
 pub struct RpcAdmission {
-    counts: Rc<Cell<RpcAdmissionSnapshot>>,
+    counts: Arc<Mutex<RpcAdmissionSnapshot>>,
     total_limit: usize,
     bulk_limit: usize,
 }
@@ -32,7 +32,7 @@ impl Default for RpcAdmission {
 impl RpcAdmission {
     pub fn new(total_limit: usize, bulk_limit: usize) -> Self {
         Self {
-            counts: Rc::default(),
+            counts: Arc::default(),
             total_limit,
             bulk_limit,
         }
@@ -43,11 +43,11 @@ impl RpcAdmission {
     }
 
     pub fn snapshot(&self) -> RpcAdmissionSnapshot {
-        self.counts.get()
+        *self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn acquire(&self, lane: RpcLane) -> Result<RpcAdmissionLease, Box<AgentCallError>> {
-        let mut counts = self.snapshot();
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         if counts.total >= self.total_limit
             || lane == RpcLane::Bulk && counts.bulk >= self.bulk_limit
         {
@@ -62,31 +62,31 @@ impl RpcAdmission {
             RpcLane::Primary => counts.primary += 1,
             RpcLane::Bulk => counts.bulk += 1,
         }
-        self.counts.set(counts);
         Ok(RpcAdmissionLease {
-            counts: Rc::clone(&self.counts),
-            lane: Cell::new(Some(lane)),
+            counts: Arc::clone(&self.counts),
+            lane,
+            released: AtomicBool::new(false),
         })
     }
 }
 
 pub struct RpcAdmissionLease {
-    counts: Rc<Cell<RpcAdmissionSnapshot>>,
-    lane: Cell<Option<RpcLane>>,
+    counts: Arc<Mutex<RpcAdmissionSnapshot>>,
+    lane: RpcLane,
+    released: AtomicBool,
 }
 
 impl RpcAdmissionLease {
     pub fn release(&self) {
-        let Some(lane) = self.lane.take() else {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.released.swap(true, Ordering::Relaxed) {
             return;
-        };
-        let mut counts = self.counts.get();
+        }
         counts.total -= 1;
-        match lane {
+        match self.lane {
             RpcLane::Primary => counts.primary -= 1,
             RpcLane::Bulk => counts.bulk -= 1,
         }
-        self.counts.set(counts);
     }
 }
 
