@@ -60,7 +60,7 @@ mod read_pages;
 mod residency;
 mod retirement;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
-pub use bulk::StageViewInput;
+pub use bulk::{ManagedStagedView, StageViewInput};
 #[cfg(feature = "test-support")]
 pub use close_fault::HeldWriterStatement;
 pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};

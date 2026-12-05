@@ -71,6 +71,7 @@ impl Drop for AwaitingOpen {
     fn drop(&mut self) {
         self.0.pending.set(self.0.pending.get() - 1);
         if self.0.pending.get() == 0 {
+            self.0.changed.notify_waiters();
             self.0.trim.notify_one();
         }
     }

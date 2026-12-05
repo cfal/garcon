@@ -17,7 +17,7 @@ use crate::{
         TranscriptNativeActivityState, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     sqlite_operations::LedgerResult,
-    store::{LedgerAdmissionError, LedgerKey, TranscriptLedgerStore},
+    store::{LedgerAdmissionError, LedgerKey, LedgerPin, ManagedStagedView, TranscriptLedgerStore},
 };
 
 mod carryover;
@@ -212,15 +212,37 @@ impl TranscriptLedgerService {
                 _ => return Err(failure),
             },
         };
+        self.publish_replaced_view(chat_id, expected_view_id, &view);
+        Ok(view)
+    }
+
+    pub fn replace_managed_current_view(
+        &self,
+        staged: &mut ManagedStagedView,
+        pin: &LedgerPin,
+    ) -> LedgerResult<TranscriptView> {
+        let (key, previous) = staged.replacement_source(&self.store, pin)?;
+        let (chat_id, previous) = (key.chat_id().to_owned(), previous.clone());
+        self.close_producer(&chat_id)?;
+        let view = self.store.replace_managed_current_view(staged, pin)?;
+        self.publish_replaced_view(&chat_id, &previous, &view);
+        Ok(view)
+    }
+
+    fn publish_replaced_view(
+        &self,
+        chat_id: &str,
+        previous: &TranscriptViewId,
+        view: &TranscriptView,
+    ) {
         self.producers.permissions.borrow_mut().clear_chat(chat_id);
         self.clear_prepared_inputs(chat_id);
         self.notifications
             .notify(TranscriptCommitEvent::ViewReplaced {
                 chat_id: chat_id.into(),
-                previous_view_id: expected_view_id.clone(),
+                previous_view_id: previous.clone(),
                 view: view.clone(),
             });
-        Ok(view)
     }
 
     pub fn append_agent_switch(

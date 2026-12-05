@@ -209,7 +209,7 @@ impl ProbeFailure {
 }
 
 impl OpenFailure {
-    fn capture(error: Box<dyn Error>) -> Self {
+    pub(crate) fn capture(error: Box<dyn Error>) -> Self {
         Self(Arc::new(OpenCause::capture(error)))
     }
 
