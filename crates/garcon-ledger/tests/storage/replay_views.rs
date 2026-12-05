@@ -20,6 +20,50 @@ use super::bulk_views::{initialize, notice, store};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 
+#[tokio::test]
+async fn tail_scan_rejects_a_changed_head_without_reading_past_its_capture() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let view = transcript_view_id("tail").unwrap();
+    initialize(&store, "ledger", view.as_str(), &vec![notice("tail"); 1001]);
+    let mut visited = Vec::new();
+    let failure = {
+        let mut scan = std::pin::pin!(
+            store.scan_rows_after("ledger", &view, 0, |row| visited.push(row.ordinal))
+        );
+        assert!(
+            futures::poll!(scan.as_mut()).is_pending(),
+            "tail must yield between pages"
+        );
+        store
+            .append("ledger", &view, &[notice("new head")])
+            .unwrap();
+        scan.await.unwrap_err()
+    };
+    assert!(matches!(
+        failure.downcast_ref(),
+        Some(LedgerError::BulkOperationAbandoned { .. })
+    ));
+    assert!(visited.into_iter().eq(1..=1001));
+}
+
+#[tokio::test]
+async fn tail_scan_rejects_same_id_recreation_between_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let view = transcript_view_id("tail").unwrap();
+    let rows = vec![notice("tail"); 1001];
+    initialize(&store, "ledger", view.as_str(), &rows);
+    let mut scan = std::pin::pin!(store.scan_rows_after("ledger", &view, 0, |_| {}));
+    assert!(futures::poll!(scan.as_mut()).is_pending());
+    store.delete_chat("ledger").unwrap();
+    initialize(&store, "ledger", view.as_str(), &rows);
+    assert!(matches!(
+        scan.await.unwrap_err().downcast_ref(),
+        Some(LedgerError::BulkOperationAbandoned { .. })
+    ));
+}
+
 fn oracle(mode: &str, root: &Path) -> Value {
     let output = Command::new("bun")
         .arg(concat!(
@@ -223,13 +267,12 @@ async fn replay_keeps_its_fixed_watermark_and_rejects_a_replaced_view() {
             .to_string()
             .contains("watermark must not precede")
     );
-    assert_eq!(
-        store
-            .rows_after("ledger", &initial, 8, Some("notice"))
-            .unwrap()[0]
-            .ordinal,
-        9
-    );
+    let mut tail = Vec::new();
+    store
+        .scan_rows_after("ledger", &initial, 8, |row| tail.push(row.ordinal))
+        .await
+        .unwrap();
+    assert_eq!(tail, [9]);
 
     let replacement = transcript_view_id("replacement").unwrap();
     store

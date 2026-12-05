@@ -3,12 +3,12 @@ use std::future::{Future, ready};
 use futures::{Stream, TryStreamExt, stream::try_unfold};
 use garcon_base::{errors::error_metadata, event_loop::yield_to_event_loop};
 use garcon_js::is_safe_integer;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, params};
 
 use crate::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
     contracts::{LedgerRow, TranscriptViewId},
-    errors::{UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
+    errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
     staging_views::{BoundedPage, read_bounded_page, read_bounded_stored_page},
 };
@@ -31,34 +31,67 @@ pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
 }
 
 impl TranscriptLedgerStore {
-    pub fn rows_after(
+    /// Decodes the captured tail in bounded pages and validates that it still
+    /// describes the live ledger before returning to the caller's decision.
+    pub async fn scan_rows_after(
         &self,
         chat_id: &str,
         view_id: &TranscriptViewId,
-        after: u64,
-        kind: Option<&str>,
-    ) -> LedgerResult<Vec<LedgerRow>> {
+        mut after: u64,
+        mut visit: impl FnMut(LedgerRow),
+    ) -> LedgerResult<()> {
         validate_replay_cursor(after)?;
-        self.read(chat_id, |entry| {
+        let epoch = self.anchor_read_epoch.get();
+        let generation = self.staging.generation(chat_id);
+        let abandoned = || LedgerError::BulkOperationAbandoned {
+            chat_id: chat_id.into(),
+        };
+        let check_incarnation = || -> LedgerResult<()> {
+            if epoch != self.anchor_read_epoch.get() {
+                return Err(abandoned().into());
+            }
+            self.staging.assert_generation(chat_id, generation)?;
+            if self.existing_current_view(chat_id)?.is_none() {
+                return Err(LedgerError::ViewNotInitialized {
+                    chat_id: chat_id.into(),
+                }
+                .into());
+            }
+            Ok(())
+        };
+        check_incarnation()?;
+        let through = self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
             if after >= entry.next_ordinal {
                 return Err(type_error(
                     "Transcript replay cursor is ahead of the current view",
                 ));
             }
-            use rusqlite::types::Value;
-            let mut bind = vec![Value::Text(view_id.to_string()), bind_ordinal(after)];
-            let filter = if let Some(kind) = kind {
-                bind.push(Value::Text(kind.to_owned()));
-                " AND kind = ?"
-            } else {
-                ""
-            };
-            let sql = format!(
-                "SELECT {STORED_COLUMNS} FROM transcript_rows
-                WHERE view_id = ? AND ordinal > ?{filter} ORDER BY ordinal"
-            );
-            read_rows(&entry.db, &sql, params_from_iter(bind))
+            Ok(entry.next_ordinal - 1)
+        })?;
+        while after < through {
+            let page = self.read(chat_id, |entry| {
+                assert_current(entry, view_id)?;
+                read_bounded_page(&entry.db, view_id, after, through)
+            })?;
+            let exhausted = page.exhausted;
+            for row in page.rows {
+                after = row.ordinal;
+                visit(row);
+            }
+            if exhausted || after == through {
+                break;
+            }
+            yield_to_event_loop().await;
+            check_incarnation()?;
+        }
+        check_incarnation()?;
+        self.read(chat_id, |entry| {
+            assert_current(entry, view_id)?;
+            if entry.next_ordinal - 1 != through {
+                return Err(abandoned().into());
+            }
+            Ok(())
         })
     }
 

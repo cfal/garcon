@@ -397,13 +397,11 @@ fn assert_recovered(service: &AgentHandoffService, boundary: u64) {
     let rows = service
         .deps
         .store
-        .rows_after(
-            CHAT,
-            &transcript_view_id(VIEW).unwrap(),
-            1,
-            Some("agent-switch"),
-        )
-        .unwrap();
+        .current_rows(CHAT)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.data.kind() == "agent-switch")
+        .collect::<Vec<_>>();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].ordinal, boundary);
 }
@@ -590,11 +588,7 @@ async fn copies_a_frozen_conversational_prefix_into_a_target_ledger() {
             assert_eq!(watermark.ordinal, 3);
             let view = service.deps.store.current_view(target).unwrap().unwrap();
             assert_eq!(view.content_start_ordinal, 3);
-            let rows = service
-                .deps
-                .store
-                .rows_after(target, &view.view_id, 0, None)
-                .unwrap();
+            let rows = service.deps.store.current_rows(target).unwrap();
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[0].data, input);
             assert_eq!(rows[1].data, response);
@@ -648,14 +642,236 @@ async fn fences_a_persisted_switch_marker_that_conflicts_with_the_handoff_decisi
                 service
                     .deps
                     .store
-                    .rows_after(CHAT, &view_id, 1, Some("agent-switch"))
+                    .current_rows(CHAT)
                     .unwrap()
-                    .len(),
+                    .iter()
+                    .filter(|row| row.data.kind() == "agent-switch")
+                    .count(),
                 1
             );
             assert!(
                 service.recoveries.borrow()[&intent.operation_id].step.get()
                     == RecoveryStep::Fenced
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn handoff_tail_refuses_corruption_after_a_matching_marker_in_an_earlier_page() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, _) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let view = transcript_view_id(VIEW).unwrap();
+            service
+                .deps
+                .ledger
+                .append_agent_switch(
+                    CHAT,
+                    &view,
+                    LedgerAgentSwitchDetail {
+                        from_executor_id: Some("local".into()),
+                        to_executor_id: Some(EXECUTOR.into()),
+                        from_agent_id: "codex".into(),
+                        to_agent_id: "codex".into(),
+                        from_model: Some("source-model".into()),
+                        to_model: Some("target-model".into()),
+                    },
+                )
+                .unwrap();
+            service
+                .deps
+                .store
+                .append(CHAT, &view, &vec![notice(); 1000])
+                .unwrap();
+            let mut boundary =
+                std::pin::pin!(service.execute_step(&intent, RecoveryStep::LedgerBoundary, true,));
+            assert!(
+                futures::poll!(boundary.as_mut()).is_pending(),
+                "recovery must yield after its first page"
+            );
+            let healthy = service
+                .deps
+                .store
+                .initialize_current_view(
+                    "healthy",
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            service
+                .deps
+                .store
+                .append("healthy", &healthy.view_id, &[notice()])
+                .unwrap();
+            let db = rusqlite::Connection::open(dir.path().join("ledger/healthy/ledger.sqlite"))
+                .unwrap();
+            assert_eq!(
+                db.query_row(
+                    "SELECT kind FROM transcript_rows WHERE ordinal = 1",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+                "notice"
+            );
+            let db = rusqlite::Connection::open(
+                dir.path().join("ledger").join(CHAT).join("ledger.sqlite"),
+            )
+            .unwrap();
+            db.execute(
+                "UPDATE transcript_rows SET payload_json = ? WHERE ordinal = 1002",
+                [r#"{"providerMeta":null,"value":{}}"#],
+            )
+            .unwrap();
+
+            let error = boundary.await.unwrap_err();
+            assert_eq!(
+                garcon_ledger::errors::safe_fence_diagnostic(error.as_ref()).cause_code,
+                "UNDECODABLE_LEDGER_ROW"
+            );
+            assert!(service.is_pending(&intent));
+            assert_eq!(
+                db.query_row(
+                    "SELECT content_start_ordinal FROM transcript_views WHERE status = 'current'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn handoff_tail_cannot_advance_a_replaced_or_recreated_view() {
+    LocalSet::new()
+        .run_until(async {
+            for recreate in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (service, _) = service(dir.path()).await;
+                let intent = decide(&service).await;
+                let view = transcript_view_id(VIEW).unwrap();
+                let store = &service.deps.store;
+                store.append(CHAT, &view, &vec![notice(); 1001]).unwrap();
+
+                let mut boundary = std::pin::pin!(service.execute_step(
+                    &intent,
+                    RecoveryStep::LedgerBoundary,
+                    true,
+                ));
+                assert!(futures::poll!(boundary.as_mut()).is_pending());
+                if recreate {
+                    store.delete_chat(CHAT).unwrap();
+                    store
+                        .initialize_current_view(
+                            CHAT,
+                            InitializeViewInput {
+                                view_id: Some(view.clone()),
+                                content_start_ordinal: 1,
+                                rows: &[notice()],
+                            },
+                        )
+                        .unwrap();
+                } else {
+                    let staged = store
+                        .stage_view(
+                            CHAT,
+                            garcon_ledger::store::StageViewInput {
+                                view_id: transcript_view_id("successor").unwrap(),
+                                content_start_ordinal: 1,
+                                rows: &[notice()],
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    store
+                        .replace_current_view(CHAT, &view, &staged.view_id)
+                        .unwrap();
+                }
+
+                let error = boundary.await.unwrap_err();
+                use garcon_ledger::errors::LedgerError;
+                if recreate {
+                    assert!(matches!(
+                        error.downcast_ref(),
+                        Some(LedgerError::BulkOperationAbandoned { .. })
+                    ));
+                } else {
+                    assert!(matches!(
+                        error.downcast_ref(),
+                        Some(LedgerError::StaleView { .. })
+                    ));
+                }
+                assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
+                assert_eq!(
+                    store
+                        .current_view(CHAT)
+                        .unwrap()
+                        .unwrap()
+                        .content_start_ordinal,
+                    1
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn handoff_tail_cannot_apply_after_its_intent_is_discharged_between_pages() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, _) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let view = transcript_view_id(VIEW).unwrap();
+            service
+                .deps
+                .store
+                .append(CHAT, &view, &vec![notice(); 1001])
+                .unwrap();
+            let mut boundary = std::pin::pin!(service.apply_ledger_boundary(&intent));
+            assert!(
+                futures::poll!(boundary.as_mut()).is_pending(),
+                "tail must yield between pages"
+            );
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+
+            let error = boundary.await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::OWNERSHIP_TRANSFER_PENDING
+            );
+            assert_eq!(
+                service.deps.store.high_watermark(CHAT).unwrap().ordinal,
+                1002
+            );
+            assert_eq!(
+                service
+                    .deps
+                    .store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .content_start_ordinal,
+                1
             );
         })
         .await;
@@ -909,7 +1125,7 @@ async fn skips_registry_recovery_when_another_actor_already_applied_and_discharg
             let dir = tempfile::tempdir().unwrap();
             let (service, runtime) = service(dir.path()).await;
             let intent = decide(&service).await;
-            service.apply_ledger_boundary(&intent).unwrap();
+            service.apply_ledger_boundary(&intent).await.unwrap();
             let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
             service
                 .deps
@@ -939,7 +1155,7 @@ async fn stops_a_displaced_recovery_when_a_discharged_chat_is_then_deleted() {
             let dir = tempfile::tempdir().unwrap();
             let (service, runtime) = service(dir.path()).await;
             let intent = decide(&service).await;
-            service.apply_ledger_boundary(&intent).unwrap();
+            service.apply_ledger_boundary(&intent).await.unwrap();
             let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
             service
                 .deps
