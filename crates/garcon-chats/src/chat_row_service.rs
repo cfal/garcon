@@ -18,10 +18,10 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
-    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+    contracts::{LedgerNoticeDetail, LedgerRowData, TranscriptView, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},
     service::{AppendChatRowInput, TranscriptLedgerService},
-    store::{LedgerAdmissionError, TranscriptReadSignal},
+    store::{LedgerAdmissionError, LedgerKey, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
 use tokio_util::sync::CancellationToken;
@@ -43,14 +43,7 @@ impl ChatRowService {
         chat_id: &str,
         signal: &CancellationToken,
     ) -> ExecutorResult<ChatRowTargetResponse> {
-        self.require_chat(chat_id)?;
-        let key = self.ledger.capture_chat_key_if_managed(chat_id)?;
-        let signal = Some(TranscriptReadSignal::new(signal));
-        let view = match &key {
-            Some(key) => self.adoption.ensure(key, signal).await,
-            None => self.adoption.ensure_unmanaged(chat_id, signal).await,
-        }
-        .map_err(|error| self.map_transcript_error(error))?;
+        let (_, view) = self.adopt_view(chat_id, signal).await?;
         Ok(ChatRowTargetResponse {
             success: true,
             chat_id: chat_id.into(),
@@ -64,29 +57,15 @@ impl ChatRowService {
         signal: &CancellationToken,
     ) -> ExecutorResult<AddChatRowResponse> {
         let chat_id = input.chat_id.as_str();
-        self.require_chat(chat_id)?;
-        let key = self
-            .ledger
-            .capture_chat_key_if_managed(chat_id)
-            .map_err(|error| self.map_transcript_error(error))?;
-        let read_signal = Some(TranscriptReadSignal::new(signal));
-        match &key {
-            Some(key) => {
-                let adopted = self.adoption.ensure(key, read_signal).await;
-                self.require_chat(chat_id)?;
-                adopted
-            }
-            None => self.adoption.ensure_unmanaged(chat_id, read_signal).await,
-        }
-        .map_err(|error| self.map_transcript_error(error))?;
+        let (key, _) = self.adopt_view(chat_id, signal).await?;
         self.chat_mutation_lock
             .run_exclusive(
                 &format!("chat:{chat_id}"),
                 || async {
-                    self.require_chat(chat_id)?;
+                    self.check_mutation(chat_id, signal)?;
                     let _pin = if let Some(key) = &key {
                         let pin = self.ledger.probe_existing_pinned(key).await;
-                        self.require_chat(chat_id)?;
+                        self.check_mutation(chat_id, signal)?;
                         Some(
                             pin.map_err(|error| self.map_transcript_error(error))?
                                 .ok_or_else(|| LedgerError::ViewNotInitialized {
@@ -96,12 +75,6 @@ impl ChatRowService {
                     } else {
                         None
                     };
-                    if self.ownership_journal.has_pending(chat_id) {
-                        return Err(DomainError::new_ownership_transfer_pending().into());
-                    }
-                    if signal.is_cancelled() {
-                        return Err(LockAborted.into());
-                    }
                     let view_id = transcript_view_id(&input.transcript_view_id)?;
                     let result = self
                         .ledger
@@ -151,6 +124,40 @@ impl ChatRowService {
                 None,
             )
             .await?
+    }
+
+    async fn adopt_view(
+        &self,
+        chat_id: &str,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<(Option<LedgerKey>, TranscriptView)> {
+        self.require_chat(chat_id)?;
+        let key = self
+            .ledger
+            .capture_chat_key_if_managed(chat_id)
+            .map_err(|error| self.map_transcript_error(error))?;
+        let read_signal = Some(TranscriptReadSignal::new(signal));
+        let view = match &key {
+            Some(key) => {
+                let adopted = self.adoption.ensure(key, read_signal).await;
+                self.require_chat(chat_id)?;
+                adopted
+            }
+            None => self.adoption.ensure_unmanaged(chat_id, read_signal).await,
+        }
+        .map_err(|error| self.map_transcript_error(error))?;
+        Ok((key, view))
+    }
+
+    fn check_mutation(&self, chat_id: &str, signal: &CancellationToken) -> ExecutorResult<()> {
+        self.require_chat(chat_id)?;
+        if self.ownership_journal.has_pending(chat_id) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        if signal.is_cancelled() {
+            return Err(LockAborted.into());
+        }
+        Ok(())
     }
 
     fn require_chat(&self, chat_id: &str) -> ExecutorResult<()> {
@@ -209,26 +216,36 @@ impl ChatRowService {
 
 #[cfg(test)]
 mod tests {
-    use std::{future::ready, path::Path, pin::pin};
+    use std::{cell::RefCell, future::ready, path::Path, pin::pin};
 
     use async_trait::async_trait;
     use futures::{
         future::{FutureExt, LocalBoxFuture},
         poll,
     };
-    use garcon_base::{domain_error::as_domain_error, log::create_logger};
-    use garcon_contract::chat_row_contracts::parse_add_chat_row_request;
-    use garcon_js::ManualClock;
+    use garcon_base::{domain_error::as_domain_error, errors::NamedError, log::create_logger};
+    use garcon_contract::{
+        agent_integration::AgentSettingsEnvelope,
+        chat_modes::{PermissionMode, ThinkingMode},
+        chat_row_contracts::parse_add_chat_row_request,
+    };
+    use garcon_js::{ManualClock, optional_nullable::OptionalNullable};
     use garcon_ledger::{
-        contracts::{TranscriptView, TranscriptViewStatus},
+        contracts::TranscriptViewStatus,
         service::TranscriptLedgerServiceOptions,
         store::{InitializeViewInput, TranscriptLedgerStore},
     };
     use serde_json::json;
+    use tokio::{sync::oneshot, task::LocalSet};
 
     use super::*;
     use crate::{
-        agent_ownership_journal::{OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger},
+        agent_ownership_journal::{
+            DecideHandoff, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
+        },
+        agent_ownership_journal_format::{
+            HandoffSource, ResolvedAgentHandoffTarget, TranscriptWatermark,
+        },
         store::ChatRemovalReason,
     };
 
@@ -252,6 +269,20 @@ mod tests {
         ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
             assert_eq!(chat, CHAT);
             ready(Ok(self.0.clone())).boxed_local()
+        }
+    }
+
+    struct HeldAdoption(RefCell<Option<oneshot::Receiver<ExecutorResult<TranscriptView>>>>);
+
+    impl TranscriptViewAdoption for HeldAdoption {
+        fn ensure<'a>(
+            &'a self,
+            key: &'a LedgerKey,
+            _: Option<TranscriptReadSignal<'a>>,
+        ) -> LocalBoxFuture<'a, ExecutorResult<TranscriptView>> {
+            assert_eq!(key.chat_id(), CHAT);
+            let release = self.0.borrow_mut().take().unwrap();
+            async move { release.await.unwrap() }.boxed_local()
         }
     }
 
@@ -325,6 +356,80 @@ mod tests {
         .unwrap()
     }
 
+    fn fixture_view() -> TranscriptView {
+        TranscriptView {
+            view_id: transcript_view_id("fixture-view").unwrap(),
+            status: TranscriptViewStatus::Current,
+            created_at: "2030-01-01T12:00:00.000Z".into(),
+            content_start_ordinal: 1,
+        }
+    }
+
+    async fn managed_without_database(
+        directory: &Path,
+    ) -> (ChatRowService, Rc<TranscriptLedgerStore>, LedgerKey) {
+        let registry = open_registry(directory).await;
+        let root = directory.join("transcript-ledgers");
+        let store = Rc::new(
+            TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
+        );
+        let key = store.register_chat_key(CHAT).unwrap();
+        let service = row_service(
+            directory,
+            registry,
+            store.clone(),
+            fixture_view(),
+            Rc::new(ManualClock::new(1000)),
+        )
+        .await;
+        (service, store, key)
+    }
+
+    async fn decide_ownership_transfer(service: &ChatRowService) {
+        service
+            .ownership_journal
+            .decide_handoff(DecideHandoff {
+                operation_id: "10000000-0000-4000-8000-000000000001".into(),
+                client_request_id: "fixture".into(),
+                submitted_target_hash: "a".repeat(64),
+                chat_id: CHAT.into(),
+                source: HandoffSource {
+                    executor_id: OptionalNullable::ABSENT,
+                    agent_id: "shell".into(),
+                    agent_ownership_epoch: "fixture-epoch".into(),
+                },
+                target: ResolvedAgentHandoffTarget {
+                    executor_id: OptionalNullable::ABSENT,
+                    project_path: None,
+                    agent_id: "codex".into(),
+                    model: "fixture-model".into(),
+                    api_provider_id: None,
+                    model_endpoint_id: None,
+                    model_protocol: None,
+                    permission_mode: PermissionMode::Default,
+                    thinking_mode: ThinkingMode::Low,
+                    agent_settings: AgentSettingsEnvelope {
+                        owner_id: "codex".into(),
+                        schema_version: 1,
+                        values: json!({}).into(),
+                    },
+                },
+                target_agent_ownership_epoch: "target-epoch".into(),
+                watermark: TranscriptWatermark {
+                    view_id: "fixture-view".into(),
+                    ordinal: 0,
+                },
+            })
+            .await
+            .unwrap();
+        assert!(service.ownership_journal.has_pending(CHAT));
+    }
+
+    fn assert_unprobed(store: &TranscriptLedgerStore) {
+        let error = store.existing_current_view(CHAT).unwrap_err();
+        assert_eq!(error.downcast_ref(), Some(&LedgerAdmissionError::Unprobed));
+    }
+
     fn assert_session_not_found(error: &(dyn Error + 'static)) {
         let domain = as_domain_error(error);
         assert_eq!(
@@ -342,6 +447,167 @@ mod tests {
             )),
             "{error}",
         );
+    }
+
+    #[tokio::test]
+    async fn managed_target_maps_retired_and_unknown_ledger_keys_to_not_found() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (service, store, key) = managed_without_database(directory.path()).await;
+                let signal = CancellationToken::new();
+                let mut delete = pin!(store.delete_chat(&key));
+                assert!(poll!(delete.as_mut()).is_pending());
+                let retired = store.capture_chat_key(CHAT).unwrap_err();
+                assert_eq!(retired.downcast_ref(), Some(&LedgerAdmissionError::Retired));
+                let retired = service.target(CHAT, &signal).await.unwrap_err();
+                delete.await.unwrap();
+                let unknown = store.capture_chat_key(CHAT).unwrap_err();
+                assert_eq!(
+                    unknown.downcast_ref(),
+                    Some(&LedgerAdmissionError::UnknownChat)
+                );
+                let unknown = service.target(CHAT, &signal).await.unwrap_err();
+                assert!(service.registry.has_chat(CHAT));
+                assert!(
+                    !directory
+                        .path()
+                        .join("transcript-ledgers")
+                        .join(CHAT)
+                        .exists()
+                );
+                service.ledger.drain_managed_for_shutdown().await.unwrap();
+                assert_session_not_found(retired.as_ref());
+                assert_session_not_found(unknown.as_ref());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_target_maps_deletion_during_adoption_to_not_found() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let (mut service, store, key) = managed_without_database(directory.path()).await;
+                let (release, wait) = oneshot::channel();
+                service.adoption = Rc::new(HeldAdoption(RefCell::new(Some(wait))));
+                let signal = CancellationToken::new();
+                let mut target = pin!(service.target(CHAT, &signal));
+                assert!(poll!(target.as_mut()).is_pending());
+                assert!(
+                    service
+                        .registry
+                        .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                        .unwrap()
+                );
+                store.delete_chat(&key).await.unwrap();
+                release
+                    .send(Err(NamedError {
+                        name: "TypeError".into(),
+                        message: format!("Chat ownership changed while adopting {CHAT}"),
+                        code: None,
+                    }
+                    .into()))
+                    .unwrap();
+                let error = target.await.unwrap_err();
+                assert!(
+                    !directory
+                        .path()
+                        .join("transcript-ledgers")
+                        .join(CHAT)
+                        .exists()
+                );
+                service.ledger.drain_managed_for_shutdown().await.unwrap();
+                assert_session_not_found(error.as_ref());
+            })
+            .await;
+    }
+
+    async fn managed_add_guard_wins_over_missing_database(ownership: bool, during_probe: bool) {
+        let directory = tempfile::tempdir().unwrap();
+        let (service, store, _) = managed_without_database(directory.path()).await;
+        let signal = CancellationToken::new();
+        let mut add = pin!(service.add(row_input(), &signal));
+        let apply_guard = || async {
+            if ownership {
+                decide_ownership_transfer(&service).await;
+            } else {
+                signal.cancel();
+            }
+        };
+        if during_probe {
+            assert!(poll!(add.as_mut()).is_pending());
+            assert_unprobed(&store);
+            apply_guard().await;
+        } else {
+            service
+                .chat_mutation_lock
+                .run_exclusive(
+                    &format!("chat:{CHAT}"),
+                    || async {
+                        assert!(poll!(add.as_mut()).is_pending());
+                        apply_guard().await;
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let error = add.await.unwrap_err();
+        let probe = store.existing_current_view(CHAT);
+        service.ledger.drain_managed_for_shutdown().await.unwrap();
+        if ownership {
+            assert_eq!(
+                as_domain_error(error.as_ref()).map(|error| (error.status, error.code)),
+                Some((409, ErrorCode::OWNERSHIP_TRANSFER_PENDING)),
+                "{error}"
+            );
+        } else {
+            assert!(error.is::<LockAborted>(), "{error}");
+        }
+        if during_probe {
+            assert_eq!(probe.unwrap(), None);
+        } else {
+            assert_eq!(
+                probe.unwrap_err().downcast_ref(),
+                Some(&LedgerAdmissionError::Unprobed)
+            );
+        }
+        assert!(
+            !directory
+                .path()
+                .join("transcript-ledgers")
+                .join(CHAT)
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn managed_add_checks_pending_ownership_before_probing() {
+        LocalSet::new()
+            .run_until(managed_add_guard_wins_over_missing_database(true, false))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_add_checks_cancellation_before_probing() {
+        LocalSet::new()
+            .run_until(managed_add_guard_wins_over_missing_database(false, false))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_add_rechecks_pending_ownership_after_probing() {
+        LocalSet::new()
+            .run_until(managed_add_guard_wins_over_missing_database(true, true))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_add_rechecks_cancellation_after_probing() {
+        LocalSet::new()
+            .run_until(managed_add_guard_wins_over_missing_database(false, true))
+            .await;
     }
 
     #[tokio::test]
@@ -446,13 +712,7 @@ mod tests {
                 if managed {
                     store.register_chat_key(CHAT).unwrap();
                 }
-                let view = TranscriptView {
-                    view_id: transcript_view_id("fixture-view").unwrap(),
-                    status: TranscriptViewStatus::Current,
-                    created_at: "2030-01-01T12:00:00.000Z".into(),
-                    content_start_ordinal: 1,
-                };
-                let service = row_service(directory.path(), registry, store, view, Rc::new(ManualClock::new(1000))).await;
+                let service = row_service(directory.path(), registry, store, fixture_view(), Rc::new(ManualClock::new(1000))).await;
                 assert!(!root.join(CHAT).exists());
                 let error = service.add(row_input(), &CancellationToken::new()).await.unwrap_err();
                 assert!(matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::ViewNotInitialized { chat_id }) if chat_id == CHAT), "{error}");
