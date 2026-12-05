@@ -59,6 +59,10 @@ async fn exercise(refuse_close: bool) {
     })
     .await;
     let gate = serving_gate(&controller, root.path()).await;
+    assert!(
+        recorder.take_io().is_empty(),
+        "a previous lifecycle fixture left a receipt"
+    );
     let (healthy_key, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
     let healthy_pin = gate.store.pin_installed(&healthy_key).unwrap();
     let (key, view) = seed_writer(&gate, CHAT).await;
@@ -122,9 +126,7 @@ async fn exercise(refuse_close: bool) {
     let mut rename = witness.followup;
     if let Some((status, body)) = escaped {
         assert_success(status, &body);
-        if refuse_close {
-            observed_physical_close(recorder, false).await;
-        }
+        observed_physical_close(recorder, !refuse_close).await;
         assert!(
             matches!(fenced_at_close, Err(ref error)
             if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)),
@@ -259,7 +261,7 @@ fn assert_close(receipt: &garcon_ledger::storage_gate::IoReceipt, success: bool)
 
 fn assert_success(status: u16, body: &Value) {
     assert_eq!(status, 200, "{body}");
-    assert_eq!(*body, json!({"success": true, "chatId": CHAT}));
+    assert_eq!(*body, json!({"success": true}));
 }
 
 async fn wait_for_retirement(gate: &Gate<'_>) {
