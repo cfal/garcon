@@ -85,10 +85,6 @@ impl PullRequestReviewsRuntime {
         self.tasks.wait().await;
     }
 
-    pub(crate) fn cancel_pending(&self) {
-        self.tasks.cancel();
-    }
-
     pub fn close(&self) {
         if let Some(service) = &self.service {
             service.store.close();
