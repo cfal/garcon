@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use futures::{future::LocalBoxFuture, stream};
+use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{
     domain_error::as_domain_error,
     keyed_lock::{KeyedLock, LockAborted},
@@ -48,13 +48,13 @@ use garcon_ledger::{
     },
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    store::{InitializeViewInput, LedgerAdmissionError, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
-use super::clear::{AdoptExisting, Execution, snapshot, store};
+use super::clear::{AdoptExisting, Execution, snapshot, store, store_with_mode};
 
 #[path = "reload_cases.rs"]
 mod reload_cases;
@@ -228,6 +228,7 @@ struct History {
     requests: RefCell<Vec<AgentChatReference>>,
     chunks: Cell<Option<NativeChunks>>,
     before_load: Cell<Option<Box<dyn FnOnce()>>>,
+    first_page_hold: Cell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 type NativeChunks = Vec<LedgerResult<Vec<AgentImportedTranscriptRow>>>;
@@ -263,7 +264,7 @@ impl AgentHistoryImport for History {
                 "<carried-context>Unexpected context</carried-context>\n".into()
             }
         };
-        Box::pin(stream::iter([
+        let rows = stream::iter([
             Ok(vec![AgentImportedTranscriptRow {
                 message: ChatMessage::User(user(first)),
                 provider_meta: Some(json!({"event": 1}).into()),
@@ -272,7 +273,19 @@ impl AgentHistoryImport for History {
                 message: assistant("Visible answer"),
                 provider_meta: Some(json!({"event": 2}).into()),
             }]),
-        ]))
+        ]);
+        if let Some((entered, release)) = self.first_page_hold.take() {
+            Box::pin(
+                stream::once(async move {
+                    entered.send(()).unwrap();
+                    release.await.unwrap();
+                    rows
+                })
+                .flatten(),
+            )
+        } else {
+            Box::pin(rows)
+        }
     }
 }
 
@@ -326,10 +339,31 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
     fixture_with_rows(store(path, replacement), &initial_rows(), 3)
 }
 
+async fn managed_fixture(
+    path: &Path,
+    fail_reopen: bool,
+) -> (Fixture, garcon_ledger::store::LedgerKey) {
+    let store = store_with_mode(path, REPLACEMENT, true);
+    let key = store.register_chat_key(CHAT).unwrap();
+    let pin = store.ensure_open_pinned(&key).await.unwrap();
+    let f = fixture_with_restore_fault(store, &initial_rows(), 3, fail_reopen);
+    drop(pin);
+    (f, key)
+}
+
 fn fixture_with_rows(
     store: Rc<TranscriptLedgerStore>,
     rows: &[LedgerRowDraft],
     content_start_ordinal: u64,
+) -> Fixture {
+    fixture_with_restore_fault(store, rows, content_start_ordinal, false)
+}
+
+fn fixture_with_restore_fault(
+    store: Rc<TranscriptLedgerStore>,
+    rows: &[LedgerRowDraft],
+    content_start_ordinal: u64,
+    fail_reopen: bool,
 ) -> Fixture {
     store
         .initialize_current_view(
@@ -369,6 +403,9 @@ fn fixture_with_rows(
                 let reopened_lease = reopened_lease.clone();
                 move |id| {
                     count.set(count.get() + 1);
+                    if fail_reopen {
+                        return Err("synthetic restoration failure".into());
+                    }
                     reopened_lease.replace(Some(ledger.open_producer(id, "shell")?));
                     Ok(())
                 }
@@ -410,6 +447,157 @@ fn bun(root: &Path, mode: &str) -> Value {
         String::from_utf8_lossy(&out.stderr)
     );
     from_slice(&out.stdout).unwrap()
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn managed_reload_restores_after_staged_and_postcommit_panics_and_cancellation() {
+    use garcon_base::panic_containment::test_fault;
+    use garcon_ledger::reload::ReloadWorkPanic;
+
+    LocalSet::new()
+        .run_until(async {
+            for (precommit, cancel, restore_fails) in [
+                (true, false, false),
+                (true, false, true),
+                (false, false, false),
+                (false, true, false),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (f, key) = managed_fixture(root.path(), restore_fails).await;
+                let fault = precommit.then(|| test_fault::arm_once("ledger.reload.staged"));
+                let signal = CancellationToken::new();
+                let progress_signal = signal.clone();
+                let result = timeout(
+                    Duration::from_secs(10),
+                    f.reload.reload(
+                        CHAT,
+                        TranscriptReloadOptions {
+                            signal,
+                            on_progress: cancel.then(|| {
+                                Rc::new(move |update: ChatReloadProgress| {
+                                    if update.phase == ChatReloadPhase::Saving {
+                                        progress_signal.cancel();
+                                    }
+                                    Ok(())
+                                }) as _
+                            }),
+                            on_cutover: Some(Box::new(|_| panic!("synthetic cutover panic"))),
+                        },
+                    ),
+                )
+                .await
+                .expect("reload waited on its own source pin")
+                .unwrap_err();
+                if cancel {
+                    assert!(result.is::<LockAborted>(), "{result}");
+                } else {
+                    let panic = result.downcast_ref::<ReloadWorkPanic>().unwrap_or_else(|| {
+                        panic!("expected the contained Reload panic, got {result:?}")
+                    });
+                    assert_eq!(
+                        panic
+                            .producer_restore_error
+                            .as_ref()
+                            .map(ToString::to_string)
+                            .as_deref(),
+                        restore_fails.then_some("synthetic restoration failure"),
+                    );
+                    let expected = if precommit {
+                        "ledger.reload.staged"
+                    } else {
+                        "synthetic cutover panic"
+                    };
+                    assert!(
+                        panic.report.message.contains(expected),
+                        "{}",
+                        panic.report.message
+                    );
+                }
+                drop(fault);
+                assert_eq!(f.reopened.get(), 1);
+                assert_eq!(
+                    f.reopened_lease
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|lease| !lease.closed()),
+                    !restore_fails,
+                );
+                assert_eq!(f.execution.released.get(), 1);
+                let pin = f.store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let view = f.store.current_view_for_pin(&key, &pin).unwrap().unwrap();
+                assert_eq!(
+                    view.view_id.as_str(),
+                    if precommit || cancel {
+                        SOURCE
+                    } else {
+                        REPLACEMENT
+                    }
+                );
+                if precommit || cancel {
+                    assert_eq!(f.store.retained_staging_count_for_test(CHAT), 0);
+                }
+                drop(pin);
+                f.ledger.drain_managed_for_shutdown().await.unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_reload_never_restores_the_producer_on_a_same_id_successor() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (f, key) = managed_fixture(root.path(), false).await;
+            let (entered, waiting) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            f.history.first_page_hold.set(Some((entered, held)));
+            let reload = f.reload.reload(CHAT, TranscriptReloadOptions::default());
+            let replace = async {
+                waiting.await.unwrap();
+                f.ledger.delete_managed_chat(&key).await.unwrap();
+                let successor = f.store.register_chat_key(CHAT).unwrap();
+                assert_ne!(successor, key);
+                let pin = f.store.ensure_open_pinned(&successor).await.unwrap();
+                f.store
+                    .initialize_current_view(
+                        CHAT,
+                        InitializeViewInput {
+                            view_id: Some(transcript_view_id(SOURCE).unwrap()),
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                release.send(()).unwrap();
+                (successor, pin)
+            };
+            let (result, (successor, pin)) = timeout(Duration::from_secs(10), async {
+                tokio::join!(reload, replace)
+            })
+            .await
+            .expect("reload kept its source pin across import");
+            let error = result.expect_err("an old reload promoted on the successor");
+            assert!(
+                matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)),
+                "{error}"
+            );
+            assert_eq!(f.reopened.get(), 0);
+            assert_eq!(
+                f.store
+                    .current_view_for_pin(&successor, &pin)
+                    .unwrap()
+                    .unwrap()
+                    .view_id
+                    .as_str(),
+                SOURCE
+            );
+            assert!(f.store.current_rows(CHAT).unwrap().is_empty());
+            drop(pin);
+            f.ledger.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

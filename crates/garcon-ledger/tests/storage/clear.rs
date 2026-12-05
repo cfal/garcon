@@ -4,6 +4,7 @@ use std::{
     path::Path,
     process::Command,
     rc::Rc,
+    time::Duration,
 };
 
 use futures::future::LocalBoxFuture;
@@ -40,7 +41,7 @@ use garcon_ledger::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::{sync::oneshot, task::LocalSet};
+use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1795856400000000";
@@ -80,7 +81,13 @@ impl TranscriptViewAdoption for AdoptExisting {
         key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
-        self.ensure_unmanaged(key.chat_id(), signal)
+        Box::pin(async move {
+            if let Some(signal) = signal {
+                signal.check()?;
+            }
+            let pin = self.0.probe_existing_pinned(key).await?.unwrap();
+            Ok(self.0.current_view_for_pin(key, &pin)?.unwrap())
+        })
     }
 
     fn ensure_unmanaged<'a>(
@@ -186,9 +193,22 @@ struct Fixture {
 }
 
 pub(super) fn store(root: &Path, replacement: &str) -> Rc<TranscriptLedgerStore> {
+    store_with_mode(root, replacement, false)
+}
+
+pub(super) fn store_with_mode(
+    root: &Path,
+    replacement: &str,
+    managed: bool,
+) -> Rc<TranscriptLedgerStore> {
     let replacement = transcript_view_id(replacement).unwrap();
+    let new = if managed {
+        TranscriptLedgerStore::new_managed
+    } else {
+        TranscriptLedgerStore::new
+    };
     Rc::new(
-        TranscriptLedgerStore::new(
+        new(
             root.to_str().unwrap(),
             TranscriptLedgerStoreOptions {
                 now: Some(Rc::new(|| Ok(AT.into()))),
@@ -205,7 +225,10 @@ fn fixture(root: &Path) -> Fixture {
 }
 
 fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
-    let store = store(root, replacement);
+    fixture_on(store(root, replacement))
+}
+
+fn fixture_on(store: Rc<TranscriptLedgerStore>) -> Fixture {
     store
         .initialize_current_view(
             CHAT,
@@ -278,6 +301,59 @@ fn request(store: &TranscriptLedgerStore, target: ClearChatTarget) -> ClearChatR
         transcript_view_id: head.view_id.to_string(),
         last_ordinal: head.ordinal,
     }
+}
+
+#[tokio::test]
+async fn managed_clear_stages_without_its_source_pin_and_restores_the_exact_view() {
+    LocalSet::new()
+        .run_until(async {
+            for (target, cancel) in [
+                (ClearChatTarget::All, false),
+                (ClearChatTarget::BeforeMessage { ordinal: 6 }, false),
+                (ClearChatTarget::BeforeMessage { ordinal: 6 }, true),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let store = store_with_mode(root.path(), REPLACEMENT, true);
+                let key = store.register_chat_key(CHAT).unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let f = fixture_on(store);
+                let request = request(&f.store, target);
+                drop(pin);
+                let signal = CancellationToken::new();
+                if cancel {
+                    let signal = signal.clone();
+                    f.execution
+                        .at_promotion
+                        .replace(Some(Box::new(move || signal.cancel())));
+                }
+                let result = timeout(Duration::from_secs(10), f.clear.clear(request, signal))
+                    .await
+                    .expect("clear waited on its own source pin");
+                let expected = if cancel {
+                    assert!(
+                        result
+                            .unwrap_err()
+                            .is::<garcon_base::keyed_lock::LockAborted>()
+                    );
+                    SOURCE
+                } else {
+                    assert_eq!(result.unwrap().transcript_view_id, REPLACEMENT);
+                    REPLACEMENT
+                };
+                assert_eq!(f.reopened.get(), 1);
+                assert_eq!(f.execution.released.get(), 1);
+                let pin = f.store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let view = f.store.current_view_for_pin(&key, &pin).unwrap().unwrap();
+                assert_eq!(view.view_id.as_str(), expected);
+                #[cfg(feature = "test-support")]
+                if cancel {
+                    assert_eq!(f.store.retained_staging_count_for_test(CHAT), 0);
+                }
+                drop(pin);
+                f.ledger.drain_managed_for_shutdown().await.unwrap();
+            }
+        })
+        .await;
 }
 
 fn bun(root: &Path, mode: &str) -> String {

@@ -22,13 +22,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     adoption::{CarryoverQuarantine, RegisteredTranscriptChat},
-    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
+    errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
     preamble_history::PreambleHistoryCollector,
     projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{LedgerKey, StageViewInput, TranscriptReadSignal},
+    store::{LedgerKey, ManagedStagedView, StageViewInput, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -96,6 +97,11 @@ pub struct TranscriptReloadService<C> {
     options: TranscriptReloadServiceOptions<C>,
     clock: Rc<dyn Clock>,
     tasks: tokio_util::task::TaskTracker,
+}
+
+enum ReloadStage<'a> {
+    Managed(&'a LedgerKey, ManagedStagedView),
+    Unmanaged(TranscriptViewId),
 }
 
 impl<C: 'static> TranscriptReloadService<C> {
@@ -281,6 +287,7 @@ impl<C: 'static> TranscriptReloadService<C> {
         }
         self.options.registry.flush().await?;
         let mut staging = None;
+        let mut attempted_view = None;
         let mut restore_producer = true;
         let result = contain_future("ledger.reload.mutation", async {
             if let Err(error) = ledger.close_producer(chat_id) {
@@ -336,30 +343,41 @@ impl<C: 'static> TranscriptReloadService<C> {
                 })?;
             }
             steps.for_each(imported, |row| frozen.push(row)).await;
-            let staged = store
-                .stage_view(
-                    chat_id,
-                    StageViewInput {
-                        view_id: store.new_view_id()?,
-                        content_start_ordinal,
-                        rows: &frozen,
-                    },
-                )
-                .await?;
-            staging = Some(staged.view_id.clone());
-            garcon_base::panic_containment::test_fault::maybe_panic("ledger.reload.staged");
-            let _pin = if let Some(key) = key {
-                let pin = ledger
-                    .probe_existing_pinned(key)
-                    .await?
-                    .ok_or_else(session_not_found)?;
-                signal.check()?;
-                Some(pin)
-            } else {
-                None
+            let input = StageViewInput {
+                view_id: store.new_view_id()?,
+                content_start_ordinal,
+                rows: &frozen,
             };
-            let replacement =
-                ledger.replace_current_view(chat_id, &current.view_id, &staged.view_id)?;
+            let staged_view_id = input.view_id.clone();
+            let staged = staging.insert(match key {
+                Some(key) => ReloadStage::Managed(
+                    key,
+                    store
+                        .stage_view_for_key(key, &current.view_id, input, Some(signal))
+                        .await?,
+                ),
+                None => ReloadStage::Unmanaged(store.stage_view(chat_id, input).await?.view_id),
+            });
+            garcon_base::panic_containment::test_fault::maybe_panic("ledger.reload.staged");
+            let (replacement, _pin) = match staged {
+                ReloadStage::Managed(key, staged) => {
+                    let pin = ledger
+                        .probe_existing_pinned(key)
+                        .await?
+                        .ok_or_else(session_not_found)?;
+                    signal.check()?;
+                    // Notification can unwind after the store has promoted this exact view.
+                    attempted_view = Some(staged_view_id);
+                    (
+                        ledger.replace_managed_current_view(staged, &pin)?,
+                        Some(pin),
+                    )
+                }
+                ReloadStage::Unmanaged(staged) => (
+                    ledger.replace_current_view(chat_id, &current.view_id, staged)?,
+                    None,
+                ),
+            };
             staging = None;
             if let Some(on_cutover) = on_cutover {
                 on_cutover(&replacement);
@@ -367,18 +385,36 @@ impl<C: 'static> TranscriptReloadService<C> {
             Ok(replacement)
         })
         .await;
-        if let Some(staging_id) = staging {
-            store.discard_staging_view(chat_id, &staging_id).await;
+        match staging {
+            Some(ReloadStage::Managed(_, staged)) => {
+                store.discard_managed_staging_view(staged).await
+            }
+            Some(ReloadStage::Unmanaged(staged)) => {
+                store.discard_staging_view(chat_id, &staged).await;
+            }
+            None => {}
         }
         let restored = if restore_producer {
             async {
                 let _pin = if let Some(key) = key {
-                    Some(
-                        ledger
-                            .probe_existing_pinned(key)
-                            .await?
-                            .ok_or_else(session_not_found)?,
-                    )
+                    let pin = ledger
+                        .probe_existing_pinned(key)
+                        .await?
+                        .ok_or_else(session_not_found)?;
+                    let actual = store
+                        .current_view_for_pin(key, &pin)?
+                        .ok_or_else(session_not_found)?;
+                    if actual.view_id != current.view_id
+                        && attempted_view.as_ref() != Some(&actual.view_id)
+                    {
+                        return Err(LedgerError::StaleView {
+                            chat_id: chat_id.to_owned(),
+                            requested_view_id: current.view_id.to_string(),
+                            current_view_id: actual.view_id.to_string(),
+                        }
+                        .into());
+                    }
+                    Some(pin)
                 } else {
                     None
                 };
