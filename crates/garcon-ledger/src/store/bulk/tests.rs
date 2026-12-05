@@ -237,7 +237,7 @@ async fn delete_fences_during_idle_eviction_and_never_inherits_a_failed_close_as
             if close_refused {
                 hold.release();
                 let failure = tokio::time::timeout(wait, delete).await.unwrap().unwrap_err();
-                assert_eq!(safe_fence_diagnostic(failure.as_ref()).cause_code, "SQLITE_BUSY");
+                assert_eq!(safe_fence_diagnostic(failure.source().unwrap()).cause_code, "SQLITE_BUSY");
                 assert!(tokio::time::timeout(wait, eviction).await.unwrap().is_err());
                 assert!(root.path().join("ledger/ledger.sqlite").is_file(), "failed close must not rename");
                 assert!(store.register_chat_key("ledger").is_err(), "failed close must not allow reuse");
@@ -285,7 +285,7 @@ async fn lost_stage_return_cannot_rename_reopen_or_report_a_clean_shutdown() {
         }).await.unwrap_err();
         assert!(store.finish_return_lost(ticket, lost).is_err());
         let failure = tokio::time::timeout(Duration::from_secs(5), delete).await.unwrap().unwrap_err();
-        assert!(failure.is::<LedgerError>());
+        assert!(failure.source().is_some_and(|cause| cause.is::<LedgerError>()));
         assert!(root.path().join("ledger/ledger.sqlite").is_file());
         assert_eq!(
             store.begin_checkout(&key, CheckoutReason::Close).err().unwrap().downcast_ref(),

@@ -41,6 +41,25 @@ pub(in crate::store) struct CheckoutTicket {
     _loop_local: PhantomData<Rc<()>>,
 }
 
+pub(in crate::store) enum CheckoutTakeFailure {
+    Custody(Box<dyn std::error::Error>),
+    Other(Box<dyn std::error::Error>),
+}
+
+impl CheckoutTakeFailure {
+    pub(in crate::store) fn into_error(self) -> Box<dyn std::error::Error> {
+        match self {
+            Self::Custody(error) | Self::Other(error) => error,
+        }
+    }
+}
+
+impl From<Admission> for CheckoutTakeFailure {
+    fn from(error: Admission) -> Self {
+        Self::Other(error.into())
+    }
+}
+
 pub(super) struct Checkout {
     serial: u64,
     reason: CheckoutReason,
@@ -321,6 +340,14 @@ impl TranscriptLedgerStore {
         &self,
         ticket: &CheckoutTicket,
     ) -> LedgerResult<Option<ConnectionEntry>> {
+        self.take_entry_classified(ticket)
+            .map_err(CheckoutTakeFailure::into_error)
+    }
+
+    pub(in crate::store) fn take_entry_classified(
+        &self,
+        ticket: &CheckoutTicket,
+    ) -> Result<Option<ConnectionEntry>, CheckoutTakeFailure> {
         let mut state = self.state.borrow_mut();
         let StoreState {
             connections: cache,
@@ -335,22 +362,22 @@ impl TranscriptLedgerStore {
         }
         let chat_id = ticket.key.chat_id.as_ref();
         if slot.close_unknown {
-            return Err(cache.open_failures.get(chat_id).map_or_else(
-                || {
-                    LedgerError::Fenced {
-                        chat_id: chat_id.into(),
-                        cause: "Ledger writer release is unknown".into(),
-                    }
-                    .into()
-                },
-                |failure| failure.fenced(chat_id),
+            return Err(CheckoutTakeFailure::Custody(
+                cache.open_failures.get(chat_id).map_or_else(
+                    || {
+                        LedgerError::Fenced {
+                            chat_id: chat_id.into(),
+                            cause: "Ledger writer release is unknown".into(),
+                        }
+                        .into()
+                    },
+                    |failure| failure.fenced(chat_id),
+                ),
             ));
         }
         if checkout.prior_close_refused {
-            return Err(slot.close_failure.as_ref().map_or_else(
-                || Admission::Retired.into(),
-                |failure| failure.fenced(chat_id),
-            ));
+            let failure = slot.close_failure.as_ref().ok_or(Admission::Retired)?;
+            return Err(CheckoutTakeFailure::Custody(failure.fenced(chat_id)));
         }
         if checkout.reason.returns_writer() {
             if let Some(failure) = fences.write_failure(chat_id).or_else(|| {
@@ -360,7 +387,7 @@ impl TranscriptLedgerStore {
                     .or(slot.close_failure.as_ref())
                     .map(|failure| failure.fenced(chat_id))
             }) {
-                return Err(failure);
+                return Err(CheckoutTakeFailure::Other(failure));
             }
             if !cache.entries.contains_key(chat_id) {
                 return Err(Admission::NotInstalled.into());
@@ -666,8 +693,7 @@ impl TranscriptLedgerStore {
         let opener = &residency.opener;
         let failed_close = &cache.failed_close;
         let retain_custody = |slot: &Slot| {
-            slot.deleting
-                || slot.close_unknown
+            slot.close_unknown
                 || failed_close.contains_key(slot.key.chat_id())
                 || opener.holds_failed_close(&slot.key)
         };
@@ -680,6 +706,9 @@ impl TranscriptLedgerStore {
             self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
             residency.epoch += 1;
             residency.slots.retain(|chat_id, slot| {
+                if slot.deleting {
+                    return true;
+                }
                 if retain_custody(slot) {
                     slot.rekey_after_close = true;
                     return true;
@@ -715,7 +744,6 @@ impl TranscriptLedgerStore {
                     slot.transfers_pending()
                         || slot.close_unknown
                         || residency.opener.holds_failed_close(&slot.key)
-                        || (drain.mode == DrainMode::Reset && slot.deleting)
                 })
             {
                 return Err(Admission::CheckoutBusy.into());
@@ -725,22 +753,39 @@ impl TranscriptLedgerStore {
         if result.is_ok() {
             self.staging.abandon_all();
             self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
-            cache.open_failures.clear();
-            fences.clear();
             residency.epoch += 1;
             match drain.mode {
                 DrainMode::Reset => {
-                    residency
-                        .slots
-                        .retain(|_, slot| slot.registration == Registration::Registered);
-                    for slot in residency.slots.values_mut() {
+                    let has_tombstones = residency.slots.values().any(|slot| slot.deleting);
+                    if has_tombstones {
+                        cache.open_failures.retain(|chat_id, _| {
+                            residency
+                                .slots
+                                .get(chat_id.as_str())
+                                .is_some_and(|slot| slot.deleting)
+                        });
+                    } else {
+                        cache.open_failures.clear();
+                        fences.clear();
+                    }
+                    residency.slots.retain(|chat_id, slot| {
+                        // Reset can close a tombstone's writer, but only Delete can retire its ID.
+                        if slot.deleting {
+                            return true;
+                        }
+                        if has_tombstones {
+                            fences.delete(chat_id);
+                        }
                         slot.key.epoch = residency.epoch;
                         slot.mirror = ViewMirror::Unprobed;
                         slot.rekey_after_close = false;
-                    }
+                        slot.registration == Registration::Registered
+                    });
                     residency.drain = Drain::Open;
                 }
                 DrainMode::Shutdown => {
+                    cache.open_failures.clear();
+                    fences.clear();
                     residency.slots.clear();
                     residency.drain = Drain::Sealed;
                 }
