@@ -43,7 +43,7 @@ use garcon_interface::{
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentImportedTranscriptRow, AgentNativeActivity, AgentNativeActivityProbe,
-        AgentNativeActivityResult,
+        AgentNativeActivityResult, AgentNativeSessionAccess,
     },
     producer::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
@@ -107,6 +107,13 @@ impl Local {
     pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
         self.integrations
             .push(Self::integration_for(provider, agent));
+        self
+    }
+
+    pub(super) fn with_native_sessions(mut self, access: Rc<dyn AgentNativeSessionAccess>) -> Self {
+        Rc::get_mut(&mut self.integrations[0])
+            .unwrap()
+            .native_sessions = Some(access);
         self
     }
 
