@@ -109,6 +109,11 @@ impl PullRequestReviewsRuntime {
         self.service().unwrap().store.db().public_shutdown().clone()
     }
 
+    #[cfg(test)]
+    pub(super) fn storage_for_test(&self) -> &ReviewStorage {
+        &self.service().unwrap().store
+    }
+
     pub fn start(&self) -> ExecutorResult<()> {
         if let Some(service) = &self.service {
             if service.store.db().is_sealed() {
