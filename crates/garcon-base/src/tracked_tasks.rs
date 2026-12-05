@@ -151,6 +151,42 @@ mod tests {
         });
     }
 
+    #[test]
+    fn send_task_is_cancelled_and_drained_from_another_thread() {
+        const WAIT: Duration = Duration::from_secs(10);
+        let tasks = TrackedTasks::default();
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, hold) = oneshot::channel();
+        thread::scope(|scope| {
+            let runner = scope.spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async {
+                    let task = tasks.spawn(async move {
+                        entered.send(thread::current().id()).unwrap();
+                        let _ = hold.await;
+                        42
+                    });
+                    timeout(WAIT, task).await.unwrap().unwrap()
+                })
+            });
+            assert_ne!(started.recv_timeout(WAIT).unwrap(), thread::current().id());
+            tasks.close();
+            tasks.cancel();
+            // A task bypassing the cancellation wrapper can now return Some(42).
+            let _ = release.send(());
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap()
+                .block_on(async { timeout(WAIT, tasks.wait()).await.unwrap() });
+            assert_eq!(runner.join().unwrap(), None);
+            assert!(tasks.is_empty());
+        });
+    }
+
     #[tokio::test]
     async fn tracks_the_inline_prefix_and_drains_its_continuation_after_socket_io() {
         LocalSet::new()

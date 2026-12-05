@@ -133,6 +133,8 @@ impl<T: ?Sized + 'static> ListenerSet<T> {
 }
 
 /// The shared counterpart to [`ListenerSet`]. Callbacks run outside the registry lock.
+/// Removing a registration prevents future fetches, but a callback already
+/// fetched by another thread can still run or finish after removal returns.
 pub struct SendListenerSet<T: ?Sized>(Arc<Mutex<State<Arc<T>>>>);
 
 impl<T: ?Sized> Default for SendListenerSet<T> {
@@ -276,5 +278,39 @@ mod tests {
         }));
         listeners.clear();
         assert!(listeners.snapshot().is_empty());
+    }
+
+    #[test]
+    fn shared_clear_and_unsubscribe_drop_nested_registrations_outside_the_mutex() {
+        for clear in [true, false] {
+            let listeners = SendListenerSet::<dyn Fn() + Send + Sync>::default();
+            let nested = Arc::new(Mutex::new(Some(listeners.subscribe(Arc::new(|| {})))));
+            let teardown = Mutex::new(SendSubscription::new({
+                let nested = nested.clone();
+                let state = Arc::downgrade(&listeners.0);
+                move || {
+                    let state = state.upgrade().unwrap();
+                    // If a mutant holds the lock, leave the nested guard for the
+                    // assertion instead of deadlocking on its destructor.
+                    let unlocked = state.try_lock().is_ok();
+                    if unlocked {
+                        let registered = nested.lock().unwrap().take();
+                        drop(registered);
+                    }
+                }
+            }));
+            let outer = listeners.subscribe(Arc::new(move || {
+                let _ = &teardown;
+            }));
+            if clear {
+                listeners.clear();
+            }
+            drop(outer);
+            assert!(
+                nested.lock().unwrap().is_none(),
+                "callback dropped while the listener registry was locked"
+            );
+            assert!(listeners.snapshot().is_empty());
+        }
     }
 }
