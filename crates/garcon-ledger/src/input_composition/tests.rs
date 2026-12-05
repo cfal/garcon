@@ -433,9 +433,7 @@ fn rolled_back_write_rehydrates_then_resend_still_reads_through_the_write_fence(
     assert_eq!(take_rows_visited(), 0);
 }
 
-#[tokio::test]
-#[ignore = "measures cached and original SQL scans on an otherwise idle host"]
-async fn measure_literal_history_scans() {
+pub(super) async fn measure_on_managed_writer() {
     LocalSet::new()
         .run_until(async {
             for count in [1_000, 10_000, 100_000] {
@@ -530,7 +528,12 @@ async fn measure_case(count: usize, literal: bool, stopped: bool) {
                 points.sort_by(f64::total_cmp);
                 (points[0], (points[4] + points[5]) / 2.0, points[9])
             };
-            println!("{count} {shape} {age} stop={stopped}: warm ms min/median/max compose={:.6?} resend={:.6?} (0 rows each); uncached ms compose={original_compose:.3} resend={original_resend:.3} ({replays} rows each)", stats(compose), stats(resend));
+            let compose = stats(compose);
+            let resend = stats(resend);
+            if literal && !stopped && age == "fresh" {
+                println!("{count} rows, min/median/max ms: compose={compose:.3?} resend={resend:.3?}");
+            }
+            println!("{shape} {age} stop={stopped} {count} rows, min/median/max ms: compose={compose:.6?} resend={resend:.6?} (0 rows each); uncached ms compose={original_compose:.3} resend={original_resend:.3} ({replays} rows each)");
             Ok(())
         }).unwrap();
     }

@@ -256,3 +256,12 @@ fn decode_candidate(row: &Row<'_>) -> LedgerResult<LedgerRow> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod measurement {
+    #[tokio::test]
+    #[ignore = "measures cached and original SQL scans on an otherwise idle host"]
+    async fn measure_literal_history_scans() {
+        super::tests::measure_on_managed_writer().await;
+    }
+}
