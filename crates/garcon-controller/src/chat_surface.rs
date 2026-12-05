@@ -76,10 +76,11 @@ use garcon_ledger::{
         TranscriptFrozenHistory,
     },
     contracts::{LedgerRowData, transcript_view_id},
+    errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     store::{
-        TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptReadSignal,
-        TranscriptWatermark,
+        LedgerAdmissionError, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+        TranscriptReadSignal, TranscriptWatermark,
     },
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
@@ -674,7 +675,21 @@ impl MetadataOutcomeReader for LedgerOutcomes {
         chat_id: &ChatId,
         transcript_view_id: &str,
     ) -> ExecutorResult<Option<ChatRunOutcome>> {
-        self.0.last_run_outcome(chat_id, transcript_view_id).await
+        let Some(key) = self.0.capture_chat_key_if_managed(chat_id)? else {
+            return self.0.last_run_outcome(chat_id, transcript_view_id).await;
+        };
+        // The scan validates its view against the writer on both sides of the read.
+        // Retirement cancels activity reads before waiting for their writer pins.
+        let _pin = self.0.probe_existing_pinned(&key).await?.ok_or_else(|| {
+            LedgerError::ViewNotInitialized {
+                chat_id: chat_id.to_string(),
+            }
+        })?;
+        let outcome = self.0.last_run_outcome(chat_id, transcript_view_id).await?;
+        if self.0.capture_chat_key(chat_id)? != key {
+            return Err(LedgerAdmissionError::Retired.into());
+        }
+        Ok(outcome)
     }
 }
 

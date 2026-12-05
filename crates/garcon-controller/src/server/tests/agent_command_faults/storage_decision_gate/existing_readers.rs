@@ -1,4 +1,5 @@
 mod create_fence;
+mod ledger_outcomes;
 
 use garcon_chats::store::ChatRemovalReason;
 use garcon_ledger::store::LedgerAdmissionError;
