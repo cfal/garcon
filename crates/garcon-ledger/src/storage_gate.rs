@@ -82,6 +82,8 @@ pub struct RowStamps {
 pub enum IoKind {
     ColdOpen,
     FullCheckpoint,
+    PhysicalClose,
+    TrashRename,
 }
 
 struct ArmedIo {
@@ -364,14 +366,17 @@ pub fn track_handle(db: &mut rusqlite::Connection) {
 }
 
 pub(crate) fn enter_io(kind: IoKind, db: &rusqlite::Connection) -> Option<IoOperation> {
-    let recorder = RECORDER.get()?;
-    if kind != IoKind::ColdOpen {
+    if kind == IoKind::FullCheckpoint {
         loop_count(|counts| {
             counts.sqlite_on_loop += 1;
             counts.lifecycle_sqlite_on_loop += 1;
         });
     }
-    let path = Path::new(db.path()?);
+    enter_path_io(kind, Path::new(db.path()?))
+}
+
+pub(crate) fn enter_path_io(kind: IoKind, path: &Path) -> Option<IoOperation> {
+    let recorder = RECORDER.get()?;
     let mut armed = recorder.armed.lock().unwrap();
     if !armed
         .as_ref()

@@ -104,10 +104,39 @@ impl TranscriptLedgerStore {
         &self,
         chat_id: &str,
     ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::ColdOpen)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_physical_close_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::PhysicalClose)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_trash_rename_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::TrashRename)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn hold_storage_io_for_test(
+        &self,
+        chat_id: &str,
+        kind: crate::storage_gate::IoKind,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
         validate_chat_directory_name(chat_id)?;
         let state = self.state.borrow();
-        let path = native::join(&[&state.connections.root_directory, chat_id, "ledger.sqlite"]);
-        crate::storage_gate::hold_io_for_test(crate::storage_gate::IoKind::ColdOpen, path.into())
+        let directory = native::join(&[&state.connections.root_directory, chat_id]);
+        let path = match kind {
+            crate::storage_gate::IoKind::TrashRename => directory,
+            _ => native::join(&[&directory, "ledger.sqlite"]),
+        };
+        crate::storage_gate::hold_io_for_test(kind, path.into())
     }
 
     pub(crate) fn new_view_id(&self) -> LedgerResult<TranscriptViewId> {
