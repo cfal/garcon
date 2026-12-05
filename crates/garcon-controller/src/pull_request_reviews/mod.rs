@@ -8,6 +8,7 @@ use garcon_interface::{git::ExecutionGhService, resources::ExecutorResult};
 
 pub mod commands;
 pub mod host;
+pub mod permission_delivery;
 pub mod poster;
 pub mod runner;
 pub mod runner_dispatch;

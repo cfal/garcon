@@ -2,6 +2,7 @@
 
 pub mod database;
 pub mod errors;
+mod permission_commands;
 pub mod readback;
 pub mod run_commands;
 mod schema;
