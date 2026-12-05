@@ -84,6 +84,7 @@ pub enum IoKind {
     FullCheckpoint,
     PhysicalClose,
     TrashRename,
+    ActivityBetweenPages,
 }
 
 struct ArmedIo {
