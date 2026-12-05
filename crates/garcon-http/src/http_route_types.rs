@@ -346,8 +346,9 @@ mod tests {
 
         let mut drain = std::pin::pin!(writes.wait());
         assert!(futures::poll!(&mut drain).is_pending());
-        let error = writes.try_begin(|| panic!("a closed gate cannot register"));
-        let error = error.err().expect("new admissions must be refused");
+        let error = writes
+            .try_begin(|| panic!("a closed gate cannot register"))
+            .expect_err("new admissions must be refused");
         assert_eq!(error.code, ErrorCode::SERVER_SHUTTING_DOWN);
         assert_eq!(error.status, 503);
         assert!(error.retryable);
