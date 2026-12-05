@@ -1,7 +1,7 @@
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
 };
 
@@ -11,18 +11,30 @@ pub(super) struct Browser(TcpStream);
 
 impl Browser {
     pub(super) async fn connect(controller: &Controller) -> Self {
-        let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, controller.address.port()))
-            .await
-            .unwrap();
+        Self::connect_at(
+            (Ipv4Addr::LOCALHOST, controller.address.port()).into(),
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn connect_at(address: SocketAddr, token: Option<&str>) -> Self {
+        let socket = TcpStream::connect(address).await.unwrap();
         let mut browser = Self(socket);
+        let auth = token.map_or_else(String::new, |token| {
+            format!("Authorization: Bearer {token}\r\n")
+        });
         browser
             .0
             .write_all(
-                concat!(
-                    "GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\n",
-                    "Upgrade: websocket\r\nConnection: Upgrade\r\n",
-                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
-                    "Sec-WebSocket-Version: 13\r\n\r\n",
+                format!(
+                    concat!(
+                        "GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\n",
+                        "Upgrade: websocket\r\nConnection: Upgrade\r\n",
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+                        "Sec-WebSocket-Version: 13\r\n{}\r\n",
+                    ),
+                    auth
                 )
                 .as_bytes(),
             )
@@ -37,6 +49,10 @@ impl Browser {
     }
 
     pub(super) async fn send(&mut self, value: Value) {
+        Self::send_to(&mut self.0, value).await;
+    }
+
+    pub(super) async fn send_to(stream: &mut (impl AsyncWrite + Unpin), value: Value) {
         let payload = serde_json::to_vec(&value).unwrap();
         let len = u16::try_from(payload.len()).unwrap();
         let mask = [1, 2, 3, 4];
@@ -54,19 +70,28 @@ impl Browser {
                 .enumerate()
                 .map(|(i, byte)| byte ^ mask[i % 4]),
         );
-        self.0.write_all(&frame).await.unwrap();
+        stream.write_all(&frame).await.unwrap();
     }
 
     pub(super) async fn receive(&mut self) -> Value {
-        assert_eq!(self.0.read_u8().await.unwrap(), 0x81);
-        let length = match self.0.read_u8().await.unwrap() {
-            126 => usize::from(self.0.read_u16().await.unwrap()),
-            127 => usize::try_from(self.0.read_u64().await.unwrap()).unwrap(),
+        Self::receive_from(&mut self.0).await
+    }
+
+    pub(super) async fn receive_from(stream: &mut (impl AsyncRead + Unpin)) -> Value {
+        assert_eq!(stream.read_u8().await.unwrap(), 0x81);
+        let length = match stream.read_u8().await.unwrap() {
+            126 => usize::from(stream.read_u16().await.unwrap()),
+            127 => usize::try_from(stream.read_u64().await.unwrap()).unwrap(),
             n => usize::from(n),
         };
         let mut payload = vec![0; length];
-        self.0.read_exact(&mut payload).await.unwrap();
+        stream.read_exact(&mut payload).await.unwrap();
         garcon_js::json::from_slice_in_transcript_envelope(&payload).unwrap()
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub(super) fn into_stream(self) -> TcpStream {
+        self.0
     }
 
     pub(super) async fn next_matching(&mut self, types: &[&str]) -> Value {
