@@ -489,7 +489,7 @@ async fn updates_a_preamble_monotonically_and_checks_short_name_after_revision()
                         .update(
                             LOCAL.into(),
                             new.clone(),
-                            EPOCH.into(),
+                            CatalogTimestamp::fixture(EPOCH),
                             0,
                             || panic!("must not validate"),
                             no_references()
@@ -503,7 +503,7 @@ async fn updates_a_preamble_monotonically_and_checks_short_name_after_revision()
                 .update(
                     LOCAL.into(),
                     new,
-                    EPOCH.into(),
+                    CatalogTimestamp::fixture(EPOCH),
                     1,
                     || Ok(()),
                     no_references(),
