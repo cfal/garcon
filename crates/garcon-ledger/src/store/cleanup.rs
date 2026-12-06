@@ -420,7 +420,7 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("ledger.sqlite"), "old").unwrap();
         sweep_trash(root.path());
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        assert!(!root.path().exists());
     }
 
     #[cfg(unix)]
