@@ -1,6 +1,7 @@
 //! Ports `legacy/server/controller/chat-execution/control-state.ts`.
 
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
+use garcon_contract::chat_command_contracts::AgentHandoffTarget;
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 pub use garcon_contract::queue_state::MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES;
 use garcon_contract::queue_state::{
@@ -45,9 +46,32 @@ pub struct StoredQueueEntry {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submission: Option<StoredQueueSubmissionIdentity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<AgentHandoffTarget>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueOwnerPlan {
+    pub entry: AgentHandoffTarget,
+    pub pin_inherited: Option<AgentHandoffTarget>,
 }
 
 pub const MAX_QUEUED_ATTACHMENT_BYTES: u64 = 2 * MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
+
+pub(crate) fn next_queued_turn(
+    control: &StoredChatExecutionControlState,
+) -> Option<&StoredQueueEntry> {
+    if control.pause.is_some()
+        || !control.control_entries.is_empty()
+        || control
+            .entries
+            .iter()
+            .any(|entry| entry.status == StoredQueueEntryStatus::Steering)
+    {
+        return None;
+    }
+    control.entries.first()
+}
 
 pub fn queued_attachment_bytes(images: &[AgentCommandImage]) -> i64 {
     images
@@ -94,6 +118,10 @@ pub fn to_client_queue_entry(entry: &StoredQueueEntry) -> ClientQueueEntry {
         content: entry.content.clone(),
         kind: entry.kind,
         attachments: queue_entry_attachments(&entry.images),
+        owner: entry.owner.as_deref().cloned().map(|mut owner| {
+            owner.model_protocol = garcon_js::OptionalNullable::ABSENT;
+            owner
+        }),
         revision: entry.revision,
         created_at: entry.created_at.clone(),
         updated_at: entry.updated_at.clone(),

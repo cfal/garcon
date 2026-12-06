@@ -365,6 +365,7 @@ mod tests {
         };
         let mut control = empty_stored_chat_execution_control(INSTANCE);
         control.entries.push(StoredQueueEntry {
+            owner: None,
             raw_content: None,
             id: "fixture-entry".into(),
             content: "Queued text".into(),

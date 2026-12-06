@@ -120,6 +120,65 @@ impl ChatExecutionCoordinator {
         self.ownership.finalization(chat_id, turn_id)
     }
 
+    pub fn bind_queued_handoffs(&self, service: Rc<QueuedHandoffs>) {
+        assert!(
+            self.queued_handoffs.set(service).is_ok(),
+            "queued handoffs already bound"
+        );
+    }
+
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.shutting_down.get()
+    }
+
+    pub(super) fn queued_owner_differs(
+        &self,
+        chat: &str,
+        owner: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+    ) -> bool {
+        self.queued_handoffs
+            .get()
+            .is_some_and(|handoffs| handoffs.owner_differs(chat, owner))
+    }
+
+    pub fn resume_queued_handoffs_for_executor(&self, executor: &str) {
+        if let Some(handoffs) = self.queued_handoffs.get() {
+            for chat in handoffs.take_executor_ready(executor) {
+                self.settle_detached(
+                    "queue: executor handoff drain failed",
+                    Ok(self.request_drain(&chat, "handoff executor ready")),
+                );
+            }
+        }
+    }
+
+    pub fn resume_queued_handoff_after_recovery(&self, chat: &str) -> ExecutionOperationResult<()> {
+        if self
+            .queued_handoffs
+            .get()
+            .is_some_and(|handoffs| handoffs.take_recovered(chat))
+        {
+            self.request_drain(chat, "handoff recovered")?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn fail_queued_handoff(
+        &self,
+        chat: &str,
+        entry: &crate::control_state::StoredQueueEntry,
+        error: &dyn Error,
+    ) -> ExecutionOperationResult<bool> {
+        let paused = self
+            .controls
+            .pause_after_handoff_failure(chat, &entry.id)
+            .await?;
+        if paused {
+            self.queue_drainer.fail_handoff(chat, entry, error).await?;
+        }
+        Ok(paused)
+    }
+
     pub async fn check_chat_idle(&self, chat_id: &str) -> ExecutionOperationResult<()> {
         if self.shutting_down.get()
             || self.ownership.is_draining(chat_id)
@@ -143,7 +202,9 @@ impl ChatExecutionCoordinator {
             }
             return Ok(());
         }
-        let blocked = control.pause.is_some() || !self.options.host.can_dispatch(chat_id);
+        let blocked = control.pause.is_some()
+            || (!self.options.host.can_dispatch(chat_id)
+                && self.queue_drainer.handoff_head(chat_id, &control).is_none());
         if !blocked
             && (!control.control_entries.is_empty()
                 || control
@@ -181,6 +242,7 @@ impl ChatExecutionCoordinator {
             .create(
                 chat_id,
                 &QueueEntryInput {
+                    owner: None,
                     raw_content: None,
                     content,
                     images: Vec::new(),
@@ -445,8 +507,19 @@ impl ChatExecutionCoordinator {
             exited.set(true);
             exit.run_now();
             owner.invalidate_processing(&chat_id)?;
-            owner.execution_result(result)?;
-            if !owner.shutting_down.get() && owner.ownership.has_drain_request(&chat_id) {
+            let handoff = owner.execution_result(result)?;
+            if let Some(entry) = handoff
+                && let Some(handoffs) = owner.queued_handoffs.get().cloned()
+            {
+                let chat = garcon_contract::chat_id::ChatId::parse_str(&chat_id)?;
+                let coordinator = owner.clone();
+                owner.track_dispatch(Box::pin(async move {
+                    if handoffs.commit(coordinator.clone(), chat, entry).await? {
+                        coordinator.request_drain(&chat_id, "queued handoff")?;
+                    }
+                    Ok(())
+                }));
+            } else if !owner.shutting_down.get() && owner.ownership.has_drain_request(&chat_id) {
                 owner.check_chat_idle(&chat_id).await?;
             }
             Ok(())

@@ -7,7 +7,10 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ws_value_parsing::non_negative_int;
+use crate::{
+    chat_command_contracts::AgentHandoffTarget,
+    chat_execution_command_parsing::parse_agent_handoff_target, ws_value_parsing::non_negative_int,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,6 +33,8 @@ pub struct QueueEntry {
     pub content: String,
     pub kind: QueueEntryKind,
     pub attachments: Vec<QueueEntryAttachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<AgentHandoffTarget>,
     pub revision: u64,
     pub created_at: String,
     pub updated_at: String,
@@ -145,7 +150,16 @@ fn parse_queue_entry(value: &Value) -> Option<QueueEntry> {
         .iter()
         .map(parse_queue_entry_attachment)
         .collect::<Option<_>>()?;
+    let owner = match item.get("owner") {
+        Some(value) => {
+            let owner = parse_agent_handoff_target(value).ok()?;
+            owner.executor_id.as_ref()?;
+            Some(owner)
+        }
+        None => None,
+    };
     Some(QueueEntry {
+        owner,
         id: id.to_owned(),
         content: content.to_owned(),
         kind,

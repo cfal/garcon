@@ -80,6 +80,7 @@ fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError>
 
 fn stored_entry(entry: &Value) -> Result<StoredQueueEntry, CaseError> {
     Ok(StoredQueueEntry {
+        owner: None,
         raw_content: None,
         id: typed(&entry["id"])?,
         content: typed(&entry["content"])?,
@@ -249,6 +250,7 @@ fn transition_recordings() {
             "createQueueEntry" => serialized(create_queue_entry(
                 &state,
                 &QueueEntryInput {
+                    owner: None,
                     raw_content: None,
                     content: typed(&input["content"])?,
                     images: images(&input["images"])?,
@@ -260,6 +262,7 @@ fn transition_recordings() {
             "createQueuedSteer" => serialized(create_queued_steer(
                 &state,
                 &QueuedSteerInput {
+                    owner: None,
                     content: typed(&input["content"])?,
                     raw_content: None,
                     command: typed(&input["command"])?,

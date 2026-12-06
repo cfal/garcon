@@ -18,6 +18,8 @@
 		modelControlsLeft?: boolean;
 		side?: 'top' | 'bottom';
 		settingsDisabled?: boolean;
+		// Disables owner-specific settings while leaving the model and executor pickers usable.
+		executionSettingsLocked?: boolean;
 		promptTransformStatus?: string;
 	}
 	let {
@@ -30,6 +32,7 @@
 		modelControlsLeft = true,
 		side = 'top',
 		settingsDisabled = false,
+		executionSettingsLocked = false,
 		promptTransformStatus = m.snippets_expanding(),
 		...prompt
 	}: Props = $props();
@@ -136,6 +139,7 @@
 							align={first ? 'start' : 'end'}
 							{side}
 							disabled={settingsDisabled}
+							{executionSettingsLocked}
 						/>
 					{/if}
 				</div>

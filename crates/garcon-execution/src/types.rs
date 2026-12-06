@@ -463,6 +463,7 @@ pub struct AcceptedDirectOperation {
 }
 
 pub struct AcceptedQueueCreate {
+    pub owner: Option<crate::control_state::QueueOwnerPlan>,
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
     pub raw_content: Option<String>,

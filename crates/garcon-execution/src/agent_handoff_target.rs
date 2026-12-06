@@ -97,6 +97,15 @@ impl AgentHandoffTargetResolver {
                 400,
             ));
         }
+        self.resolve_selection(input, executor_id).await
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+        executor_id: String,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        let requested = &input.handoff.target;
         let read = || read_before(Some(input.deadline), input.signal.cloned());
         let project = requested
             .project_path

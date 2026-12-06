@@ -25,9 +25,9 @@ use crate::{
         requeue_and_pause, reserve_pending_steer, reserve_queue_steer, resume_queue,
     },
     control_state::{
-        StoredChatExecutionControlState, StoredControlInput, StoredControlInputEntry,
-        StoredQueueEntry, StoredQueueEntryStatus, StoredQueueSubmissionIdentity,
-        clone_stored_chat_execution_control,
+        QueueOwnerPlan, StoredChatExecutionControlState, StoredControlInput,
+        StoredControlInputEntry, StoredQueueEntry, StoredQueueEntryStatus,
+        StoredQueueSubmissionIdentity, clone_stored_chat_execution_control, next_queued_turn,
     },
     types::{
         ControlTransitionError, ExecutionOperationResult, ProjectAdmissionPort,
@@ -44,6 +44,20 @@ fn erase_transition_error(error: ControlTransitionError) -> Box<dyn Error> {
 }
 
 pub trait ChatExecutionControlOperationsHost {
+    fn current_queue_owner(
+        &self,
+        _chat: &str,
+    ) -> Option<garcon_contract::chat_command_contracts::AgentHandoffTarget> {
+        None
+    }
+
+    fn queued_owner_differs(
+        &self,
+        _chat: &str,
+        _owner: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+    ) -> bool {
+        false
+    }
     fn chat_exists(&self, chat_id: &str) -> bool;
     fn unsettled_queue_receipt_keys(&self, chat_id: &str) -> HashSet<String>;
     fn publish(
@@ -272,7 +286,12 @@ impl ChatExecutionControlOperations {
             let transition = self.transition(Some(chat_id), |context| {
                 create_queue_entry(&current, input, context)
             })?;
-            if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate) {
+            if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate)
+                && !input
+                    .owner
+                    .as_ref()
+                    .is_some_and(|plan| self.host.queued_owner_differs(chat_id, &plan.entry))
+            {
                 self.project_admission
                     .assert_available(chat_id, admission_deadline)
                     .await?;
@@ -309,7 +328,18 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
         self.exclusive(chat_id, || async {
             let current = self.load(chat_id).await;
+            let owner = if current.entries.iter().any(|entry| entry.owner.is_some()) {
+                self.host
+                    .current_queue_owner(chat_id)
+                    .map(|entry| QueueOwnerPlan {
+                        entry,
+                        pin_inherited: None,
+                    })
+            } else {
+                None
+            };
             let input = QueuedSteerInput {
+                owner,
                 content: content.to_owned(),
                 raw_content: raw_content.map(str::to_owned),
                 command: Some(command.clone()),
@@ -532,6 +562,9 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<ControlChangeResult> {
         self.pause_if(chat_id, |current| {
             !current.entries.is_empty()
+                && !next_queued_turn(current)
+                    .and_then(|entry| entry.owner.as_deref())
+                    .is_some_and(|owner| self.host.queued_owner_differs(chat_id, owner))
                 && current
                     .entries
                     .iter()
@@ -648,6 +681,13 @@ impl ChatExecutionControlOperations {
         self.reserve(chat_id, input, reserve_pending_steer).await
     }
 
+    pub(crate) fn can_steer_owner(&self, chat_id: &str, entry: &StoredQueueEntry) -> bool {
+        !entry
+            .owner
+            .as_deref()
+            .is_some_and(|owner| self.host.queued_owner_differs(chat_id, owner))
+    }
+
     async fn reserve(
         &self,
         chat_id: &str,
@@ -657,6 +697,19 @@ impl ChatExecutionControlOperations {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
             let current = self.load(chat_id).await;
+            if current
+                .entries
+                .iter()
+                .any(|entry| entry.id == input.entry_id && !self.can_steer_owner(chat_id, entry))
+            {
+                return Err(DomainError::new(
+                    ErrorCode::OPERATION_UNSUPPORTED,
+                    "This entry is queued for another chat owner.",
+                    409,
+                    false,
+                )
+                .into());
+            }
             let transition = self.transition(None, |context| reserve(&current, input, context))?;
             let control = self
                 .commit_transition(chat_id, &current, transition)?
@@ -756,8 +809,37 @@ impl ChatExecutionControlOperations {
         chat_id: &str,
         cause: &FailurePauseCause,
     ) -> ExecutionOperationResult<()> {
+        self.pause_after_failure_if(chat_id, cause, |_| true)
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn pause_after_handoff_failure(
+        &self,
+        chat_id: &str,
+        entry_id: &str,
+    ) -> ExecutionOperationResult<bool> {
+        self.pause_after_failure_if(
+            chat_id,
+            &FailurePauseCause::QueuedTurnFailed {
+                entry_id: entry_id.to_owned(),
+            },
+            |control| next_queued_turn(control).is_some_and(|entry| entry.id == entry_id),
+        )
+        .await
+    }
+
+    async fn pause_after_failure_if(
+        &self,
+        chat_id: &str,
+        cause: &FailurePauseCause,
+        eligible: impl FnOnce(&Control) -> bool,
+    ) -> ExecutionOperationResult<bool> {
         self.exclusive(chat_id, || async {
             let current = self.load(chat_id).await;
+            if !eligible(&current) {
+                return Ok(false);
+            }
             let transition = self.transition(None, |context| {
                 pause_after_failure(&current, cause, context)
             })?;
@@ -769,7 +851,7 @@ impl ChatExecutionControlOperations {
                 };
                 self.log_pause_mutation("pause", chat_id, &committed.control, entry_id);
             }
-            Ok(())
+            Ok(committed.changed)
         })
         .await
     }

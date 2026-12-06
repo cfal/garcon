@@ -513,7 +513,7 @@ fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
 /// as a field of a derived `Serialize` and `Deserialize` struct. Serialize it
 /// to text, a byte buffer, or a writer: `serde_json::to_value` reparses the
 /// numbers and loses their form.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Opaque(Value);
 
 impl Clone for Opaque {

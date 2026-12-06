@@ -549,6 +549,21 @@ describe('chat command request parsers', () => {
       .toThrow('content must be a string');
   });
 
+  it('carries a queued handoff and rejects a malformed one', () => {
+    const base = {
+      clientRequestId: 'request-queue-handoff',
+      clientMessageId: 'message-queue-handoff',
+      chatId: CHAT_ID,
+      transcriptViewId: TRANSCRIPT_VIEW_ID,
+      content: 'continue there',
+    };
+    const handoff = { target: { agentId: 'codex', model: 'synthetic-model' }, expectedAgentOwnershipEpoch: 'owner-1' };
+
+    expect(parseQueueEntryCreateCommandRequest({ ...base, handoff })).toEqual({ ...base, handoff });
+    expect(() => parseQueueEntryCreateCommandRequest({ ...base, handoff: { ...handoff, target: { agentId: 'codex' } } }))
+      .toThrow();
+  });
+
   it('defers empty replacement text to the queued entry it edits', () => {
     const base = {
       clientRequestId: 'request-replace',

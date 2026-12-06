@@ -319,6 +319,7 @@ pub async fn trace(spec: &Value) -> Value {
             .create(
                 CHAT,
                 &QueueEntryInput {
+                    owner: None,
                     raw_content: None,
                     content: "future turn".into(),
                     images: (spec["images"] == true).then(image).into_iter().collect(),

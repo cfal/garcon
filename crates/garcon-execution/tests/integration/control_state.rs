@@ -29,6 +29,7 @@ fn add(
     create_queue_entry(
         state,
         &QueueEntryInput {
+            owner: None,
             raw_content: None,
             content: content.into(),
             images,
@@ -48,6 +49,7 @@ fn queue_create_keeps_the_surrogate_token_on_the_entry() {
     let result = create_queue_entry(
         &empty_stored_chat_execution_control("server"),
         &QueueEntryInput {
+            owner: None,
             content: "content \u{fffd}".into(),
             raw_content: Some(r#""content \ud800""#.into()),
             images: Vec::new(),
@@ -409,6 +411,7 @@ fn protects_unsettled_receipts_over_the_terminal_receipt_capacity() {
     let result = create_queue_entry(
         &state,
         &QueueEntryInput {
+            owner: None,
             raw_content: None,
             content: "next".into(),
             images: Vec::new(),

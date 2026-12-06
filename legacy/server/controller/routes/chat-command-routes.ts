@@ -256,6 +256,9 @@ export function createChatCommandRoutes({ commands, registry, agents, queue }: {
   async function postQueueEntryCreate(body: unknown): Promise<Response> {
     try {
       const input = parseCommandRequest(parseQueueEntryCreateCommandRequest, body);
+      if (input.handoff) {
+        throw new DomainError('OPERATION_UNSUPPORTED', 'Queued handoffs require the native controller.', 422);
+      }
       const images = validatedCommandAttachments(input.images);
       const result = await commands.submitQueueEntryCreate({
         ...input,

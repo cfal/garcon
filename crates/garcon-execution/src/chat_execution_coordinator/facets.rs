@@ -19,6 +19,9 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
                         owner.ownership.clear_chat(&chat, &reason);
                         owner.queued_steers.forget(&chat);
                         owner.controls.delete_stored(&chat);
+                        if let Some(handoffs) = owner.queued_handoffs.get() {
+                            handoffs.forget(&chat);
+                        }
                         ready(())
                     },
                     None,

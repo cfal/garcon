@@ -247,6 +247,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create(
                     chat,
                     &QueueEntryInput {
+                        owner: None,
                         raw_content: None,
                         content: typed(&arg["content"])?,
                         images: images(&arg["images"])?,
@@ -403,6 +404,7 @@ fn control_operations_recordings() {
 
 fn create_input(entry: &str, images: Vec<AgentCommandImage>) -> QueueEntryInput {
     QueueEntryInput {
+        owner: None,
         raw_content: None,
         content: "queued work".into(),
         images,

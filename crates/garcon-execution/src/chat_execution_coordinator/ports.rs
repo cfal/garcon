@@ -13,6 +13,23 @@ impl CoordinatorPorts {
 }
 
 impl ChatExecutionControlOperationsHost for CoordinatorPorts {
+    fn current_queue_owner(
+        &self,
+        chat: &str,
+    ) -> Option<garcon_contract::chat_command_contracts::AgentHandoffTarget> {
+        self.0.upgrade()?.queued_handoffs.get()?.current_owner(chat)
+    }
+
+    fn queued_owner_differs(
+        &self,
+        chat: &str,
+        owner: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+    ) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|coordinator| coordinator.queued_owner_differs(chat, owner))
+    }
+
     fn chat_exists(&self, chat: &str) -> bool {
         self.0
             .upgrade()
@@ -231,6 +248,16 @@ impl AcceptedInputCoordinator for CoordinatorPorts {
 
 #[async_trait(?Send)]
 impl QueueDispatchCallbacks for CoordinatorPorts {
+    fn queued_owner_differs(
+        &self,
+        chat: &str,
+        owner: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+    ) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|coordinator| coordinator.queued_owner_differs(chat, owner))
+    }
+
     fn can_dispatch(&self, chat: &str) -> bool {
         self.0
             .upgrade()

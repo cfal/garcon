@@ -187,6 +187,7 @@ impl Host {
             });
         } else {
             state.entries.push(StoredQueueEntry {
+                owner: None,
                 raw_content: None,
                 id: "pending".into(),
                 content: "input".into(),

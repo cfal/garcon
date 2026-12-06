@@ -59,6 +59,7 @@ pub mod project_path_update_transaction;
 pub mod queue_commands;
 pub mod queue_drainer;
 pub mod queue_steer_error;
+pub mod queued_handoffs;
 pub mod queued_steer_delivery;
 pub mod recent_title_icons;
 pub mod refine_prompt;

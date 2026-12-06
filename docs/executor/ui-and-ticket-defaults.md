@@ -50,6 +50,10 @@ Handoff behavior:
 
 Executor, directory, agent, and model must not be published as a partially valid destination configuration.
 
+Agent or executor selections made while the chat is busy wait for the next
+message to carry them. The composer shows the pending destination and can
+cancel it. Earlier queued turns keep their owners.
+
 ## One-Shot Model Preferences
 
 Title generation, commit-message generation, and other one-shot preferences keep executor selection inside the model picker, as its leftmost desktop column:

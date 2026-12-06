@@ -101,6 +101,7 @@ async fn submit_locked(
             let entry_id = ports
                 .enqueue(
                     QueueEntryCreateCommandRequest {
+                        handoff: None,
                         client_request_id: input.client_request_id,
                         client_message_id: input.client_message_id,
                         chat_id,

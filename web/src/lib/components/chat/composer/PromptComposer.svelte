@@ -70,6 +70,7 @@
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 	import ResendCandidateChips from './ResendCandidateChips.svelte';
+	import PendingAgentSwitchNotice from './PendingAgentSwitchNotice.svelte';
 	import { PromptComposerAttachmentController } from './prompt-composer-attachment-controller.js';
 	import { PromptComposerRefinementController } from './prompt-composer-refinement-controller.js';
 	import { PromptComposerFocusDelivery } from './prompt-composer-focus-delivery.svelte.js';
@@ -90,6 +91,10 @@
 		recallIdentity = null,
 		onExcludeResendCandidate,
 		directAdmissionPending = false,
+		pendingAgentSwitchLabel = null,
+		onCancelPendingAgentSwitch,
+		executionSettingsLocked = false,
+		inheritsQueuedOwner = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
 		isPresented: isPresentedOverride,
@@ -615,17 +620,18 @@
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
 	const sendTitle = $derived.by(() => {
-		if (modelsLoading && !controllerCommand) return m.chat_composer_loading_models();
+		if (modelsLoading && !controllerCommand && !inheritsQueuedOwner) return m.chat_composer_loading_models();
 		if (requiresQueuedSubmission && !controllerCommand) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
 	});
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			(!executionAgent && !controllerCommand) || isDisabled || attachmentError !== null ||
+			(!executionAgent && !controllerCommand && !inheritsQueuedOwner) || isDisabled || attachmentError !== null ||
 				directAdmissionPending ||
 				promptTransformPending ||
 				(!controllerCommand &&
+					!inheritsQueuedOwner &&
 					(!executors.isReady(agentState.executorId) ||
 						!modelCatalog.isValidated ||
 						!providerAvailable)),
@@ -736,6 +742,13 @@
 			}}
 			class="relative"
 		>
+			{#if pendingAgentSwitchLabel}
+				<PendingAgentSwitchNotice
+					agentLabel={pendingAgentSwitchLabel}
+					disabled={directAdmissionPending || executionSettingsLocked}
+					onCancel={() => onCancelPendingAgentSwitch?.()}
+				/>
+			{/if}
 			{#if !selectedIsProcessing}
 				<ResendCandidateChips
 					candidates={resendCandidates}
@@ -794,6 +807,7 @@
 				isPromptRefinementPending={promptRefinement.pending}
 				editingDisabled={isDisabled}
 				settingsDisabled={directAdmissionPending}
+				{executionSettingsLocked}
 				isPromptTransformPending={promptTransformPending}
 				{promptTransformStatus}
 				permission={{

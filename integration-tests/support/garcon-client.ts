@@ -809,8 +809,13 @@ export class GarconTestClient {
       clientMessageId: input.clientMessageId ?? crypto.randomUUID(),
       chatId: input.chatId,
       command: input.content,
-      handoff: {
-        expectedAgentOwnershipEpoch,
+      handoff: this.directHandoffRequest({ ...input, expectedAgentOwnershipEpoch }),
+    });
+  }
+
+  directHandoffRequest(input: Pick<DirectHandoffInput, 'agent' | 'executorId' | 'projectPath'> & { expectedAgentOwnershipEpoch: string }): NonNullable<AgentRunCommandRequest['handoff']> {
+    return {
+        expectedAgentOwnershipEpoch: input.expectedAgentOwnershipEpoch,
         target: {
           ...(input.executorId === undefined ? {} : { executorId: input.executorId }),
           ...(input.projectPath === undefined ? {} : { projectPath: input.projectPath }),
@@ -823,8 +828,7 @@ export class GarconTestClient {
           thinkingMode: 'none',
           agentSettings: input.agent.agentSettings,
         },
-      },
-    });
+    };
   }
 
   directRunRequest(input: DirectRunInput): Omit<AgentRunCommandRequest, 'transcriptViewId'> {

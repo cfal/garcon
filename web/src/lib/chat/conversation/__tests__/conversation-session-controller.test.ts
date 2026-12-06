@@ -25,8 +25,10 @@ import {
 	startChat,
 	stopChat,
 	updateChatModel,
+	updateExecutionSettings,
 } from '$lib/api/chats.js';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
+import * as m from '$lib/paraglide/messages.js';
 import { clearChat } from '$lib/api/chat-clear.js';
 import { scheduleChatPrompt } from '$lib/api/scheduled-prompts.js';
 import {
@@ -101,6 +103,7 @@ vi.mock('$lib/api/chats.js', () => ({
 	replaceQueuedInput: vi.fn(),
 	updateChatModel: vi.fn(),
 	updateExecutionSettings: vi.fn(),
+	validateStart: vi.fn(async () => ({ valid: true })),
 }));
 
 vi.mock('$lib/api/scheduled-prompts.js', () => ({
@@ -4548,8 +4551,8 @@ describe('ConversationSessionController', () => {
 		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 	});
 
-	it('blocks Ctrl+Enter steering while an immediate handoff is in flight', async () => {
-		const { deps } = createDeps(createRunningChat({ agentId: 'claude', isProcessing: true }));
+	it('blocks Ctrl+Enter submission while an immediate handoff is in flight', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'claude' }));
 		const controller = new ConversationSessionController(deps);
 		controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 		deps.composerState.inputText = 'wait and delegate';
@@ -5874,7 +5877,7 @@ describe('ConversationSessionController', () => {
 				deps.composerState.inputText = 'Retained input';
 				mockHandoffChat.mockRejectedValueOnce(
 					outcome === 'rejected'
-						? new ApiError(409, 'Synthetic busy rejection', 'AGENT_HANDOFF_REQUIRES_IDLE')
+						? new ApiError(400, 'Synthetic rejection', 'VALIDATION_FAILED')
 						: new TypeError('Synthetic connection loss'),
 				);
 				const controller = new ConversationSessionController(deps);
@@ -5895,5 +5898,431 @@ describe('ConversationSessionController', () => {
 				expect(mockRunChat).not.toHaveBeenCalled();
 			},
 		);
+	});
+
+	describe('queued agent handoff', () => {
+		function busyController(overrides: Partial<ChatSessionRecord> = {}) {
+			const { deps } = createDeps(createRunningChat({ isProcessing: true, ...overrides }));
+			const controller = new ConversationSessionController(deps);
+			controller.handleChatSwitchIfChanged('chat-1');
+			return { deps, controller };
+		}
+
+		function pickCodex(controller: ConversationSessionController): void {
+			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
+			// Mirrors the workspace effect, which reruns when the displayed selection changes.
+			controller.reconcileDisplayedSelection();
+		}
+
+		function queuedResponse() {
+			return {
+				success: true as const,
+				commandType: 'queue-entry-create' as const,
+				clientRequestId: 'req-queued',
+				chatId: 'chat-1',
+				status: 'accepted' as const,
+				acceptedAt: '2026-08-04T00:00:00.000Z',
+				entryId: 'entry-1',
+				control: emptyControl(),
+			};
+		}
+
+		function switchingEntry(agentId: string): QueueEntry {
+			return {
+				id: `entry-${agentId}`,
+				content: 'Synthetic queued prompt',
+				kind: 'turn',
+				attachments: [],
+				owner: { agentId, executorId: 'local', model: 'gpt-5.5' },
+				revision: 1,
+				createdAt: '2026-08-04T00:00:00.000Z',
+				updatedAt: '2026-08-04T00:00:00.000Z',
+			};
+		}
+
+		it('keeps a busy pick pending and shows it in the composer selection', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+
+			expect(mockHandoffChat).not.toHaveBeenCalled();
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+			expect(controller.pendingAgentHandoff('chat-1')?.request).toEqual({
+				expectedAgentOwnershipEpoch: 'epoch-1',
+				target: expect.objectContaining({ agentId: 'codex', model: 'gpt-5.5', executorId: 'local' }),
+			});
+			expect(deps.agentState.agentId).toBe('codex');
+		});
+
+		it('queues the next message with the pick and clears it once accepted', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			const pending = controller.pendingAgentHandoff('chat-1');
+			deps.composerState.inputText = 'Continue on the new agent';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({
+					content: 'Continue on the new agent',
+					expectedAgentId: 'claude',
+					expectedAgentOwnershipEpoch: 'epoch-1',
+					handoff: pending?.request,
+				}),
+			);
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+		});
+
+		it('keeps the pick and the draft when queueing is rejected', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			deps.composerState.inputText = 'Retry me';
+			mockCreateQueuedInput.mockRejectedValueOnce(
+				new ApiError(400, 'Synthetic rejection', 'VALIDATION_FAILED'),
+			);
+
+			expect(await controller.submitForChat('chat-1')).toBe('rejected');
+
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+			expect(deps.composerState.inputText).toBe('Retry me');
+		});
+
+		it('runs an idle chat on the pick without same-agent overrides', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			const pending = controller.pendingAgentHandoff('chat-1');
+			const idle = { ...deps.sessions.byId['chat-1'], isProcessing: false, processingPhase: null };
+			deps.sessions.byId['chat-1'] = idle;
+			deps.sessions.selectedChat = idle;
+			deps.composerState.inputText = 'Start on the new agent';
+			const handedOff = {
+				...createServerEntry('chat-1'),
+				agentId: 'codex',
+				model: 'gpt-5.5',
+				agentOwnershipEpoch: 'epoch-target',
+				agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+			};
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-run',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-08-04T00:00:00.000Z',
+				chat: handedOff,
+			});
+
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+
+			const request = mockRunChat.mock.calls[0][0];
+			expect(request.handoff).toEqual(pending?.request);
+			for (const override of [
+				'model',
+				'apiProviderId',
+				'modelEndpointId',
+				'modelProtocol',
+				'permissionMode',
+				'thinkingMode',
+				'agentSettings',
+			])
+				expect(request).not.toHaveProperty(override);
+			expect(mockHandoffChat).not.toHaveBeenCalled();
+			expect(deps.sessions.reconcileAcceptedHandoffProjection).toHaveBeenCalledWith(handedOff);
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+		});
+
+		it('queues a steer-preferred submission with the pick instead of steering', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			deps.composerState.inputText = 'Steer-shortcut text';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
+
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({ handoff: expect.objectContaining({ expectedAgentOwnershipEpoch: 'epoch-1' }) }),
+			);
+		});
+
+		it('defers a pick that the server finds busy after a local idle check', async () => {
+			const { deps } = createDeps(createRunningChat());
+			const controller = new ConversationSessionController(deps);
+			controller.handleChatSwitchIfChanged('chat-1');
+			mockHandoffChat.mockRejectedValueOnce(
+				new ApiError(409, 'Synthetic busy rejection', 'AGENT_HANDOFF_REQUIRES_IDLE'),
+			);
+			pickCodex(controller);
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			expect(mockHandoffChat).toHaveBeenCalledOnce();
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+		});
+
+		it('keeps a pick across an ownership change and sends it against the current epoch', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			const moved = { ...deps.sessions.byId['chat-1'], agentOwnershipEpoch: 'epoch-2' };
+			deps.sessions.byId['chat-1'] = moved;
+			deps.sessions.selectedChat = moved;
+			controller.handleChatSwitchIfChanged('chat-1');
+			expect(deps.agentState.agentId).toBe('codex');
+			deps.composerState.inputText = 'Still meant for Codex';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitForChat('chat-1')).toBe('accepted');
+
+			expect(mockCreateQueuedInput.mock.calls[0][0].handoff).toMatchObject({
+				expectedAgentOwnershipEpoch: 'epoch-2',
+				target: { agentId: 'codex' },
+			});
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+		});
+
+		it('queues a steer-preferred submission behind a queued switch instead of steering', async () => {
+			const { deps, controller } = busyController();
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex')] }),
+			);
+			controller.handleChatSwitchIfChanged('chat-1');
+			deps.composerState.inputText = 'Meant for the queued agent';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
+
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+		});
+
+		it('keeps another chat pick across chat switches', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			const other = createRunningChat({
+				id: 'chat-2',
+				agentId: 'amp',
+				model: 'smart',
+				agentSettings: { ownerId: 'amp', schemaVersion: 1, values: {} },
+			});
+			deps.sessions.byId[other.id] = other;
+			deps.sessions.selectedChatId = other.id;
+			deps.sessions.selectedChat = other;
+			controller.handleChatSwitchIfChanged(other.id);
+			expect(deps.agentState.agentId).toBe('amp');
+
+			deps.sessions.selectedChatId = 'chat-1';
+			deps.sessions.selectedChat = deps.sessions.byId['chat-1'];
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+			expect(deps.agentState.agentId).toBe('codex');
+		});
+
+		it('shows the last queued switch target and locks its settings', () => {
+			const { deps, controller } = busyController();
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex')] }),
+			);
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(deps.agentState.agentId).toBe('codex');
+			expect(controller.executionSettingsLocked('chat-1')).toBe(true);
+			controller.handlePermissionModeChange('plan');
+			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5-mini' });
+			expect(updateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockUpdateChatModel).not.toHaveBeenCalled();
+			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'info',
+				m.chat_notice_queued_agent_settings_locked(),
+			);
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'sonnet' });
+			controller.handleChatSwitchIfChanged('chat-1');
+			expect(controller.pendingAgentHandoff('chat-1')?.request.target.agentId).toBe('claude');
+			expect(controller.executionSettingsLocked('chat-1')).toBe(false);
+			expect(deps.agentState.agentId).toBe('claude');
+		});
+
+		it('shows the endpoint and settings a queued owner will run with', () => {
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('codex');
+			const agentSettings = { ownerId: 'codex', schemaVersion: 1, values: { effort: 'high' } };
+			entry.owner = {
+				...entry.owner!,
+				apiProviderId: 'provider-1',
+				modelEndpointId: 'endpoint-1',
+				permissionMode: 'plan',
+				thinkingMode: 'high',
+				agentSettings,
+			};
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(deps.agentState).toMatchObject({
+				agentId: 'codex',
+				permissionMode: 'plan',
+				thinkingMode: 'high',
+				agentSettings,
+			});
+			expect(deps.agentState.setModelSelection).toHaveBeenLastCalledWith(
+				expect.objectContaining({ apiProviderId: 'provider-1', modelEndpointId: 'endpoint-1' }),
+			);
+		});
+
+		it('rejects edits to a pick while a submission carrying it is in flight', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			const queued = deferred<ReturnType<typeof queuedResponse>>();
+			mockCreateQueuedInput.mockReturnValueOnce(queued.promise);
+			deps.composerState.inputText = 'Carry the pick';
+			const submission = controller.submitForChat('chat-1');
+			await vi.waitFor(() => expect(mockCreateQueuedInput).toHaveBeenCalledOnce());
+
+			expect(controller.executionSettingsLocked('chat-1')).toBe(true);
+			controller.handlePermissionModeChange('plan');
+
+			expect(controller.pendingAgentHandoff('chat-1')?.selection.permissionMode).toBe('default');
+			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'info',
+				m.chat_notice_queued_agent_settings_locked(),
+			);
+			queued.resolve(queuedResponse());
+			expect(await submission).toBe('accepted');
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+		});
+
+		it('rechecks the handoff folder when a run carrying it finds the project unavailable', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps, controller } = busyController();
+			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			const idle = { ...deps.sessions.byId['chat-1'], isProcessing: false, processingPhase: null };
+			deps.sessions.byId['chat-1'] = idle;
+			deps.sessions.selectedChat = idle;
+			deps.composerState.inputText = 'Run on the worker';
+			mockRunChat.mockRejectedValueOnce(
+				new ApiError(409, 'Synthetic unavailable project', 'PROJECT_UNAVAILABLE'),
+			);
+
+			expect(await controller.submitForChat('chat-1')).toBe('rejected');
+
+			expect(deps.onProjectUnavailable).toHaveBeenCalledWith({
+				kind: 'path',
+				executorId: remote,
+				projectPath: '/worker/project',
+			});
+			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+		});
+
+		it('defers a pick confirmed while a direct send is still being admitted', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps } = createDeps(createRunningChat());
+			const controller = new ConversationSessionController(deps);
+			controller.handleChatSwitchIfChanged('chat-1');
+			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
+			expect(controller.executorHandoff.target?.executorId).toBe(remote);
+			const run = deferred<Awaited<ReturnType<typeof runChat>>>();
+			mockRunChat.mockReturnValueOnce(run.promise);
+			deps.composerState.inputText = 'Direct send';
+			const submission = controller.submitForChat('chat-1');
+			await vi.waitFor(() => expect(mockRunChat).toHaveBeenCalledOnce());
+
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+
+			expect(controller.pendingAgentHandoff('chat-1')?.request.target).toMatchObject({
+				executorId: remote,
+				projectPath: '/worker/project',
+			});
+			expect(mockHandoffChat).not.toHaveBeenCalled();
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+			run.resolve({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-run',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-08-04T00:00:00.000Z',
+			});
+			expect(await submission).toBe('accepted');
+		});
+
+		it('queues a message behind a switch to an offline executor instead of dropping it', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('codex');
+			entry.owner = { ...entry.owner!, executorId: remote };
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
+			controller.handleChatSwitchIfChanged('chat-1');
+			expect(deps.agentState.executorId).toBe(remote);
+			expect(controller.inheritsQueuedOwner('chat-1')).toBe(true);
+			deps.composerState.inputText = 'Run when the worker is back';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
+
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({ content: 'Run when the worker is back' }),
+			);
+		});
+
+		it('gates a queued message carrying a pick on the pick target executor', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps, controller } = busyController();
+			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			controller.reconcileDisplayedSelection();
+			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
+			deps.composerState.inputText = 'Needs the worker now';
+
+			expect(controller.inheritsQueuedOwner('chat-1')).toBe(false);
+			expect(await controller.submitForChat('chat-1')).toBe('no-op');
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Needs the worker now');
+		});
+
+		it('keeps the displayed queued owner across equivalent queue updates', () => {
+			const { deps, controller } = busyController();
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex')] }),
+			);
+			controller.handleChatSwitchIfChanged('chat-1');
+			const applied = deps.agentState.setModelSelection.mock.calls.length;
+
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex'), { ...switchingEntry('codex'), id: 'entry-2' }] }),
+			);
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(deps.agentState.setModelSelection).toHaveBeenCalledTimes(applied);
+		});
+
+		it('drops a pick that the queue already switches to', async () => {
+			const { deps, controller } = busyController();
+			pickCodex(controller);
+			await flushPromises();
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex')] }),
+			);
+
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+			expect(deps.agentState.agentId).toBe('codex');
+		});
 	});
 });

@@ -923,6 +923,10 @@ Chat-list and chat-snapshot API summaries include nullable `activityStatus`:
 `working`, `complete`, `error`, or `pending-user-action`. The controller and
 executor CLI gateway return the same status; this does not change CLI syntax.
 
+Chat snapshots may include the agent and executor owning each queued turn.
+These future-turn owners do not change the current durable owner used by CLI
+commands.
+
 Set lifecycle and metadata to explicit desired values:
 
 ```bash

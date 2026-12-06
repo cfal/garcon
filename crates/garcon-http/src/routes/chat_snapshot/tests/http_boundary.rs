@@ -87,6 +87,7 @@ impl ChatExecutionQueries for Calls {
         self.0.borrow_mut().push(Call::Control);
         let mut control = empty_stored_chat_execution_control("instance-1");
         control.entries.push(StoredQueueEntry {
+            owner: None,
             raw_content: None,
             id: "queued-1".into(),
             content: "Queued work".into(),

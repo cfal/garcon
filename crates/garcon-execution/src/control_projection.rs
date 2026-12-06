@@ -28,6 +28,8 @@ struct QueueEntryWire<'a> {
     created_at: &'a str,
     updated_at: &'a str,
     attachments: &'a [QueueEntryAttachment],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: &'a Option<garcon_contract::chat_command_contracts::AgentHandoffTarget>,
 }
 
 impl<'a> From<&'a QueueEntry> for QueueEntryWire<'a> {
@@ -40,6 +42,7 @@ impl<'a> From<&'a QueueEntry> for QueueEntryWire<'a> {
             created_at: &entry.created_at,
             updated_at: &entry.updated_at,
             attachments: &entry.attachments,
+            owner: &entry.owner,
         }
     }
 }
