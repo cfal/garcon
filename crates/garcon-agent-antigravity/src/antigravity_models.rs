@@ -18,7 +18,10 @@ use garcon_js::{trim, trim_start};
 use indexmap::IndexMap;
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
-use crate::config::{AntigravityConfig, child_environment, classify_launch_error};
+use crate::{
+    config::{AntigravityConfig, child_environment, classify_launch_error},
+    model_effort::{family_label, split_model_effort},
+};
 
 pub const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -113,6 +116,8 @@ fn model(value: &str, label: &str) -> AgentModelOption {
     }
 }
 
+/// Lists one entry per model family; the thinking level each line encodes is chosen
+/// through the agent's thinking mode instead.
 pub fn parse_antigravity_models(output: &str) -> Vec<AgentModelOption> {
     let mut seen = HashSet::new();
     output
@@ -120,11 +125,20 @@ pub fn parse_antigravity_models(output: &str) -> Vec<AgentModelOption> {
         .filter_map(|line| {
             let (id, label) = line.split_once('\t')?;
             let id = trim(id);
-            if id.is_empty() || !seen.insert(id) {
+            if id.is_empty() {
+                return None;
+            }
+            let (family, effort) = split_model_effort(id);
+            if !seen.insert(family) {
                 return None;
             }
             let label = trim(label);
-            Some(model(id, if label.is_empty() { id } else { label }))
+            let label = match (label.is_empty(), effort) {
+                (true, _) => family,
+                (false, Some(_)) => family_label(label),
+                (false, None) => label,
+            };
+            Some(model(family, label))
         })
         .collect()
 }

@@ -56,8 +56,8 @@
 			label: m.settings_group_server(),
 			tabs: [
 				{ value: 'providers', label: m.settings_tab_providers(), icon: KeyRound },
-				{ value: 'authentication', label: m.settings_tab_authentication(), icon: LockKeyhole },
 				{ value: 'other-agents', label: m.settings_tab_other_agents(), icon: Bot },
+				{ value: 'authentication', label: m.settings_tab_authentication(), icon: LockKeyhole },
 				{ value: 'general', label: m.settings_tab_general(), icon: SlidersHorizontal },
 				{ value: 'automation', label: m.settings_tab_automation(), icon: Sparkles },
 				{ value: 'notifications', label: m.settings_tab_notifications(), icon: Bell },
