@@ -88,7 +88,11 @@ async fn share_revoke_reports_presence_under_the_chat_lock_and_drains_on_close()
         }
         persistence.seal();
         let mut drained = pin!(persistence.wait());
-        assert!(futures::poll!(&mut drained).is_pending());
+        tokio::select! {
+            biased;
+            () = &mut drained => panic!("close did not wait for the admitted revocation"),
+            () = ready(()) => {}
+        }
         assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_some());
         revoke_hold.release.send(Ok(())).unwrap();
         assert!(revoke.await.unwrap());
