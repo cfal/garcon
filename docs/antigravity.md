@@ -79,6 +79,8 @@ A transport failure or no decision within 15 s leaves delivery unknown, not safe
 
 Once the runtime starts preparing a steer, it holds the Garcon run open. If the previous prompt finishes successfully before the write, agy runs the steer as the next prompt of that same run. A failed prompt keeps its failure: even if an already-written steer goes on to produce an answer, the Garcon run reports the original error exactly once. A turn waiting for a permission answer also offers no steering target; once answered, a queued steer can join that turn.
 
+If the permission or question arrives after steering has started, agy's explicit refusal means that turn could not be steered. An embedded Garcon command reply can then use the normal hidden follow-up after the emitting turn settles. An unknown outcome still cannot trigger a follow-up.
+
 A chat's project path cannot change. agy keeps the working directory recorded with the conversation and ignores the `cwd` that `session/resume` passes, even in a new process started in the new directory, so a moved chat would keep reading and editing the old one. The descriptor therefore declares `supportsProjectPathUpdate: false`, and the scripted tier asserts that Garcon refuses the move.
 
 ### Message And Thought Text

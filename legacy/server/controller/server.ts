@@ -298,6 +298,7 @@ export async function startServer(): Promise<void> {
         logger.warn('Transcript commit listener failed:', errorMessage(error));
       },
       chatIdRequests: agentCommands.chatIdRequests,
+      onInputCommitted: (chatId, viewId) => agentCommands.noteUserInput(chatId, viewId),
       interAgentMessages: agentCommands.interAgentMessages,
       agentStarts: agentCommands.agentStarts,
       agentResumes: agentCommands.agentResumes,
