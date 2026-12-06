@@ -84,7 +84,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'session/set_config_option':
       if (setting === 'model-options') {
         if (params.configId === 'model') [family, level] = [params.value, 'high'];
-        if (params.configId === 'thought_level') level = params.value;
+        if (params.configId === 'thought_level' && !process.env.GARCON_TEST_AGY_REJECT_LEVEL) level = params.value;
         if (params.configId === 'mode') mode.currentValue = params.value;
         send(reply(id, { configOptions: [...modelOptions(), mode] }));
         break;

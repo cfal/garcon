@@ -95,15 +95,9 @@ impl ModelTarget<'_> {
         self.effort.unwrap_or(AGY_DEFAULT_EFFORT)
     }
 
-    /// Picks the `session/set_model` ID from the native IDs a session lists. An empty
-    /// list proves nothing, so the request is sent as is.
+    /// Picks the `session/set_model` ID from the native IDs a session lists. A family
+    /// without listed levels is sent bare, which agy accepts with its default level.
     pub fn listed_model_id(&self, available: &[&str]) -> String {
-        if available.is_empty() {
-            return match self.effort {
-                Some(effort) => format!("{}-{}", self.family, effort.as_str()),
-                None => self.family.to_owned(),
-            };
-        }
         let offered: Vec<&str> = available
             .iter()
             .filter_map(|id| match split_model_effort(id) {
@@ -217,7 +211,7 @@ mod tests {
             "gemini-pro-orchestrator-neon"
         );
         let unlisted = model_target("gemini-4-carbon", ThinkingMode::Low);
-        assert_eq!(unlisted.listed_model_id(&[]), "gemini-4-carbon-low");
+        assert_eq!(unlisted.listed_model_id(&[]), "gemini-4-carbon");
         assert_eq!(
             native_model_id("gemini-4-neon", Some("xhigh")),
             "gemini-4-neon-xhigh"

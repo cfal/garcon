@@ -394,6 +394,60 @@ async fn selects_model_families_and_clamps_thinking_levels_through_config_option
 }
 
 #[tokio::test]
+async fn records_the_new_family_when_agy_does_not_apply_the_level() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run, model: &str, thinking_mode| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.model = model.into();
+            request.thinking_mode = thinking_mode;
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_SETTING".into(), "model-options".into());
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_REJECT_LEVEL".into(), "1".into());
+            request
+        };
+        runtime
+            .start_session(start(request("first", "gemini-test", ThinkingMode::None)))
+            .await
+            .unwrap();
+        ended(&mut events).await;
+        let rejected = runtime
+            .run_turn(resume(request(
+                "second",
+                "gemini-test-compact",
+                ThinkingMode::Low,
+            )))
+            .await;
+        assert_eq!(
+            rejected.err().map(|error| error.to_string()).as_deref(),
+            Some("Antigravity did not apply low for the thought_level option.")
+        );
+        runtime
+            .run_turn(resume(request("third", "gemini-test", ThinkingMode::None)))
+            .await
+            .unwrap();
+        let option =
+            |id: &str, value: &str| json!({"sessionId":"session-1","configId":id,"value":value});
+        assert_eq!(
+            peer.method_params("session/set_config_option"),
+            [
+                option("mode", "default"),
+                option("model", "gemini-test-compact"),
+                option("thought_level", "low"),
+                option("model", "gemini-test"),
+                option("mode", "default"),
+            ]
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn clamps_thinking_levels_to_listed_ids_without_a_model_option() {
     bounded(async {
         let peer = Peer::new(None);

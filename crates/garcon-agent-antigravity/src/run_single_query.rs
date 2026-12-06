@@ -94,6 +94,7 @@ pub async fn run_antigravity_single_query(
                             created.get("configOptions"),
                             explicit_acp_model(model.as_deref()),
                             thinking_mode,
+                            &|_| {},
                         )
                         .await?;
                         let config_options = selection

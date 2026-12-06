@@ -77,6 +77,13 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
             context.agent_default_model_id.as_deref(),
         )
     });
+    let apply_state = context.apply_state.clone();
+    let record_options = move |options: &Value| {
+        apply_state(AcpSessionStatePatch {
+            config_options: Some(options.clone()),
+            ..Default::default()
+        })
+    };
     let selection = apply_model_selection(
         &context.client,
         &context.session_id,
@@ -84,6 +91,7 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
         context.config_options.as_ref(),
         model,
         context.request.thinking_mode,
+        &record_options,
     )
     .await?;
     let config_options = selection.config_options.or(context.config_options);
@@ -175,6 +183,7 @@ pub(crate) async fn apply_model_selection(
     config_options: Option<&Value>,
     model: Option<&str>,
     thinking_mode: ThinkingMode,
+    record_options: &dyn Fn(&Value),
 ) -> ExecutorResult<ModelSelection> {
     let current_model_id = models
         .and_then(|models| models.get("currentModelId"))
@@ -196,7 +205,8 @@ pub(crate) async fn apply_model_selection(
         && select_option(options, MODEL_OPTION)
             .is_some_and(|option| offered_values(option).contains(&target.family))
     {
-        let options = apply_family_and_effort(client, session_id, options, target).await?;
+        let options =
+            apply_family_and_effort(client, session_id, options, target, record_options).await?;
         let applied = native_model_id(
             select_option(&options, MODEL_OPTION)
                 .and_then(current_value)
@@ -233,10 +243,13 @@ async fn apply_family_and_effort(
     session_id: &str,
     options: &Value,
     target: ModelTarget<'_>,
+    record_options: &dyn Fn(&Value),
 ) -> ExecutorResult<Value> {
     let mut options = options.clone();
     if select_option(&options, MODEL_OPTION).and_then(current_value) != Some(target.family) {
         options = set_confirmed_option(client, session_id, MODEL_OPTION, target.family).await?;
+        // A failed level write must not leave the session recorded on the previous family.
+        record_options(&options);
     }
     let Some(thought_level) = select_option(&options, THOUGHT_LEVEL_OPTION) else {
         return Ok(options);
