@@ -38,6 +38,7 @@ pub mod subscription;
 pub mod task_worker;
 pub mod terminal_framing;
 pub mod ticket_error;
+pub mod timer_resolution;
 pub mod tracked_tasks;
 pub mod unhandled_rejection_policy;
 pub mod user_shell;

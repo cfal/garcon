@@ -6,6 +6,8 @@ use std::{
     thread,
 };
 
+use crate::timer_resolution::HighResolutionTimerGuard;
+
 /// Preserves the ordinary Linux runtime margin on every host. The deepest
 /// bounded JSON walk measured about 3 MiB in release, and 2 MiB overflows
 /// some debug walks. This is stack address space, not pre-faulted memory.
@@ -17,6 +19,7 @@ pub fn run_on_server_thread(
     name: &str,
     run: impl FnOnce() -> ExitCode + Send + 'static,
 ) -> ExitCode {
+    let _timer_resolution = HighResolutionTimerGuard::acquire();
     match thread::Builder::new()
         .name(name.to_owned())
         .stack_size(SERVER_STACK_BYTES)
