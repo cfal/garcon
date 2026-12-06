@@ -579,9 +579,7 @@ async fn bind_controller(
             ledger_opened: Box::new({
                 let retirement = &mut resources.ledger_retirement;
                 move |ledger| {
-                    if ledger.has_managed_lifecycle() {
-                        *retirement = Some(LedgerRetirement::new(ledger, lease.clone()));
-                    }
+                    *retirement = Some(LedgerRetirement::new(ledger, lease.clone()));
                 }
             }),
             #[cfg(test)]
@@ -917,6 +915,8 @@ async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
 mod tests {
     mod agent_command_faults;
     mod event_loop_monitor;
+    #[cfg(target_os = "linux")]
+    mod ledger_custody;
     mod local_credentials;
     mod search_status;
     mod share_shutdown;

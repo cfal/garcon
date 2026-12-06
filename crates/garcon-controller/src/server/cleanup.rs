@@ -2,7 +2,8 @@
 //! A drain deadline cancels queued lock acquisition, not persistence that owns
 //! the lock. The lease is released only after the listener stops and every
 //! admitted controller write has settled, including background writers. Local
-//! runtime disposal owns settlement of provider writes under the same lease.
+//! runtime disposal owns settlement of provider writes under the same lease,
+//! and the transcript ledger must prove its handles retired before release.
 
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
@@ -78,10 +79,15 @@ pub(super) struct ControllerResources {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Managed ledger is not physically drained: {0}")]
-struct LedgerNotDrained(#[source] Box<dyn Error>);
+#[error("{lifecycle} ledger is not physically drained: {source}")]
+struct LedgerNotDrained {
+    lifecycle: &'static str,
+    #[source]
+    source: Box<dyn Error>,
+}
 
 pub(super) struct LedgerRetirement {
+    lifecycle: &'static str,
     request: oneshot::Sender<()>,
     task: JoinHandle<Result<(), Box<dyn Error>>>,
 }
@@ -89,6 +95,7 @@ pub(super) struct LedgerRetirement {
 struct LedgerCustody {
     ledger: Rc<TranscriptLedgerService>,
     lease: Rc<ControllerLease>,
+    lifecycle: &'static str,
     drained: bool,
 }
 
@@ -103,39 +110,64 @@ impl Drop for LedgerCustody {
 
 impl LedgerRetirement {
     pub(super) fn new(ledger: Rc<TranscriptLedgerService>, lease: Rc<ControllerLease>) -> Self {
+        let lifecycle = if ledger.has_managed_lifecycle() {
+            "Managed"
+        } else {
+            "Unmanaged"
+        };
         let mut custody = LedgerCustody {
             ledger,
             lease,
+            lifecycle,
             drained: false,
         };
         let (request, start) = oneshot::channel();
         let task = tokio::task::spawn_local(async move {
             // A failed or cancelled startup drops the sender. The drain already owns
             // the store and lease; starting it does not depend on spawning from Drop.
+            let managed = custody.ledger.has_managed_lifecycle();
             tokio::select! {
                 biased;
                 _ = start => {}
-                () = custody.ledger.trim_idle_writers() => {}
+                // An unmanaged store never trims writers; polling it would spin.
+                () = async {
+                    if managed {
+                        custody.ledger.trim_idle_writers().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {}
             }
             custody.drain().await
         });
-        Self { request, task }
+        Self {
+            lifecycle,
+            request,
+            task,
+        }
     }
 
     async fn finish(self) -> Result<(), Box<dyn Error>> {
         let _ = self.request.send(());
-        self.task
-            .await
-            .map_err(|error| LedgerNotDrained(error.into()))?
+        self.task.await.map_err(|error| LedgerNotDrained {
+            lifecycle: self.lifecycle,
+            source: error.into(),
+        })?
     }
 }
 
 impl LedgerCustody {
     async fn drain(&mut self) -> Result<(), Box<dyn Error>> {
-        self.ledger
-            .drain_managed_for_shutdown()
-            .await
-            .map_err(LedgerNotDrained)?;
+        let ledger = &self.ledger;
+        let drained = if ledger.has_managed_lifecycle() {
+            ledger.drain_managed_for_shutdown().await
+        } else {
+            ledger.drain_unmanaged_for_shutdown().await
+        };
+        drained.map_err(|source| LedgerNotDrained {
+            lifecycle: self.lifecycle,
+            source,
+        })?;
         self.drained = true;
         Ok(())
     }
@@ -292,7 +324,7 @@ impl ControllerResources {
             .map(|chats| chats.http_workspace_writes.clone());
         let (chats_result, chat_resources) = match self.chats.take().zip(quiesced) {
             Some((chats, quiesced)) => {
-                let retained = (chats.boards.clone(), chats.settings.clone(), chats.ledger());
+                let retained = (chats.boards.clone(), chats.settings.clone());
                 persistence.extend(chats.persistence());
                 let result = chats
                     .dispose_with_flushes(quiesced, &mut flushes, timeout)
@@ -338,7 +370,7 @@ impl ControllerResources {
                 [features.telegram_persistence()]
             );
         }
-        if let Some((_, settings, _)) = &chat_resources {
+        if let Some((_, settings)) = &chat_resources {
             drain_writes!(
                 "chat settings drain",
                 settings.drain_catalog_mutations(),
@@ -356,7 +388,7 @@ impl ControllerResources {
             catalogs.drain(),
             catalogs.persistence()
         ));
-        if let Some((boards, _, _)) = &chat_resources {
+        if let Some((boards, _)) = &chat_resources {
             drain_writes!("board drain", boards.drain(), [boards.persistence()]);
             closed!("boards");
         }
@@ -380,10 +412,9 @@ impl ControllerResources {
                 drain_error.get_or_insert(error);
             }
         }
+        // Every opened ledger installed its retirement at startup.
         if let Some(retirement) = self.ledger_retirement.take() {
             retirement.finish().await?;
-        } else if let Some((_, _, ledger)) = chat_resources {
-            ledger.wait_for_trash_removals().await;
         }
         listener_result?;
         if let Some(error) = drain_error {

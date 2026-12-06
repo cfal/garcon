@@ -373,7 +373,7 @@ fn read_ledger_run_outcome(
     view_id: &str,
     before_ordinal: u64,
     token: &CancellationToken,
-    #[cfg(feature = "test-support")] mut between_pages: impl FnMut(&Connection),
+    #[cfg(feature = "test-support")] between_pages: impl FnMut(&Connection),
 ) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     #[cfg(feature = "test-support")]
@@ -381,6 +381,26 @@ fn read_ledger_run_outcome(
     db.busy_timeout(Duration::from_millis(5000))?;
     let cancel = token.clone();
     db.progress_handler(1000, Some(move || cancel.is_cancelled()))?;
+    let outcome = scan_run_outcome(
+        &db,
+        view_id,
+        before_ordinal,
+        token,
+        #[cfg(feature = "test-support")]
+        between_pages,
+    );
+    // The worker retires its handle before it returns, so a joined reader owns no connection.
+    db.close().map_err(|(_, error)| error)?;
+    outcome
+}
+
+fn scan_run_outcome(
+    db: &Connection,
+    view_id: &str,
+    before_ordinal: u64,
+    token: &CancellationToken,
+    #[cfg(feature = "test-support")] mut between_pages: impl FnMut(&Connection),
+) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
     let current: Option<String> = db
         .query_row(
             "SELECT view_id FROM transcript_views WHERE status = 'current'",
@@ -396,12 +416,12 @@ fn read_ledger_run_outcome(
         if token.is_cancelled() {
             return Err(ReadOutcomeError::Replaced);
         }
-        match read_outcome_page(&db, view_id, before)? {
+        match read_outcome_page(db, view_id, before)? {
             OutcomePage::Done(outcome) => return Ok(outcome),
             OutcomePage::More(cursor) => before = cursor,
         }
         #[cfg(feature = "test-support")]
-        between_pages(&db);
+        between_pages(db);
     }
 }
 
@@ -853,5 +873,49 @@ mod tests {
             .expect("seal did not finish after releasing its reader");
         store.close().unwrap();
         assert!(!root.path().join("chat/ledger.sqlite-wal").exists());
+    }
+
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    fn open_ledger_descriptors(directory: &std::path::Path) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+            .filter(|target| target.starts_with(directory))
+            .count()
+    }
+
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    #[tokio::test]
+    async fn sealing_joins_dropped_readers_only_after_their_connections_close() {
+        let (root, store, view) = paged_activity_fixture();
+        let ledger = std::fs::canonicalize(root.path().join("chat")).unwrap();
+        let writer = open_ledger_descriptors(&ledger);
+        let (held, resume) = hold_activity_between_pages(&store);
+        let mut active = Box::pin(store.last_run_outcome("chat", &view));
+        wait_until_activity_holds(held, active.as_mut()).await;
+        assert!(open_ledger_descriptors(&ledger) > writer);
+        // Neither requester survives: one owns a worker, the other still waits for a permit.
+        let mut queued = Box::pin(store.last_run_outcome("chat", &view));
+        assert!(futures::poll!(queued.as_mut()).is_pending());
+        drop(queued);
+        drop(active);
+
+        let mut seal = Box::pin(store.seal_activity_readers());
+        assert!(
+            futures::poll!(&mut seal).is_pending(),
+            "seal returned while the reader still owned a connection"
+        );
+        resume.send(()).unwrap();
+        tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
+            .await
+            .expect("seal did not finish after releasing its reader");
+        assert_eq!(
+            open_ledger_descriptors(&ledger),
+            writer,
+            "a joined reader still owns a connection"
+        );
+        store.close().unwrap();
+        assert_eq!(open_ledger_descriptors(&ledger), 0);
     }
 }

@@ -317,6 +317,16 @@ impl TranscriptLedgerService {
         self.store.close_managed_for_shutdown().await
     }
 
+    /// Joins the activity readers, the unmanaged store's only off-loop
+    /// handles, before the synchronous writer close, then settles trash removal.
+    pub async fn drain_unmanaged_for_shutdown(&self) -> LedgerResult<()> {
+        self.store.require_unmanaged_lifecycle()?;
+        self.store.seal_activity_readers().await;
+        let result = self.close_for_shutdown();
+        self.wait_for_trash_removals().await;
+        result
+    }
+
     pub async fn reset_managed(&self) -> LedgerResult<()> {
         self.retire_all_producers()?;
         self.store.reset_managed().await
