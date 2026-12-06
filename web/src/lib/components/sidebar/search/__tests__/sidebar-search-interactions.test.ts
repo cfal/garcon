@@ -595,6 +595,7 @@ describe('sidebar search interactions', () => {
 			'Unread', 'Active', 'Tile working chats', 'Mark all as read',
 			'Manual', 'Recent activity',
 		]);
+		expect(labels.filter((label) => label === 'Sidebar display')).toHaveLength(1);
 		expect(labels.indexOf('Sidebar display')).toBe(labels.indexOf('Settings') + 1);
 		expect(screen.getByRole('menuitemradio', { name: 'Manual' })).toBeTruthy();
 		expect(screen.getByRole('menuitemradio', { name: 'Recent activity' })).toBeTruthy();
