@@ -24,6 +24,10 @@ impl Drop for ProspectiveLedger {
         let Ok(residency) = state.connections.managed_mut() else {
             return;
         };
+        if residency.require_admitting().is_err() {
+            // The drain owns writer retirement and invalidates this prospective key.
+            return;
+        }
         let Ok(slot) = residency.slot_mut(&self.key) else {
             return;
         };

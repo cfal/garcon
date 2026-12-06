@@ -716,6 +716,14 @@ export class TranscriptLedgerService {
     this.#store.close();
   }
 
+  async closeForShutdown(): Promise<void> {
+    try {
+      this.close();
+    } finally {
+      await this.#store.finishTrashRemovals();
+    }
+  }
+
   #deletePreparedInputs(chatId: string): void {
     const prefix = `${chatId}\u0000`;
     for (const key of this.#preparedInputs.keys()) {

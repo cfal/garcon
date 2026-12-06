@@ -132,8 +132,11 @@ impl OpenOutcome {
 
 /// Closes `entry` on the calling thread. A refused close returns the entry
 /// with its failure, so the caller keeps it rather than dropping a live handle.
-pub(super) fn close(entry: ConnectionEntry) -> CloseOutcome {
-    match close_connection(entry) {
+pub(super) fn close(
+    entry: ConnectionEntry,
+    staging: crate::connection_setup::CloseStaging,
+) -> CloseOutcome {
+    match close_connection(entry, staging) {
         ConnectionCloseAttempt::Closed {
             checkpoint_failure: None,
         } => CloseOutcome::Closed,
@@ -157,7 +160,7 @@ pub(super) fn close(entry: ConnectionEntry) -> CloseOutcome {
 /// still refuses to close is leaked here, for the process to release, and
 /// its failure returned; dropping it would only retry the close and lose it.
 pub(super) fn close_at_shutdown(entry: ConnectionEntry) -> Option<OpenFailure> {
-    match close(entry) {
+    match close(entry, crate::connection_setup::CloseStaging::Preserve) {
         CloseOutcome::CloseFailed { entry, failure } => {
             LOGGER.error(&format!(
                 "Ledger connection left open at shutdown after a failed close: {failure}"

@@ -505,7 +505,24 @@ pub fn to_view(record: &ViewRecord) -> LedgerResult<TranscriptView> {
     })
 }
 
-pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
+#[derive(Clone, Copy)]
+pub(crate) enum CloseStaging {
+    Preserve,
+    DiscardAbandoned,
+}
+
+pub(crate) fn close_connection(
+    entry: ConnectionEntry,
+    staging: CloseStaging,
+) -> ConnectionCloseAttempt {
+    if matches!(staging, CloseStaging::DiscardAbandoned)
+        && let Err(error) = load_views(&entry.db)
+            .and_then(|views| clean_staging_views(&entry.db, views, &HashSet::new()))
+    {
+        LOGGER.warn(&format!(
+            "Abandoned transcript view cleanup before close failed: {error}"
+        ));
+    }
     #[cfg(feature = "test-support")]
     {
         crate::storage_gate::sqlite_close_started();

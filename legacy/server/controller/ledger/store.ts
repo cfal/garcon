@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import crypto from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { lstat, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { yieldToEventLoop } from '@garcon/server-agent-common/shared/event-loop';
@@ -140,6 +140,8 @@ export class TranscriptLedgerStore {
   readonly #openFailures = new Map<string, Error>();
   readonly #failureFences = new LedgerFailureFences<ConnectionEntry>();
   readonly #staging: StagingViews;
+  readonly #trashRemovals = new Set<Promise<void>>();
+  #trashSealed = false;
   #anchorReadEpoch = 0;
   #activityWorker: LedgerActivityWorker | null = null;
 
@@ -802,7 +804,6 @@ export class TranscriptLedgerStore {
       }
       return removed;
     }
-    void this.#sweepTrash();
     for (const name of names) {
       if (!CHAT_DIRECTORY_PATTERN.test(name) || registeredChatIds.has(name)) continue;
       const directory = path.join(this.#rootDirectory, name);
@@ -820,6 +821,7 @@ export class TranscriptLedgerStore {
       }
       removed.push(name);
     }
+    this.#trackTrashRemoval(this.#sweepTrash());
     return removed;
   }
 
@@ -843,10 +845,21 @@ export class TranscriptLedgerStore {
     if (firstFailure) throw firstFailure;
   }
 
+  async finishTrashRemovals(): Promise<void> {
+    this.#trashSealed = true;
+    await this.waitForTrashRemovals();
+    this.#removeEmptyTrash();
+  }
+
+  async waitForTrashRemovals(): Promise<void> {
+    await Promise.all(this.#trashRemovals);
+  }
+
   // A rename within the ledger root is constant-time, so the chat's files disappear at
   // once, while unlinking a large ledger can take the filesystem a noticeable time, so the
   // removal runs off the event loop.
   #discardDirectory(name: string): void {
+    if (this.#trashSealed) throw new Error('Ledger trash is sealed');
     const target = path.join(this.#trashDirectory(), `${name}-${crypto.randomUUID()}`);
     try {
       renameSync(path.join(this.#rootDirectory, name), target);
@@ -854,7 +867,7 @@ export class TranscriptLedgerStore {
       if (hasNodeErrorCode(error, 'ENOENT')) return;
       throw error;
     }
-    void this.#removeDeleted(target);
+    this.#trackTrashRemoval(this.#removeDeleted(target));
   }
 
   // Replaces anything but a real directory at the trash path, so removal never follows a link
@@ -868,13 +881,29 @@ export class TranscriptLedgerStore {
     return trash;
   }
 
-  // Empties the trash entry by entry; removing the directory itself could race a rename into it.
   async #sweepTrash(): Promise<void> {
     const trash = path.join(this.#rootDirectory, TRASH_DIRECTORY);
     const stats = await lstat(trash).catch(() => null);
     if (!stats?.isDirectory()) return;
     const entries = await readdir(trash).catch(() => []);
     for (const entry of entries) await this.#removeDeleted(path.join(trash, entry));
+    this.#removeEmptyTrash();
+  }
+
+  #trackTrashRemoval(task: Promise<void>): void {
+    this.#trashRemovals.add(task);
+    void task.then(() => this.#trashRemovals.delete(task));
+  }
+
+  #removeEmptyTrash(): void {
+    try {
+      // Each rename and its destination setup are synchronous on this loop.
+      rmdirSync(path.join(this.#rootDirectory, TRASH_DIRECTORY));
+    } catch (error) {
+      if (hasNodeErrorCode(error, 'ENOENT') || hasNodeErrorCode(error, 'ENOTEMPTY')
+        || hasNodeErrorCode(error, 'EEXIST') || hasNodeErrorCode(error, 'ENOTDIR')) return;
+      logger.warn('Could not remove empty ledger trash', error);
+    }
   }
 
   async #removeDeleted(target: string): Promise<void> {

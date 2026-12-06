@@ -5,6 +5,7 @@ use garcon_base::log::Logger;
 use crate::{
     blocking_store::{DrainOutcome, LedgerOpener},
     connection_entry::ConnectionEntry,
+    connection_setup::CloseStaging,
     sqlite_operations::LedgerResult,
 };
 
@@ -60,14 +61,16 @@ impl TranscriptLedgerStore {
         let Some(ticket) = self.try_begin_idle_checkout(key)? else {
             return Ok(());
         };
-        self.retire_writer(opener, key.clone(), ticket).await
+        self.retire_writer(opener, key.clone(), ticket, CloseStaging::Preserve)
+            .await
     }
 
     pub(crate) async fn close_managed_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
         let opener = self.opener()?;
         let ticket = self.begin_checkout(key, CheckoutReason::Close)?;
-        self.staging.abandon(key.chat_id());
-        self.retire_writer(opener, key.clone(), ticket).await
+        let staging = staging_for_close(self.staging.abandon_retained_chat(key.chat_id()));
+        self.retire_writer(opener, key.clone(), ticket, staging)
+            .await
     }
 
     async fn retire_writer(
@@ -75,6 +78,7 @@ impl TranscriptLedgerStore {
         opener: Rc<LedgerOpener>,
         key: LedgerKey,
         ticket: CheckoutTicket,
+        staging: CloseStaging,
     ) -> LedgerResult<()> {
         let store = self.clone();
         // Dropping the waiter must not release the reader fence or lose the writer.
@@ -83,7 +87,9 @@ impl TranscriptLedgerStore {
                 let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
-                store.close_taken_writer(&opener, key, &ticket, entry).await
+                store
+                    .close_taken_writer(&opener, key, &ticket, entry, staging)
+                    .await
             })
             .await?
     }
@@ -121,9 +127,15 @@ impl TranscriptLedgerStore {
         key: LedgerKey,
         ticket: &CheckoutTicket,
         entry: Option<ConnectionEntry>,
+        staging: CloseStaging,
     ) -> LedgerResult<()> {
         let outcome = match entry {
-            Some(entry) => Some(opener.close_off_loop(key, entry).outcome().await),
+            Some(entry) => Some(
+                opener
+                    .close_with_staging_off_loop(key, entry, staging)
+                    .outcome()
+                    .await,
+            ),
             None => None,
         };
         self.finish_close(ticket, outcome)
@@ -142,6 +154,7 @@ impl TranscriptLedgerStore {
         self.lifecycle_tasks().wait().await;
         self.seal();
         self.wait_for_trash_removals().await;
+        self.remove_empty_trash_after_shutdown().await;
         if let DrainOutcome::Retained(connections) = opener.drain().await {
             for connection in connections {
                 LOGGER.error(&format!(
@@ -210,7 +223,8 @@ impl TranscriptLedgerStore {
                                 WriterDrainFailure::Unlocalized(error)
                             }
                         })?;
-                self.close_taken_writer(opener, key.clone(), &ticket, entry)
+                let staging = staging_for_close(drain.cleans_staging(&key));
+                self.close_taken_writer(opener, key.clone(), &ticket, entry, staging)
                     .await
                     .map_err(WriterDrainFailure::Close)
             }
@@ -280,10 +294,105 @@ impl TranscriptLedgerStore {
     }
 }
 
+fn staging_for_close(had_retained: bool) -> CloseStaging {
+    if had_retained {
+        CloseStaging::DiscardAbandoned
+    } else {
+        CloseStaging::Preserve
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::{InitializeViewInput, close_tests::hold_statement};
+
+    #[tokio::test]
+    async fn managed_retirement_discards_abandoned_staging_before_closing() {
+        use crate::{
+            contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
+            store::StageViewInput,
+        };
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for mode in [None, Some(DrainMode::Reset), Some(DrainMode::Shutdown)] {
+                    let root = tempfile::tempdir().unwrap();
+                    let store = Rc::new(
+                        TranscriptLedgerStore::new_managed(
+                            root.path().to_str().unwrap(),
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    );
+                    let chat = "retiring";
+                    let key = store.register_chat_key(chat).unwrap();
+                    let pin = store.ensure_open_pinned(&key).await.unwrap();
+                    let row = LedgerRowDraft {
+                        at: "2026-01-01T00:00:00.000Z".into(),
+                        provider_meta: None,
+                        data: LedgerRowData::Notice {
+                            message: "Synthetic staging fixture".into(),
+                            detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                        },
+                    };
+                    let current = store
+                        .initialize_current_view(
+                            chat,
+                            InitializeViewInput {
+                                view_id: None,
+                                content_start_ordinal: 1,
+                                rows: std::slice::from_ref(&row),
+                            },
+                        )
+                        .unwrap();
+                    drop(pin);
+                    let staged = store
+                        .stage_view_for_key(
+                            &key,
+                            &current.view_id,
+                            StageViewInput {
+                                view_id: transcript_view_id("abandoned").unwrap(),
+                                content_start_ordinal: 1,
+                                rows: &[row],
+                            },
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    let pin = store.pin_installed(&key).unwrap();
+                    let mut closing = std::pin::pin!(async {
+                        match mode {
+                            None => store.close_managed_chat(&key).await,
+                            Some(DrainMode::Reset) => store.reset_managed().await,
+                            Some(DrainMode::Shutdown) => store.close_managed_for_shutdown().await,
+                        }
+                    });
+                    assert!(futures::poll!(&mut closing).is_pending());
+                    drop(staged);
+                    tokio::task::yield_now().await;
+                    drop(pin);
+                    tokio::time::timeout(std::time::Duration::from_secs(5), closing)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let db = rusqlite::Connection::open_with_flags(
+                        root.path().join(chat).join("ledger.sqlite"),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .unwrap();
+                    let counts: (i64, i64) = db
+                        .query_row(
+                            "SELECT (SELECT count(*) FROM transcript_views),
+                                (SELECT count(*) FROM transcript_rows)",
+                            [],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .unwrap();
+                    assert_eq!(counts, (1, 1), "retirement left the abandoned view or rows");
+                }
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn managed_close_distinguishes_passive_failure_from_physical_refusal() {

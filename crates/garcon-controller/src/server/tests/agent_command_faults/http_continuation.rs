@@ -387,10 +387,10 @@ async fn refuses_a_pre_existing_target_that_is_not_this_operation_attempt() {
 async fn preseed_target_metadata(f: &Fixture) {
     let metadata = &f.controller.chats().execution.start_commands.metadata;
     let target = if f.store.uses_managed_residency() {
-        let target = f.store.reserve_prospective_chat(TARGET).await.unwrap();
+        let target = f.store.register_chat_key(TARGET).unwrap();
         assert!(
             f.store
-                .probe_existing_pinned(target.key())
+                .probe_existing_pinned(&target)
                 .await
                 .unwrap()
                 .is_none()
@@ -408,7 +408,9 @@ async fn preseed_target_metadata(f: &Fixture) {
             "Synthetic stale metadata",
         )
         .unwrap();
-    drop(target);
+    if let Some(target) = target {
+        f.store.delete_chat(&target).await.unwrap();
+    }
 }
 
 async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {

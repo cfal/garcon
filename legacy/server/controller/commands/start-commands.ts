@@ -336,7 +336,7 @@ export class StartCommands {
             this.deps.chats.removeChat(input.chatId, 'start-compensation');
             await this.deps.chats.flush();
           }
-          if (seedOwned) this.deps.transcripts.deleteChat(input.chatId);
+          if (seedOwned || registered) this.deps.transcripts.deleteChat(input.chatId);
           if (titleOwned) await this.deps.settings.removeSessionName(input.chatId);
           if (registered) try {
             await this.deps.settings.removeFromAllOrderLists(input.chatId);

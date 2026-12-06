@@ -1023,6 +1023,7 @@ impl HandoffPreparation {
             None => decide().await?,
         };
         let epoch = intent.target.agent_ownership_epoch.clone();
+        drop(verified_writer);
         self.service.roll_forward(intent).await?;
         if let Some(result) = outcome {
             deps.prepared.deposit(PreparedCarryover {
