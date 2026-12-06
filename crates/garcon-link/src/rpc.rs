@@ -694,3 +694,218 @@ enum Direction {
 
 #[cfg(test)]
 mod tests;
+
+// These tests are cited by file and name in the parity coverage inventory.
+#[cfg(test)]
+mod coverage_tests {
+    use std::time::Duration;
+
+    use futures::channel::oneshot;
+    use garcon_interface::errors::{
+        AgentCallError, AgentIntegrationError, AgentIntegrationErrorCode,
+    };
+    use garcon_js::json::parse;
+    use serde_json::json;
+
+    use crate::rpc_journal::RpcReplyJournalOptions;
+
+    use super::tests::{pair, pair_with_loggers};
+    use super::*;
+
+    #[derive(Default)]
+    struct Warnings(RefCell<Vec<String>>);
+
+    impl Logger for Warnings {
+        fn debug(&self, _: &str) {}
+        fn info(&self, _: &str) {}
+        fn warn(&self, line: &str) {
+            self.0.borrow_mut().push(line.to_owned());
+        }
+        fn error(&self, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn provider_parse_failures_are_sanitized_and_logged_only_at_the_throwing_rpc() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for method in ["singleQuery.run", "execution.start"] {
+                    let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+                    let controller_log = Rc::new(Warnings::default());
+                    let worker_log = Rc::new(Warnings::default());
+                    let (controller, worker) = pair_with_loggers(
+                        "synthetic",
+                        RpcLane::Primary,
+                        ExecutorRpcContinuity {
+                            parked: Some(Rc::default()),
+                            new_id: Some(Rc::new(|| "synthetic-call".into())),
+                            ..Default::default()
+                        },
+                        ExecutorRpcContinuity {
+                            journal: Some(journal.clone()),
+                            ..Default::default()
+                        },
+                        Some(controller_log.clone()),
+                        Some(worker_log.clone()),
+                    );
+                    worker.handle(Rc::new(|_, _, _, _| {
+                        Box::pin(async {
+                            let error = parse(r#"{"value": SYNTHETIC_SENTINEL}"#).unwrap_err();
+                            Err(Rc::new(error) as SessionError)
+                        })
+                    }));
+                    let call = controller.call(
+                        "synthetic-agent",
+                        method,
+                        Opaque::from_value(Value::Null),
+                        RpcCallOptions {
+                            timeout: RpcTimeout::Milliseconds(2000),
+                            ..RpcCallOptions::default()
+                        },
+                    );
+                    let error = tokio::time::timeout(Duration::from_secs(2), call)
+                        .await
+                        .expect("the call settles")
+                        .unwrap_err();
+                    let failure = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                    assert_eq!(failure.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+                    assert_eq!(failure.message, "Malformed data");
+                    assert!(controller_log.0.borrow().is_empty());
+                    let log = worker_log.0.borrow();
+                    let [message] = log.as_slice() else {
+                        panic!("expected one redacted RPC warning: {log:?}");
+                    };
+                    let detail = parse(
+                        message
+                            .strip_prefix("Executor call failed on malformed data: ")
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        detail,
+                        json!({
+                            "callId": "synthetic-call", "integrationId": "synthetic-agent",
+                            "method": method, "reason": "Malformed data"
+                        })
+                    );
+                    assert!(!message.contains("SYNTHETIC_SENTINEL"));
+                    assert!(controller.transport.connected());
+                    controller.transport.close(None);
+                    worker.transport.close(None);
+                    journal.dispose();
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn wrong_lane_calls_fail_before_dispatch_and_leave_the_transport_healthy() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (controller, worker) = pair(
+                    "bulk",
+                    RpcLane::Bulk,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                );
+                worker.handle(Rc::new(|_, _, _, _| {
+                    panic!("a wrong-lane call did not dispatch")
+                }));
+                let error = controller
+                    .call(
+                        "",
+                        "projects.inspect",
+                        Opaque::from_value(Value::Null),
+                        RpcCallOptions::default(),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<AgentCallError>().unwrap().outcome,
+                    AgentDeliveryOutcome::NotDispatched
+                );
+                assert!(controller.transport.connected());
+                controller.transport.close(None);
+                worker.transport.close(None);
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_deadline_remains_cancellable_and_releases_budget_before_late_cleanup() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let admission = Rc::new(RpcAdmissionBudgets::default());
+                let (controller, worker) = pair(
+                    "session",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity {
+                        admission: Some(Rc::clone(&admission)),
+                        ..ExecutorRpcContinuity::default()
+                    },
+                    ExecutorRpcContinuity::default(),
+                );
+                let (entered, running) = oneshot::channel();
+                let (release, response) = oneshot::channel();
+                let held = RefCell::new(Some((entered, response)));
+                worker.handle(Rc::new(move |_, _, _, _| {
+                    let (entered, response) = held.borrow_mut().take().unwrap();
+                    Box::pin(async move {
+                        entered.send(()).unwrap();
+                        response.await.unwrap();
+                        Ok(Some(Opaque::from_value(json!("late-resource"))))
+                    })
+                }));
+                let (cleaned, cleanup) = oneshot::channel();
+                let cleaned = RefCell::new(Some(cleaned));
+                let signal = CancellationToken::new();
+                let result = controller.call(
+                    "",
+                    "forking.fork",
+                    Opaque::from_value(Value::Null),
+                    RpcCallOptions {
+                        timeout: RpcTimeout::None,
+                        signal: Some(signal.clone()),
+                        on_late_result: Some(Rc::new({
+                            let admission = Rc::clone(&admission);
+                            move |value| {
+                                assert_eq!(admission.outgoing.size(), 0);
+                                assert_eq!(value.unwrap().as_value(), "late-resource");
+                                let cleaned = cleaned.borrow_mut().take().unwrap();
+                                Box::pin(async move {
+                                    cleaned.send(()).unwrap();
+                                    Ok(())
+                                })
+                            }
+                        })),
+                        ..RpcCallOptions::default()
+                    },
+                );
+                // A call that never reaches its handler must fail here, not hang.
+                tokio::time::timeout(Duration::from_secs(2), running)
+                    .await
+                    .expect("the call reaches its handler")
+                    .unwrap();
+                tokio::time::advance(Duration::from_millis(DEFAULT_RPC_TIMEOUT_MS + 1000)).await;
+                assert_eq!(admission.outgoing.size(), 1);
+                signal.cancel();
+                let error = tokio::time::timeout(Duration::from_secs(2), result)
+                    .await
+                    .expect("a cancelled call settles without a deadline")
+                    .unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "The request was cancelled after it was sent to the executor."
+                );
+                assert_eq!(admission.outgoing.size(), 1);
+                release.send(()).unwrap();
+                tokio::time::timeout(Duration::from_secs(2), cleanup)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(controller.transport.connected());
+                controller.transport.close(None);
+                worker.transport.close(None);
+            })
+            .await;
+    }
+}
