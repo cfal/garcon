@@ -7,22 +7,7 @@ use std::{
     time::Duration,
 };
 
-use futures::future::LocalBoxFuture;
-use garcon_base::{
-    domain_error::as_domain_error, keyed_lock::KeyedLock, log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
-};
-use garcon_contract::{
-    chat_clear::{ClearChatRequest, ClearChatResponse, ClearChatTarget},
-    chat_id::parse_chat_id,
-    error_codes::ErrorCode,
-    preambles::PendingPreambleBoundary,
-};
-use garcon_js::{
-    Number,
-    json::{from_slice, stringify},
-};
-use garcon_ledger::{
+use crate::{
     clear::{
         ClearChatEntry, PromoteClearedView, TranscriptClearExecution, TranscriptClearOptions,
         TranscriptClearRegistry, TranscriptClearService,
@@ -39,6 +24,21 @@ use garcon_ledger::{
     view_mutation::{ReleaseTranscriptSnapshot, TranscriptMutationExecution},
     view_reader::TranscriptViewAdoption,
 };
+use futures::future::LocalBoxFuture;
+use garcon_base::{
+    domain_error::as_domain_error, keyed_lock::KeyedLock, log::create_logger,
+    unhandled_rejection_policy::install_unhandled_rejection_policy,
+};
+use garcon_contract::{
+    chat_clear::{ClearChatRequest, ClearChatResponse, ClearChatTarget},
+    chat_id::parse_chat_id,
+    error_codes::ErrorCode,
+    preambles::PendingPreambleBoundary,
+};
+use garcon_js::{
+    Number,
+    json::{from_slice, stringify},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
@@ -50,7 +50,7 @@ const SOURCE: &str = "11111111-1111-4111-8111-111111111111";
 const REPLACEMENT: &str = "22222222-2222-4222-8222-222222222222";
 
 fn drafts() -> Vec<LedgerRowDraft> {
-    include_str!("../inputs/clear-rows.jsonl")
+    include_str!("../../../tests/inputs/clear-rows.jsonl")
         .lines()
         .enumerate()
         .map(|(index, line)| {
@@ -78,7 +78,7 @@ pub(super) struct AdoptExisting(pub Rc<TranscriptLedgerStore>);
 impl TranscriptViewAdoption for AdoptExisting {
     fn ensure<'a>(
         &'a self,
-        key: &'a garcon_ledger::store::LedgerKey,
+        key: &'a crate::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
@@ -571,7 +571,7 @@ async fn assert_unknown_after_promotion(reopen_fails: bool, release_fails: bool,
             let after_reopen = f.store.high_watermark(CHAT).unwrap();
             assert_eq!(after_reopen.view_id.as_str(), REPLACEMENT);
             assert!(
-                garcon_ledger::presentation::ledger_rows_to_messages(
+                crate::presentation::ledger_rows_to_messages(
                     CHAT,
                     &f.store.current_rows(CHAT).unwrap()
                 )

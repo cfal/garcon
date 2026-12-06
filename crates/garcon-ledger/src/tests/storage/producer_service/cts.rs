@@ -3,13 +3,7 @@ use std::{
     rc::Rc,
 };
 
-use garcon_contract::{chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage};
-use garcon_interface::producer::{
-    AgentEstablishedSession, AgentProducerEvent, AgentProducerPermission, AgentProducerSink,
-    AgentRunFailureDetail, AgentRunOutcome, AgentTerminalPermission,
-};
-use garcon_js::{clock::ManualClock, date_parse::date_parse};
-use garcon_ledger::{
+use crate::{
     contracts::{
         LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOrigin, RunOutcome, transcript_view_id,
     },
@@ -24,6 +18,12 @@ use garcon_ledger::{
     },
     store::{StageViewInput, TranscriptLedgerStore},
 };
+use garcon_contract::{chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage};
+use garcon_interface::producer::{
+    AgentEstablishedSession, AgentProducerEvent, AgentProducerPermission, AgentProducerSink,
+    AgentRunFailureDetail, AgentRunOutcome, AgentTerminalPermission,
+};
+use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use serde_json::json;
 use tokio::task::LocalSet;
 
@@ -722,7 +722,7 @@ async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_r
             assert_eq!(dispatches.borrow().iter().map(|(ordinal, kind)| (*ordinal, kind.as_str())).collect::<Vec<_>>(),
                 [(2, "start-agent"), (3, "schedule"), (4, "schedule"), (5, "start-agent"), (6, "resume-agent")]);
             let committed = fixture.store.current_rows(CHAT).unwrap();
-            let visible = garcon_ledger::presentation::ledger_rows_to_transcript_messages(CHAT, &committed);
+            let visible = crate::presentation::ledger_rows_to_transcript_messages(CHAT, &committed);
             assert_eq!(visible.len(), 1);
             assert_eq!(visible[0].ordinal.0, 1.0);
             assert!(matches!(&visible[0].message, ChatMessage::Assistant(message) if message.content == "Retained"));
@@ -1126,10 +1126,10 @@ async fn assert_permission_fenced(fence: PermissionFence) {
 #[tokio::test]
 async fn tlv5_l05_05_core_restart_01_does_not_synthesize_a_run_ended_row_for_a_run_lost_with_the_process()
  {
-    use garcon_contract::chat_types::UserMessage;
-    use garcon_ledger::{
+    use crate::{
         contracts::transcript_view_id, input_submission::input_detail, service::AppendInput,
     };
+    use garcon_contract::chat_types::UserMessage;
 
     LocalSet::new()
         .run_until(async {
@@ -1225,7 +1225,7 @@ enum FailedWrite {
 }
 
 async fn assert_abandons_only_the_affected_run_after_a_write_failure(operation: FailedWrite) {
-    use garcon_ledger::errors::TranscriptSinkClosedError;
+    use crate::errors::TranscriptSinkClosedError;
 
     LocalSet::new()
         .run_until(async {

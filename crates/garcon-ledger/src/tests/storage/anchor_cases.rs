@@ -1,11 +1,4 @@
-use garcon_base::errors::{DiagnosticError, error_metadata};
-use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage},
-    transcript_anchor_page::TranscriptAnchorDirection,
-};
-use garcon_js::json::from_slice;
-use garcon_ledger::{
+use crate::{
     anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch, read_anchor_page},
     connection_setup::create_schema,
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
@@ -13,6 +6,13 @@ use garcon_ledger::{
     sqlite_operations::bind_ordinal,
     staging_views::{encode_drafts, insert_encoded_rows},
 };
+use garcon_base::errors::{DiagnosticError, error_metadata};
+use garcon_cases::{CaseError, replay, unknown};
+use garcon_contract::{
+    chat_types::{AssistantMessage, ChatMessage},
+    transcript_anchor_page::TranscriptAnchorDirection,
+};
+use garcon_js::json::from_slice;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -7,18 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use futures::{future::LocalBoxFuture, poll};
-use garcon_base::{
-    domain_error::as_domain_error,
-    errors::{DiagnosticError, ErrorInput},
-    http_error::json_error_from_unknown,
-};
-use garcon_contract::{
-    chat_view::ChatHistoryState, error_codes::ErrorCode,
-    ticket_source_navigation::TicketSourceResolution, tickets::TicketSource,
-};
-use garcon_js::Number;
-use garcon_ledger::{
+use crate::{
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView,
         transcript_view_id,
@@ -31,6 +20,17 @@ use garcon_ledger::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
 };
+use futures::{future::LocalBoxFuture, poll};
+use garcon_base::{
+    domain_error::as_domain_error,
+    errors::{DiagnosticError, ErrorInput},
+    http_error::json_error_from_unknown,
+};
+use garcon_contract::{
+    chat_view::ChatHistoryState, error_codes::ErrorCode,
+    ticket_source_navigation::TicketSourceResolution, tickets::TicketSource,
+};
+use garcon_js::Number;
 use rusqlite::Connection;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -46,7 +46,7 @@ struct ExistingView(Rc<TranscriptLedgerStore>);
 impl TranscriptViewAdoption for ExistingView {
     fn ensure<'a>(
         &'a self,
-        key: &'a garcon_ledger::store::LedgerKey,
+        key: &'a crate::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         self.ensure_unmanaged(key.chat_id(), signal)
@@ -80,7 +80,7 @@ fn reader(store: &Rc<TranscriptLedgerStore>) -> TranscriptViewReader {
 async fn stored_snapshot_uses_the_advanced_content_boundary_after_eviction() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            use garcon_ledger::store::LedgerAdmissionError;
+            use crate::store::LedgerAdmissionError;
 
             let root = tempfile::tempdir().unwrap();
             let store = Rc::new(

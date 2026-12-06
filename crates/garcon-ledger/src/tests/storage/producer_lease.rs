@@ -6,16 +6,16 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::{errors::DiagnosticError, subscription::Subscription};
-use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
-use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
-use garcon_ledger::{
+use crate::{
     codec::StoredLedgerRow,
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
     errors::TranscriptSinkClosedError,
     producer_lease::{ProducerClosedListener, ProducerLease},
     store::{TranscriptLedgerStore, TranscriptWatermark},
 };
+use garcon_base::{errors::DiagnosticError, subscription::Subscription};
+use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
+use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
 use serde::Serialize;
 
 use super::bulk_views::{initialize, store};

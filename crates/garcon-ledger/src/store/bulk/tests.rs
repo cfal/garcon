@@ -67,7 +67,7 @@ async fn unmanaged_bulk_ports_do_not_mutate_a_managed_view_or_producer() {
                 store.clone(),
                 Default::default(),
             ));
-            let producer = ledger.open_producer(key.chat_id(), "shell").unwrap();
+            let producer = ledger.open_producer(key.chat_id(), "synthetic").unwrap();
             let refused = store.require_unmanaged_lifecycle().unwrap_err().to_string();
 
             assert_eq!(

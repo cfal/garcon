@@ -389,12 +389,19 @@ mod tests {
                     "second shutdown observer must wait for the held writer: {status:?}"
                 );
                 assert!(wal.is_file());
+                drop(second);
                 store.finish_return(ticket, entry, Ok(())).unwrap();
-                tokio::time::timeout(WAIT, second).await.unwrap().unwrap();
-                assert!(
-                    !wal.exists(),
-                    "shutdown returned before SQLite released the writer"
-                );
+                tokio::time::timeout(WAIT, async {
+                    while wal.exists() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("the writer did not close without a shutdown observer");
+                tokio::time::timeout(WAIT, store.close_managed_for_shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert!(store.state.borrow().connections.entries.is_empty());
                 tokio::time::timeout(WAIT, ledger.drain_managed_for_shutdown())
                     .await

@@ -7,8 +7,7 @@ use std::{
     time::Instant,
 };
 
-use garcon_contract::chat_types::UserMessage;
-use garcon_ledger::{
+use crate::{
     contracts::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptViewStatus, transcript_view_id,
     },
@@ -19,6 +18,7 @@ use garcon_ledger::{
         InitializeViewInput, StageViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
     },
 };
+use garcon_contract::chat_types::UserMessage;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;

@@ -35,6 +35,8 @@ pub mod staging_views;
 #[cfg(feature = "test-support")]
 pub mod storage_gate;
 pub mod store;
+#[cfg(test)]
+mod tests;
 pub mod ticket_outcome_query;
 pub mod view_mutation;
 pub mod view_reader;
