@@ -17,7 +17,7 @@ use crate::{
     connection_setup::{
         CloseStaging, LedgerSynchronous, close_connection_with_staging, open_connection_observed,
     },
-    errors::{LedgerError, SafeFenceDiagnostic, safe_fence_diagnostic},
+    errors::{LedgerError, safe_fence_diagnostic},
     file_stat::stat_size_if_exists,
     sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
 };
@@ -226,13 +226,6 @@ impl OpenFailure {
     /// Rebuilds the typed cause the open failed with.
     pub fn to_error(&self) -> Box<dyn Error> {
         self.0.to_error()
-    }
-
-    pub fn diagnostic(&self) -> SafeFenceDiagnostic {
-        safe_fence_diagnostic(&LedgerError::Fenced {
-            chat_id: String::new(),
-            cause: self.to_error(),
-        })
     }
 
     pub fn is_same_failure(&self, other: &Self) -> bool {

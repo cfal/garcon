@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     ConnectionCache, StoreState, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
-    validate_chat_directory_name,
+    retirement::ManagedShutdown, validate_chat_directory_name,
 };
 
 pub use crate::blocking_store::{LedgerKey, ProbeFailure};
@@ -96,6 +96,7 @@ pub(super) struct Residency {
     epoch: u64,
     serial: u64,
     drain: Drain,
+    pub(super) shutdown: Option<ManagedShutdown>,
     changed: Rc<Notify>,
     trim: Rc<Notify>,
 }
@@ -146,6 +147,7 @@ impl Residency {
             epoch: 0,
             serial: 0,
             drain: Drain::Open,
+            shutdown: None,
             changed: Rc::new(Notify::new()),
             trim: Rc::new(Notify::new()),
         }
@@ -297,13 +299,13 @@ impl Opening {
 }
 
 impl ConnectionCache {
-    fn managed(&self) -> LedgerResult<&Residency> {
+    pub(super) fn managed(&self) -> LedgerResult<&Residency> {
         self.residency
             .as_ref()
             .ok_or_else(|| "Ledger residency is not active".into())
     }
 
-    fn managed_mut(&mut self) -> LedgerResult<&mut Residency> {
+    pub(super) fn managed_mut(&mut self) -> LedgerResult<&mut Residency> {
         self.residency
             .as_mut()
             .ok_or_else(|| "Ledger residency is not active".into())
@@ -367,10 +369,9 @@ impl TranscriptLedgerStore {
         self.state.borrow().connections.residency.is_some()
     }
 
-    /// Constructs the cache-only store. The controller switches constructors
-    /// only once producer admission and physical retirement are wired.
+    /// Constructs a store with managed writer residency.
     pub fn new_managed(root: &str, options: TranscriptLedgerStoreOptions) -> LedgerResult<Self> {
-        let mut store = Self::new(root, options)?;
+        let mut store = Self::new_inner(root, options)?;
         let cache = &mut store.state.get_mut().connections;
         let opener = LedgerOpener::new(&cache.root_directory, cache.synchronous)?;
         let residency = Residency::new(opener);
@@ -455,7 +456,7 @@ impl TranscriptLedgerStore {
                         }
                         FlightResult::Installed
                         | FlightResult::Missing
-                        | FlightResult::Failed(_)
+                        | FlightResult::Failed
                         | FlightResult::Stale
                         | FlightResult::Abandoned => {}
                     }
