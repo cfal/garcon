@@ -5,12 +5,12 @@
 	import { nativeSourceLabelFor } from '$lib/agents/agent-labels';
 	import { SettingsAuthState } from './settings-auth-state.svelte.js';
 	import { SettingsCliUpdateState } from './settings-cli-update-state.svelte.js';
-	import AgentCard from './AgentCard.svelte';
 	import AgentCliUpdateRow from './AgentCliUpdateRow.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import OtherAgentsSection from './OtherAgentsSection.svelte';
+	import NativeAgentsSection, { NATIVE_AGENT_IDS } from './NativeAgentsSection.svelte';
 
 	let { executorId, section }: { executorId: string; section: 'native' | 'other-agents' } = $props();
 	const catalog = getModelCatalog();
@@ -18,9 +18,7 @@
 	// Replacing an inventory row with the same ID must not recreate sign-in state.
 	const authExecutorId = $derived(executorId);
 	const settingsAuth = $derived(new SettingsAuthState(catalog.forExecutor(authExecutorId)));
-	const NATIVE_AGENT_IDS = ['claude', 'codex'];
 	const cliUpdates = $derived(new SettingsCliUpdateState(executorId, NATIVE_AGENT_IDS));
-	let openByAgent = $state<Record<string, boolean>>({});
 	const authContext = $derived.by(() => {
 		const executor = executors.get(executorId);
 		if (!executor?.enabled || executor.availability !== 'ready') return null;
@@ -46,24 +44,7 @@
 	<OtherAgentsSection {settingsAuth} />
 {:else}
 	<div class="space-y-3">
-		{#each NATIVE_AGENT_IDS as agentId (agentId)}
-			<AgentCard
-				{agentId}
-				agentName={nativeSourceLabelFor(agentId)}
-				auth={settingsAuth.authFor(agentId)}
-				readiness={settingsAuth.readinessFor(agentId)}
-				deviceAuth={settingsAuth.deviceAuthFor(agentId)}
-				pending={settingsAuth.isLoginPending(agentId)}
-				open={openByAgent[agentId] ?? false}
-				onOpenChange={(open) => {
-					openByAgent[agentId] = open;
-				}}
-				onLogin={() => settingsAuth.handleLogin(agentId)}
-				onCompleteLogin={(code) => {
-					void settingsAuth.completeLogin(agentId, code);
-				}}
-			/>
-		{/each}
+		<NativeAgentsSection {settingsAuth} />
 		<div class="rounded-lg border border-border divide-y divide-border">
 			<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 				<h3 class="flex-1 font-medium text-foreground">{m.settings_cli_updates_heading()}</h3>

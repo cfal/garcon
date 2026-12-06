@@ -92,7 +92,7 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     await app.clickMenuItem('Settings');
     await app.waitForText('Max chat width');
     expect(await fixture.page.$eval('[role="dialog"] [role="tablist"]', element => element.getAttribute('aria-orientation'))).toBe('vertical');
-    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Authentication', 'Other Agents', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors']);
+    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Other Agents', 'Authentication', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors']);
     await app.clickButton('Shortcuts');
     await app.waitForText('Send by Shift+Enter');
     await app.clickButton('Executors');
@@ -103,7 +103,7 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     for (const label of ['Local', 'Integration worker']) {
       await fixture.page.waitForFunction((name) => {
         const section = document.querySelector(`section[aria-label="${name}"]`);
-        return section?.textContent?.includes('Claude OAuth') && section.textContent.includes('OpenAI OAuth');
+        return ['Claude OAuth', 'OpenAI OAuth', 'Antigravity'].every(agent => section?.textContent?.includes(agent));
       }, {}, label);
     }
     expect(await fixture.page.$$eval('[role="dialog"] select', elements => elements.length)).toBe(0);

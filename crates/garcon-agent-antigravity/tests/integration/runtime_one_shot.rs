@@ -48,6 +48,41 @@ async fn sends_no_prompt_without_confirmation(config_reply: Value, reason: &str)
 }
 
 #[tokio::test]
+async fn applies_the_requested_thinking_level_before_plan_mode() {
+    support::bounded(async {
+        let agent = FakeAntigravityAgent::new();
+        let select = |id: &str, current: &str, values: &[&str]| {
+            json!({
+                "id": id, "type": "select", "currentValue": current,
+                "options": values.iter().map(|value| json!({ "value": value })).collect::<Vec<_>>(),
+            })
+        };
+        agent.new_session_config_options.replace(Some(json!([
+            select("model", "gemini-test", &["gemini-test"]),
+            select("thought_level", "high", &["low", "medium", "high"]),
+            select("mode", "default", &["default", "plan"]),
+        ])));
+        agent.on_prompt(|fake, _| fake.end_prompt("end_turn", None));
+        let mut options = query(&agent, None, None);
+        options.model = Some("gemini-test".into());
+        options.thinking_mode = ThinkingMode::Low;
+        run_antigravity_single_query("Name this chat.".into(), options, &config())
+            .await
+            .unwrap();
+        let writes: Vec<Value> = agent
+            .requests("session/set_config_option")
+            .into_iter()
+            .map(|frame| json!([frame["params"]["configId"], frame["params"]["value"]]))
+            .collect();
+        assert_eq!(
+            writes,
+            [json!(["thought_level", "low"]), json!(["mode", "plan"])]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn sends_no_prompt_without_confirmation_of_plan_mode_when_the_default_mode_is_reported() {
     support::bounded(sends_no_prompt_without_confirmation(
         json!({

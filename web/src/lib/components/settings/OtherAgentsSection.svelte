@@ -15,13 +15,12 @@
 	>;
 
 	type AgentConfig = {
-		id: 'opencode' | 'amp' | 'antigravity' | 'cursor' | 'factory' | 'pi';
+		id: 'opencode' | 'amp' | 'cursor' | 'factory' | 'pi';
 		loginCommand: string;
 	};
 
 	const agents: AgentConfig[] = [
 		{ id: 'amp', loginCommand: 'amp login' },
-		{ id: 'antigravity', loginCommand: 'agy acp --login' },
 		{ id: 'cursor', loginCommand: 'cursor-agent login' },
 		{ id: 'factory', loginCommand: 'droid' },
 		{ id: 'opencode', loginCommand: 'opencode auth login' },
