@@ -140,6 +140,7 @@ pub struct ObservedQueueEntry {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueEntryInput {
+    pub owner: Option<crate::control_state::QueueOwnerPlan>,
     pub content: String,
     pub images: Vec<AgentCommandImage>,
     pub command: Option<QueueCommandIdentity>,
@@ -148,6 +149,7 @@ pub struct QueueEntryInput {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedSteerInput {
+    pub owner: Option<crate::control_state::QueueOwnerPlan>,
     pub content: String,
     pub command: Option<QueueCommandIdentity>,
     pub submission: Option<StoredQueueSubmissionIdentity>,
@@ -341,7 +343,7 @@ pub fn create_queue_entry(
         &input.images,
         input.command.as_ref(),
         input.submission.as_ref(),
-        QueueEntryKind::Turn,
+        (QueueEntryKind::Turn, input.owner.as_ref()),
         context,
     )
 }
@@ -357,7 +359,7 @@ pub fn create_queued_steer(
         &[],
         input.command.as_ref(),
         input.submission.as_ref(),
-        QueueEntryKind::Steer,
+        (QueueEntryKind::Steer, input.owner.as_ref()),
         context,
     )
 }
@@ -368,9 +370,13 @@ fn insert_queue_entry(
     images: &[AgentCommandImage],
     command: Option<&QueueCommandIdentity>,
     submission: Option<&StoredQueueSubmissionIdentity>,
-    kind: QueueEntryKind,
+    (kind, plan): (
+        QueueEntryKind,
+        Option<&crate::control_state::QueueOwnerPlan>,
+    ),
     context: &TransitionContext<'_>,
 ) -> ControlTransition<QueueMutationValue> {
+    let owner = plan.map(|plan| &plan.entry);
     let mut next = clone_stored_chat_execution_control(current);
     if let Some(identity) = submission
         && let Some(submitted) = next.entries.iter().find(|entry| {
@@ -380,7 +386,10 @@ fn insert_queue_entry(
             })
         })
     {
-        if submitted.content != content || submitted.images != images {
+        if entry.content != content
+            || entry.images != images
+            || submitted.handoff != identity.handoff
+        {
             return rejected(
                 current,
                 TransitionRejection::IdempotencyConflict {
@@ -416,8 +425,16 @@ fn insert_queue_entry(
         created_at: context.now.to_owned(),
         updated_at: context.now.to_owned(),
         submission: submission.cloned(),
+        owner: owner.cloned().map(Box::new),
     };
     let value = mutation(&entry, false);
+    if let Some(pin) = plan.and_then(|plan| plan.pin_inherited.as_ref()) {
+        for pending in &mut next.entries {
+            if pending.owner.is_none() {
+                pending.owner = Some(Box::new(pin.clone()));
+            }
+        }
+    }
     if kind == QueueEntryKind::Steer {
         insert_pending_steer(&mut next.entries, entry);
     } else {

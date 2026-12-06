@@ -323,6 +323,7 @@ export interface QueueEntryCreateCommandRequest {
   expectedModel?: string;
   expectedAgentId?: string;
   expectedAgentOwnershipEpoch?: string;
+  handoff?: AgentHandoffRequest; // Committed when the entry heads the queue; see QueueEntryAgentSwitch.
 }
 
 export interface QueueEntryReplaceCommandRequest {
@@ -718,6 +719,7 @@ export function parseQueueEntryCreateCommandRequest(value: unknown): QueueEntryC
     ...(expectedModel === undefined ? {} : { expectedModel }),
     ...(expectedAgentId === undefined ? {} : { expectedAgentId }),
     ...(expectedAgentOwnershipEpoch === undefined ? {} : { expectedAgentOwnershipEpoch }),
+    ...(body.handoff === undefined ? {} : { handoff: optionalAgentHandoffRequest(body.handoff) }),
   };
 }
 

@@ -1,3 +1,8 @@
+import type { ApiProtocol } from './api-providers.js';
+import { parseAgentSettingsEnvelope, type AgentSettingsEnvelope } from './agent-integration.js';
+import { isPermissionMode, isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
+
+
 export type QueueEntryKind = 'turn' | 'steer';
 
 export interface QueueEntryAttachment {
@@ -5,11 +10,26 @@ export interface QueueEntryAttachment {
   mimeType: string;
 }
 
+
+export interface QueueEntryOwner {
+  agentId: string;
+  executorId: string;
+  projectPath?: string;
+  model: string;
+  apiProviderId?: string | null;
+  modelEndpointId?: string | null;
+  modelProtocol?: ApiProtocol | null;
+  permissionMode?: PermissionMode;
+  thinkingMode?: ThinkingMode;
+  agentSettings?: AgentSettingsEnvelope;
+}
+
 export interface QueueEntry {
   id: string;
   content: string;
   kind: QueueEntryKind;
   attachments: QueueEntryAttachment[];
+  owner?: QueueEntryOwner;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -62,6 +82,41 @@ function parseQueueEntryAttachment(value: unknown): QueueEntryAttachment | null 
   return { name: item.name, mimeType: item.mimeType };
 }
 
+// The owner a turn appended after these entries inherits, or null when it follows the chat's.
+export function lastQueuedOwner<Owner>(entries: readonly { owner?: Owner }[]): Owner | null {
+  return entries.findLast((entry) => entry.owner)?.owner ?? null;
+}
+
+function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.agentId !== 'string' || !item.agentId || typeof item.model !== 'string') return null;
+  if (typeof item.executorId !== 'string' || !item.executorId) return null;
+  if (item.projectPath !== undefined && typeof item.projectPath !== 'string') return null;
+  if (item.permissionMode !== undefined && !isPermissionMode(item.permissionMode)) return null;
+  if (item.thinkingMode !== undefined && !isThinkingMode(item.thinkingMode)) return null;
+  for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
+    if (item[field] !== undefined && item[field] !== null && typeof item[field] !== 'string') return null;
+  }
+  const modelProtocol = item.modelProtocol;
+  if (modelProtocol !== undefined && modelProtocol !== null
+    && modelProtocol !== 'anthropic-messages' && modelProtocol !== 'openai-compatible') return null;
+  const agentSettings = item.agentSettings === undefined ? undefined : parseAgentSettingsEnvelope(item.agentSettings);
+  if (agentSettings === null) return null;
+  return {
+    agentId: item.agentId,
+    executorId: item.executorId,
+    ...(item.projectPath === undefined ? {} : { projectPath: item.projectPath }),
+    model: item.model,
+    ...(item.permissionMode === undefined ? {} : { permissionMode: item.permissionMode }),
+    ...(item.thinkingMode === undefined ? {} : { thinkingMode: item.thinkingMode }),
+    ...(item.apiProviderId === undefined ? {} : { apiProviderId: item.apiProviderId as string | null }),
+    ...(item.modelEndpointId === undefined ? {} : { modelEndpointId: item.modelEndpointId as string | null }),
+    ...(modelProtocol === undefined ? {} : { modelProtocol }),
+    ...(agentSettings ? { agentSettings } : {}),
+  };
+}
+
 function parseQueueEntry(value: unknown): QueueEntry | null {
   if (!value || typeof value !== 'object') return null;
   const item = value as Record<string, unknown>;
@@ -77,12 +132,15 @@ function parseQueueEntry(value: unknown): QueueEntry | null {
   if (!Array.isArray(item.attachments)) return null;
   const attachments = item.attachments.map(parseQueueEntryAttachment);
   if (attachments.some((attachment) => attachment === null)) return null;
+  const owner = item.owner === undefined ? undefined : parseQueueEntryOwner(item.owner);
+  if (owner === null) return null;
 
   return {
     id,
     content,
     kind,
     attachments: attachments as QueueEntryAttachment[],
+    ...(owner ? { owner } : {}),
     revision,
     createdAt,
     updatedAt,

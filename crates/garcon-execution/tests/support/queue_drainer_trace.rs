@@ -59,8 +59,8 @@ struct AvailableOnEnqueue;
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for AvailableOnEnqueue {
-    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
-        Ok(())
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
+        Ok("/workspace".into())
     }
 }
 
@@ -85,11 +85,11 @@ impl ChatExecutionControlOperationsHost for Fake {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for Fake {
-    async fn assert_available(
+    async fn resolve_available(
         &self,
         chat: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<String> {
         self.log(json!(["project", deadline]));
         if self.spec["stopDuringProject"] == true {
             self.owner.enter_manual_stop(chat);
@@ -103,7 +103,7 @@ impl ProjectAdmissionPort for Fake {
                 ProjectUnavailableReason::NotFound,
             )));
         }
-        Ok(())
+        Ok("/workspace".into())
     }
 }
 
@@ -441,6 +441,7 @@ async fn trace_observed(
             .create(
                 CHAT,
                 &QueueEntryInput {
+                    owner: None,
                     content: if spec["slash"] == true {
                         "/blocked"
                     } else {
@@ -466,6 +467,7 @@ async fn trace_observed(
                 .create(
                     CHAT,
                     &QueueEntryInput {
+                        owner: None,
                         content: "later".into(),
                         images: Vec::new(),
                         submission: None,

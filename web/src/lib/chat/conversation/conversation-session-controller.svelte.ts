@@ -33,6 +33,8 @@ import { ConversationPermissionService } from './conversation-permission-service
 import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-input-submission-service.js';
 import type { ConversationSubmissionOutcome } from '$lib/chat/conversation/conversation-submission-outcome.js';
 import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
+import { ConversationAgentTarget } from './conversation-agent-target.js';
+import type { PendingAgentHandoff } from './pending-agent-handoff-store.svelte.js';
 import {
 	errorDetail,
 	prepareChatImages,
@@ -89,6 +91,7 @@ export class ConversationSessionController {
 	readonly #settings: ConversationSettingsController;
 	readonly #permissions: ConversationPermissionService;
 	#observedExecutionProjection: ConversationExecutionProjection | undefined;
+	readonly #agentTarget: ConversationAgentTarget;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
 	readonly executorHandoff: ExecutorHandoffProjectState;
 	readonly recovery: NativeSessionRecovery;
@@ -115,6 +118,8 @@ export class ConversationSessionController {
 			},
 		);
 		this.#acceptedInputs = new AcceptedInputSubmissionService();
+		const agentTarget = new ConversationAgentTarget(deps);
+		this.#agentTarget = agentTarget;
 		this.#slashCommands = new ConversationSlashCommandService(
 			{
 				...deps,
@@ -134,6 +139,12 @@ export class ConversationSessionController {
 				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
 					handoffChat({ chatId, clientRequestId, handoff }),
 				),
+			pendingHandoffs: agentTarget.pendingHandoffs,
+			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
+			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
+
+			handoffMustWait: (chatId) =>
+				this.isDirectAdmissionPending(chatId) || agentTarget.handoffMustWait(chatId),
 			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
 			getExecutionDefaults: deps.getExecutionDefaults,
 		});
@@ -181,7 +192,35 @@ export class ConversationSessionController {
 			get agentSwitch() {
 				return agentSwitch;
 			},
+			pendingAgentSelection: {
+				patch: (chatId, patch) => agentTarget.patchPending(chatId, patch),
+				locksExecutionSettings: (chatId) => agentTarget.executionSettingsLocked(chatId),
+			},
 		});
+	}
+
+	pendingAgentHandoff(chatId: string | null): PendingAgentHandoff | null {
+		return this.#agentTarget.pending(chatId);
+	}
+
+	discardPendingAgentHandoff(chatId: string): void {
+		this.#agentTarget.discard(chatId);
+	}
+
+	executionSettingsLocked(chatId: string | null): boolean {
+		return this.#agentTarget.executionSettingsLocked(chatId);
+	}
+
+	inheritsQueuedOwner(chatId: string | null): boolean {
+		return this.#agentTarget.inheritsQueuedOwner(chatId);
+	}
+
+	displayedSelection(chatId: string | null): ConversationExecutionSelection | null {
+		return chatId ? this.#agentTarget.displayedSelection(chatId) : null;
+	}
+
+	reconcileDisplayedSelection(): void {
+		this.#reconcileExecutionSelection(this.deps.sessions.selectedChatId);
 	}
 
 	#executionSelectionForChat(chatId: string): ConversationExecutionSelection | null {
@@ -263,14 +302,14 @@ export class ConversationSessionController {
 
 	#reconcileExecutionSelection(chatId: string | null): void {
 		if (!chatId || chatId !== this.deps.sessions.selectedChatId) return;
-		const projection = this.deps.sessions.byId[chatId];
-		if (sameExecutionProjection(this.#observedExecutionProjection, projection)) return;
-		this.#observedExecutionProjection = projection;
-		const selection = executionSelectionFromProjection(projection);
-		if (selection) this.#applyExecutionSelection(selection);
+		const displayed = this.#agentTarget.displayedSelection(chatId) ?? undefined;
+		if (sameExecutionProjection(this.#observedExecutionProjection, displayed)) return;
+		this.#observedExecutionProjection = displayed;
+		if (displayed) this.#applyExecutionSelection(displayed);
 	}
 
 	handleChatSwitchIfChanged(chatId: string | null): void {
+		this.#agentTarget.prune();
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
 			this.executorHandoff.cancel();
 		if (chatId === this.#lastChatId) {
@@ -574,20 +613,33 @@ export class ConversationSessionController {
 		}
 		const executorId = selection.executorId ?? 'local';
 		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
-		if (!agent) return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
-		const literal = agent.executionPolicy === 'literal';
+
+		const inheritsQueuedOwner = () =>
+			deps.sessions.selectedChatId === chatId && this.inheritsQueuedOwner(chatId);
+		if (!agent && !inheritsQueuedOwner())
+			return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
+
+		const executionPolicy = agent?.executionPolicy ?? 'conversation';
+		const literal = executionPolicy === 'literal';
 		const contentMode = literal ? 'literal' as const : undefined;
-		const contentFormat = literal ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
+		const contentFormat = literal && agent ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
+
+		const handoff =
+			!isDraft && deps.sessions.selectedChatId === chatId ? this.pendingAgentHandoff(chatId) : null;
 		const capturedSelection = {
-			model: literal ? selection.model ?? undefined : undefined,
-			expectedAgentId: selection.agentId ?? undefined,
+			model: literal && !handoff ? selection.model ?? undefined : undefined,
+
+
+			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
 			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
 		};
 		if (!literal) text = text.trim();
 		if (
-			(isDraft || !isControllerSlashCommand(text, agent.executionPolicy)) &&
-			(this.recovery.missing(chatId) || !deps.canSubmitToExecutor(executorId) ||
-				!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection))
+			(isDraft || !isControllerSlashCommand(text, executionPolicy)) &&
+			(this.recovery.missing(chatId) ||
+				(!inheritsQueuedOwner() &&
+					(!deps.canSubmitToExecutor(executorId) ||
+						!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection))))
 		) {
 			return selected.status === 'draft' && source === 'automatic-start'
 				? rejectUnavailableDraftStart(deps, chatId)
@@ -604,8 +656,8 @@ export class ConversationSessionController {
 			text,
 			images: [...submissionImages],
 			ownsComposer,
-			executionPolicy: agent.executionPolicy,
-			expectedSelection: literal ? {
+			executionPolicy,
+			expectedSelection: literal && agent ? {
 				agentId: agent.id,
 				agentOwnershipEpoch: selected.agentOwnershipEpoch,
 				model: selection.model ?? null,
@@ -648,6 +700,7 @@ export class ConversationSessionController {
 			composerRevisionAfterClear = deps.composerState.clearAfterSubmit(chatId);
 		}
 
+		const carried = handoff ? this.#agentTarget.carry(chatId) : null;
 		try {
 			const pendingSettings = deps.sessions.settingsMutations.pendingFor(chatId);
 			if (pendingSettings && !(await pendingSettings)) {
@@ -708,19 +761,23 @@ export class ConversationSessionController {
 				previousImages,
 				ownsComposer,
 				composerRevisionAfterClear,
+				...(carried ? { handoff: carried.request } : {}),
 			};
 			if (route === 'queue') {
-				return submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context);
+				const outcome = await submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context);
+				return carried?.settle(outcome) ?? outcome;
 			}
 			if (route === 'draft') {
 				if (!startup) return 'rejected';
 				return await submitDraftRoute(deps, this.#acceptedInputs, { ...context, startup });
 			}
 			this.#reconcileExecutionSelection(chatId);
-			const outcome = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
+			const ran = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
+			const outcome = carried?.settle(ran) ?? ran;
 			await deps.requestProcessingSnapshot('admission').catch(() => undefined);
 			return outcome;
 		} finally {
+			carried?.release();
 			if (directAdmission) this.#releaseDirectAdmission(chatId, directAdmission);
 		}
 	}
@@ -732,6 +789,9 @@ export class ConversationSessionController {
 			return 'no-op';
 		}
 		if (isClearCommand(deps.composerState.inputText)) return this.submitForChat(chatId);
+
+
+		if (this.#agentTarget.nextMessageChangesOwner(chatId)) return this.submitForChat(chatId);
 		const agent = deps.modelCatalogForExecutor(deps.agentState.executorId).getAgent(deps.agentState.agentId);
 		if (!agent) return 'no-op';
 		const selected = deps.sessions.byId[chatId];

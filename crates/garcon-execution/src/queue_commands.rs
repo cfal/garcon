@@ -26,6 +26,7 @@ use crate::{
     },
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
+    queued_handoffs::{QueueOwnerSource, QueuedHandoffs},
     registered_execution_commands::chat_execution_policy,
     types::{
         AcceptedExecutionCommand, AcceptedQueueCreate, AcceptedQueueDelete, AcceptedQueueMove,
@@ -64,6 +65,7 @@ pub struct QueueCommands {
     pub ledger: Rc<CommandLedger>,
     pub directory: Rc<AgentDirectory>,
     pub new_id: Rc<dyn Fn() -> String>,
+    pub handoffs: Option<Rc<QueuedHandoffs>>,
 }
 
 impl QueueCommands {
@@ -101,32 +103,38 @@ impl QueueCommands {
                     )
                     .await?;
                 owner
-                    .create_locked_with_profile(input, deadline, profile)
+                    .create_entry_locked(input, deadline, QueueOwnerSource::Tail, profile)
                     .await
             })
             .await
     }
 
-    pub async fn create_locked(
+    pub async fn create_scheduled_locked(
         &self,
         input: QueueEntryCreateCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
-        self.create_locked_with_profile(input, deadline, ScriptTurnProfile::Unattended)
-            .await
+        self.create_entry_locked(
+            input,
+            deadline,
+            QueueOwnerSource::Chat,
+            ScriptTurnProfile::Unattended,
+        )
+        .await
     }
 
-    async fn create_locked_with_profile(
+    async fn create_entry_locked(
         &self,
         input: QueueEntryCreateCommandRequest,
         deadline: f64,
+        source: QueueOwnerSource,
         profile: ScriptTurnProfile,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         let prepared_id = (self.new_id)();
         let mut payload = json!({"chatId": input.chat_id, "transcriptViewId": input.transcript_view_id,
             "clientMessageId": input.client_message_id, "excludedResendOrdinals": input.excluded_resend_ordinals,
             "content": input.content, "images": input.images, "expectedModel": input.expected_model,
-            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch});
+            "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch, "handoff": input.handoff});
         if let Some(fields) = payload.as_object_mut() {
             fields.retain(|_, value| !value.is_null());
         }
@@ -143,6 +151,28 @@ impl QueueCommands {
         {
             self.assert_queue_selection(&input)?;
         }
+        let owner = match (&self.handoffs, &observed) {
+            (
+                Some(handoffs),
+                None
+                | Some(LedgerAcceptResult::Duplicate {
+                    record:
+                        CommandLedgerRecord {
+                            status: CommandLedgerStatus::Accepted,
+                            ..
+                        },
+                }),
+            ) => {
+                let control = self
+                    .queue
+                    .read_chat_execution_control(&input.chat_id)
+                    .await?;
+                handoffs
+                    .plan_enqueue(&input, &control, source, deadline)
+                    .await?
+            }
+            _ => None,
+        };
         let accepted = match observed {
             Some(accepted) => accepted,
             None => self.ledger.accept(&acceptance).await?,
@@ -158,6 +188,7 @@ impl QueueCommands {
                 .queue
                 .read_chat_execution_control(input.chat_id.as_str())
                 .await?;
+            check_replayed_queue_receipt(&record, &control)?;
             return Ok(entry_response(
                 record,
                 input.chat_id,
@@ -169,6 +200,7 @@ impl QueueCommands {
         let result = self
             .queue
             .enqueue_accepted(AcceptedQueueCreate {
+                owner,
                 command: accepted_command(&record, &input.chat_id, entry_id),
                 content: input.content,
                 images: input.images.unwrap_or_default(),
@@ -326,14 +358,7 @@ impl QueueCommands {
                         .queue
                         .read_chat_execution_control(chat.as_str())
                         .await?;
-                    if record.status == CommandLedgerStatus::Rejected
-                        && let Some(code) = mutation_code(record.error_code().map(String::as_str))
-                    {
-                        let message = record
-                            .error()
-                            .map_or("The queued message could not be changed", String::as_str);
-                        return Err(QueueEntryMutationError::new(code, message, &control).into());
-                    }
+                    check_replayed_queue_receipt(&record, &control)?;
                     let id = record.entry_id.clone().unwrap_or(entry);
                     return Ok(entry_response(record, chat, true, id, &control));
                 }
@@ -537,6 +562,22 @@ fn entry_response(
         accepted: command_result_from_record(record, chat, status),
         entry_id,
         control: to_client_chat_execution_control_state(control),
+    }
+}
+
+fn check_replayed_queue_receipt(
+    record: &CommandLedgerRecord,
+    control: &StoredChatExecutionControlState,
+) -> ExecutionOperationResult<()> {
+    if record.status != CommandLedgerStatus::Rejected {
+        return Ok(());
+    }
+    let message = record
+        .error()
+        .map_or("The queued message was rejected.", String::as_str);
+    match mutation_code(record.error_code().map(String::as_str)) {
+        Some(code) => Err(QueueEntryMutationError::new(code, message, control).into()),
+        None => Err(validation(ErrorCode::VALIDATION_FAILED, message, 409).into()),
     }
 }
 

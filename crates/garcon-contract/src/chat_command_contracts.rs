@@ -171,7 +171,7 @@ pub struct AgentRunCommandRequest {
     pub question_reply: Option<AsyncQuestionReply>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentHandoffTarget {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,7 +194,7 @@ pub struct AgentHandoffTarget {
     pub agent_settings: Option<AgentSettingsEnvelope>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     rename_all = "camelCase",
     try_from = "crate::request_json::RequestJson"
@@ -236,6 +236,15 @@ pub struct ForkRunCommandRequest {
     pub routing: CommandRoutingOverrides,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueDestination {
+    pub agent_id: String,
+    pub executor_id: String,
+    pub project_path: String,
+    pub tail_entry_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     rename_all = "camelCase",
@@ -257,6 +266,8 @@ pub struct QueueEntryCreateCommandRequest {
     pub expected_agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_agent_ownership_epoch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<AgentHandoffRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -5,6 +5,8 @@ import {
 	type ConversationAgentSwitchDeps,
 } from '../conversation-agent-switch-service.js';
 import type { ExecutorHandoffDestination } from '../executor-handoff-project.svelte.js';
+import type { AgentOwnerLocation } from '../effective-agent-owner.js';
+import { PendingAgentHandoffStore } from '../pending-agent-handoff-store.svelte.js';
 
 const remote = '22222222-2222-4222-8222-222222222222';
 const model = {
@@ -60,6 +62,8 @@ function harness() {
 		selectionFor: (_agentId, value) => ({ ...model, model: value }),
 		selectionValueFor: (_agentId, value) => value,
 	};
+	const pendingHandoffs = new PendingAgentHandoffStore();
+	const owner: { queued: AgentOwnerLocation | null } = { queued: null };
 	const deps = {
 		sessions: {
 			selectedChat: chat,
@@ -74,6 +78,10 @@ function harness() {
 			selection: model,
 		})),
 		commitHandoff: vi.fn<ConversationAgentSwitchDeps['commitHandoff']>(async () => undefined),
+		pendingHandoffs,
+		currentPendingHandoff: (chatId: string) => pendingHandoffs.get(chatId),
+		effectiveOwner: () => owner.queued ?? chat,
+		handoffMustWait: vi.fn<ConversationAgentSwitchDeps['handoffMustWait']>(() => false),
 		projectUnavailable: vi.fn<ConversationAgentSwitchDeps['projectUnavailable']>(() => false),
 		getExecutionDefaults: (agentId: string) => ({
 			permissionMode: 'default' as const,
@@ -81,7 +89,14 @@ function harness() {
 			agentSettings: { ownerId: agentId, schemaVersion: 1, values: {} },
 		}),
 	} satisfies ConversationAgentSwitchDeps;
-	return { deps, service: new ConversationAgentSwitchService(deps), chat, agentState };
+	return {
+		deps,
+		service: new ConversationAgentSwitchService(deps),
+		chat,
+		agentState,
+		pendingHandoffs,
+		owner,
+	};
 }
 
 describe('ConversationAgentSwitchService', () => {
@@ -246,6 +261,26 @@ describe('ConversationAgentSwitchService', () => {
 		expect(deps.commitHandoff).not.toHaveBeenCalled();
 	});
 
+	it('hands off a draft that started while the destination dialog was open', async () => {
+		const { deps, service, chat } = harness();
+		chat.status = 'draft';
+		const confirmation = Promise.withResolvers<ExecutorHandoffDestination | null>();
+		deps.chooseDestination.mockReturnValueOnce(confirmation.promise);
+		const switching = service.switchAgent('chat-1', {
+			executorId: remote,
+			agentId: 'claude',
+			modelValue: 'sonnet',
+		});
+		chat.status = 'running';
+		confirmation.resolve({ projectPath: '/remote', selection: model });
+		await switching;
+		expect(deps.sessions.patchDraftStartup).not.toHaveBeenCalled();
+		expect(deps.commitHandoff).toHaveBeenCalledWith(
+			'chat-1',
+			expect.objectContaining({ target: expect.objectContaining({ executorId: remote }) }),
+		);
+	});
+
 	it('updates unstarted draft configuration without a server handoff', async () => {
 		const { deps, service, chat, agentState } = harness();
 		chat.status = 'draft';
@@ -260,5 +295,119 @@ describe('ConversationAgentSwitchService', () => {
 			'chat-1',
 			expect.objectContaining({ executorId: remote, projectPath: '/remote' }),
 		);
+	});
+
+	describe('while the chat cannot hand off immediately', () => {
+		const codexTarget = {
+			executorId: 'local',
+			agentId: 'codex',
+			model: 'target-model',
+			apiProviderId: null,
+			modelEndpointId: null,
+			modelProtocol: null,
+			permissionMode: 'default',
+			thinkingMode: 'none',
+			agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+		} as const;
+
+		it('keeps the pick pending for the next message instead of committing', async () => {
+			const { deps, service, pendingHandoffs, agentState } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			await service.switchAgent('chat-1', { agentId: 'codex', modelValue: 'target-model' });
+			expect(deps.commitHandoff).not.toHaveBeenCalled();
+			expect(pendingHandoffs.get('chat-1')).toEqual({
+				request: {
+					expectedAgentOwnershipEpoch: 'epoch-1',
+					target: { ...codexTarget, projectPath: '/local' },
+				},
+				selection: { ...codexTarget, projectPath: '/local' },
+			});
+			expect(agentState.agentId).toBe('claude');
+		});
+
+		it('replaces an existing pick even after the chat becomes idle', async () => {
+			const { deps, service, pendingHandoffs } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			await service.switchAgent('chat-1', { agentId: 'codex', modelValue: 'target-model' });
+			deps.handoffMustWait.mockReturnValue(false);
+			await service.switchAgent('chat-1', { agentId: 'amp', modelValue: 'smart' });
+			expect(deps.commitHandoff).not.toHaveBeenCalled();
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'amp',
+				model: 'smart',
+			});
+		});
+
+		it('clears the pick when the effective owner is chosen again', async () => {
+			const { deps, service, pendingHandoffs, owner } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			owner.queued = { agentId: 'amp', executorId: 'local' };
+			await service.switchAgent('chat-1', { agentId: 'codex', modelValue: 'target-model' });
+			expect(pendingHandoffs.get('chat-1')).not.toBeNull();
+			await service.switchAgent('chat-1', { agentId: 'amp', modelValue: 'smart' });
+			expect(pendingHandoffs.get('chat-1')).toBeNull();
+			expect(deps.commitHandoff).not.toHaveBeenCalled();
+		});
+
+		it('lets the durable owner be picked again behind a queued switch', async () => {
+			const { deps, service, pendingHandoffs, owner } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			owner.queued = { agentId: 'codex', executorId: 'local' };
+			await service.switchAgent('chat-1', { agentId: 'claude', modelValue: 'sonnet' });
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'claude',
+				executorId: 'local',
+			});
+		});
+
+		it('names the folder when a queued switch leaves the durable executor', async () => {
+			const { deps, service, pendingHandoffs, owner } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			owner.queued = { agentId: 'codex', executorId: remote };
+			await service.switchAgent('chat-1', { agentId: 'amp', modelValue: 'smart' });
+			expect(deps.chooseDestination).not.toHaveBeenCalled();
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'amp',
+				executorId: 'local',
+				projectPath: '/local',
+			});
+		});
+
+		it('starts from a queued owner folder on its executor', async () => {
+			const { deps, service, pendingHandoffs, owner, agentState } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			owner.queued = { agentId: 'codex', executorId: remote, projectPath: '/queued' };
+			agentState.executorId = remote;
+			await service.switchAgent('chat-1', { agentId: 'amp', modelValue: 'smart' });
+			expect(deps.chooseDestination).not.toHaveBeenCalled();
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'amp',
+				executorId: remote,
+				projectPath: '/queued',
+			});
+		});
+
+		it('reuses the confirmed destination of a cross-executor pick', async () => {
+			const { deps, service, pendingHandoffs, agentState } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			await service.switchAgent('chat-1', {
+				executorId: remote,
+				agentId: 'claude',
+				modelValue: 'sonnet',
+			});
+			expect(deps.chooseDestination).toHaveBeenCalledOnce();
+			agentState.executorId = remote;
+			await service.switchAgent('chat-1', {
+				executorId: remote,
+				agentId: 'codex',
+				modelValue: 'target-model',
+			});
+			expect(deps.chooseDestination).toHaveBeenCalledOnce();
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'codex',
+				executorId: remote,
+				projectPath: '/remote',
+			});
+		});
 	});
 });

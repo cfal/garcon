@@ -34,6 +34,7 @@ async fn admits_queued_schedules_under_the_current_execution_policy() {
             };
             execution
                 .enqueue_accepted(AcceptedQueueCreate {
+                    owner: None,
                     command: AcceptedExecutionCommand {
                         key: record.key,
                         chat_id: coordinator_chat_id(),

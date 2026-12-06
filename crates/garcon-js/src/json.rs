@@ -326,7 +326,7 @@ fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
     Some(unit)
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Opaque(Value);
 
 impl Clone for Opaque {

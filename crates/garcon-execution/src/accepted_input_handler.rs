@@ -292,6 +292,7 @@ impl AcceptedInputHandler {
                 .create(
                     &command.chat_id,
                     &QueueEntryInput {
+                        owner: input.owner,
                         content: input.content,
                         images: input.images,
                         command: Some(queue_identity(&input.command)),

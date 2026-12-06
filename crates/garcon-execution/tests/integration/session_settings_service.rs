@@ -197,6 +197,7 @@ impl Host {
             });
         } else {
             state.entries.push(StoredQueueEntry {
+                owner: None,
                 id: "pending".into(),
                 content: "input".into(),
                 images: vec![],

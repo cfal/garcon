@@ -42,9 +42,10 @@ use crate::{
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key, command_payload_hash,
     },
     command_support::{
-        QuestionReplyInput, assert_content, assert_question_reply, idempotency_conflict,
-        require_message_id, require_request_id, validation,
+        CommandSupport, QuestionReplyInput, assert_content, assert_question_reply,
+        idempotency_conflict, require_message_id, require_request_id, validation,
     },
+    control_state::{StoredChatExecutionControlState, next_queued_turn},
     native_session_status::SessionBinding,
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands, with_current_execution_control},
     session_types::RunAgentTurnOptions,
@@ -60,7 +61,7 @@ pub struct FreshSessionRequest {
     binding: SessionBinding,
 }
 
-enum SelectionRequest {
+pub(crate) enum SelectionRequest {
     Switch(Box<AgentHandoffRequest>),
     Fresh(SessionBinding),
 }
@@ -160,66 +161,19 @@ impl HandoffCommands {
         let result = async {
             check()?;
             self.session.support.require_chat(chat)?;
-            let ledger_key = self.session.transcripts.capture_chat_key(chat)?;
             reservation = Some(queue.reserve_transcript_snapshot(chat)?);
-            assert_agent_handoff_idle(&queue.read_chat_execution_control(chat).await?, false)?;
-            let read_signal = Some(TranscriptReadSignal::new(&signal));
-            self.session
-                .support
-                .adoption
-                .ensure(&ledger_key, read_signal)
-                .await?;
-            let source = self.session.support.chats.get_chat(chat).ok_or_else(|| {
-                validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
-            })?;
-            let (handoff, kind) = match request {
-                SelectionRequest::Switch(handoff) => (*handoff, HandoffKind::Switch),
-                SelectionRequest::Fresh(binding) => {
-                    let _pin = self.session.transcripts.pin_installed(&ledger_key)?;
-                    let snapshot = self.session.transcripts.native_activity_state(chat)?;
-                    if SessionBinding::from_snapshot(snapshot, &source) != Some(binding) {
-                        return Err(validation(
-                            ErrorCode::STALE_CHAT_OWNERSHIP,
-                            "The session has changed.",
-                            409,
-                        )
-                        .into());
-                    }
-                    (fresh_handoff(&source), HandoffKind::FreshSession)
-                }
-            };
-            let target = self
-                .service
-                .resolve_selection(
-                    ResolveHandoffTarget {
-                        chat: &source,
-                        handoff: &handoff,
-                        require_explicit_bypass: false,
-                        deadline,
-                        signal: Some(&signal),
-                    },
-                    kind,
-                )
-                .await?;
-            let preparation = self.service.create_preparation(HandoffPreparationInput {
+            commit_promptless_handoff(PromptlessHandoff {
+                support: &self.session.support,
+                coordinator: &self.coordinator,
+                service: &self.service,
                 chat_id: chat.clone(),
                 client_request_id,
-                handoff,
-                source,
-                target,
-                command: None,
-                guard_decision: Some(Rc::new(IdleHandoffDecision {
-                    coordinator: self.coordinator.clone(),
-                    chat: chat.clone(),
-                    signal: signal.clone(),
-                })),
-            })?;
-            preparation
-                .prepare(DirectInputPreparationContext {
-                    signal: &signal,
-                    assert_admission_active: &check,
-                })
-                .await?;
+                request,
+                signal: signal.clone(),
+                deadline,
+                queue_entry: None,
+            })
+            .await?;
             Ok(AgentHandoffCommandResponse {
                 success: true,
                 chat_id: chat.clone(),
@@ -476,14 +430,139 @@ impl HandoffDecisionGuard for CliHandoffDecision {
     }
 }
 
-struct IdleHandoffDecision {
+pub(crate) struct PromptlessHandoff<'a> {
+    pub support: &'a CommandSupport,
+    pub coordinator: &'a Rc<ChatExecutionCoordinator>,
+    pub service: &'a Rc<AgentHandoffService>,
+    pub chat_id: ChatId,
+    pub client_request_id: String,
+    pub request: SelectionRequest,
+    pub signal: CancellationToken,
+    pub deadline: f64,
+    pub queue_entry: Option<String>,
+}
+
+pub(crate) async fn commit_promptless_handoff(
+    handoff: PromptlessHandoff<'_>,
+) -> ExecutionOperationResult<()> {
+    let PromptlessHandoff {
+        support,
+        coordinator,
+        service,
+        chat_id,
+        client_request_id,
+        request,
+        signal,
+        deadline,
+        queue_entry,
+    } = handoff;
+    let chat = &chat_id;
+    let guard = Rc::new(PromptlessHandoffDecision {
+        coordinator: coordinator.clone(),
+        chat: chat.clone(),
+        signal: signal.clone(),
+        queue_entry,
+    });
+    guard.check(&coordinator.read_chat_execution_control(chat).await?)?;
+    let read_signal = Some(TranscriptReadSignal::new(&signal));
+    let key = support.transcripts.capture_chat_key(chat)?;
+    support.adoption.ensure(&key, read_signal).await?;
+    let source = support
+        .chats
+        .get_chat(chat)
+        .ok_or_else(|| validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404))?;
+    let (handoff, kind) = match request {
+        SelectionRequest::Switch(handoff) => (*handoff, HandoffKind::Switch),
+        SelectionRequest::Fresh(binding) => {
+            let _pin = support.transcripts.pin_installed(&key)?;
+            let snapshot = support.transcripts.native_activity_state(chat)?;
+            if SessionBinding::from_snapshot(snapshot, &source) != Some(binding) {
+                return Err(validation(
+                    ErrorCode::STALE_CHAT_OWNERSHIP,
+                    "The session has changed.",
+                    409,
+                )
+                .into());
+            }
+            (fresh_handoff(&source), HandoffKind::FreshSession)
+        }
+    };
+    let target = service
+        .resolve_selection(
+            ResolveHandoffTarget {
+                chat: &source,
+                handoff: &handoff,
+                require_explicit_bypass: false,
+                deadline,
+                signal: Some(&signal),
+            },
+            kind,
+        )
+        .await?;
+    if guard.queue_entry.is_some() && target.project_path != handoff.target.project_path {
+        return Err(validation(
+            ErrorCode::PROJECT_UNAVAILABLE,
+            "The queued handoff folder resolves to a different location. Remove the queued message and choose its folder again.",
+            409,
+        ).into());
+    }
+    if guard.queue_entry.is_some()
+        && crate::queued_handoffs::pinned_settings_differ(
+            &handoff.target,
+            &crate::queued_handoffs::pinned_target(target.clone()),
+        )
+    {
+        return Err(validation(
+            ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+            "The queued handoff's pinned execution settings no longer resolve. Remove the queued message and choose its settings again.",
+            409,
+        ).into());
+    }
+    let preparation = service.create_preparation(HandoffPreparationInput {
+        chat_id: chat.clone(),
+        client_request_id,
+        handoff,
+        source,
+        target,
+        command: None,
+        guard_decision: Some(guard),
+    })?;
+    preparation
+        .prepare(DirectInputPreparationContext {
+            signal: &signal,
+            assert_admission_active: &|| TranscriptReadSignal::new(&signal).check(),
+        })
+        .await
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The queued handoff is no longer at the head of the queue")]
+pub(crate) struct QueuedHandoffSuperseded;
+
+struct PromptlessHandoffDecision {
     coordinator: Rc<ChatExecutionCoordinator>,
     chat: ChatId,
     signal: CancellationToken,
+    queue_entry: Option<String>,
+}
+
+impl PromptlessHandoffDecision {
+    fn check(&self, control: &StoredChatExecutionControlState) -> ExecutionOperationResult<()> {
+        if self.signal.is_cancelled() {
+            return Err(LockAborted.into());
+        }
+        match &self.queue_entry {
+            Some(id) if next_queued_turn(control).is_none_or(|entry| &entry.id != id) => {
+                Err(QueuedHandoffSuperseded.into())
+            }
+            Some(_) => Ok(()),
+            None => Ok(assert_agent_handoff_idle(control, false)?),
+        }
+    }
 }
 
 #[async_trait(?Send)]
-impl HandoffDecisionGuard for IdleHandoffDecision {
+impl HandoffDecisionGuard for PromptlessHandoffDecision {
     async fn decide(
         &self,
         work: DecideHandoffWork<'_>,
@@ -491,10 +570,7 @@ impl HandoffDecisionGuard for IdleHandoffDecision {
         self.coordinator
             .with_chat_execution_control(&self.chat, |control| {
                 async move {
-                    if self.signal.is_cancelled() {
-                        return Err(LockAborted.into());
-                    }
-                    assert_agent_handoff_idle(&control, false)?;
+                    self.check(&control)?;
                     work().await
                 }
                 .boxed_local()

@@ -80,6 +80,7 @@ fn queue_mutation() -> QueueEntryMutationResult {
 
 fn queue_entry() -> StoredQueueEntry {
     StoredQueueEntry {
+        owner: None,
         id: ENTRY.into(),
         content: "queued guidance".into(),
         kind: QueueEntryKind::Steer,
@@ -389,12 +390,13 @@ impl AcceptedInputCoordinator for HandlerFake {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for HandlerFake {
-    async fn assert_available(
+    async fn resolve_available(
         &self,
         _chat: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()> {
-        self.record("project", vec![json!(deadline)])
+    ) -> ExecutionOperationResult<String> {
+        self.record("project", vec![json!(deadline)])?;
+        Ok("/workspace".into())
     }
 }
 
@@ -573,6 +575,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
         "enqueue" => outcome(
             handler
                 .enqueue(AcceptedQueueCreate {
+                    owner: None,
                     command: queue_command(),
                     content: "new work".into(),
                     images: Vec::new(),

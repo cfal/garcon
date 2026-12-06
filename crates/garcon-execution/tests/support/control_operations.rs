@@ -105,11 +105,11 @@ impl ChatExecutionControlOperationsHost for TestPorts {
 
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for TestPorts {
-    async fn assert_available(
+    async fn resolve_available(
         &self,
         chat: &str,
         deadline: Option<f64>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<String> {
         self.record(json!(["project", chat, deadline]));
         if !self.project_available.get() {
             return Err(Box::new(DomainError::new_project_unavailable(
@@ -117,7 +117,7 @@ impl ProjectAdmissionPort for TestPorts {
                 ProjectUnavailableReason::NotFound,
             )));
         }
-        Ok(())
+        Ok("/workspace".into())
     }
 }
 
@@ -247,6 +247,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create(
                     chat,
                     &QueueEntryInput {
+                        owner: None,
                         content: typed(&arg["content"])?,
                         images: images(&arg["images"])?,
                         command: typed(&arg["command"])?,
@@ -400,6 +401,7 @@ fn control_operations_recordings() {
 
 fn create_input(entry: &str, images: Vec<AgentCommandImage>) -> QueueEntryInput {
     QueueEntryInput {
+        owner: None,
         content: "queued work".into(),
         images,
         submission: None,

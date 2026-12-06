@@ -30,6 +30,7 @@ fn add(
     create_queue_entry(
         state,
         &QueueEntryInput {
+            owner: None,
             content: content.into(),
             images,
             command: None,
@@ -330,6 +331,7 @@ fn protects_unsettled_receipts_over_the_terminal_receipt_capacity() {
     let result = create_queue_entry(
         &state,
         &QueueEntryInput {
+            owner: None,
             content: "next".into(),
             images: Vec::new(),
             submission: None,

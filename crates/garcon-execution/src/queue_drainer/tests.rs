@@ -554,6 +554,7 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
     let mut control = empty_stored_chat_execution_control("server");
     match input {
         Input::User => control.entries.push(StoredQueueEntry {
+            owner: None,
             id: "user-entry".into(),
             content: "Synthetic user input".into(),
             kind: QueueEntryKind::Turn,

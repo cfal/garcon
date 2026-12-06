@@ -1,3 +1,4 @@
+use crate::control_state::StoredQueueEntry;
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -121,6 +122,13 @@ impl QueueDispatchControls for ChatExecutionControlOperations {
 
 #[async_trait(?Send)]
 pub trait QueueDispatchCallbacks {
+    fn queued_owner_differs(
+        &self,
+        _chat: &str,
+        _target: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+    ) -> bool {
+        false
+    }
     fn can_dispatch(&self, _chat_id: &str) -> bool {
         true
     }
@@ -219,8 +227,16 @@ impl QueueDrainLedger {
 struct QueueDispatchHalted;
 
 #[derive(Debug, thiserror::Error)]
+#[error("Queue changed while preparing a control entry")]
+struct RecheckQueuedProject;
+
+#[derive(Debug, thiserror::Error)]
 #[error("Queued input admission did not produce dispatch options")]
 struct MissingDispatchOptions;
+
+#[derive(Debug, thiserror::Error)]
+#[error("Queued turn needs an agent handoff")]
+struct QueueHandoffRequired(String);
 
 pub struct QueueDrainer {
     deps: QueueDispatchDeps,
@@ -240,7 +256,6 @@ impl QueueDrainer {
     fn should_halt(&self, chat_id: &str) -> bool {
         let deps = &self.deps;
         deps.callbacks.is_shutting_down()
-            || !deps.callbacks.can_dispatch(chat_id)
             || deps
                 .ownership
                 .has_suppression(chat_id, DrainSuppressionReason::Abort)
@@ -254,11 +269,28 @@ impl QueueDrainer {
             || deps.turn_runner.is_chat_running(chat_id)
     }
 
+    pub(crate) fn handoff_head<'a>(
+        &self,
+        chat: &str,
+        control: &'a crate::control_state::StoredChatExecutionControlState,
+    ) -> Option<&'a str> {
+        crate::control_state::next_queued_turn(control)
+            .filter(|entry| self.needs_handoff(chat, entry))
+            .map(|entry| entry.id.as_str())
+    }
+
+    fn needs_handoff(&self, chat: &str, entry: &StoredQueueEntry) -> bool {
+        entry
+            .owner
+            .as_deref()
+            .is_some_and(|target| self.deps.callbacks.queued_owner_differs(chat, target))
+    }
+
     pub async fn run(
         &self,
         chat_id: &str,
         ledger: Option<&QueueDrainLedger>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<Option<String>> {
         let QueueDispatchDeps {
             ownership,
             controls,
@@ -269,7 +301,7 @@ impl QueueDrainer {
             if let Some(lingering) = ownership.attempt(chat_id) {
                 let control = controls.read(chat_id).await?;
                 if !has_pending_turn_input(&control) {
-                    return Ok(());
+                    return Ok(None);
                 }
                 lingering.wait_until_settled().await;
                 continue;
@@ -277,7 +309,7 @@ impl QueueDrainer {
             let pending = controls.read(chat_id).await?;
             if !has_pending_turn_input(&pending) || pending.pause.is_some() {
                 callbacks.publish_idle(chat_id)?;
-                return Ok(());
+                return Ok(None);
             }
             if pending
                 .entries
@@ -285,35 +317,55 @@ impl QueueDrainer {
                 .any(|entry| entry.status == StoredQueueEntryStatus::Steering)
                 || self.should_halt(chat_id)
             {
-                return Ok(());
+                return Ok(None);
             }
-            if !pending.entries.is_empty()
-                && let Err(error) = self
+            if let Some(entry) = self.handoff_head(chat_id, &pending) {
+                return Ok(Some(entry.to_owned()));
+            }
+            if !callbacks.can_dispatch(chat_id) {
+                return Ok(None);
+            }
+            let project_path = if pending.entries.is_empty() {
+                None
+            } else {
+                match self
                     .deps
                     .project_admission
-                    .assert_available(chat_id, None)
+                    .resolve_available(chat_id, None)
                     .await
-            {
-                let Some(project_error) = execution_domain_error(error.as_ref()).filter(|error| {
-                    matches!(error.kind, DomainErrorKind::ProjectUnavailable { .. })
-                }) else {
-                    return Err(error);
-                };
-                if self.should_halt(chat_id) {
-                    return Ok(());
+                {
+                    Ok(path) => Some(path),
+                    Err(error) => {
+                        let Some(project_error) =
+                            execution_domain_error(error.as_ref()).filter(|error| {
+                                matches!(error.kind, DomainErrorKind::ProjectUnavailable { .. })
+                            })
+                        else {
+                            return Err(error);
+                        };
+                        if self.should_halt(chat_id) {
+                            return Ok(None);
+                        }
+                        let paused = controls.pause_for_unavailable_project(chat_id).await?;
+                        if !paused.changed {
+                            continue;
+                        }
+                        callbacks.publish_project_unavailable(chat_id, project_error)?;
+                        return Ok(None);
+                    }
                 }
-                let paused = controls.pause_for_unavailable_project(chat_id).await?;
-                if !paused.changed {
-                    continue;
-                }
-                callbacks.publish_project_unavailable(chat_id, project_error)?;
-                return Ok(());
-            }
+            };
             if self.should_halt(chat_id) {
-                return Ok(());
+                return Ok(None);
             }
 
-            let (mut options, mut admission) = (None, QueueAdmissionState::default());
+            let (mut options, mut admission) = (
+                None,
+                QueueAdmissionState {
+                    project_path,
+                    ..Default::default()
+                },
+            );
             let mut prepared = None;
             let result = self
                 .deps
@@ -371,18 +423,23 @@ impl QueueDrainer {
                     }
                     continue;
                 }
-                Err(error) if error.is::<QueueDispatchHalted>() => return Ok(()),
+                Err(error) if error.is::<RecheckQueuedProject>() => continue,
+                Err(error) if error.is::<QueueDispatchHalted>() => return Ok(None),
                 Err(error) => {
+                    let error = match error.downcast::<QueueHandoffRequired>() {
+                        Ok(handoff) => return Ok(Some(handoff.0)),
+                        Err(error) => error,
+                    };
                     if let (Some(entry_id), Some(options)) =
-                        (admission.attachment_entry_id, options.as_ref())
+                        (admission.validation_entry_id, options.as_ref())
                     {
                         if execution_domain_error(error.as_ref())
                             .is_some_and(|domain| domain.retryable)
                         {
-                            return Ok(());
+                            return Ok(None);
                         }
                         let message = error.to_string();
-                        self.logger.warn(&format!("queue: queued attachments unsupported by the current selection: {chat_id}/{entry_id}: {message}"));
+                        self.logger.warn(&format!("queue: queued input does not match the current selection: {chat_id}/{entry_id}: {message}"));
                         controls
                             .pause_after_failure(
                                 chat_id,
@@ -393,7 +450,7 @@ impl QueueDrainer {
                             .wait_for_transcript_commit_dispatch(chat_id)
                             .await?;
                         callbacks.publish_turn_failed(chat_id, &message, options)?;
-                        return Ok(());
+                        return Ok(None);
                     }
                     if admission.input_inserted {
                         callbacks.discard_prepared_input(
@@ -411,7 +468,7 @@ impl QueueDrainer {
                     if !has_pending_turn_input(&control) {
                         callbacks.publish_idle(chat_id)?;
                     }
-                    return Ok(());
+                    return Ok(None);
                 }
             };
             let options = options.ok_or(MissingDispatchOptions)?;
@@ -446,10 +503,10 @@ impl QueueDrainer {
                 callbacks.discard_prepared_input(chat_id, client_message_id.as_deref())?;
             }
             if !dispatch? {
-                return Ok(());
+                return Ok(None);
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     fn admit_dequeue(
@@ -463,7 +520,18 @@ impl QueueDrainer {
         if self.should_halt(chat_id) {
             return Err(Box::new(QueueDispatchHalted));
         }
+        if let DequeuedTurnInput::User { entry } = input
+            && self.needs_handoff(chat_id, entry)
+        {
+            return Err(Box::new(QueueHandoffRequired(entry.id.clone())));
+        }
+        if matches!(input, DequeuedTurnInput::User { .. }) && admission.project_path.is_none() {
+            return Err(Box::new(RecheckQueuedProject));
+        }
         let callbacks = &self.deps.callbacks;
+        if !callbacks.can_dispatch(chat_id) {
+            return Err(Box::new(QueueDispatchHalted));
+        }
         let turn = options.insert(options_for_turn(
             (self.deps.get_drain_options)(chat_id)?,
             input,
@@ -513,13 +581,25 @@ impl QueueDrainer {
                 Ok(DequeuedTurnAdmission::Inserted)
             }
             DequeuedTurnInput::User { entry } => {
+                admission.validation_entry_id = Some(entry.id.clone());
+                if let Some(pinned) = entry
+                    .owner
+                    .as_ref()
+                    .and_then(|owner| owner.project_path.as_ref())
+                    && admission.project_path.as_ref() != Some(pinned)
+                {
+                    return Err(DomainError::new(
+                        garcon_contract::error_codes::ErrorCode::PROJECT_PATH_CHANGED,
+                        "The queued message's pinned folder now resolves elsewhere. Remove the queued message and choose its folder again.",
+                        409, false,
+                    ).into());
+                }
                 if !entry.images.is_empty() {
-                    admission.attachment_entry_id = Some(entry.id.clone());
                     self.deps
                         .attachment_admission
                         .assert_supported(chat_id, &entry.images)?;
-                    admission.attachment_entry_id = None;
                 }
+                admission.validation_entry_id = None;
                 match callbacks.register_queued_with_view(chat_id, &entry.content, turn) {
                     Ok(result) => {
                         admission.input_inserted = result.inserted;
@@ -538,6 +618,28 @@ impl QueueDrainer {
                 }
             }
         }
+    }
+
+    pub(crate) async fn fail_handoff(
+        &self,
+        chat: &str,
+        entry: &StoredQueueEntry,
+        error: &dyn std::error::Error,
+    ) -> ExecutionOperationResult<()> {
+        let options = options_for_turn(
+            RunAgentTurnOptions::default(),
+            &DequeuedTurnInput::User {
+                entry: entry.clone(),
+            },
+            &*self.new_id,
+        );
+        self.deps
+            .callbacks
+            .wait_for_transcript_commit_dispatch(chat)
+            .await?;
+        self.deps
+            .callbacks
+            .publish_turn_failed(chat, &error.to_string(), &options)
     }
 
     fn discard_after_panic(&self, chat_id: &str, client_message_id: Option<&str>) {
@@ -707,7 +809,8 @@ struct QueueAdmissionState {
     input_inserted: bool,
     view: Option<TranscriptViewId>,
     failure: Option<Box<dyn Error>>,
-    attachment_entry_id: Option<String>,
+    validation_entry_id: Option<String>,
+    project_path: Option<String>,
     fence_wait: Option<LocalBoxFuture<'static, ()>>,
 }
 
