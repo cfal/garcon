@@ -25,7 +25,7 @@ use tokio::{sync::oneshot, task::LocalSet};
 
 use super::{
     remote_client_wire_cases::{backing, pair},
-    remote_producers::{FixtureConsumer, RemoteProducers},
+    remote_producers::{RemoteProducers, fixture::FixtureConsumer},
     sessions::{RemoteSessionBacking, RemoteSessions},
 };
 
@@ -128,6 +128,14 @@ async fn rebinding_the_same_id_revokes_the_displaced_receipt_without_retiring_th
             let observer = Rc::new(PendingLaunchObserver::default());
             let _installed =
                 Subscription::new(producers.install_remote_consumer(observer.clone()).unwrap());
+            let observed = Rc::new(Cell::new(0));
+            let _tap = Subscription::new(producers.subscribe(Rc::new({
+                let observed = observed.clone();
+                move |_| {
+                    observed.set(observed.get() + 1);
+                    Ok(())
+                }
+            })));
             let request = AgentProducerBindRequest {
                 binding: scope(&producers, "binding"),
                 chat_id: "synthetic".into(),
@@ -138,14 +146,23 @@ async fn rebinding_the_same_id_revokes_the_displaced_receipt_without_retiring_th
             feed(&producers, &request.binding, &row, 2, &active);
             let (_, displaced) = observer.pending.take().unwrap();
             assert!(displaced.can_settle());
+            assert_eq!(observed.get(), 1, "admission alone is not a publication");
 
             producers.bind(request.clone(), None).await.unwrap();
             assert!(!displaced.can_settle());
+            displaced.settle(RemoteProducerSettlement {
+                disposition: RemoteProducerDisposition::NoOp,
+                preceding_gap_registered: false,
+                finished_launch: None,
+                failure: None,
+            });
+            assert_eq!(observed.get(), 1, "the displaced receipt cannot publish");
             feed(&producers, &request.binding, &row, 1, &active);
             feed(&producers, &request.binding, &row, 2, &active);
             let (frame, current) = observer.pending.take().unwrap();
             observer.complete(frame, current);
             assert_eq!(observer.events.borrow().len(), 3);
+            assert_eq!(observed.get(), 3);
             assert!(rpc.transport.connected());
             producers.retire();
             rpc.transport.close(None);
@@ -206,15 +223,15 @@ async fn unreadable_rows_report_one_gap_and_a_bad_control_event_fails_only_its_b
         for binding in [&first, &other] {
             producers.bind(AgentProducerBindRequest { binding: binding.clone(), chat_id: "synthetic".into() }, None).await.unwrap();
         }
-        let off_throwing = producers.subscribe_for_test(Rc::new(|_| Err("synthetic listener failure".into())));
+        let off_throwing = Subscription::new(producers.subscribe(Rc::new(|_| Err("synthetic listener failure".into()))));
         let received = Rc::new(RefCell::new(Vec::new()));
-        let off = producers.subscribe_for_test(Rc::new({
+        let off = Subscription::new(producers.subscribe(Rc::new({
             let received = received.clone();
             move |notification| {
                 received.borrow_mut().push((notification.binding.id, parse(&serde_json::to_string(&notification.event)?)?));
                 Ok(())
             }
-        }));
+        })));
         for (seq, kind) in [(1, "unknown-message"), (2, "constructor")] {
             feed(&producers, &first, &json!({"type":"rows","rows":[{"message":{"type":kind}}]}), seq, &active);
         }
