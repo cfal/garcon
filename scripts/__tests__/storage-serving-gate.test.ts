@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from 'bun:test';
 import { scoreServingPair } from '../storage-serving-gate.js';
-import { ledgerLifecycleInventory, lifecycleHoldKind, lifecycleVariants } from '../storage-serving-inventory.js';
+import { ledgerLifecycleInventory, lifecycleHoldKind, lifecycleVariants, verifyStorageReportInventory } from '../storage-serving-inventory.js';
 
 const kinds = ['cold_open', 'full_checkpoint', 'eviction_close', 'explicit_close', 'bulk_stage', 'warm_writer'];
 const families = ['auth', 'ping', 'append'] as const;
@@ -72,7 +76,7 @@ function score(plant?: Plant, stockWarm = false) {
   return scoreServingPair(fixture('linux', plant, stockWarm), fixture('windows', undefined, stockWarm));
 }
 
-const cold = ({ kind, held }: Parameters<Plant>[0]) => kind === 'cold_open' && held;
+const cold = ({ kind, held }: Pick<Parameters<Plant>[0], 'kind' | 'held'>) => kind === 'cold_open' && held;
 
 test('requires complete passing witnesses on Linux and Windows', () => {
   expect(score().pass).toBe(true);
@@ -268,9 +272,9 @@ test('an HTTP acknowledgement before unlock cannot hide behind a later durable r
 
 const decisionInventory = ledgerLifecycleInventory();
 
-function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Plant) {
+function lifecycleFixture(os: string, inventory = decisionInventory, plant?: Plant, stockWarm = true) {
   const report = fixture(os, sample => plant?.(sample) ?? (sample.held && inventory.expectedInline.includes(sample.kind)
-    ? { completedUs: sample.release + 1000 } : undefined), true, inventory.kinds);
+    ? { completedUs: sample.release + 1000 } : undefined), stockWarm, inventory.kinds);
   const held_io = report.held_io.map(trial => {
     const scenarios = lifecycleVariants(trial.kind, inventory);
     const variants = Object.keys(scenarios?.holds ?? {});
@@ -490,4 +494,146 @@ test('a late activity reader join does not extend the pre-release serving window
   const cell = score.results[0]!.cells.find(cell => cell.kind === 'Handoff FULL' && cell.held)!;
   expect(cell.probes.every(probe => probe.missingBeforeRelease.includes(1))).toBe(true);
   expect(score.lifecyclePass).toBe(false);
+});
+
+const warmHeld = ({ kind, held }: { kind: string; held: boolean }) => kind === 'warm_writer' && held;
+
+function optionAFixture(os: string, inverse = false, plant?: Plant) {
+  const report = lifecycleFixture(os, decisionInventory, sample =>
+    plant?.(sample) ?? (inverse && warmHeld(sample) ? { completedUs: sample.release + 1000 } : undefined), false);
+  const held_io = report.held_io.map(trial => {
+    const lock = trial.warmWriterLock;
+    const forced = trial.held && inverse;
+    if (trial.kind === 'warm_writer') {
+      trial.writerSettings!.busyTimeoutMs = forced ? 5000 : 0;
+      trial.writerSettings!.autoCheckpointPages = 0;
+      Object.assign(trial.sqlite, {
+        enteredOnLoop: true, forcedInline: forced, success: !trial.held || forced,
+        completedUs: forced ? trial.releasedUs + 20 : trial.enteredUs + 1000,
+      });
+    }
+    return { ...trial, warmWriterLock: lock && { ...lock, committedOrdinal: forced ? 2 : 1, status: forced ? 200 : 422,
+      errorCode: forced ? undefined : 'TRANSCRIPT_UNAVAILABLE', priorRowsReadable: forced ? undefined : true } };
+  });
+  return { ...report, held_io, optionAWarmWriter: true, inlineControl: inverse ? 'warm_writer' : null };
+}
+
+function withWarmInventory<T>(report: T) {
+  return { ...report, warm_latency: [1, 8, 64].flatMap(sockets => [1, 2, 3].map(round => {
+    const rows = sockets === 64 ? 1000 : 2000;
+    return { sockets, round, rows, socketDeliveries: sockets * rows, samplesUs: Array(rows).fill([1, 2, 3, 4]) };
+  })), warm_read: { samplesUs: Array(1000).fill(1) },
+  memory: { unit: 'bytes', idleAfterWarmup: { rssBytes: 1 }, loadedPeakRssBytes: 2 } };
+}
+
+test('Option A credits every cell only with fast contention refusal and healthy serving', () => {
+  const linux = optionAFixture('linux');
+  const windows = optionAFixture('windows');
+  for (const report of [linux, windows]) verifyStorageReportInventory(withWarmInventory(report), decisionInventory);
+  const score = scoreServingPair(linux, windows, false, null, decisionInventory, true);
+  expect(score).toMatchObject({ pass: true, lifecyclePass: true });
+  for (const result of score.results) {
+    expect(result.cells).toHaveLength(24);
+    expect(result.cells.every(cell => cell.pass && cell.expectedRed === null)).toBe(true);
+    expect(result.cells.reduce((total, cell) => total + cell.probes[0]!.trials.length, 0)).toBe(156);
+  }
+});
+
+test.each([
+  ['blocked SQLite', 'completion', trial => { trial.sqlite.completedUs = trial.releasedUs; }],
+  ['successful SQLite', 'completion', trial => { trial.sqlite.success = true; }],
+  ['wrong thread', 'completion', trial => { trial.sqlite.enteredOnLoop = false; }],
+  ['HTTP 200', 'outcome', trial => { trial.warmWriterLock!.status = 200; }],
+  ['committed ordinal 2', 'outcome', trial => { trial.warmWriterLock!.committedOrdinal = 2; }],
+  ['wrong error code', 'outcome', trial => { trial.warmWriterLock!.errorCode = 'OTHER'; }],
+  ['unreadable prior rows', 'outcome', trial => { trial.warmWriterLock!.priorRowsReadable = false; }],
+  ['early durable read', 'durable verification', trial => { trial.warmWriterLock!.verifiedUs = trial.unlockCompletedUs - 1; }],
+  ['nonzero busy timeout', 'settings', trial => { trial.writerSettings!.busyTimeoutMs = 1; }],
+  ['autocheckpoint enabled', 'settings', trial => { trial.writerSettings!.autoCheckpointPages = 1000; }],
+] satisfies [string, string, (trial: ReturnType<typeof optionAFixture>['held_io'][number]) => void][])(
+  'Option A rejects %s in inventory and scoring', (_label, message, plant) => {
+    const windows = optionAFixture('windows');
+    plant(windows.held_io.find(warmHeld)!);
+    expect(() => verifyStorageReportInventory(withWarmInventory(windows), decisionInventory)).toThrow(message);
+    expect(() => scoreServingPair(optionAFixture('linux'), windows, false, null, decisionInventory, true)).toThrow(message);
+  },
+);
+
+test('Option A does not excuse probes blocked by a fast-failing writer', () => {
+  const windows = optionAFixture('windows', false, sample => warmHeld(sample) && sample.trial === 1
+    ? { completedUs: sample.release + 1000 } : undefined);
+  const score = scoreServingPair(optionAFixture('linux'), windows, false, null, decisionInventory, true);
+  expect(score).toMatchObject({ pass: false, lifecyclePass: false });
+  expect(score.results[1]!.cells.find(warmHeld)).toMatchObject({ pass: false, accepted: false, expectedRed: null });
+});
+
+test('only a fully recovering warm writer inverse verifies, and it does not credit the raw red', () => {
+  const run = (windows = optionAFixture('windows', true)) =>
+    scoreServingPair(optionAFixture('linux', true), windows, false, 'warm_writer', decisionInventory, true);
+  verifyStorageReportInventory(withWarmInventory(optionAFixture('linux', true)), decisionInventory);
+  expect(run()).toMatchObject({ pass: false, lifecyclePass: false, inlineControl: { kind: 'warm_writer', verified: true } });
+  const lost = optionAFixture('windows', true, sample => warmHeld(sample) && sample.trial === 1 && sample.index === 0 &&
+    sample.family === 'ping' ? { completedUs: null } : undefined);
+  expect(run(lost).inlineControl?.verified).toBe(false);
+  const otherSlow = optionAFixture('windows', true, sample => sample.kind === 'Handoff FULL' && !sample.held &&
+    sample.trial === 1 && sample.index === 0 && sample.family === 'auth'
+    ? { completedUs: sample.scheduledUs + 25_000 } : undefined);
+  expect(run(otherSlow).inlineControl?.verified).toBe(false);
+  const windows = optionAFixture('windows', true);
+  const held = windows.held_io.find(warmHeld)!;
+  held.sqlite.forcedInline = false;
+  expect(() => run(windows)).toThrow('completion');
+  held.sqlite.forcedInline = true;
+  held.writerSettings!.busyTimeoutMs = 0;
+  expect(() => run(windows)).toThrow('settings');
+});
+
+test('warm writer controls require matched Option A policies and the full inventory', () => {
+  const phase2 = lifecycleFixture('windows');
+  expect(() => scoreServingPair(optionAFixture('linux', true), phase2, false, 'warm_writer', decisionInventory))
+    .toThrow('different warm writer policies');
+  expect(() => scoreServingPair(lifecycleFixture('linux'), phase2, false, 'warm_writer', decisionInventory))
+    .toThrow('expected an integrated inline control kind');
+  expect(() => scoreServingPair(optionAFixture('linux'), optionAFixture('windows'), false, null, ledgerLifecycleInventory(['open-probe'])))
+    .toThrow('complete ledger lifecycle inventory');
+});
+
+test('the Option A CLI requires the new policy while the Phase 2 CLI keeps its stock red', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'option-a-serving-'));
+  const paths = ['linux', 'windows'].map(os => join(scratch, `${os}.json`));
+  const run = (...flags: string[]) => Bun.spawnSync([process.execPath,
+    fileURLToPath(new URL('../storage-serving-gate.ts', import.meta.url)), '--ledger-lifecycle', ...flags, ...paths]);
+  const writePair = async (make: (os: string) => unknown) => {
+    for (const [index, os] of ['linux', 'windows'].entries()) {
+      await Bun.write(paths[index]!, JSON.stringify(make(os)));
+    }
+  };
+  try {
+    await writePair(os => withWarmInventory(lifecycleFixture(os)));
+    const old = run('--lifecycle');
+    expect(old.exitCode).toBe(0);
+    expect(JSON.parse(old.stdout.toString())).toMatchObject({ pass: false, lifecyclePass: true });
+    const strict = run('--option-a');
+    expect(strict.exitCode).toBe(1);
+    expect(strict.stderr.toString()).toContain('Option A requires optionAWarmWriter: true on both reports');
+
+    await writePair(os => withWarmInventory(optionAFixture(os)));
+    const positive = run('--option-a');
+    expect(positive.exitCode).toBe(0);
+    expect(JSON.parse(positive.stdout.toString())).toMatchObject({ pass: true, lifecyclePass: true });
+
+    await writePair(os => withWarmInventory(optionAFixture(os, true)));
+    const inverse = run('--option-a', '--inline-control', 'warm_writer');
+    expect(inverse.exitCode).toBe(0);
+    expect(JSON.parse(inverse.stdout.toString())).toMatchObject({ pass: false, inlineControl: { verified: true } });
+
+    await writePair(os => withWarmInventory(optionAFixture(os, true, sample =>
+      os === 'windows' && warmHeld(sample) && sample.family === 'ping' && sample.trial === 1 && sample.index === 0
+        ? { completedUs: null } : undefined)));
+    const incomplete = run('--option-a', '--inline-control', 'warm_writer');
+    expect(incomplete.exitCode).toBe(1);
+    expect(JSON.parse(incomplete.stdout.toString())).toMatchObject({ pass: false, inlineControl: { verified: false } });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

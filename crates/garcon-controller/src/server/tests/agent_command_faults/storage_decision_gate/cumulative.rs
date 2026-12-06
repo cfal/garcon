@@ -42,9 +42,7 @@ fn validate_selection(stops: &str, inline: &str) -> Result<(), &'static str> {
             );
         }
     }
-    if !inline.is_empty()
-        && (!CELLS.contains(&inline) || matches!(inline, "warm_writer" | "rows_after"))
-    {
+    if !inline.is_empty() && (!CELLS.contains(&inline) || inline == "rows_after") {
         return Err(
             "GARCON_GATE_LIFECYCLE_INLINE_CONTROL must name one integrated inline control cell",
         );
@@ -209,6 +207,7 @@ async fn capture_callbacks(
 #[test]
 fn lifecycle_selection_requires_all_stops_and_one_supported_control() {
     assert_eq!(validate_selection("all", ""), Ok(()));
+    assert_eq!(validate_selection("all", "warm_writer"), Ok(()));
     assert_eq!(
         validate_selection(
             &STOPS.iter().rev().copied().collect::<Vec<_>>().join(","),
@@ -221,12 +220,7 @@ fn lifecycle_selection_requires_all_stops_and_one_supported_control() {
     }
     let duplicate = STOPS[1..].join(",") + ",physical-close";
     assert!(validate_selection(&duplicate, "").is_err());
-    for invalid in [
-        "unexpected",
-        "warm_writer",
-        "rows_after",
-        "Idle eviction,Handoff FULL",
-    ] {
+    for invalid in ["unexpected", "rows_after", "Idle eviction,Handoff FULL"] {
         assert!(validate_selection("all", invalid).is_err());
     }
 }

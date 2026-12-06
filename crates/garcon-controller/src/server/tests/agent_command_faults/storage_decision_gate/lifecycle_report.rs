@@ -49,7 +49,7 @@ impl LifecycleCapture {
             output,
             recorder: gate.recorder,
             artifact: json!({"schemaVersion": 1, "metadata": metadata(gate.root), "ledgerLifecycleGate": true,
-                "releaseBoundary": "before-unlock", "complete": false,
+                "optionAWarmWriter": true, "releaseBoundary": "before-unlock", "complete": false,
                 "inlineControl": std::env::var("GARCON_GATE_LIFECYCLE_INLINE_CONTROL").ok().filter(|name| !name.is_empty()),
                 "healthyProbe": {"chatId": HEALTHY_CHAT, "viewId": healthy_view},
                 "held_io": [], "warm_latency": [], "warm_read": null, "memory": null}),
