@@ -103,7 +103,7 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     for (const label of ['Local', 'Integration worker']) {
       await fixture.page.waitForFunction((name) => {
         const section = document.querySelector(`section[aria-label="${name}"]`);
-        return section?.textContent?.includes('Claude OAuth') && section.textContent.includes('OpenAI OAuth');
+        return ['Claude OAuth', 'OpenAI OAuth', 'Antigravity'].every(agent => section?.textContent?.includes(agent));
       }, {}, label);
     }
     expect(await fixture.page.$$eval('[role="dialog"] select', elements => elements.length)).toBe(0);

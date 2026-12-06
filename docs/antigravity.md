@@ -12,7 +12,7 @@ Gemini models remain separately reachable without an agent through the `gemini` 
 
 - `legacy/server-agents/common/src/acp/` owns the provider-neutral ACP client: the stdio JSON-RPC transport, the typed protocol subset, reconnect policy, and `AcpAgentRuntime`, which is shared by the Cursor and Antigravity integrations. Provider differences are expressed as an `AcpAgentPolicy` plus an `AcpEventConverter`.
 - `legacy/server-agents/antigravity/` owns the Antigravity policy: launch and authentication, model discovery, mode mapping, tool normalization, executor-error detection, login, and one-shot queries.
-- Core never branches on `antigravity`. The web layer adds only its label, provider color tokens, and its Settings card.
+- Core never branches on `antigravity`. The web layer adds only its label, provider color tokens, and its Settings card. The card is listed under Native Providers beside Claude and Codex: all three are first-party vendor CLIs whose account sign-in Garcon drives in-app, while the Other Agents tab holds harnesses that manage provider sign-in themselves.
 
 ## Why ACP
 

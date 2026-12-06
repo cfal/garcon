@@ -18,20 +18,26 @@ function authDouble(loginAgents: readonly string[]) {
 
 describe('OtherAgentsSection', () => {
 	it('offers in-app sign-in only for agents whose integration supports it', async () => {
-		const settingsAuth = authDouble(['antigravity']);
+		const settingsAuth = authDouble(['cursor']);
 		render(OtherAgentsSection, { settingsAuth });
 
 		const signIn = screen.getAllByRole('button', { name: 'Sign in' });
 		expect(signIn).toHaveLength(1);
 		await fireEvent.click(signIn[0]!);
-		expect(settingsAuth.handleLogin).toHaveBeenCalledWith('antigravity');
+		expect(settingsAuth.handleLogin).toHaveBeenCalledWith('cursor');
 	});
 
 	it('keeps CLI login instructions for agents without in-app sign-in', async () => {
 		render(OtherAgentsSection, { settingsAuth: authDouble([]) });
 
 		expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
-		await fireEvent.click(screen.getByText('Antigravity'));
-		expect(screen.getByText('agy acp --login')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Cursor'));
+		expect(screen.getByText('cursor-agent login')).toBeTruthy();
+	});
+
+	it('leaves Antigravity to Native Providers', () => {
+		render(OtherAgentsSection, { settingsAuth: authDouble([]) });
+
+		expect(screen.queryByText('Antigravity')).toBeNull();
 	});
 });

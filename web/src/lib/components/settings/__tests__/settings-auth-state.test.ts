@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { SettingsAuthState } from '../settings-auth-state.svelte.js';
-import OtherAgentsSection from '../OtherAgentsSection.svelte';
+import NativeAgentsSection from '../NativeAgentsSection.svelte';
 import {
 	completeAgentAuthLogin,
 	getAgentAuthLoginStatus,
@@ -74,7 +74,7 @@ describe('SettingsAuthState login lifecycle', () => {
 		vi.mocked(getAgentAuthLoginStatus).mockResolvedValue({ state: 'idle', running: false });
 		const settingsAuth = new SettingsAuthState(createModelCatalog(['antigravity']));
 		const cleanup = settingsAuth.initialize();
-		render(OtherAgentsSection, { settingsAuth });
+		render(NativeAgentsSection, { settingsAuth });
 		await vi.waitFor(() => expect(settingsAuth.authFor('antigravity').loading).toBe(false));
 		expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: /Antigravity/ }));
@@ -149,7 +149,7 @@ describe('SettingsAuthState login lifecycle', () => {
 			});
 		const settingsAuth = new SettingsAuthState(catalog);
 		const cleanup = settingsAuth.initialize();
-		const view = render(OtherAgentsSection, { settingsAuth });
+		const view = render(NativeAgentsSection, { settingsAuth });
 		await vi.waitFor(() => expect(catalog.isValidated).toBe(true));
 		const preLoginRefresh = catalog.forceRefresh();
 		await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -227,7 +227,7 @@ describe('SettingsAuthState login lifecycle', () => {
 		vi.mocked(getAgentAuthLoginStatus).mockResolvedValue({ state: 'running', running: true, completionPending: false, sessionId: SESSION_ID, deviceAuth: login });
 		const settingsAuth = new SettingsAuthState(catalog);
 		const cleanup = settingsAuth.initialize();
-		render(OtherAgentsSection, { settingsAuth });
+		render(NativeAgentsSection, { settingsAuth });
 		await vi.waitFor(() => expect(settingsAuth.authFor('antigravity').loading).toBe(false));
 		await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'synthetic-code' } });
