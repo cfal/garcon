@@ -45,7 +45,9 @@ use crate::{
         AcceptedInputCoordinator, AcceptedInputDeps, AcceptedInputHandler, AcceptedSteerDelivery,
         aggregate_failure,
     },
-    accepted_input_transcript::{AcceptedInputTranscript, AcceptedInputTranscriptPort},
+    accepted_input_transcript::{
+        AcceptedInputTranscript, AcceptedInputTranscriptPort, QueuedInputTranscriptResult,
+    },
     chat_execution_control_operations::{
         ChatExecutionControlOperations, ChatExecutionControlOperationsHost,
         QueueEntryMutationResult, QueueMoveResult, read_execution_control,
@@ -2295,6 +2297,19 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<bool> {
         self.owner()?.input_transcript.register_queued(
+            chat,
+            content,
+            &UserInputAdmissionOptions::from_run_options(options, None),
+        )
+    }
+
+    fn register_queued_with_view(
+        &self,
+        chat: &str,
+        content: &str,
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
+        self.owner()?.input_transcript.register_queued_with_view(
             chat,
             content,
             &UserInputAdmissionOptions::from_run_options(options, None),

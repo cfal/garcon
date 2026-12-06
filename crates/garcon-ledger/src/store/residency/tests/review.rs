@@ -17,6 +17,56 @@ fn open_flight(store: &TranscriptLedgerStore, key: &LedgerKey) -> OpenFlight {
 }
 
 #[tokio::test]
+async fn a_matching_duplicate_open_closes_stale_writer_without_stranding_the_slot() {
+    managed(async |_, store| {
+        let key = store.register_chat_key("target").unwrap();
+        drop(store.ensure_open_pinned(&key).await.unwrap());
+        let (writer, pins) = {
+            let mut state = store.state.borrow_mut();
+            let writer = state.connections.entries.shift_remove("target").unwrap();
+            let pins = state
+                .connections
+                .managed_mut()
+                .unwrap()
+                .slot_mut(&key)
+                .unwrap()
+                .pins
+                .take()
+                .unwrap();
+            (writer, pins)
+        };
+        let mut acquire = Box::pin(store.ensure_open_pinned(&key));
+        assert!(poll!(acquire.as_mut()).is_pending());
+        let rejected = open_flight(&store, &key);
+        {
+            // Simulate a writer already published when this ticket completes.
+            let mut state = store.state.borrow_mut();
+            state.connections.entries.insert("target".into(), writer);
+            state
+                .connections
+                .managed_mut()
+                .unwrap()
+                .slot_mut(&key)
+                .unwrap()
+                .pins = Some(pins);
+        }
+        assert!(matches!(rejected.settled().await, FlightResult::Stale));
+        {
+            let state = store.state.borrow();
+            let slot = state.connections.managed().unwrap().slot(&key).unwrap();
+            assert!(
+                slot.opening.is_none(),
+                "a settled duplicate must not leave a logical open"
+            );
+            assert!(slot.pending_rejected_open().is_none());
+        }
+        drop(acquire.await.unwrap());
+        store.close_managed_chat(&key).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_abandoned_open_waits_for_close_and_reopens_the_same_incarnation() {
     managed(async |root, store| {
         let key = store.register_chat_key("target").unwrap();
@@ -95,7 +145,7 @@ async fn reset_reclaims_a_prospect_after_a_failed_release_is_physically_closed()
         let reset = store.begin_ledger_drain(DrainMode::Reset).unwrap();
         store.wait_for_ledger_transfers(&reset).await.unwrap();
         let keys = store.ledger_drain_keys(&reset).unwrap();
-        assert_eq!(keys, [key.clone()]);
+        assert_eq!(keys, std::slice::from_ref(&key));
         {
             let state = store.state.borrow();
             let cache = &state.connections;

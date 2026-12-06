@@ -13,7 +13,6 @@ use super::{
 const CELL: &str = "warm_writer";
 const APPEND_ID: &str = "held-warm-append-a";
 
-#[allow(dead_code, reason = "registered by the cumulative lifecycle capture")]
 pub(super) async fn capture(gate: &Gate<'_>, healthy_view: &str, capture: &mut LifecycleCapture) {
     run(gate, healthy_view, |trial| capture.save_trial(trial)).await;
 }

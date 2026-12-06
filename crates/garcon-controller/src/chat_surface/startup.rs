@@ -342,7 +342,6 @@ pub(crate) async fn start_chat_surface(
             artifacts.close().await;
             opened.carryover.close();
             opened.carryover.drain().await;
-            close_startup_ledger(&opened.storage.transcript.service, logger.as_ref()).await;
             close_startup_metadata(
                 &opened.metadata,
                 #[cfg(test)]
@@ -486,7 +485,6 @@ pub(crate) async fn start_chat_surface(
                 execution.manager.dispose().await,
                 logger.as_ref(),
             );
-            close_startup_ledger(&ledger, logger.as_ref()).await;
             close_startup_metadata(
                 &opened.metadata,
                 #[cfg(test)]
@@ -773,19 +771,13 @@ async fn open_chat_stores(
     )
     .await;
     ownership_transcript.bootstrap_chats.borrow_mut().take();
-    let ownership = match ownership {
-        Ok(ownership) => ownership,
-        Err(error) => {
-            close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
-            return Err(error);
-        }
-    };
+    // Ledger retirement stays with LedgerRetirement, which the startup cleanup drains.
+    let ownership = ownership?;
     let carryover_lifecycle =
         match CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await {
             Ok(carryover) => carryover,
             Err(error) => {
                 drain_startup_ownership(&ownership, logger.as_ref()).await;
-                close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
                 return Err(error.into());
             }
         };
@@ -803,7 +795,6 @@ async fn open_chat_stores(
         Err(error) => {
             carryover_lifecycle.close();
             drain_startup_ownership(&ownership, logger.as_ref()).await;
-            close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
             return Err(error);
         }
     };
@@ -818,13 +809,6 @@ async fn open_chat_stores(
         metadata_source,
         chat_mutation_lock,
     })
-}
-
-async fn close_startup_ledger(ledger: &TranscriptLedgerService, logger: &dyn Logger) {
-    if !ledger.has_managed_lifecycle() {
-        record_error(&mut None, ledger.close_for_shutdown(), logger);
-        ledger.wait_for_trash_removals().await;
-    }
 }
 
 async fn close_startup_metadata(
@@ -1020,7 +1004,14 @@ impl StartedChatSurface {
                 result = flushed;
             }
         }
-        ledger.wait_for_trash_removals().await;
+        if ledger.has_managed_lifecycle() {
+            ledger.wait_for_trash_removals().await;
+        } else if let Err(error) = ledger.drain_unmanaged_for_shutdown().await
+            && result.is_ok()
+        {
+            // LedgerRetirement owns this drain when the controller shuts down.
+            result = Err(error);
+        }
         for owner in persistence {
             owner.wait().await;
         }
@@ -1086,13 +1077,6 @@ impl StartedChatSurface {
                         .dispose_after_mutation_drain(),
                 ),
                 Box::pin(async {
-                    if self.ledger.has_managed_lifecycle() {
-                        Ok(())
-                    } else {
-                        self.ledger.close_for_shutdown()
-                    }
-                }),
-                Box::pin(async {
                     let deadline = tokio::time::Instant::now() + timeout;
                     let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
                     let metadata = self.metadata.clone();
@@ -1144,10 +1128,6 @@ impl StartedChatSurface {
 
     pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 2] {
         [self.artifacts.persistence(), self.ownership.persistence()]
-    }
-
-    pub(crate) fn ledger(&self) -> Rc<TranscriptLedgerService> {
-        self.ledger.clone()
     }
 
     async fn drain_command_producers(&self) -> ExecutorResult<()> {

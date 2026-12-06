@@ -26,6 +26,7 @@ use garcon_js::clock::ManualClock;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowDraft, LedgerUserInputDetail},
     errors::TranscriptSinkClosedError,
+    producer_lease::ProducerLease,
     service::TranscriptLedgerServiceOptions,
     store::TranscriptLedgerStoreOptions,
 };
@@ -116,6 +117,8 @@ struct Runtime {
     reopen_started: Notify,
     committed: Notify,
     journal_writer: Rc<JournalWriter>,
+    managed_ledger: Option<Rc<TranscriptLedgerService>>,
+    producer: RefCell<Option<Rc<ProducerLease>>>,
 }
 
 #[derive(Default)]
@@ -134,7 +137,7 @@ impl OwnershipJournalWriter for JournalWriter {
         path: &Path,
         journal: &AgentOwnershipJournalFileV5,
     ) -> Result<(), RegistryWriteFailure> {
-        let should_fail = 'check: {
+        let discharge = 'check: {
             let mut discharge = self.discharge.borrow_mut();
             if let Some((id, failures)) = discharge.as_mut() {
                 let document = serde_json::to_value(journal).unwrap();
@@ -148,23 +151,26 @@ impl OwnershipJournalWriter for JournalWriter {
                         .set(self.discharge_attempts.get() + 1);
                     if *failures > 0 {
                         *failures -= 1;
-                        break 'check true;
+                        break 'check Some(true);
                     }
                     *discharge = None;
+                    break 'check Some(false);
                 }
             }
-            false
+            None
         };
-        if should_fail {
+        if let Some(should_fail) = discharge {
             let hold = self.hold_discharge.take();
             if let Some(hold) = hold {
                 self.discharge_held.notify_one();
                 hold.await.unwrap();
             }
-            return Err(RegistryWriteFailure {
-                renamed: false,
-                cause: std::io::Error::other("Synthetic journal write failure").into(),
-            });
+            if should_fail {
+                return Err(RegistryWriteFailure {
+                    renamed: false,
+                    cause: std::io::Error::other("Synthetic journal write failure").into(),
+                });
+            }
         }
         OwnershipJournalWriter::write(&self.disk, path, journal).await
     }
@@ -200,6 +206,10 @@ impl HandoffRuntimePorts for Runtime {
             self.reopen_failures.set(self.reopen_failures.get() - 1);
             return Err("Synthetic producer reopen failure".into());
         }
+        if let Some(ledger) = &self.managed_ledger {
+            self.producer
+                .replace(Some(ledger.open_producer(chat, "codex")?));
+        }
         Ok(())
     }
     async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
@@ -209,17 +219,25 @@ impl HandoffRuntimePorts for Runtime {
 }
 
 async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
+    service_with_residency(root, false).await
+}
+
+async fn service_with_residency(
+    root: &Path,
+    managed: bool,
+) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
     let clock = Rc::new(ManualClock::new(1_795_856_400_000));
-    let store = Rc::new(
-        TranscriptLedgerStore::new(
-            root.join("ledger").to_str().unwrap(),
-            TranscriptLedgerStoreOptions {
-                now: Some(Rc::new(|| Ok(AT.into()))),
-                ..Default::default()
-            },
-        )
-        .unwrap(),
-    );
+    let root_ledger = root.join("ledger");
+    let path = root_ledger.to_str().unwrap();
+    let options = TranscriptLedgerStoreOptions {
+        now: Some(Rc::new(|| Ok(AT.into()))),
+        ..Default::default()
+    };
+    let store = Rc::new(if managed {
+        TranscriptLedgerStore::new_managed(path, options).unwrap()
+    } else {
+        TranscriptLedgerStore::new(path, options).unwrap()
+    });
     let registry = ChatRegistry::open(root).await.unwrap();
     let journal_writer = Rc::new(JournalWriter::default());
     let ownership = AgentOwnershipJournal::open(
@@ -280,6 +298,8 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         reopen_started: Notify::new(),
         committed: Notify::new(),
         journal_writer,
+        managed_ledger: managed.then(|| ledger.clone()),
+        producer: RefCell::default(),
     });
     (
         AgentHandoffService::new(AgentHandoffOptions {
@@ -313,6 +333,31 @@ async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
 }
 
 async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent {
+    add_source(svc, chat).await;
+    svc.deps
+        .ownership
+        .decide_handoff(DecideHandoff {
+            operation_id: operation_id(chat, "fixture"),
+            client_request_id: "fixture".into(),
+            submitted_target_hash: "a".repeat(64),
+            chat_id: chat.into(),
+            source: HandoffSource {
+                executor_id: OptionalNullable::ABSENT,
+                agent_id: "codex".into(),
+                agent_ownership_epoch: "source-epoch".into(),
+            },
+            target: target(),
+            target_agent_ownership_epoch: "target-epoch".into(),
+            watermark: JournalWatermark {
+                view_id: VIEW.into(),
+                ordinal: 1,
+            },
+        })
+        .await
+        .unwrap()
+}
+
+async fn add_source(svc: &AgentHandoffService, chat: &str) {
     let mut entry = NewChatRegistryEntry::new(
         parse_chat_id(&json!(chat)).unwrap(),
         "codex".into(),
@@ -327,6 +372,12 @@ async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent 
     entry.entry.agent_session_id = Some("source-native".into());
     svc.deps.registry.add_chat(entry).unwrap();
     svc.deps.registry.flush().await.unwrap();
+    let _pin = if svc.deps.store.uses_managed_residency() {
+        let key = svc.deps.store.register_chat_key(chat).unwrap();
+        Some(svc.deps.store.ensure_open_pinned(&key).await.unwrap())
+    } else {
+        None
+    };
     svc.deps
         .store
         .initialize_current_view(
@@ -338,42 +389,231 @@ async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent 
             },
         )
         .unwrap();
-    svc.deps
-        .ownership
-        .decide_handoff(DecideHandoff {
-            operation_id: operation_id(chat, "fixture"),
+}
+
+fn target() -> ResolvedAgentHandoffTarget {
+    ResolvedAgentHandoffTarget {
+        executor_id: OptionalNullable::some(EXECUTOR.into()),
+        project_path: Some("/target".into()),
+        agent_id: "codex".into(),
+        model: "target-model".into(),
+        api_provider_id: None,
+        model_endpoint_id: None,
+        model_protocol: None,
+        permission_mode: PermissionMode::Default,
+        thinking_mode: ThinkingMode::None,
+        agent_settings: AgentSettingsEnvelope {
+            owner_id: "codex".into(),
+            schema_version: 1,
+            values: json!({}).into(),
+        },
+    }
+}
+
+fn managed_preparation(service: &Rc<AgentHandoffService>) -> HandoffPreparation {
+    let request = parse_agent_handoff_command_request(&json!({
+        "chatId": CHAT, "clientRequestId": "fixture",
+        "handoff": {
+            "target": {"agentId": "codex", "executorId": EXECUTOR, "projectPath": "/target", "model": "target-model"},
+            "expectedAgentOwnershipEpoch": "source-epoch"
+        }
+    })).unwrap();
+    HandoffPreparation {
+        service: service.clone(),
+        operation_id: operation_id(CHAT, "fixture"),
+        submitted_target_hash: "a".repeat(64),
+        input: HandoffPreparationInput {
+            chat_id: CHAT.into(),
             client_request_id: "fixture".into(),
-            submitted_target_hash: "a".repeat(64),
-            chat_id: chat.into(),
-            source: HandoffSource {
-                executor_id: OptionalNullable::ABSENT,
-                agent_id: "codex".into(),
-                agent_ownership_epoch: "source-epoch".into(),
-            },
-            target: ResolvedAgentHandoffTarget {
-                executor_id: OptionalNullable::some(EXECUTOR.into()),
-                project_path: Some("/target".into()),
-                agent_id: "codex".into(),
-                model: "target-model".into(),
-                api_provider_id: None,
-                model_endpoint_id: None,
-                model_protocol: None,
-                permission_mode: PermissionMode::Default,
-                thinking_mode: ThinkingMode::None,
-                agent_settings: AgentSettingsEnvelope {
-                    owner_id: "codex".into(),
-                    schema_version: 1,
-                    values: json!({}).into(),
-                },
-            },
-            target_agent_ownership_epoch: "target-epoch".into(),
-            watermark: JournalWatermark {
-                view_id: VIEW.into(),
-                ordinal: 1,
-            },
-        })
-        .await
+            handoff: request.handoff,
+            source: service.deps.registry.get_chat(CHAT).unwrap(),
+            target: target(),
+            command: None,
+            guard_decision: None,
+        },
+    }
+}
+
+async fn evict_source(service: &AgentHandoffService) -> LedgerKey {
+    let store = &service.deps.store;
+    let key = store.capture_chat_key(CHAT).unwrap();
+    store.evict_if_idle(&key).await.unwrap();
+    assert_eq!(
+        store.pin_installed(&key).err().unwrap().downcast_ref(),
+        Some(&LedgerAdmissionError::NotInstalled)
+    );
+    key
+}
+
+fn assert_producer_publishes(service: &AgentHandoffService, runtime: &Runtime, ordinal: u64) {
+    runtime
+        .producer
+        .borrow()
+        .as_ref()
         .unwrap()
+        .sink()
+        .publish(AgentProducerEvent::Rows {
+            rows: vec![AgentProducedRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    timestamp: AT.into(),
+                    content: "Synthetic output after reopening".into(),
+                    questions: None,
+                }),
+                provider_meta: None,
+            }],
+        })
+        .unwrap();
+    assert_eq!(
+        service.deps.store.high_watermark(CHAT).unwrap().ordinal,
+        ordinal
+    );
+}
+
+#[tokio::test]
+async fn managed_handoff_rollback_preserves_the_primary_error_and_reopens_an_evicted_source() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, runtime) = service_with_residency(root.path(), true).await;
+            add_source(&service, CHAT).await;
+            let original = service.deps.ledger.open_producer(CHAT, "codex").unwrap();
+            service.deps.ledger.close_producer(CHAT).unwrap();
+            assert!(original.closed());
+            let key = evict_source(&service).await;
+            let preparation = managed_preparation(&service);
+            let primary = "synthetic primary handoff failure";
+
+            runtime.reopen_failures.set(1);
+            let error = preparation
+                .rollback_closed_producer(ClosedProducer::Managed(key.clone()), primary.into())
+                .await;
+            assert_eq!(error.to_string(), primary);
+            assert!(runtime.producer.borrow().is_none());
+
+            evict_source(&service).await;
+            let error = preparation
+                .rollback_closed_producer(ClosedProducer::Managed(key), primary.into())
+                .await;
+            assert_eq!(error.to_string(), primary);
+            assert_producer_publishes(&service, &runtime, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_background_producer_recovery_reopens_an_evicted_writer() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, runtime) = service_with_residency(root.path(), true).await;
+            let intent = decide(&service).await;
+            service.apply_ledger_boundary(&intent).await.unwrap();
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+            evict_source(&service).await;
+
+            let recovery = service.ensure_recovery(intent, RecoveryStep::Producer);
+            service.recover(recovery, 0).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+            assert_producer_publishes(&service, &runtime, 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_complete_pending_reopens_the_writer_evicted_during_journal_flush() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, runtime) = service_with_residency(root.path(), true).await;
+            let intent = decide(&service).await;
+            let writer = &runtime.journal_writer;
+            writer
+                .discharge
+                .replace(Some((intent.operation_id.clone(), 0)));
+            let (release, hold) = tokio::sync::oneshot::channel();
+            writer.hold_discharge.replace(Some(hold));
+
+            let preparation = managed_preparation(&service);
+            let token = CancellationToken::new();
+            let prepare = preparation.prepare(DirectInputPreparationContext {
+                signal: &token,
+                assert_admission_active: &|| Ok(()),
+            });
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(prepare, async {
+                    writer.discharge_held.notified().await;
+                    evict_source(&service).await;
+                    release.send(()).unwrap();
+                })
+            })
+            .await
+            .unwrap();
+            result.unwrap();
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+            assert_producer_publishes(&service, &runtime, 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_continuation_removes_a_failed_seed_before_retrying_the_same_chat_id() {
+    use crate::fork_chat::tests::{TARGET, assert_seed_batch_failure, seed_batch_failure_fixture};
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, _) = service_with_residency(root.path(), true).await;
+            let ledger_root = root.path().join("ledger");
+            let store = &service.deps.store;
+            seed_batch_failure_fixture(store, &ledger_root, CHAT, TARGET).await;
+
+            let ledgers = service
+                .reserve_continuation_ledgers(CHAT, TARGET)
+                .await
+                .unwrap()
+                .unwrap();
+            let error = service
+                .seed_continuation_ledger(CHAT, TARGET, Some(&ledgers), None)
+                .await
+                .unwrap_err();
+            assert_seed_batch_failure(error.as_ref());
+            assert!(!ledger_root.join(TARGET).exists());
+            drop(ledgers);
+
+            let ledgers = service
+                .reserve_continuation_ledgers(CHAT, TARGET)
+                .await
+                .unwrap()
+                .unwrap();
+            let (source, view) = service
+                .seed_continuation_ledger(CHAT, TARGET, Some(&ledgers), None)
+                .await
+                .unwrap();
+            assert_eq!(source.ordinal, 501);
+            let _pin = store
+                .probe_existing_pinned(ledgers.target.key())
+                .await
+                .unwrap()
+                .unwrap();
+            let target = store.high_watermark(TARGET).unwrap();
+            assert_eq!(target.view_id, view);
+            assert_eq!(target.ordinal, 501);
+        })
+        .await;
 }
 
 fn assert_recovered(service: &AgentHandoffService, boundary: u64) {

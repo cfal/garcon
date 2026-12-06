@@ -101,6 +101,12 @@ pub struct ForkChatInput<'a> {
     pub allow_handoff_fork: bool,
 }
 
+fn warn_seed_cleanup(chat: &str, error: &dyn Error) {
+    create_logger("chats:fork").warn(&format!(
+        "Failed to remove partially seeded fork {chat}: {error}"
+    ));
+}
+
 pub struct ForkedChat {
     pub source_chat_id: ChatId,
     pub chat_id: ChatId,
@@ -380,11 +386,17 @@ impl ForkChatService {
                 rows: &drafts,
             };
             let Some(target) = target.as_ref() else {
-                let seeded = self
+                let result = self
                     .ledger
                     .seed_current_view_unmanaged(target_chat_id, input)
-                    .await?;
-                return Ok((seeded, copied_rows));
+                    .await;
+                if result.is_err()
+                    && !self.registry.has_chat(target_chat_id)
+                    && let Err(cleanup) = self.ledger.delete_chat_unmanaged(target_chat_id)
+                {
+                    warn_seed_cleanup(target_chat_id, cleanup.as_ref());
+                }
+                return Ok((result?, copied_rows));
             };
             signal.check()?;
             if self.registry.has_chat(target_chat_id) {
@@ -405,8 +417,13 @@ impl ForkChatService {
             {
                 return Err(unavailable("Source transcript changed while forking").into());
             }
-            let seeded = self.ledger.seed_current_view(target.key(), input).await?;
-            Ok((seeded, copied_rows))
+            let result = self.ledger.seed_current_view(target.key(), input).await;
+            if result.is_err()
+                && let Err(cleanup) = self.ledger.delete_chat(target.key()).await
+            {
+                warn_seed_cleanup(target_chat_id, cleanup.as_ref());
+            }
+            Ok((result?, copied_rows))
         }
         .await;
         let (seeded, copied_rows) = match seed {

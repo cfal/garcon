@@ -106,6 +106,7 @@ impl Slot {
     fn transfers_pending(&self) -> bool {
         self.checkout.is_some()
             || self.opening.is_some()
+            || self.pending_rejected_open().is_some()
             || self.registration == Registration::Releasing
     }
 
@@ -297,7 +298,7 @@ impl TranscriptLedgerStore {
         ticket: &CheckoutTicket,
     ) -> LedgerResult<()> {
         loop {
-            let changed = {
+            let (changed, rejected) = {
                 let state = self.state.borrow();
                 let residency = state.connections.managed()?;
                 let slot = residency.slot(&ticket.key)?;
@@ -310,13 +311,23 @@ impl TranscriptLedgerStore {
                     if checkout.phase != CheckoutPhase::Reserved {
                         return Err(Admission::Retired.into());
                     }
-                    if !slot.pinned() && slot.opening.is_none() {
+                    if !slot.pinned()
+                        && slot.opening.is_none()
+                        && slot.pending_rejected_open().is_none()
+                    {
                         return Ok(());
                     }
                 }
-                residency.changed.clone()
+                (
+                    residency.changed.clone(),
+                    slot.pending_rejected_open().cloned(),
+                )
             };
-            changed.notified().await;
+            if let Some(flight) = rejected {
+                flight.settled().await;
+            } else {
+                changed.notified().await;
+            }
         }
     }
 
@@ -325,7 +336,10 @@ impl TranscriptLedgerStore {
         let residency = state.connections.managed_mut()?;
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(&ticket)?;
-        if checkout.phase != CheckoutPhase::Reserved {
+        if checkout.phase != CheckoutPhase::Reserved
+            && !(checkout.reason == CheckoutReason::StageBatch
+                && checkout.phase == (CheckoutPhase::Taken { has_entry: false }))
+        {
             return Err(Admission::Retired.into());
         }
         slot.deleting = checkout.was_deleting
@@ -357,7 +371,11 @@ impl TranscriptLedgerStore {
         let held = residency.opener.holds_failed_close(&ticket.key);
         let slot = residency.slot_mut(&ticket.key)?;
         let checkout = slot.checkout(ticket)?;
-        if checkout.phase != CheckoutPhase::Reserved || slot.pinned() || slot.opening.is_some() {
+        if checkout.phase != CheckoutPhase::Reserved
+            || slot.pinned()
+            || slot.opening.is_some()
+            || slot.pending_rejected_open().is_some()
+        {
             return Err(Admission::CheckoutBusy.into());
         }
         let chat_id = ticket.key.chat_id.as_ref();
@@ -374,6 +392,15 @@ impl TranscriptLedgerStore {
                     |failure| failure.fenced(chat_id),
                 ),
             ));
+        }
+        // An uninstalled open may have returned a second, refused handle.
+        // Closing only the installed writer is not proof that Delete can rename.
+        if checkout.reason == CheckoutReason::Delete
+            && held
+            && (cache.entries.contains_key(chat_id) || cache.failed_close.contains_key(chat_id))
+            && let Some(failure) = &slot.close_failure
+        {
+            return Err(CheckoutTakeFailure::Custody(failure.fenced(chat_id)));
         }
         if checkout.prior_close_refused {
             let failure = slot.close_failure.as_ref().ok_or(Admission::Retired)?;
@@ -463,7 +490,7 @@ impl TranscriptLedgerStore {
         Err(failure.fenced(chat_id))
     }
 
-    pub(in crate::store) fn finish_staging_return<T>(
+    pub(in crate::store) fn finish_fenced_return<T>(
         &self,
         ticket: CheckoutTicket,
         entry: ConnectionEntry,
@@ -506,6 +533,7 @@ impl TranscriptLedgerStore {
             return Err(Admission::Retired.into());
         }
         let epoch = residency.epoch;
+        let opener_still_holds = residency.opener.holds_failed_close(&ticket.key);
         let slot = residency.slot_mut(&ticket.key)?;
         let reason = slot.checkout(ticket)?.reason;
         let physical_attempt = outcome.is_some();
@@ -538,7 +566,11 @@ impl TranscriptLedgerStore {
             }
         };
         let mut prune_prospect = false;
-        if result.is_ok() && physical_attempt && reason == CheckoutReason::Close {
+        if result.is_ok()
+            && physical_attempt
+            && reason == CheckoutReason::Close
+            && !opener_still_holds
+        {
             slot.close_failure = None;
             if slot.rekey_after_close && !slot.deleting && !slot.close_unknown {
                 slot.rekey_after_close = false;
@@ -627,16 +659,27 @@ impl TranscriptLedgerStore {
         drain: &DrainTicket,
     ) -> LedgerResult<()> {
         loop {
-            let changed = {
+            let (changed, rejected) = {
                 let state = self.state.borrow();
                 let residency = state.connections.managed()?;
                 residency.check_drain(drain)?;
                 if !residency.slots.values().any(Slot::transfers_pending) {
                     return Ok(());
                 }
-                residency.changed.clone()
+                (
+                    residency.changed.clone(),
+                    residency
+                        .slots
+                        .values()
+                        .find_map(Slot::pending_rejected_open)
+                        .cloned(),
+                )
             };
-            changed.notified().await;
+            if let Some(flight) = rejected {
+                flight.settled().await;
+            } else {
+                changed.notified().await;
+            }
         }
     }
 
@@ -687,7 +730,10 @@ impl TranscriptLedgerStore {
             return self.finish_ledger_drain(drain, Err(error));
         }
         let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *state;
         let residency = cache.residency.as_mut().ok_or(Admission::Retired)?;
         residency.check_drain(&drain)?;
         let opener = &residency.opener;
@@ -714,10 +760,15 @@ impl TranscriptLedgerStore {
                     return true;
                 }
                 self.staging.abandon(chat_id);
+                if slot.registration != Registration::Registered {
+                    cache.open_failures.shift_remove(chat_id.as_ref());
+                    fences.delete(chat_id);
+                    return false;
+                }
                 slot.key.epoch = residency.epoch;
                 slot.mirror = ViewMirror::Unprobed;
                 slot.rekey_after_close = false;
-                slot.registration == Registration::Registered
+                true
             });
             residency.drain = Drain::Open;
         }

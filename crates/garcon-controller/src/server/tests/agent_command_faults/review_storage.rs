@@ -640,7 +640,14 @@ async fn controller_drop_joins_the_held_review_worker_with_retained_routes() {
                 reviews.references_api_provider("unreferenced"),
                 "retained handle did not fail closed"
             );
-            assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+            // The lease is released once the asynchronous ledger drain retires the store.
+            timeout(WAIT, async {
+                while workspace.join(WORKSPACE_LOCK_NAME).exists() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
             committed(&workspace);
             request.abort();
             let _ = request.await;

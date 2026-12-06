@@ -197,7 +197,6 @@ async fn executor_snapshot(client: &Client, executor: &str) -> Value {
         .clone()
 }
 
-#[allow(dead_code, reason = "the cumulative registry owns the paired trials")]
 pub(in super::super) async fn arm_remote<'a>(
     gate: &'a Gate<'_>,
     executable: &Path,

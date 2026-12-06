@@ -11,9 +11,13 @@ use garcon_base::{
     log::{Logger, ScopedLogger, create_logger},
     panic_containment::{contain_sync, defer},
 };
-use garcon_ledger::store::{LedgerKey, TranscriptLedgerStore, in_ledger_callback};
+use garcon_ledger::{
+    contracts::TranscriptViewId,
+    store::{LedgerKey, LedgerPin, TranscriptLedgerStore, in_ledger_callback},
+};
 
 use crate::{
+    accepted_input_transcript::QueuedInputTranscriptResult,
     chat_execution_control_operations::{
         ChatExecutionControlOperations, ControlChangeResult, DequeuedTurn, DequeuedTurnAdmission,
     },
@@ -129,6 +133,17 @@ pub trait QueueDispatchCallbacks {
         content: &str,
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<bool>;
+    fn register_queued_with_view(
+        &self,
+        chat_id: &str,
+        content: &str,
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
+        Ok(QueuedInputTranscriptResult {
+            inserted: self.register_queued(chat_id, content, options)?,
+            view: None,
+        })
+    }
     fn append_control_receipt(
         &self,
         chat_id: &str,
@@ -301,15 +316,6 @@ impl QueueDrainer {
                 return Ok(());
             }
 
-            let mut pin = if let Some(ledger) = ledger {
-                let pin = ledger.ledger.ensure_open_pinned(&ledger.key).await?;
-                if self.should_halt(chat_id) {
-                    return Ok(());
-                }
-                Some(pin)
-            } else {
-                None
-            };
             let (mut options, mut admission) = (None, QueueAdmissionState::default());
             let mut prepared = None;
             let result = self
@@ -317,39 +323,48 @@ impl QueueDrainer {
                 .selection_admission
                 .run_selection_admission_exclusive(
                     chat_id,
-                    Box::new(|| {
-                        Box::pin(controls.dequeue_next_turn(
-                            chat_id,
-                            Box::new(|input| {
+                    {
+                        let (options, admission, prepared) =
+                            (&mut options, &mut admission, &mut prepared);
+                        Box::new(move || Box::pin(async move {
+                            let pin = if let Some(ledger) = ledger {
+                                if self.should_halt(chat_id) {
+                                    return Err(Box::new(QueueDispatchHalted).into());
+                                }
+                                let pin = ledger.ledger.ensure_open_pinned(&ledger.key).await?;
+                                if self.should_halt(chat_id) {
+                                    return Err(Box::new(QueueDispatchHalted).into());
+                                }
+                                Some(pin)
+                            } else {
+                                None
+                            };
+                            controls.dequeue_next_turn(chat_id, Box::new(move |input| {
                                 in_ledger_callback(|| {
                                     let result = self.admit_dequeue(
                                         chat_id,
                                         input,
-                                        &mut options,
-                                        &mut admission,
+                                        options,
+                                        admission,
+                                        ledger.zip(pin.as_ref()),
                                     )?;
-                                    if !matches!(result, DequeuedTurnAdmission::Discarded)
-                                        && let (Some(ledger), Some(pin)) = (ledger, pin.take())
+                                    if matches!(result, DequeuedTurnAdmission::Inserted)
+                                        && let Some((ledger, pin)) = ledger.zip(pin)
                                     {
-                                        let view = ledger
-                                            .ledger
-                                            .current_view_for_pin(&ledger.key, &pin)?
-                                            .ok_or_else(|| {
-                                                format!(
-                                                    "Admitted queue input has no view for {chat_id}"
-                                                )
-                                            })?;
-                                        prepared = Some(PreparedTurnLedger {
+                                        let view = admission.view.take().ok_or_else(|| {
+                                            format!("Admitted queue input has no view proof for {chat_id}")
+                                        })?;
+                                        *prepared = Some(PreparedTurnLedger {
                                             key: ledger.key.clone(),
                                             pin,
-                                            view: view.view_id,
+                                            view,
                                         });
                                     }
                                     Ok(result)
                                 })
-                            }),
-                        ))
-                    }),
+                            })).await
+                        }))
+                    },
                 )
                 .await;
             let result = match result {
@@ -441,6 +456,7 @@ impl QueueDrainer {
         input: &DequeuedTurnInput,
         options: &mut Option<RunAgentTurnOptions>,
         admission: &mut QueueAdmissionState,
+        managed: Option<(&QueueDrainLedger, &LedgerPin)>,
     ) -> ExecutionOperationResult<DequeuedTurnAdmission> {
         if self.should_halt(chat_id) {
             return Err(Box::new(QueueDispatchHalted));
@@ -458,9 +474,17 @@ impl QueueDrainer {
         )?;
         match input {
             DequeuedTurnInput::Control { entry } => {
-                if !callbacks
-                    .is_control_input_view_current(chat_id, &entry.input.transcript_view_id)?
-                {
+                let mut current = callbacks
+                    .is_control_input_view_current(chat_id, &entry.input.transcript_view_id)?;
+                if current && let Some((ledger, pin)) = managed {
+                    admission.view = ledger
+                        .ledger
+                        .current_view_for_pin(&ledger.key, pin)?
+                        .filter(|view| view.view_id.as_str() == entry.input.transcript_view_id)
+                        .map(|view| view.view_id);
+                    current = admission.view.is_some();
+                }
+                if !current {
                     self.logger.debug(&format!(
                         "queue: discarded stale control input: {chat_id}/{}",
                         entry.id
@@ -479,10 +503,11 @@ impl QueueDrainer {
                         .assert_supported(chat_id, &entry.images)?;
                     admission.attachment_entry_id = None;
                 }
-                match callbacks.register_queued(chat_id, &entry.content, turn) {
-                    Ok(inserted) => {
-                        admission.input_inserted = inserted;
-                        Ok(if inserted {
+                match callbacks.register_queued_with_view(chat_id, &entry.content, turn) {
+                    Ok(result) => {
+                        admission.input_inserted = result.inserted;
+                        admission.view = result.view;
+                        Ok(if result.inserted {
                             DequeuedTurnAdmission::Inserted
                         } else {
                             DequeuedTurnAdmission::AlreadyCommitted
@@ -667,6 +692,7 @@ impl QueueDrainer {
 #[derive(Default)]
 struct QueueAdmissionState {
     input_inserted: bool,
+    view: Option<TranscriptViewId>,
     failure: Option<Box<dyn Error>>,
     attachment_entry_id: Option<String>,
 }
@@ -724,6 +750,9 @@ fn content(input: &DequeuedTurnInput) -> &str {
         DequeuedTurnInput::Control { entry } => &entry.input.content,
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 #[test]

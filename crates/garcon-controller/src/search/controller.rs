@@ -35,7 +35,8 @@ use garcon_ledger::{
     errors::{LedgerError, safe_fence_diagnostic},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     store::{
-        LedgerKey, ProbeFailure, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
+        LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore, TranscriptReadSignal,
+        TranscriptWatermark,
     },
 };
 use garcon_search::{
@@ -263,7 +264,19 @@ impl TranscriptSearchController {
         }
         match self.deps.store.existing_current_view(chat_id) {
             Ok(current) => Ok(current.is_some_and(|current| current.view_id.as_str() == view)),
-            Err(error) if fenced(error.as_ref()) => Ok(false),
+            Err(error)
+                if fenced(error.as_ref())
+                    || matches!(
+                        error.downcast_ref::<LedgerAdmissionError>(),
+                        Some(
+                            LedgerAdmissionError::Unprobed
+                                | LedgerAdmissionError::Retired
+                                | LedgerAdmissionError::UnknownChat
+                        )
+                    ) =>
+            {
+                Ok(false)
+            }
             Err(error) => Err(error),
         }
     }

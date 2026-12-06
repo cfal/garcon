@@ -11,12 +11,27 @@ use garcon_contract::{
     ws_requests::AgentCommandImage,
 };
 use garcon_js::clock::{Clock, InvalidTimeValue, to_iso_string};
+use garcon_ledger::contracts::TranscriptViewId;
 
 use crate::types::{ExecutionOperationResult, UserInputAdmissionOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AcceptedInputTranscriptResult {
     pub inserted: bool,
+}
+
+pub struct QueuedInputTranscriptResult {
+    pub inserted: bool,
+    pub view: Option<TranscriptViewId>,
+}
+
+impl From<AcceptedInputTranscriptResult> for QueuedInputTranscriptResult {
+    fn from(result: AcceptedInputTranscriptResult) -> Self {
+        Self {
+            inserted: result.inserted,
+            view: None,
+        }
+    }
 }
 
 pub struct IdentifiedUserInput<'a> {
@@ -44,6 +59,15 @@ pub trait AcceptedInputTranscriptPort {
         message: UserMessage,
         options: IdentifiedUserInput<'_>,
     ) -> ExecutionOperationResult<AcceptedInputTranscriptResult>;
+    fn admit_queued_input_with_view(
+        &self,
+        chat_id: &str,
+        message: UserMessage,
+        options: IdentifiedUserInput<'_>,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
+        self.admit_queued_input(chat_id, message, options)
+            .map(Into::into)
+    }
     fn discard_prepared_input(
         &self,
         chat_id: &str,
@@ -112,8 +136,19 @@ impl AcceptedInputTranscript {
         content: &str,
         options: &UserInputAdmissionOptions,
     ) -> ExecutionOperationResult<bool> {
+        Ok(self
+            .register_queued_with_view(chat_id, content, options)?
+            .inserted)
+    }
+
+    pub(crate) fn register_queued_with_view(
+        &self,
+        chat_id: &str,
+        content: &str,
+        options: &UserInputAdmissionOptions,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
         if is_empty_input(content, options) {
-            return Ok(true);
+            return Ok(AcceptedInputTranscriptResult { inserted: true }.into());
         }
         let identified = identified(options)?;
         let images = normalize_chat_images(options.images.as_deref());
@@ -124,10 +159,8 @@ impl AcceptedInputTranscript {
             metadata: None,
             presentation: None,
         };
-        Ok(self
-            .transcript
-            .admit_queued_input(chat_id, message, identified)?
-            .inserted)
+        self.transcript
+            .admit_queued_input_with_view(chat_id, message, identified)
     }
 
     pub fn discard(

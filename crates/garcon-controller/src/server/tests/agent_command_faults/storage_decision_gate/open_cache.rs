@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "registered by the shared lifecycle capture")]
-
 use std::{cell::Cell, future::Future, pin::Pin};
 
 use garcon_ledger::{

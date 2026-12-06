@@ -206,10 +206,13 @@ impl Stage {
         {
             Ok(Some(entry)) => entry,
             Err(error) => {
-                store.cancel_checkout(ticket)?;
+                let _ = store.cancel_checkout(ticket);
                 return Err(error);
             }
-            Ok(None) => return Err(self.abandoned()),
+            Ok(None) => {
+                let _ = store.cancel_checkout(ticket);
+                return Err(self.abandoned());
+            }
         };
 
         // A reserved staging checkout has no other pins. There is no yield from
@@ -239,7 +242,7 @@ impl Stage {
                 async move {
                     match job.await {
                         Ok((entry, result)) => {
-                            store.finish_staging_return(ticket, entry, result).map(Some)
+                            store.finish_fenced_return(ticket, entry, result).map(Some)
                         }
                         Err(error) => store.finish_return_lost(ticket, error).map(|()| None),
                     }
@@ -357,6 +360,7 @@ impl TranscriptLedgerStore {
             })?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            *entry.resend.get_mut() = Default::default();
             Ok(())
         })?;
         receipt.disarm();
