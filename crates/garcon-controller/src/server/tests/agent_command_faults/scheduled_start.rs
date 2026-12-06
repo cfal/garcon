@@ -80,7 +80,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                     let run = timeout(WAIT, launch).await??;
                     timeout(WAIT, async {
                         loop {
-                            if store.current_rows(CHAT).unwrap().iter().any(|row| {
+                            if fixture_rows(&store, CHAT).unwrap().iter().any(|row| {
                                 matches!(
                                     &row.data,
                                     LedgerRowData::RunEnded {

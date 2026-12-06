@@ -62,8 +62,7 @@ async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
     phases.enter("read durable submission and resend candidates");
     let prior_view = fixture.view.clone();
     let durable = fixture
-        .store
-        .find_submission_row(CHAT, &prior_view, "setup-message")
+        .submission(&prior_view, "setup-message")
         .unwrap()
         .unwrap();
     let ordinals: Vec<_> = fixture
@@ -98,12 +97,15 @@ async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
     .unwrap();
     phases.enter("read original submission from reopened ledger");
     let store = &controller.chats().execution.start_commands.transcript_store;
-    assert_eq!(
-        store
-            .find_submission_row(CHAT, &prior_view, "setup-message")
-            .unwrap(),
-        Some(durable)
-    );
+    {
+        let _pin = probe_fixture_writer(store, CHAT).await;
+        assert_eq!(
+            store
+                .find_submission_row(CHAT, &prior_view, "setup-message")
+                .unwrap(),
+            Some(durable)
+        );
+    }
     phases.enter("submit following input after restart");
     let (entered, wait) = oneshot::channel();
     let (release, held) = oneshot::channel();
@@ -120,8 +122,7 @@ async fn redelivers_after_restart(phases: &mut WatchdogPhases) {
         ["Synthetic setup prompt\n\nSynthetic failed input\n\nSynthetic following input"]
     );
     phases.enter("read redelivered input rows");
-    let inputs: Vec<_> = store
-        .current_rows(CHAT)
+    let inputs: Vec<_> = fixture_rows(store, CHAT)
         .unwrap()
         .into_iter()
         .filter_map(|row| match row.data {

@@ -1149,7 +1149,8 @@ speculative write-behind, or commit-first asynchronous `publish()`:
   the unchanged paired Linux and native Windows serving gate (`p99 < 25 ms` per
   trial and probe family, expected in-hold progress, zero unexpected failures)
   together with scenario replays, Local and both remote dial lanes, restart,
-  and long-chat suites.
+  and long-chat suites. The activation change makes
+  `TranscriptLedgerStore::new_managed` the production startup constructor.
 - Seal and physically join `last_run_outcome` read-only workers and confirm
   physical writer closure before releasing the workspace lease on both
   unmanaged and managed paths, including when callers are cancelled or startup

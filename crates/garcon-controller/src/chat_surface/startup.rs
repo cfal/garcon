@@ -1004,12 +1004,11 @@ impl StartedChatSurface {
                 result = flushed;
             }
         }
-        if ledger.has_managed_lifecycle() {
-            ledger.wait_for_trash_removals().await;
-        } else if let Err(error) = ledger.drain_unmanaged_for_shutdown().await
+        // LedgerRetirement owns managed retirement, including sealing and joining trash removals.
+        if !ledger.has_managed_lifecycle()
+            && let Err(error) = ledger.drain_unmanaged_for_shutdown().await
             && result.is_ok()
         {
-            // LedgerRetirement owns this drain when the controller shuts down.
             result = Err(error);
         }
         for owner in persistence {
@@ -1043,19 +1042,31 @@ impl StartedChatSurface {
             self.cancel_order_lock_waits.cancel();
             self.artifacts.close_without_draining();
         }
+        let background_drained = drained.is_ok();
         record_error(
             &mut error,
             drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
         if self.ledger.has_managed_lifecycle() {
-            self.http_workspace_writes.wait().await;
-            self.ledger.drain_commit_notifications().await;
-            record_error(
-                &mut error,
-                self.wiring.wait_for_idle().await,
-                self.logger.as_ref(),
-            );
+            if background_drained {
+                self.ledger.drain_commit_notifications().await;
+                record_error(
+                    &mut error,
+                    self.wiring.wait_for_idle().await,
+                    self.logger.as_ref(),
+                );
+            } else {
+                let writes = self.http_workspace_writes.clone();
+                let ledger = self.ledger.clone();
+                let wiring = self.wiring.clone();
+                // The listener may need to stop before admitted requests can settle.
+                flushes.push(tokio::task::spawn_local(async move {
+                    writes.wait().await;
+                    ledger.drain_commit_notifications().await;
+                    wiring.wait_for_idle().await
+                }));
+            }
         }
         drop(self.surface_observers);
         drop(self.event_subscriptions);

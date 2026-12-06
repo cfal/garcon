@@ -17,7 +17,7 @@ async fn with_source(check: impl AsyncFnOnce(&Fixture)) {
 
 fn assert_not_created(f: &Fixture) {
     assert!(!f.controller.chats().registry().has_chat(TARGET));
-    assert!(f.store.existing_current_view(TARGET).unwrap().is_none());
+    f.assert_no_view(TARGET);
     assert_eq!(f.provider.start_count.get(), 0);
 }
 
@@ -147,7 +147,7 @@ async fn returns_409_when_target_chat_already_exists() {
         assert_eq!(body["success"], false);
         assert_eq!(body["errorCode"], "CHAT_ID_COLLISION");
         assert_eq!(body["error"], format!("Session already exists: {TARGET}"));
-        assert!(f.store.existing_current_view(TARGET).unwrap().is_none());
+        f.assert_no_view(TARGET);
     })
     .await;
 }
@@ -156,7 +156,7 @@ async fn returns_409_when_target_chat_already_exists() {
 async fn returns_200_on_successful_fork() {
     with_source(async |f| {
         f.publish("Synthetic fork source row");
-        let source = f.store.high_watermark(CHAT).unwrap();
+        let source = f.watermark(CHAT).unwrap();
         assert_eq!(source.ordinal, 1);
         let (status, _, body) = f
             .http("POST", "fork", json!({"sourceChatId":CHAT,"chatId":TARGET}))
@@ -174,7 +174,7 @@ async fn returns_200_on_successful_fork() {
         );
         let target = f.store.existing_current_view(TARGET).unwrap().unwrap();
         assert_eq!(target.content_start_ordinal, 2);
-        assert_eq!(f.store.high_watermark(TARGET).unwrap().ordinal, 1);
+        assert_eq!(f.watermark(TARGET).unwrap().ordinal, 1);
         assert_eq!(f.provider.start_count.get(), 0);
     })
     .await;
@@ -227,7 +227,7 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
 
     with_source(async |f| {
         f.publish("Synthetic fork source row");
-        let source = f.store.current_rows(CHAT).unwrap();
+        let source = f.rows(CHAT).unwrap();
         let workspace = f._root.path().join("workspace");
         let target_directory = workspace.join("transcript-ledgers").join(TARGET);
         let announced = Rc::new(Cell::new(false));
@@ -241,7 +241,7 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
                     && id.as_str() == TARGET
                 {
                     assert!(target_directory.join("ledger.sqlite").is_file());
-                    assert_eq!(store.high_watermark(TARGET).unwrap().ordinal, 1);
+                    assert_eq!(fixture_watermark(&store, TARGET).unwrap().ordinal, 1);
                     announced.set(true);
                 }
                 Ok(())
@@ -275,7 +275,7 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
             !target_directory.exists(),
             "failed activation left a target ledger on disk"
         );
-        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+        assert_eq!(f.rows(CHAT).unwrap(), source);
         let persisted: Value =
             garcon_js::json::from_slice(&std::fs::read(workspace.join("chats.json")).unwrap())
                 .unwrap();
@@ -319,8 +319,8 @@ async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors
                 },
             ),
         ] {
-            f.ledger
-                .append_chat_row(
+            f.with_writer(CHAT, || {
+                f.ledger.append_chat_row(
                     CHAT,
                     AppendChatRowInput {
                         view_id: &f.view,
@@ -332,9 +332,10 @@ async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors
                         content: "Synthetic audit content",
                     },
                 )
-                .unwrap();
+            })
+            .unwrap();
         }
-        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        let producer = f.producer().unwrap();
         producer
             .sink()
             .publish(AgentProducerEvent::Rows {
@@ -346,26 +347,26 @@ async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors
             .unwrap();
         producer.close().unwrap();
         f.publish("Synthetic answer after audit rows");
-        let source = f.store.current_rows(CHAT).unwrap();
+        let source = f.rows(CHAT).unwrap();
         assert_eq!(source.len(), 7);
 
         let (status, _, body) = f.http("POST", "fork", fork_body()).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["chat"]["lineage"]["ordinal"], 7);
-        let frozen = f.store.current_rows(TARGET).unwrap();
+        let frozen = f.rows(TARGET).unwrap();
         assert_eq!(
             frozen.iter().map(|row| &row.data).collect::<Vec<_>>(),
             [&source[0].data, &source[6].data]
         );
         assert_eq!(
             f.store
-                .current_view(TARGET)
+                .existing_current_view(TARGET)
                 .unwrap()
                 .unwrap()
                 .content_start_ordinal,
             3
         );
-        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+        assert_eq!(f.rows(CHAT).unwrap(), source);
     })
     .await;
 }
@@ -398,7 +399,7 @@ async fn tlv5_l01_02_fork_looks_up_the_last_conversational_provider_anchor_withi
     use garcon_ledger::service::TranscriptNoticeInput;
 
     with_forking(Duration::ZERO, async |f| {
-        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        let producer = f.producer().unwrap();
         let anchor = json!({"nativeMessageId":"synthetic-anchor"});
         producer
             .sink()
@@ -417,20 +418,21 @@ async fn tlv5_l01_02_fork_looks_up_the_last_conversational_provider_anchor_withi
             .unwrap();
         producer.close().unwrap();
         let selected = f
-            .ledger
-            .append_notice(
-                CHAT,
-                &f.view,
-                TranscriptNoticeInput {
-                    title: None,
-                    content: "Synthetic presentation notice",
-                    detail: None,
-                    at: Some(AT),
-                },
-            )
+            .with_writer(CHAT, || {
+                f.ledger.append_notice(
+                    CHAT,
+                    &f.view,
+                    TranscriptNoticeInput {
+                        title: None,
+                        content: "Synthetic presentation notice",
+                        detail: None,
+                        at: Some(AT),
+                    },
+                )
+            })
             .unwrap();
         f.publish("Synthetic answer beyond the cursor");
-        let source = f.store.current_rows(CHAT).unwrap();
+        let source = f.rows(CHAT).unwrap();
         assert_eq!(source.last().unwrap().ordinal, selected.ordinal + 1);
 
         let (status, _, body) = f
@@ -451,7 +453,7 @@ async fn tlv5_l01_02_fork_looks_up_the_last_conversational_provider_anchor_withi
             request.provider_meta.as_ref().map(|meta| meta.as_value()),
             Some(&anchor)
         );
-        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+        assert_eq!(f.rows(CHAT).unwrap(), source);
     })
     .await;
 }
@@ -593,7 +595,7 @@ async fn post_fork_run_copies_committed_source_rows_while_the_source_is_running(
         assert_eq!(body["chatId"], TARGET);
         assert!(f.execution().owns_execution(CHAT));
         let view = f.store.existing_current_view(TARGET).unwrap().unwrap();
-        let rows = f.store.current_rows(TARGET).unwrap();
+        let rows = f.rows(TARGET).unwrap();
         let frozen = rows
             .into_iter()
             .take_while(|row| row.ordinal < view.content_start_ordinal)

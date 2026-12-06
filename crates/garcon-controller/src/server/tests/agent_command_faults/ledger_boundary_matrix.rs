@@ -35,7 +35,7 @@ async fn tlv5_search_11_mounted_results_disclose_only_matches_beyond_the_row_bud
                         }
                     })
                     .collect::<Vec<_>>();
-                f.store.append(CHAT, &f.view, &rows).unwrap();
+                f.append(CHAT, &f.view, &rows).unwrap();
                 enable_search_and_wait_for_the_index(&f, browser).await;
 
                 for (query, truncated) in [
@@ -98,17 +98,19 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                 peer.entry.agent_session_id = Some(native.agent_session_id);
                 peer.entry.native_session = native.native_session;
                 assert!(registry.add_chat(peer).unwrap());
-                let old = f
-                    .store
-                    .initialize_current_view(
-                        PEER,
-                        InitializeViewInput {
-                            view_id: None,
-                            rows: &[],
-                            content_start_ordinal: 1,
-                        },
-                    )
-                    .unwrap();
+                let old = {
+                    let _pin = seed_fixture_writer(&f.store, PEER).await;
+                    f.store
+                        .initialize_current_view(
+                            PEER,
+                            InitializeViewInput {
+                                view_id: None,
+                                rows: &[],
+                                content_start_ordinal: 1,
+                            },
+                        )
+                        .unwrap()
+                };
                 f.publish(TERM);
                 let mut browser = Browser::connect(&f.controller).await;
                 let ready = async |browser: &mut Browser| {
@@ -132,7 +134,7 @@ async fn tlv5_search_09_serves_the_committed_prefix_while_a_rebuild_adopts_anoth
                 ready(&mut browser).await;
 
                 // The registry still owns the legacy binding; the rebuild must discover its missing view.
-                f.store.delete_chat_unmanaged(PEER).unwrap();
+                f.remove_fixture_view(PEER).await;
                 *f.provider.history.borrow_mut() =
                     vec![imported("assistant-message", RESULT_AT, TERM)];
                 let (entered, importing) = oneshot::channel();
@@ -226,8 +228,16 @@ async fn tlv5_chat_row_04_the_mounted_append_refuses_the_current_view_during_pen
             };
             let (status, _, admitted) = append("before-handoff").await;
             assert_eq!(status, 200, "{admitted}");
-            let before = f.store.current_rows(CHAT).unwrap();
-            let watermark = f.store.checkpoint_for_handoff(CHAT).unwrap();
+            let before = f.rows(CHAT).unwrap();
+            let watermark = if f.store.uses_managed_residency() {
+                let key = f.store.capture_chat_key(CHAT).unwrap();
+                f.store
+                    .checkpoint_managed_for_handoff(&key, f.watermark(CHAT).unwrap())
+                    .await
+                    .unwrap()
+            } else {
+                f.store.checkpoint_for_handoff(CHAT).unwrap()
+            };
             let mut agent_settings = settings();
             agent_settings.owner_id = "codex".into();
             surface
@@ -269,13 +279,12 @@ async fn tlv5_chat_row_04_the_mounted_append_refuses_the_current_view_during_pen
             assert_eq!(status, 409, "{pending}");
             assert_eq!(pending["errorCode"], "OWNERSHIP_TRANSFER_PENDING");
             assert_eq!(pending["retryable"], true);
-            assert_eq!(f.store.current_rows(CHAT).unwrap(), before);
-            let after = f.store.high_watermark(CHAT).unwrap();
+            assert_eq!(f.rows(CHAT).unwrap(), before);
+            let after = f.watermark(CHAT).unwrap();
             assert_eq!(after.view_id, watermark.view_id);
             assert_eq!(after.ordinal, watermark.ordinal);
             assert!(
-                f.store
-                    .find_submission_row(CHAT, &f.view, "while-handoff-pending")
+                f.submission(&f.view, "while-handoff-pending")
                     .unwrap()
                     .is_none()
             );
@@ -364,27 +373,29 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
                         ))
                         .unwrap()
                 );
-                let view = f
-                    .store
-                    .initialize_current_view(
-                        DAMAGED,
-                        InitializeViewInput {
-                            view_id: None,
-                            content_start_ordinal: 1,
-                            rows: &[LedgerRowDraft {
-                                at: AT.into(),
-                                provider_meta: None,
-                                data: LedgerRowData::ProviderRow {
-                                    message: message(
-                                        "assistant-message",
-                                        AT,
-                                        "Synthetic row to damage",
-                                    ),
-                                },
-                            }],
-                        },
-                    )
-                    .unwrap();
+                let view = {
+                    let _pin = seed_fixture_writer(&f.store, DAMAGED).await;
+                    f.store
+                        .initialize_current_view(
+                            DAMAGED,
+                            InitializeViewInput {
+                                view_id: None,
+                                content_start_ordinal: 1,
+                                rows: &[LedgerRowDraft {
+                                    at: AT.into(),
+                                    provider_meta: None,
+                                    data: LedgerRowData::ProviderRow {
+                                        message: message(
+                                            "assistant-message",
+                                            AT,
+                                            "Synthetic row to damage",
+                                        ),
+                                    },
+                                }],
+                            },
+                        )
+                        .unwrap()
+                };
                 let db = rusqlite::Connection::open(
                     f.db.parent()
                         .unwrap()
@@ -418,7 +429,13 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
                 assert_eq!(failed["clientRequestId"], "damaged-replay");
                 assert_eq!(failed["chatId"], DAMAGED);
                 assert_eq!(failed["code"], "HISTORY_LOAD_FAILED");
-                assert!(f.store.current_view(DAMAGED).is_err());
+                assert!(matches!(
+                    f.store
+                        .existing_current_view(DAMAGED)
+                        .unwrap_err()
+                        .downcast_ref(),
+                    Some(garcon_ledger::errors::LedgerError::Fenced { .. })
+                ));
                 assert!(f.ledger.is_run_active(CHAT, Some(&turn)));
 
                 release.send(()).unwrap();
@@ -445,10 +462,7 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
                     reply["messages"][0]["message"]["content"],
                     "Synthetic setup prompt"
                 );
-                assert_eq!(
-                    reply["throughOrdinal"],
-                    f.store.high_watermark(CHAT).unwrap().ordinal
-                );
+                assert_eq!(reply["throughOrdinal"], f.watermark(CHAT).unwrap().ordinal);
             })
             .await
             .unwrap();
@@ -504,9 +518,12 @@ async fn tlv5_test_06_seeded_mounted_transcripts_match_after_native_import_and_c
                         ChatId::parse_str(PEER).unwrap(), AGENT.into(), MODEL.into(),
                         source.project_path, source.preamble_selection,
                     )).unwrap());
-                    let peer_view = f.store.initialize_current_view(PEER, InitializeViewInput {
-                        view_id: None, rows: &[], content_start_ordinal: 1,
-                    }).unwrap().view_id;
+                    let peer_view = {
+                        let _pin = seed_fixture_writer(&f.store, PEER).await;
+                        f.store.initialize_current_view(PEER, InitializeViewInput {
+                            view_id: None, rows: &[], content_start_ordinal: 1,
+                        }).unwrap().view_id
+                    };
                     let mut models = [
                         TranscriptModel { chat: CHAT, view: f.view.clone(), rows: vec![None] },
                         TranscriptModel { chat: PEER, view: peer_view, rows: vec![] },
@@ -553,7 +570,7 @@ async fn tlv5_test_06_seeded_mounted_transcripts_match_after_native_import_and_c
                                 },
                                 provider_meta: None,
                             }).collect::<Vec<_>>();
-                            f.store.append(model.chat, &model.view, &drafts).unwrap();
+                            f.append(model.chat, &model.view, &drafts).unwrap();
                             model.rows.extend(texts.into_iter().map(Some));
                         }
 

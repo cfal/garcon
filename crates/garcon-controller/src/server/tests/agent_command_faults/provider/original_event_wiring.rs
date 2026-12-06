@@ -236,6 +236,7 @@ async fn project_fault_fixture(
     registry.flush().await.unwrap();
     let store = surface.execution.start_commands.transcript_store.clone();
     let ledger = surface.execution.start_commands.transcript_service.clone();
+    let _pin = seed_fixture_writer(&store, CHAT).await;
     let view = store
         .initialize_current_view(
             CHAT,
@@ -564,20 +565,12 @@ async fn rebuilds_preview_metadata_from_the_complete_replacement_view() {
                     .chain(std::iter::once(row("assistant-message", last)))
                     .collect::<Vec<_>>();
                 let view = fixture
-                    .store
-                    .stage_view(
-                        CHAT,
-                        StageViewInput {
-                            view_id: transcript_view_id("synthetic-replacement").unwrap(),
-                            content_start_ordinal: 1,
-                            rows: &entries,
-                        },
-                    )
+                    .replace_view(StageViewInput {
+                        view_id: transcript_view_id("synthetic-replacement").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &entries,
+                    })
                     .await
-                    .unwrap();
-                fixture
-                    .ledger
-                    .replace_current_view(CHAT, &fixture.view, &view.view_id)
                     .unwrap();
                 let event = browser
                     .next_matching(&["chat-transcript-replaced", "chat-messages"])
@@ -766,7 +759,7 @@ fn assert_failed_before_a_ledger_run(fixture: &Fixture, content: &str) {
     assert!(fixture.ledger.active_run_id(CHAT).is_none());
     assert!(fixture.provider.resumed.borrow().is_empty());
     assert_eq!(fixture.provider.start_count.get(), 0);
-    let rows = fixture.store.current_rows(CHAT).unwrap();
+    let rows = fixture.rows(CHAT).unwrap();
     assert!(
         matches!(rows.last().map(|row| &row.data),
         Some(LedgerRowData::UserInput { detail }) if detail.message.content == content),
@@ -865,8 +858,7 @@ async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_st
                     assert_eq!(activity["chatId"], CHAT);
                     assert!(
                         fixture
-                            .store
-                            .current_rows(CHAT)
+                            .rows(CHAT)
                             .unwrap()
                             .iter()
                             .all(|row| !matches!(row.data, LedgerRowData::RunEnded { .. }))
@@ -902,7 +894,6 @@ async fn notifies_after_a_direct_queued_or_offline_dispatch_fails_before_a_ledge
                 let (fixture, project) = project_fault_fixture(None).await;
                 if resuming {
                     fixture
-                        .store
                         .append(
                             CHAT,
                             &fixture.view,
@@ -1060,7 +1051,7 @@ async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
                         "type":"project-unavailable","projectPath":path,"reason":"not-found",
                     })
                 );
-                assert!(fixture.store.current_rows(CHAT).unwrap().is_empty());
+                assert!(fixture.rows(CHAT).unwrap().is_empty());
                 let state = fixture
                     .execution()
                     .read_chat_execution_control(CHAT)
@@ -1103,7 +1094,7 @@ async fn removes_a_validated_permission_without_a_terminal_after_one_attention_c
             assert_eq!(retired["mutation"], json!({"kind":"remove", "permissionOccurrenceId":control.permission_occurrence_id}));
             assert_eq!(retired["transientRevision"], upsert["transientRevision"].as_u64().unwrap() + 1);
             assert!(fixture.ledger.is_run_active(CHAT, Some(&turn)));
-            assert!(fixture.store.current_rows(CHAT).unwrap().iter().all(|row|
+            assert!(fixture.rows(CHAT).unwrap().iter().all(|row|
                 !matches!(row.data, LedgerRowData::RunEnded { .. })));
             telegram_enabled(&fixture, false).await;
             release_provider.send(()).unwrap();

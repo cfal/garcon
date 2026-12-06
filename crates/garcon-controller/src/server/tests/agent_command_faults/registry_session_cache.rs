@@ -51,7 +51,7 @@ async fn caches_a_session_fact_that_arrives_after_interruption_for_future_resume
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(false).await;
-            let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+            let producer = f.producer().unwrap();
             f.ledger.begin_run(CHAT, Some("synthetic-run")).unwrap();
             f.ledger.interrupt_run(CHAT).unwrap();
             assert!(f.ledger.active_run_id(CHAT).is_none());
@@ -64,8 +64,7 @@ async fn caches_a_session_fact_that_arrives_after_interruption_for_future_resume
                 })
                 .unwrap();
             assert_eq!(
-                f.store
-                    .current_rows(CHAT)
+                f.rows(CHAT)
                     .unwrap()
                     .iter()
                     .map(|row| row.data.kind())
