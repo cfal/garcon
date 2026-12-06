@@ -6,6 +6,7 @@ pub mod antigravity_acp_policy;
 pub mod antigravity_auth;
 pub mod antigravity_models;
 pub mod config;
+pub mod model_effort;
 pub mod plan_schedule_result;
 pub mod report_text;
 pub mod run_single_query;
@@ -62,13 +63,14 @@ use crate::{
     },
     antigravity_auth::check_signal,
     config::AntigravityConfig,
+    model_effort::ANTIGRAVITY_THINKING_MODES,
     run_single_query::AntigravitySingleQuery,
 };
 
 pub fn antigravity_descriptor() -> AgentDescriptor {
     AgentDescriptor {
         id: ANTIGRAVITY_AGENT_ID.into(), label: "Antigravity".into(), icon: None,
-        supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(), supported_thinking_modes: vec![],
+        supported_permission_modes: PERMISSION_MODE_VALUES.to_vec(), supported_thinking_modes: ANTIGRAVITY_THINKING_MODES.to_vec(),
         supports_images: true, supports_project_path_update: false,
         requires_native_path_for_project_path_update: false, supported_endpoint_protocols: vec![],
         configuration: [

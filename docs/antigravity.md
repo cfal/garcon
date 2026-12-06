@@ -132,7 +132,17 @@ For a standalone worker, put the project, location, and container credential pat
 
 ## Models And Modes
 
-`agy models` prints `<id>\t<label>` lines such as `gemini-3.1-pro-high	Gemini 3.1 Pro (High)`. Each ID encodes the model and its thinking level, and the levels differ per model. Garcon therefore exposes these IDs directly as catalog models and declares no thinking modes. Discovery runs no session, so it leaves no empty conversation in the user's history. `session/set_model` accepts the same IDs and updates both the `model` and `thought_level` options.
+`agy models` prints `<id>\t<label>` lines such as `gemini-4-neon-high	Gemini 4 Neon (High)`. Each ID encodes the model family and its thinking level. Like Codex and Claude, Garcon lists one catalog model per family (`gemini-4-neon`, label `Gemini 4 Neon`) and offers the thinking level as the agent's thinking mode: none, low, medium, high, and xhigh. IDs without a level suffix, such as `gemini-pro-orchestrator-neon`, are listed as they are. Discovery runs no session, so it leaves no empty conversation in the user's history. The TypeScript reference under `legacy/` still lists the flattened IDs; the native replay retires that recorded case.
+
+Before each turn, Garcon sets the family through the ACP `model` config option and the level through `thought_level`, as [t3code](https://github.com/pingdotgg/t3code/blob/797fc4471c1cffa7e78329e5451d072d374ff737/apps/server/src/provider/acp/AntigravityAcpSupport.ts#L271-L351) does. Verified against agy 1.5.25:
+
+- Selecting a family resets `thought_level` to `high`, and each family offers its own levels: Gemini 4 Carbon and the Claude models stop at `high`, and Orchestrator families have no `thought_level` option.
+- A requested level that the family does not offer is clamped to the highest offered level below it, or to the lowest offered level when every offered level is higher.
+- Thinking mode `none` keeps agy's default level for a bare family, and keeps the encoded level for a saved ID such as `gemini-4-neon-high`. An explicit thinking mode replaces a saved level.
+- With the Default model and an explicit thinking mode, Garcon sets only the level on the session's current family.
+- A session that does not advertise the requested family in its `model` option falls back to `session/set_model` with the native ID (`<family>-<level>`).
+
+Orchestrator families pair a planner with an executor; Orchestrator (Neon) plans with Gemini 4 Neon and executes with Gemini 4 Hydrogen. ACP exposes no planner or executor choice, so Garcon uses agy's default pairing.
 
 When the executor can launch agy with the configured authentication method, the first catalog entry is **Default** (`default`), even when `agy models` exits unsuccessfully or returns no IDs. A missing or unlaunchable binary, or an invalid method, leaves no selectable models. A new chat without a model override uses the native default, not the first model printed by `agy models`. On an existing chat, omitting the override keeps the saved selection; explicitly select **Default** to return to the native default learned for that project. A resumed session reports only its current model. When no default has been learned for the project since executor startup, Default keeps the current model rather than opening an empty conversation to discover another one.
 
@@ -222,7 +232,7 @@ An interactive permission releases calls older than its target, or all waiting c
 | API key / Vertex | Per-instance secret and settings file | Executor environment |
 | Account isolation | Private `GEMINI_HOME` per provider instance | User's native `agy` home (one account per executor) |
 | CLI install | Managed, checksummed download with version leases | User-installed `agy` on the executor; pinned download for tests |
-| Models | `session/new` config options, probed per model for thinking levels | `agy models` flattened IDs |
+| Models | `session/new` config options, probed per model for thinking levels | `agy models` grouped into families; thinking mode applied through `thought_level` |
 | Permission modes | default, auto, plan via `/plan`; full access by policy | default, accept-edits, plan; bypass by policy |
 | Steering mid-turn | Yes (second `session/prompt`) | Same |
 | Images | Yes, plus audio, PDFs, and text resources | Images |

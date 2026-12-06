@@ -339,6 +339,60 @@ async fn returns_to_the_agent_default_model_when_the_request_names_none() {
 }
 
 #[tokio::test]
+async fn selects_model_families_and_clamps_thinking_levels_through_config_options() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run, model: &str, thinking_mode| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.model = model.into();
+            request.thinking_mode = thinking_mode;
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_SETTING".into(), "model-options".into());
+            request
+        };
+        runtime
+            .start_session(start(request("first", "gemini-test", ThinkingMode::Low)))
+            .await
+            .unwrap();
+        ended(&mut events).await;
+        for (run, model, thinking_mode) in [
+            ("second", "gemini-test-compact", ThinkingMode::Xhigh),
+            ("third", "gemini-test-orchestrator", ThinkingMode::Medium),
+            ("fourth", "gemini-test-medium", ThinkingMode::None),
+            ("fifth", "gemini-test", ThinkingMode::None),
+        ] {
+            runtime
+                .run_turn(resume(request(run, model, thinking_mode)))
+                .await
+                .unwrap();
+            ended(&mut events).await;
+        }
+        let option =
+            |id: &str, value: &str| json!({"sessionId":"session-1","configId":id,"value":value});
+        assert!(peer.method_params("session/set_model").is_empty());
+        assert_eq!(
+            peer.method_params("session/set_config_option"),
+            [
+                option("thought_level", "low"),
+                option("mode", "default"),
+                option("model", "gemini-test-compact"),
+                option("mode", "default"),
+                option("model", "gemini-test-orchestrator"),
+                option("mode", "default"),
+                option("model", "gemini-test"),
+                option("thought_level", "medium"),
+                option("mode", "default"),
+                option("mode", "default"),
+            ]
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn rejects_unavailable_models_unconfirmed_modes_and_unsupported_input_before_prompt() {
     bounded(async {
         for (model, mode, command, setting, detail) in [

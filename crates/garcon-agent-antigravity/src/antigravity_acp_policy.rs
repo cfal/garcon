@@ -16,12 +16,18 @@ use garcon_agents_common::{
     chats::artificial_native_path::create_artificial_native_path,
     shared::attachments::parse_attachment_data_url,
 };
-use garcon_contract::{agent_execution::AgentAttachment, chat_modes::PermissionMode};
+use garcon_contract::{
+    agent_execution::AgentAttachment,
+    chat_modes::{PermissionMode, ThinkingMode},
+};
 use garcon_interface::{errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult};
 use garcon_js::trim;
 use serde_json::{Value, json};
 
-use crate::config::{AntigravityConfig, child_environment, integration_error};
+use crate::{
+    config::{AntigravityConfig, child_environment, integration_error},
+    model_effort::{ModelTarget, closest_offered_effort, model_target},
+};
 
 pub const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
 
@@ -69,24 +75,25 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
             context.agent_default_model_id.as_deref(),
         )
     });
-    if let Some(models) = apply_model(
+    let selection = apply_model_selection(
         &context.client,
         &context.session_id,
         context.models.as_ref(),
+        context.config_options.as_ref(),
         model,
+        context.request.thinking_mode,
     )
-    .await?
-    {
-        (context.apply_state)(AcpSessionStatePatch {
-            models: Some(models),
-            ..Default::default()
-        });
-    }
+    .await?;
+    let config_options = selection.config_options.or(context.config_options);
+    (context.apply_state)(AcpSessionStatePatch {
+        models: selection.models,
+        config_options: config_options.clone(),
+    });
     let mode = antigravity_mode_for_permission_mode(context.request.permission_mode);
     let config_options = apply_mode(
         &context.client,
         &context.session_id,
-        context.config_options.as_ref(),
+        config_options.as_ref(),
         mode,
     )
     .await?;
@@ -148,6 +155,131 @@ pub(crate) async fn apply_model(
         .unwrap_or_default();
     updated.insert("currentModelId".into(), Value::from(model));
     Ok(Some(updated.into()))
+}
+
+#[derive(Default)]
+pub(crate) struct ModelSelection {
+    pub models: Option<Value>,
+    pub config_options: Option<Value>,
+}
+
+/// Selects the model family through the `model` config option and the thinking level
+/// through `thought_level`, clamped to the levels agy offers for that family. Sessions
+/// that do not advertise the family fall back to `session/set_model` with the native ID.
+pub(crate) async fn apply_model_selection(
+    client: &AcpClient,
+    session_id: &str,
+    models: Option<&Value>,
+    config_options: Option<&Value>,
+    model: Option<&str>,
+    thinking_mode: ThinkingMode,
+) -> ExecutorResult<ModelSelection> {
+    let current_family = config_options
+        .and_then(|options| select_option(options, MODEL_OPTION))
+        .and_then(current_value);
+    let model = model.filter(|model| !model.is_empty()).or_else(|| {
+        (thinking_mode != ThinkingMode::None)
+            .then_some(current_family)
+            .flatten()
+    });
+    let Some(model) = model else {
+        return Ok(ModelSelection::default());
+    };
+    let target = model_target(model, thinking_mode);
+    if let Some(options) = config_options
+        && select_option(options, MODEL_OPTION)
+            .is_some_and(|option| offered_values(option).contains(&target.family))
+    {
+        let options = apply_family_and_effort(client, session_id, options, target).await?;
+        return Ok(ModelSelection {
+            models: None,
+            config_options: Some(options),
+        });
+    }
+    let models = apply_model(client, session_id, models, Some(&target.native_model_id())).await?;
+    Ok(ModelSelection {
+        models,
+        config_options: None,
+    })
+}
+
+async fn apply_family_and_effort(
+    client: &AcpClient,
+    session_id: &str,
+    options: &Value,
+    target: ModelTarget<'_>,
+) -> ExecutorResult<Value> {
+    let mut options = options.clone();
+    if select_option(&options, MODEL_OPTION).and_then(current_value) != Some(target.family) {
+        options = set_confirmed_option(client, session_id, MODEL_OPTION, target.family).await?;
+    }
+    let Some(effort) = target.effort else {
+        return Ok(options);
+    };
+    let Some(thought_level) = select_option(&options, THOUGHT_LEVEL_OPTION) else {
+        return Ok(options);
+    };
+    let Some(level) = closest_offered_effort(effort, &offered_values(thought_level)) else {
+        return Ok(options);
+    };
+    if current_value(thought_level) == Some(level) {
+        return Ok(options);
+    }
+    let level = level.to_owned();
+    set_confirmed_option(client, session_id, THOUGHT_LEVEL_OPTION, &level).await
+}
+
+async fn set_confirmed_option(
+    client: &AcpClient,
+    session_id: &str,
+    id: &str,
+    value: &str,
+) -> ExecutorResult<Value> {
+    let result = client
+        .set_session_config_option(session_id, id, value)
+        .await?;
+    let options = result.get("configOptions").cloned().unwrap_or(Value::Null);
+    let applied = select_option(&options, id).and_then(current_value);
+    if applied != Some(value) {
+        return Err(integration_error(
+            Code::PROVIDER_FAILURE,
+            format!("Antigravity did not apply {value} for the {id} option."),
+        ));
+    }
+    Ok(options)
+}
+
+const MODEL_OPTION: &str = "model";
+const THOUGHT_LEVEL_OPTION: &str = "thought_level";
+
+fn select_option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
+    options
+        .as_array()?
+        .iter()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn current_value(option: &Value) -> Option<&str> {
+    option.get("currentValue").and_then(Value::as_str)
+}
+
+// ACP select options may nest choices in groups.
+fn offered_values(option: &Value) -> Vec<&str> {
+    option_choices(option)
+        .flat_map(|choice| match choice.get("value") {
+            Some(_) => vec![choice],
+            None => option_choices(choice).collect(),
+        })
+        .filter_map(|choice| choice.get("value").and_then(Value::as_str))
+        .collect()
+}
+
+fn option_choices(value: &Value) -> impl Iterator<Item = &Value> {
+    value
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
 }
 
 fn session_mode_option(config_options: Option<&Value>) -> ExecutorResult<Option<&Value>> {

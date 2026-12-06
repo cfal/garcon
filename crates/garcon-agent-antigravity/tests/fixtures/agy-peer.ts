@@ -12,6 +12,25 @@ const mode = {
   id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'default',
   options: [{ value: 'default' }, { value: 'accept-edits' }, { value: 'plan' }],
 };
+// The model-options setting mirrors agy 1.5.25, which selects a family through the
+// `model` option and its thinking level through `thought_level`.
+const families: Record<string, string[]> = {
+  'gemini-test': ['low', 'medium', 'high', 'xhigh'],
+  'gemini-test-compact': ['low', 'medium', 'high'],
+  'gemini-test-orchestrator': [],
+};
+let family = 'gemini-test';
+let level = 'high';
+const modelOptions = () => [
+  {
+    id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: family,
+    options: Object.keys(families).map(value => ({ value, name: value })),
+  },
+  ...(families[family].length === 0 ? [] : [{
+    id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select',
+    currentValue: level, options: families[family].map(value => ({ value, name: value })),
+  }]),
+];
 const sessionId = 'session-1';
 const options = [
   { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -50,7 +69,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         sessionId, models: { currentModelId, availableModels },
         configOptions: setting === 'malformed-options' ? [{}] : setting === 'no-plan'
           ? [{ ...mode, options: mode.options.filter(option => option.value !== 'plan') }]
-          : [mode],
+          : setting === 'model-options' ? [...modelOptions(), mode] : [mode],
       }));
       break;
     case 'session/resume':
@@ -63,6 +82,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       send(reply(id, {}));
       break;
     case 'session/set_config_option':
+      if (setting === 'model-options') {
+        if (params.configId === 'model') [family, level] = [params.value, 'high'];
+        if (params.configId === 'thought_level') level = params.value;
+        if (params.configId === 'mode') mode.currentValue = params.value;
+        send(reply(id, { configOptions: [...modelOptions(), mode] }));
+        break;
+      }
       send(reply(id, setting === 'unconfirmed'
         ? { configOptions: [] }
         : { configOptions: [{ ...mode, currentValue: setting === 'wrong-mode' ? 'default' : params.value }] }));
