@@ -204,13 +204,6 @@ async fn tlv5_chat_row_04_the_mounted_append_refuses_the_current_view_during_pen
                 Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
                     .await;
             let surface = f.controller.chats();
-            timeout(WAIT, async {
-                while !surface.startup_tasks().is_empty() {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
             let append = async |identity: &str| {
                 f.http(
                     "POST",

@@ -105,6 +105,84 @@ async fn start_with_repair_gate(
     .unwrap()
 }
 
+async fn settle_startup_tasks(controller: &Controller) {
+    timeout(WAIT, async {
+        while !controller.chats().startup_tasks().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Registers the source chat and opens its current view.
+async fn seed_source(
+    controller: &Controller,
+    project_path: String,
+    with_session: bool,
+    mut phases: Option<&mut WatchdogPhases>,
+) -> TranscriptViewId {
+    if let Some(phases) = phases.as_deref_mut() {
+        phases.enter("write and flush fixture registry");
+    }
+    let surface = controller.chats();
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(CHAT).unwrap(),
+        AGENT.into(),
+        MODEL.into(),
+        project_path,
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry
+        .entry
+        .agent_settings_by_id
+        .insert(AGENT.into(), settings());
+    entry.entry.agent_ownership_epoch = "synthetic-epoch".into();
+    let rows = if with_session {
+        let established = session();
+        entry.entry.agent_session_id = Some(established.agent_session_id.clone());
+        entry.entry.native_session = established.native_session.clone();
+        vec![LedgerRowDraft {
+            at: AT.into(),
+            provider_meta: None,
+            data: LedgerRowData::Session {
+                detail: established,
+            },
+        }]
+    } else {
+        vec![]
+    };
+    let store = &surface.execution.start_commands.transcript_store;
+    let key = store
+        .uses_managed_residency()
+        .then(|| store.register_chat_key(CHAT).unwrap());
+    let registry = surface.registry();
+    registry.add_chat(entry).unwrap();
+    registry.flush().await.unwrap();
+    if let Some(phases) = phases {
+        phases.enter("seed fixture ledger (cold open and initial rows)");
+    }
+    let _pin = if let Some(key) = &key {
+        Some(store.ensure_open_pinned(key).await.unwrap())
+    } else {
+        None
+    };
+    store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &rows,
+            },
+        )
+        .unwrap()
+        .view_id
+}
+
 struct Fixture {
     controller: Controller,
     provider: Rc<Provider>,
@@ -162,7 +240,7 @@ impl Fixture {
         with_session: bool,
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
-        mut phases: Option<&mut WatchdogPhases>,
+        phases: Option<&mut WatchdogPhases>,
         resources: ControllerResources,
     ) -> Self {
         let mut config = config(root.path());
@@ -194,67 +272,13 @@ impl Fixture {
         )
         .await
         .unwrap();
-        if let Some(phases) = phases.as_deref_mut() {
-            phases.enter("write and flush fixture registry");
-        }
-        let surface = controller.chats();
-        let mut entry = NewChatRegistryEntry::new(
-            ChatId::parse_str(CHAT).unwrap(),
-            AGENT.into(),
-            MODEL.into(),
-            base,
-            ChatPreambleSelection {
-                revision: 0,
-                ordered_preamble_ids: vec![],
-            },
-        );
-        entry
-            .entry
-            .agent_settings_by_id
-            .insert(AGENT.into(), settings());
-        entry.entry.agent_ownership_epoch = "synthetic-epoch".into();
-        let rows = if with_session {
-            let established = session();
-            entry.entry.agent_session_id = Some(established.agent_session_id.clone());
-            entry.entry.native_session = established.native_session.clone();
-            vec![LedgerRowDraft {
-                at: AT.into(),
-                provider_meta: None,
-                data: LedgerRowData::Session {
-                    detail: established,
-                },
-            }]
-        } else {
-            vec![]
-        };
-        let commands = &surface.execution.start_commands;
+        // Startup metadata repair publishes a preview for every chat it lists, so it
+        // settles before the source is seeded and tests own the source's metadata.
+        settle_startup_tasks(&controller).await;
+        let view = seed_source(&controller, base, with_session, phases).await;
+        let commands = &controller.chats().execution.start_commands;
         let store = commands.transcript_store.clone();
         let ledger = commands.transcript_service.clone();
-        let key = store
-            .uses_managed_residency()
-            .then(|| store.register_chat_key(CHAT).unwrap());
-        let registry = surface.registry();
-        registry.add_chat(entry).unwrap();
-        registry.flush().await.unwrap();
-        if let Some(phases) = phases {
-            phases.enter("seed fixture ledger (cold open and initial rows)");
-        }
-        let _pin = if let Some(key) = &key {
-            Some(store.ensure_open_pinned(key).await.unwrap())
-        } else {
-            None
-        };
-        let view = store
-            .initialize_current_view(
-                CHAT,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &rows,
-                },
-            )
-            .unwrap()
-            .view_id;
         Self {
             controller,
             provider,

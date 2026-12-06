@@ -1,4 +1,5 @@
 use garcon_chats::{
+    metadata_store::MetadataError,
     registry_contracts::{CarryOverMigrationQuarantine, CarryOverSegmentRef},
     store::{ChatRegistryPatch, ChatRemovalReason, RegistryEvent},
 };
@@ -583,6 +584,40 @@ async fn binds_attachments_to_the_idempotency_payload() {
             request["images"][0]["data"] = json!("data:image/png;base64,Yg==");
             refuses(&f, request, 409, "IDEMPOTENCY_CONFLICT").await;
             f.close().await;
+        })
+        .await;
+}
+
+// Reproduces the windows-smoke flake in the test below: a startup repair that runs after
+// the source is seeded claims its metadata, so Fixture::open settles the repair first.
+#[tokio::test]
+async fn startup_metadata_repair_claims_a_source_seeded_before_it_runs() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let base = root.path().to_str().unwrap().to_owned();
+            config.project_base_path = base.clone();
+            let provider = Rc::new(Provider::default());
+            let (release, held) = oneshot::channel();
+            let controller = start_with_repair_gate(
+                config,
+                Rc::new(Local::new(base.clone(), &provider)),
+                Some(held),
+            )
+            .await;
+            seed_source(&controller, base, false, None).await;
+            release.send(()).unwrap();
+            settle_startup_tasks(&controller).await;
+            let source = ChatId::parse_str(CHAT).unwrap();
+            let metadata = &controller.chats().execution.start_commands.metadata;
+            assert!(metadata.get_chat_metadata(&source).is_some());
+            assert!(matches!(
+                metadata.add_new_chat_metadata(&source, "The original ask"),
+                Err(MetadataError::Duplicate(_))
+            ));
+            controller.shutdown().await.unwrap();
         })
         .await;
 }
