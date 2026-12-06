@@ -36,8 +36,9 @@ const ANTIGRAVITY_DESCRIPTOR = {
   label: 'Antigravity',
   icon: null,
   supportedPermissionModes: PERMISSION_MODE_VALUES,
-  // Thinking levels are part of each model ID reported by `agy models`.
-  supportedThinkingModes: [],
+  // Matches the native catalog, which offers the thinking level separately from the
+  // model family; this reference still lists agy's per-level model IDs.
+  supportedThinkingModes: ['none', 'low', 'medium', 'high', 'xhigh'],
   supportsImages: true,
   // agy keeps the working directory recorded with the conversation and ignores
   // the cwd that session/resume passes, so a moved chat would keep working in

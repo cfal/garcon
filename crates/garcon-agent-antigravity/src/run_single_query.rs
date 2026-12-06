@@ -19,15 +19,15 @@ use garcon_agents_common::{
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::{
     abort_signal::AbortSignal,
-    errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
+    errors::AgentIntegrationErrorCode as Code,
     resources::ExecutorResult,
     services::{AgentSingleQuery, AgentSingleQueryRequest},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     antigravity_acp_event_converter::split_executor_error,
-    antigravity_acp_policy::{apply_mode, apply_model},
+    antigravity_acp_policy::{apply_mode, apply_model_selection},
     config::{AntigravityConfig, child_environment, integration_error},
 };
 
@@ -45,25 +45,6 @@ pub async fn run_antigravity_single_query(
     options: AntigravitySingleQueryOptions,
     config: &AntigravityConfig,
 ) -> ExecutorResult<String> {
-    if options.thinking_mode != ThinkingMode::None {
-        return Err(AgentIntegrationError::new(
-            Code::OPERATION_UNSUPPORTED,
-            format!(
-                "antigravity does not support explicit one-shot effort {}.",
-                options.thinking_mode.as_str()
-            ),
-            false,
-            Some(
-                [
-                    ("operation".into(), json!("single-query")),
-                    ("setting".into(), json!("thinkingMode")),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-        )
-        .into());
-    }
     let timeout = options.timeout_ms.map(Value::from);
     with_single_query_control(
         SingleQueryControlOptions {
@@ -86,6 +67,7 @@ pub async fn run_antigravity_single_query(
                 create_transport: options.create_transport,
                 configure: Some(Rc::new(move |client, created| {
                     let model = options.model.clone();
+                    let thinking_mode = options.thinking_mode;
                     Box::pin(async move {
                         if created.is_null() {
                             return Err(garcon_base::errors::NamedError {
@@ -105,14 +87,19 @@ pub async fn run_antigravity_single_query(
                                     "ACP session response did not include a string sessionId",
                                 )
                             })?;
-                        apply_model(
+                        let selected = apply_model_selection(
                             &client,
                             id,
                             created.get("models"),
+                            created.get("configOptions"),
                             explicit_acp_model(model.as_deref()),
+                            thinking_mode,
+                            &|_| {},
                         )
                         .await?;
-                        apply_mode(&client, id, created.get("configOptions"), "plan").await?;
+                        let config_options =
+                            selected.or_else(|| created.get("configOptions").cloned());
+                        apply_mode(&client, id, config_options.as_ref(), "plan").await?;
                         Ok(())
                     })
                 })),
