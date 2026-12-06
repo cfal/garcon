@@ -3,12 +3,12 @@ use std::future::{Future, ready};
 use futures::{Stream, TryStreamExt, stream::try_unfold};
 use garcon_base::{errors::error_metadata, event_loop::yield_to_event_loop};
 use garcon_js::is_safe_integer;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, params};
 
 use crate::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
     contracts::{LedgerRow, TranscriptViewId},
-    errors::{UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
+    errors::{LedgerError, UNDECODABLE_LEDGER_ROW, UndecodableLedgerRowError},
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
     staging_views::{BoundedPage, read_bounded_page, read_bounded_stored_page},
 };
@@ -18,6 +18,9 @@ use super::{
     anchors::{TranscriptReadSignal, TranscriptWatermark},
     assert_current, require_current, type_error,
 };
+
+#[cfg(feature = "test-support")]
+use crate::storage_gate::{TailScanObservation, TailScanObserver, TailScanPage};
 
 const STORED_COLUMNS: &str = "view_id, ordinal, kind, at, client_message_id, payload_json";
 
@@ -31,6 +34,24 @@ pub(super) fn validate_page_limit(limit: u64) -> LedgerResult<()> {
 }
 
 impl TranscriptLedgerStore {
+    #[cfg(feature = "test-support")]
+    pub fn observe_next_tail_scan_for_test(
+        &self,
+        chat_id: &str,
+        held: bool,
+    ) -> LedgerResult<TailScanObservation> {
+        let mut armed = self.tail_scan_observer.borrow_mut();
+        if armed.as_ref().is_some_and(TailScanObserver::is_armed) {
+            return Err("A tail scan is already armed".into());
+        }
+        let (observer, observation) = TailScanObserver::new(chat_id, held);
+        *armed = Some(observer);
+        Ok(observation)
+    }
+
+    /// Independent-connection tests need to see commits made by another store,
+    /// without clipping the read to this connection's cached head.
+    #[cfg(feature = "test-support")]
     pub fn rows_after(
         &self,
         chat_id: &str,
@@ -41,24 +62,111 @@ impl TranscriptLedgerStore {
         validate_replay_cursor(after)?;
         self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
+            let sql = format!(
+                "SELECT {STORED_COLUMNS} FROM transcript_rows
+                 WHERE view_id = ? AND ordinal > ? AND (? IS NULL OR kind = ?) ORDER BY ordinal"
+            );
+            read_rows(
+                &entry.db,
+                &sql,
+                params![view_id.as_str(), bind_ordinal(after), kind, kind],
+            )
+        })
+    }
+
+    /// Decodes the captured tail in bounded pages and validates that it still
+    /// describes the live ledger before returning to the caller's decision.
+    pub async fn scan_rows_after(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        mut after: u64,
+        mut visit: impl FnMut(LedgerRow),
+    ) -> LedgerResult<()> {
+        validate_replay_cursor(after)?;
+        let epoch = self.anchor_read_epoch.get();
+        let generation = self.staging.generation(chat_id);
+        let abandoned = || LedgerError::BulkOperationAbandoned {
+            chat_id: chat_id.into(),
+        };
+        let check_incarnation = || -> LedgerResult<()> {
+            if epoch != self.anchor_read_epoch.get() {
+                return Err(abandoned().into());
+            }
+            self.staging.assert_generation(chat_id, generation)?;
+            if self.existing_current_view(chat_id)?.is_none() {
+                return Err(LedgerError::ViewNotInitialized {
+                    chat_id: chat_id.into(),
+                }
+                .into());
+            }
+            Ok(())
+        };
+        check_incarnation()?;
+        let through = self.read(chat_id, |entry| {
+            assert_current(entry, view_id)?;
             if after >= entry.next_ordinal {
                 return Err(type_error(
                     "Transcript replay cursor is ahead of the current view",
                 ));
             }
-            use rusqlite::types::Value;
-            let mut bind = vec![Value::Text(view_id.to_string()), bind_ordinal(after)];
-            let filter = if let Some(kind) = kind {
-                bind.push(Value::Text(kind.to_owned()));
-                " AND kind = ?"
-            } else {
-                ""
-            };
-            let sql = format!(
-                "SELECT {STORED_COLUMNS} FROM transcript_rows
-                WHERE view_id = ? AND ordinal > ?{filter} ORDER BY ordinal"
-            );
-            read_rows(&entry.db, &sql, params_from_iter(bind))
+            Ok(entry.next_ordinal - 1)
+        })?;
+        #[cfg(feature = "test-support")]
+        let mut observer = self
+            .tail_scan_observer
+            .borrow_mut()
+            .take_if(|probe| probe.chat_id == chat_id);
+        while after < through {
+            #[cfg(feature = "test-support")]
+            let mut first_page = None;
+            let page = self.read(chat_id, |entry| {
+                assert_current(entry, view_id)?;
+                #[cfg(feature = "test-support")]
+                let started = observer.as_mut().and_then(|probe| probe.start_page(after));
+                let page = read_bounded_page(&entry.db, view_id, after, through)?;
+                #[cfg(feature = "test-support")]
+                if let Some((started, entered_on_loop)) = started
+                    && let Some(last) = page.rows.last()
+                {
+                    first_page = Some(TailScanPage {
+                        started,
+                        completed: std::time::Instant::now(),
+                        entered_on_loop,
+                        rows: page.rows.len(),
+                        after_ordinal: after,
+                        last_ordinal: last.ordinal,
+                        through_ordinal: through,
+                    });
+                }
+                Ok(page)
+            })?;
+            let exhausted = page.exhausted;
+            for row in page.rows {
+                after = row.ordinal;
+                visit(row);
+            }
+            if exhausted || after == through {
+                break;
+            }
+            #[cfg(feature = "test-support")]
+            if let (Some(probe), Some(page)) = (&mut observer, first_page) {
+                probe.between_pages(page).await;
+            }
+            yield_to_event_loop().await;
+            #[cfg(feature = "test-support")]
+            if let Some(probe) = &mut observer {
+                probe.resumed_after_yield();
+            }
+            check_incarnation()?;
+        }
+        check_incarnation()?;
+        self.read(chat_id, |entry| {
+            assert_current(entry, view_id)?;
+            if entry.next_ordinal - 1 != through {
+                return Err(abandoned().into());
+            }
+            Ok(())
         })
     }
 

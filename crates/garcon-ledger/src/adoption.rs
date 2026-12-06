@@ -32,11 +32,15 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
+    errors::LedgerError,
     garcon_command_request::notice,
     imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, TranscriptLedgerStore,
+        TranscriptReadSignal,
+    },
     view_reader::TranscriptViewAdoption,
 };
 
@@ -127,11 +131,40 @@ impl<C> TranscriptAdoptionService<C> {
         }
     }
 
+    pub fn repair_pinned_existing(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+        expected_view_id: &TranscriptViewId,
+    ) -> LedgerResult<()> {
+        let chat_id = key.chat_id();
+        self.registered_chat(chat_id)?;
+        let current = self
+            .options
+            .store
+            .current_view_for_pin(key, pin)?
+            .ok_or_else(|| LedgerError::ViewNotInitialized {
+                chat_id: chat_id.into(),
+            })?;
+        if &current.view_id != expected_view_id {
+            return Err(LedgerError::StaleView {
+                chat_id: chat_id.into(),
+                requested_view_id: expected_view_id.to_string(),
+                current_view_id: current.view_id.to_string(),
+            }
+            .into());
+        }
+        self.repair_session_cache(chat_id)
+    }
+
     pub async fn ensure(
         &self,
         chat_id: &str,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> LedgerResult<TranscriptView> {
+        if self.options.store.uses_managed_residency() {
+            return Err(LedgerAdmissionError::NotInstalled.into());
+        }
         self.registered_chat(chat_id)?;
         if let Some(view) = self.options.store.current_view(chat_id)? {
             self.repair_session_cache(chat_id)?;
@@ -141,6 +174,87 @@ impl<C> TranscriptAdoptionService<C> {
         self.locks
             .run_exclusive(chat_id, || self.ensure_locked(chat_id, signal), None)
             .await?
+    }
+
+    async fn ensure_existing_key(
+        &self,
+        key: &LedgerKey,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<TranscriptView> {
+        let chat_id = key.chat_id();
+        check_signal(signal)?;
+        let ownership = self.registered_chat(chat_id)?.ownership_epoch;
+        if let Some(view) = self.repair_existing_key(key, &ownership, signal).await? {
+            return Ok(view);
+        }
+        self.locks
+            .run_exclusive(
+                chat_id,
+                || async {
+                    if let Some(view) = self.repair_existing_key(key, &ownership, signal).await? {
+                        return Ok(view);
+                    }
+                    let entry = self.registered_chat(chat_id)?;
+                    let (rows, content_start_ordinal) =
+                        self.import_seed(chat_id, entry, signal).await?;
+                    self.options
+                        .store
+                        .seed_managed_with(
+                            key,
+                            InitializeViewInput {
+                                view_id: None,
+                                content_start_ordinal,
+                                rows: &rows,
+                            },
+                            signal,
+                            || self.check_ownership(chat_id, &ownership),
+                            |pin, view, promoted| {
+                                self.check_ownership(chat_id, &ownership)?;
+                                if promoted {
+                                    self.notify_adopted(chat_id);
+                                    self.check_ownership(chat_id, &ownership)?;
+                                }
+                                self.repair_pinned_existing(key, pin, &view.view_id)
+                            },
+                        )
+                        .await
+                },
+                None,
+            )
+            .await?
+    }
+
+    async fn repair_existing_key(
+        &self,
+        key: &LedgerKey,
+        ownership: &str,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<Option<TranscriptView>> {
+        check_signal(signal)?;
+        self.check_ownership(key.chat_id(), ownership)?;
+        let pin = self.options.store.probe_existing_pinned(key).await?;
+        check_signal(signal)?;
+        self.check_ownership(key.chat_id(), ownership)?;
+        let Some(pin) = pin else { return Ok(None) };
+        let view = self.options.store.current_view_for_pin(key, &pin)?;
+        if view.is_some() {
+            self.repair_session_cache(key.chat_id())?;
+        }
+        Ok(view)
+    }
+
+    fn check_ownership(&self, chat_id: &str, expected: &str) -> LedgerResult<()> {
+        if !self
+            .options
+            .registry
+            .get_chat(chat_id)
+            .is_some_and(|entry| entry.ownership_epoch == expected)
+        {
+            return Err(type_error(format!(
+                "Chat ownership changed while adopting {chat_id}"
+            )));
+        }
+        Ok(())
     }
 
     async fn ensure_locked(
@@ -153,6 +267,33 @@ impl<C> TranscriptAdoptionService<C> {
             self.repair_session_cache(chat_id)?;
             return Ok(view);
         }
+        let ownership = entry.ownership_epoch.clone();
+        let (rows, content_start_ordinal) = self.import_seed(chat_id, entry, signal).await?;
+        // Seeding captures the deletion generation on its first poll.
+        self.check_ownership(chat_id, &ownership)?;
+        let view = self
+            .options
+            .store
+            .seed_current_view_unmanaged(
+                chat_id,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal,
+                    rows: &rows,
+                },
+            )
+            .await?;
+        self.notify_adopted(chat_id);
+        self.repair_session_cache(chat_id)?;
+        Ok(view)
+    }
+
+    async fn import_seed(
+        &self,
+        chat_id: &str,
+        entry: RegisteredTranscriptChat<C>,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<(Vec<LedgerRowDraft>, u64)> {
         check_signal(signal)?;
         let integration = self
             .options
@@ -217,28 +358,7 @@ impl<C> TranscriptAdoptionService<C> {
             })
             .await?;
         check_signal(signal)?;
-        // Seeding captures the deletion generation on its first poll.
-        let latest = self.options.registry.get_chat(chat_id);
-        if !latest.is_some_and(|latest| latest.ownership_epoch == entry.ownership_epoch) {
-            return Err(type_error(format!(
-                "Chat ownership changed while adopting {chat_id}"
-            )));
-        }
-        let view = self
-            .options
-            .store
-            .seed_current_view(
-                chat_id,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal,
-                    rows: &rows,
-                },
-            )
-            .await?;
-        self.notify_adopted(chat_id);
-        self.repair_session_cache(chat_id)?;
-        Ok(view)
+        Ok((rows, content_start_ordinal))
     }
 
     fn registered_chat(&self, chat_id: &str) -> LedgerResult<RegisteredTranscriptChat<C>> {
@@ -433,10 +553,27 @@ impl<C> TranscriptAdoptionService<C> {
 impl<C> TranscriptViewAdoption for TranscriptAdoptionService<C> {
     fn ensure<'a>(
         &'a self,
+        key: &'a LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(self.ensure_existing_key(key, signal))
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
         chat_id: &'a str,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(TranscriptAdoptionService::ensure(self, chat_id, signal))
+    }
+
+    fn repair_pinned_existing(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+        expected_view_id: &TranscriptViewId,
+    ) -> LedgerResult<()> {
+        TranscriptAdoptionService::repair_pinned_existing(self, key, pin, expected_view_id)
     }
 }
 

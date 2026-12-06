@@ -87,6 +87,65 @@ fn rows(content: &str) -> AgentProducerEvent {
     }
 }
 
+#[tokio::test]
+async fn unmanaged_producer_commits_rows_permissions_and_terminal_without_residency() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            initialize(&store, CHAT, VIEW, &[]);
+            let service = Rc::new(TranscriptLedgerService::new(
+                store.clone(),
+                TranscriptLedgerServiceOptions {
+                    server_instance_id: Some(INSTANCE.into()),
+                    ..Default::default()
+                },
+            ));
+            assert!(!service.has_managed_lifecycle());
+
+            let lease = service.open_producer(CHAT, OWNER).unwrap();
+            assert_eq!(service.begin_run(CHAT, Some(RUN)).unwrap(), RUN);
+            lease.sink().publish(rows("Synthetic output")).unwrap();
+            lease
+                .sink()
+                .publish(permission(OCCURRENCE, OCCURRENCE))
+                .unwrap();
+            let (claim, pin) = service
+                .claim_permission_resolution_with_pin(&control(OCCURRENCE))
+                .unwrap();
+            assert!(pin.is_none());
+            let resolved = service
+                .complete_permission_resolution(
+                    &claim,
+                    PermissionDecisionPayload {
+                        allow: false,
+                        always_allow: None,
+                        response: None,
+                    },
+                )
+                .unwrap();
+            assert_eq!(resolved.ordinal, 3);
+            assert_eq!(service.interrupt_run(CHAT).unwrap().unwrap().ordinal, 4);
+            assert!(!service.is_run_active(CHAT, None));
+            let committed = store.current_rows(CHAT).unwrap();
+            assert_eq!(
+                committed
+                    .iter()
+                    .map(|row| row.data.kind())
+                    .collect::<Vec<_>>(),
+                [
+                    "provider-row",
+                    "permission-requested",
+                    "permission-resolved",
+                    "run-ended"
+                ]
+            );
+            service.close().unwrap();
+            assert!(lease.closed());
+        })
+        .await;
+}
+
 fn summarize(event: &TranscriptCommitEvent) -> Value {
     match event {
         TranscriptCommitEvent::Rows { rows, .. } => json!({

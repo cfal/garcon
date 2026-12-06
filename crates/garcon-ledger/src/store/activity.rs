@@ -1,4 +1,11 @@
-use std::{borrow::Cow, cell::RefCell, error::Error, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    error::Error,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
 use garcon_base::{
     domain_error::DomainError,
@@ -8,7 +15,7 @@ use garcon_contract::{chat_activity::ChatRunOutcome, error_codes::ErrorCode};
 use garcon_js::json::from_str;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::value::RawValue;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -20,9 +27,12 @@ use crate::{
 use super::{TranscriptLedgerStore, assert_current};
 
 const MAX_ACTIVITY_READS: usize = 9; // One running, eight queued.
+const ACTIVITY_PAGE_ROWS: u32 = 256;
 
 pub(super) struct ActivityReads {
-    active: RefCell<Vec<(String, CancellationToken)>>,
+    active: RefCell<Vec<Rc<ActivityJob>>>,
+    retiring: RefCell<Vec<Rc<str>>>,
+    sealed: Cell<bool>,
     worker: Arc<Semaphore>,
     #[cfg(feature = "test-support")]
     fault: RefCell<Option<ActivityReadFault>>,
@@ -32,6 +42,8 @@ impl Default for ActivityReads {
     fn default() -> Self {
         Self {
             active: RefCell::default(),
+            retiring: RefCell::default(),
+            sealed: Cell::default(),
             worker: Arc::new(Semaphore::new(1)),
             #[cfg(feature = "test-support")]
             fault: RefCell::default(),
@@ -40,8 +52,31 @@ impl Default for ActivityReads {
 }
 
 impl ActivityReads {
-    fn admit(&self, chat_id: &str) -> LedgerResult<ActivityRead<'_>> {
+    fn require_admission_open(&self, chat_id: &str) -> LedgerResult<()> {
+        if self.sealed.get() {
+            return Err("Ledger activity is closed".into());
+        }
+        if self
+            .retiring
+            .borrow()
+            .iter()
+            .any(|id| id.as_ref() == chat_id)
+        {
+            return Err("Ledger activity read was retired".into());
+        }
+        Ok(())
+    }
+
+    fn admit(&self, chat_id: &str) -> LedgerResult<ActivityRead> {
         let mut active = self.active.borrow_mut();
+        active.retain(|job| {
+            !job.cancel.is_cancelled()
+                || job
+                    .joined
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|done| !done.is_cancelled())
+        });
         if active.len() >= MAX_ACTIVITY_READS {
             return Err(DomainError::new(
                 ErrorCode::TRANSCRIPT_WORK_BUSY,
@@ -51,45 +86,92 @@ impl ActivityReads {
             )
             .into());
         }
-        let token = CancellationToken::new();
-        active.push((chat_id.into(), token.clone()));
-        Ok(ActivityRead { reads: self, token })
+        let job = Rc::new(ActivityJob {
+            chat_id: chat_id.into(),
+            cancel: CancellationToken::new(),
+            joined: RefCell::default(),
+        });
+        active.push(job.clone());
+        Ok(ActivityRead(job))
     }
 
     pub(super) fn retire(&self, chat_id: &str) {
-        self.active.borrow_mut().retain(|(id, token)| {
-            if id == chat_id {
-                token.cancel();
-                false
-            } else {
-                true
+        for job in self.active.borrow().iter() {
+            if job.chat_id == chat_id {
+                job.cancel.cancel();
             }
-        });
+        }
     }
 
     pub(super) fn close(&self) {
-        for (_, token) in self.active.take() {
-            token.cancel();
+        for job in self.active.borrow().iter() {
+            job.cancel.cancel();
+        }
+    }
+
+    async fn drain(&self, chat_id: Option<&str>) {
+        let workers: Vec<_> = self
+            .active
+            .borrow()
+            .iter()
+            .filter(|job| chat_id.is_none_or(|id| job.chat_id == id))
+            .filter_map(|job| job.joined.borrow().clone())
+            .collect();
+        for done in workers {
+            done.cancelled().await;
         }
     }
 }
 
-struct ActivityRead<'a> {
-    reads: &'a ActivityReads,
-    token: CancellationToken,
+struct ActivityJob {
+    chat_id: String,
+    cancel: CancellationToken,
+    joined: RefCell<Option<CancellationToken>>,
 }
 
-impl Drop for ActivityRead<'_> {
+struct ActivityRead(Rc<ActivityJob>);
+
+impl Drop for ActivityRead {
     fn drop(&mut self) {
-        self.token.cancel();
+        self.0.cancel.cancel();
+    }
+}
+
+struct ActivityRetirement<'a> {
+    reads: &'a ActivityReads,
+    fence: Rc<str>,
+}
+
+impl Drop for ActivityRetirement<'_> {
+    fn drop(&mut self) {
         self.reads
-            .active
+            .retiring
             .borrow_mut()
-            .retain(|(_, token)| !token.is_cancelled());
+            .retain(|fence| !Rc::ptr_eq(fence, &self.fence));
     }
 }
 
 impl TranscriptLedgerStore {
+    /// Cancels and joins this chat's readers. Hold the guard through the
+    /// protected checkpoint, close, or delete so no new reader can enter.
+    #[must_use = "hold the retirement guard through the protected operation"]
+    pub async fn retire_activity_readers<'a>(&'a self, chat_id: &str) -> impl Drop + use<'a> {
+        let reads = &self.activity_reads;
+        let fence = Rc::from(chat_id);
+        reads.retiring.borrow_mut().push(Rc::clone(&fence));
+        let guard = ActivityRetirement { reads, fence };
+        reads.retire(chat_id);
+        reads.drain(Some(chat_id)).await;
+        guard
+    }
+
+    /// Permanently stops activity admission and joins all readers before shutdown.
+    pub async fn seal_activity_readers(&self) {
+        self.activity_reads.sealed.set(true);
+        self.activity_reads.close();
+        self.activity_reads.drain(None).await;
+    }
+
     #[cfg(feature = "test-support")]
     pub fn fault_next_activity_read(&self, fault: ActivityReadFault) {
         assert!(self.activity_reads.fault.replace(Some(fault)).is_none());
@@ -100,6 +182,7 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         view_id: &TranscriptViewId,
     ) -> LedgerResult<Option<ChatRunOutcome>> {
+        self.activity_reads.require_admission_open(chat_id)?;
         let epoch = self.anchor_read_epoch.get();
         let generation = self.staging.generation(chat_id);
         let verify_exists = || -> LedgerResult<()> {
@@ -122,7 +205,7 @@ impl TranscriptLedgerStore {
         })?;
         let admission = self.activity_reads.admit(chat_id)?;
         let retired = || -> Box<dyn Error> {
-            if epoch != self.anchor_read_epoch.get() {
+            if self.activity_reads.sealed.get() || epoch != self.anchor_read_epoch.get() {
                 "Ledger activity is closed".into()
             } else {
                 "Ledger activity read was retired".into()
@@ -130,23 +213,32 @@ impl TranscriptLedgerStore {
         };
         let permit = tokio::select! {
             biased;
-            () = admission.token.cancelled() => return Err(retired()),
+            () = admission.0.cancel.cancelled() => return Err(retired()),
             permit = self.activity_reads.worker.clone().acquire_owned() => permit?,
         };
         let view_name = view_id.as_str().to_owned();
-        let token = admission.token.clone();
+        let token = admission.0.cancel.clone();
         #[cfg(feature = "test-support")]
         let fault = self.activity_reads.fault.borrow_mut().take();
         #[cfg(feature = "test-support")]
-        let (busy, hold) = match fault {
-            Some(ActivityReadFault::Busy { attempted }) => (Some(attempted), None),
+        let (busy, hold, between_pages) = match fault {
+            Some(ActivityReadFault::Busy { attempted }) => (Some(attempted), None, None),
             Some(ActivityReadFault::HoldAfterRead { read, release }) => {
-                (None, Some((read, release)))
+                (None, Some((read, release)), None)
             }
-            None => (None, None),
+            Some(ActivityReadFault::HoldBetweenPages { entered, release }) => {
+                (None, None, Some((entered, release)))
+            }
+            None => (None, None, None),
         };
+        let joined = CancellationToken::new();
+        admission.0.joined.replace(Some(joined.clone()));
+        #[cfg(feature = "test-support")]
+        let (send_io, receive_io) = std::sync::mpsc::channel();
         let worker = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
+            if token.is_cancelled() {
+                return Err(ReadOutcomeError::Replaced);
+            }
             #[cfg(feature = "test-support")]
             if let Some(attempted) = busy {
                 let _ = attempted.send(());
@@ -156,34 +248,63 @@ impl TranscriptLedgerStore {
                 )
                 .into());
             }
-            read_ledger_run_outcome(&path, &view_name, before_ordinal, &token)
+            #[cfg(feature = "test-support")]
+            let mut between_pages = between_pages;
+            read_ledger_run_outcome(
+                &path,
+                &view_name,
+                before_ordinal,
+                &token,
+                #[cfg(feature = "test-support")]
+                |db| {
+                    use crate::storage_gate::{IoKind, enter_io};
+                    if let Some(operation) = enter_io(IoKind::ActivityBetweenPages, db) {
+                        let _ = send_io.send(operation);
+                    }
+                    if let Some((entered, release)) = between_pages.take() {
+                        let _ = entered.send(());
+                        let _ = release.blocking_recv();
+                    }
+                },
+            )
         });
-        let result = tokio::select! {
-            biased;
-            () = admission.token.cancelled() => return Err(retired()),
-            result = worker => result?,
-        };
+        // The join belongs to the store's drain, not to the request polling it.
+        let (send, receive) = oneshot::channel();
+        tokio::spawn(async move {
+            let result = worker.await;
+            #[cfg(feature = "test-support")]
+            for operation in receive_io.try_iter() {
+                operation.finish(true);
+            }
+            drop(permit);
+            joined.cancel();
+            let _ = send.send(result);
+        });
+        let result = receive.await?;
+        if admission.0.cancel.is_cancelled() {
+            return Err(retired());
+        }
+        let result = result?;
         #[cfg(feature = "test-support")]
         if let Some((read, release)) = hold {
             let _ = read.send(());
-            release.await?;
+            tokio::select! {
+                biased;
+                () = admission.0.cancel.cancelled() => return Err(retired()),
+                result = release => result?,
+            }
         }
-        let recheck = || {
-            if epoch != self.anchor_read_epoch.get() {
-                return Err(LedgerError::BulkOperationAbandoned {
-                    chat_id: chat_id.into(),
-                }
-                .into());
+        if epoch != self.anchor_read_epoch.get() {
+            return Err(LedgerError::BulkOperationAbandoned {
+                chat_id: chat_id.into(),
             }
-            self.staging.assert_generation(chat_id, generation)?;
-            verify_exists()?;
-            self.read(chat_id, |entry| assert_current(entry, view_id).map(|_| ()))
-        };
+            .into());
+        }
+        self.staging.assert_generation(chat_id, generation)?;
+        verify_exists()?;
+        self.read(chat_id, |entry| assert_current(entry, view_id).map(|_| ()))?;
         match result {
-            Ok(outcome) => {
-                recheck()?;
-                Ok(outcome)
-            }
+            Ok(outcome) => Ok(outcome),
             Err(error) => {
                 let error = error.into_worker_error();
                 if error.code.as_deref().is_some_and(|code| {
@@ -192,7 +313,6 @@ impl TranscriptLedgerStore {
                         UNDECODABLE_LEDGER_ROW | "SQLITE_NOTADB" | "SQLITE_CORRUPT"
                     ) || code.starts_with("SQLITE_CORRUPT_")
                 }) {
-                    recheck()?;
                     return self.read(chat_id, |_| Err(error.into()));
                 }
                 Err(error.into())
@@ -209,6 +329,10 @@ pub enum ActivityReadFault {
     HoldAfterRead {
         read: tokio::sync::oneshot::Sender<()>,
         release: tokio::sync::oneshot::Receiver<()>,
+    },
+    HoldBetweenPages {
+        entered: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
     },
 }
 
@@ -249,13 +373,35 @@ fn read_ledger_run_outcome(
     view_id: &str,
     before_ordinal: u64,
     token: &CancellationToken,
+    #[cfg(feature = "test-support")] between_pages: impl FnMut(&Connection),
 ) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::track_handle(&mut db);
     db.busy_timeout(Duration::from_millis(5000))?;
     let cancel = token.clone();
     db.progress_handler(1000, Some(move || cancel.is_cancelled()))?;
-    let tx = db.unchecked_transaction()?;
-    let current: Option<String> = tx
+    let outcome = scan_run_outcome(
+        &db,
+        view_id,
+        before_ordinal,
+        token,
+        #[cfg(feature = "test-support")]
+        between_pages,
+    );
+    // The worker retires its handle before it returns, so a joined reader owns no connection.
+    db.close().map_err(|(_, error)| error)?;
+    outcome
+}
+
+fn scan_run_outcome(
+    db: &Connection,
+    view_id: &str,
+    before_ordinal: u64,
+    token: &CancellationToken,
+    #[cfg(feature = "test-support")] mut between_pages: impl FnMut(&Connection),
+) -> Result<Option<ChatRunOutcome>, ReadOutcomeError> {
+    let current: Option<String> = db
         .query_row(
             "SELECT view_id FROM transcript_views WHERE status = 'current'",
             [],
@@ -265,9 +411,33 @@ fn read_ledger_run_outcome(
     if current.as_deref() != Some(view_id) {
         return Err(ReadOutcomeError::Replaced);
     }
-    let mut query = tx.prepare(
+    let mut before = before_ordinal;
+    loop {
+        if token.is_cancelled() {
+            return Err(ReadOutcomeError::Replaced);
+        }
+        match read_outcome_page(db, view_id, before)? {
+            OutcomePage::Done(outcome) => return Ok(outcome),
+            OutcomePage::More(cursor) => before = cursor,
+        }
+        #[cfg(feature = "test-support")]
+        between_pages(db);
+    }
+}
+
+enum OutcomePage {
+    Done(Option<ChatRunOutcome>),
+    More(u64),
+}
+
+fn read_outcome_page(
+    db: &Connection,
+    view_id: &str,
+    before: u64,
+) -> Result<OutcomePage, ReadOutcomeError> {
+    let mut query = db.prepare_cached(
         "
-        SELECT kind,
+        SELECT ordinal, kind,
           CASE WHEN kind IN ('run-ended', 'provider-row') AND NOT json_valid(payload_json)
             THEN payload_json END,
           CASE WHEN kind = 'run-ended' AND json_valid(payload_json)
@@ -275,22 +445,26 @@ fn read_ledger_run_outcome(
           CASE WHEN kind = 'provider-row' AND json_valid(payload_json)
             THEN json_extract(payload_json, '$.value.type') END
         FROM transcript_rows WHERE view_id = ? AND ordinal < ?
-        ORDER BY ordinal DESC
+        ORDER BY ordinal DESC LIMIT ?
     ",
     )?;
-    let mut rows = query.query(params![view_id, bind_ordinal(before_ordinal)])?;
+    let mut rows = query.query(params![view_id, bind_ordinal(before), ACTIVITY_PAGE_ROWS])?;
+    let mut count = 0;
+    let mut cursor = before;
     while let Some(row) = rows.next()? {
         use rusqlite::types::ValueRef;
-        let kind = row.get_ref(0)?.as_str().unwrap_or_default();
+        count += 1;
+        cursor = u64::try_from(row.get::<_, i64>(0)?).map_err(|_| ReadOutcomeError::Undecodable)?;
+        let kind = row.get_ref(1)?.as_str().unwrap_or_default();
         if kind == "user-input" {
-            return Ok(None);
+            return Ok(OutcomePage::Done(None));
         }
         let carrier = match kind {
-            "provider-row" => ("type", 3),
-            "run-ended" => ("outcome", 2),
+            "provider-row" => ("type", 4),
+            "run-ended" => ("outcome", 3),
             _ => continue,
         };
-        let field = match row.get_ref(1)? {
+        let field = match row.get_ref(2)? {
             ValueRef::Text(raw) => {
                 let raw = std::str::from_utf8(raw).map_err(|_| ReadOutcomeError::Undecodable)?;
                 read_deep_activity_field(raw, carrier.0)?.map(Cow::Owned)
@@ -302,18 +476,22 @@ fn read_ledger_run_outcome(
         };
         if kind == "provider-row" {
             if field.as_deref() == Some("user-message") {
-                return Ok(None);
+                return Ok(OutcomePage::Done(None));
             }
             continue;
         }
         return match field.as_deref() {
-            Some("finished") => Ok(Some(ChatRunOutcome::Finished)),
-            Some("failed") => Ok(Some(ChatRunOutcome::Failed)),
-            Some("interrupted") => Ok(Some(ChatRunOutcome::Interrupted)),
+            Some("finished") => Ok(OutcomePage::Done(Some(ChatRunOutcome::Finished))),
+            Some("failed") => Ok(OutcomePage::Done(Some(ChatRunOutcome::Failed))),
+            Some("interrupted") => Ok(OutcomePage::Done(Some(ChatRunOutcome::Interrupted))),
             _ => Err(ReadOutcomeError::Undecodable),
         };
     }
-    Ok(None)
+    Ok(if count == ACTIVITY_PAGE_ROWS && cursor > 1 {
+        OutcomePage::More(cursor)
+    } else {
+        OutcomePage::Done(None)
+    })
 }
 
 fn read_deep_activity_field(raw: &str, field: &str) -> Result<Option<String>, ReadOutcomeError> {
@@ -462,5 +640,293 @@ mod tests {
         drop(pending);
         drop(worker);
         assert_eq!(replacement.await.unwrap(), None);
+    }
+
+    #[cfg(feature = "test-support")]
+    fn paged_activity_fixture() -> (tempfile::TempDir, TranscriptLedgerStore, TranscriptViewId) {
+        let root = tempfile::tempdir().unwrap();
+        let store = TranscriptLedgerStore::new(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap();
+        let row = LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: "Synthetic notice".into(),
+                detail: crate::contracts::LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+            },
+        };
+        let rows = vec![row; ACTIVITY_PAGE_ROWS as usize + 1];
+        let view = store
+            .initialize_current_view(
+                "chat",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &rows,
+                },
+            )
+            .unwrap()
+            .view_id;
+        (root, store, view)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn hold_activity_between_pages(
+        store: &TranscriptLedgerStore,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, held) = oneshot::channel();
+        let (resume, release) = oneshot::channel();
+        store.fault_next_activity_read(ActivityReadFault::HoldBetweenPages { entered, release });
+        (held, resume)
+    }
+
+    #[cfg(feature = "test-support")]
+    const ACTIVITY_TEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+    #[cfg(feature = "test-support")]
+    async fn wait_until_activity_holds(
+        held: oneshot::Receiver<()>,
+        mut read: std::pin::Pin<&mut impl Future>,
+    ) {
+        tokio::select! {
+            result = tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, held) => {
+                result.expect("activity reader did not reach its page boundary").unwrap();
+            }
+            _ = &mut read => panic!("activity reader settled before its held page boundary"),
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn finished_draft() -> LedgerRowDraft {
+        LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::RunEnded {
+                outcome: RunOutcome::Finished,
+                origin: RunOrigin::Provider,
+                error: None,
+            },
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn activity_scan_releases_its_snapshot_between_pages() {
+        let (_root, store, view) = paged_activity_fixture();
+        let (held, resume) = hold_activity_between_pages(&store);
+        let mut read = std::pin::pin!(store.last_run_outcome("chat", &view));
+        wait_until_activity_holds(held, read.as_mut()).await;
+        store.append("chat", &view, &[finished_draft()]).unwrap();
+        store
+            .read("chat", |entry| Ok(entry.db.busy_timeout(Duration::ZERO)?))
+            .unwrap();
+        let checkpoint = store.checkpoint_for_handoff("chat");
+        resume.send(()).unwrap();
+        let checkpoint = checkpoint.expect("an activity page must not pin the WAL snapshot");
+        assert_eq!(checkpoint.ordinal, u64::from(ACTIVITY_PAGE_ROWS) + 2);
+        assert_eq!(
+            tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, read)
+                .await
+                .expect("activity reader did not finish after releasing its page")
+                .unwrap(),
+            None,
+            "uses the captured high watermark"
+        );
+        assert_eq!(
+            store.last_run_outcome("chat", &view).await.unwrap(),
+            Some(ChatRunOutcome::Finished)
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn retiring_activity_waits_for_handle_close_before_delete_and_recreate() {
+        let (root, store, view) = paged_activity_fixture();
+        let (held, resume) = hold_activity_between_pages(&store);
+        let mut read = Box::pin(store.last_run_outcome("chat", &view));
+        wait_until_activity_holds(held, read.as_mut()).await;
+        let mut retire = Box::pin(store.retire_activity_readers("chat"));
+        assert!(
+            futures::poll!(&mut retire).is_pending(),
+            "drain must join the reader"
+        );
+        assert!(
+            futures::poll!(read.as_mut()).is_pending(),
+            "cancellation must join the reader"
+        );
+        drop(read);
+        assert!(
+            futures::poll!(&mut retire).is_pending(),
+            "dropping the requester must not release retirement"
+        );
+        assert_eq!(
+            store
+                .last_run_outcome("chat", &view)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Ledger activity read was retired"
+        );
+        let other_view = store
+            .initialize_current_view(
+                "other",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap()
+            .view_id;
+        let mut queued = std::pin::pin!(store.last_run_outcome("other", &other_view));
+        assert!(futures::poll!(queued.as_mut()).is_pending());
+        store
+            .append("other", &other_view, &[finished_draft()])
+            .unwrap();
+        assert_eq!(store.high_watermark("other").unwrap().ordinal, 1);
+
+        resume.send(()).unwrap();
+        let guard = tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, retire)
+            .await
+            .expect("retirement did not finish after releasing its reader");
+        let other_guard = store.retire_activity_readers("chat").await;
+        drop(guard);
+        assert_eq!(
+            store
+                .last_run_outcome("chat", &view)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Ledger activity read was retired",
+            "the second retirement still fences admission"
+        );
+        assert_eq!(
+            queued.await.unwrap(),
+            None,
+            "other chat keeps its captured head"
+        );
+        store.checkpoint_for_handoff("chat").unwrap();
+        store.close_chat("chat").unwrap();
+        assert!(
+            !root.path().join("chat/ledger.sqlite-wal").exists(),
+            "no SQLite handle remains"
+        );
+        store.delete_chat_unmanaged("chat").unwrap();
+        assert!(!root.path().join("chat").exists());
+        assert!(store.last_run_outcome("chat", &view).await.is_err());
+        assert!(
+            !root.path().join("chat").exists(),
+            "a fenced read cannot reopen storage"
+        );
+        drop(other_guard);
+
+        store
+            .initialize_current_view(
+                "chat",
+                InitializeViewInput {
+                    view_id: Some(view.clone()),
+                    content_start_ordinal: 1,
+                    rows: &[finished_draft()],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store.last_run_outcome("chat", &view).await.unwrap(),
+            Some(ChatRunOutcome::Finished)
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn sealing_activity_joins_dropped_reads_even_after_a_dropped_seal_waiter() {
+        let (root, store, view) = paged_activity_fixture();
+        let (held, resume) = hold_activity_between_pages(&store);
+        let mut read = Box::pin(store.last_run_outcome("chat", &view));
+        wait_until_activity_holds(held, read.as_mut()).await;
+        drop(read);
+
+        let mut seal = Box::pin(store.seal_activity_readers());
+        assert!(
+            futures::poll!(&mut seal).is_pending(),
+            "dropped read still owns a handle"
+        );
+        drop(seal);
+        let mut seal = Box::pin(store.seal_activity_readers());
+        assert!(
+            futures::poll!(&mut seal).is_pending(),
+            "dropped waiter must not lose the join"
+        );
+        assert_eq!(
+            store
+                .last_run_outcome("chat", &view)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Ledger activity is closed"
+        );
+        resume.send(()).unwrap();
+        tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
+            .await
+            .expect("seal did not finish after releasing its reader");
+        store.close().unwrap();
+        assert!(!root.path().join("chat/ledger.sqlite-wal").exists());
+    }
+
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    fn open_ledger_descriptors(directory: &std::path::Path) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+            .filter(|target| target.starts_with(directory))
+            .count()
+    }
+
+    #[cfg(all(feature = "test-support", target_os = "linux"))]
+    #[tokio::test]
+    async fn sealing_joins_dropped_readers_only_after_their_connections_close() {
+        let (root, store, view) = paged_activity_fixture();
+        let ledger = std::fs::canonicalize(root.path().join("chat")).unwrap();
+        let writer = open_ledger_descriptors(&ledger);
+        let (held, resume) = hold_activity_between_pages(&store);
+        let mut active = Box::pin(store.last_run_outcome("chat", &view));
+        wait_until_activity_holds(held, active.as_mut()).await;
+        assert!(open_ledger_descriptors(&ledger) > writer);
+        // Neither requester survives: one owns a worker, the other still waits for a permit.
+        let mut queued = Box::pin(store.last_run_outcome("chat", &view));
+        assert!(futures::poll!(queued.as_mut()).is_pending());
+        drop(queued);
+        drop(active);
+
+        let mut seal = Box::pin(store.seal_activity_readers());
+        assert!(
+            futures::poll!(&mut seal).is_pending(),
+            "seal returned while the reader still owned a connection"
+        );
+        resume.send(()).unwrap();
+        tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
+            .await
+            .expect("seal did not finish after releasing its reader");
+        let after_seal = open_ledger_descriptors(&ledger);
+        if after_seal != writer {
+            // SQLite's Unix VFS can park the closed reader's database descriptor
+            // while the writer holds POSIX locks. A live reader's fd is not reusable.
+            assert_eq!(after_seal, writer + 1, "unexpected ledger descriptors");
+            let _reopened = Connection::open_with_flags(
+                ledger.join("ledger.sqlite"),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            assert_eq!(
+                open_ledger_descriptors(&ledger),
+                after_seal,
+                "a joined reader still owns a connection"
+            );
+        }
+        store.close().unwrap();
+        assert_eq!(open_ledger_descriptors(&ledger), 0);
     }
 }

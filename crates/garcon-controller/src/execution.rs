@@ -460,6 +460,20 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         self.chats.has_chat(chat_id)
     }
 
+    fn capture_queue_drain(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<Option<garcon_execution::queue_drainer::QueueDrainLedger>> {
+        (self.ledger.uses_managed_residency() && self.chats.has_chat(chat_id))
+            .then(|| {
+                garcon_execution::queue_drainer::QueueDrainLedger::capture(
+                    self.ledger.clone(),
+                    chat_id,
+                )
+            })
+            .transpose()
+    }
+
     async fn wait_for_transcript_commit_dispatch(&self, chat_id: &str) {
         self.transcript
             .capture_after_commit_dispatch(chat_id, || ())

@@ -13,13 +13,14 @@ use garcon_contract::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    contracts::{LedgerRow, LedgerRowDraft, TranscriptView},
+    contracts::{LedgerRow, LedgerRowDraft, TranscriptView, TranscriptViewId},
+    errors::LedgerError,
     preamble_history::{
         PreambleHistoryCollector, PreambleHistoryEvidence, retained_preamble_history_metadata,
     },
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::{StageViewInput, TranscriptReadSignal},
+    store::{ManagedStagedView, StageViewInput, TranscriptReadSignal},
     view_mutation::{ReopenProducer, TranscriptMutationExecution, settle_owned_mutation},
     view_reader::TranscriptViewAdoption,
 };
@@ -65,6 +66,17 @@ pub struct TranscriptClearOptions {
 }
 
 pub struct TranscriptClearService(TranscriptClearOptions, tokio_util::task::TaskTracker);
+
+struct ClearReplacement {
+    view_id: TranscriptViewId,
+    content_start_ordinal: u64,
+    rows: Vec<LedgerRowDraft>,
+}
+
+enum ClearStage {
+    Managed(ManagedStagedView),
+    Unmanaged(TranscriptViewId),
+}
 
 impl TranscriptClearService {
     pub fn new(options: TranscriptClearOptions) -> Self {
@@ -165,63 +177,129 @@ impl TranscriptClearService {
         let chat_id = request.chat_id.as_str();
         let ledger = &self.0.ledger;
         let store = ledger.store();
-        self.0.adoption.ensure(chat_id, Some(signal)).await?;
+        let key = ledger.capture_chat_key_if_managed(chat_id)?;
+        match &key {
+            Some(key) => self.0.adoption.ensure(key, Some(signal)).await?,
+            None => {
+                self.0
+                    .adoption
+                    .ensure_unmanaged(chat_id, Some(signal))
+                    .await?
+            }
+        };
         assert_empty_queue(self.0.execution.has_pending_turn_input(chat_id).await?)?;
+        let pin_existing = async || match &key {
+            Some(key) => Ok(Some(
+                ledger
+                    .probe_existing_pinned(key)
+                    .await?
+                    .ok_or_else(session_not_found)?,
+            )),
+            None => Ok::<_, Box<dyn std::error::Error>>(None),
+        };
+        let pin = pin_existing().await?;
         let current = store.current_view(chat_id)?.ok_or_else(session_not_found)?;
         self.assert_unchanged(request)?;
         signal.check()?;
         ledger.close_producer(chat_id)?;
 
+        let mut replacement_view = None;
         let result = async {
-            let staging = match request.target {
+            let prepared = match request.target {
                 ClearChatTarget::All => {
-                    self.stage_cleared_view(chat_id, &current, entry, signal)
+                    self.prepare_cleared_view(chat_id, &current, entry, signal)
                         .await?
                 }
                 ClearChatTarget::BeforeMessage { ordinal } => {
-                    self.stage_before_message(chat_id, &current, entry, ordinal, signal)
+                    self.prepare_before_message(chat_id, &current, entry, ordinal, signal)
                         .await?
                 }
             };
-            let result = self
-                .0
-                .execution
-                .with_chat_execution_control(
-                    chat_id,
-                    Box::new(|pending| {
-                        signal.check()?;
-                        assert_empty_queue(pending)?;
-                        self.assert_unchanged(request)?;
-                        let replacement = ledger.replace_current_view(
-                            chat_id,
-                            &current.view_id,
-                            &staging.view_id,
-                        )?;
-                        promoted.set(true);
-                        Ok(ClearChatResponse {
-                            success: true,
-                            chat_id: request.chat_id.clone(),
-                            transcript_view_id: replacement.view_id.to_string(),
-                        })
-                    }),
-                )
-                .await;
+            // Managed staging checks out the writer; preparation's pin must not span it.
+            drop(pin);
+            let input = StageViewInput {
+                view_id: prepared.view_id,
+                content_start_ordinal: prepared.content_start_ordinal,
+                rows: &prepared.rows,
+            };
+            let mut staging = match &key {
+                Some(key) => ClearStage::Managed(
+                    store
+                        .stage_view_for_key(key, &current.view_id, input, Some(signal))
+                        .await?,
+                ),
+                None => ClearStage::Unmanaged(store.stage_view(chat_id, input).await?.view_id),
+            };
+            let result = async {
+                let pin = pin_existing().await?;
+                self.0
+                    .execution
+                    .with_chat_execution_control(
+                        chat_id,
+                        Box::new(|pending| {
+                            signal.check()?;
+                            assert_empty_queue(pending)?;
+                            self.assert_unchanged(request)?;
+                            let replacement = match &mut staging {
+                                ClearStage::Managed(staged) => ledger
+                                    .replace_managed_current_view(
+                                        staged,
+                                        pin.as_ref().ok_or("Managed clear has no source pin")?,
+                                    )?,
+                                ClearStage::Unmanaged(staged) => ledger.replace_current_view(
+                                    chat_id,
+                                    &current.view_id,
+                                    staged,
+                                )?,
+                            };
+                            replacement_view = Some(replacement.view_id.clone());
+                            promoted.set(true);
+                            Ok(ClearChatResponse {
+                                success: true,
+                                chat_id: request.chat_id.clone(),
+                                transcript_view_id: replacement.view_id.to_string(),
+                            })
+                        }),
+                    )
+                    .await
+            }
+            .await;
             if !promoted.get() {
-                store.discard_staging_view(chat_id, &staging.view_id).await;
+                match staging {
+                    ClearStage::Managed(staged) => store.discard_managed_staging_view(staged).await,
+                    ClearStage::Unmanaged(staged) => {
+                        store.discard_staging_view(chat_id, &staged).await;
+                    }
+                }
             }
             result
         }
         .await;
+        let pin = pin_existing().await?;
+        if let Some((key, pin)) = key.as_ref().zip(pin.as_ref()) {
+            let expected = replacement_view.as_ref().unwrap_or(&current.view_id);
+            let actual = store
+                .current_view_for_pin(key, pin)?
+                .ok_or_else(session_not_found)?;
+            if actual.view_id != *expected {
+                return Err(LedgerError::StaleView {
+                    chat_id: chat_id.to_owned(),
+                    requested_view_id: expected.to_string(),
+                    current_view_id: actual.view_id.to_string(),
+                }
+                .into());
+            }
+        }
         (self.0.reopen_producer)(chat_id).and(result)
     }
 
-    async fn stage_cleared_view(
+    async fn prepare_cleared_view(
         &self,
         chat_id: &str,
         current: &TranscriptView,
         entry: &ClearChatEntry,
         signal: TranscriptReadSignal<'_>,
-    ) -> LedgerResult<TranscriptView> {
+    ) -> LedgerResult<ClearReplacement> {
         let store = self.0.ledger.store();
         let session = store.current_session(chat_id)?;
         let mut collector = PreambleHistoryCollector::default();
@@ -245,16 +323,11 @@ impl TranscriptClearService {
         if let Some(session) = session {
             drafts.push(session_draft(session, &collector.finish()?));
         }
-        store
-            .stage_view(
-                chat_id,
-                StageViewInput {
-                    view_id: store.new_view_id()?,
-                    content_start_ordinal: 1,
-                    rows: &drafts,
-                },
-            )
-            .await
+        Ok(ClearReplacement {
+            view_id: store.new_view_id()?,
+            content_start_ordinal: 1,
+            rows: drafts,
+        })
     }
 
     async fn flush_boundary(&self, chat_id: &str, entry: &ClearChatEntry) -> LedgerResult<()> {

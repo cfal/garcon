@@ -42,7 +42,7 @@ use garcon_ledger::{
         PermissionActionability as LedgerPermissionActionability, RetiredPermissionControl,
         TranscriptCommitEvent, TranscriptLedgerService,
     },
-    store::TranscriptWatermark,
+    store::{LedgerAdmissionError, LedgerKey, TranscriptWatermark},
 };
 use tokio::sync::oneshot;
 
@@ -67,6 +67,9 @@ pub struct ServerEventWiringDeps {
     pub replace_metadata: Rc<ReplaceChatMetadata>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub queued_resend_candidates: Rc<QueuedResendCandidates>,
+    /// Reports whether the chat's resend lookups read its ledger. It is false
+    /// only when both return no candidate without reading storage.
+    pub needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>,
     pub publish: Rc<ChatEventPublisher>,
     pub publish_execution_control: Rc<ChatExecutionControlPublisher>,
 }
@@ -317,6 +320,11 @@ impl ServerEventWiring {
             | TranscriptCommitEvent::ViewReplaced { chat_id, .. } => chat_id,
         };
         let chat_id = ChatId::parse_str(chat_id)?;
+        let registered = self.deps.registry.has_chat(&chat_id);
+        let managed = self.deps.ledger.has_managed_lifecycle();
+        let ledger_key = (registered && managed)
+            .then(|| self.deps.ledger.capture_chat_key(&chat_id))
+            .transpose()?;
         if let TranscriptCommitEvent::Rows { rows, .. } = event.as_ref()
             && rows.iter().any(|row| {
                 matches!(
@@ -343,7 +351,7 @@ impl ServerEventWiring {
         if matches!(event.as_ref(), TranscriptCommitEvent::ViewReplaced { .. }) {
             self.deps.metadata.invalidate_transcript_view(&chat_id);
         }
-        if self.deps.registry.has_chat(&chat_id) {
+        if registered {
             // A direct admission is still processing when its input reaches
             // commit observers, even if pre-run failure retires it before fanout.
             let active_direct_input = matches!(
@@ -355,8 +363,11 @@ impl ServerEventWiring {
             let wiring = Rc::clone(self);
             let commit = Rc::clone(event);
             let chat = chat_id.clone();
+            let key = ledger_key.clone();
             self.queue.schedule_fanout(&chat_id, async move {
-                wiring.fanout(&chat, &commit, active_direct_input).await
+                wiring
+                    .fanout(&chat, key.as_ref(), &commit, active_direct_input)
+                    .await
             });
         }
         match event.as_ref() {
@@ -381,6 +392,9 @@ impl ServerEventWiring {
                 drop(
                     self.queue
                         .schedule(&chat_id, "chat activity publication", async move {
+                            if managed && !wiring.is_current(&chat, ledger_key.as_ref()) {
+                                return Ok(());
+                            }
                             if wiring.deps.registry.has_chat(&chat)
                                 && let Some(outcome) = outcome
                             {
@@ -400,11 +414,15 @@ impl ServerEventWiring {
                     .reload_replies
                     .borrow_mut()
                     .remove(&(chat_id.to_string(), view.view_id.clone()));
+                let key = ledger_key.clone();
                 drop(
                     self.queue
                         .schedule(&chat_id, "chat activity publication", async move {
                             if let Some(reply) = reply {
                                 let _ = reply.await;
+                            }
+                            if managed && !wiring.is_current(&chat, key.as_ref()) {
+                                return Ok(());
                             }
                             wiring.publish_activity(&chat)
                         }),
@@ -412,6 +430,9 @@ impl ServerEventWiring {
                 let wiring = Rc::clone(self);
                 let chat = chat_id.clone();
                 drop(self.queue.track("chat activity recovery", async move {
+                    if managed && !wiring.is_current(&chat, ledger_key.as_ref()) {
+                        return Ok(());
+                    }
                     if let Some(apply) =
                         wiring.deps.metadata.prepare_run_outcome_repair(&chat).await
                     {
@@ -421,7 +442,8 @@ impl ServerEventWiring {
                             .schedule(&chat, "chat activity repair publication", {
                                 let chat = chat.clone();
                                 async move {
-                                    if event_owner.deps.registry.has_chat(&chat) && apply() {
+                                    if event_owner.is_current(&chat, ledger_key.as_ref()) && apply()
+                                    {
                                         event_owner.publish_activity(&chat)?;
                                     }
                                     Ok(())
@@ -454,10 +476,11 @@ impl ServerEventWiring {
     async fn fanout(
         &self,
         chat_id: &ChatId,
+        key: Option<&LedgerKey>,
         event: &TranscriptCommitEvent,
         active_direct_input: bool,
     ) -> ExecutorResult<()> {
-        if !self.deps.registry.has_chat(chat_id) {
+        if !self.is_current(chat_id, key) {
             return Ok(());
         }
         let (view_id, rows, run_id): (_, &[LedgerRow], _) = match event {
@@ -481,8 +504,19 @@ impl ServerEventWiring {
                 previous_view_id,
                 ..
             } => {
+                let _pin = if let Some(key) = key {
+                    let Some(pin) = self.pin_fanout(key).await? else {
+                        return Ok(());
+                    };
+                    Some(pin)
+                } else {
+                    None
+                };
+                if !self.is_current(chat_id, key) {
+                    return Ok(());
+                }
                 (self.deps.replace_metadata)(chat_id.clone(), view.view_id.to_string()).await?;
-                if self.deps.registry.has_chat(chat_id) {
+                if self.is_current(chat_id, key) {
                     (self.deps.publish)(ServerWsMessage::ChatTranscriptReplaced(
                         ChatTranscriptReplacedMessage::new(
                             chat_id.to_string(),
@@ -504,6 +538,27 @@ impl ServerEventWiring {
             .filter(|row| is_conversational_ledger_row(row))
             .filter_map(|row| ledger_row_to_message(chat_id, row))
             .collect();
+        let queued_input = matches!(
+            event,
+            TranscriptCommitEvent::Rows {
+                queued_input: true,
+                ..
+            }
+        );
+        let _pin = if let Some(ledger_key) = key
+            && (!conversational.is_empty()
+                || self.reads_resend_candidates(chat_id, queued_input, active_direct_input))
+        {
+            let Some(pin) = self.pin_fanout(ledger_key).await? else {
+                return Ok(());
+            };
+            if !self.is_current(chat_id, key) {
+                return Ok(());
+            }
+            Some(pin)
+        } else {
+            None
+        };
         if !conversational.is_empty() {
             self.deps.metadata.update_from_appended_messages(
                 chat_id,
@@ -512,28 +567,23 @@ impl ServerEventWiring {
                 None,
             )?;
         }
-        let candidates = if matches!(
-            event,
-            TranscriptCommitEvent::Rows {
-                queued_input: true,
-                ..
-            }
-        ) {
-            // Dequeue commits the input before starting its turn. Fanout may
-            // run after either activation or more commits; neither changes the
-            // candidates at the dequeue's causal boundary.
-            (self.deps.queued_resend_candidates)(
-                chat_id,
-                &TranscriptWatermark {
-                    view_id: view_id.clone(),
-                    ordinal: last.ordinal,
-                },
-            )?
-        } else if !active_direct_input && self.deps.processing.phase(chat_id).is_none() {
-            (self.deps.resend_candidates)(chat_id)?
-        } else {
-            vec![]
-        };
+        let candidates =
+            if !self.reads_resend_candidates(chat_id, queued_input, active_direct_input) {
+                vec![]
+            } else if queued_input {
+                // Dequeue commits the input before starting its turn. Fanout may
+                // run after either activation or more commits; neither changes the
+                // candidates at the dequeue's causal boundary.
+                (self.deps.queued_resend_candidates)(
+                    chat_id,
+                    &TranscriptWatermark {
+                        view_id: view_id.clone(),
+                        ordinal: last.ordinal,
+                    },
+                )?
+            } else {
+                (self.deps.resend_candidates)(chat_id)?
+            };
         (self.deps.publish)(ServerWsMessage::ChatMessages(ChatMessagesMessage::new(
             chat_id.to_string(),
             view_id.to_string(),
@@ -545,6 +595,47 @@ impl ServerEventWiring {
             None,
             None,
         )))
+    }
+
+    /// Whether this fanout reads resend candidates for `chat_id`: for a
+    /// dequeued input, or for rows committed while the chat is not processing,
+    /// and only when the chat's resend lookup reads its ledger. A chat whose
+    /// lookup reads none, such as a literal-execution agent, needs no ledger
+    /// pin for a notice; pinning would reopen an evicted ledger.
+    fn reads_resend_candidates(
+        &self,
+        chat_id: &ChatId,
+        queued_input: bool,
+        active_direct_input: bool,
+    ) -> bool {
+        (queued_input || (!active_direct_input && self.deps.processing.phase(chat_id).is_none()))
+            && (self.deps.needs_resend_candidates)(chat_id)
+    }
+
+    fn is_current(&self, chat_id: &ChatId, key: Option<&LedgerKey>) -> bool {
+        self.deps.registry.has_chat(chat_id)
+            && if self.deps.ledger.has_managed_lifecycle() {
+                key.is_some_and(|key| {
+                    self.deps
+                        .ledger
+                        .capture_chat_key(chat_id)
+                        .is_ok_and(|current| current == *key)
+                })
+            } else {
+                true
+            }
+    }
+
+    async fn pin_fanout(
+        &self,
+        key: &LedgerKey,
+    ) -> ExecutorResult<Option<garcon_ledger::store::LedgerPin>> {
+        match self.deps.ledger.probe_existing_pinned(key).await {
+            Err(error) if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Retired)) => {
+                Ok(None)
+            }
+            result => result,
+        }
     }
 
     fn schedule_transient_mutation(

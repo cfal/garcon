@@ -44,16 +44,16 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use turns::{Admission, Turns, start_options};
 
-fn assert_interrupted(turns: &Turns) {
+async fn assert_interrupted(turns: &Turns) {
     assert_eq!(
-        turns.ends(),
+        turns.ends().await,
         [(RunOutcome::Interrupted, RunOrigin::Core, None)]
     );
     assert!(!turns.running());
 }
 
-fn assert_failed(turns: &Turns, code: &str, message: &str) {
-    let ends = turns.ends();
+async fn assert_failed(turns: &Turns, code: &str, message: &str) {
+    let ends = turns.ends().await;
     assert_eq!(ends.len(), 1);
     let (outcome, origin, failure) = &ends[0];
     assert_eq!((*outcome, *origin), (RunOutcome::Failed, RunOrigin::Core));
@@ -92,7 +92,7 @@ async fn a_turn_admitted_while_the_executor_reconnects_starts_once_it_is_ready()
         fixture.ready_after(Some(&old)).await;
         assert_eq!(fixture.provider.launches.get(), 1);
         assert!(turns.running());
-        assert!(turns.ends().is_empty());
+        assert!(turns.ends().await.is_empty());
     })
     .await;
 }
@@ -117,7 +117,7 @@ async fn stop_cancels_a_turn_held_for_a_reconnecting_executor_without_starting_i
         fixture.round_trip().await;
         assert_eq!(fixture.provider.launches.get(), 0);
         assert_eq!(
-            turns.ends(),
+            turns.ends().await,
             [(RunOutcome::Interrupted, RunOrigin::Core, None)]
         );
     })
@@ -140,7 +140,7 @@ async fn a_turn_held_past_the_reconnect_grace_fails_before_it_starts_not_with_an
                 as_agent_call_error(error.as_ref()).unwrap().outcome,
                 AgentDeliveryOutcome::NotDispatched
             );
-            let ends = turns.ends();
+            let ends = turns.ends().await;
             assert_eq!(ends.len(), 1);
             let (outcome, origin, failure) = &ends[0];
             assert_eq!((*outcome, *origin), (RunOutcome::Failed, RunOrigin::Core));
@@ -179,7 +179,7 @@ async fn a_start_still_waiting_for_the_executor_at_its_dispatch_deadline_fails_b
         let error = as_agent_call_error(error.as_ref()).unwrap();
         assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
         assert_eq!(error.to_string(), "The executor did not reconnect in time.");
-        let ends = turns.ends();
+        let ends = turns.ends().await;
         assert_eq!(ends.len(), 1);
         assert_eq!(
             (ends[0].0, ends[0].1),
@@ -208,7 +208,7 @@ async fn a_start_whose_executor_reconnects_before_its_dispatch_deadline_runs_onc
         description.release();
         launch.await.unwrap();
         assert_eq!(fixture.provider.launches.get(), 1);
-        assert!(turns.ends().is_empty());
+        assert!(turns.ends().await.is_empty());
     })
     .await;
 }
@@ -265,7 +265,7 @@ async fn a_start_that_fails_on_its_own_after_its_session_was_lost_fails_its_turn
             ))));
         fail.send(()).unwrap();
         turns.wait_for_ends(1).await;
-        assert_failed(&turns, "AUTH_REQUIRED", "Synthetic sign-in required");
+        assert_failed(&turns, "AUTH_REQUIRED", "Synthetic sign-in required").await;
         assert_eq!(fixture.provider.launches.get(), 1);
     })
     .await;
@@ -287,7 +287,7 @@ async fn a_start_that_fails_with_a_nested_unknown_outcome_fails_its_turn() {
         let error = turns.start(start_options()).await.unwrap_err();
         let rejected = as_agent_call_error(error.as_ref()).unwrap();
         assert_eq!(rejected.outcome, AgentDeliveryOutcome::Rejected);
-        assert_failed(&turns, rejected.code.as_str(), message);
+        assert_failed(&turns, rejected.code.as_str(), message).await;
         assert_eq!(fixture.provider.launches.get(), 1);
     })
     .await;
@@ -333,7 +333,7 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
             assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
             let message = "Provider credential could not be read from the controller. Try again.";
             assert_eq!(error.message, message);
-            assert_failed(&turns, "UNAVAILABLE", message);
+            assert_failed(&turns, "UNAVAILABLE", message).await;
             assert_eq!(fixture.provider.launches.get(), 1);
             assert_eq!(reads.get(), 1);
             turns.drain_commits().await;
@@ -374,7 +374,7 @@ async fn a_stop_on_a_live_link_whose_start_reply_is_then_lost_stops_the_turn_onc
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
         assert_eq!(fixture.provider.aborts.get(), 1);
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -402,7 +402,7 @@ async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it
         fixture.round_trip().await;
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -444,7 +444,7 @@ async fn stop_after_lost_reply(during_gap: bool) {
         );
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -487,7 +487,7 @@ async fn a_start_whose_reply_the_worker_could_not_deliver_keeps_running_and_stop
         fixture.round_trip().await;
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -536,7 +536,7 @@ async fn a_start_lost_as_it_is_sent_runs_once_after_the_executor_reconnects_and_
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
         assert!(sent.try_recv().is_err());
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -570,7 +570,8 @@ async fn a_start_the_worker_received_is_not_sent_again_when_its_failure_reply_is
             &turns,
             EXECUTOR_DISCONNECTED_BEFORE_START.code,
             EXECUTOR_DISCONNECTED_BEFORE_START.message,
-        );
+        )
+        .await;
     })
     .await;
 }
@@ -601,7 +602,8 @@ async fn a_start_whose_relaunch_is_lost_as_well_fails_before_it_starts() {
             &turns,
             EXECUTOR_DISCONNECTED_BEFORE_START.code,
             EXECUTOR_DISCONNECTED_BEFORE_START.message,
-        );
+        )
+        .await;
     })
     .await;
 }
@@ -648,7 +650,7 @@ async fn stop_while_native_admission_is_unsettled(after_reconnect: bool) {
                 .unwrap()
                 .is_empty()
         );
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -702,7 +704,7 @@ async fn a_new_turn_cancels_an_earlier_start_still_in_admission_whose_call_was_l
         assert_eq!(fixture.provider.launches.get(), 2);
         assert!(turns.running());
         assert_eq!(
-            turns.ends(),
+            turns.ends().await,
             [(RunOutcome::Interrupted, RunOrigin::Core, None)]
         );
     })
@@ -740,7 +742,7 @@ async fn stop_during_the_gap_suppresses_the_relaunch_of_a_start_the_worker_never
         fixture.round_trip().await;
         assert!(sent.try_recv().is_err());
         assert_eq!(fixture.provider.launches.get(), 0);
-        assert_interrupted(&turns);
+        assert_interrupted(&turns).await;
     })
     .await;
 }
@@ -759,8 +761,8 @@ impl RuntimePermissionResponse for UnansweredPermission {
     }
 }
 
-fn assert_unreadable_outcome(turns: &Turns) {
-    let ends = turns.ends();
+async fn assert_unreadable_outcome(turns: &Turns) {
+    let ends = turns.ends().await;
     assert_eq!(ends.len(), 1);
     assert_eq!(
         (ends[0].0, ends[0].1),
@@ -811,10 +813,11 @@ async fn a_permission_request_the_controller_cannot_read_fails_the_turn_as_an_un
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
         assert!(native.aborts.get() > 0);
-        assert_unreadable_outcome(&turns);
+        assert_unreadable_outcome(&turns).await;
         assert!(
             !turns
                 .rows()
+                .await
                 .iter()
                 .any(|row| matches!(row, LedgerRowData::PermissionRequested { .. }))
         );
@@ -848,7 +851,7 @@ async fn a_launch_outcome_the_controller_cannot_read_during_a_reconnect_fails_th
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
         assert!(native.aborts.get() > 0);
-        assert_unreadable_outcome(&turns);
+        assert_unreadable_outcome(&turns).await;
     })
     .await;
 }
@@ -921,7 +924,7 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
         assert_eq!(rows_received.get(), ROWS);
         assert!(turns.running());
         assert_eq!(
-            turns.ends(),
+            turns.ends().await,
             [(RunOutcome::Interrupted, RunOrigin::Core, None)]
         );
         assert!(!second.is_finished());
@@ -932,7 +935,7 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
         fixture.round_trip().await;
         assert_eq!(native.aborts.get(), 2);
         assert_eq!(
-            turns.ends(),
+            turns.ends().await,
             vec![(RunOutcome::Interrupted, RunOrigin::Core, None); 2]
         );
     })

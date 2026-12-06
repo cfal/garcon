@@ -1,0 +1,682 @@
+use std::{cell::Cell, rc::Rc};
+
+use indexmap::IndexMap;
+use tokio::sync::Notify;
+
+use crate::{
+    blocking_store::{
+        ChatIncarnation, FlightResult, InstallOutcome, LedgerOpener, LedgerOpenerError,
+        OpenFailure, OpenFlight, OpenInstaller, OpenMode, OpenOutcome, OpenTicket,
+    },
+    connection_entry::ConnectionEntry,
+    contracts::TranscriptView,
+    failure_fences::SharedLedgerFailure,
+    sqlite_operations::LedgerResult,
+};
+
+use super::{
+    ConnectionCache, StoreState, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+    validate_chat_directory_name,
+};
+
+pub use crate::blocking_store::{LedgerKey, ProbeFailure};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LedgerAdmissionError {
+    #[error("Chat has no registered transcript ledger incarnation")]
+    UnknownChat,
+    #[error("Chat already has a registered transcript ledger incarnation")]
+    AlreadyRegistered,
+    #[error("Transcript ledger incarnation was retired")]
+    Retired,
+    #[error("Transcript ledger store is closed")]
+    Sealed,
+    #[error("Transcript ledger has not been probed")]
+    Unprobed,
+    #[error("Transcript ledger writer is not pinned and installed")]
+    NotInstalled,
+    #[error("Transcript ledger writer is reserved for maintenance")]
+    CheckoutBusy,
+    #[error("Transcript seeding is unavailable for the managed ledger store")]
+    SeedUnavailable,
+}
+
+use LedgerAdmissionError as Admission;
+
+pub(super) mod checkout;
+pub(in crate::store) use checkout::{CheckoutReason, DrainMode};
+mod prospect;
+pub use prospect::ProspectiveLedger;
+#[cfg(test)]
+mod tests;
+
+#[must_use = "the writer is protected only while the pin is held"]
+pub struct LedgerPin(Rc<Pins>);
+
+struct Pins {
+    count: Cell<usize>,
+    pending: Cell<usize>,
+    changed: Rc<Notify>,
+    trim: Rc<Notify>,
+}
+
+struct Opening {
+    flight: OpenFlight,
+    pins: Rc<Pins>,
+}
+
+struct AwaitingOpen(Rc<Pins>);
+
+impl Drop for AwaitingOpen {
+    fn drop(&mut self) {
+        self.0.pending.set(self.0.pending.get() - 1);
+        if self.0.pending.get() == 0 {
+            self.0.changed.notify_waiters();
+            self.0.trim.notify_one();
+        }
+    }
+}
+
+impl Drop for LedgerPin {
+    fn drop(&mut self) {
+        let remaining = self.0.count.get() - 1;
+        self.0.count.set(remaining);
+        if remaining == 0 {
+            self.0.changed.notify_waiters();
+            self.0.trim.notify_one();
+        }
+    }
+}
+
+// The slot holds identity, flight and residency metadata. The same cache maps
+// hold the actual handles before and after the serving switch.
+pub(super) struct Residency {
+    opener: Rc<LedgerOpener>,
+    slots: IndexMap<Box<str>, Slot>,
+    epoch: u64,
+    serial: u64,
+    drain: Drain,
+    changed: Rc<Notify>,
+    trim: Rc<Notify>,
+}
+
+pub(super) struct Slot {
+    key: LedgerKey,
+    opening: Option<Opening>,
+    rejected_open: Option<OpenFlight>,
+    checkout: Option<checkout::Checkout>,
+    deleting: bool,
+    close_unknown: bool,
+    close_failure: Option<SharedLedgerFailure>,
+    rekey_after_close: bool,
+    pins: Option<Rc<Pins>>,
+    mirror: ViewMirror,
+    registration: Registration,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Registration {
+    Registered,
+    Prospective,
+    Releasing,
+    ReleaseFailed,
+}
+
+#[derive(Default)]
+enum ViewMirror {
+    #[default]
+    Unprobed,
+    Missing,
+    Present(Option<TranscriptView>),
+}
+
+#[derive(Clone, Copy)]
+enum Drain {
+    Open,
+    Running { serial: u64, mode: DrainMode },
+    Failed(DrainMode),
+    Sealed,
+}
+
+impl Residency {
+    fn new(opener: Rc<LedgerOpener>) -> Self {
+        Self {
+            opener,
+            slots: IndexMap::new(),
+            epoch: 0,
+            serial: 0,
+            drain: Drain::Open,
+            changed: Rc::new(Notify::new()),
+            trim: Rc::new(Notify::new()),
+        }
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+
+    pub(super) fn require_admitting(&self) -> Result<(), Admission> {
+        match self.drain {
+            Drain::Open => Ok(()),
+            Drain::Running {
+                mode: DrainMode::Reset,
+                ..
+            }
+            | Drain::Failed(DrainMode::Reset) => Err(Admission::CheckoutBusy),
+            _ => Err(Admission::Sealed),
+        }
+    }
+
+    fn is_resetting(&self) -> bool {
+        matches!(
+            self.drain,
+            Drain::Running {
+                mode: DrainMode::Reset,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn live_chat(&self, chat_id: &str) -> Result<&Slot, Admission> {
+        let slot = self.slots.get(chat_id).ok_or(Admission::UnknownChat)?;
+        if slot.registration != Registration::Registered {
+            return Err(Admission::UnknownChat);
+        }
+        slot.require_live()?;
+        Ok(slot)
+    }
+
+    pub(super) fn close_failure(&self, chat_id: &str) -> Option<&SharedLedgerFailure> {
+        self.slots.get(chat_id)?.close_failure.as_ref()
+    }
+
+    fn insert(&mut self, chat_id: &str, registration: Registration) -> LedgerKey {
+        let key = LedgerKey {
+            epoch: self.epoch,
+            chat_id: chat_id.into(),
+            incarnation: ChatIncarnation::new(uuid::Uuid::new_v4().to_string()),
+        };
+        self.slots.insert(
+            chat_id.into(),
+            Slot {
+                key: key.clone(),
+                opening: None,
+                rejected_open: None,
+                checkout: None,
+                deleting: false,
+                close_unknown: false,
+                close_failure: None,
+                rekey_after_close: false,
+                pins: None,
+                mirror: ViewMirror::Unprobed,
+                registration,
+            },
+        );
+        key
+    }
+
+    fn slot(&self, key: &LedgerKey) -> Result<&Slot, Admission> {
+        self.slots
+            .get(key.chat_id.as_ref())
+            .filter(|slot| &slot.key == key)
+            .ok_or(Admission::Retired)
+    }
+
+    fn slot_mut(&mut self, key: &LedgerKey) -> Result<&mut Slot, Admission> {
+        self.slots
+            .get_mut(key.chat_id.as_ref())
+            .filter(|slot| &slot.key == key)
+            .ok_or(Admission::Retired)
+    }
+
+    fn new_pins(&self) -> Rc<Pins> {
+        Rc::new(Pins {
+            count: Cell::new(0),
+            pending: Cell::new(0),
+            changed: self.changed.clone(),
+            trim: self.trim.clone(),
+        })
+    }
+}
+
+impl Slot {
+    fn pending_rejected_open(&self) -> Option<&OpenFlight> {
+        self.rejected_open
+            .as_ref()
+            .filter(|flight| !flight.is_settled())
+    }
+
+    fn require_live(&self) -> Result<(), Admission> {
+        if self.deleting
+            || matches!(
+                self.registration,
+                Registration::Releasing | Registration::ReleaseFailed
+            )
+        {
+            Err(Admission::Retired)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn existing_view(&self) -> LedgerResult<Option<TranscriptView>> {
+        match &self.mirror {
+            ViewMirror::Unprobed => Err(Admission::Unprobed.into()),
+            ViewMirror::Missing => Ok(None),
+            ViewMirror::Present(view) => Ok(view.clone()),
+        }
+    }
+
+    fn update_view(&mut self, entry: &ConnectionEntry) {
+        if !matches!(&self.mirror, ViewMirror::Present(view) if view == &entry.current) {
+            self.mirror = ViewMirror::Present(entry.current.clone());
+        }
+    }
+
+    fn pin(&self) -> Result<LedgerPin, Admission> {
+        self.require_live()?;
+        if self.checkout.is_some() {
+            return Err(Admission::CheckoutBusy);
+        }
+        let pins = self.pins.as_ref().ok_or(Admission::NotInstalled)?;
+        pins.count.set(pins.count.get() + 1);
+        Ok(LedgerPin(pins.clone()))
+    }
+
+    fn pinned(&self) -> bool {
+        self.pins.as_ref().is_some_and(|pins| pins.count.get() != 0)
+    }
+}
+
+impl Opening {
+    fn join(&self) -> Acquire {
+        self.pins.pending.set(self.pins.pending.get() + 1);
+        Acquire::Opening(self.flight.clone(), AwaitingOpen(self.pins.clone()))
+    }
+}
+
+impl ConnectionCache {
+    fn managed(&self) -> LedgerResult<&Residency> {
+        self.residency
+            .as_ref()
+            .ok_or_else(|| "Ledger residency is not active".into())
+    }
+
+    fn managed_mut(&mut self) -> LedgerResult<&mut Residency> {
+        self.residency
+            .as_mut()
+            .ok_or_else(|| "Ledger residency is not active".into())
+    }
+
+    pub(super) fn refresh_view(&mut self, chat_id: &str) {
+        if let Some(slot) = self
+            .residency
+            .as_mut()
+            .and_then(|r| r.slots.get_mut(chat_id))
+            && let Some(entry) = self.entries.get(chat_id)
+        {
+            slot.update_view(entry);
+        }
+    }
+
+    fn touch(&mut self, chat_id: &str) {
+        if let Some(index) = self.entries.get_index_of(chat_id) {
+            self.entries.move_index(index, self.entries.len() - 1);
+        }
+    }
+
+    pub(super) fn available_pinned(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
+        let slot = self
+            .managed()?
+            .slots
+            .get(chat_id)
+            .ok_or(Admission::UnknownChat)?;
+        // Pins admitted before a maintenance or deletion reservation can still
+        // use the installed writer until they drain. New pins cannot join.
+        if !slot.pinned() {
+            return Err(Admission::NotInstalled.into());
+        }
+        self.touch(chat_id);
+        self.entries
+            .get_mut(chat_id)
+            .ok_or_else(|| Admission::NotInstalled.into())
+    }
+
+    fn is_idle(&self, slot: &Slot) -> bool {
+        slot.pins
+            .as_ref()
+            .is_some_and(|pins| pins.count.get() == 0 && pins.pending.get() == 0)
+            && slot.opening.is_none()
+            && slot.pending_rejected_open().is_none()
+            && slot.checkout.is_none()
+            && slot.require_live().is_ok()
+            && !self.staging.has_retained(&slot.key.chat_id)
+    }
+}
+
+enum Acquire {
+    Ready(Option<LedgerPin>),
+    Wait(Rc<Notify>),
+    Opening(OpenFlight, AwaitingOpen),
+    RetiringOpen(OpenFlight),
+}
+
+impl TranscriptLedgerStore {
+    pub fn uses_managed_residency(&self) -> bool {
+        self.state.borrow().connections.residency.is_some()
+    }
+
+    /// Constructs the cache-only store. The controller switches constructors
+    /// only once producer admission and physical retirement are wired.
+    pub fn new_managed(root: &str, options: TranscriptLedgerStoreOptions) -> LedgerResult<Self> {
+        let mut store = Self::new(root, options)?;
+        let cache = &mut store.state.get_mut().connections;
+        let opener = LedgerOpener::new(&cache.root_directory, cache.synchronous)?;
+        let residency = Residency::new(opener);
+        store
+            .staging
+            .notify_trim_when_released(residency.trim.clone());
+        cache.residency = Some(residency);
+        Ok(store)
+    }
+
+    pub fn register_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
+        validate_chat_directory_name(chat_id)?;
+        let mut state = self.state.borrow_mut();
+        let residency = state.connections.managed_mut()?;
+        residency.require_admitting()?;
+        if let Some(slot) = residency.slots.get_mut(chat_id) {
+            slot.require_live()?;
+            slot.registration = Registration::Registered;
+            return Ok(slot.key.clone());
+        }
+        Ok(residency.insert(chat_id, Registration::Registered))
+    }
+
+    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<LedgerKey> {
+        validate_chat_directory_name(chat_id)?;
+        let state = self.state.borrow();
+        let residency = state.connections.managed()?;
+        residency.require_admitting()?;
+        Ok(residency.live_chat(chat_id)?.key.clone())
+    }
+
+    pub async fn ensure_open_pinned(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+        self.acquire_pinned(key, OpenMode::AcquireOrCreate)
+            .await?
+            .ok_or_else(|| Admission::NotInstalled.into())
+    }
+
+    pub async fn probe_existing_pinned(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        self.acquire_pinned(key, OpenMode::ProbeExisting).await
+    }
+
+    async fn acquire_pinned(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        mode: OpenMode,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        let mut pending = None;
+        loop {
+            let step = self.acquire_step(key, mode)?;
+            // Keep a ready installation off the idle LRU until we have
+            // atomically taken our own pin, or seen it retire.
+            drop(pending.take());
+            match step {
+                Acquire::Ready(pin) => return Ok(pin),
+                Acquire::Wait(changed) => changed.notified().await,
+                Acquire::RetiringOpen(flight) => {
+                    flight.settled().await;
+                }
+                Acquire::Opening(flight, reservation) => {
+                    pending = Some(reservation);
+                    match flight.settled().await {
+                        FlightResult::ProbeFailed(error) => {
+                            let state = self.state.borrow();
+                            let residency = state.connections.managed()?;
+                            if residency.is_resetting() {
+                                continue;
+                            }
+                            residency.require_admitting()?;
+                            let slot = residency.slot(key)?;
+                            slot.require_live()?;
+                            if slot.checkout.is_none() {
+                                return Err(error.into());
+                            }
+                        }
+                        FlightResult::StaleCloseFailed(failure) => {
+                            return Err(
+                                SharedLedgerFailure::new(failure.to_error()).fenced(&key.chat_id)
+                            );
+                        }
+                        FlightResult::Installed
+                        | FlightResult::Missing
+                        | FlightResult::Failed(_)
+                        | FlightResult::Stale
+                        | FlightResult::Abandoned => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn acquire_step(self: &Rc<Self>, key: &LedgerKey, mode: OpenMode) -> LedgerResult<Acquire> {
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *self.state.borrow_mut();
+        let chat_id = key.chat_id.as_ref();
+        let residency = cache.managed()?;
+        if residency.is_resetting() {
+            return Ok(Acquire::Wait(residency.changed.clone()));
+        }
+        residency.require_admitting()?;
+        let slot = residency.slot(key)?;
+        slot.require_live()?;
+        if slot.checkout.is_some() {
+            return Ok(Acquire::Wait(residency.changed.clone()));
+        }
+        if let Some(failure) = fences
+            .read_failure(chat_id)
+            .or_else(|| cache.open_failure(chat_id))
+        {
+            return Err(failure);
+        }
+        if let Some(opening) = &slot.opening {
+            return Ok(opening.join());
+        }
+        if let Some(flight) = slot.pending_rejected_open() {
+            return Ok(Acquire::RetiringOpen(flight.clone()));
+        }
+        if slot.pins.is_some() {
+            let pin = slot.pin()?;
+            cache.touch(chat_id);
+            return Ok(Acquire::Ready(Some(pin)));
+        }
+        if mode == OpenMode::ProbeExisting && matches!(slot.mirror, ViewMirror::Missing) {
+            return Ok(Acquire::Ready(None));
+        }
+        let pins = residency.new_pins();
+        let started = residency.opener.start(
+            key.clone(),
+            mode,
+            cache.staging.retained(chat_id),
+            self.clone(),
+        );
+        let flight = match started {
+            Ok(flight) => flight,
+            Err(LedgerOpenerError::Sealed) => return Err(Admission::Sealed.into()),
+            Err(error @ LedgerOpenerError::InvalidChatId) => return Err(error.into()),
+            Err(error @ LedgerOpenerError::HeldFailedClose) => {
+                return Err(SharedLedgerFailure::new(error.into()).fenced(chat_id));
+            }
+        };
+        let opening = Opening { flight, pins };
+        let waiter = opening.join();
+        cache.managed_mut()?.slot_mut(key)?.opening = Some(opening);
+        Ok(waiter)
+    }
+
+    pub fn pin_installed(&self, key: &LedgerKey) -> LedgerResult<LedgerPin> {
+        let StoreState {
+            connections: cache,
+            fences,
+        } = &mut *self.state.borrow_mut();
+        let chat_id = key.chat_id.as_ref();
+        let residency = cache.managed()?;
+        residency.require_admitting()?;
+        let slot = residency.slot(key)?;
+        slot.require_live()?;
+        if let Some(failure) = fences
+            .read_failure(chat_id)
+            .or_else(|| cache.open_failure(chat_id))
+        {
+            return Err(failure);
+        }
+        let pin = slot.pin()?;
+        cache.touch(chat_id);
+        Ok(pin)
+    }
+
+    pub fn current_view_for_pin(
+        &self,
+        key: &LedgerKey,
+        pin: &LedgerPin,
+    ) -> LedgerResult<Option<TranscriptView>> {
+        self.require_open()?;
+        let state = self.state.borrow();
+        let cache = &state.connections;
+        let slot = cache.managed()?.slot(key)?;
+        slot.require_live()?;
+        if !slot
+            .pins
+            .as_ref()
+            .is_some_and(|pins| Rc::ptr_eq(pins, &pin.0))
+        {
+            return Err(Admission::Retired.into());
+        }
+        if let Some(failure) = state
+            .fences
+            .read_failure(&key.chat_id)
+            .or_else(|| cache.open_failure(&key.chat_id))
+        {
+            return Err(failure);
+        }
+        slot.existing_view()
+    }
+}
+
+impl OpenInstaller for TranscriptLedgerStore {
+    fn wants(&self, ticket: OpenTicket, key: &LedgerKey) -> bool {
+        let state = self.state.borrow();
+        state
+            .connections
+            .residency
+            .as_ref()
+            .is_some_and(|residency| {
+                residency.require_admitting().is_ok()
+                    && residency.slot(key).is_ok_and(|slot| {
+                        slot.checkout.is_none()
+                            && slot.require_live().is_ok()
+                            && slot
+                                .opening
+                                .as_ref()
+                                .is_some_and(|open| open.flight.ticket() == ticket)
+                    })
+            })
+    }
+
+    fn complete(
+        &self,
+        ticket: OpenTicket,
+        key: &LedgerKey,
+        outcome: OpenOutcome,
+    ) -> InstallOutcome {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let Some(residency) = &mut cache.residency else {
+            return stale_open(outcome);
+        };
+        let Ok(slot) = residency.slot_mut(key) else {
+            return stale_open(outcome);
+        };
+        let Some(opening) = &slot.opening else {
+            return stale_open(outcome);
+        };
+        if opening.flight.ticket() != ticket {
+            return stale_open(outcome);
+        }
+        if cache.entries.contains_key(key.chat_id.as_ref()) {
+            // There is already a serving writer. Keep only the physical-close
+            // join, not an opening that could strand future acquires.
+            slot.rejected_open = slot
+                .opening
+                .take()
+                .map(|opening| opening.flight)
+                .filter(|_| matches!(outcome, OpenOutcome::Opened(_)));
+            residency.changed.notify_waiters();
+            return stale_open(outcome);
+        }
+        let chat_id = key.chat_id.to_string();
+        let pins = opening.pins.clone();
+        slot.opening = None;
+        match outcome {
+            OpenOutcome::Opened(entry) => {
+                slot.update_view(&entry);
+                slot.pins = Some(pins);
+                cache.entries.insert(chat_id, entry);
+                residency.trim.notify_one();
+            }
+            OpenOutcome::Missing => slot.mirror = ViewMirror::Missing,
+            OpenOutcome::Failed(failure) => {
+                cache
+                    .open_failures
+                    .insert(chat_id, SharedLedgerFailure::new(failure.to_error()));
+            }
+            OpenOutcome::ProbeFailed(_) | OpenOutcome::Abandoned => {}
+        }
+        residency.changed.notify_waiters();
+        InstallOutcome::Accepted
+    }
+
+    fn stale_close_failed(&self, ticket: OpenTicket, key: &LedgerKey, failure: &OpenFailure) {
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let Some(residency) = &mut cache.residency else {
+            return;
+        };
+        let held = residency.opener.holds_failed_close(key);
+        if let Ok(slot) = residency.slot_mut(key)
+            && (slot
+                .opening
+                .as_ref()
+                .is_some_and(|open| open.flight.ticket() == ticket)
+                || slot
+                    .rejected_open
+                    .as_ref()
+                    .is_some_and(|open| open.ticket() == ticket))
+        {
+            slot.opening = None;
+            slot.rejected_open = None;
+            slot.close_unknown = !held;
+            let failure = SharedLedgerFailure::new(failure.to_error());
+            if held {
+                slot.close_failure = Some(failure);
+            } else {
+                cache.open_failures.insert(key.chat_id.to_string(), failure);
+            }
+        }
+        residency.changed.notify_waiters();
+    }
+}
+
+fn stale_open(outcome: OpenOutcome) -> InstallOutcome {
+    InstallOutcome::Stale(match outcome {
+        OpenOutcome::Opened(entry) => Some(entry),
+        _ => None,
+    })
+}

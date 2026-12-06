@@ -45,7 +45,9 @@ use crate::{
         AcceptedInputCoordinator, AcceptedInputDeps, AcceptedInputHandler, AcceptedSteerDelivery,
         aggregate_failure,
     },
-    accepted_input_transcript::{AcceptedInputTranscript, AcceptedInputTranscriptPort},
+    accepted_input_transcript::{
+        AcceptedInputTranscript, AcceptedInputTranscriptPort, QueuedInputTranscriptResult,
+    },
     chat_execution_control_operations::{
         ChatExecutionControlOperations, ChatExecutionControlOperationsHost,
         QueueEntryMutationResult, QueueMoveResult, read_execution_control,
@@ -68,7 +70,8 @@ use crate::{
     },
     execution_ownership::{AdmissionAbortReason, ExecutionOwnership},
     queue_drainer::{
-        QueueDispatchCallbacks, QueueDispatchDeps, QueueDrainOptionsResolver, QueueDrainer,
+        QueueDispatchCallbacks, QueueDispatchDeps, QueueDrainLedger, QueueDrainOptionsResolver,
+        QueueDrainer,
     },
     queued_steer_delivery::{
         QueuedSteerContent, QueuedSteerDelivery, QueuedSteerDeliveryOptions, QueuedSteerHost,
@@ -90,6 +93,12 @@ use crate::{
 pub trait ChatExecutionCoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool;
     fn can_dispatch(&self, chat_id: &str) -> bool;
+    fn capture_queue_drain(
+        &self,
+        _chat_id: &str,
+    ) -> ExecutionOperationResult<Option<QueueDrainLedger>> {
+        Ok(None)
+    }
     async fn wait_for_transcript_commit_dispatch(&self, _chat_id: &str) {}
     async fn wait_for_terminal_enqueue(&self, _chat_id: &str, _run_id: &str) {}
     fn is_control_input_view_current(
@@ -1324,6 +1333,7 @@ impl ChatExecutionCoordinator {
         if self.is_drain_suppressed(chat_id) || self.turn_runner.is_chat_running(chat_id) {
             return Ok(None);
         }
+        let ledger = self.options.host.capture_queue_drain(chat_id)?;
         self.ownership.consume_drain_request(chat_id);
         self.ownership.begin_drain(chat_id)?;
         self.ownership.consume_drain_request(chat_id);
@@ -1351,7 +1361,11 @@ impl ChatExecutionCoordinator {
             }
         });
         Ok(Some(Box::pin(async move {
-            let result = contain_future("execution.drain", owner.queue_drainer.run(&chat_id)).await;
+            let result = contain_future(
+                "execution.drain",
+                owner.queue_drainer.run(&chat_id, ledger.as_ref()),
+            )
+            .await;
             test_fault::maybe_panic("execution.drain.settle");
             completed.set(result.is_ok());
             exited.set(true);
@@ -2192,7 +2206,7 @@ impl AcceptedInputCoordinator for CoordinatorPorts {
         check_admission(reservation)
     }
 
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         chat: &str,
         content: &str,
@@ -2201,6 +2215,7 @@ impl AcceptedInputCoordinator for CoordinatorPorts {
         self.owner()?
             .input_transcript
             .has_matching(chat, content, options)
+            .await
     }
 
     async fn admit_input(
@@ -2282,6 +2297,19 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<bool> {
         self.owner()?.input_transcript.register_queued(
+            chat,
+            content,
+            &UserInputAdmissionOptions::from_run_options(options, None),
+        )
+    }
+
+    fn register_queued_with_view(
+        &self,
+        chat: &str,
+        content: &str,
+        options: &RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<QueuedInputTranscriptResult> {
+        self.owner()?.input_transcript.register_queued_with_view(
             chat,
             content,
             &UserInputAdmissionOptions::from_run_options(options, None),
@@ -2814,7 +2842,7 @@ mod tests {
 
     #[async_trait(?Send)]
     impl AcceptedInputTranscriptPort for UnusedPorts {
-        fn has_matching_input(
+        async fn has_matching_input(
             &self,
             _: &str,
             _: &garcon_contract::chat_types::UserMessage,

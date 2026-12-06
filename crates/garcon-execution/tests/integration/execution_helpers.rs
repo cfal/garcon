@@ -188,7 +188,7 @@ struct TranscriptFake {
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for TranscriptFake {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         chat: &str,
         message: &UserMessage,
@@ -251,7 +251,7 @@ async fn transcript_trace(steps: &Value, inserted: bool) -> Value {
         let content = step[1].as_str().unwrap_or_default();
         let options = input_options(&step[2]);
         result.push(match step[0].as_str().unwrap() {
-            "hasMatching" => outcome(transcript.has_matching(CHAT, content, &options)),
+            "hasMatching" => outcome(transcript.has_matching(CHAT, content, &options).await),
             "register" => outcome(transcript.register(CHAT, content, &options).await),
             "registerQueued" => outcome(transcript.register_queued(CHAT, content, &options)),
             "discard" => outcome(transcript.discard(CHAT, step[1].as_str())),

@@ -34,7 +34,10 @@ use garcon_ledger::{
     contracts::{LedgerRow, LedgerRowData, TranscriptView, TranscriptViewId},
     errors::{LedgerError, safe_fence_diagnostic},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
-    store::{TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark},
+    store::{
+        LedgerAdmissionError, LedgerKey, ProbeFailure, TranscriptLedgerStore, TranscriptReadSignal,
+        TranscriptWatermark,
+    },
 };
 use garcon_search::{
     message_projector::project_search_message,
@@ -66,6 +69,7 @@ pub trait TranscriptSearchAdoption {
     async fn ensure(
         &self,
         chat_id: &str,
+        key: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView>;
 }
@@ -75,10 +79,16 @@ impl<C> TranscriptSearchAdoption for TranscriptAdoptionService<C> {
     async fn ensure(
         &self,
         chat_id: &str,
+        key: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView> {
-        self.ensure(chat_id, Some(TranscriptReadSignal::new(signal)))
-            .await
+        let signal = Some(TranscriptReadSignal::new(signal));
+        match key {
+            Some(key) => {
+                garcon_ledger::view_reader::TranscriptViewAdoption::ensure(self, key, signal).await
+            }
+            None => TranscriptAdoptionService::ensure(self, chat_id, signal).await,
+        }
     }
 }
 
@@ -151,7 +161,7 @@ pub struct TranscriptSearchController {
     resync_tail: RefCell<Option<Tail>>,
     chat_tails: RefCell<HashMap<String, Tail>>,
     dirty: RefCell<HashSet<String>>,
-    commit_jobs: RefCell<HashSet<String>>,
+    commit_jobs: RefCell<HashMap<String, Option<LedgerKey>>>,
     ingest_pacer: IngestPacer,
     tasks: TaskTracker,
 }
@@ -254,7 +264,19 @@ impl TranscriptSearchController {
         }
         match self.deps.store.existing_current_view(chat_id) {
             Ok(current) => Ok(current.is_some_and(|current| current.view_id.as_str() == view)),
-            Err(error) if fenced(error.as_ref()) => Ok(false),
+            Err(error)
+                if fenced(error.as_ref())
+                    || matches!(
+                        error.downcast_ref::<LedgerAdmissionError>(),
+                        Some(
+                            LedgerAdmissionError::Unprobed
+                                | LedgerAdmissionError::Retired
+                                | LedgerAdmissionError::UnknownChat
+                        )
+                    ) =>
+            {
+                Ok(false)
+            }
             Err(error) => Err(error),
         }
     }
@@ -591,7 +613,28 @@ fn fenced(error: &(dyn Error + 'static)) -> bool {
 }
 
 impl TranscriptSearchController {
+    fn capture_chat_key(&self, chat_id: &str) -> ExecutorResult<Option<LedgerKey>> {
+        self.deps
+            .ledger
+            .has_managed_lifecycle()
+            .then(|| self.deps.store.capture_chat_key(chat_id))
+            .transpose()
+    }
+
+    fn key_is_current(&self, chat_id: &str, key: Option<&LedgerKey>) -> bool {
+        (self.deps.has_chat)(chat_id)
+            && key.is_none_or(|key| {
+                self.deps
+                    .store
+                    .capture_chat_key(chat_id)
+                    .is_ok_and(|current| current == *key)
+            })
+    }
+
     pub fn catalog_may_have_changed(&self, chat_id: &str) {
+        let Ok(key) = self.capture_chat_key(chat_id) else {
+            return;
+        };
         let mut admissions = self.admissions.borrow_mut();
         admissions.adoption_failed.remove(chat_id);
         if !self.enabled() || admissions.adopting.contains(chat_id) {
@@ -599,18 +642,23 @@ impl TranscriptSearchController {
         }
         drop(admissions);
         self.note_catalog_total();
-        self.schedule(chat_id, "catalog-refresh", |controller, id| async move {
-            controller.sync_catalog_chat(&id).await
-        });
+        self.schedule(
+            chat_id,
+            "catalog-refresh",
+            move |controller, id| async move { controller.sync_catalog_chat(&id, key.as_ref()).await },
+        );
     }
 
     pub(super) fn schedule_source_available(self: &Rc<Self>, chat_id: String) {
+        let Ok(key) = self.capture_chat_key(&chat_id) else {
+            return;
+        };
         let index = self.clone();
         self.tasks
-            .spawn_local(async move { index.source_available(&chat_id).await });
+            .spawn_local(async move { index.source_available(&chat_id, key.as_ref()).await });
     }
 
-    async fn source_available(&self, chat_id: &str) {
+    async fn source_available(&self, chat_id: &str, key: Option<&LedgerKey>) {
         let resync = self.resync_tail.borrow().clone();
         if let Some(resync) = resync {
             resync.wait().await;
@@ -619,11 +667,12 @@ impl TranscriptSearchController {
         if let Some(tail) = tail {
             tail.wait().await;
         }
-        if self
-            .admissions
-            .borrow()
-            .adoption_failed
-            .contains_key(chat_id)
+        if (key.is_none() || self.key_is_current(chat_id, key))
+            && self
+                .admissions
+                .borrow()
+                .adoption_failed
+                .contains_key(chat_id)
         {
             self.catalog_may_have_changed(chat_id);
         }
@@ -678,6 +727,7 @@ impl TranscriptSearchController {
         }
         self.chat_tails.borrow_mut().clear();
         self.dirty.borrow_mut().clear();
+        self.commit_jobs.borrow_mut().clear();
         self.admissions.replace(Admissions::default());
     }
 
@@ -722,11 +772,20 @@ impl TranscriptSearchController {
     async fn catalog_snapshot(
         &self,
         chat_id: &str,
+        key: Option<&LedgerKey>,
         operation: &str,
     ) -> ExecutorResult<Option<TranscriptWatermark>> {
-        match self.read_catalog_snapshot(chat_id).await {
+        let result = self.read_catalog_snapshot(chat_id, key).await;
+        if key.is_some() && !self.key_is_current(chat_id, key) {
+            return Ok(None);
+        }
+        match result {
             Ok(snapshot) => Ok(snapshot),
             Err(error) => {
+                if error.is::<ProbeFailure>() {
+                    self.warn_index_failure(chat_id, operation, error.as_ref());
+                    return Ok(None);
+                }
                 {
                     let mut state = self.admissions.borrow_mut();
                     state.adopting.remove(chat_id);
@@ -769,12 +828,24 @@ impl TranscriptSearchController {
     async fn read_catalog_snapshot(
         &self,
         chat_id: &str,
+        key: Option<&LedgerKey>,
     ) -> ExecutorResult<Option<TranscriptWatermark>> {
         let view = self
             .pace("ledger open", async {
+                let _pin = if let Some(key) = key {
+                    let Some(pin) = self.deps.store.probe_existing_pinned(key).await? else {
+                        return Ok(None);
+                    };
+                    Some(pin)
+                } else {
+                    None
+                };
                 self.deps.store.existing_current_view(chat_id)
             })
             .await?;
+        if key.is_some() && !self.key_is_current(chat_id, key) {
+            return Ok(None);
+        }
         let view = match view {
             Some(view) => view,
             None => {
@@ -786,15 +857,24 @@ impl TranscriptSearchController {
                     .unwrap_or_else(|| self.lifecycle_abort.clone());
                 let adopted = self
                     .pace("adoption", async {
-                        if !(self.deps.has_chat)(chat_id) {
+                        if !self.key_is_current(chat_id, key) {
                             return Ok(None);
                         }
-                        self.deps.adoption.ensure(chat_id, &signal).await.map(Some)
+                        self.deps
+                            .adoption
+                            .ensure(chat_id, key, &signal)
+                            .await
+                            .map(Some)
                     })
                     .await;
+                if key.is_some() && !self.key_is_current(chat_id, key) {
+                    return Ok(None);
+                }
                 self.admissions.borrow_mut().adopting.remove(chat_id);
                 let Some(view) = adopted? else {
-                    self.forget_chat(chat_id);
+                    if key.is_none() {
+                        self.forget_chat(chat_id);
+                    }
                     return Ok(None);
                 };
                 view
@@ -802,7 +882,18 @@ impl TranscriptSearchController {
         };
         let watermark = self
             .pace("watermark", async {
-                if !(self.deps.has_chat)(chat_id) {
+                let _pin = if let Some(key) = key {
+                    Some(
+                        self.deps
+                            .store
+                            .probe_existing_pinned(key)
+                            .await?
+                            .ok_or("SEARCH_VIEW_MISMATCH")?,
+                    )
+                } else {
+                    None
+                };
+                if !self.key_is_current(chat_id, key) {
                     return Err("SEARCH_VIEW_MISMATCH".into());
                 }
                 let watermark = self.deps.store.high_watermark(chat_id)?;
@@ -813,8 +904,10 @@ impl TranscriptSearchController {
                 Ok::<_, Box<dyn Error>>(watermark)
             })
             .await?;
-        if !(self.deps.has_chat)(chat_id) {
-            self.forget_chat(chat_id);
+        if !self.key_is_current(chat_id, key) {
+            if key.is_none() {
+                self.forget_chat(chat_id);
+            }
             return Ok(None);
         }
         Ok(Some(watermark))
@@ -842,16 +935,27 @@ impl TranscriptSearchController {
         let chat_ids: Vec<_> = (self.deps.list_chat_ids)()
             .into_iter()
             .filter(|id| registry.insert(id.clone()))
+            .map(|id| {
+                let key = self.capture_chat_key(&id);
+                (id, key)
+            })
             .collect();
         let scope = self.deps.service.begin_resync(chat_ids.len() as u64)?;
         let (mut current, mut jobs, mut deletions, mut failures) = (0, 0, 0, 0);
         let result = async {
-            for chat_id in &chat_ids {
+            for (chat_id, key) in chat_ids.iter() {
                 if !self.enabled() {
                     return Ok(false);
                 }
-                let snapshot = self.catalog_snapshot(chat_id, "resync").await;
-                if let Ok(Some(snapshot)) = &snapshot {
+                let Ok(key) = key else {
+                    failures += 1;
+                    scope.chat_settled()?;
+                    continue;
+                };
+                let snapshot = self.catalog_snapshot(chat_id, key.as_ref(), "resync").await;
+                if let Ok(Some(snapshot)) = &snapshot
+                    && (key.is_none() || self.key_is_current(chat_id, key.as_ref()))
+                {
                     if let Some(state) = by_id.get(chat_id.as_str())
                         && state.status == SearchChatStatus::Indexed
                         && state.transcript_view_id == snapshot.view_id.as_str()
@@ -867,9 +971,11 @@ impl TranscriptSearchController {
                         current += 1;
                     } else {
                         jobs += 1;
-                        let run = self.schedule(chat_id, "resync", |controller, id| async move {
-                            controller.sync_current_chat(&id).await
-                        });
+                        let key = key.clone();
+                        let run =
+                            self.schedule(chat_id, "resync", move |controller, id| async move {
+                                controller.sync_current_chat(&id, key.as_ref()).await
+                            });
                         if let Some(run) = run {
                             run.wait().await;
                         }
@@ -882,7 +988,7 @@ impl TranscriptSearchController {
             }
             for state in &states {
                 let id = &state.chat_id;
-                if registry.contains(id) {
+                if registry.contains(id) || (self.deps.has_chat)(id) {
                     continue;
                 }
                 {
@@ -892,7 +998,9 @@ impl TranscriptSearchController {
                 }
                 deletions += 1;
                 let run = self.schedule(id, "prune", |controller, id| async move {
-                    controller.deps.service.delete_chat(id).await?;
+                    if !(controller.deps.has_chat)(&id) {
+                        controller.deps.service.delete_chat(id).await?;
+                    }
                     Ok(())
                 });
                 if let Some(run) = run {
@@ -931,14 +1039,23 @@ impl TranscriptSearchController {
         }
     }
 
-    async fn sync_catalog_chat(&self, chat_id: &str) -> ExecutorResult<()> {
-        if !self.enabled() {
+    async fn sync_catalog_chat(
+        &self,
+        chat_id: &str,
+        key: Option<&LedgerKey>,
+    ) -> ExecutorResult<()> {
+        if !self.enabled() || (key.is_some() && !self.key_is_current(chat_id, key)) {
             return Ok(());
         }
         if !(self.deps.has_chat)(chat_id) {
             self.forget_chat(chat_id);
             self.deps.service.delete_chat(chat_id.into()).await?;
-        } else if let Some(snapshot) = self.catalog_snapshot(chat_id, "catalog-refresh").await? {
+            return Ok(());
+        }
+        if let Some(snapshot) = self
+            .catalog_snapshot(chat_id, key, "catalog-refresh")
+            .await?
+        {
             let current = self
                 .admissions
                 .borrow()
@@ -948,18 +1065,30 @@ impl TranscriptSearchController {
                     cached.view_id == snapshot.view_id && cached.ordinal >= snapshot.ordinal
                 });
             if !current {
-                self.sync_current_chat(chat_id).await?;
+                self.sync_current_chat(chat_id, key).await?;
             }
         }
         Ok(())
     }
 
-    async fn sync_current_chat(&self, chat_id: &str) -> ExecutorResult<()> {
-        if !(self.deps.has_chat)(chat_id) {
+    async fn sync_current_chat(
+        &self,
+        chat_id: &str,
+        key: Option<&LedgerKey>,
+    ) -> ExecutorResult<()> {
+        if key.is_none() && !(self.deps.has_chat)(chat_id) {
             self.forget_chat(chat_id);
             return Ok(());
         }
-        let snapshot = (|| {
+        let snapshot = async {
+            let _pin = if let Some(key) = key {
+                let Some(pin) = self.deps.store.probe_existing_pinned(key).await? else {
+                    return Ok(None);
+                };
+                Some(pin)
+            } else {
+                None
+            };
             let Some(view) = self.deps.store.existing_current_view(chat_id)? else {
                 return Ok(None);
             };
@@ -968,7 +1097,11 @@ impl TranscriptSearchController {
                 view_id: view.view_id,
                 ordinal,
             }))
-        })();
+        }
+        .await;
+        if !self.key_is_current(chat_id, key) {
+            return Ok(());
+        }
         let snapshot = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) if fenced(error.as_ref()) => {
@@ -992,9 +1125,9 @@ impl TranscriptSearchController {
             self.admissions.borrow_mut().indexed.remove(chat_id);
             return Ok(());
         };
-        self.sync_chat(chat_id, &snapshot, SearchSyncMode::Replace, 0)
+        self.sync_chat(chat_id, key, &snapshot, SearchSyncMode::Replace, 0)
             .await?;
-        self.indexed(chat_id, snapshot);
+        self.indexed(chat_id, key, snapshot);
         Ok(())
     }
 
@@ -1049,26 +1182,45 @@ impl TranscriptSearchController {
             self.forget_chat(chat);
             return;
         }
+        let Ok(key) = self.capture_chat_key(chat) else {
+            return;
+        };
         self.set_snapshot(chat, snapshot);
         self.admissions.borrow_mut().adoption_failed.remove(chat);
         self.dirty.borrow_mut().insert(chat.clone());
-        if !self.commit_jobs.borrow_mut().insert(chat.clone()) {
-            return;
+        {
+            let mut jobs = self.commit_jobs.borrow_mut();
+            if jobs.get(chat) == Some(&key) {
+                return;
+            }
+            jobs.insert(chat.clone(), key.clone());
         }
-        self.schedule(chat, "commit", |controller, id| async move {
-            while controller.enabled() && controller.dirty.borrow_mut().remove(&id) {
-                if let Err(error) = controller.sync_committed_chat(&id).await {
+        self.schedule(chat, "commit", move |controller, id| async move {
+            while controller.enabled()
+                && (key.is_none() || controller.key_is_current(&id, key.as_ref()))
+                && controller.dirty.borrow_mut().remove(&id)
+            {
+                if let Err(error) = controller.sync_committed_chat(&id, key.as_ref()).await {
                     controller.warn_index_failure(&id, "append", error.as_ref());
                 }
             }
-            controller.commit_jobs.borrow_mut().remove(&id);
+            let mut jobs = controller.commit_jobs.borrow_mut();
+            if jobs.get(&id) == Some(&key) {
+                jobs.remove(&id);
+            }
             Ok(())
         });
     }
 
-    async fn sync_committed_chat(&self, chat_id: &str) -> ExecutorResult<()> {
-        if !(self.deps.has_chat)(chat_id) {
-            self.forget_chat(chat_id);
+    async fn sync_committed_chat(
+        &self,
+        chat_id: &str,
+        key: Option<&LedgerKey>,
+    ) -> ExecutorResult<()> {
+        if !self.key_is_current(chat_id, key) {
+            if key.is_none() {
+                self.forget_chat(chat_id);
+            }
             return Ok(());
         }
         let (target, indexed) = {
@@ -1079,20 +1231,26 @@ impl TranscriptSearchController {
             )
         };
         let (Some(target), Some(indexed)) = (target, indexed) else {
-            return self.sync_current_chat(chat_id).await;
+            return self.sync_current_chat(chat_id, key).await;
         };
         if target.view_id != indexed.view_id {
-            return self.sync_current_chat(chat_id).await;
+            return self.sync_current_chat(chat_id, key).await;
         }
         if indexed.ordinal >= target.ordinal {
             return Ok(());
         }
         match self
-            .sync_chat(chat_id, &target, SearchSyncMode::Append, indexed.ordinal)
+            .sync_chat(
+                chat_id,
+                key,
+                &target,
+                SearchSyncMode::Append,
+                indexed.ordinal,
+            )
             .await
         {
             Ok(()) => {
-                self.indexed(chat_id, target);
+                self.indexed(chat_id, key, target);
                 Ok(())
             }
             Err(error)
@@ -1101,7 +1259,10 @@ impl TranscriptSearchController {
                     "SEARCH_INDEX_GAP" | "SEARCH_VIEW_MISMATCH"
                 ) =>
             {
-                self.sync_current_chat(chat_id).await
+                if key.is_none() || self.key_is_current(chat_id, key) {
+                    self.sync_current_chat(chat_id, key).await?;
+                }
+                Ok(())
             }
             Err(error) => Err(error.into()),
         }
@@ -1110,6 +1271,7 @@ impl TranscriptSearchController {
     async fn sync_chat(
         &self,
         chat_id: &str,
+        key: Option<&LedgerKey>,
         snapshot: &TranscriptWatermark,
         mode: SearchSyncMode,
         after: u64,
@@ -1120,6 +1282,7 @@ impl TranscriptSearchController {
             snapshot.ordinal,
         );
         let controller = self.weak.clone();
+        let key = key.cloned();
         self.deps
             .service
             .sync_chat(TranscriptSearchSyncRequest {
@@ -1132,6 +1295,7 @@ impl TranscriptSearchController {
                     Box::new(LedgerFrames {
                         owner: controller.clone(),
                         chat_id: chat.clone(),
+                        key: key.clone(),
                         view: view.clone(),
                         through,
                         cursor,
@@ -1184,19 +1348,20 @@ impl TranscriptSearchController {
         }
     }
 
-    fn indexed(&self, chat_id: &str, snapshot: TranscriptWatermark) {
-        if (self.deps.has_chat)(chat_id) {
+    fn indexed(&self, chat_id: &str, key: Option<&LedgerKey>, snapshot: TranscriptWatermark) {
+        if self.key_is_current(chat_id, key) {
             self.admissions
                 .borrow_mut()
                 .indexed
                 .insert(chat_id.into(), snapshot);
-        } else {
+        } else if key.is_none() {
             self.forget_chat(chat_id);
         }
     }
 
     fn forget_chat(&self, chat_id: &str) {
         self.dirty.borrow_mut().remove(chat_id);
+        self.commit_jobs.borrow_mut().remove(chat_id);
         let mut state = self.admissions.borrow_mut();
         state.indexed.remove(chat_id);
         state.snapshots.remove(chat_id);
@@ -1265,6 +1430,7 @@ struct IngestPacer {
 struct LedgerFrames {
     owner: Weak<TranscriptSearchController>,
     chat_id: String,
+    key: Option<LedgerKey>,
     view: TranscriptViewId,
     through: u64,
     cursor: u64,
@@ -1273,13 +1439,28 @@ struct LedgerFrames {
 #[async_trait(?Send)]
 impl SearchFrameSource for LedgerFrames {
     async fn next(&mut self) -> ExecutorResult<Option<TranscriptSearchSyncFrame>> {
+        let owner = self.owner.upgrade().ok_or("SEARCH_VIEW_MISMATCH")?;
+        if self.key.is_some() && !owner.key_is_current(&self.chat_id, self.key.as_ref()) {
+            return Err("SEARCH_VIEW_MISMATCH".into());
+        }
         if self.cursor >= self.through {
             return Ok(None);
         }
-        let owner = self.owner.upgrade().ok_or("SEARCH_VIEW_MISMATCH")?;
-        owner
+        let frame = owner
             .pace("ledger page", async {
-                if !(owner.deps.has_chat)(&self.chat_id) {
+                let _pin = if let Some(key) = self.key.as_ref() {
+                    Some(
+                        owner
+                            .deps
+                            .store
+                            .probe_existing_pinned(key)
+                            .await?
+                            .ok_or("SEARCH_VIEW_MISMATCH")?,
+                    )
+                } else {
+                    None
+                };
+                if !owner.key_is_current(&self.chat_id, self.key.as_ref()) {
                     return Err("SEARCH_VIEW_MISMATCH".into());
                 }
                 let page = owner
@@ -1303,12 +1484,19 @@ impl SearchFrameSource for LedgerFrames {
                         }
                     })?;
                 self.cursor = page.last().ok_or("SEARCH_INDEX_GAP")?.ordinal;
-                Ok(Some(TranscriptSearchSyncFrame {
+                Ok::<_, Box<dyn Error>>(TranscriptSearchSyncFrame {
                     rows: searchable_rows(page),
                     advance_to: self.cursor.min(self.through),
-                }))
+                })
             })
-            .await
+            .await?;
+        if self.key.is_some()
+            && (!owner.key_is_current(&self.chat_id, self.key.as_ref())
+                || !owner.validate_result_view(&self.chat_id, self.view.as_str())?)
+        {
+            return Err("SEARCH_VIEW_MISMATCH".into());
+        }
+        Ok(Some(frame))
     }
 }
 

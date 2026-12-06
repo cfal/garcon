@@ -44,8 +44,7 @@ impl LockedScheduledSend for ScheduledSendCommands {
         Ok(self
             .queue
             .support
-            .adoption
-            .ensure(chat, None)
+            .current_transcript_view(chat)
             .await?
             .view_id
             .as_str()

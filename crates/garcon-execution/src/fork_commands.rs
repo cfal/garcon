@@ -75,20 +75,26 @@ impl ForkCommands {
             .with_chat_mutation_locks(&keys, move |_| async move {
                 let signal = TranscriptReadSignal::new(&cancel);
                 let ledger = &this.session.ledger;
+                let ownership_pending = this.fork.ownership.has_pending(&input.chat_id);
                 let key = match &input.client_request_id {
                     Some(request) => {
-                        let (record, duplicate) = accepted_record(
+                        let request = LedgerAcceptInput {
+                            command_type: "fork".into(),
+                            chat_id: input.chat_id.to_string(),
+                            client_request_id: require_request_id(request)?.into(),
+                            payload: fork_chat_payload(&input),
+                            turn_id: None,
+                            entry_id: None,
+                        };
+                        let accepted = if ownership_pending {
                             ledger
-                                .accept(&LedgerAcceptInput {
-                                    command_type: "fork".into(),
-                                    chat_id: input.chat_id.to_string(),
-                                    client_request_id: require_request_id(request)?.into(),
-                                    payload: fork_chat_payload(&input),
-                                    turn_id: None,
-                                    entry_id: None,
-                                })
-                                .await?,
-                        )?;
+                                .observe(&request)
+                                .await?
+                                .ok_or_else(DomainError::new_ownership_transfer_pending)?
+                        } else {
+                            ledger.accept(&request).await?
+                        };
+                        let (record, duplicate) = accepted_record(accepted)?;
                         if duplicate && record.status == CommandLedgerStatus::Finished {
                             return Ok(ForkChatResponse {
                                 success: true,
@@ -99,6 +105,9 @@ impl ForkCommands {
                     }
                     None => None,
                 };
+                if ownership_pending {
+                    return Err(DomainError::new_ownership_transfer_pending().into());
+                }
                 let result = async {
                     let selection = this
                         .validate_fork(&input, false, None, Some(signal))
@@ -192,6 +201,9 @@ impl ForkCommands {
                 .and_then(|record| record.fork_preparation());
             let already_created =
                 prepared.is_some() && session.support.chats.has_chat(&input.chat_id);
+            if !already_created && self.fork.ownership.has_pending(&input.chat_id) {
+                return Err(DomainError::new_ownership_transfer_pending().into());
+            }
             let selection = self
                 .validate_fork(
                     &ForkChatCommandRequest {
@@ -324,11 +336,17 @@ impl ForkCommands {
             )
             .into());
         }
-        let view = session
-            .support
-            .adoption
-            .ensure(&input.source_chat_id, signal)
-            .await?;
+        let adoption = &session.support.adoption;
+        let view = if session.transcripts.uses_managed_residency() {
+            let key = session
+                .transcripts
+                .capture_chat_key(&input.source_chat_id)?;
+            adoption.ensure(&key, signal).await?
+        } else {
+            adoption
+                .ensure_unmanaged(&input.source_chat_id, signal)
+                .await?
+        };
         if let Some(signal) = signal {
             signal.check()?;
         }

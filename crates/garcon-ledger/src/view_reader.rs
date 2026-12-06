@@ -26,7 +26,7 @@ use crate::{
     errors::LedgerError,
     presentation::ledger_rows_to_transcript_messages,
     sqlite_operations::LedgerResult,
-    store::{TranscriptLedgerStore, TranscriptReadSignal},
+    store::{LedgerKey, LedgerPin, TranscriptLedgerStore, TranscriptReadSignal},
 };
 
 mod shutdown;
@@ -34,13 +34,31 @@ use shutdown::ReadShutdown;
 
 const MAX_STORED_SNAPSHOTS: usize = 4;
 
-/// Creates a current view only for a registered chat and repairs its session cache.
+/// Creates a current view only for the captured incarnation and repairs its session cache.
+/// The caller must not hold a writer pin during adoption.
 pub trait TranscriptViewAdoption {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>>;
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        _chat_id: &'a str,
+        _signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async { Err("Unmanaged transcript adoption is unavailable".into()) })
+    }
+
+    fn repair_pinned_existing(
+        &self,
+        _key: &LedgerKey,
+        _pin: &LedgerPin,
+        _expected_view_id: &TranscriptViewId,
+    ) -> LedgerResult<()> {
+        Err("Pinned session-cache repair is unavailable".into())
+    }
 }
 
 pub struct TranscriptViewReader {
@@ -87,6 +105,55 @@ impl TranscriptViewReader {
         self.shutdown.close();
     }
 
+    pub fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
+        self.store
+            .uses_managed_residency()
+            .then(|| self.store.capture_chat_key(chat_id))
+            .transpose()
+    }
+
+    async fn ensure_view(
+        &self,
+        chat_id: &str,
+        key: Option<&LedgerKey>,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<TranscriptView> {
+        match key {
+            Some(key) => self.adoption.ensure(key, signal).await,
+            None => self.adoption.ensure_unmanaged(chat_id, signal).await,
+        }
+    }
+
+    pub async fn probe_existing_pinned(&self, key: &LedgerKey) -> LedgerResult<Option<LedgerPin>> {
+        self.store
+            .probe_existing_pinned(key)
+            .await
+            .map_err(translate_read_fence)
+    }
+
+    pub async fn pin_current_view(
+        &self,
+        key: Option<&LedgerKey>,
+        chat_id: &str,
+        view: &TranscriptViewId,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> LedgerResult<Option<LedgerPin>> {
+        let Some(key) = key else { return Ok(None) };
+        let pin = self.probe_existing_pinned(key).await?;
+        check_signal(signal)?;
+        let current = self.store.existing_current_view(chat_id)?;
+        match (pin, current) {
+            (Some(pin), Some(current)) => {
+                assert_expected_view(chat_id, view.as_str(), &current.view_id)?;
+                Ok(Some(pin))
+            }
+            _ => Err(LedgerError::ViewNotInitialized {
+                chat_id: chat_id.into(),
+            }
+            .into()),
+        }
+    }
+
     pub async fn page(
         &self,
         chat_id: &str,
@@ -108,10 +175,14 @@ impl TranscriptViewReader {
             ));
         }
         let result = async {
-            let view = self.adoption.ensure(chat_id, signal).await?;
+            let key = self.capture_chat_key(chat_id)?;
+            let view = self.ensure_view(chat_id, key.as_ref(), signal).await?;
             if let Some(expected) = expected_view_id.filter(|expected| !expected.is_empty()) {
                 assert_expected_view(chat_id, expected, &view.view_id)?;
             }
+            let _pin = self
+                .pin_current_view(key.as_ref(), chat_id, &view.view_id, signal)
+                .await?;
             let high = self.store.high_watermark(chat_id)?.ordinal;
             let before = before.map_or(high + 1, |ordinal| (ordinal as u64).min(high + 1));
             check_signal(signal)?;
@@ -143,7 +214,8 @@ impl TranscriptViewReader {
     ) -> LedgerResult<TranscriptReplayResult> {
         let result = async {
             check_signal(signal)?;
-            let view = self.adoption.ensure(chat_id, signal).await?;
+            let key = self.capture_chat_key(chat_id)?;
+            let view = self.ensure_view(chat_id, key.as_ref(), signal).await?;
             assert_expected_view(chat_id, view_id.as_str(), &view.view_id)?;
             let after = after_ordinal.0;
             if !is_safe_integer(after) || after < 0.0 {
@@ -151,6 +223,9 @@ impl TranscriptViewReader {
                     "Transcript replay cursor must be a non-negative safe integer",
                 ));
             }
+            let _pin = self
+                .pin_current_view(key.as_ref(), chat_id, view_id, signal)
+                .await?;
             let high = self.store.high_watermark(chat_id)?.ordinal;
             let through = through_ordinal.map_or(high as f64, |ordinal| ordinal.0);
             if !is_safe_integer(through) || through < after {
@@ -208,7 +283,13 @@ impl TranscriptViewReader {
         let result = async {
             let chat_id = &request.chat_id;
             signal.check()?;
-            let view = self.adoption.ensure(chat_id, Some(signal)).await?;
+            let key = self.capture_chat_key(chat_id)?;
+            let view = self
+                .ensure_view(chat_id, key.as_ref(), Some(signal))
+                .await?;
+            let _pin = self
+                .pin_current_view(key.as_ref(), chat_id, &view.view_id, Some(signal))
+                .await?;
             let assert_current = || -> LedgerResult<()> {
                 signal.check()?;
                 let current = self.store.existing_current_view(chat_id)?.ok_or_else(|| {
@@ -301,11 +382,21 @@ impl TranscriptViewReader {
         self.stored_snapshots.set(count + 1);
         let _slot = SnapshotSlot(&self.stored_snapshots);
         let result = async {
-            let view = self.adoption.ensure(chat_id, Some(signal)).await;
+            let key = self.capture_chat_key(chat_id)?;
+            let view = self.ensure_view(chat_id, key.as_ref(), Some(signal)).await;
             // An existing view is ready in Rust; Bun still awaits it before capturing rows.
             microtask_hop().await;
             let view = view?;
             signal.check()?;
+            let _pin = if let Some(key) = key.as_ref() {
+                let pin = self.probe_existing_pinned(key).await?;
+                signal.check()?;
+                Some(pin.ok_or_else(|| LedgerError::ViewNotInitialized {
+                    chat_id: chat_id.into(),
+                })?)
+            } else {
+                None
+            };
             let head = self.store.high_watermark(chat_id)?;
             let current = self.store.existing_current_view(chat_id)?;
             let Some(current) = current
@@ -339,6 +430,7 @@ impl TranscriptViewReader {
         result.map_err(translate_read_fence)
     }
 
+    /// Resolves the source on an installed ledger already pinned by the caller.
     pub fn resolve_ticket_source(
         &self,
         source: &TicketSource,

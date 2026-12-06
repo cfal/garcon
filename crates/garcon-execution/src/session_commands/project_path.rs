@@ -146,7 +146,17 @@ impl SessionCommands {
             )
             .into());
         }
-        self.support.adoption.ensure(&chat_id, None).await?;
+        let _pin = if self.transcripts.uses_managed_residency() {
+            let key = self.transcripts.capture_chat_key(&chat_id)?;
+            self.support.adoption.ensure(&key, None).await?;
+            Some(self.transcripts.ensure_open_pinned(&key).await?)
+        } else {
+            self.support
+                .adoption
+                .ensure_unmanaged(&chat_id, None)
+                .await?;
+            None
+        };
         let active = self
             .support
             .chats

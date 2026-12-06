@@ -272,7 +272,7 @@ impl AcceptedInputCoordinator for HandlerFake {
         }
     }
 
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         _chat: &str,
         content: &str,

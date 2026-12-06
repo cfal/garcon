@@ -31,10 +31,13 @@ impl RegisteredTurnRunner {
         let mut state = DispatchingRun::default();
         let result = async {
             Self::assert_admission(&run_options)?;
-            self.options.adoption.ensure(
-                chat,
-                admission_signal(&run_options).map(TranscriptReadSignal::new),
-            ).await?;
+            let key = self.options.ledger.capture_chat_key_if_managed(chat)?;
+            let signal = admission_signal(&run_options).map(TranscriptReadSignal::new);
+            match &key {
+                Some(key) => self.options.adoption.ensure(key, signal).await?,
+                None => self.options.adoption.ensure_unmanaged(chat, signal).await?,
+            };
+            let pin = self.options.ledger.ensure_open_pinned_if_managed(key.as_ref()).await?;
             Self::assert_admission(&run_options)?;
             let entry = require_chat_for_launch(&self.options.chats, chat, None)?;
             let agent_session_id = entry.agent_session_id.clone()
@@ -64,6 +67,7 @@ impl RegisteredTurnRunner {
             };
             let (lease, run_id) = self.begin(chat, &entry, &run_options, TurnCommandType::AgentCompact, None)?;
             state.id = Some(run_id.clone());
+            drop(pin);
             let call = sending(&run_options, None);
             let context = self.context(
                 chat, &entry, &run_options, &selection, &run_id,

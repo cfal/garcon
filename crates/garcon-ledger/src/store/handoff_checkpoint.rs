@@ -1,0 +1,366 @@
+use std::rc::Rc;
+
+use garcon_base::panic_containment::contain_sync;
+use rusqlite::OptionalExtension;
+
+use crate::{
+    blocking_store::OpenFailure,
+    connection_entry::ConnectionEntry,
+    contracts::LedgerCheckpoint,
+    errors::LedgerError,
+    failure_fences::{ReadFence, StagedWriteError},
+    sqlite_operations::{LedgerResult, non_negative_integer, run_query},
+};
+
+use super::{
+    LOGGER, LedgerKey, TranscriptLedgerStore, TranscriptWatermark, require_current,
+    residency::CheckoutReason,
+};
+
+impl TranscriptLedgerStore {
+    pub fn checkpoint_for_handoff(&self, chat_id: &str) -> LedgerResult<LedgerCheckpoint> {
+        self.require_unmanaged_lifecycle()?;
+        self.write(chat_id, |entry| {
+            let current = require_current(entry)?;
+            let (log_frames, checkpointed_frames) =
+                verify_checkpoint(run_query(|| checkpoint_frames(entry))?)?;
+            Ok(LedgerCheckpoint {
+                view_id: current.view_id.clone(),
+                ordinal: entry.next_ordinal - 1,
+                log_frames,
+                checkpointed_frames,
+            })
+        })
+    }
+
+    pub async fn checkpoint_managed_for_handoff(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        expected: TranscriptWatermark,
+    ) -> LedgerResult<LedgerCheckpoint> {
+        self.checkpoint_managed_with(key, expected, checkpoint_and_read_head)
+            .await
+    }
+
+    async fn checkpoint_managed_with(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        expected: TranscriptWatermark,
+        read_head: impl FnOnce(&ConnectionEntry) -> rusqlite::Result<CheckpointRead> + Send + 'static,
+    ) -> LedgerResult<LedgerCheckpoint> {
+        let ticket = self.begin_checkout(key, CheckoutReason::HandoffFull)?;
+        let (store, key) = (self.clone(), key.clone());
+        self.lifecycle_tasks()
+            .spawn_local(async move {
+                let _readers = store.retire_activity_readers(key.chat_id()).await;
+                let (ticket, entry) = store.take_reserved_writer(ticket).await?;
+                // The residency contract never takes a FULL ticket without a writer.
+                let entry = entry.ok_or("Handoff checkpoint did not take a ledger writer")?;
+                if let Err(error) = require_current(&entry) {
+                    return store.finish_return(ticket, entry, Err(error));
+                }
+                #[cfg(feature = "test-support")]
+                let inline = entry.db.path().is_some_and(|path| {
+                    use crate::storage_gate::{InlineIoKind, is_inline_io_armed};
+                    is_inline_io_armed(InlineIoKind::FullCheckpoint, std::path::Path::new(path))
+                });
+                let checkpoint = move || {
+                    let read = contain_sync("ledger.handoff.full", || {
+                        run_query(|| read_head(&entry)).map_err(OpenFailure::capture)
+                    });
+                    (entry, read)
+                };
+                #[cfg(feature = "test-support")]
+                let returned = if inline {
+                    Ok(checkpoint())
+                } else {
+                    tokio::task::spawn_blocking(checkpoint).await
+                };
+                #[cfg(not(feature = "test-support"))]
+                let returned = tokio::task::spawn_blocking(checkpoint).await;
+                let (entry, read) = match returned {
+                    Ok(owned) => owned,
+                    Err(join) => {
+                        store.finish_return_lost(ticket, join)?;
+                        return Err("Ledger checkpoint writer did not return".into());
+                    }
+                };
+                match read {
+                    Ok(Ok((frames, head))) => {
+                        let result =
+                            checkpoint_at_expected_head(key.chat_id(), expected, frames, head);
+                        store.finish_return(ticket, entry, result)
+                    }
+                    Ok(Err(cause)) => {
+                        store.finish_fenced_return(ticket, entry, Err(checkpoint_fault(cause)))
+                    }
+                    Err(report) => {
+                        report.log(&*LOGGER, "Ledger handoff checkpoint panicked");
+                        let cause = OpenFailure::capture(
+                            LedgerError::Ledger("Transcript handoff checkpoint panicked".into())
+                                .into(),
+                        );
+                        store.finish_fenced_return(ticket, entry, Err(checkpoint_fault(cause)))
+                    }
+                }
+            })
+            .await?
+    }
+}
+
+fn checkpoint_fault(cause: OpenFailure) -> StagedWriteError {
+    StagedWriteError::Storage {
+        cause,
+        read: ReadFence::SameCause,
+    }
+}
+
+type CheckpointFrames = (i64, i64, i64);
+type CheckpointHead = (String, u64);
+type CheckpointRead = (Option<CheckpointFrames>, Option<CheckpointHead>);
+
+fn checkpoint_frames(entry: &ConnectionEntry) -> rusqlite::Result<Option<CheckpointFrames>> {
+    #[cfg(feature = "test-support")]
+    let receipt =
+        crate::storage_gate::enter_io(crate::storage_gate::IoKind::FullCheckpoint, &entry.db);
+    let frames = entry
+        .db
+        .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional();
+    #[cfg(feature = "test-support")]
+    if let Some(receipt) = receipt {
+        receipt.finish(matches!(frames, Ok(Some((0, log, done))) if log == done));
+    }
+    frames
+}
+
+fn checkpoint_and_read_head(entry: &ConnectionEntry) -> rusqlite::Result<CheckpointRead> {
+    let frames = checkpoint_frames(entry)?;
+    if !matches!(frames, Some((0, log, done)) if log == done) {
+        return Ok((frames, None));
+    }
+    let head = entry
+        .db
+        .query_row(
+            "SELECT v.view_id, COALESCE((SELECT MAX(r.ordinal) FROM transcript_rows r \
+             WHERE r.view_id = v.view_id), 0) FROM transcript_views v WHERE v.status = 'current'",
+            [],
+            |row| Ok((row.get(0)?, non_negative_integer(row.get(1)?, 1)?)),
+        )
+        .optional()?;
+    Ok((frames, head))
+}
+
+fn verify_checkpoint(frames: Option<CheckpointFrames>) -> LedgerResult<(i64, i64)> {
+    let Some((busy_frames, log_frames, checkpointed_frames)) = frames else {
+        return Err(LedgerError::Schema("Transcript checkpoint returned no result".into()).into());
+    };
+    if busy_frames != 0 || log_frames != checkpointed_frames {
+        return Err(LedgerError::IncompleteCheckpoint {
+            busy_frames,
+            log_frames,
+            checkpointed_frames,
+        }
+        .into());
+    }
+    Ok((log_frames, checkpointed_frames))
+}
+
+fn checkpoint_at_expected_head(
+    chat_id: &str,
+    expected: TranscriptWatermark,
+    frames: Option<CheckpointFrames>,
+    head: Option<CheckpointHead>,
+) -> LedgerResult<LedgerCheckpoint> {
+    let (log_frames, checkpointed_frames) = verify_checkpoint(frames)?;
+    if head.is_none() {
+        return Err(LedgerError::ViewNotInitialized {
+            chat_id: chat_id.into(),
+        }
+        .into());
+    }
+    if !head.is_some_and(|(view, ordinal)| {
+        view == expected.view_id.as_str() && ordinal == expected.ordinal
+    }) {
+        return Err(LedgerError::Ledger(
+            "Transcript changed while the handoff checkpoint was captured".into(),
+        )
+        .into());
+    }
+    Ok(LedgerCheckpoint {
+        view_id: expected.view_id,
+        ordinal: expected.ordinal,
+        log_frames,
+        checkpointed_frames,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        errors::safe_fence_diagnostic, sqlite_operations::QueryFailure, store::InitializeViewInput,
+    };
+
+    fn initialize(store: &TranscriptLedgerStore) -> TranscriptWatermark {
+        store
+            .initialize_current_view(
+                "handoff",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        store.high_watermark("handoff").unwrap()
+    }
+
+    #[tokio::test]
+    async fn managed_full_fences_reads_and_writes_on_sqlite_query_failure() {
+        check_managed_full_fault(false).await;
+    }
+
+    #[tokio::test]
+    async fn managed_full_fences_reads_and_writes_on_worker_panic() {
+        check_managed_full_fault(true).await;
+    }
+
+    async fn check_managed_full_fault(panic_in_sql: bool) {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let key = store.register_chat_key("handoff").unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let head = initialize(&store);
+                if !panic_in_sql {
+                    store
+                        .read("handoff", |entry| {
+                            use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+                            entry.db.authorizer(Some(|context: AuthContext<'_>| {
+                                if matches!(
+                                    context.action,
+                                    AuthAction::Pragma {
+                                        pragma_name: "wal_checkpoint",
+                                        pragma_value: Some("FULL"),
+                                    }
+                                ) {
+                                    Authorization::Deny
+                                } else {
+                                    Authorization::Allow
+                                }
+                            }))?;
+                            Ok(())
+                        })
+                        .unwrap();
+                }
+                drop(pin);
+                let failure = if panic_in_sql {
+                    store
+                        .checkpoint_managed_with(&key, head, |_| panic!("synthetic FULL panic"))
+                        .await
+                } else {
+                    store.checkpoint_managed_for_handoff(&key, head).await
+                }
+                .unwrap_err();
+                let Some(LedgerError::Fenced { cause, .. }) = failure.downcast_ref() else {
+                    panic!("expected FULL fence, received {failure:?}");
+                };
+                if panic_in_sql {
+                    assert_eq!(cause.to_string(), "Transcript handoff checkpoint panicked");
+                } else {
+                    assert!(cause.source().unwrap().is::<QueryFailure>());
+                    assert_eq!(
+                        safe_fence_diagnostic(failure.as_ref()).cause_code,
+                        "SQLITE_AUTH"
+                    );
+                }
+                assert!(store.state.borrow().fences.has_read_failure("handoff"));
+                assert!(matches!(
+                    store.current_view("handoff").unwrap_err().downcast_ref(),
+                    Some(LedgerError::Fenced { .. })
+                ));
+                assert!(matches!(
+                    store
+                        .write("handoff", |_| Ok(()))
+                        .unwrap_err()
+                        .downcast_ref(),
+                    Some(LedgerError::Fenced { .. })
+                ));
+                store.close_managed_for_shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_full_returns_the_writer_when_the_captured_head_differs() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let path = root.path().to_str().unwrap();
+                let original = TranscriptLedgerStore::new(path, Default::default()).unwrap();
+                original
+                    .initialize_current_view(
+                        "handoff",
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                original.close().unwrap();
+                let store =
+                    Rc::new(TranscriptLedgerStore::new_managed(path, Default::default()).unwrap());
+                let key = store.register_chat_key("handoff").unwrap();
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                let head = store.high_watermark("handoff").unwrap();
+                drop(pin);
+
+                let mut wrong = head.clone();
+                wrong.ordinal += 1;
+                let error = store
+                    .checkpoint_managed_for_handoff(&key, wrong)
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "Transcript changed while the handoff checkpoint was captured",
+                );
+                let incomplete = store
+                    .checkpoint_managed_with(&key, head.clone(), |_| Ok((Some((1, 3, 2)), None)))
+                    .await
+                    .unwrap_err();
+                assert!(matches!(
+                    incomplete.downcast_ref(),
+                    Some(LedgerError::IncompleteCheckpoint {
+                        busy_frames: 1,
+                        log_frames: 3,
+                        checkpointed_frames: 2,
+                    })
+                ));
+                let pin = store.pin_installed(&key).unwrap();
+                assert_eq!(store.high_watermark("handoff").unwrap(), head);
+                assert_eq!(store.write("handoff", |_| Ok(1)).unwrap(), 1);
+                drop(pin);
+                let checkpoint = store
+                    .checkpoint_managed_for_handoff(&key, head.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(checkpoint.view_id, head.view_id);
+                assert_eq!(checkpoint.ordinal, head.ordinal);
+                assert_eq!(checkpoint.log_frames, checkpoint.checkpointed_frames);
+                store.close_managed_for_shutdown().await.unwrap();
+            })
+            .await;
+    }
+}

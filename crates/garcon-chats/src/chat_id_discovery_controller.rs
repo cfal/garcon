@@ -15,11 +15,15 @@ use garcon_contract::{
     },
     transcript_notice_details::{ChatIdDiscoveryFailureReason, TranscriptNoticeDetail},
 };
-use garcon_ledger::{contracts::TranscriptViewId, sqlite_operations::LedgerResult};
+use garcon_ledger::{
+    contracts::TranscriptViewId, sqlite_operations::LedgerResult, store::LedgerKey,
+};
 use indexmap::IndexMap;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
+use crate::agent_command_replies::{
+    AgentCommandNotice, AgentCommandNotices, original_chat, pin_captured_chat,
+};
 
 #[derive(Clone)]
 pub struct ChatIdDiscoveryRequest {
@@ -52,6 +56,7 @@ pub struct ChatIdDiscoveryControllerOptions {
 struct Attempt {
     cancellation: CancellationToken,
     pending: Cell<bool>,
+    key: Option<LedgerKey>,
 }
 
 pub struct ChatIdDiscoveryController {
@@ -83,9 +88,17 @@ impl ChatIdDiscoveryController {
         {
             return;
         }
+        let key = match self.options.notices.capture_chat_key(&input.chat_id) {
+            Ok(key) => key,
+            Err(error) => {
+                self.report(error.as_ref(), &input.chat_id);
+                return;
+            }
+        };
         let attempt = Rc::new(Attempt {
             cancellation: CancellationToken::new(),
             pending: Cell::new(true),
+            key,
         });
         self.attempts
             .borrow_mut()
@@ -108,8 +121,18 @@ impl ChatIdDiscoveryController {
             Rc::new({
                 let controller = Rc::downgrade(self);
                 let chat_id = input.chat_id.clone();
+                let current = Rc::downgrade(&attempt);
                 move |run_id| {
-                    if let Some(controller) = controller.upgrade() {
+                    if let (Some(controller), Some(attempt)) =
+                        (controller.upgrade(), current.upgrade())
+                        && !attempt.cancellation.is_cancelled()
+                        && original_chat(
+                            controller.options.notices.as_ref(),
+                            &chat_id,
+                            attempt.key.as_ref(),
+                        )
+                        .unwrap_or(false)
+                    {
                         controller
                             .control_run_ids
                             .borrow_mut()
@@ -128,7 +151,34 @@ impl ChatIdDiscoveryController {
         let controller = self.clone();
         let delivery = tokio::task::spawn_local(self.options.tasks.track_future(delivery));
         self.options.tasks.spawn_local(async move {
-            match delivery.await {
+            let delivery = delivery.await;
+            let notices = controller.options.notices.as_ref();
+            let ready = async {
+                let pin = pin_captured_chat(notices, attempt.key.as_ref()).await?;
+                if attempt.cancellation.is_cancelled()
+                    || (attempt.key.is_some()
+                        && (!original_chat(notices, &input.chat_id, attempt.key.as_ref())?
+                            || notices.existing_current_view(&input.chat_id)?.as_ref()
+                                != Some(&input.view_id)))
+                {
+                    return Ok::<_, Box<dyn Error>>(None);
+                }
+                Ok(pin)
+            }
+            .await;
+            let _pin = match ready {
+                Ok(Some(pin)) => pin,
+                Ok(None) => {
+                    attempt.pending.set(false);
+                    return;
+                }
+                Err(error) => {
+                    attempt.pending.set(false);
+                    controller.report(error.as_ref(), &input.chat_id);
+                    return;
+                }
+            };
+            match delivery {
                 Ok(Ok(())) => controller.record_success(&input, &attempt, &chat_id),
                 Ok(Err(error)) if !attempt.cancellation.is_cancelled() => {
                     controller.delivery_failed(&input, &attempt, error.as_ref())

@@ -13,6 +13,430 @@ use crate::{
 };
 
 #[tokio::test]
+async fn unmanaged_seed_port_refuses_managed_before_creating_a_ledger() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new_managed(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap(),
+    );
+    store.register_chat_key("ledger").unwrap();
+    let input = || InitializeViewInput {
+        view_id: None,
+        content_start_ordinal: 1,
+        rows: &[],
+    };
+
+    let unmanaged = store
+        .seed_current_view_unmanaged("ledger", input())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        unmanaged.downcast_ref(),
+        Some(&LedgerAdmissionError::SeedUnavailable)
+    );
+    assert!(!root.path().join("ledger").exists());
+}
+
+fn managed_row(id: usize) -> LedgerRowDraft {
+    let at = "2026-01-01T00:00:00.000Z";
+    LedgerRowDraft {
+        at: at.into(),
+        provider_meta: None,
+        data: LedgerRowData::UserInput {
+            detail: crate::input_submission::input_detail(
+                garcon_contract::chat_types::UserMessage {
+                    timestamp: at.into(),
+                    content: format!("input {id}"),
+                    images: None,
+                    metadata: None,
+                    presentation: None,
+                },
+                Vec::new(),
+                Some(format!("client-{id}")),
+                false,
+            ),
+        },
+    }
+}
+
+fn stage_input<'a>(name: &str, rows: &'a [LedgerRowDraft]) -> StageViewInput<'a> {
+    StageViewInput {
+        view_id: transcript_view_id(name).unwrap(),
+        content_start_ordinal: 1,
+        rows,
+    }
+}
+
+async fn seed_empty(
+    store: &Rc<TranscriptLedgerStore>,
+    key: &LedgerKey,
+    name: &str,
+) -> TranscriptView {
+    store
+        .seed_current_view(
+            key,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(name).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn managed_discard_waits_for_the_last_serving_pin_without_reserving_a_checkout() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        let old = seed_empty(&store, &key, "old").await;
+        let mut staged = store.stage_view_for_key(&key, &old.view_id, stage_input("new", &[managed_row(1)]), None).await.unwrap();
+        let serving = store.pin_installed(&key).unwrap();
+        store.replace_managed_current_view(&mut staged, &serving).unwrap();
+        tokio::task::yield_now().await;
+        assert_eq!(store.current_rows("ledger").unwrap().len(), 1);
+        drop(store.pin_installed(&key).expect("waiting discard must not fence an active producer"));
+        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let old_exists = || db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM transcript_views WHERE view_id = 'old' AND status = 'staging')",
+            [], |row| row.get::<_, bool>(0)).unwrap();
+        assert!(old_exists(), "discard may not take an active producer's writer");
+        drop(serving);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while old_exists() { tokio::task::yield_now().await; }
+        }).await.expect("retained ID must not block its own discard");
+        drop(db);
+        store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+#[ignore = "runs alone with the shared serving recorder"]
+async fn cancelled_replacement_batch_joins_delete_before_same_id_reuse() {
+    use crate::storage_gate::{IoKind, Recorder, hold_io_for_test};
+    use std::time::Duration;
+
+    let wait = Duration::from_secs(10);
+    tokio::task::LocalSet::new().run_until(async {
+        let recorder = Recorder::shared();
+        let _loop_marker = recorder.mark_controller_loop();
+        let root = tempfile::tempdir().unwrap();
+        let directory = crate::directories::ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(&directory, Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        let healthy = store.register_chat_key("healthy").unwrap();
+        let old = seed_empty(&store, &key, "old").await;
+        let other = seed_empty(&store, &healthy, "healthy").await;
+        let path = std::path::Path::new(&directory).join("ledger/ledger.sqlite");
+        let mut hold = hold_io_for_test(IoKind::BulkStage, path.clone()).unwrap();
+        let rows: Vec<_> = (0..501).map(managed_row).collect();
+        let mut stage = Box::pin(store.stage_view_for_key(&key, &old.view_id, stage_input("same-view-id", &rows), None));
+        tokio::select! {
+            result = &mut stage => panic!("replacement settled before the held transaction: {:?}", result.err()),
+            entered = tokio::time::timeout(wait, hold.entered()) => { entered.unwrap().unwrap(); }
+        }
+        let db = Connection::open(path).unwrap();
+        let committed: i64 = db.query_row(
+            "SELECT count(*) FROM transcript_rows WHERE view_id = 'same-view-id'",
+            [], |row| row.get(0)).unwrap();
+        assert_eq!(committed, 0, "held SQL must not expose a partial batch");
+        assert_eq!(store.existing_current_view("ledger").unwrap().as_ref(), Some(&old));
+        drop(db);
+        let pin = store.pin_installed(&healthy).unwrap();
+        assert_eq!(store.append("healthy", &other.view_id, &[managed_row(0)]).unwrap()[0].ordinal, 1);
+        drop(pin);
+
+        drop(stage);
+        let mut delete = Box::pin(store.delete_chat(&key));
+        assert!(futures::poll!(&mut delete).is_pending(), "Delete must join the taken StageBatch");
+        assert_eq!(
+            store.delete_chat(&key).await.unwrap_err().downcast_ref(),
+            Some(&LedgerAdmissionError::CheckoutBusy),
+        );
+        assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
+        assert!(store.reserve_prospective_chat("ledger").await.is_err());
+        drop(delete);
+        let mut closing = store.hold_next_physical_close_for_test("ledger").unwrap();
+        hold.release();
+        tokio::time::timeout(wait, closing.entered()).await.unwrap().unwrap();
+        assert_eq!(store.pin_installed(&key).err().unwrap().downcast_ref(), Some(&LedgerAdmissionError::Retired));
+        assert!(store.register_chat_key("ledger").is_err());
+        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let visible: String = db.query_row(
+            "SELECT view_id FROM transcript_views WHERE status = 'current'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(visible, old.view_id.as_str(), "return must not promote behind the deletion fence");
+        drop(db);
+        closing.release();
+        wait_for_removed(&store, "ledger", wait).await;
+        let fresh = store.register_chat_key("ledger").unwrap();
+        assert_ne!(key, fresh);
+        let view = seed_empty(&store, &fresh, "same-view-id").await;
+        assert_eq!(store.existing_current_view("ledger").unwrap(), Some(view));
+        let [batch, close] = <[_; 2]>::try_from(recorder.take_io()).ok().unwrap();
+        assert_eq!(batch.kind, IoKind::BulkStage);
+        assert_eq!(close.kind, IoKind::PhysicalClose);
+        assert!(batch.completed_us <= close.entered_us);
+        assert!([batch, close].into_iter().all(|receipt| !receipt.entered_on_loop && receipt.success));
+        store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
+#[cfg(feature = "test-support")]
+async fn wait_for_removed(store: &TranscriptLedgerStore, chat: &str, timeout: std::time::Duration) {
+    tokio::time::timeout(timeout, async {
+        loop {
+            match store.capture_chat_key(chat).unwrap_err().downcast_ref() {
+                Some(LedgerAdmissionError::UnknownChat) => break,
+                Some(LedgerAdmissionError::Retired) => tokio::task::yield_now().await,
+                other => panic!("lost deletion fence waiting for removal: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the tracked Delete must remove the slot after dropping its requester");
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+#[ignore = "runs alone with the shared serving recorder"]
+async fn delete_fences_during_idle_eviction_and_never_inherits_a_failed_close_as_success() {
+    use crate::storage_gate::{IoKind, Recorder};
+    use std::time::Duration;
+
+    let wait = Duration::from_secs(10);
+    tokio::task::LocalSet::new().run_until(async {
+        let recorder = Recorder::shared();
+        let _loop_marker = recorder.mark_controller_loop();
+        for close_refused in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+            let key = store.register_chat_key("ledger").unwrap();
+            seed_empty(&store, &key, "before-delete").await;
+            let statement = close_refused.then(|| {
+                let _pin = store.pin_installed(&key).unwrap();
+                store.hold_writer_statement_for_test("ledger").unwrap()
+            });
+            let mut hold = store.hold_next_physical_close_for_test("ledger").unwrap();
+            let mut eviction = Box::pin(store.evict_if_idle(&key));
+            tokio::select! {
+                result = &mut eviction => panic!("idle eviction returned before entering close: {result:?}"),
+                entered = tokio::time::timeout(wait, hold.entered()) => { entered.unwrap().unwrap(); }
+            }
+            let mut delete = Box::pin(store.delete_chat(&key));
+            let first = futures::poll!(&mut delete);
+            assert!(first.is_pending(), "Delete must join the held idle eviction, got {first:?}");
+            assert_eq!(store.delete_chat(&key).await.unwrap_err().downcast_ref(), Some(&LedgerAdmissionError::CheckoutBusy));
+            assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
+            if close_refused {
+                hold.release();
+                let failure = tokio::time::timeout(wait, delete).await.unwrap().unwrap_err();
+                assert_eq!(safe_fence_diagnostic(failure.source().unwrap()).cause_code, "SQLITE_BUSY");
+                assert!(tokio::time::timeout(wait, eviction).await.unwrap().is_err());
+                assert!(root.path().join("ledger/ledger.sqlite").is_file(), "failed close must not rename");
+                assert!(store.register_chat_key("ledger").is_err(), "failed close must not allow reuse");
+                drop(statement);
+                store.delete_chat(&key).await.unwrap();
+            } else {
+                drop(delete);
+                hold.release();
+                tokio::time::timeout(wait, eviction).await.unwrap().unwrap();
+                wait_for_removed(&store, "ledger", wait).await;
+            }
+            let [receipt] = <[_; 1]>::try_from(recorder.take_io()).ok().unwrap();
+            assert_eq!(receipt.kind, IoKind::PhysicalClose);
+            assert!(!receipt.entered_on_loop);
+            assert_eq!(receipt.success, !close_refused);
+            assert!(!root.path().join("ledger").exists());
+            let successor = store.register_chat_key("ledger").unwrap();
+            assert_ne!(successor, key);
+            store.close_managed_for_shutdown().await.unwrap();
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn lost_stage_return_cannot_rename_reopen_or_report_a_clean_shutdown() {
+    use crate::store::residency::CheckoutReason;
+    use std::time::Duration;
+
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        seed_empty(&store, &key, "before-loss").await;
+        let pin = store.pin_installed(&key).unwrap();
+        let ticket = store.reserve_staging_checkout(&key, &pin).unwrap().ok().unwrap();
+        drop(pin);
+        let entry = store.take_entry(&ticket).unwrap().unwrap();
+        let mut delete = Box::pin(store.delete_chat(&key));
+        assert!(futures::poll!(&mut delete).is_pending());
+        assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
+
+        let lost = tokio::task::spawn_blocking(move || {
+            let _entry = entry;
+            panic!("synthetic loss of the checked-out writer");
+        }).await.unwrap_err();
+        assert!(store.finish_return_lost(ticket, lost).is_err());
+        let failure = tokio::time::timeout(Duration::from_secs(5), delete).await.unwrap().unwrap_err();
+        assert!(failure.source().is_some_and(|cause| cause.is::<LedgerError>()));
+        assert!(root.path().join("ledger/ledger.sqlite").is_file());
+        assert_eq!(
+            store.begin_checkout(&key, CheckoutReason::Close).err().unwrap().downcast_ref(),
+            Some(&LedgerAdmissionError::Retired),
+        );
+        assert!(store.reserve_prospective_chat("ledger").await.is_err());
+        assert!(store.close_managed_for_shutdown().await.is_err());
+        assert_eq!(
+            store.capture_chat_key("ledger").unwrap_err().downcast_ref(),
+            Some(&LedgerAdmissionError::Sealed),
+        );
+    }).await;
+}
+
+#[tokio::test]
+async fn cancelling_an_untaken_eviction_does_not_revoke_a_waiting_delete() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default()).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        seed_empty(&store, &key, "before-delete").await;
+        let eviction = store.try_begin_idle_checkout(&key).unwrap().unwrap();
+        let mut delete = Box::pin(store.delete_chat(&key));
+        assert!(futures::poll!(&mut delete).is_pending());
+        store.cancel_checkout(eviction).unwrap();
+        assert!(matches!(store.ensure_open_pinned(&key).await, Err(error) if error.downcast_ref() == Some(&LedgerAdmissionError::Retired)));
+        tokio::time::timeout(std::time::Duration::from_secs(5), delete).await.unwrap().unwrap();
+        assert!(!root.path().join("ledger").exists());
+        store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn managed_seed_keeps_order_and_deduplicates_across_batches() {
+    fn seed(rows: &[LedgerRowDraft]) -> InitializeViewInput<'_> {
+        InitializeViewInput {
+            view_id: None,
+            content_start_ordinal: 1,
+            rows,
+        }
+    }
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new_managed(
+            root.path().to_str().unwrap(), Default::default(),
+        ).unwrap());
+        let key = store.register_chat_key("ledger").unwrap();
+        let mut rows: Vec<_> = (0..501).map(managed_row).collect();
+        rows.push(rows[0].clone());
+        assert!(matches!(
+            store.seed_current_view(&key, seed(&rows)).await.unwrap_err().downcast_ref(),
+            Some(LedgerError::Schema(message)) if message.contains("duplicate client message IDs")
+        ));
+        assert_eq!(store.existing_current_view("ledger").unwrap(), None);
+        rows.pop();
+        let view = store.seed_current_view(&key, seed(&rows)).await.unwrap();
+        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        let mut query = db.prepare("SELECT ordinal,client_message_id FROM transcript_rows WHERE view_id = ? ORDER BY ordinal").unwrap();
+        let persisted = query.query_map([view.view_id.as_str()], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+            .unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(persisted, (0..501).map(|id| (id + 1, format!("client-{id}"))).collect::<Vec<_>>());
+        let invalid = [managed_row(0), managed_row(0)];
+        assert!(store.seed_current_view(&key, seed(&invalid)).await.is_err());
+        let invalid_boundary = InitializeViewInput { content_start_ordinal: 3, ..seed(&[]) };
+        assert!(store.seed_current_view(&key, invalid_boundary).await.is_err());
+        assert_eq!(store.existing_current_view("ledger").unwrap(), Some(view));
+        drop(query);
+        drop(db);
+        store.close_managed_for_shutdown().await.unwrap();
+    }).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn managed_stage_sql_failure_keeps_its_typed_cause_and_the_old_view() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("ledger").unwrap();
+            let old = store
+                .seed_current_view(
+                    &key,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[managed_row(1)],
+                    },
+                )
+                .await
+                .unwrap();
+            let pin = store.pin_installed(&key).unwrap();
+            store
+                .read("ledger", |entry| {
+                    entry
+                        .db
+                        .authorizer(Some(|context: AuthContext<'_>| match context.action {
+                            AuthAction::Transaction { operation } => match operation {
+                                TransactionOperation::Begin | TransactionOperation::Rollback => {
+                                    Authorization::Allow
+                                }
+                                _ => Authorization::Deny,
+                            },
+                            _ => Authorization::Allow,
+                        }))?;
+                    Ok(())
+                })
+                .unwrap();
+            drop(pin);
+            let result = store
+                .stage_view_for_key(
+                    &key,
+                    &old.view_id,
+                    StageViewInput {
+                        view_id: transcript_view_id("replacement").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &[managed_row(2)],
+                    },
+                    None,
+                )
+                .await;
+            let error = result
+                .err()
+                .expect("SQL failure must survive the worker return");
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            assert_eq!(
+                safe_fence_diagnostic(error.as_ref()).cause_code,
+                "SQLITE_AUTH"
+            );
+            assert_eq!(
+                store.existing_current_view("ledger").unwrap(),
+                Some(old.clone())
+            );
+            let pin = store.pin_installed(&key).unwrap();
+            assert_eq!(store.current_rows("ledger").unwrap().len(), 1);
+            assert_eq!(store.current_view_for_pin(&key, &pin).unwrap(), Some(old));
+            drop(pin);
+            store.close_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_rollback() {
     for seed in [false, true] {
         for fail_rollback in [false, true] {
@@ -80,7 +504,7 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
             ];
             let failure = if seed {
                 store
-                    .seed_current_view(
+                    .seed_current_view_unmanaged(
                         "ledger",
                         InitializeViewInput {
                             view_id: Some(work),

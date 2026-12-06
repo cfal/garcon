@@ -4,10 +4,12 @@ use std::{
     cell::{Cell, RefCell},
     error::Error,
     future::Future,
+    ops::Deref,
     rc::Rc,
 };
 
 use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
 use garcon_base::{
     errors::{ErrorInput, diagnostic_error_code},
     keyed_lock::KeyedLock,
@@ -22,7 +24,10 @@ use garcon_contract::{
 };
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::{
-    contracts::TranscriptViewId, garcon_command_publication, sqlite_operations::LedgerResult,
+    contracts::TranscriptViewId,
+    garcon_command_publication,
+    sqlite_operations::LedgerResult,
+    store::{LedgerAdmissionError, LedgerKey, LedgerPin},
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -99,6 +104,19 @@ pub struct AgentCommandNotice {
 }
 
 pub trait AgentCommandNotices {
+    fn capture_chat_key(&self, _chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
+        Ok(None)
+    }
+
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        _key: &'a LedgerKey,
+    ) -> LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
+        Box::pin(std::future::ready(Err(
+            "Notice source does not admit ledger reads".into(),
+        )))
+    }
+
     fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>>;
     fn append_notice(
         &self,
@@ -170,6 +188,24 @@ struct Attempts {
 }
 
 #[derive(Clone)]
+pub struct ReplyAttempt {
+    cancellation: CancellationToken,
+    key: Option<LedgerKey>,
+}
+
+impl Deref for ReplyAttempt {
+    type Target = CancellationToken;
+
+    fn deref(&self) -> &CancellationToken {
+        &self.cancellation
+    }
+}
+
+pub struct ReplyPin {
+    _pin: Option<LedgerPin>,
+}
+
+#[derive(Clone)]
 pub struct AgentCommandReplies {
     context: AgentCommandReplyContext,
     attempts: Rc<Attempts>,
@@ -185,13 +221,20 @@ impl AgentCommandReplies {
 
     pub fn launch<F, Fut>(&self, source: ReplySource, operation: F)
     where
-        F: FnOnce(CancellationToken) -> Fut + 'static,
+        F: FnOnce(ReplyAttempt) -> Fut + 'static,
         Fut: Future<Output = LedgerResult<()>> + 'static,
     {
         if self.attempts.stopped.get() {
             return;
         }
         let chat_id = source.chat_id().to_owned();
+        let key = match self.context.notices.capture_chat_key(&chat_id) {
+            Ok(key) => key,
+            Err(error) => {
+                self.report(&source, "source-admission", error.as_ref(), None);
+                return;
+            }
+        };
         let attempt = Rc::new(CancellationToken::new());
         self.attempts
             .by_chat
@@ -201,7 +244,11 @@ impl AgentCommandReplies {
             .push(attempt.clone());
         let replies = self.clone();
         self.context.tasks.spawn_local(async move {
-            if let Err(error) = operation(attempt.as_ref().clone()).await
+            if let Err(error) = operation(ReplyAttempt {
+                cancellation: attempt.as_ref().clone(),
+                key,
+            })
+            .await
                 && !attempt.is_cancelled()
             {
                 replies.report(&source, "operation", error.as_ref(), None);
@@ -251,15 +298,42 @@ impl AgentCommandReplies {
         }
     }
 
-    pub fn current(&self, source: &ReplySource, signal: &CancellationToken) -> LedgerResult<bool> {
-        Ok(!signal.is_cancelled()
-            && (self.context.chat_exists)(source.chat_id())
-            && self
-                .context
-                .notices
-                .existing_current_view(source.chat_id())?
-                .as_ref()
-                == Some(source.view_id()))
+    pub fn current(&self, source: &ReplySource, attempt: &ReplyAttempt) -> LedgerResult<bool> {
+        if attempt.is_cancelled() || !(self.context.chat_exists)(source.chat_id()) {
+            return Ok(false);
+        }
+        let notices = self.context.notices.as_ref();
+        Ok(
+            original_chat(notices, source.chat_id(), attempt.key.as_ref())?
+                && notices.existing_current_view(source.chat_id())?.as_ref()
+                    == Some(source.view_id()),
+        )
+    }
+
+    pub async fn pin_current(
+        &self,
+        source: &ReplySource,
+        attempt: &ReplyAttempt,
+    ) -> LedgerResult<Option<ReplyPin>> {
+        if !self.current(source, attempt)? {
+            return Ok(None);
+        }
+        if attempt.key.is_none() {
+            return Ok(Some(ReplyPin { _pin: None }));
+        }
+        let Some(pin) =
+            pin_captured_chat(self.context.notices.as_ref(), attempt.key.as_ref()).await?
+        else {
+            return Ok(None);
+        };
+        Ok(self.current(source, attempt)?.then_some(pin))
+    }
+
+    pub fn can_deliver(&self, source: &ReplySource, attempt: &ReplyAttempt) -> LedgerResult<bool> {
+        if attempt.key.is_none() {
+            return Ok(!attempt.is_cancelled());
+        }
+        self.current(source, attempt)
     }
 
     pub fn record(
@@ -331,4 +405,39 @@ impl AgentCommandReplies {
             }
         }
     }
+}
+
+pub(crate) fn retired(error: &(dyn Error + 'static)) -> bool {
+    matches!(
+        error.downcast_ref(),
+        Some(LedgerAdmissionError::UnknownChat | LedgerAdmissionError::Retired)
+    )
+}
+
+pub(crate) fn original_chat(
+    notices: &dyn AgentCommandNotices,
+    chat_id: &str,
+    key: Option<&LedgerKey>,
+) -> LedgerResult<bool> {
+    match notices.capture_chat_key(chat_id) {
+        Ok(current) => Ok(current.as_ref() == key),
+        Err(error) if retired(error.as_ref()) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) async fn pin_captured_chat(
+    notices: &dyn AgentCommandNotices,
+    key: Option<&LedgerKey>,
+) -> LedgerResult<Option<ReplyPin>> {
+    let pin = match key {
+        Some(key) => match notices.probe_existing_pinned(key).await {
+            Ok(Some(pin)) => Some(pin),
+            Ok(None) => return Ok(None),
+            Err(error) if retired(error.as_ref()) => return Ok(None),
+            Err(error) => return Err(error),
+        },
+        None => None,
+    };
+    Ok(Some(ReplyPin { _pin: pin }))
 }

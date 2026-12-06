@@ -17,7 +17,7 @@ use garcon_ledger::{
     garcon_command_publication::GarconCommandDispatch,
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
-    store::TranscriptLedgerStore,
+    store::{LedgerKey, LedgerPin, TranscriptLedgerStore},
 };
 use tokio_util::task::TaskTracker;
 
@@ -86,6 +86,20 @@ pub struct AgentCommandLedgerNotices {
 }
 
 impl AgentCommandNotices for AgentCommandLedgerNotices {
+    fn capture_chat_key(&self, chat_id: &str) -> LedgerResult<Option<LedgerKey>> {
+        self.service
+            .has_managed_lifecycle()
+            .then(|| self.store.capture_chat_key(chat_id))
+            .transpose()
+    }
+
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        key: &'a LedgerKey,
+    ) -> futures::future::LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
+        Box::pin(self.store.probe_existing_pinned(key))
+    }
+
     fn existing_current_view(&self, chat_id: &str) -> LedgerResult<Option<TranscriptViewId>> {
         Ok(self
             .store

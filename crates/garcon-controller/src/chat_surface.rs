@@ -24,7 +24,7 @@ use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
-    chat_message_reader::ResendCandidates,
+    chat_message_reader::{CaptureResendRead, ResendCandidates, ResendRead},
     chat_processing_activity::{ChatProcessingActivity, RunningChatSource, TurnReservationSource},
     chat_row_service::ChatRowService,
     chat_transient_feed::ChatTransientFeedStore,
@@ -75,9 +75,13 @@ use garcon_ledger::{
         TranscriptAdoptedListener, TranscriptAdoptionOptions, TranscriptAdoptionService,
         TranscriptFrozenHistory,
     },
-    contracts::LedgerRowData,
+    contracts::{LedgerRowData, transcript_view_id},
+    errors::LedgerError,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptWatermark},
+    store::{
+        LedgerAdmissionError, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+        TranscriptReadSignal, TranscriptWatermark,
+    },
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -92,6 +96,10 @@ pub(crate) struct ChatReadStorage {
     pub transcript: TranscriptStorage,
 }
 
+#[cfg(test)]
+pub(crate) type TranscriptStoreConstructor =
+    Box<dyn FnOnce(&str, TranscriptLedgerStoreOptions) -> ExecutorResult<TranscriptLedgerStore>>;
+
 impl ChatReadStorage {
     pub(crate) async fn open(
         workspace: &Path,
@@ -99,11 +107,23 @@ impl ChatReadStorage {
         settings_options: SettingsStoreOptions,
         ledger_options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
+        #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
         let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
-        let transcript =
-            TranscriptStorage::open(workspace, &registry, ledger_options, activities).await?;
+        let transcript = TranscriptStorage::open(
+            workspace,
+            ledger_options,
+            activities,
+            #[cfg(test)]
+            store_constructor,
+        )?;
+        // Managed cleanup starts only after startup registers ledger custody.
+        if !transcript.service.has_managed_lifecycle() {
+            transcript
+                .remove_unregistered_chat_directories(&registry)
+                .await?;
+        }
         Ok(Self {
             registry,
             settings,
@@ -164,21 +184,82 @@ pub(crate) struct TranscriptStorage {
     pub service: Rc<TranscriptLedgerService>,
 }
 
+pub(crate) async fn bootstrap_ledger_views(
+    store: &Rc<TranscriptLedgerStore>,
+    registry: &ChatRegistry,
+) -> ExecutorResult<()> {
+    use futures::{StreamExt, TryStreamExt, stream};
+    use garcon_base::{event_loop::yield_to_event_loop, log::create_logger};
+    use garcon_ledger::{
+        errors::LedgerError,
+        store::{LedgerAdmissionError, ProbeFailure},
+    };
+
+    const CONCURRENT_PROBES: usize = 4;
+    const PROBE_ATTEMPTS: usize = 3;
+
+    stream::iter(registry.list_chat_ids())
+        .map(|chat_id| async move {
+            let result = async {
+                let key = store.register_chat_key(chat_id.as_str())?;
+                let mut attempts = 1;
+                loop {
+                    match store.probe_existing_pinned(&key).await {
+                        Ok(_) => break Ok(()),
+                        Err(error) if error.is::<ProbeFailure>() && attempts < PROBE_ATTEMPTS => {
+                            attempts += 1;
+                            yield_to_event_loop().await;
+                        }
+                        Err(error) => break Err(error),
+                    }
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                if matches!(error.downcast_ref(), Some(LedgerAdmissionError::Sealed)) {
+                    return Err(error);
+                }
+                if !matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })) {
+                    create_logger("ledger:bootstrap").warn(&format!(
+                        "Could not observe the ledger for chat {chat_id}: {error}"
+                    ));
+                }
+            }
+            Ok(())
+        })
+        .buffer_unordered(CONCURRENT_PROBES)
+        .try_for_each(|()| std::future::ready(Ok(())))
+        .await
+}
+
 impl TranscriptStorage {
-    // The registry and settings have loaded before the ledger root can be cleaned.
-    async fn open(
+    fn open(
         workspace: &Path,
-        registry: &ChatRegistry,
         options: TranscriptLedgerServiceOptions,
         activities: Rc<ActivityTracker>,
+        #[cfg(test)] store_constructor: Option<TranscriptStoreConstructor>,
     ) -> ExecutorResult<Self> {
-        let store = Rc::new(TranscriptLedgerStore::new(
-            &workspace.join("transcript-ledgers").to_string_lossy(),
-            TranscriptLedgerStoreOptions {
-                activity_tracker: Some(activities),
-                ..Default::default()
-            },
-        )?);
+        let root = workspace.join("transcript-ledgers");
+        let root = root.to_string_lossy();
+        let store_options = TranscriptLedgerStoreOptions {
+            activity_tracker: Some(activities),
+            ..Default::default()
+        };
+        let construct = TranscriptLedgerStore::new;
+        #[cfg(test)]
+        let construct = |root: &str, options| match store_constructor {
+            Some(constructor) => constructor(root, options),
+            None => construct(root, options),
+        };
+        let store = Rc::new(construct(&root, store_options)?);
+        let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
+        Ok(Self { store, service })
+    }
+
+    pub(crate) async fn remove_unregistered_chat_directories(
+        &self,
+        registry: &ChatRegistry,
+    ) -> ExecutorResult<()> {
         let registered = registry.loaded_from_disk().then(|| {
             registry
                 .list_chat_ids()
@@ -186,11 +267,10 @@ impl TranscriptStorage {
                 .map(|id| id.to_string())
                 .collect::<HashSet<_>>()
         });
-        store
+        self.store
             .remove_unregistered_chat_directories(registered.as_ref())
             .await?;
-        let service = Rc::new(TranscriptLedgerService::new(store.clone(), options));
-        Ok(Self { store, service })
+        Ok(())
     }
 }
 
@@ -229,6 +309,7 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     queued_resend_candidates: Rc<QueuedResendCandidates>,
+    needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>,
     pub feeds: Rc<ChatTransientFeedStore>,
     pub last_selected: Rc<InMemoryLastSelectedChatState>,
     pub subscriptions: Rc<ChatSubscribeHandler>,
@@ -301,12 +382,45 @@ impl ChatReadStartup {
             let read_resends = read_resends.clone();
             move |chat_id| read_resends(chat_id, None)
         });
+        let needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool> = {
+            let directory = self.ports.directory.clone();
+            let registry = self.registry.clone();
+            Rc::new(move |chat_id| reads_resend_candidates(&registry, &directory, chat_id.as_str()))
+        };
+        let capture_resend_read: Rc<CaptureResendRead> = Rc::new({
+            let processing = processing.clone();
+            let reader = reader.clone();
+            let resend_candidates = resend_candidates.clone();
+            move |chat_id| -> ExecutorResult<ResendRead> {
+                let key = reader.capture_chat_key(chat_id)?;
+                let chat_id = chat_id.to_owned();
+                let processing = processing.clone();
+                let reader = reader.clone();
+                let resend_candidates = resend_candidates.clone();
+                Ok(Box::new(move |view, cancellation| {
+                    Box::pin(async move {
+                        let view = transcript_view_id(&view)?;
+                        let signal = TranscriptReadSignal::new(&cancellation);
+                        signal.check()?;
+                        let _pin = reader
+                            .pin_current_view(key.as_ref(), &chat_id, &view, Some(signal))
+                            .await?;
+                        if processing.phase(&chat_id).is_none() {
+                            resend_candidates(&chat_id)
+                        } else {
+                            Ok(vec![])
+                        }
+                    })
+                }))
+            }
+        });
         let history_reads = Rc::new(NativeActivityReaders {
             pages: reader.clone(),
             anchors: reader.clone(),
             native_activity: Rc::new(NativeTranscriptActivity::new(
                 NativeTranscriptActivityOptions {
                     registry: self.registry.clone(),
+                    store: self.transcript.store.clone(),
                     read_binding: {
                         let ledger = self.transcript.service.clone();
                         Rc::new(move |chat_id| activity_binding(&ledger, chat_id))
@@ -360,13 +474,13 @@ impl ChatReadStartup {
                 registry: self.registry.clone(),
                 pages: history_reads.clone(),
                 processing: processing.clone(),
-                resend_candidates: resend_candidates.clone(),
+                resend_candidates: capture_resend_read.clone(),
             })),
             &create_combined_message_routes(&Rc::new(CombinedMessageRoutes {
                 registry: self.registry.clone(),
                 reader: history_reads,
                 processing: processing.clone(),
-                resend_candidates: resend_candidates.clone(),
+                resend_candidates: capture_resend_read,
             })),
             &create_chat_row_routes(&Rc::new(ChatRowService {
                 registry: self.registry.clone(),
@@ -400,6 +514,7 @@ impl ChatReadStartup {
             queued_resend_candidates: Rc::new(move |chat_id, through| {
                 read_resends(chat_id, Some(through))
             }),
+            needs_resend_candidates,
             feeds,
             last_selected: selection,
             subscriptions,
@@ -435,6 +550,7 @@ impl ChatReadSurface {
             },
             resend_candidates: self.resend_candidates.clone(),
             queued_resend_candidates: self.queued_resend_candidates.clone(),
+            needs_resend_candidates: self.needs_resend_candidates.clone(),
             publish: {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
@@ -522,6 +638,22 @@ fn activity_binding(
         }))
 }
 
+/// Whether reading `chat_id`'s resend candidates can return any. This is the
+/// one gate for both the read and a commit fanout's decision to pin the
+/// ledger for it: false means the read returns none without touching the
+/// ledger, because the chat is not registered, has no integration for its
+/// agent and executor, or its integration executes literal input itself.
+fn reads_resend_candidates(
+    registry: &ChatRegistry,
+    directory: &AgentDirectory,
+    chat_id: &str,
+) -> bool {
+    registry
+        .get_chat(chat_id)
+        .and_then(|chat| directory.get(&chat.agent_id, chat.executor_id.as_deref()))
+        .is_some_and(|integration| integration.literal_execution.is_none())
+}
+
 fn read_resend_candidates(
     registry: &ChatRegistry,
     directory: &AgentDirectory,
@@ -529,13 +661,7 @@ fn read_resend_candidates(
     chat_id: &str,
     through: Option<&TranscriptWatermark>,
 ) -> ExecutorResult<Vec<ResendCandidate>> {
-    let Some(integration) = registry
-        .get_chat(chat_id)
-        .and_then(|chat| directory.get(&chat.agent_id, chat.executor_id.as_deref()))
-    else {
-        return Ok(vec![]);
-    };
-    if integration.literal_execution.is_some() {
+    if !reads_resend_candidates(registry, directory, chat_id) {
         return Ok(vec![]);
     }
     match through {
@@ -558,6 +684,9 @@ fn read_resend_candidates(
     .collect()
 }
 
+#[cfg(test)]
+mod resend_candidates_tests;
+
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);
 
 #[async_trait(?Send)]
@@ -567,7 +696,21 @@ impl MetadataOutcomeReader for LedgerOutcomes {
         chat_id: &ChatId,
         transcript_view_id: &str,
     ) -> ExecutorResult<Option<ChatRunOutcome>> {
-        self.0.last_run_outcome(chat_id, transcript_view_id).await
+        let Some(key) = self.0.capture_chat_key_if_managed(chat_id)? else {
+            return self.0.last_run_outcome(chat_id, transcript_view_id).await;
+        };
+        // The scan validates its view against the writer on both sides of the read.
+        // Retirement cancels activity reads before waiting for their writer pins.
+        let _pin = self.0.probe_existing_pinned(&key).await?.ok_or_else(|| {
+            LedgerError::ViewNotInitialized {
+                chat_id: chat_id.to_string(),
+            }
+        })?;
+        let outcome = self.0.last_run_outcome(chat_id, transcript_view_id).await?;
+        if self.0.capture_chat_key(chat_id)? != key {
+            return Err(LedgerAdmissionError::Retired.into());
+        }
+        Ok(outcome)
     }
 }
 

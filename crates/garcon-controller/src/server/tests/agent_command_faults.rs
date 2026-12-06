@@ -22,6 +22,7 @@ mod scheduled_start;
 mod storage_decision_gate;
 mod tickets;
 mod transcript_publication;
+mod unmanaged_read_paths;
 
 use std::{
     cell::{Cell, RefCell},
@@ -143,7 +144,26 @@ impl Fixture {
         with_session: bool,
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
+        phases: Option<&mut WatchdogPhases>,
+    ) -> Self {
+        Self::open_with_resources(
+            root,
+            with_session,
+            provider,
+            target,
+            phases,
+            ControllerResources::default(),
+        )
+        .await
+    }
+
+    async fn open_with_resources(
+        root: tempfile::TempDir,
+        with_session: bool,
+        provider: Rc<Provider>,
+        target: Option<(&Rc<Provider>, &str)>,
         mut phases: Option<&mut WatchdogPhases>,
+        resources: ControllerResources,
     ) -> Self {
         let mut config = config(root.path());
         config.bind_address = "127.0.0.1".into();
@@ -164,7 +184,16 @@ impl Fixture {
         if let Some((target, id)) = target {
             local = local.with_agent(target, id);
         }
-        let controller = Controller::start(config, Rc::new(local)).await.unwrap();
+        let local: Rc<dyn ExecutionRuntimeApi> = Rc::new(local);
+        let controller = Controller::start_with_resources(
+            config,
+            async move |_| Ok(Some(local)),
+            resources,
+            Rc::new(create_logger("server")),
+            bind_listener,
+        )
+        .await
+        .unwrap();
         if let Some(phases) = phases.as_deref_mut() {
             phases.enter("write and flush fixture registry");
         }
@@ -198,15 +227,23 @@ impl Fixture {
         } else {
             vec![]
         };
-        let registry = surface.registry();
-        registry.add_chat(entry).unwrap();
-        registry.flush().await.unwrap();
         let commands = &surface.execution.start_commands;
         let store = commands.transcript_store.clone();
         let ledger = commands.transcript_service.clone();
+        let key = store
+            .uses_managed_residency()
+            .then(|| store.register_chat_key(CHAT).unwrap());
+        let registry = surface.registry();
+        registry.add_chat(entry).unwrap();
+        registry.flush().await.unwrap();
         if let Some(phases) = phases {
             phases.enter("seed fixture ledger (cold open and initial rows)");
         }
+        let _pin = if let Some(key) = &key {
+            Some(store.ensure_open_pinned(key).await.unwrap())
+        } else {
+            None
+        };
         let view = store
             .initialize_current_view(
                 CHAT,
@@ -720,8 +757,9 @@ fn activity_probe(fixture: &Fixture) -> (NativeTranscriptActivity, Rc<RefCell<Ve
     let execution = fixture.execution().clone();
     let activity = NativeTranscriptActivity::new(NativeTranscriptActivityOptions {
         registry: fixture.controller.chats().registry(),
-        read_binding: Rc::new(move |chat| {
-            let state = ledger.native_activity_state(chat)?;
+        store: fixture.store.clone(),
+        read_binding: Rc::new(move |chat_id| {
+            let state = ledger.native_activity_state(chat_id)?;
             let (Some(session), Some(watermark)) = (state.session, state.provider_watermark) else {
                 return Ok(None);
             };

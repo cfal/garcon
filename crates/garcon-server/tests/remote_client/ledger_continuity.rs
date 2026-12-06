@@ -13,6 +13,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_ledger::contracts::{LedgerNoticeDetail, LedgerRowData, RunOutcome};
+use garcon_ledger::storage_gate::Recorder;
 use serde_json::json;
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     support::remote_faults::{
         FixtureLimits, NativeProvider, assistant_row, in_both_directions_with_limits,
         in_both_directions_with_provider,
-        turns::{Turns, start_options},
+        turns::{CHAT, Turns, start_options},
     },
 };
 
@@ -67,13 +68,26 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         relay: WorkerFixtureRelayOptions { retained_bytes: Some(8192), ..Default::default() },
         ..Default::default()
     };
+    let recorder = Recorder::install();
+    let _controller_loop = recorder.mark_controller_loop();
     in_both_directions_with_limits(limits, NativeProvider::install, async |fixture, native| {
         let turns = Turns::new(fixture).await;
         turns.start(start_options()).await.unwrap();
         let run = turns.run_id();
+        let store = turns.store();
+        let source = store.capture_chat_key(CHAT).unwrap();
+        let cold_chat = "1783725900000001";
+        let cold = store.register_chat_key(cold_chat).unwrap();
+        let mut hold = store.hold_next_cold_open_for_test(cold_chat).unwrap();
+        let opener = tokio::task::spawn_local({
+            let store = store.clone();
+            async move { store.ensure_open_pinned(&cold).await.unwrap() }
+        });
+        hold.entered().await.unwrap();
+        let io_before = recorder.loop_io();
         output(&native, 0, "Synthetic committed prefix");
         fixture.round_trip().await;
-        let prefix = turns.rows();
+        let prefix = turns.rows().await;
         assert_eq!(prefix.iter().filter_map(text).collect::<Vec<_>>(), ["Synthetic committed prefix"]);
         let mut descriptions = fixture.from_worker.hold("result", "executor.describe");
         let retired = fixture.controller.current().unwrap().id.clone();
@@ -108,7 +122,7 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
             decision: None,
         });
         native.end(0, run);
-        assert_eq!(turns.rows(), prefix, "retained events are not ledger-accepted while disconnected");
+        assert_eq!(turns.rows().await, prefix, "retained events are not ledger-accepted while disconnected");
         assert!(turns.running());
         let session = replacement.session.id.clone();
         replacement.release();
@@ -116,8 +130,18 @@ async fn tlv5_remote_02_overflow_commits_one_gap_before_retained_rows_and_preser
         turns.wait_for_ends(1).await;
         fixture.round_trip().await;
         assert_eq!(fixture.controller.current().unwrap().id, session);
+        let io_after = recorder.loop_io();
+        assert_eq!(io_after.opens_in_callback, io_before.opens_in_callback);
+        assert_eq!(io_after.closes_in_callback, io_before.closes_in_callback);
+        assert_eq!(io_after.opens_on_loop, io_before.opens_on_loop);
+        assert_eq!(io_after.closes_on_loop, io_before.closes_on_loop);
+        assert_eq!(io_after.handle_drops_on_loop, io_before.handle_drops_on_loop);
+        hold.release();
+        let _pressure = opener.await.unwrap();
+        store.evict_if_idle(&source).await.unwrap();
+        drop(store.pin_installed(&source).unwrap());
 
-        let rows = turns.rows();
+        let rows = turns.rows().await;
         assert!(rows.starts_with(&prefix));
         let suffix = &rows[prefix.len()..];
         let one = |predicate: &dyn Fn(&LedgerRowData) -> bool| {
@@ -181,8 +205,8 @@ async fn tlv5_l05_remote_replay_commits_named_late_rows_once_without_ending_a_su
         fixture.round_trip().await;
         assert!(turns.running());
         assert_eq!(turns.run_id(), second);
-        assert_eq!(turns.ends().len(), 1);
-        assert_eq!(turns.rows().iter().filter_map(|row| match row {
+        assert_eq!(turns.ends().await.len(), 1);
+        assert_eq!(turns.rows().await.iter().filter_map(|row| match row {
             LedgerRowData::RunEnded { .. } => Some("terminal"),
             row => text(row),
         }).collect::<Vec<_>>(), [
@@ -230,7 +254,7 @@ async fn tlv5_l07_02_a_core_sink_closed_during_disconnect_cannot_publish_to_its_
         native.end(1, second);
         turns.wait_for_ends(2).await;
         fixture.round_trip().await;
-        assert_eq!(turns.rows().iter().filter_map(text).collect::<Vec<_>>(), [
+        assert_eq!(turns.rows().await.iter().filter_map(text).collect::<Vec<_>>(), [
             "Synthetic committed by the original source",
             "Synthetic committed by the replacement source",
         ]);

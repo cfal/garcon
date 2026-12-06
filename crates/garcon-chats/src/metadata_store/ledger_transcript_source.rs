@@ -48,6 +48,17 @@ impl LedgerMetadataSource {
 }
 
 impl MetadataTranscriptSource for LedgerMetadataSource {
+    fn pin_preview(&self, chat_id: &ChatId) -> Option<super::PreviewAdmission> {
+        if !self.store.uses_managed_residency() {
+            return None;
+        }
+        let key = self.store.capture_chat_key(chat_id);
+        let store = self.store.clone();
+        Some(Box::pin(
+            async move { store.probe_existing_pinned(&key?).await },
+        ))
+    }
+
     fn existing_view_id(&self, chat_id: &ChatId) -> Result<Option<String>, BoxError> {
         Ok(self
             .store

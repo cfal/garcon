@@ -35,6 +35,7 @@ impl TranscriptSearchAdoption for Adoption {
     async fn ensure(
         &self,
         chat_id: &str,
+        _: Option<&LedgerKey>,
         signal: &CancellationToken,
     ) -> ExecutorResult<TranscriptView> {
         self.calls.borrow_mut().push(chat_id.into());
@@ -65,10 +66,17 @@ struct Fixture {
 
 impl Fixture {
     fn new(ids: &[&str]) -> Self {
+        Self::with_store(ids, TranscriptLedgerStore::new)
+    }
+
+    fn with_store(
+        ids: &[&str],
+        open: fn(&str, TranscriptLedgerStoreOptions) -> ExecutorResult<TranscriptLedgerStore>,
+    ) -> Self {
         let workspace = tempfile::tempdir().unwrap();
         let activities = Rc::<ActivityTracker>::default();
         let store = Rc::new(
-            TranscriptLedgerStore::new(
+            open(
                 workspace.path().join("ledgers").to_str().unwrap(),
                 TranscriptLedgerStoreOptions {
                     activity_tracker: Some(activities.clone()),
@@ -379,6 +387,212 @@ async fn startup_backfills_sequentially_without_query_side_adoption_and_only_ind
                         .unwrap()
                 );
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+struct EmptyChatListSettings;
+
+impl garcon_chats::chat_list_projector::ChatListSettings for EmptyChatListSettings {
+    fn pinned_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn normal_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn archived_chat_ids(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn chat_name(&self, _: &garcon_contract::chat_id::ChatId) -> Option<String> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn search_http_keeps_healthy_hits_when_managed_ledger_views_are_unavailable() {
+    use std::pin::pin;
+
+    use futures::poll;
+    use garcon_chats::{
+        chat_list_projector::{ChatListProjector, ChatListProjectorDeps},
+        metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
+        store::{ChatRegistry, NewChatRegistryEntry},
+    };
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+    use garcon_http::{
+        http_route_types::{HttpRouteContext, RouteBody},
+        listener::{HttpRequest, RequestBody},
+        routes::chat_search_routes::{ChatSearchRouteDeps, create_chat_search_routes},
+    };
+    use garcon_ledger::store::LedgerAdmissionError;
+    use url::Url;
+
+    const HEALTHY: &str = "1000000000000001";
+    const UNPROBED: &str = "1000000000000002";
+    const RETIRED: &str = "1000000000000003";
+    const UNKNOWN: &str = "1000000000000004";
+    const CHATS: [&str; 4] = [HEALTHY, UNPROBED, RETIRED, UNKNOWN];
+    const SEARCH: &str = "/api/v1/chats/search";
+
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::with_store(&CHATS, TranscriptLedgerStore::new_managed);
+                let registry = ChatRegistry::open(f._workspace.path()).await.unwrap();
+                for chat in CHATS {
+                    registry
+                        .add_chat(NewChatRegistryEntry::new(
+                            ChatId::parse_str(chat).unwrap(),
+                            "shell".into(),
+                            "fixture-model".into(),
+                            "/fixture".into(),
+                            ChatPreambleSelection {
+                                revision: 0,
+                                ordered_preamble_ids: vec![],
+                            },
+                        ))
+                        .unwrap();
+                    let key = f.store.register_chat_key(chat).unwrap();
+                    f.store
+                        .seed_current_view(
+                            &key,
+                            InitializeViewInput {
+                                view_id: Some(transcript_view_id(&format!("view-{chat}")).unwrap()),
+                                content_start_ordinal: 1,
+                                rows: &[message("syntheticmarker")],
+                            },
+                        )
+                        .await
+                        .unwrap();
+                }
+                registry.flush().await.unwrap();
+                let metadata = MetadataIndex::open(
+                    registry.clone(),
+                    Rc::new(LedgerMetadataSource::new(f.store.clone())),
+                    Default::default(),
+                )
+                .await;
+                let routes = create_chat_search_routes(Rc::new(ChatSearchRouteDeps {
+                    search_index: Some(f.controller.clone()),
+                    search_maintenance: None,
+                    chat_list_projector: Rc::new(ChatListProjector::new(ChatListProjectorDeps {
+                        registry: registry.clone(),
+                        settings: Rc::new(EmptyChatListSettings),
+                        metadata,
+                        processing_phase: Rc::new(|_| None),
+                        has_pending_user_action: Rc::new(|_| false),
+                        can_reload_from_native_history: Rc::new(|_, _| false),
+                    })),
+                    registry,
+                }));
+                let search = async |chats: &[&str]| {
+                    let url = Url::parse(&format!("http://localhost{SEARCH}")).unwrap();
+                    let bytes =
+                        serde_json::to_vec(&json!({"query": "syntheticmarker", "chatIds": chats}))
+                            .unwrap();
+                    let mut request = HttpRequest::new(RequestBody::buffered_for_test(
+                        bytes.into(),
+                        CancellationToken::new(),
+                    ));
+                    *request.method_mut() = "POST".parse().unwrap();
+                    *request.uri_mut() = url.as_str().parse().unwrap();
+                    request
+                        .headers_mut()
+                        .insert("content-type", "application/json".parse().unwrap());
+                    let reply = (routes[SEARCH][request.method()].handler)(
+                        request,
+                        url,
+                        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+                    )
+                    .await
+                    .unwrap();
+                    let RouteBody::Buffered(Some(body)) = reply.body() else {
+                        panic!("expected JSON reply")
+                    };
+                    (
+                        reply.status().as_u16(),
+                        garcon_js::json::from_slice::<Value>(body).unwrap(),
+                    )
+                };
+                f.controller.start().await.unwrap();
+                let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                resync.wait().await;
+                let (status, control) = search(&CHATS).await;
+                assert_eq!(status, 200, "{control}");
+                assert_eq!(
+                    control["results"].as_array().unwrap().len(),
+                    CHATS.len(),
+                    "{control}"
+                );
+                let healthy_hit = control["results"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|hit| hit["chatId"] == HEALTHY)
+                    .unwrap()
+                    .clone();
+
+                f.controller.deps.ledger.reset_managed().await.unwrap();
+                let healthy = f.store.capture_chat_key(HEALTHY).unwrap();
+                drop(
+                    f.store
+                        .probe_existing_pinned(&healthy)
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                );
+                let unknown = f.store.capture_chat_key(UNKNOWN).unwrap();
+                f.store.delete_chat(&unknown).await.unwrap();
+                let retired = f.store.capture_chat_key(RETIRED).unwrap();
+                let pin = f
+                    .store
+                    .probe_existing_pinned(&retired)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut delete = pin!(f.store.delete_chat(&retired));
+                assert!(poll!(delete.as_mut()).is_pending());
+                for (chat, expected) in [
+                    (UNPROBED, LedgerAdmissionError::Unprobed),
+                    (RETIRED, LedgerAdmissionError::Retired),
+                    (UNKNOWN, LedgerAdmissionError::UnknownChat),
+                ] {
+                    let error = f.store.existing_current_view(chat).unwrap_err();
+                    assert_eq!(error.downcast_ref(), Some(&expected));
+                }
+                let unprobed = search(&[HEALTHY, UNPROBED]).await;
+                let retired = search(&[HEALTHY, RETIRED]).await;
+                let unknown = search(&[HEALTHY, UNKNOWN]).await;
+                let mixed = search(&CHATS).await;
+                drop(pin);
+                delete.await.unwrap();
+                f.controller
+                    .deps
+                    .ledger
+                    .drain_managed_for_shutdown()
+                    .await
+                    .unwrap();
+                let (closed_status, closed) = search(&[HEALTHY]).await;
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+
+                assert_eq!(closed_status, 503, "{closed}");
+                assert_eq!(closed["errorCode"], "SEARCH_INDEX_UNAVAILABLE");
+                let results = [unprobed, retired, unknown, mixed];
+                assert_eq!(
+                    results.each_ref().map(|(status, _)| *status),
+                    [200; 4],
+                    "{results:?}"
+                );
+                for ((_, body), removed) in results.into_iter().zip([1, 1, 1, 3]) {
+                    assert_eq!(body["results"], json!([healthy_hit]), "{body}");
+                    assert_eq!(body["removedStaleResultCount"], removed, "{body}");
+                }
             })
             .await
             .unwrap();
@@ -715,7 +929,7 @@ async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles
                 let result = f.search(&[TARGET], None).await.unwrap();
                 assert_eq!(result.index.failed_chat_count, 0);
                 assert_eq!(result.results[0].chat_id, TARGET);
-                f.controller.source_available(TARGET).await;
+                f.controller.source_available(TARGET, None).await;
                 assert_eq!(f.adoption.calls.borrow().len(), 2);
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })

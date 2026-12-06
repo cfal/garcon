@@ -15,20 +15,20 @@ use crate::{
     },
     preamble_history::PreambleHistoryCollector,
     sqlite_operations::LedgerResult,
-    store::{StageViewInput, TranscriptReadSignal},
+    store::TranscriptReadSignal,
 };
 
-use super::{ClearChatEntry, TranscriptClearService, session_draft};
+use super::{ClearChatEntry, ClearReplacement, TranscriptClearService, session_draft};
 
 impl TranscriptClearService {
-    pub(super) async fn stage_before_message(
+    pub(super) async fn prepare_before_message(
         &self,
         chat_id: &str,
         current: &TranscriptView,
         entry: &ClearChatEntry,
         ordinal: u64,
         signal: TranscriptReadSignal<'_>,
-    ) -> LedgerResult<TranscriptView> {
+    ) -> LedgerResult<ClearReplacement> {
         let store = self.0.ledger.store();
         let watermark = store.high_watermark(chat_id)?;
         if ordinal == 0 || !is_safe_integer(ordinal as f64) || ordinal > watermark.ordinal {
@@ -111,16 +111,11 @@ impl TranscriptClearService {
             drafts.push(support);
         }
         signal.check()?;
-        store
-            .stage_view(
-                chat_id,
-                StageViewInput {
-                    view_id,
-                    content_start_ordinal: retained_frozen_count + 1,
-                    rows: &drafts,
-                },
-            )
-            .await
+        Ok(ClearReplacement {
+            view_id,
+            content_start_ordinal: retained_frozen_count + 1,
+            rows: drafts,
+        })
     }
 }
 

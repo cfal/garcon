@@ -7,10 +7,33 @@ on:
         description: Also capture new measurements on the selected ref
         default: false
         type: boolean
+      capture-direct:
+        description: Measure direct SQLite append and page reads on native storage and a Linux container bind mount
+        default: false
+        type: boolean
+      trace-append-checkpoints:
+        description: Capture three diagnostic runs of the stock writer and its automatic checkpoints
+        default: false
+        type: boolean
       milestone:
         description: Label for a new capture
         default: pre-owner-cutover
         type: string
+      score-serving:
+        description: Require the paired Linux and Windows serving gate (also enable capture)
+        default: false
+        type: boolean
+      lifecycle-stops:
+        description: Set to all for the complete ledger lifecycle capture (also enable capture and score-serving)
+        type: string
+      lifecycle-inline-control:
+        description: Exact name of one integrated ledger lifecycle hold to restore inline (optional)
+        type: string
+      inline-control:
+        description: Restore only the selected operation to the loop (negative control)
+        default: none
+        type: choice
+        options: [none, cold_open, full_checkpoint, eviction_close, explicit_close, bulk_stage]
   push:
     branches: [main]
     paths:
@@ -70,17 +93,21 @@ jobs:
           retention-days: 90
 
   capture-storage-evidence:
-    if: github.event_name == 'workflow_dispatch' && inputs.capture
+    if: github.event_name == 'workflow_dispatch' && (inputs.capture || inputs.capture-direct || inputs.trace-append-checkpoints || inputs.lifecycle-stops != '' || inputs.lifecycle-inline-control != '')
     strategy:
       fail-fast: false
       matrix:
         platform: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
-    timeout-minutes: 60
+    timeout-minutes: >-
+      ${{ inputs.capture && inputs.score-serving && inputs.lifecycle-stops == 'all' &&
+        inputs.inline-control == 'none' && 120 || 60 }}
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       GARCON_GATE_MILESTONE: ${{ inputs.milestone }}
+      GARCON_GATE_LIFECYCLE_STOPS: ${{ inputs.lifecycle-stops }}
+      GARCON_GATE_LIFECYCLE_INLINE_CONTROL: ${{ inputs.lifecycle-inline-control }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,13 +116,72 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: storage-decision-gate
-      - name: Capture held I/O and warm storage measurements
+      - name: Validate lifecycle capture selection
+        if: inputs.lifecycle-stops != '' || inputs.lifecycle-inline-control != ''
+        env:
+          CAPTURE: ${{ inputs.capture }}
+          SCORE_SERVING: ${{ inputs.score-serving }}
+          INLINE_CONTROL: ${{ inputs.inline-control }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GARCON_GATE_LIFECYCLE_STOPS" && test "$CAPTURE" = true && test "$SCORE_SERVING" = true && test "$INLINE_CONTROL" = none || {
+            echo 'Ledger lifecycle capture requires lifecycle-stops, capture=true, score-serving=true and inline-control=none' >&2
+            exit 1
+          }
+          if [ "$GARCON_GATE_LIFECYCLE_STOPS" != all ]; then
+            echo 'Only lifecycle-stops=all is supported by the shared controller and callback worker fixture' >&2
+            exit 1
+          fi
+      - name: Build matched lifecycle capture executables
+        if: inputs.lifecycle-stops == 'all'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $evidence = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          function Build-TestExecutable($Package, $TargetName, $Kind, [string[]] $TargetArgs) {
+            $manifest = (Resolve-Path -LiteralPath "crates/$Package/Cargo.toml").ProviderPath
+            $artifacts = @(cargo test --locked --release -p $Package @TargetArgs --no-run --message-format=json | ForEach-Object {
+              $message = ConvertFrom-Json -InputObject $_
+              if ($message.reason -eq 'compiler-artifact' -and $message.manifest_path -eq $manifest -and
+                  $message.target.name -eq $TargetName -and $message.target.kind -contains $Kind -and
+                  $message.profile.test -eq $true -and $message.executable) { $message.executable }
+            })
+            if ($LASTEXITCODE -ne 0) { throw "Cargo failed to build $Package/$TargetName ($LASTEXITCODE)" }
+            if ($artifacts.Count -ne 1 -or -not (Test-Path -LiteralPath $artifacts[0] -PathType Leaf)) {
+              throw "Expected exactly one existing executable in Cargo artifacts for $Package/$TargetName"
+            }
+            (Resolve-Path -LiteralPath $artifacts[0]).ProviderPath
+          }
+          $controller = Build-TestExecutable 'garcon-controller' 'garcon_controller' 'lib' @('--lib')
+          $peer = Build-TestExecutable 'garcon-server' 'remote_client' 'test' @('--test', 'remote_client')
+          $helperTest = 'callback_worker::serve_held_callbacks'
+          $helperTests = & $peer --ignored --exact $helperTest --list
+          if ($LASTEXITCODE -ne 0 -or $helperTests -notcontains "${helperTest}: test") {
+            throw "The remote_client test executable does not contain $helperTest"
+          }
+          $evidence = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $receipt = @{
+            schemaVersion = 1
+            executables = @(
+              @{ role = 'controller-harness'; path = $controller; sha256 = (Get-FileHash -LiteralPath $controller -Algorithm SHA256).Hash.ToLowerInvariant() }
+              @{ role = 'callback-worker'; path = $peer; sha256 = (Get-FileHash -LiteralPath $peer -Algorithm SHA256).Hash.ToLowerInvariant() }
+            )
+          }
+          $receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence.FullName 'storage-gate-executables.json') -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Value @(
+            "GARCON_GATE_CONTROLLER_EXE=$controller"
+            "GARCON_GATE_CALLBACK_PEER_EXE=$peer"
+          )
+      - name: Capture held I/O and warm storage measurements
+        if: inputs.capture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
           $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-workspace')
           $env:GARCON_GATE_OUTPUT = Join-Path $evidence.FullName 'storage-gate.json'
+          $inline = '${{ inputs.inline-control }}'
+          if ($inline -and $inline -ne 'none') { $env:GARCON_GATE_INLINE_CONTROL = $inline }
           $env:TEMP = $scratch.FullName
           $env:TMP = $scratch.FullName
           if ($IsWindows) {
@@ -105,15 +191,136 @@ jobs:
             $env:TMPDIR = $scratch.FullName
             $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
           }
-          cargo test --locked --release -p garcon-controller --lib storage_decision_gate:: -- --ignored --test-threads=1 --nocapture 2>&1 |
-            Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-gate.log')
+          $captureTest = 'storage_decision_gate::captures_storage_decision_gate'
+          $log = Join-Path $evidence.FullName 'storage-gate.log'
+          if ($env:GARCON_GATE_LIFECYCLE_STOPS) {
+            $captureTest = 'storage_decision_gate::captures_ledger_lifecycle_gate'
+            & $env:GARCON_GATE_CONTROLLER_EXE $captureTest --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object -FilePath $log
+          } else {
+            cargo test --locked --release -p garcon-controller --lib $captureTest -- --ignored --test-threads=1 --nocapture 2>&1 | Tee-Object -FilePath $log
+          }
           $code = $LASTEXITCODE
           if ($code -ne 0) { exit $code }
-          if (-not (Test-Path $env:GARCON_GATE_OUTPUT)) { throw 'Missing storage gate JSON artifact' }
+          if (-not (Test-Path $env:GARCON_GATE_OUTPUT)) { throw "No storage gate JSON artifact from $captureTest" }
           $artifact = Get-Content -Raw $env:GARCON_GATE_OUTPUT | ConvertFrom-Json
-          if (-not $artifact.complete -or $artifact.held_io.Count -ne 26 -or $artifact.warm_latency.Count -ne 9) {
+          if (-not $artifact.complete -or $artifact.warm_latency.Count -ne 9) {
             throw 'Incomplete storage gate JSON artifact'
           }
+          if ($env:GARCON_GATE_LIFECYCLE_STOPS) {
+            if ($artifact.ledgerLifecycleGate -ne $true) { throw 'Missing ledger lifecycle capture' }
+            $receipt = Get-Content -Raw -LiteralPath (Join-Path $evidence.FullName 'storage-gate-executables.json') | ConvertFrom-Json
+            $controller = $receipt.executables | Where-Object role -eq 'controller-harness'
+            if ($artifact.metadata.binarySha256 -ne $controller.sha256) { throw 'Capture executable does not match launch evidence' }
+          } elseif ($artifact.held_io.Count -ne 78) {
+            throw 'Incomplete serving baseline inventory'
+          }
+      - name: Capture native direct SQLite measurements
+        if: inputs.capture-direct
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -Force -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-direct-workspace')
+          $env:GARCON_GATE_DIRECT_OUTPUT = Join-Path $evidence.FullName 'storage-direct-native.json'
+          $env:GARCON_GATE_DIRECT_ROOT = $scratch.FullName
+          if ($IsWindows) {
+            $drive = [IO.Path]::GetPathRoot($scratch.FullName).Substring(0, 1)
+            $env:GARCON_GATE_FILESYSTEM = (Get-Volume -DriveLetter $drive).FileSystem
+          } else {
+            $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
+          }
+          cargo test --locked --release -p garcon-controller --lib storage_decision_gate::direct::captures_direct_storage -- --ignored --nocapture 2>&1 |
+            Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-direct-native.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $artifact = Get-Content -Raw $env:GARCON_GATE_DIRECT_OUTPUT | ConvertFrom-Json
+          if (-not $artifact.complete -or $artifact.rounds.Count -ne 12) { throw 'Incomplete direct SQLite capture' }
+      - name: Trace stock append checkpoints during matched controls
+        if: inputs.trace-append-checkpoints
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -Force -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-append-checkpoint-workspace')
+          $env:GARCON_GATE_APPEND_WAL_TRACE = '1'
+          $env:TEMP = $scratch.FullName
+          $env:TMP = $scratch.FullName
+          if ($IsWindows) {
+            $drive = [IO.Path]::GetPathRoot($scratch.FullName).Substring(0, 1)
+            $env:GARCON_GATE_FILESYSTEM = (Get-Volume -DriveLetter $drive).FileSystem
+          } else {
+            $env:TMPDIR = $scratch.FullName
+            $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName
+          }
+          foreach ($number in 1..3) {
+            $env:GARCON_GATE_OUTPUT = Join-Path $evidence.FullName "append-checkpoints-$number.json"
+            cargo test --locked --release -p garcon-controller --lib storage_decision_gate::captures_storage_decision_gate -- --ignored --test-threads=1 --nocapture 2>&1 |
+              Tee-Object -FilePath (Join-Path $evidence.FullName "append-checkpoints-$number.log")
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $artifact = Get-Content -Raw $env:GARCON_GATE_OUTPUT | ConvertFrom-Json
+            if (-not $artifact.complete -or -not $artifact.appendCheckpointDiagnostic -or $artifact.held_io.Count -ne 26) {
+              throw 'Incomplete append-checkpoint trace'
+            }
+          }
+      - name: Capture direct SQLite measurements on a bind mount
+        if: inputs.capture-direct && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/storage-gate-evidence"
+          workspace="$RUNNER_TEMP/storage-direct-bind-workspace"
+          mkdir "$workspace"
+          findmnt --target "$RUNNER_TEMP/storage-direct-workspace" --output SOURCE,MAJ:MIN,FSTYPE,TARGET,OPTIONS \
+            > "$evidence/storage-direct-native-findmnt.txt" 2>&1 || echo '::warning::Could not read the native SQLite measurement mount'
+          findmnt --target "$workspace" --output SOURCE,MAJ:MIN,FSTYPE,TARGET,OPTIONS \
+            > "$evidence/storage-direct-bind-source-findmnt.txt" 2>&1 || echo '::warning::Could not read the bind-source SQLite measurement mount'
+          cargo test --locked --release -p garcon-controller --lib --no-run --message-format=json > "$RUNNER_TEMP/direct-build.jsonl"
+          mapfile -t binaries < <(jq -r 'select(.reason == "compiler-artifact" and .target.name == "garcon_controller" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/direct-build.jsonl")
+          test "${#binaries[@]}" -eq 1
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$workspace,target=/workspace" \
+            --mount "type=bind,source=$evidence,target=/evidence" \
+            --mount "type=bind,source=${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \
+            -e GARCON_GATE_DIRECT_ROOT=/workspace -e GARCON_GATE_DIRECT_OUTPUT=/evidence/storage-direct-bind.json \
+            -e GARCON_GATE_STORAGE_CONTEXT=container-bind -e "GARCON_GATE_FILESYSTEM=$(stat -f -c %T "$workspace")" \
+            -e "GARCON_GATE_DIRECT_COMMIT=$GITHUB_SHA" -e "GARCON_GATE_DIRECT_RUST=$(rustc --version)" \
+            -e ImageOS -e ImageVersion ubuntu:26.04 \
+            /usr/local/bin/storage-gate storage_decision_gate::direct::captures_direct_storage --ignored --nocapture \
+            2>&1 | tee "$evidence/storage-direct-bind.log"
+          jq -e '.complete and (.rounds | length == 12) and .metadata.storageContext == "container-bind" and .metadata.bindMount != null' \
+            "$evidence/storage-direct-bind.json"
+      - name: Measure warm inline history scans
+        if: >-
+          inputs.capture && inputs.capture-direct && inputs.score-serving &&
+          inputs.lifecycle-stops == 'all' && inputs.inline-control == 'none' &&
+          inputs.lifecycle-inline-control == ''
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == Windows ]]; then scratch=$(cygpath -u "$scratch"); fi
+          log="$scratch/storage-gate-evidence/storage-inline-history-scans.log"
+          export CARGO_TERM_COLOR=never
+          if ! cargo test --locked --release -p garcon-ledger --lib input_composition::measurement::measure_literal_history_scans \
+            -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"; then
+            echo '::warning::Warm inline history scan test failed; see storage-inline-history-scans.log'
+            exit 1
+          fi
+          if ! awk '
+            BEGIN {
+              ms = "[0-9]+[.][0-9][0-9][0-9]"
+              triple = "\\(" ms ", " ms ", " ms "\\)"
+              extra = "([[:blank:]]+rows_visited[[:blank:]]*[=:][[:blank:]]*[^[:space:]].*)?"
+              measurements = "^(1000|10000|100000) rows, min/median/max ms: compose=" triple " resend=" triple extra "$"
+            }
+            { sub(/\r$/, ""); sub(/^test input_composition::measurement::measure_literal_history_scans [.][.][.] /, "") }
+            /^test result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; / { passed++ }
+            /^[0-9]+ rows, min\/median\/max ms: / { rows++; if ($0 ~ measurements) seen[$1]++ }
+            END { exit !(passed == 1 && rows == 3 && seen[1000] == 1 && seen[10000] == 1 && seen[100000] == 1) }
+          ' "$log"; then
+            echo '::warning::Expected one passing history scan test with compose and resend min/median/max at 1k, 10k and 100k'
+            exit 1
+          fi
       - name: Retain timing evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -121,3 +328,59 @@ jobs:
           name: storage-gate-${{ matrix.platform }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/storage-gate-evidence/
           if-no-files-found: error
+
+  score-serving-evidence:
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.score-serving
+    needs: capture-storage-evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage-gate-ubuntu-latest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/serving-linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage-gate-windows-latest-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/serving-windows
+      - name: Score the paired serving captures
+        env:
+          INLINE_CONTROL: ${{ inputs.inline-control }}
+          LIFECYCLE_STOPS: ${{ inputs.lifecycle-stops }}
+          LIFECYCLE_INLINE_CONTROL: ${{ inputs.lifecycle-inline-control }}
+          CAPTURE_RESULT: ${{ needs.capture-storage-evidence.result }}
+        run: |
+          set -euo pipefail
+          for report in "$RUNNER_TEMP"/serving-{linux,windows}/storage-gate.json; do
+            jq -e --arg sha "$GITHUB_SHA" '.metadata.commitSha == $sha' "$report"
+          done
+          test "$CAPTURE_RESULT" = success
+          flags=()
+          if [[ "$LIFECYCLE_STOPS" == all ]]; then
+            flags+=(--ledger-lifecycle)
+          elif [[ -n "$LIFECYCLE_STOPS" ]]; then
+            flags+=(--ledger-lifecycle-stops "$LIFECYCLE_STOPS")
+          fi
+          if [[ -n "$LIFECYCLE_INLINE_CONTROL" ]]; then
+            flags+=(--inline-control "$LIFECYCLE_INLINE_CONTROL")
+          elif [[ "$INLINE_CONTROL" != none ]]; then
+            flags+=(--inline-control "$INLINE_CONTROL")
+          else
+            flags+=(--lifecycle)
+          fi
+          bun scripts/storage-serving-gate.ts "${flags[@]}" \
+            "$RUNNER_TEMP/serving-linux/storage-gate.json" \
+            "$RUNNER_TEMP/serving-windows/storage-gate.json" > "$RUNNER_TEMP/storage-serving-score.json"
+      - name: Retain the serving verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: storage-serving-score-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/storage-serving-score.json
+          if-no-files-found: warn

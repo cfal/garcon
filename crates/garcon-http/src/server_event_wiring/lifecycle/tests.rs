@@ -58,6 +58,7 @@ mod activity_recovery;
 mod delegated_ordering;
 mod ordering;
 mod original_titles;
+mod resend_fanout;
 mod start_compensation;
 mod wiring_contract;
 
@@ -247,7 +248,7 @@ impl QueuedAttachmentAdmissionPort for IdleExecution {
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for IdleExecution {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         _: &str,
         _: &UserMessage,
@@ -583,6 +584,7 @@ impl Fixture {
             replace_metadata: replace_metadata
                 .unwrap_or_else(|| Rc::new(|_, _| async { Ok(()) }.boxed_local())),
             resend_candidates: resend_candidates.unwrap_or_else(|| Rc::new(|_| Ok(vec![]))),
+            needs_resend_candidates: Rc::new(|_| true),
             queued_resend_candidates: Rc::new({
                 let store = store.clone();
                 move |chat, mark| {

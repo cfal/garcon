@@ -126,12 +126,17 @@ impl Fixture {
             }),
             resend_candidates: Rc::new(move |chat| {
                 assert_eq!(chat, CHAT);
-                resends.set(resends.get() + 1);
-                Ok(vec![ResendCandidate {
-                    ordinal: Number(1.0),
-                    content: "Synthetic input".into(),
-                    attachment_names: vec![],
-                }])
+                let resends = resends.clone();
+                Ok(Box::new(move |_, _| {
+                    Box::pin(async move {
+                        resends.set(resends.get() + 1);
+                        Ok(vec![ResendCandidate {
+                            ordinal: Number(1.0),
+                            content: "Synthetic input".into(),
+                            attachment_names: vec![],
+                        }])
+                    })
+                }))
             }),
         }))
     }

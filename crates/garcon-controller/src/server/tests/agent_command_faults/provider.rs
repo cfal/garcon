@@ -43,7 +43,7 @@ use garcon_interface::{
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentImportedTranscriptRow, AgentNativeActivity, AgentNativeActivityProbe,
-        AgentNativeActivityResult,
+        AgentNativeActivityResult, AgentNativeSessionAccess,
     },
     producer::{
         AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
@@ -107,6 +107,13 @@ impl Local {
     pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
         self.integrations
             .push(Self::integration_for(provider, agent));
+        self
+    }
+
+    pub(super) fn with_native_sessions(mut self, access: Rc<dyn AgentNativeSessionAccess>) -> Self {
+        Rc::get_mut(&mut self.integrations[0])
+            .unwrap()
+            .native_sessions = Some(access);
         self
     }
 
@@ -368,6 +375,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) file_mention_failure: Rc<Cell<Option<&'static str>>>,
     pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
+    pub(super) before_permission_response: Cell<Option<PermissionResponseObserver>>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
     pub(super) forking_enabled: Cell<bool>,
     pub(super) fork_delay: Cell<std::time::Duration>,
@@ -412,6 +420,8 @@ type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
 type ResumeObserver = Box<dyn FnOnce(&AgentResumeRequestV5)>;
 type StartObserver = Box<dyn FnOnce(&AgentStartRequestV5) -> ExecutorResult<()>>;
 type ConfigurationObserver = Box<dyn FnOnce(&AgentSessionConfiguration) -> ExecutorResult<()>>;
+type PermissionResponseObserver =
+    Box<dyn FnOnce() -> futures::future::LocalBoxFuture<'static, ExecutorResult<()>>>;
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 pub(super) struct Launch {
@@ -806,6 +816,9 @@ impl AgentPermissions for Provider {
     ) -> ExecutorResult<()> {
         assert_eq!(request.response.id, "synthetic-permission-handle");
         assert!(options.unwrap().dispatch_deadline.is_some());
+        if let Some(before) = self.before_permission_response.take() {
+            before().await?;
+        }
         self.decisions.borrow_mut().push(request);
         Ok(())
     }

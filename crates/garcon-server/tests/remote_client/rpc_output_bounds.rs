@@ -289,7 +289,7 @@ async fn producer_and_history_envelopes_carry_a_depth_limit_transcript_row() {
             });
             native.end(0, turns.run_id());
             turns.wait_for_ends(1).await;
-            let committed = turns.rows();
+            let committed = turns.rows().await;
             let row = committed.iter().find_map(|row| match row {
                 LedgerRowData::ProviderRow { message } => Some(message),
                 _ => None,

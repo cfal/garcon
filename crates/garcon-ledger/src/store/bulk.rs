@@ -13,9 +13,12 @@ use crate::{
 };
 
 use super::{
-    InitializeViewInput, TranscriptLedgerStore, assert_current, require_current,
-    validate_content_start_ordinal,
+    InitializeViewInput, LedgerAdmissionError, LedgerKey, TranscriptLedgerStore, assert_current,
+    require_current, validate_content_start_ordinal,
 };
+
+mod managed;
+pub use managed::ManagedStagedView;
 
 pub struct StageViewInput<'a> {
     pub view_id: TranscriptViewId,
@@ -37,10 +40,22 @@ impl TranscriptLedgerStore {
     }
 
     pub async fn seed_current_view(
+        self: &Rc<Self>,
+        key: &LedgerKey,
+        input: InitializeViewInput<'_>,
+    ) -> LedgerResult<TranscriptView> {
+        self.seed_managed_with(key, input, None, || Ok(()), |_, _, _| Ok(()))
+            .await
+    }
+
+    pub async fn seed_current_view_unmanaged(
         &self,
         chat_id: &str,
         input: InitializeViewInput<'_>,
     ) -> LedgerResult<TranscriptView> {
+        if self.uses_managed_residency() {
+            return Err(LedgerAdmissionError::SeedUnavailable.into());
+        }
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         if self.staging.fits_one_transaction(input.rows) {
             return self.initialize_current_view(chat_id, input);
@@ -95,6 +110,7 @@ impl TranscriptLedgerStore {
                 };
                 entry.current = Some(view.clone());
                 entry.next_ordinal = input.rows.len() as u64 + 1;
+                *entry.resend.get_mut() = Default::default();
                 Ok(Some(view))
             })
         }
@@ -166,8 +182,26 @@ impl TranscriptLedgerStore {
         expected_current_view_id: &TranscriptViewId,
         staging_view_id: &TranscriptViewId,
     ) -> LedgerResult<TranscriptView> {
+        let current =
+            self.promote_replacement(chat_id, expected_current_view_id, staging_view_id)?;
+        self.staging.release(chat_id, staging_view_id);
+        self.staging.retain(chat_id, expected_current_view_id);
+        self.staging.start_discard(
+            self.clone(),
+            chat_id.into(),
+            expected_current_view_id.clone(),
+        );
+        Ok(current)
+    }
+
+    fn promote_replacement(
+        &self,
+        chat_id: &str,
+        expected_current_view_id: &TranscriptViewId,
+        staging_view_id: &TranscriptViewId,
+    ) -> LedgerResult<TranscriptView> {
         let tracker = self.activity_tracker();
-        let current = self.write(chat_id, |entry| {
+        self.write(chat_id, |entry| {
             assert_current(entry, expected_current_view_id)?;
             let mut staging = view_record(&entry.db, staging_view_id, "staging")?
                 .ok_or_else(|| LedgerError::Schema("Transcript staging view is missing".into()))?;
@@ -192,16 +226,9 @@ impl TranscriptLedgerStore {
             let promoted = to_view(&staging)?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = staging_next_ordinal;
+            *entry.resend.get_mut() = Default::default();
             Ok(promoted)
-        })?;
-        self.staging.release(chat_id, staging_view_id);
-        self.staging.retain(chat_id, expected_current_view_id);
-        self.staging.start_discard(
-            self.clone(),
-            chat_id.into(),
-            expected_current_view_id.clone(),
-        );
-        Ok(current)
+        })
     }
 }
 

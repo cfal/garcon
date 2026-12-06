@@ -140,7 +140,7 @@ impl AgentTurnRunnerPort for SteerPorts {
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for SteerPorts {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         _: &str,
         _: &UserMessage,
@@ -193,13 +193,35 @@ struct Adoption {
 impl TranscriptViewAdoption for Adoption {
     fn ensure<'a>(
         &'a self,
-        chat: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             self.calls.set(self.calls.get() + 1);
             self.pause.wait().await;
-            self.delegate.ensure(chat, signal).await
+            self.delegate.ensure(key, signal).await
+        })
+    }
+
+    fn repair_pinned_existing(
+        &self,
+        key: &garcon_ledger::store::LedgerKey,
+        pin: &garcon_ledger::store::LedgerPin,
+        expected_view_id: &garcon_ledger::contracts::TranscriptViewId,
+    ) -> LedgerResult<()> {
+        self.delegate
+            .repair_pinned_existing(key, pin, expected_view_id)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat_id: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async move {
+            self.calls.set(self.calls.get() + 1);
+            self.pause.wait().await;
+            self.delegate.ensure_unmanaged(chat_id, signal).await
         })
     }
 }

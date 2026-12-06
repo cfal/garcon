@@ -24,6 +24,10 @@ use garcon_interface::{
     services::{AgentSteerResult, AgentSteerTarget},
 };
 use garcon_js::Number;
+use garcon_ledger::{
+    contracts::TranscriptViewId,
+    store::{LedgerKey, LedgerPin},
+};
 use tokio_util::sync::CancellationToken;
 
 use serde::{Deserialize, Serialize};
@@ -362,6 +366,12 @@ pub type BeforeFailureRelease =
 pub type AfterPendingRegistered<'a> = Box<dyn FnOnce(String) -> LocalExecutionFuture<'a> + 'a>;
 pub type PrepareSteerDelivery<'a> = Box<dyn FnOnce() -> LocalExecutionFuture<'a> + 'a>;
 
+pub struct PreparedTurnLedger {
+    pub(crate) key: LedgerKey,
+    pub(crate) pin: LedgerPin,
+    pub(crate) view: TranscriptViewId,
+}
+
 #[async_trait(?Send)]
 pub trait AgentTurnRunnerPort {
     async fn run_agent_turn(
@@ -370,6 +380,14 @@ pub trait AgentTurnRunnerPort {
         command: &str,
         options: RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()>;
+    async fn run_prepared_agent_turn(
+        &self,
+        _command: &str,
+        _options: RunAgentTurnOptions,
+        _prepared: PreparedTurnLedger,
+    ) -> ExecutionOperationResult<()> {
+        Err("This turn runner does not accept prepared ledger views".into())
+    }
     async fn capture_steer_target(
         &self,
         chat_id: &str,

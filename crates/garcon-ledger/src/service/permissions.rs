@@ -20,6 +20,7 @@ use crate::{
     },
     errors::LedgerError,
     sqlite_operations::LedgerResult,
+    store::LedgerPin,
 };
 
 use super::{TranscriptCommitEvent, TranscriptLedgerService, producer::LedgerSyncListener};
@@ -361,6 +362,22 @@ impl PermissionState {
 }
 
 impl TranscriptLedgerService {
+    pub fn claim_permission_resolution_with_pin(
+        &self,
+        action: &ChatTransientControlAction,
+    ) -> LedgerResult<(Rc<PermissionResolutionClaim>, Option<Rc<LedgerPin>>)> {
+        // The run already authorizes warm access; the delivery can outlive Stop and its pin.
+        let pin = self
+            .has_managed_lifecycle()
+            .then(|| {
+                self.active_run_pin(&action.chat_id, &action.run_id)
+                    .ok_or(LedgerError::PermissionNotActionable)
+            })
+            .transpose()?;
+        let claim = self.claim_permission_resolution(action)?;
+        Ok((claim, pin))
+    }
+
     pub fn subscribe_permission_retired(
         &self,
         listener: Rc<LedgerSyncListener<RetiredPermissionControl>>,
@@ -435,12 +452,35 @@ impl TranscriptLedgerService {
         let restored = self.producers.permissions.borrow_mut().abandon(
             claim,
             active_run.as_deref(),
-            || self.current_view_id(&claim.chat_id),
+            || {
+                #[cfg(feature = "test-support")]
+                {
+                    let mut armed = self.producers.fail_permission_restore.borrow_mut();
+                    if armed
+                        .as_ref()
+                        .is_some_and(|control| control == &claim.control())
+                    {
+                        armed.take();
+                        return Err(std::io::Error::other(
+                            "Synthetic failure reading permission restoration view",
+                        )
+                        .into());
+                    }
+                }
+                self.current_view_id(&claim.chat_id)
+            },
         )?;
         if restored {
             self.change_permission_actionability(claim, PermissionActionability::Actionable);
         }
         Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_permission_restore_read_for_test(&self, control: RetiredPermissionControl) {
+        self.producers
+            .fail_permission_restore
+            .replace(Some(control));
     }
 
     pub fn retire_permission_resolution(&self, claim: &Rc<PermissionResolutionClaim>) {

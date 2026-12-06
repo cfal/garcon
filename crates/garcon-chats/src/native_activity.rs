@@ -13,7 +13,10 @@ use garcon_interface::{
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::date_parse::date_parse;
-use garcon_ledger::contracts::TranscriptViewId;
+use garcon_ledger::{
+    contracts::TranscriptViewId,
+    store::{LedgerKey, TranscriptLedgerStore},
+};
 use serde_json::Value;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -46,6 +49,7 @@ pub type OperationalNotice = dyn Fn(
 
 pub struct NativeTranscriptActivityOptions {
     pub registry: Rc<ChatRegistry>,
+    pub store: Rc<TranscriptLedgerStore>,
     pub read_binding: Rc<NativeActivityBindingReader>,
     pub probe_for: Rc<NativeActivityProbeLookup>,
     pub owns_execution: Rc<dyn Fn(&str) -> bool>,
@@ -78,6 +82,7 @@ impl Eligibility {
 }
 
 struct Attempt {
+    key: Option<LedgerKey>,
     eligibility: Eligibility,
     cancellation: CancellationToken,
 }
@@ -98,75 +103,172 @@ impl NativeTranscriptActivity {
             logger: create_logger("ledger:native-activity"),
         }))
     }
+    fn begin_activation(&self, chat_id: &str) {
+        let store = &self.0.options.store;
+        if !store.uses_managed_residency() {
+            let activity = self.0.clone();
+            let Some((attempt, probe)) =
+                activity.admit(chat_id, None, activity.read_eligibility(chat_id))
+            else {
+                return;
+            };
+            let deadline = Instant::now() + PROBE_TIMEOUT;
+            let chat_id = chat_id.to_owned();
+            tokio::task::spawn_local(async move {
+                activity
+                    .finish_check(&chat_id, attempt, probe, deadline)
+                    .await;
+            });
+            return;
+        }
+        let Ok(key) = store.capture_chat_key(chat_id) else {
+            return;
+        };
+        let chat_id = chat_id.to_owned();
+        let activity = self.0.clone();
+        let deadline = Instant::now() + PROBE_TIMEOUT;
+        tokio::task::spawn_local(async move {
+            activity.check(&chat_id, key, deadline).await;
+        });
+    }
 }
 
 impl NativeActivityCheck for NativeTranscriptActivity {
     fn request_activation_check(&self, chat_id: &str) {
-        let eligible = if (self.0.options.owns_execution)(chat_id) {
-            Ok(None)
+        self.begin_activation(chat_id);
+    }
+
+    fn schedule_activation_check(self: Rc<Self>, chat_id: String) {
+        if self.0.options.store.uses_managed_residency() {
+            self.begin_activation(&chat_id);
         } else {
-            self.0.eligibility(chat_id)
+            tokio::task::spawn_local(async move { self.begin_activation(&chat_id) });
+        }
+    }
+}
+
+impl Activity {
+    async fn check(&self, chat_id: &str, key: LedgerKey, deadline: Instant) {
+        let eligible = tokio::time::timeout_at(deadline, self.eligibility(chat_id, &key)).await;
+        if !self.is_current(&key) {
+            return;
+        }
+        let eligible = match eligible {
+            Ok(eligible) => eligible,
+            Err(_) => {
+                self.warn(
+                    "Native transcript activity check timed out",
+                    chat_id,
+                    "NATIVE_ACTIVITY_CHECK_TIMEOUT",
+                    None,
+                );
+                return;
+            }
         };
-        let mut pending = self.0.pending.borrow_mut();
+        if let Some((attempt, probe)) = self.admit(chat_id, Some(key), eligible) {
+            self.finish_check(chat_id, attempt, probe, deadline).await;
+        }
+    }
+
+    fn admit(
+        &self,
+        chat_id: &str,
+        key: Option<LedgerKey>,
+        eligible: ExecutorResult<Option<(Eligibility, Rc<dyn AgentNativeActivityProbe>)>>,
+    ) -> Option<(Rc<Attempt>, Rc<dyn AgentNativeActivityProbe>)> {
         let (eligibility, probe) = match eligible {
             Ok(Some(eligible)) => eligible,
             result => {
-                if let Some(current) = pending.remove(chat_id) {
+                if let Some(current) = self.pending.borrow_mut().remove(chat_id) {
                     current.cancellation.cancel();
                 }
                 if result.is_err() {
-                    self.0.warn(
+                    self.warn(
                         "Native transcript activity eligibility failed",
                         chat_id,
                         "NATIVE_ACTIVITY_ELIGIBILITY_FAILED",
                         None,
                     );
                 }
-                return;
+                return None;
             }
         };
-        if let Some(current) = pending.get(chat_id) {
-            if current.eligibility.matches(&eligibility) {
-                return;
+        let attempt = {
+            let mut pending = self.pending.borrow_mut();
+            if let Some(current) = pending.get(chat_id) {
+                if current.key == key && current.eligibility.matches(&eligibility) {
+                    return None;
+                }
+                current.cancellation.cancel();
             }
-            current.cancellation.cancel();
-        }
-        let attempt = Rc::new(Attempt {
-            eligibility,
-            cancellation: CancellationToken::new(),
-        });
-        pending.insert(chat_id.into(), attempt.clone());
-        drop(pending);
-        let activity = self.0.clone();
-        let chat_id = chat_id.to_owned();
-        let deadline = Instant::now() + PROBE_TIMEOUT;
-        tokio::task::spawn_local(async move {
-            let result = activity.run(&chat_id, &attempt, probe, deadline).await;
-            if activity
-                .pending
-                .borrow()
-                .get(&chat_id)
-                .is_some_and(|owner| Rc::ptr_eq(owner, &attempt))
-            {
-                activity.pending.borrow_mut().remove(&chat_id);
-            }
-            if result.is_err() {
-                activity.warn(
-                    "Native transcript activity check failed",
-                    &chat_id,
-                    "NATIVE_ACTIVITY_CHECK_FAILED",
-                    None,
-                );
-            }
-        });
+            let attempt = Rc::new(Attempt {
+                key,
+                eligibility,
+                cancellation: CancellationToken::new(),
+            });
+            pending.insert(chat_id.to_owned(), attempt.clone());
+            attempt
+        };
+        Some((attempt, probe))
     }
-}
 
-impl Activity {
-    fn eligibility(
+    async fn finish_check(
+        &self,
+        chat_id: &str,
+        attempt: Rc<Attempt>,
+        probe: Rc<dyn AgentNativeActivityProbe>,
+        deadline: Instant,
+    ) {
+        let result = self.run(chat_id, &attempt, probe, deadline).await;
+        if self
+            .pending
+            .borrow()
+            .get(chat_id)
+            .is_some_and(|owner| Rc::ptr_eq(owner, &attempt))
+        {
+            self.pending.borrow_mut().remove(chat_id);
+        }
+        if result.is_err() {
+            self.warn(
+                "Native transcript activity check failed",
+                chat_id,
+                "NATIVE_ACTIVITY_CHECK_FAILED",
+                None,
+            );
+        }
+    }
+
+    fn is_current(&self, key: &LedgerKey) -> bool {
+        self.options
+            .store
+            .capture_chat_key(key.chat_id())
+            .is_ok_and(|current| current == *key)
+    }
+
+    async fn eligibility(
+        &self,
+        chat_id: &str,
+        key: &LedgerKey,
+    ) -> ExecutorResult<Option<(Eligibility, Rc<dyn AgentNativeActivityProbe>)>> {
+        if !self.is_current(key) || (self.options.owns_execution)(chat_id) {
+            return Ok(None);
+        }
+        let Some(_pin) = self.options.store.probe_existing_pinned(key).await? else {
+            return Ok(None);
+        };
+        if !self.is_current(key) {
+            return Ok(None);
+        }
+        self.read_eligibility(chat_id)
+    }
+
+    fn read_eligibility(
         &self,
         chat_id: &str,
     ) -> ExecutorResult<Option<(Eligibility, Rc<dyn AgentNativeActivityProbe>)>> {
+        if (self.options.owns_execution)(chat_id) {
+            return Ok(None);
+        }
         let Some(entry) = self.options.registry.get_chat(chat_id) else {
             return Ok(None);
         };
@@ -234,13 +336,26 @@ impl Activity {
             );
             return Ok(());
         };
-        if (self.options.owns_execution)(chat_id) {
-            return Ok(());
-        }
-        let Some((current, _)) = self.eligibility(chat_id)? else {
+        let current = if let Some(key) = attempt.key.as_ref() {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Ok(()),
+                () = sleep_until(deadline) => return Ok(()),
+                current = self.eligibility(chat_id, key) => current?,
+            }
+        } else {
+            self.read_eligibility(chat_id)?
+        };
+        let Some((current, _)) = current else {
             return Ok(());
         };
-        if key.matches(&current)
+        if !cancel.is_cancelled()
+            && self
+                .pending
+                .borrow()
+                .get(chat_id)
+                .is_some_and(|owner| std::ptr::eq(owner.as_ref(), attempt))
+            && key.matches(&current)
             && date_parse(&current.binding.provider_at)
                 .is_some_and(|provider_at| observed_at > provider_at)
         {
@@ -387,8 +502,16 @@ mod tests {
         let notices = Rc::new(RefCell::new(Vec::new()));
         let (send, probes) = mpsc::unbounded_channel();
         let probe: Rc<dyn AgentNativeActivityProbe> = Rc::new(Probe(send));
+        let store = Rc::new(
+            TranscriptLedgerStore::new(
+                &directory.path().join("ledgers").to_string_lossy(),
+                Default::default(),
+            )
+            .unwrap(),
+        );
         let service = NativeTranscriptActivity::new(NativeTranscriptActivityOptions {
             registry: registry.clone(),
+            store,
             read_binding: {
                 let binding = binding.clone();
                 Rc::new(move |_| Ok(Some(binding.borrow().clone())))
@@ -437,7 +560,7 @@ mod tests {
                 assert!(fixture.probes.try_recv().is_err());
                 fixture.binding.borrow_mut().provider_ordinal += 1;
                 fixture.service.request_activation_check(CHAT);
-                assert!(first.cancellation.is_cancelled());
+                first.cancellation.cancelled().await;
                 let _ = first.answer.send(AgentNativeActivityResult::Ready {
                     value: AgentNativeActivity {
                         last_entry_at: Some(LATER.into()),
@@ -498,7 +621,7 @@ mod tests {
                         change(&f);
                         if supersede {
                             f.service.request_activation_check(CHAT);
-                            assert!(stale.cancellation.is_cancelled(), "{dimension}");
+                            stale.cancellation.cancelled().await;
                             let replacement = f.probes.recv().await.unwrap();
                             stale.answer.closed().await;
                             assert!(f.notices.borrow().is_empty(), "{dimension}");
@@ -587,7 +710,7 @@ mod tests {
                     tokio::time::advance(half).await;
                     f.binding.borrow_mut().provider_ordinal += 1;
                     f.service.request_activation_check(CHAT);
-                    assert!(prior.cancellation.is_cancelled());
+                    prior.cancellation.cancelled().await;
                     let mut successor = f.probes.recv().await.unwrap();
                     let expired = current();
                     let due = Instant::now() + PROBE_TIMEOUT;

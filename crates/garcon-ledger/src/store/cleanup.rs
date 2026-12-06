@@ -1,16 +1,30 @@
 use std::{
     collections::HashSet,
+    error::Error,
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 
 use crate::{directories::private_directory_builder, sqlite_operations::LedgerResult};
 
-use super::{LOGGER, TranscriptLedgerStore, is_chat_directory_name, validate_chat_directory_name};
+use super::{
+    LOGGER, LedgerKey, TranscriptLedgerStore, is_chat_directory_name,
+    residency::{CheckoutReason, checkout::CheckoutTakeFailure},
+    validate_chat_directory_name,
+};
 
 const TRASH_DIRECTORY: &str = ".trash";
+
+#[derive(Debug, thiserror::Error)]
+enum PhysicalRetirementFailure {
+    #[error("Ledger writer close failed: {0}")]
+    Close(#[source] Box<dyn Error>),
+    #[error("Ledger trash rename failed: {0}")]
+    Rename(#[source] Box<dyn Error>),
+}
 
 impl TranscriptLedgerStore {
     /// Runs at startup before chat mutations are admitted. `None` means the
@@ -31,6 +45,7 @@ impl TranscriptLedgerStore {
             }
             return Ok(Vec::new());
         };
+        let managed = self.uses_managed_residency();
 
         let result = async {
             let mut removed = Vec::new();
@@ -47,6 +62,21 @@ impl TranscriptLedgerStore {
                 steps.next().await;
             }
             for name in candidates {
+                if managed {
+                    // The blocking rename retains its drain token if startup is dropped.
+                    let pending = self.trash_removals.token();
+                    let (root, chat) = (root.clone(), name.clone());
+                    if tokio::task::spawn_blocking(move || {
+                        let _pending = pending;
+                        move_orphan_to_trash(&root, &chat)
+                    })
+                    .await??
+                    {
+                        removed.push(name);
+                    }
+                    steps.next().await;
+                    continue;
+                }
                 let path = root.join(&name);
                 if let Some(kind) = entry_type(&path)? {
                     if kind.is_dir() {
@@ -69,28 +99,100 @@ impl TranscriptLedgerStore {
             sweep_trash(&root.join(TRASH_DIRECTORY));
         });
         if result.is_err() {
-            // The caller cannot retain the store when startup fails here.
+            // The legacy caller cannot retain the store when startup fails here.
             let _ = sweep.await;
         }
         result
     }
 
-    pub fn delete_chat(&self, chat_id: &str) -> LedgerResult<()> {
+    pub fn delete_chat_unmanaged(&self, chat_id: &str) -> LedgerResult<()> {
+        self.require_unmanaged_lifecycle()?;
         self.require_open()?;
         validate_chat_directory_name(chat_id)?;
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);
         if let Some(target) = self.move_chat_to_trash(&root, chat_id)? {
-            let pending = self.trash_removals.token();
-            tokio::task::spawn_blocking(move || {
-                let _pending = pending;
-                remove_deleted(&target);
-            });
+            self.remove_trash_in_background(target);
         }
         Ok(())
     }
 
+    pub async fn delete_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
+        if !self.uses_managed_residency() {
+            return self.delete_chat_unmanaged(key.chat_id());
+        }
+        let opener = self.opener()?;
+        let chat = key.chat_id().to_owned();
+        validate_chat_directory_name(&chat)?;
+        let root = PathBuf::from(&self.state.borrow().connections.root_directory);
+        let ticket = self.begin_checkout(key, CheckoutReason::Delete)?;
+        let (store, key) = (self.clone(), key.clone());
+        self.lifecycle_tasks()
+            .spawn_local(async move {
+                let _readers = store.retire_activity_readers(&chat).await;
+                let (ticket, entry) = store
+                    .take_reserved_writer_classified(ticket)
+                    .await
+                    .map_err(|failure| match failure {
+                        CheckoutTakeFailure::Custody(error) => {
+                            PhysicalRetirementFailure::Close(error).into()
+                        }
+                        CheckoutTakeFailure::Other(error) => error,
+                    })?;
+                store
+                    .close_taken_writer(&opener, key, &ticket, entry)
+                    .await
+                    .map_err(PhysicalRetirementFailure::Close)?;
+                store.staging.abandon(&chat);
+                let result = async {
+                    #[cfg(feature = "test-support")]
+                    let inline = crate::storage_gate::is_inline_io_armed(
+                        crate::storage_gate::InlineIoKind::TrashRename,
+                        &root.join(&chat),
+                    );
+                    let rename = move || rename_chat_to_trash(&root, &chat);
+                    #[cfg(feature = "test-support")]
+                    let renamed = if inline {
+                        rename()
+                    } else {
+                        tokio::task::spawn_blocking(rename).await?
+                    };
+                    #[cfg(not(feature = "test-support"))]
+                    let renamed = tokio::task::spawn_blocking(rename).await?;
+                    if let Some(target) = renamed? {
+                        store.remove_trash_in_background(target);
+                    }
+                    Ok(())
+                }
+                .await;
+                store.finish_delete(
+                    ticket,
+                    result.map_err(|error| PhysicalRetirementFailure::Rename(error).into()),
+                )
+            })
+            .await?
+    }
+
+    /// Called only when startup replay has no bootstrap key for this chat.
+    pub async fn confirm_startup_delete_absent(&self, chat_id: &str) -> LedgerResult<()> {
+        validate_chat_directory_name(chat_id)?;
+        let path = Path::new(&self.state.borrow().connections.root_directory).join(chat_id);
+        match tokio::fs::symlink_metadata(path).await {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(_) => Err("Startup delete replay found an unretired ledger path".into()),
+        }
+    }
+
     pub(crate) async fn wait_for_trash_removals(&self) {
         self.trash_removals.wait().await;
+    }
+
+    fn remove_trash_in_background(&self, target: PathBuf) {
+        let pending = self.trash_removals.token();
+        tokio::task::spawn_blocking(move || {
+            let _pending = pending;
+            remove_deleted(&target);
+        });
     }
 
     fn move_chat_to_trash(&self, root: &Path, chat_id: &str) -> LedgerResult<Option<PathBuf>> {
@@ -100,22 +202,57 @@ impl TranscriptLedgerStore {
             state.connections.open_failures.shift_remove(chat_id);
             state.fences.delete(chat_id);
         }
-        let trash = root.join(TRASH_DIRECTORY);
-        match entry_type(&trash)? {
-            Some(kind) if kind.is_dir() => {}
-            other => {
-                if let Some(kind) = other {
-                    ignore_missing(unlink_non_directory(&trash, kind))?;
-                }
-                private_directory_builder().create(&trash)?;
+        Ok(rename_chat_to_trash(root, chat_id)?)
+    }
+}
+
+fn move_orphan_to_trash(root: &Path, chat_id: &str) -> io::Result<bool> {
+    let path = root.join(chat_id);
+    let Some(kind) = entry_type(&path)? else {
+        return Ok(false);
+    };
+    if kind.is_dir() {
+        return Ok(rename_chat_to_trash(root, chat_id)?.is_some());
+    } else if kind.is_symlink() {
+        ignore_missing(unlink_non_directory(&path, kind))?;
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn rename_chat_to_trash(root: &Path, chat_id: &str) -> io::Result<Option<PathBuf>> {
+    let trash = root.join(TRASH_DIRECTORY);
+    match entry_type(&trash)? {
+        Some(kind) if kind.is_dir() => {}
+        other => {
+            if let Some(kind) = other {
+                ignore_missing(unlink_non_directory(&trash, kind))?;
+            }
+            match private_directory_builder().create(&trash) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::AlreadyExists
+                        && entry_type(&trash)?.is_some_and(|kind| kind.is_dir()) => {}
+                result => result?,
             }
         }
-        let target = trash.join(format!("{chat_id}-{}", uuid::Uuid::new_v4()));
-        match fs::rename(root.join(chat_id), &target) {
-            Ok(()) => Ok(Some(target)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
+    }
+    let target = trash.join(format!("{chat_id}-{}", uuid::Uuid::new_v4()));
+    let source = root.join(chat_id);
+    #[cfg(feature = "test-support")]
+    let receipt =
+        crate::storage_gate::enter_path_io(crate::storage_gate::IoKind::TrashRename, &source);
+    let renamed = fs::rename(&source, &target);
+    #[cfg(feature = "test-support")]
+    if let Some(receipt) = receipt {
+        receipt.finish(renamed.is_ok());
+    }
+    match renamed {
+        Ok(()) => Ok(Some(target)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && entry_type(&source)?.is_none() => {
+            Ok(None)
         }
+        Err(error) => Err(error),
     }
 }
 
@@ -182,6 +319,43 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::store::TranscriptLedgerStoreOptions;
+
+    #[tokio::test]
+    async fn startup_delete_proves_only_exact_path_absence_without_a_ledger_key() {
+        let root = tempfile::tempdir().unwrap();
+        let transcript_root = root.path().join("ledgers");
+        let store = TranscriptLedgerStore::new_managed(
+            transcript_root.to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap();
+        let chat = "startup-orphan";
+        store.confirm_startup_delete_absent(chat).await.unwrap();
+        assert!(!transcript_root.join(chat).exists());
+        assert!(matches!(
+            store.capture_chat_key(chat),
+            Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::UnknownChat))
+        ));
+
+        let path = transcript_root.join(chat);
+        fs::write(&path, b"synthetic conflicting entry").unwrap();
+        assert!(store.confirm_startup_delete_absent(chat).await.is_err());
+        fs::remove_file(&path).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path().join("missing"), &path).unwrap();
+            assert!(store.confirm_startup_delete_absent(chat).await.is_err());
+            fs::remove_file(&path).unwrap();
+            fs::remove_dir(&transcript_root).unwrap();
+            fs::write(&transcript_root, b"not a directory").unwrap();
+            let error = store.confirm_startup_delete_absent(chat).await.unwrap_err();
+            assert!(error.is::<io::Error>());
+        }
+        assert!(matches!(
+            store.capture_chat_key(chat),
+            Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::UnknownChat))
+        ));
+    }
 
     #[tokio::test]
     async fn missing_cleanup_root_is_empty_but_an_unreadable_root_is_an_error() {

@@ -36,11 +36,19 @@ struct Adopter {
 impl TranscriptViewAdoption for Adopter {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat: &'a str,
         signal: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
         Box::pin(async move {
-            assert_eq!(chat_id, CHILD);
+            assert_eq!(chat, CHILD);
             self.calls.set(self.calls.get() + 1);
             let signal = signal.expect("pre-admission adoption receives the source signal");
             self.entered.notify_one();
@@ -74,7 +82,7 @@ async fn fixture(
     behavior: Adoption,
 ) -> (
     CommandSupport,
-    TranscriptLedgerStore,
+    Rc<TranscriptLedgerStore>,
     Rc<Adopter>,
     TranscriptViewId,
 ) {
@@ -96,7 +104,7 @@ async fn fixture(
         chats.add_chat(entry).unwrap();
     }
     let transcripts =
-        TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap();
+        Rc::new(TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap());
     let parent = transcripts
         .initialize_current_view(
             PARENT,
@@ -115,6 +123,7 @@ async fn fixture(
     let support = CommandSupport {
         chats,
         adoption: adoption.clone(),
+        transcripts: transcripts.clone(),
         chat_mutation_lock: Rc::new(KeyedLock::new()),
         now: Rc::new(|| 0.0),
         tasks: Default::default(),

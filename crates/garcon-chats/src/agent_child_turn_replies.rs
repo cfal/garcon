@@ -21,7 +21,7 @@ use garcon_ledger::sqlite_operations::LedgerResult;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_command_replies::{
-    AgentCommandContext, AgentCommandReplies, AgentCommandSource, ReplySource,
+    AgentCommandContext, AgentCommandReplies, AgentCommandSource, ReplyAttempt, ReplySource,
 };
 
 pub struct ChildAdmission {
@@ -68,7 +68,7 @@ impl AgentChildTurnReplies {
 
     pub fn launch_child<F, Fut>(&self, source: AgentCommandSource, admit: F)
     where
-        F: FnOnce(CancellationToken) -> Fut + 'static,
+        F: FnOnce(ReplyAttempt) -> Fut + 'static,
         Fut: Future<Output = LedgerResult<Option<ChildAdmission>>> + 'static,
     {
         let child = self.clone();
@@ -85,7 +85,7 @@ impl AgentChildTurnReplies {
                 if signal.is_cancelled() {
                     return Ok(());
                 }
-                if admission.recorded {
+                if admission.recorded && child.replies.can_deliver(&address, &signal)? {
                     child
                         .replies
                         .deliver(
@@ -111,7 +111,9 @@ impl AgentChildTurnReplies {
                     .run_exclusive(
                         &format!("chat:{}", source.chat_id),
                         || async {
-                            let recorded = if child.replies.current(&address, &signal)? {
+                            let recorded = if let Some(_pin) =
+                                child.replies.pin_current(&address, &signal).await?
+                            {
                                 child.replies.record(
                                     &source,
                                     AgentCommandOutcomeNoticeDetail::Child(terminal),
@@ -128,7 +130,9 @@ impl AgentChildTurnReplies {
                     .await??;
                 // Delivery starts after the original parent mutation promise resolves.
                 microtask_hop().await;
-                if let Some(recorded) = recorded {
+                if let Some(recorded) = recorded
+                    && child.replies.can_deliver(&address, &signal)?
+                {
                     child.replies.deliver(&source, &recorded, &signal).await;
                 }
                 Ok(())

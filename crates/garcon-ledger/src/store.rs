@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    mem,
     rc::Rc,
     sync::LazyLock,
 };
@@ -20,7 +19,7 @@ use garcon_js::{
     path::native,
 };
 use indexmap::IndexMap;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use crate::{
     codec::{cli_row_fingerprint, parse_ledger_cli_row_notice_detail},
@@ -30,7 +29,7 @@ use crate::{
     },
     contracts::{
         AppendChatRowRequest, AppendChatRowResult, AppendInputRequest,
-        AppendSelectionChangeNoticeResult, InputComposition, LedgerCheckpoint, LedgerNoticeDetail,
+        AppendSelectionChangeNoticeResult, InputComposition, LedgerNoticeDetail,
         LedgerPreambleSelectionChangedNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
         LedgerUserInputDetail, PREAMBLES_UPDATED_MESSAGE, TranscriptNativeActivityState,
         TranscriptPage, TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id,
@@ -38,13 +37,13 @@ use crate::{
     errors::{LedgerCodecError, LedgerError},
     failure_fences::{LedgerFailureFences, SharedLedgerFailure},
     file_stat::stat_size_if_exists,
-    input_composition::{compose_input_prompt, read_resend_candidates},
+    input_composition::{ResendCache, compose_input_prompt, read_resend_candidates},
     input_submission::{matching_input_submission, read_submission},
     native_activity_query::read_provider_activity_watermark,
     preamble_application::{has_preamble_boundary_proof, prepare_preamble_input},
     raw_page::read_raw_page,
     session_query::find_current_session,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_query, run_transaction},
+    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
     staging_views::{StagingViews, encode_drafts, insert_encoded_rows, materialize_rows},
 };
 
@@ -54,9 +53,29 @@ pub use activity::ActivityReadFault;
 mod anchors;
 mod bulk;
 mod cleanup;
+#[cfg(any(test, feature = "test-support"))]
+mod close_fault;
+mod handoff_checkpoint;
 mod read_pages;
+mod residency;
+mod retirement;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
-pub use bulk::StageViewInput;
+pub use bulk::{ManagedStagedView, StageViewInput};
+#[cfg(feature = "test-support")]
+pub use close_fault::HeldWriterStatement;
+pub use residency::{LedgerAdmissionError, LedgerKey, LedgerPin, ProbeFailure, ProspectiveLedger};
+
+#[inline]
+pub fn in_ledger_callback<T>(work: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "test-support")]
+    {
+        crate::storage_gate::in_ledger_callback(work)
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        work()
+    }
+}
 
 const DEFAULT_CONNECTION_CACHE_SIZE: usize = 10;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:store"));
@@ -82,11 +101,14 @@ pub struct TranscriptLedgerStore {
     anchor_read_epoch: Cell<u64>,
     activity_reads: activity::ActivityReads,
     trash_removals: tokio_util::task::TaskTracker,
+    lifecycle_tasks: tokio_util::task::TaskTracker,
     shutdown: Cell<bool>,
     create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
     now: Rc<dyn Fn() -> LedgerResult<String>>,
     #[cfg(feature = "test-support")]
     replayed_rows: Cell<u64>,
+    #[cfg(feature = "test-support")]
+    tail_scan_observer: RefCell<Option<crate::storage_gate::TailScanObserver>>,
 }
 
 struct StoreState {
@@ -95,6 +117,73 @@ struct StoreState {
 }
 
 impl TranscriptLedgerStore {
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_cold_open_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::ColdOpen)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_physical_close_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::PhysicalClose)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_trash_rename_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::TrashRename)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_activity_between_pages_for_test(
+        &self,
+        chat_id: &str,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        self.hold_storage_io_for_test(chat_id, crate::storage_gate::IoKind::ActivityBetweenPages)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hold_next_io_on_loop_for_test(
+        &self,
+        chat_id: &str,
+        kind: crate::storage_gate::InlineIoKind,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        let path = self.storage_io_path(chat_id, kind.io_kind())?;
+        crate::storage_gate::hold_io_on_loop_for_test(kind, path)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn hold_storage_io_for_test(
+        &self,
+        chat_id: &str,
+        kind: crate::storage_gate::IoKind,
+    ) -> LedgerResult<crate::storage_gate::StorageIoHold> {
+        crate::storage_gate::hold_io_for_test(kind, self.storage_io_path(chat_id, kind)?)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn storage_io_path(
+        &self,
+        chat_id: &str,
+        kind: crate::storage_gate::IoKind,
+    ) -> LedgerResult<std::path::PathBuf> {
+        validate_chat_directory_name(chat_id)?;
+        let state = self.state.borrow();
+        let directory = native::join(&[&state.connections.root_directory, chat_id]);
+        let path = match kind {
+            crate::storage_gate::IoKind::TrashRename => directory,
+            _ => native::join(&[&directory, "ledger.sqlite"]),
+        };
+        Ok(path.into())
+    }
+
     pub(crate) fn new_view_id(&self) -> LedgerResult<TranscriptViewId> {
         (self.create_view_id)()
     }
@@ -126,6 +215,7 @@ impl TranscriptLedgerStore {
                     entries: IndexMap::new(),
                     failed_close: IndexMap::new(),
                     open_failures: IndexMap::new(),
+                    residency: None,
                 },
                 fences: LedgerFailureFences::default(),
             }),
@@ -133,6 +223,7 @@ impl TranscriptLedgerStore {
             anchor_read_epoch: Cell::new(0),
             activity_reads: activity::ActivityReads::default(),
             trash_removals: tokio_util::task::TaskTracker::new(),
+            lifecycle_tasks: tokio_util::task::TaskTracker::new(),
             shutdown: Cell::new(false),
             create_view_id,
             now: options
@@ -140,6 +231,8 @@ impl TranscriptLedgerStore {
                 .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
             #[cfg(feature = "test-support")]
             replayed_rows: Cell::new(0),
+            #[cfg(feature = "test-support")]
+            tail_scan_observer: RefCell::default(),
         })
     }
 
@@ -152,6 +245,19 @@ impl TranscriptLedgerStore {
         {
             let state = self.state.borrow();
             let cache = &state.connections;
+            if let Some(residency) = &cache.residency {
+                self.require_open()?;
+                residency.require_admitting()?;
+                let slot = residency.live_chat(chat_id)?;
+                if let Some(failure) = state
+                    .fences
+                    .read_failure(chat_id)
+                    .or_else(|| cache.open_failure(chat_id))
+                {
+                    return Err(failure);
+                }
+                return slot.existing_view();
+            }
             if !cache.entries.contains_key(chat_id)
                 && !cache.open_failures.contains_key(chat_id)
                 && !state.fences.has_read_failure(chat_id)
@@ -177,7 +283,7 @@ impl TranscriptLedgerStore {
             None => (self.create_view_id)()?,
         };
         let encoded = encode_drafts(input.rows)?;
-        materialize_rows(&view_id, &encoded, 1)?;
+        let rows = materialize_rows(&view_id, &encoded, 1)?;
         self.write(chat_id, |entry| {
             if let Some(current) = &entry.current {
                 return Ok(current.clone());
@@ -209,6 +315,9 @@ impl TranscriptLedgerStore {
             };
             entry.current = Some(view.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
+            let mut cache = ResendCache::new_view(&view.view_id);
+            cache.record(&view.view_id, &rows);
+            *entry.resend.get_mut() = cache;
             Ok(view)
         })
     }
@@ -231,6 +340,7 @@ impl TranscriptLedgerStore {
                 insert_encoded_rows(&entry.db, expected_view_id, &encoded, first_ordinal)
             })?;
             entry.next_ordinal += drafts.len() as u64;
+            entry.resend.get_mut().record(expected_view_id, &rows);
             Ok(rows)
         })
     }
@@ -277,7 +387,7 @@ impl TranscriptLedgerStore {
             let committed_rows = materialize_rows(request.view_id, &encoded, first_ordinal)?;
             // INFALLIBLE: preparing preambles always produces a final input draft.
             let input = committed_rows.last().expect("prepared input row").clone();
-            let prompt = run_transaction(&entry.db, || {
+            let (prompt, scanned) = run_transaction(&entry.db, || {
                 insert_encoded_rows(&entry.db, request.view_id, &encoded, first_ordinal)?;
                 if prepared.detail.steer
                     || prepared
@@ -288,12 +398,19 @@ impl TranscriptLedgerStore {
                         .and_then(|metadata| metadata.content_mode)
                         == Some(ChatContentMode::Literal)
                 {
-                    Ok(vec![input.clone()])
+                    Ok((vec![input.clone()], None))
                 } else {
                     compose_input_prompt(entry, request.view_id, &input, request.excluded_ordinals)
                 }
             })?;
             entry.next_ordinal += committed_rows.len() as u64;
+            if let Some(cache) = scanned {
+                *entry.resend.get_mut() = cache;
+            }
+            entry
+                .resend
+                .get_mut()
+                .record(request.view_id, &committed_rows);
             Ok(InputComposition {
                 input,
                 committed_rows,
@@ -527,87 +644,18 @@ impl TranscriptLedgerStore {
         })
     }
 
-    pub fn checkpoint_for_handoff(&self, chat_id: &str) -> LedgerResult<LedgerCheckpoint> {
-        self.write(chat_id, |entry| {
-            let current = require_current(entry)?;
-            #[cfg(feature = "test-support")]
-            let timing = crate::storage_gate::enter_io(
-                crate::storage_gate::IoKind::FullCheckpoint,
-                &entry.db,
-            );
-            let checkpoint = run_query(|| {
-                entry
-                    .db
-                    .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, i64>(1)?,
-                            row.get::<_, i64>(2)?,
-                        ))
-                    })
-                    .optional()
-            });
-            #[cfg(feature = "test-support")]
-            if let Some(timing) = timing {
-                timing.finish(matches!(checkpoint, Ok(Some((0, log, done))) if log == done));
-            }
-            let checkpoint = checkpoint?;
-            let Some((busy_frames, log_frames, checkpointed_frames)) = checkpoint else {
-                return Err(
-                    LedgerError::Schema("Transcript checkpoint returned no result".into()).into(),
-                );
-            };
-            if busy_frames != 0 || log_frames != checkpointed_frames {
-                return Err(LedgerError::IncompleteCheckpoint {
-                    busy_frames,
-                    log_frames,
-                    checkpointed_frames,
-                }
-                .into());
-            }
-            Ok(LedgerCheckpoint {
-                view_id: current.view_id.clone(),
-                ordinal: entry.next_ordinal - 1,
-                log_frames,
-                checkpointed_frames,
-            })
-        })
+    #[cfg(feature = "test-support")]
+    pub fn cache_size_for_storage_gate(&self) -> usize {
+        self.state.borrow().connections.cache_size
     }
 
-    pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
-        self.activity_reads.retire(chat_id);
-        self.staging.abandon(chat_id);
-        let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
-        let entry = cache
-            .entries
-            .shift_remove(chat_id)
-            .or_else(|| cache.failed_close.shift_remove(chat_id));
-        entry.map(|entry| cache.close_entry(entry)).transpose()?;
-        Ok(())
-    }
-
-    pub fn close(&self) -> LedgerResult<()> {
-        self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
-        self.activity_reads.close();
-        self.staging.abandon_all();
-        let mut state = self.state.borrow_mut();
-        let cache = &mut state.connections;
-        let mut entries = mem::take(&mut cache.failed_close);
-        entries.extend(mem::take(&mut cache.entries));
-        let mut first_failure = None;
-        for (_, entry) in entries {
-            if let Err(error) = cache.close_entry(entry)
-                && first_failure.is_none()
-            {
-                first_failure = Some(error);
-            }
-        }
-        if cache.failed_close.is_empty() {
-            cache.open_failures.clear();
-            state.fences.clear();
-        }
-        first_failure.map_or(Ok(()), Err)
+    #[cfg(feature = "test-support")]
+    pub fn with_storage_gate_connection<T>(
+        &self,
+        chat_id: &str,
+        work: impl FnOnce(&rusqlite::Connection) -> LedgerResult<T>,
+    ) -> LedgerResult<T> {
+        self.read(chat_id, |entry| work(&entry.db))
     }
 
     pub(crate) fn activity_tracker(&self) -> Option<Rc<ActivityTracker>> {
@@ -624,7 +672,15 @@ impl TranscriptLedgerStore {
             connections,
             fences,
         } = &mut *self.state.borrow_mut();
-        fences.read(chat_id, || connections.available(chat_id), work)
+        fences.read(
+            chat_id,
+            || connections.available(chat_id),
+            |entry| {
+                #[cfg(feature = "test-support")]
+                crate::storage_gate::sqlite_entered();
+                work(entry)
+            },
+        )
     }
 
     pub(crate) fn write<T>(
@@ -637,12 +693,18 @@ impl TranscriptLedgerStore {
             connections,
             fences,
         } = &mut *self.state.borrow_mut();
-        fences.write(
+        let result = fences.write(
             chat_id,
             || connections.available(chat_id),
-            work,
+            |entry| {
+                #[cfg(feature = "test-support")]
+                crate::storage_gate::sqlite_entered();
+                work(entry)
+            },
             rehydrate_connection,
-        )
+        );
+        connections.refresh_view(chat_id);
+        result
     }
 
     pub(crate) fn require_open(&self) -> LedgerResult<()> {
@@ -667,12 +729,16 @@ struct ConnectionCache {
     entries: IndexMap<String, ConnectionEntry>,
     failed_close: IndexMap<String, ConnectionEntry>,
     open_failures: IndexMap<String, SharedLedgerFailure>,
+    residency: Option<residency::Residency>,
 }
 
 impl ConnectionCache {
     fn available(&mut self, chat_id: &str) -> LedgerResult<&mut ConnectionEntry> {
-        if let Some(open_failure) = self.open_failures.get(chat_id) {
-            return Err(open_failure.fenced(chat_id));
+        if let Some(failure) = self.open_failure(chat_id) {
+            return Err(failure);
+        }
+        if self.residency.is_some() {
+            return self.available_pinned(chat_id);
         }
         if let Err(error) = self.ensure_connection(chat_id) {
             let failure = SharedLedgerFailure::new(error);
@@ -684,6 +750,14 @@ impl ConnectionCache {
             .entries
             .get_mut(chat_id)
             .expect("available connection was just inserted"))
+    }
+
+    fn open_failure(&self, chat_id: &str) -> Option<Box<dyn std::error::Error>> {
+        self.residency
+            .as_ref()
+            .and_then(|residency| residency.close_failure(chat_id))
+            .or_else(|| self.open_failures.get(chat_id))
+            .map(|failure| failure.fenced(chat_id))
     }
 
     fn ensure_connection(&mut self, chat_id: &str) -> LedgerResult<()> {
@@ -710,7 +784,12 @@ impl ConnectionCache {
             let Some((id, entry)) = self.entries.shift_remove_index(0) else {
                 break;
             };
-            if let Err(error) = self.close_entry(entry) {
+            #[cfg(feature = "test-support")]
+            let closed =
+                self.close_entry_observed(entry, crate::storage_gate::IoKind::EvictionClose);
+            #[cfg(not(feature = "test-support"))]
+            let closed = self.close_entry(entry);
+            if let Err(error) = closed {
                 LOGGER.error(&format!(
                     "Ledger connection eviction failed; chat is fenced {id} {error}"
                 ));
@@ -738,6 +817,20 @@ impl ConnectionCache {
                 Err(Box::new(failure))
             }
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn close_entry_observed(
+        &mut self,
+        entry: ConnectionEntry,
+        kind: crate::storage_gate::IoKind,
+    ) -> LedgerResult<()> {
+        let io = crate::storage_gate::enter_io(kind, &entry.db);
+        let result = self.close_entry(entry);
+        if let Some(io) = io {
+            io.finish(result.is_ok());
+        }
+        result
     }
 }
 
@@ -801,15 +894,24 @@ fn append_notice(
     let ordinal = entry.next_ordinal;
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
     let append = || {
-        run_transaction(&entry.db, || {
+        #[cfg(feature = "test-support")]
+        let timing =
+            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db);
+        let result = run_transaction(&entry.db, || {
             insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
-        })
+        });
+        #[cfg(feature = "test-support")]
+        if let Some(timing) = timing {
+            timing.finish(result.is_ok());
+        }
+        result
     };
     #[cfg(feature = "test-support")]
-    crate::storage_gate::around_append(&rows[0], append)?;
+    crate::storage_gate::around_append(&entry.db, &rows[0], append)?;
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
+    entry.resend.get_mut().record(view_id, &rows);
     // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))
 }
@@ -823,7 +925,6 @@ mod close_tests {
 
     use std::{
         path::{Path, PathBuf},
-        ptr,
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -832,43 +933,18 @@ mod close_tests {
 
     use garcon_base::errors::DiagnosticError;
     use rusqlite::{
-        Connection, ffi,
+        Connection,
         hooks::{AuthAction, AuthContext, Authorization},
     };
 
     use super::*;
     use crate::{errors::safe_fence_diagnostic, sqlite_operations::SqliteError};
 
-    struct OpenStatement(*mut ffi::sqlite3_stmt);
-
-    impl Drop for OpenStatement {
-        fn drop(&mut self) {
-            // SAFETY: A live statement prevents SQLite from closing its connection.
-            // It was prepared successfully and has not been finalized elsewhere.
-            unsafe { ffi::sqlite3_finalize(self.0) };
-        }
-    }
-
-    fn hold_statement(store: &TranscriptLedgerStore, chat: &str) -> OpenStatement {
-        store
-            .read(chat, |entry| {
-                let mut statement = ptr::null_mut();
-                // SAFETY: The handle is live during preparation. The raw, uncached
-                // statement is finalized by OpenStatement after the tested close.
-                let code = unsafe {
-                    ffi::sqlite3_prepare_v2(
-                        entry.db.handle(),
-                        c"SELECT 1".as_ptr(),
-                        -1,
-                        &mut statement,
-                        ptr::null_mut(),
-                    )
-                };
-                assert_eq!(code, ffi::SQLITE_OK);
-                assert!(!statement.is_null());
-                Ok(OpenStatement(statement))
-            })
-            .unwrap()
+    pub(super) fn hold_statement(
+        store: &TranscriptLedgerStore,
+        chat: &str,
+    ) -> close_fault::HeldWriterStatement {
+        store.hold_writer_statement_for_test(chat).unwrap()
     }
 
     fn deny_passive_checkpoint(store: &TranscriptLedgerStore, chat: &str) -> Arc<AtomicUsize> {
@@ -1113,7 +1189,7 @@ mod close_tests {
         let healthy = initialize(&store, "healthy");
 
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        let error = store.delete_chat("evicted").unwrap_err();
+        let error = store.delete_chat_unmanaged("evicted").unwrap_err();
         assert_eq!(
             error
                 .downcast_ref::<SqliteError>()
@@ -1127,7 +1203,7 @@ mod close_tests {
         assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
 
         drop(held);
-        store.delete_chat("evicted").unwrap();
+        store.delete_chat_unmanaged("evicted").unwrap();
         assert_eq!(attempts.load(Ordering::Relaxed), 3);
         assert!(!root.path().join("evicted").exists());
     }
@@ -1252,7 +1328,7 @@ mod close_tests {
         initialize(&store, "deleted");
         let attempts = deny_passive_checkpoint(&store, "deleted");
 
-        store.delete_chat("deleted").unwrap();
+        store.delete_chat_unmanaged("deleted").unwrap();
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
         assert!(!root.path().join("deleted").exists());
     }

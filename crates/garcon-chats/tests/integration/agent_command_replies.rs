@@ -389,14 +389,14 @@ impl ProgressLedger {
         );
         initialize_progress_view(&store, VIEW);
         let ledger = Rc::new(TranscriptLedgerService::new(
-            store.clone(),
+            Rc::clone(&store),
             Default::default(),
         ));
         let signal = CancellationToken::new();
         let tasks = TaskTracker::new();
         let progress = AgentStartProgress::new(
             Rc::new(AgentCommandLedgerNotices {
-                store: store.clone(),
+                store: Rc::clone(&store),
                 service: ledger.clone(),
             }),
             &ledger,
@@ -607,7 +607,7 @@ async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view()
     LocalSet::new()
         .run_until(async {
             let f = ProgressLedger::new();
-            f.store.delete_chat(CHAT).unwrap();
+            f.store.delete_chat_unmanaged(CHAT).unwrap();
             f.progress
                 .report(AgentStartProgressPhase::StartingAgent, None)
                 .unwrap();
@@ -652,8 +652,9 @@ async fn does_not_let_a_failed_outcome_write_replace_the_startup_error() {
             let failing = Rc::new(ProgressWriteFailure {
                 writes: Cell::new(0),
             });
+            let notices: Rc<dyn AgentCommandNotices> = failing.clone();
             let progress = AgentStartProgress::new(
-                failing.clone(),
+                notices,
                 &f.ledger,
                 CHAT,
                 STARTUP_TURN,

@@ -33,6 +33,7 @@ use crate::{
 pub struct CommandSupport {
     pub chats: Rc<ChatRegistry>,
     pub adoption: Rc<dyn TranscriptViewAdoption>,
+    pub transcripts: Rc<TranscriptLedgerStore>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub now: Rc<dyn Fn() -> f64>,
     pub tasks: TaskTracker,
@@ -60,7 +61,7 @@ impl CommandSupport {
         chat_id: &str,
         requested: &str,
     ) -> ExecutionOperationResult<()> {
-        let current = self.adoption.ensure(chat_id, None).await?.view_id;
+        let current = self.current_transcript_view(chat_id).await?.view_id;
         if current.as_str() != requested {
             return Err(validation(
                 ErrorCode::STALE_TRANSCRIPT_VIEW,
@@ -70,6 +71,18 @@ impl CommandSupport {
             .into());
         }
         Ok(())
+    }
+
+    pub(crate) async fn current_transcript_view(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<TranscriptView> {
+        if self.transcripts.uses_managed_residency() {
+            let key = self.transcripts.capture_chat_key(chat_id)?;
+            self.adoption.ensure(&key, None).await
+        } else {
+            self.adoption.ensure_unmanaged(chat_id, None).await
+        }
     }
 
     pub(crate) async fn with_chat_mutation_lock<T: 'static, F, Fut>(
@@ -174,20 +187,55 @@ pub(crate) struct QuestionReplyInput<'a> {
     pub reply: Option<&'a AsyncQuestionReply>,
 }
 
-pub(crate) fn assert_question_reply(
+pub(crate) async fn assert_question_reply(
     chats: &ChatRegistry,
-    transcripts: &TranscriptLedgerStore,
+    transcripts: &Rc<TranscriptLedgerStore>,
     input: QuestionReplyInput<'_>,
 ) -> ExecutionOperationResult<()> {
+    if input.reply.is_none() {
+        return Ok(());
+    }
+    let managed = transcripts.uses_managed_residency();
+    let pin = if managed {
+        assert_question_owner(chats, &input)?;
+        let key = transcripts.capture_chat_key(input.chat_id)?;
+        transcripts.probe_existing_pinned(&key).await?
+    } else {
+        None
+    };
     assert_question_reply_with(
         chats,
         input,
-        |chat| transcripts.current_view(chat),
+        |chat| {
+            if !managed || pin.is_some() {
+                transcripts.current_view(chat)
+            } else {
+                Ok(None)
+            }
+        },
         |chat| Ok(transcripts.high_watermark(chat)?.ordinal),
         |chat, view, after, through, limit| {
             transcripts.replay_rows(chat, view, after, through, limit)
         },
     )
+}
+
+fn assert_question_owner(
+    chats: &ChatRegistry,
+    input: &QuestionReplyInput<'_>,
+) -> ExecutionOperationResult<()> {
+    if chats.get_chat(input.chat_id).is_none_or(|chat| {
+        input.expected_agent_id != Some(chat.agent_id.as_str())
+            || input.expected_epoch != Some(chat.agent_ownership_epoch.as_str())
+    }) {
+        return Err(validation(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The question belongs to a previous chat owner",
+            409,
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn assert_question_reply_with(
@@ -207,17 +255,7 @@ fn assert_question_reply_with(
         return Ok(());
     };
     let chat_id = input.chat_id;
-    if chats.get_chat(chat_id).is_none_or(|chat| {
-        input.expected_agent_id != Some(chat.agent_id.as_str())
-            || input.expected_epoch != Some(chat.agent_ownership_epoch.as_str())
-    }) {
-        return Err(validation(
-            ErrorCode::STALE_CHAT_OWNERSHIP,
-            "The question belongs to a previous chat owner",
-            409,
-        )
-        .into());
-    }
+    assert_question_owner(chats, &input)?;
     let invalid_source = || {
         validation(
             ErrorCode::VALIDATION_FAILED,

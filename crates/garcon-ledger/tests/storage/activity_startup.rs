@@ -78,8 +78,8 @@ fn bun(root: &Path, mode: &str) -> Value {
 async fn deleting_a_chat_without_a_ledger_directory_is_idempotent() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
-    store.delete_chat("not-created").unwrap();
-    store.delete_chat("not-created").unwrap();
+    store.delete_chat_unmanaged("not-created").unwrap();
+    store.delete_chat_unmanaged("not-created").unwrap();
 }
 
 #[cfg(target_os = "linux")]
@@ -91,7 +91,7 @@ async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
     let chat = "a".repeat(255);
     initialize(&store, &chat, VIEW, &[terminal(RunOutcome::Finished)]);
 
-    let failure = store.delete_chat(&chat).unwrap_err();
+    let failure = store.delete_chat_unmanaged(&chat).unwrap_err();
     let io = failure.downcast_ref::<std::io::Error>().unwrap();
     assert_ne!(io.kind(), std::io::ErrorKind::NotFound);
     assert!(root.path().join(&chat).join("ledger.sqlite").is_file());

@@ -51,7 +51,7 @@ struct BeforeRunInputs;
 
 #[async_trait(?Send)]
 impl AcceptedInputTranscriptPort for BeforeRunInputs {
-    fn has_matching_input(
+    async fn has_matching_input(
         &self,
         _: &str,
         _: &UserMessage,
@@ -290,6 +290,7 @@ impl PermissionFixture {
             activities: deps.activities.clone(),
             replace_metadata: deps.replace_metadata.clone(),
             resend_candidates: deps.resend_candidates.clone(),
+            needs_resend_candidates: deps.needs_resend_candidates.clone(),
             queued_resend_candidates: deps.queued_resend_candidates.clone(),
             publish: deps.publish.clone(),
             publish_execution_control: deps.publish_execution_control.clone(),

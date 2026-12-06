@@ -14,7 +14,9 @@ use crate::{
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, read_stored_row},
 };
 
+mod managed_batch;
 mod state;
+pub(crate) use managed_batch::{Batch, delete_staging_batch};
 pub(crate) use state::StagingViews;
 
 const BULK_READ_ROWS: usize = 1000;
@@ -81,6 +83,25 @@ pub fn insert_encoded_rows(
     rows: &[EncodedDraft<'_>],
     first_ordinal: u64,
 ) -> LedgerResult<()> {
+    insert_rows(
+        db,
+        view_id,
+        rows.iter()
+            .map(|row| (row.draft.data.kind(), row.draft.at.as_str(), &row.encoded)),
+        first_ordinal,
+    )
+}
+
+fn insert_rows<'a>(
+    db: &Connection,
+    view_id: &TranscriptViewId,
+    rows: impl ExactSizeIterator<Item = (&'static str, &'a str, &'a EncodedLedgerDraft)>,
+    first_ordinal: u64,
+) -> LedgerResult<()> {
+    #[cfg(feature = "test-support")]
+    let mut timing = None;
+    #[cfg(feature = "test-support")]
+    let has_second_row = rows.len() > 1;
     let mut statement = db
         .prepare_cached(
             "
@@ -90,17 +111,25 @@ pub fn insert_encoded_rows(
   ",
         )
         .map_err(as_error)?;
-    for (index, row) in rows.iter().enumerate() {
+    for (index, (kind, at, encoded)) in rows.enumerate() {
         statement
             .execute(params![
                 view_id.as_str(),
                 bind_ordinal(first_ordinal + index as u64),
-                row.draft.data.kind(),
-                row.draft.at,
-                row.encoded.client_message_id,
-                row.encoded.payload_json,
+                kind,
+                at,
+                encoded.client_message_id,
+                encoded.payload_json,
             ])
             .map_err(as_error)?;
+        #[cfg(feature = "test-support")]
+        if index == 0 && has_second_row {
+            timing = crate::storage_gate::enter_io(crate::storage_gate::IoKind::BulkStage, db);
+        }
+    }
+    #[cfg(feature = "test-support")]
+    if let Some(timing) = timing {
+        timing.finish(true);
     }
     Ok(())
 }

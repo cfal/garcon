@@ -62,11 +62,19 @@ struct View(RefCell<Vec<Value>>);
 impl TranscriptViewAdoption for View {
     fn ensure<'a>(
         &'a self,
-        chat_id: &'a str,
+        key: &'a garcon_ledger::store::LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensure_unmanaged(key.chat_id(), signal)
+    }
+
+    fn ensure_unmanaged<'a>(
+        &'a self,
+        chat: &'a str,
         _: Option<TranscriptReadSignal<'a>>,
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
-            assert_eq!(chat_id, CHAT);
+            assert_eq!(chat, CHAT);
             self.0.borrow_mut().push(json!("current-view"));
             Ok(TranscriptView {
                 view_id: transcript_view_id(VIEW).unwrap(),
@@ -101,7 +109,12 @@ impl LockedScheduledSend for Fixture {
     }
 
     async fn current_view(&self, chat: &str) -> ExecutionOperationResult<String> {
-        Ok(self.view.ensure(chat, None).await?.view_id.to_string())
+        Ok(self
+            .support
+            .current_transcript_view(chat)
+            .await?
+            .view_id
+            .to_string())
     }
 
     async fn assert_current_view(&self, chat: &str, view: &str) -> ExecutionOperationResult<()> {
@@ -182,9 +195,18 @@ impl LockedScheduledSend for Fixture {
 async fn run_case(test: Case) -> Value {
     let root = tempfile::tempdir().unwrap();
     let view = Rc::new(View::default());
+    let transcripts = Rc::new(
+        garcon_ledger::store::TranscriptLedgerStore::new_managed(
+            root.path().to_str().unwrap(),
+            Default::default(),
+        )
+        .unwrap(),
+    );
+    transcripts.register_chat_key(CHAT).unwrap();
     let support = CommandSupport {
         chats: ChatRegistry::open(root.path()).await.unwrap(),
         adoption: view.clone(),
+        transcripts,
         chat_mutation_lock: Rc::default(),
         now: Rc::new(|| 0.0),
         tasks: Default::default(),

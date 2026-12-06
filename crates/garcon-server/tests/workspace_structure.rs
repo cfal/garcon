@@ -2410,3 +2410,42 @@ fn the_panic_site_scanner_follows_paths_macros_and_modules_and_rejects_what_it_c
         [MACRO_MODULE_REJECTION, MACRO_MODULE_REJECTION]
     );
 }
+#[test]
+fn synchronous_ledger_retirement_requires_an_unmanaged_store_before_any_mutation() {
+    for (source, methods) in [
+        (
+            include_str!("../../garcon-ledger/src/store/retirement.rs"),
+            &["close", "close_chat"][..],
+        ),
+        (
+            include_str!("../../garcon-ledger/src/store/cleanup.rs"),
+            &["delete_chat_unmanaged"][..],
+        ),
+        (
+            include_str!("../../garcon-ledger/src/service.rs"),
+            &["close", "close_chat", "close_for_shutdown"][..],
+        ),
+    ] {
+        let file = syn::parse_file(source).unwrap();
+        for method in methods {
+            let function = file.items.iter().find_map(|item| {
+                let syn::Item::Impl(implementation) = item else {
+                    return None;
+                };
+                implementation.items.iter().find_map(|item| match item {
+                    syn::ImplItem::Fn(function) if function.sig.ident == *method => Some(function),
+                    _ => None,
+                })
+            });
+            assert!(
+                matches!(
+                    function.and_then(|function| function.block.stmts.first()),
+                    Some(syn::Stmt::Expr(syn::Expr::Try(body), Some(_)))
+                        if matches!(body.expr.as_ref(), syn::Expr::MethodCall(call)
+                            if call.method == "require_unmanaged_lifecycle")
+                ),
+                "{method} must reject a managed ledger before touching records or handles",
+            );
+        }
+    }
+}

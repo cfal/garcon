@@ -369,7 +369,9 @@ original uses a Worker or `EventLoopSteps`.
 
 Consequences: The first pass is a faithful translation and adds no races the
 original does not have. Throughput is bounded by one core, as it is today;
-revisit in the reshape pass after the lift.
+revisit in the reshape pass after the lift. See
+[ADR-035](#adr-035-bounded-synchronous-controller-storage) for the post-lift
+bounded-synchronous storage boundary on this thread.
 
 ## ADR-018: One contract crate; the CLI is ported last
 
@@ -1102,3 +1104,88 @@ overflow, allocation failure, a panic escaping a destructor during
 unwinding, a panic crossing a foreign function boundary, and fatal signals.
 They are left to process supervision and to the crash recovery of the
 durable stores.
+
+## ADR-035: Bounded-synchronous controller storage
+
+Status: accepted by the user (2026-12-05)
+
+Context: On the single controller thread ([ADR-017](#adr-017-one-core-thread)),
+`publish()` validates and commits a ledger transaction synchronously so every
+commit consumer (browser fanout, metadata, search, session registry, remote
+producer frontier and acknowledgement, permission actionability, run-end and
+queue transitions, and inline embedded commands) can rely on durability without
+yielding across awaits. Direct measurements across Linux native ext4, Linux
+bind mounts, and native Windows showed warm `WAL`/`NORMAL` single-row appends
+have `p99` below `0.2 ms`, whereas automatic WAL checkpoints on the warm writer
+(5-28 ms roughly every 168 rows), cold opens, closes, handoff
+`wal_checkpoint(FULL)`, competing external writers at a 5,000 ms busy timeout,
+singleton `FULL`-mode database fsyncs, and whole-view scans (`last_run_outcome`,
+handoff `rows_after`, `read_resend_candidates`, and `compose_input_prompt`) can
+block for hundreds of milliseconds or grow linearly with transcript depth
+(roughly `435-438 ms` median on Linux and `595-600 ms` on Windows at 100,000
+literal rows, and >25 ms idle-notice fanout tails by ~3,700 unstopped
+notice/literal rows on both stock and managed controllers). Separately,
+cancelling `last_run_outcome` on the shipped unmanaged store could detach its
+read-only `spawn_blocking` SQLite connection across workspace lease release.
+
+Decision: Adopt bounded-synchronous storage (Option A) rather than a
+multi-threaded runtime, an alternate async I/O driver (`compio`/`io_uring`),
+speculative write-behind, or commit-first asynchronous `publish()`:
+
+- Keep current-thread Tokio with `LocalSet`, loop-owned controller state, and
+  synchronous committed warm SQLite reads and writes on installed per-chat
+  ledgers. (In combined `garcon-server` mode, the Local shell provider's native
+  store still performs synchronous SQLite on the loop and is tracked separately
+  from the three controller stores.)
+- Host `tickets.sqlite` and the pull-request-reviews store on dedicated FIFO
+  worker threads with bounded admission, panic containment, and ordered drain
+  before workspace lease release.
+- Move per-chat ledger cold open and probe, idle eviction, explicit close,
+  trash deletion, handoff `wal_checkpoint(FULL)` verification, and bounded
+  staging batches off the loop behind incarnation-keyed residency, loop-local
+  pins, and an in-memory current-view mirror. Keep managed residency disabled
+  in production startup until Phase 2 repairs, the shutdown reader join,
+  bounded resend/input composition, and the Phase 3A warm-writer policy pass
+  the unchanged paired Linux and native Windows serving gate (`p99 < 25 ms` per
+  trial and probe family, expected in-hold progress, zero unexpected failures)
+  together with scenario replays, Local and both remote dial lanes, restart,
+  and long-chat suites.
+- Seal and physically join `last_run_outcome` read-only workers and confirm
+  physical writer closure before releasing the workspace lease on both
+  unmanaged and managed paths, including when callers are cancelled or startup
+  unwinds. Withhold lease release only for unproven physical storage custody,
+  not for already-joined failed JSON or metadata flushes.
+- Bound all four transcript scans so none walks proportional to full history on
+  the serving loop: `last_run_outcome` pages on a read-only worker; handoff
+  `rows_after` streams bounded pages while decoding every tail row; and
+  `resend_candidates` / `compose_input_prompt` bound work across presentation
+  notices, literal inputs, and overtaken `through_ordinal` watermarks while
+  preserving exact candidates, order, view semantics, and read vs write failure
+  fences. Where a warm connection-local resend-tail cache avoids re-querying
+  SQLite on idle fanout and prompt composition, external on-disk corruption of
+  an already-cached skipped row is not re-decoded during the warm hit; it is
+  detected indirectly after cold reopen (off-loop pre-hydration leaves corrupt
+  tails uncached rather than installing an open fence, so the next read/compose
+  fails closed), on page/replay reads, or on rehydration.
+- Under Phase 3A warm-writer settings, disable automatic checkpointing
+  (`PRAGMA wal_autocheckpoint = 0`) on the installed warm writer in favor of
+  coalesced off-loop `PASSIVE` checkpoints on a separate connection (physically
+  retired and joined before `Delete`, `HandoffFull`, `Close`/`EvictIdle`, and
+  `Shutdown`), and scope `PRAGMA busy_timeout = 0` to the installed warm loop
+  writer (retaining bounded waits on off-loop cold open, `HandoffFull`, and
+  read-only `activity` scans, and restoring warm pragmas before returning a
+  checked-out writer). Keep external writer lock contention (`422
+  TRANSCRIPT_UNAVAILABLE` write fence under WAL `BEGIN IMMEDIATE`, read+write
+  fence under `EXCLUSIVE`, with zero added retries) and pinned-reader WAL
+  growth (structured lag warning and recovery log, best-effort close-time
+  `PASSIVE`, no write refusal or hard WAL quota) explicit and verified before
+  enabling those warm-writer pragmas.
+
+Consequences: Preserves synchronous commit-to-consumer ordering, remote ACK
+safety, and `ADR-034` panic/guard boundaries without migrating callers to an
+asynchronous offer protocol. Accepted residuals: an OS-stalled warm SQLite read,
+write, or fsync still pauses the controller loop for its duration; no timeout
+bounds filesystem I/O; an external reader holding a WAL snapshot can grow that
+chat's WAL; and once zero busy timeout is enabled on the warm writer, an
+unsupported external writer lock fences the affected chat with non-retryable
+`422` instead of blocking every socket.

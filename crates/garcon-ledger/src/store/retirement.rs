@@ -1,0 +1,384 @@
+use std::{error::Error, mem, rc::Rc};
+
+use garcon_base::log::Logger;
+
+use crate::{
+    blocking_store::{DrainOutcome, LedgerOpener},
+    connection_entry::ConnectionEntry,
+    sqlite_operations::LedgerResult,
+};
+
+use super::{
+    LOGGER, LedgerKey, TranscriptLedgerStore,
+    residency::{
+        CheckoutReason, DrainMode,
+        checkout::{CheckoutTakeFailure, CheckoutTicket, DrainTicket},
+    },
+};
+
+enum WriterDrainFailure {
+    Unlocalized(Box<dyn Error>),
+    Close(Box<dyn Error>),
+}
+
+impl WriterDrainFailure {
+    fn error(self) -> Box<dyn Error> {
+        match self {
+            Self::Unlocalized(error) | Self::Close(error) => error,
+        }
+    }
+}
+
+impl TranscriptLedgerStore {
+    pub(crate) async fn trim_idle_writers(self: &Rc<Self>) {
+        loop {
+            self.wait_for_idle_trim().await;
+            while let Some(candidate) = self.idle_eviction_candidate() {
+                if let Err(error) = self.evict_if_idle(&candidate).await {
+                    LOGGER.warn(&format!(
+                        "Failed to retire idle ledger writer for {}: {error}",
+                        candidate.chat_id(),
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn require_unmanaged_lifecycle(&self) -> LedgerResult<()> {
+        if self.uses_managed_residency() {
+            return Err("Managed transcript ledger retirement requires an owned drain".into());
+        }
+        Ok(())
+    }
+
+    pub async fn evict_if_idle(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
+        if !self.uses_managed_residency() {
+            return Ok(());
+        }
+        let opener = self.opener()?;
+        let Some(ticket) = self.try_begin_idle_checkout(key)? else {
+            return Ok(());
+        };
+        self.retire_writer(opener, key.clone(), ticket).await
+    }
+
+    pub(crate) async fn close_managed_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
+        let opener = self.opener()?;
+        let ticket = self.begin_checkout(key, CheckoutReason::Close)?;
+        self.staging.abandon(key.chat_id());
+        self.retire_writer(opener, key.clone(), ticket).await
+    }
+
+    async fn retire_writer(
+        self: &Rc<Self>,
+        opener: Rc<LedgerOpener>,
+        key: LedgerKey,
+        ticket: CheckoutTicket,
+    ) -> LedgerResult<()> {
+        let store = self.clone();
+        // Dropping the waiter must not release the reader fence or lose the writer.
+        self.lifecycle_tasks()
+            .spawn_local(async move {
+                let _readers = store.retire_activity_readers(key.chat_id()).await;
+                let (ticket, entry) = store.take_reserved_writer(ticket).await?;
+                store.close_taken_writer(&opener, key, &ticket, entry).await
+            })
+            .await?
+    }
+
+    pub(super) async fn take_reserved_writer(
+        &self,
+        ticket: CheckoutTicket,
+    ) -> LedgerResult<(CheckoutTicket, Option<ConnectionEntry>)> {
+        self.take_reserved_writer_classified(ticket)
+            .await
+            .map_err(CheckoutTakeFailure::into_error)
+    }
+
+    pub(super) async fn take_reserved_writer_classified(
+        &self,
+        ticket: CheckoutTicket,
+    ) -> Result<(CheckoutTicket, Option<ConnectionEntry>), CheckoutTakeFailure> {
+        let take = match self.wait_checkout(&ticket).await {
+            Ok(()) => self.take_entry_classified(&ticket),
+            Err(error) => Err(CheckoutTakeFailure::Other(error)),
+        };
+        match take {
+            Ok(entry) => Ok((ticket, entry)),
+            Err(error) => {
+                self.cancel_checkout(ticket)
+                    .map_err(CheckoutTakeFailure::Other)?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(super) async fn close_taken_writer(
+        &self,
+        opener: &Rc<LedgerOpener>,
+        key: LedgerKey,
+        ticket: &CheckoutTicket,
+        entry: Option<ConnectionEntry>,
+    ) -> LedgerResult<()> {
+        let outcome = match entry {
+            Some(entry) => Some(opener.close_off_loop(key, entry).outcome().await),
+            None => None,
+        };
+        self.finish_close(ticket, outcome)
+    }
+
+    pub(crate) async fn close_managed_for_shutdown(&self) -> LedgerResult<()> {
+        let opener = self.opener()?;
+        let drain = self.begin_ledger_drain(DrainMode::Shutdown)?;
+        self.seal_activity_readers().await;
+        let mut result = self
+            .drain_managed_writers(&opener, &drain)
+            .await
+            .map_err(WriterDrainFailure::error);
+        self.lifecycle_tasks().close();
+        self.lifecycle_tasks().wait().await;
+        self.seal();
+        self.wait_for_trash_removals().await;
+        if let DrainOutcome::Retained(connections) = opener.drain().await {
+            for connection in connections {
+                LOGGER.error(&format!(
+                    "Ledger writer not physically drained for {} ({:?}): {:?}",
+                    connection.key.chat_id(),
+                    connection.handle,
+                    connection.failure,
+                ));
+            }
+            result = Err("Ledger opener did not physically drain".into());
+        }
+        self.finish_ledger_drain(drain, result)
+    }
+
+    pub(crate) async fn reset_managed(self: &Rc<Self>) -> LedgerResult<()> {
+        let opener = self.opener()?;
+        let drain = self.begin_ledger_drain(DrainMode::Reset)?;
+        self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
+        self.activity_reads.close();
+        let store = self.clone();
+        self.lifecycle_tasks()
+            .spawn_local(async move {
+                let result = store.drain_managed_writers(&opener, &drain).await;
+                store.trash_removals.close();
+                store.wait_for_trash_removals().await;
+                store.trash_removals.reopen();
+                match result {
+                    Err(WriterDrainFailure::Close(error)) => {
+                        store.finish_ledger_reset_after_close_failures(drain, error)
+                    }
+                    Err(WriterDrainFailure::Unlocalized(error)) => {
+                        store.finish_ledger_drain(drain, Err(error))
+                    }
+                    Ok(()) => store.finish_ledger_drain(drain, Ok(())),
+                }
+            })
+            .await?
+    }
+
+    async fn drain_managed_writers(
+        &self,
+        opener: &Rc<LedgerOpener>,
+        drain: &DrainTicket,
+    ) -> Result<(), WriterDrainFailure> {
+        self.wait_for_ledger_transfers(drain)
+            .await
+            .map_err(WriterDrainFailure::Unlocalized)?;
+        let keys = self
+            .ledger_drain_keys(drain)
+            .map_err(WriterDrainFailure::Unlocalized)?;
+        let mut result = Ok(());
+        for key in keys {
+            let closed = async {
+                let ticket = self
+                    .begin_drain_checkout(drain, &key)
+                    .map_err(WriterDrainFailure::Unlocalized)?;
+                let _readers = self.retire_activity_readers(key.chat_id()).await;
+                let (ticket, entry) =
+                    self.take_reserved_writer_classified(ticket)
+                        .await
+                        .map_err(|failure| match failure {
+                            CheckoutTakeFailure::Custody(error) => WriterDrainFailure::Close(error),
+                            CheckoutTakeFailure::Other(error) => {
+                                WriterDrainFailure::Unlocalized(error)
+                            }
+                        })?;
+                self.close_taken_writer(opener, key.clone(), &ticket, entry)
+                    .await
+                    .map_err(WriterDrainFailure::Close)
+            }
+            .await;
+            if let Err(failure) = closed {
+                let error = match &failure {
+                    WriterDrainFailure::Unlocalized(error) | WriterDrainFailure::Close(error) => {
+                        error
+                    }
+                };
+                LOGGER.error(&format!(
+                    "Ledger writer drain failed for {}: {error}",
+                    key.chat_id(),
+                ));
+                if result.is_ok()
+                    || matches!(failure, WriterDrainFailure::Unlocalized(_))
+                        && matches!(result, Err(WriterDrainFailure::Close(_)))
+                {
+                    result = Err(failure);
+                }
+            }
+        }
+        result
+    }
+
+    pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {
+        self.require_unmanaged_lifecycle()?;
+        self.activity_reads.retire(chat_id);
+        self.staging.abandon(chat_id);
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let entry = cache
+            .entries
+            .shift_remove(chat_id)
+            .or_else(|| cache.failed_close.shift_remove(chat_id));
+        if let Some(entry) = entry {
+            #[cfg(feature = "test-support")]
+            cache.close_entry_observed(entry, crate::storage_gate::IoKind::ExplicitClose)?;
+            #[cfg(not(feature = "test-support"))]
+            cache.close_entry(entry)?;
+        }
+        Ok(())
+    }
+
+    pub fn close(&self) -> LedgerResult<()> {
+        self.require_unmanaged_lifecycle()?;
+        self.anchor_read_epoch.set(self.anchor_read_epoch.get() + 1);
+        self.activity_reads.close();
+        self.staging.abandon_all();
+        let mut state = self.state.borrow_mut();
+        let cache = &mut state.connections;
+        let mut entries = mem::take(&mut cache.failed_close);
+        entries.extend(mem::take(&mut cache.entries));
+        let mut first_failure = None;
+        for (_, entry) in entries {
+            if let Err(error) = cache.close_entry(entry)
+                && first_failure.is_none()
+            {
+                first_failure = Some(error);
+            }
+        }
+        if cache.failed_close.is_empty() {
+            cache.open_failures.clear();
+            state.fences.clear();
+        }
+        first_failure.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{InitializeViewInput, close_tests::hold_statement};
+
+    #[tokio::test]
+    async fn managed_close_distinguishes_passive_failure_from_physical_refusal() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let chat = "close-diagnostics";
+                let key = store.register_chat_key(chat).unwrap();
+                let pin = store.ensure_open_pinned(&key).await.unwrap();
+                let view = store
+                    .initialize_current_view(
+                        chat,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                store
+                    .read(chat, |entry| {
+                        entry.db.execute_batch("BEGIN IMMEDIATE")?;
+                        assert!(
+                            entry
+                                .db
+                                .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")
+                                .is_err()
+                        );
+                        Ok(())
+                    })
+                    .unwrap();
+                drop(pin);
+                store.close_managed_chat(&key).await.unwrap();
+
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                assert_eq!(
+                    store.current_view_for_pin(&key, &pin).unwrap(),
+                    Some(view.clone())
+                );
+                let statement = hold_statement(&store, chat);
+                drop(pin);
+                let refusal = store.close_managed_chat(&key).await.unwrap_err();
+                assert!(refusal.is::<crate::sqlite_operations::SqliteError>());
+                assert!(store.probe_existing_pinned(&key).await.is_err());
+                drop(statement);
+                store.close_managed_chat(&key).await.unwrap();
+                let pin = store.probe_existing_pinned(&key).await.unwrap().unwrap();
+                assert_eq!(store.current_view_for_pin(&key, &pin).unwrap(), Some(view));
+                drop(pin);
+                store.close_managed_for_shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn managed_reset_reopens_only_the_writer_that_physically_closed() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new_managed(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+                );
+                let failed = store.register_chat_key("failed").unwrap();
+                let healthy = store.register_chat_key("healthy").unwrap();
+                let pin = store.ensure_open_pinned(&failed).await.unwrap();
+                let statement = hold_statement(&store, failed.chat_id());
+                drop(pin);
+                drop(store.ensure_open_pinned(&healthy).await.unwrap());
+
+                let error = store.reset_managed().await.unwrap_err();
+                assert!(error.is::<crate::sqlite_operations::SqliteError>());
+                assert!(store.probe_existing_pinned(&failed).await.is_err());
+                assert!(store.probe_existing_pinned(&healthy).await.is_err());
+                let fresh = store.capture_chat_key(healthy.chat_id()).unwrap();
+                assert!(fresh != healthy);
+                drop(store.ensure_open_pinned(&fresh).await.unwrap());
+
+                drop(statement);
+                store.close_managed_chat(&failed).await.unwrap();
+                assert!(matches!(
+                    store.ensure_open_pinned(&failed).await,
+                    Err(error) if matches!(error.downcast_ref(), Some(crate::store::LedgerAdmissionError::Retired))
+                ));
+                let retry = store.capture_chat_key(failed.chat_id()).unwrap();
+                assert!(failed != retry);
+                drop(store.ensure_open_pinned(&retry).await.unwrap());
+                store.close_managed_for_shutdown().await.unwrap();
+            })
+            .await;
+    }
+}

@@ -14,6 +14,7 @@ use garcon_base::{
     log::Logger,
 };
 use garcon_chats::{
+    agent_ownership_journal::AgentOwnershipJournal,
     chat_list_projector::ProjectedChatListEntry,
     metadata_store::MetadataIndex,
     preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
@@ -37,7 +38,10 @@ use garcon_contract::{
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
-use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
+use garcon_ledger::{
+    service::TranscriptLedgerService,
+    store::{LedgerAdmissionError, LedgerKey, ProspectiveLedger, TranscriptLedgerStore},
+};
 use garcon_stores::{preambles::matching::NewChatPreambleContext, settings::SettingsStore};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -149,6 +153,7 @@ pub struct StartCommands {
     pub support: CommandSupport,
     pub queue: Rc<dyn ChatExecutionCommands>,
     pub ledger: Rc<CommandLedger>,
+    pub ownership: Rc<AgentOwnershipJournal>,
     pub transcript_store: Rc<TranscriptLedgerStore>,
     pub transcript_service: Rc<TranscriptLedgerService>,
     pub settings: Rc<SettingsStore>,
@@ -306,7 +311,9 @@ impl StartCommands {
         }
         let title = requested_start_title(&input)?;
         if let Some(snapshot) = &snapshot {
-            snapshot.validate(&self.transcript_store, input.parent_chat_id.as_ref())?;
+            snapshot
+                .validate(&self.transcript_store, input.parent_chat_id.as_ref())
+                .await?;
         }
         assert_content(&input.command, input.images.as_deref())?;
         assert_attachments_supported(
@@ -413,8 +420,13 @@ impl StartCommands {
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
+        if self.ownership.has_pending(chat_id) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        let managed = self.transcript_store.uses_managed_residency();
         if self.support.chats.has_chat(chat_id)
-            || (start.snapshot.is_some()
+            || (!managed
+                && start.snapshot.is_some()
                 && self
                     .transcript_store
                     .existing_current_view(chat_id)?
@@ -427,6 +439,20 @@ impl StartCommands {
             )
             .into());
         }
+        let target = if managed {
+            let target = self
+                .transcript_store
+                .reserve_prospective_chat(chat_id)
+                .await?;
+            if start.snapshot.is_some() {
+                assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
+            } else {
+                assert_plain_target_absent(&self.transcript_store, target.key()).await?;
+            }
+            Some(target)
+        } else {
+            None
+        };
         let turn_id = (self.new_id)();
         let (record, duplicate) = accepted_record(
             self.ledger
@@ -502,6 +528,7 @@ impl StartCommands {
             settings: self.settings.clone(),
             metadata: self.metadata.clone(),
             transcript_store: self.transcript_store.clone(),
+            transcript_service: self.transcript_service.clone(),
             logger: self.logger.clone(),
             new_id: self.new_id.clone(),
             entry,
@@ -509,9 +536,10 @@ impl StartCommands {
             origin: input.origin,
             command: start.command.clone(),
             snapshot: start.snapshot,
+            target,
             signal,
             registered: Cell::new(false),
-            seed_owned: Cell::new(false),
+            ledger_custody: Cell::new(StartLedgerCustody::Unowned),
             title_owned: Cell::new(false),
             compensated: Cell::new(false),
         });
@@ -667,6 +695,7 @@ struct StartPreparation {
     settings: Rc<SettingsStore>,
     metadata: Rc<MetadataIndex>,
     transcript_store: Rc<TranscriptLedgerStore>,
+    transcript_service: Rc<TranscriptLedgerService>,
     logger: Rc<dyn Logger>,
     new_id: Rc<dyn Fn() -> String>,
     entry: NewChatRegistryEntry,
@@ -674,11 +703,96 @@ struct StartPreparation {
     origin: ChatStartOrigin,
     command: String,
     snapshot: Option<delegated::StartSnapshot>,
+    target: Option<ProspectiveLedger>,
     signal: Option<CancellationToken>,
     registered: Cell<bool>,
-    seed_owned: Cell<bool>,
+    ledger_custody: Cell<StartLedgerCustody>,
     title_owned: Cell<bool>,
     compensated: Cell<bool>,
+}
+
+#[derive(Clone, Copy)]
+enum StartLedgerCustody {
+    Unowned,
+    Seed,
+    Promoted,
+}
+
+impl StartPreparation {
+    fn entry_with_boundary(&self) -> NewChatRegistryEntry {
+        let binding = create_preamble_boundary_binding(
+            if self.snapshot.is_some() {
+                LifecyclePreambleBoundaryKind::Fork
+            } else {
+                LifecyclePreambleBoundaryKind::NewChat
+            },
+            (self.new_id)(),
+        );
+        let mut entry = self.entry.clone();
+        entry.entry.agent_ownership_epoch = binding.agent_ownership_epoch;
+        entry.entry.pending_preamble_boundary = Some(binding.pending_preamble_boundary);
+        entry
+    }
+
+    fn promote_target(&self, target: &ProspectiveLedger) -> ExecutionOperationResult<()> {
+        if self.transcript_store.register_chat_key(&self.entry.id)? != *target.key() {
+            return Err(LedgerAdmissionError::Retired.into());
+        }
+        self.ledger_custody.set(StartLedgerCustody::Promoted);
+        Ok(())
+    }
+
+    async fn seed_and_register(
+        &self,
+        rows: &[garcon_ledger::contracts::LedgerRowDraft],
+        context: &DirectInputPreparationContext<'_>,
+    ) -> ExecutionOperationResult<()> {
+        let target = self
+            .target
+            .as_ref()
+            .ok_or("Snapshot target is not reserved")?;
+        self.ledger_custody.set(StartLedgerCustody::Seed);
+        let seeded = self
+            .transcript_store
+            .seed_current_view(
+                target.key(),
+                garcon_ledger::store::InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: rows.len() as u64 + 1,
+                    rows,
+                },
+            )
+            .await?;
+        let pin = self
+            .transcript_store
+            .probe_existing_pinned(target.key())
+            .await?
+            .ok_or("Seeded snapshot target is no longer available")?;
+        delegated::check_signal(self.signal.as_ref())?;
+        delegated::check_signal(Some(context.signal))?;
+        (context.assert_admission_active)()?;
+        let id = &self.entry.id;
+        if self.chats.has_chat(id) {
+            return Err(validation(
+                ErrorCode::CHAT_ID_COLLISION,
+                "Snapshot target already exists",
+                409,
+            )
+            .into());
+        }
+        if self
+            .transcript_store
+            .current_view_for_pin(target.key(), &pin)?
+            .as_ref()
+            .is_none_or(|view| view.view_id != seeded.view_id)
+        {
+            return Err("Seeded snapshot target changed before registration".into());
+        }
+        self.promote_target(target)?;
+        self.registered
+            .set(self.chats.add_chat(self.entry_with_boundary())?);
+        Ok(())
+    }
 }
 
 #[async_trait(?Send)]
@@ -694,7 +808,9 @@ impl DirectInputPreparation for StartPreparation {
         let id = &self.entry.id;
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
-            if self.chats.has_chat(id) || self.transcript_store.existing_current_view(id)?.is_some()
+            let target = self.target.as_ref();
+            if self.chats.has_chat(id)
+                || (target.is_none() && self.transcript_store.existing_current_view(id)?.is_some())
             {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
@@ -703,33 +819,58 @@ impl DirectInputPreparation for StartPreparation {
                 )
                 .into());
             }
+            if let Some(target) = target {
+                assert_snapshot_target_empty(&self.transcript_store, target.key()).await?;
+            }
             let rows = snapshot
                 .frozen_rows(&self.transcript_store, context.signal)
                 .await?;
-            self.seed_owned.set(true);
-            self.transcript_store
-                .seed_current_view(
-                    id,
-                    garcon_ledger::store::InitializeViewInput {
-                        view_id: None,
-                        content_start_ordinal: rows.len() as u64 + 1,
-                        rows: &rows,
-                    },
-                )
-                .await?;
-        }
-        let binding = create_preamble_boundary_binding(
-            if self.snapshot.is_some() {
-                LifecyclePreambleBoundaryKind::Fork
+            if target.is_some() {
+                delegated::check_signal(self.signal.as_ref())?;
+                (context.assert_admission_active)()?;
+                if self.chats.has_chat(id) {
+                    return Err(validation(
+                        ErrorCode::CHAT_ID_COLLISION,
+                        "Snapshot target already exists",
+                        409,
+                    )
+                    .into());
+                }
+                self.seed_and_register(&rows, &context).await?;
             } else {
-                LifecyclePreambleBoundaryKind::NewChat
-            },
-            (self.new_id)(),
-        );
-        let mut entry = self.entry.clone();
-        entry.entry.agent_ownership_epoch = binding.agent_ownership_epoch;
-        entry.entry.pending_preamble_boundary = Some(binding.pending_preamble_boundary);
-        self.registered.set(self.chats.add_chat(entry)?);
+                self.ledger_custody.set(StartLedgerCustody::Seed);
+                self.transcript_store
+                    .seed_current_view_unmanaged(
+                        id,
+                        garcon_ledger::store::InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: rows.len() as u64 + 1,
+                            rows: &rows,
+                        },
+                    )
+                    .await?;
+                self.registered
+                    .set(self.chats.add_chat(self.entry_with_boundary())?);
+            }
+        } else {
+            if let Some(target) = &self.target {
+                assert_plain_target_absent(&self.transcript_store, target.key()).await?;
+                delegated::check_signal(self.signal.as_ref())?;
+                delegated::check_signal(Some(context.signal))?;
+                (context.assert_admission_active)()?;
+                if self.chats.has_chat(id) {
+                    return Err(validation(
+                        ErrorCode::CHAT_ID_COLLISION,
+                        "Start target already exists",
+                        409,
+                    )
+                    .into());
+                }
+                self.promote_target(target)?;
+            }
+            self.registered
+                .set(self.chats.add_chat(self.entry_with_boundary())?);
+        }
         if !self.registered.get() {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
@@ -760,8 +901,25 @@ impl DirectInputPreparation for StartPreparation {
             (self.remove_failed_start)(id.clone()).await?;
             self.chats.flush().await?;
         }
-        if self.seed_owned.get() {
-            self.transcript_store.delete_chat(id)?;
+        match self.ledger_custody.get() {
+            StartLedgerCustody::Unowned => {}
+            StartLedgerCustody::Seed => {
+                if let Some(target) = &self.target {
+                    self.transcript_store.delete_chat(target.key()).await?;
+                } else {
+                    self.transcript_store.delete_chat_unmanaged(id)?;
+                }
+            }
+            StartLedgerCustody::Promoted => {
+                let target = self
+                    .target
+                    .as_ref()
+                    .ok_or("Promoted start has no ledger key")?;
+                // A failed launch can leave its producer holding the writer after registry removal.
+                self.transcript_service
+                    .delete_managed_chat(target.key())
+                    .await?;
+            }
         }
         if self.title_owned.get() {
             self.settings.remove_session_name(id).await?;
@@ -776,6 +934,38 @@ impl DirectInputPreparation for StartPreparation {
         self.compensated.set(true);
         Ok(())
     }
+}
+
+async fn assert_plain_target_absent(
+    store: &Rc<TranscriptLedgerStore>,
+    key: &LedgerKey,
+) -> ExecutionOperationResult<()> {
+    if store.probe_existing_pinned(key).await?.is_some() {
+        return Err(validation(
+            ErrorCode::CHAT_ID_COLLISION,
+            format!("Session already exists: {}", key.chat_id()),
+            409,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+async fn assert_snapshot_target_empty(
+    store: &Rc<TranscriptLedgerStore>,
+    key: &LedgerKey,
+) -> ExecutionOperationResult<()> {
+    if let Some(pin) = store.probe_existing_pinned(key).await?
+        && store.current_view_for_pin(key, &pin)?.is_some()
+    {
+        return Err(validation(
+            ErrorCode::CHAT_ID_COLLISION,
+            "Snapshot target already exists",
+            409,
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn requested_start_title(input: &ChatStartInput) -> Result<Option<String>, CommandValidationError> {
