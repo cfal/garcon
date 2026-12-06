@@ -2,14 +2,16 @@
 
 use std::{collections::HashSet, sync::LazyLock};
 
-use garcon_agents_common::shared::normalize_util::{normalize_todo_items, normalize_tool_input};
+use garcon_agents_common::shared::{
+    normalize_util::{normalize_todo_items, normalize_tool_input},
+    tool_use_helpers::{as_number, canonicalize_tool_name, first_present, normalize_plan_steps},
+};
 use garcon_contract::chat_message_coercion::{
     AskUserQuestionOption, AskUserQuestionPrompt, as_allowed_prompts, as_optional_changes,
     as_record,
 };
-use garcon_contract::chat_plan::PlanStep;
 use garcon_contract::chat_types::ToolUseChatMessage as Message;
-use garcon_js::{Number, OptionalNullable, is_whitespace, json::Opaque, string_to_number};
+use garcon_js::{OptionalNullable, json::Opaque};
 use serde_json::{Map, Value};
 
 // The built-in tool inventory shipped by OpenCode 1.18.34.
@@ -39,33 +41,6 @@ static OPENCODE_BUILTIN_TOOL_KEYS: LazyLock<HashSet<String>> = LazyLock::new(|| 
         .map(|id| id.replace('_', ""))
         .collect()
 });
-
-pub(super) fn strip_name_separators(text: &str) -> String {
-    let mut stripped = String::with_capacity(text.len());
-    stripped.extend(
-        text.to_lowercase()
-            .chars()
-            .filter(|character| !matches!(character, '_' | '-') && !is_whitespace(*character)),
-    );
-    stripped
-}
-
-#[cfg(test)]
-#[test]
-fn strips_the_javascript_whitespace_and_name_separators() {
-    assert_eq!(strip_name_separators(" Web_\t-Fetch "), "webfetch");
-    assert_eq!(strip_name_separators("a\u{feff}b\u{a0}c\u{2028}d"), "abcd");
-    assert_eq!(strip_name_separators("a\u{85}b"), "a\u{85}b");
-}
-
-fn as_number(value: &Value) -> Option<Number> {
-    value
-        .as_str()
-        .map(string_to_number)
-        .or_else(|| garcon_js::json::as_number(value))
-        .filter(|value| value.is_finite())
-        .map(Number)
-}
 
 pub fn convert_open_code_question_tool_use(
     ts: &str,
@@ -123,12 +98,12 @@ pub fn convert_open_code_tool_use(ts: &str, part: &Value) -> Message {
         .or_else(|| part["id"].as_str())
         .unwrap_or_default();
     let raw_input = &part["state"]["input"];
-    let key = strip_name_separators(raw_name);
+    let key = canonicalize_tool_name(raw_name);
     if let Some(message) = known_tool(ts, tool_id, &key, as_record(raw_input)) {
         return message;
     }
 
-    let input = normalize_tool_input(Some(&Opaque::from_value(raw_input.clone())));
+    let input = normalize_tool_input(Some(raw_input));
     if tool.is_none()
         || (!matches!(key.as_str(), "invalid" | "skill" | "lsp")
             && OPENCODE_BUILTIN_TOOL_KEYS.contains(&key))
@@ -153,11 +128,7 @@ pub fn convert_open_code_tool_use(ts: &str, part: &Value) -> Message {
 fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) -> Option<Message> {
     let timestamp = ts.to_owned();
     let prop = |key| input.get(key).unwrap_or(&Value::Null);
-    let coalesce = |keys: &[&str]| {
-        keys.iter()
-            .find_map(|key| input.get(*key).filter(|value| !value.is_null()))
-            .unwrap_or(&Value::Null)
-    };
+    let coalesce = |keys: &[&str]| first_present(keys.iter().map(|key| input.get(*key)));
     let string = |key| prop(key).as_str().map(str::to_owned);
     let first_string = |keys: &[&str]| coalesce(keys).as_str().map(str::to_owned);
     let tool_id = tool_id.to_owned();
@@ -239,15 +210,7 @@ fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) ->
         "updateplan" => Message::UpdatePlan {
             timestamp,
             tool_id,
-            todos: normalize_todo_items(coalesce(&["items", "todos"])).map(|items| {
-                items
-                    .into_iter()
-                    .map(|item| PlanStep {
-                        content: item.content,
-                        status: item.status.into(),
-                    })
-                    .collect()
-            }),
+            todos: normalize_plan_steps(coalesce(&["items", "todos"])),
         },
         "writestdin" => Message::WriteStdin {
             timestamp,

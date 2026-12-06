@@ -497,7 +497,8 @@ impl ClaudeProcessTransport {
     pub fn kill(&self, signal: ClaudeProcessSignal) -> io::Result<()> {
         self.0.kill(signal)
     }
-    pub fn stderr_summary(&self) -> StderrSummary {
+    #[cfg(test)]
+    pub(crate) fn stderr_summary(&self) -> StderrSummary {
         self.0.stderr.borrow().summary()
     }
 

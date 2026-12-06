@@ -12,7 +12,7 @@ use crate::{
     cli_version::ClaudeCliVersionProbe,
     single_query_process::{ClaudeSingleQueryProcessOptions, run_claude_single_query_process},
 };
-use garcon_contract::chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode};
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::errors::AgentIntegrationError;
 
 use crate::model_context::resolve_claude_model;
@@ -31,7 +31,6 @@ pub struct ClaudeCliArgOptions<'a> {
     pub model: Option<&'a str>,
     pub permission_mode: Option<PermissionMode>,
     pub thinking_mode: Option<ThinkingMode>,
-    pub claude_thinking_mode: Option<ClaudeThinkingMode>,
     pub prompt: Option<&'a str>,
     pub session_id: Option<&'a str>,
     pub resume_session_id: Option<&'a str>,
@@ -105,7 +104,6 @@ pub struct ClaudeSingleQueryOptions<'a> {
     pub cwd: Option<PathBuf>,
     pub permission_mode: Option<PermissionMode>,
     pub thinking_mode: Option<ThinkingMode>,
-    pub claude_thinking_mode: Option<ClaudeThinkingMode>,
     pub env_overrides: IndexMap<OsString, OsString>,
     pub timeout_ms: Option<&'a Value>,
     pub signal: Option<AbortSignal>,
@@ -130,7 +128,6 @@ pub async fn run_single_query(
                 model: options.model.as_deref(),
                 permission_mode: options.permission_mode,
                 thinking_mode: options.thinking_mode,
-                claude_thinking_mode: options.claude_thinking_mode,
                 prompt: Some(&prompt),
                 ..Default::default()
             })?;
@@ -216,13 +213,9 @@ mod tests {
 
     #[test]
     fn does_not_forward_the_removed_claude_thinking_flag() {
-        for thinking in [
-            ClaudeThinkingMode::Auto,
-            ClaudeThinkingMode::On,
-            ClaudeThinkingMode::Off,
-        ] {
+        for thinking in [ThinkingMode::None, ThinkingMode::Low, ThinkingMode::High] {
             let args = build_claude_cli_args(ClaudeCliArgOptions {
-                claude_thinking_mode: Some(thinking),
+                thinking_mode: Some(thinking),
                 prompt: Some("hi"),
                 ..Default::default()
             })
@@ -240,7 +233,6 @@ mod tests {
             model: Some("sonnet"),
             permission_mode: Some(PermissionMode::AcceptEdits),
             thinking_mode: Some(ThinkingMode::Medium),
-            claude_thinking_mode: Some(ClaudeThinkingMode::Off),
             session_id: Some("session-1"),
             stream_json: true,
             prompt: Some(""),
@@ -305,7 +297,6 @@ mod tests {
                     model: options["model"].as_str(),
                     permission_mode: is_permission_mode(&options["permissionMode"]),
                     thinking_mode: coerce_thinking_mode(&options["thinkingMode"]),
-                    claude_thinking_mode: None,
                     prompt: options["prompt"].as_str(),
                     session_id: options["sessionId"].as_str(),
                     resume_session_id: options["resumeSessionId"].as_str(),

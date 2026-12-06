@@ -57,6 +57,7 @@ use super::{
     },
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{OpenCodeRequestScope, OpenCodeSdkResult, with_open_code_request_scope},
+    session_identity_plugin::SessionIdentityPlugin,
     steering::{OpenCodeSteeringController, OpenCodeSteeringOptions},
     turn_events::{OpenCodeSession, SessionStatus},
 };
@@ -110,6 +111,7 @@ pub struct OpenCodeRuntime {
     idle: Rc<OpenCodeIdleLifecycle>,
     creations: Rc<OpenCodeInstanceCreationTracker>,
     processes: TaskTracker,
+    plugin: SessionIdentityPlugin,
     unavailable_until: Cell<f64>,
     unavailable_reason: RefCell<String>,
     available: OnceCell<bool>,
@@ -129,12 +131,17 @@ fn closed() -> Box<dyn Error> {
 
 impl OpenCodeRuntime {
     pub fn new(options: OpenCodeRuntimeOptions) -> Rc<Self> {
-        Self::new_with_process_tracker(options, TaskTracker::new())
+        Self::new_with_process_tracker(
+            options,
+            TaskTracker::new(),
+            SessionIdentityPlugin::default(),
+        )
     }
 
     pub(super) fn new_with_process_tracker(
         options: OpenCodeRuntimeOptions,
         processes: TaskTracker,
+        plugin: SessionIdentityPlugin,
     ) -> Rc<Self> {
         let config = options.config.clone().unwrap_or_default();
         let logger: Rc<dyn AgentLogger> = options
@@ -145,7 +152,7 @@ impl OpenCodeRuntime {
             .new_id
             .clone()
             .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string()));
-        let normalized = normalize_open_code_runtime_options(&options, &processes);
+        let normalized = normalize_open_code_runtime_options(&options, &processes, &plugin);
         Rc::new_cyclic(|weak: &Weak<Self>| {
             let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
                 assert_available: Rc::new({
@@ -388,6 +395,7 @@ impl OpenCodeRuntime {
                     |runtime| runtime.shutting_down.get(),
                 ))),
                 processes,
+                plugin,
                 unavailable_until: Cell::new(0.0),
                 unavailable_reason: RefCell::default(),
                 available: OnceCell::new(),
@@ -446,6 +454,7 @@ impl OpenCodeRuntime {
             // Native child teardown outlives endpoint retirement and can begin
             // before readiness. The worker can drop its LocalSet after stop.
             runtime.processes.wait().await;
+            runtime.plugin.close().await;
             let _ = send.send(());
         });
         shutdown.boxed_local()

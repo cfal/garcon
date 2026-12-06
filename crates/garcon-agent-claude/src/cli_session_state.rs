@@ -296,7 +296,6 @@ mod tests {
     fn provider_idle_cannot_finish_an_outstanding_background_continuation_or_steer() {
         let session = Rc::new(ClaudeRunningSession::new(ClaudeSessionOptions {
             agent_session_id: "session-1".into(),
-            session_id: "session-1".into(),
             chat_id: "chat-1".into(),
             project_path: "synthetic-cwd".into(),
             model: "synthetic-model".into(),

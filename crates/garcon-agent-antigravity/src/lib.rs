@@ -6,11 +6,11 @@ pub mod antigravity_acp_policy;
 pub mod antigravity_auth;
 pub mod antigravity_models;
 pub mod config;
-pub mod model_effort;
-pub mod plan_schedule_result;
-pub mod report_text;
+mod model_effort;
+mod plan_schedule_result;
+mod report_text;
 pub mod run_single_query;
-pub mod tool_call_snapshot;
+mod tool_call_snapshot;
 pub mod tool_use_converter;
 
 use std::rc::Rc;

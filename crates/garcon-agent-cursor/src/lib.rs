@@ -12,7 +12,7 @@ pub mod cursor_transcript_source;
 pub mod history_loader;
 mod integration;
 mod json_values;
-pub mod run_single_query;
+mod run_single_query;
 pub mod tool_result_converter;
 pub mod tool_use_converter;
 

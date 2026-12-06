@@ -1,8 +1,8 @@
 //! Ports `legacy/server-agents/shell/src/index.ts`.
 
 pub mod catalog;
-pub mod execution;
-pub mod native_store;
+mod execution;
+mod native_store;
 pub mod output;
 pub mod process;
 pub mod source;
