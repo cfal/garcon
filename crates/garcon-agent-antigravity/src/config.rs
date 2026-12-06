@@ -2,8 +2,6 @@
 
 use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc::Rc};
 
-#[cfg(unix)]
-use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_agents_common::{
     acp::{policy::AcpChildEnv, shutdown::AcpShutdown},
     environment::read_environment::read_environment,
@@ -151,9 +149,8 @@ pub(crate) fn classify_launch_error(error: Box<dyn Error>, binary: Option<&str>)
 fn unlaunchable_binary_message(error: &io::Error, binary: &str) -> Option<String> {
     let errno = error.raw_os_error()?;
     let detail = match errno {
-        libc::ENOENT | libc::EACCES => {
-            return Some(spawn_failure(binary, io::Error::from_raw_os_error(errno)).to_string());
-        }
+        libc::ENOENT => "ENOENT: no such file or directory",
+        libc::EACCES => "EACCES: permission denied",
         libc::ENOTDIR => "ENOTDIR: not a directory",
         libc::EISDIR => "EISDIR: illegal operation on a directory",
         libc::ELOOP => "ELOOP: too many symbolic links encountered",

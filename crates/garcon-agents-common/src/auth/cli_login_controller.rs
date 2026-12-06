@@ -11,7 +11,7 @@ use std::{
 };
 
 use futures::future::LocalBoxFuture;
-use garcon_base::event_loop::spawn_started;
+use garcon_base::{event_loop::spawn_started, panic_containment::defer};
 use garcon_contract::agent_auth::{
     AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus,
     AgentDeviceAuthInfo,
@@ -238,10 +238,23 @@ impl CliLoginController {
         });
         self.0.active.replace(Some(session.clone()));
         self.0.start_watchdog(session.clone());
+        let abandoned = defer(|| {
+            if self.0.is_current(&session) {
+                self.0
+                    .finish(&session, Err(SESSION_FAILED_ERROR.to_owned()));
+                if session.kill().is_err() {
+                    self.0
+                        .options
+                        .logger
+                        .debug("Abandoned auth login termination failed", None);
+                }
+            }
+        });
         let result = match self.0.options.mode {
             CliLoginMode::BrowserCode => self.0.launch_browser_code(session.clone()).await,
             CliLoginMode::DeviceCode => self.0.launch_device_code(session.clone()).await,
         };
+        abandoned.disarm();
         if result.is_err() {
             self.0
                 .finish(&session, Err(SESSION_FAILED_ERROR.to_owned()));

@@ -242,7 +242,8 @@ pub(crate) async fn get_antigravity_auth_status(
     let config = &probes.config;
     let result: ExecutorResult<AgentAuthStatus> = async {
         let method = config.auth_method()?;
-        let binary = config.binary_async().await?;
+        let binary = wait_unless_aborted(config.binary_async(), Some(signal)).await?;
+        check_signal(signal)?;
         if method == "gemini-api-key" {
             if config.api_key()?.is_none() {
                 return Ok(signed_out(false, "GEMINI_API_KEY is not set."));

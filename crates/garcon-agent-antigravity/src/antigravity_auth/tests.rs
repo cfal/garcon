@@ -420,6 +420,42 @@ async fn abort_probe(method: &str, headless: bool, call: &str) {
     );
 }
 
+#[test]
+fn aborts_status_while_the_binary_probe_is_queued_without_launching_version() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    LocalSet::new().block_on(&runtime, async {
+        let peer = Peer::new();
+        let probes = AntigravityProbes::new(peer.config("gemini-api-key", Some("synthetic-key")));
+        let (entered, busy) = tokio::sync::oneshot::channel();
+        let (release, held) = tokio::sync::oneshot::channel();
+        let blocking = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            let _ = held.blocking_recv();
+        });
+        busy.await.unwrap();
+
+        let signal = CancellationToken::new();
+        let mut status = Box::pin(get_antigravity_auth_status(&probes, &signal, false, false));
+        assert!(futures::poll!(&mut status).is_pending());
+        signal.cancel();
+        let std::task::Poll::Ready(result) = futures::poll!(&mut status) else {
+            panic!("cancellation waited for the queued binary probe");
+        };
+        assert_eq!(
+            error_metadata(result.unwrap_err().as_ref()).name,
+            "AbortError"
+        );
+
+        release.send(()).unwrap();
+        blocking.await.unwrap();
+        assert!(peer.calls().await.is_empty());
+    });
+}
+
 #[tokio::test]
 async fn stops_waiting_on_the_shared_probe_when_the_caller_aborts() {
     bounded(abort_probe("oauth-personal", false, "models")).await;

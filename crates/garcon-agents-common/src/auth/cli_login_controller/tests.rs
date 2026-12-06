@@ -106,6 +106,75 @@ fn fake_controller(
 
 const URL_LINE: &[u8] = b"Open https://auth.example/login\n";
 
+#[tokio::test]
+async fn dropping_launch_during_command_resolution_releases_the_login_slot() {
+    LocalSet::new()
+        .run_until(async {
+            let (mut fixture, process) = fixture();
+            let first = Cell::new(true);
+            let mut opts = options(Rc::new(Logger::default()));
+            opts.command = Rc::new(move || {
+                let held = first.replace(false);
+                Box::pin(async move {
+                    if held {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(CliLoginCommand {
+                        executable: "synthetic-cli".into(),
+                        args: vec!["login".into()],
+                    })
+                })
+            });
+            let controller = fake_controller(process, opts);
+            let mut launching = Box::pin(controller.launch());
+            assert!(futures::poll!(&mut launching).is_pending());
+            assert!(matches!(
+                controller.status(None),
+                AgentAuthLoginStatus::Running { .. }
+            ));
+
+            drop(launching);
+            assert!(matches!(
+                controller.status(None),
+                AgentAuthLoginStatus::Idle { .. }
+            ));
+            assert!(matches!(
+                controller.status(Some("synthetic-attempt-1")),
+                AgentAuthLoginStatus::Failed { error, .. } if error == SESSION_FAILED_ERROR
+            ));
+
+            fixture.stdout.write_all(URL_LINE).await.unwrap();
+            let retry = controller.launch().await.unwrap();
+            assert!(retry.launched && !retry.already_running);
+            assert_eq!(retry.session_id, "synthetic-attempt-2");
+            fixture.exit.borrow_mut().take().unwrap().send(0).unwrap();
+            controller.stop().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn dropping_launch_after_spawn_terminates_the_login_process() {
+    LocalSet::new()
+        .run_until(async {
+            let (fixture, process) = fixture();
+            let controller = fake_controller(process, options(Rc::new(Logger::default())));
+            let mut launching = Box::pin(controller.launch());
+            assert!(futures::poll!(&mut launching).is_pending());
+            assert_eq!(fixture.kills.get(), 0);
+
+            drop(launching);
+            assert_eq!(fixture.kills.get(), 1);
+            assert!(matches!(
+                controller.status(None),
+                AgentAuthLoginStatus::Idle { .. }
+            ));
+            fixture.exit.borrow_mut().take().unwrap().send(0).unwrap();
+            controller.stop().await.unwrap();
+        })
+        .await;
+}
+
 #[test]
 fn recorded_login_parsers_match() {
     replay(

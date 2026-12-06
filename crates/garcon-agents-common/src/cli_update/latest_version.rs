@@ -138,7 +138,7 @@ impl LatestVersionCache {
                 expires_at,
             },
         );
-        // npm and brew start their child in the prefix, before a caller can clear the cache.
+        // Starts the shared lookup before a caller can clear its cache entry.
         spawn_started(value.clone());
         value
     }

@@ -141,9 +141,16 @@ pub async fn get_pi_available_models(
     )])));
     env.shift_remove("FORCE_COLOR");
     let path = env.get("PATH").map(OsStr::new);
-    if let Err(error) = probe_executable_async(binary, path).await {
-        return Err(spawn_failure_async(binary, error).await.into());
-    }
+    wait_unless_aborted(
+        async {
+            if let Err(error) = probe_executable_async(binary, path).await {
+                return Err(spawn_failure_async(binary, error).await);
+            }
+            Ok(())
+        },
+        Some(signal),
+    )
+    .await?;
     check_signal(Some(signal))?;
     let mut child = match spawn_with_child_path(binary, path, |command| {
         command
@@ -158,7 +165,13 @@ pub async fn get_pi_available_models(
         command.process_group(0);
     }) {
         Ok(child) => child,
-        Err(error) => return Err(spawn_failure_async(binary, error).await.into()),
+        Err(error) => {
+            return wait_unless_aborted(
+                async { Err(spawn_failure_async(binary, error).await) },
+                Some(signal),
+            )
+            .await;
+        }
     };
     let pid = child.id();
     let mut stdout = child.stdout.take();

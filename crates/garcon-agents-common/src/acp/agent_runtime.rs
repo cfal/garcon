@@ -612,9 +612,10 @@ impl AcpAgentRuntime {
                 signal.check()?;
                 return Err(plain_error("ACP session opening cancelled"));
             }
-            command = (self.0.policy.command)() => command?,
+            command = (self.0.policy.command)() => command,
         };
         signal.check()?;
+        let command = command?;
         let transport = (self.0.create_transport)().with_shutdown(self.shutdown_scope());
         let policy = &self.0.policy;
         let initialize = garcon_initialize_params(Some(&json!({

@@ -56,7 +56,7 @@ pub type BuildEnv = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpChildEn
 pub type BuildPrompt = Rc<dyn Fn(&AcpExecutionRequest) -> ExecutorResult<AcpPrompt>>;
 pub type ResolveNativePath = Rc<dyn Fn(&str) -> Option<String>>;
 
-type ResolveCommand = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>>;
+pub type ResolveCommand = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>>;
 
 pub struct AcpAgentPolicy {
     pub agent_id: String,
