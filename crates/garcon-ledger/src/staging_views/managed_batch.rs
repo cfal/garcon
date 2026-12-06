@@ -61,7 +61,11 @@ impl Batch {
         })
     }
 
-    pub(crate) fn insert(self, db: &Connection, view: &TranscriptViewId) -> LedgerResult<()> {
+    pub(crate) fn insert(
+        self,
+        db: &Connection,
+        view: &TranscriptViewId,
+    ) -> LedgerResult<((), Option<usize>)> {
         if view_record(db, view, "staging")?.is_none() {
             return Err(LedgerError::Schema("Transcript staging view was discarded".into()).into());
         }
@@ -74,13 +78,25 @@ impl Batch {
                     .map(|row| (row.kind, row.at.as_str(), &row.encoded)),
                 self.first_ordinal,
             )
-        })
+        })?;
+        Ok((
+            (),
+            Some(
+                self.rows
+                    .iter()
+                    .map(|row| row.encoded.payload_json.len())
+                    .sum(),
+            ),
+        ))
     }
 }
 
-pub(crate) fn delete_staging_batch(db: &Connection, view: &TranscriptViewId) -> LedgerResult<bool> {
+pub(crate) fn delete_staging_batch(
+    db: &Connection,
+    view: &TranscriptViewId,
+) -> LedgerResult<(bool, Option<usize>)> {
     if view_record(db, view, "staging")?.is_none() {
-        return Ok(true);
+        return Ok((true, None));
     }
     run_transaction(db, || {
         let deleted = db
@@ -95,10 +111,10 @@ pub(crate) fn delete_staging_batch(db: &Connection, view: &TranscriptViewId) -> 
                 BULK_DELETE_ROWS as i64
             ])?;
         if deleted >= BULK_DELETE_ROWS {
-            return Ok(false);
+            return Ok((false, Some(0)));
         }
         db.prepare_cached("DELETE FROM transcript_views WHERE status = 'staging' AND view_id = ?")?
             .execute([view.as_str()])?;
-        Ok(true)
+        Ok((true, Some(0)))
     })
 }

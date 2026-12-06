@@ -625,7 +625,8 @@ impl OpenInstaller for TranscriptLedgerStore {
         let pins = opening.pins.clone();
         slot.opening = None;
         match outcome {
-            OpenOutcome::Opened(entry) => {
+            OpenOutcome::Opened(mut entry) => {
+                entry.memory.checkpoint_key = Some(key.clone());
                 slot.update_view(&entry);
                 slot.pins = Some(pins);
                 cache.entries.insert(chat_id, entry);

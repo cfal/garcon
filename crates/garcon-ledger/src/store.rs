@@ -43,8 +43,12 @@ use crate::{
     preamble_application::{has_preamble_boundary_proof, prepare_preamble_input},
     raw_page::read_raw_page,
     session_query::find_current_session,
-    sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_transaction},
-    staging_views::{StagingViews, encode_drafts, insert_encoded_rows, materialize_rows},
+    sqlite_operations::{
+        LedgerResult, as_error, bind_ordinal, run_transaction, with_warm_writer_io,
+    },
+    staging_views::{
+        StagingViews, encode_drafts, encoded_payload_bytes, insert_encoded_rows, materialize_rows,
+    },
 };
 
 mod activity;
@@ -56,6 +60,7 @@ mod cleanup;
 #[cfg(any(test, feature = "test-support"))]
 mod close_fault;
 mod handoff_checkpoint;
+mod passive_checkpoint;
 mod read_pages;
 mod residency;
 mod retirement;
@@ -100,6 +105,7 @@ pub struct TranscriptLedgerStore {
     staging: Rc<StagingViews>,
     anchor_read_epoch: Cell<u64>,
     activity_reads: activity::ActivityReads,
+    passive_checkpoints: Rc<passive_checkpoint::PassiveCheckpoints>,
     trash_removals: tokio_util::task::TaskTracker,
     lifecycle_tasks: tokio_util::task::TaskTracker,
     shutdown: Cell<bool>,
@@ -222,6 +228,7 @@ impl TranscriptLedgerStore {
             staging,
             anchor_read_epoch: Cell::new(0),
             activity_reads: activity::ActivityReads::default(),
+            passive_checkpoints: Rc::default(),
             trash_removals: tokio_util::task::TaskTracker::new(),
             lifecycle_tasks: tokio_util::task::TaskTracker::new(),
             shutdown: Cell::new(false),
@@ -289,23 +296,25 @@ impl TranscriptLedgerStore {
                 return Ok(current.clone());
             }
             let created_at = (self.now)()?;
-            run_transaction(&entry.db, || {
-                entry
-                    .db
-                    .prepare_cached(
-                        "
+            with_warm_writer_io(entry, || {
+                run_transaction(&entry.db, || {
+                    entry
+                        .db
+                        .prepare_cached(
+                            "
           INSERT INTO transcript_views(view_id, status, created_at, content_start_ordinal)
           VALUES (?, 'current', ?, ?)
         ",
-                    )
-                    .map_err(as_error)?
-                    .execute(params![
-                        view_id.as_str(),
-                        created_at,
-                        bind_ordinal(input.content_start_ordinal)
-                    ])
-                    .map_err(as_error)?;
-                insert_encoded_rows(&entry.db, &view_id, &encoded, 1)
+                        )
+                        .map_err(as_error)?
+                        .execute(params![
+                            view_id.as_str(),
+                            created_at,
+                            bind_ordinal(input.content_start_ordinal)
+                        ])
+                        .map_err(as_error)?;
+                    insert_encoded_rows(&entry.db, &view_id, &encoded, 1)
+                })
             })?;
             let view = TranscriptView {
                 view_id,
@@ -317,7 +326,8 @@ impl TranscriptLedgerStore {
             entry.next_ordinal = input.rows.len() as u64 + 1;
             let mut cache = ResendCache::new_view(&view.view_id);
             cache.record(&view.view_id, &rows);
-            *entry.resend.get_mut() = cache;
+            *entry.memory.resend.get_mut() = cache;
+            Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(view)
         })
     }
@@ -336,11 +346,18 @@ impl TranscriptLedgerStore {
             assert_current(entry, expected_view_id)?;
             let first_ordinal = entry.next_ordinal;
             let rows = materialize_rows(expected_view_id, &encoded, first_ordinal)?;
-            run_transaction(&entry.db, || {
-                insert_encoded_rows(&entry.db, expected_view_id, &encoded, first_ordinal)
+            with_warm_writer_io(entry, || {
+                run_transaction(&entry.db, || {
+                    insert_encoded_rows(&entry.db, expected_view_id, &encoded, first_ordinal)
+                })
             })?;
             entry.next_ordinal += drafts.len() as u64;
-            entry.resend.get_mut().record(expected_view_id, &rows);
+            entry
+                .memory
+                .resend
+                .get_mut()
+                .record(expected_view_id, &rows);
+            Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(rows)
         })
     }
@@ -387,30 +404,39 @@ impl TranscriptLedgerStore {
             let committed_rows = materialize_rows(request.view_id, &encoded, first_ordinal)?;
             // INFALLIBLE: preparing preambles always produces a final input draft.
             let input = committed_rows.last().expect("prepared input row").clone();
-            let (prompt, scanned) = run_transaction(&entry.db, || {
-                insert_encoded_rows(&entry.db, request.view_id, &encoded, first_ordinal)?;
-                if prepared.detail.steer
-                    || prepared
-                        .detail
-                        .message
-                        .metadata
-                        .as_ref()
-                        .and_then(|metadata| metadata.content_mode)
-                        == Some(ChatContentMode::Literal)
-                {
-                    Ok((vec![input.clone()], None))
-                } else {
-                    compose_input_prompt(entry, request.view_id, &input, request.excluded_ordinals)
-                }
+            let (prompt, scanned) = with_warm_writer_io(entry, || {
+                run_transaction(&entry.db, || {
+                    insert_encoded_rows(&entry.db, request.view_id, &encoded, first_ordinal)?;
+                    if prepared.detail.steer
+                        || prepared
+                            .detail
+                            .message
+                            .metadata
+                            .as_ref()
+                            .and_then(|metadata| metadata.content_mode)
+                            == Some(ChatContentMode::Literal)
+                    {
+                        Ok((vec![input.clone()], None))
+                    } else {
+                        compose_input_prompt(
+                            entry,
+                            request.view_id,
+                            &input,
+                            request.excluded_ordinals,
+                        )
+                    }
+                })
             })?;
             entry.next_ordinal += committed_rows.len() as u64;
             if let Some(cache) = scanned {
-                *entry.resend.get_mut() = cache;
+                *entry.memory.resend.get_mut() = cache;
             }
             entry
+                .memory
                 .resend
                 .get_mut()
                 .record(request.view_id, &committed_rows);
+            Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(InputComposition {
                 input,
                 committed_rows,
@@ -478,6 +504,7 @@ impl TranscriptLedgerStore {
                 .into());
             }
             let row = append_notice(entry, request.view_id, &encoded)?;
+            Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(AppendChatRowResult {
                 row,
                 inserted: true,
@@ -523,6 +550,7 @@ impl TranscriptLedgerStore {
                 .into());
             }
             let row = append_notice(entry, view_id, &encoded)?;
+            Self::record_checkpoint_commit(entry, || encoded_payload_bytes(&encoded));
             Ok(AppendSelectionChangeNoticeResult {
                 row,
                 inserted: true,
@@ -640,6 +668,7 @@ impl TranscriptLedgerStore {
                 .map_err(as_error)?;
             current.content_start_ordinal = content_start_ordinal;
             entry.current = Some(current.clone());
+            Self::record_checkpoint_commit(entry, || 0);
             Ok(current)
         })
     }
@@ -689,21 +718,34 @@ impl TranscriptLedgerStore {
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
         self.require_open()?;
-        let StoreState {
-            connections,
-            fences,
-        } = &mut *self.state.borrow_mut();
-        let result = fences.write(
-            chat_id,
-            || connections.available(chat_id),
-            |entry| {
-                #[cfg(feature = "test-support")]
-                crate::storage_gate::sqlite_entered();
-                work(entry)
-            },
-            rehydrate_connection,
-        );
-        connections.refresh_view(chat_id);
+        let (result, due) = {
+            let StoreState {
+                connections,
+                fences,
+            } = &mut *self.state.borrow_mut();
+            let checkpoint_allowed = connections
+                .residency
+                .as_ref()
+                .is_some_and(|r| r.require_admitting().is_ok());
+            let mut due = None;
+            let result = fences.write(
+                chat_id,
+                || connections.available(chat_id),
+                |entry| {
+                    #[cfg(feature = "test-support")]
+                    crate::storage_gate::sqlite_entered();
+                    let value = work(entry)?;
+                    if checkpoint_allowed {
+                        due = self.take_due_checkpoint(entry);
+                    }
+                    Ok(value)
+                },
+                rehydrate_connection,
+            );
+            connections.refresh_view(chat_id);
+            (result, due)
+        };
+        self.schedule_passive_checkpoint(due);
         result
     }
 
@@ -895,10 +937,15 @@ fn append_notice(
     let mut rows = materialize_rows(view_id, encoded, ordinal)?;
     let append = || {
         #[cfg(feature = "test-support")]
-        let timing =
-            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db);
-        let result = run_transaction(&entry.db, || {
-            insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
+        let timing = if entry.memory.checkpoint_key.is_none() {
+            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db)
+        } else {
+            None
+        };
+        let result = with_warm_writer_io(entry, || {
+            run_transaction(&entry.db, || {
+                insert_encoded_rows(&entry.db, view_id, encoded, ordinal)
+            })
         });
         #[cfg(feature = "test-support")]
         if let Some(timing) = timing {
@@ -911,7 +958,7 @@ fn append_notice(
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
-    entry.resend.get_mut().record(view_id, &rows);
+    entry.memory.resend.get_mut().record(view_id, &rows);
     // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))
 }

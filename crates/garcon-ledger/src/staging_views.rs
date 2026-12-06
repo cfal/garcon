@@ -28,6 +28,10 @@ pub struct EncodedDraft<'a> {
     user_input: Option<Value>,
 }
 
+pub(crate) fn encoded_payload_bytes(rows: &[EncodedDraft<'_>]) -> usize {
+    rows.iter().map(|row| row.encoded.payload_json.len()).sum()
+}
+
 pub fn encode_drafts(drafts: &[LedgerRowDraft]) -> LedgerResult<Vec<EncodedDraft<'_>>> {
     let mut client_message_ids = HashSet::new();
     drafts

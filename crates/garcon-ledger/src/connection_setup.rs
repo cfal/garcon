@@ -147,7 +147,7 @@ fn open_connection_with_resend(
     synchronous: LedgerSynchronous,
     retained_staging_views: &HashSet<String>,
     observer: &mut impl OpenObserver,
-    hydrate_resend: bool,
+    managed: bool,
 ) -> LedgerResult<ConnectionEntry> {
     measure_open(&Instant::now, observer, |timings, observer| {
         let mut entry = open_connection_timed(
@@ -158,13 +158,18 @@ fn open_connection_with_resend(
             observer,
             timings,
         )?;
-        if hydrate_resend && let Some(view) = &entry.current {
+        if managed && let Some(view) = &entry.current {
             // Only the serving read/write boundary may fence a corrupt row.
             if let Ok(cache) = timings.measure("resendTail", || {
                 ResendCache::load(&entry.db, &view.view_id, entry.next_ordinal - 1)
             }) {
-                *entry.resend.get_mut() = cache;
+                *entry.memory.resend.get_mut() = cache;
             }
+        }
+        if managed {
+            timings
+                .measure("warmWriter", || configure_warm_writer(&entry.db))
+                .map_err(as_error)?;
         }
         Ok(entry)
     })
@@ -230,8 +235,33 @@ fn open_connection_timed(
         db,
         current,
         next_ordinal: ordinal,
-        resend: Default::default(),
+        memory: Default::default(),
     })
+}
+
+pub(crate) const OFF_LOOP_BUSY_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_millis(5_000);
+
+pub(crate) fn configure_warm_writer(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(std::time::Duration::ZERO)?;
+    db.pragma_update(None, "wal_autocheckpoint", 0)
+}
+
+pub(crate) fn restore_checked_out_writer(
+    db: &Connection,
+) -> Result<(), crate::blocking_store::OpenFailure> {
+    use crate::blocking_store::OpenFailure;
+    match garcon_base::panic_containment::contain_sync("ledger.restore_warm_writer", || {
+        run_query(|| configure_warm_writer(db)).map_err(OpenFailure::capture)
+    }) {
+        Ok(result) => result,
+        Err(report) => {
+            report.log(&*LOGGER, "Ledger warm writer restoration panicked");
+            Err(OpenFailure::capture(
+                LedgerError::Ledger("Transcript warm writer restoration panicked".into()).into(),
+            ))
+        }
+    }
 }
 
 fn configure_connection(
@@ -419,7 +449,7 @@ pub fn validated_current_view(views: &[ViewRecord]) -> LedgerResult<Option<Trans
 }
 
 pub fn rehydrate_connection(entry: &mut ConnectionEntry) -> LedgerResult<()> {
-    *entry.resend.get_mut() = ResendCache::default();
+    *entry.memory.resend.get_mut() = ResendCache::default();
     let current = validated_current_view(&load_views(&entry.db)?)?;
     let ordinal = match &current {
         Some(view) => next_ordinal(&entry.db, view.view_id.as_str())?,

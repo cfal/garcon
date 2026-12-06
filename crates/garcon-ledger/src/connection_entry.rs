@@ -3,7 +3,8 @@ use std::{cell::RefCell, error::Error};
 use rusqlite::Connection;
 
 use crate::{
-    contracts::TranscriptView, input_composition::ResendCache, sqlite_operations::SqliteError,
+    blocking_store::LedgerKey, contracts::TranscriptView, input_composition::ResendCache,
+    sqlite_operations::SqliteError,
 };
 
 #[derive(Debug)]
@@ -32,5 +33,13 @@ pub struct ConnectionEntry {
     pub db: Connection,
     pub current: Option<TranscriptView>,
     pub next_ordinal: u64,
-    pub(crate) resend: Box<RefCell<ResendCache>>,
+    pub(crate) memory: Box<ConnectionMemory>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ConnectionMemory {
+    pub resend: RefCell<ResendCache>,
+    pub checkpoint_key: Option<LedgerKey>,
+    pub commits_since_checkpoint: u32,
+    pub bytes_since_checkpoint: usize,
 }

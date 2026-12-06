@@ -128,6 +128,7 @@ impl TranscriptLedgerStore {
         let (store, key) = (self.clone(), key.clone());
         self.lifecycle_tasks()
             .spawn_local(async move {
+                let _passive = store.retire_passive_checkpoints(&chat).await;
                 let _readers = store.retire_activity_readers(&chat).await;
                 let (ticket, entry) = store
                     .take_reserved_writer_classified(ticket)

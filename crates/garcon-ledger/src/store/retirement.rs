@@ -80,6 +80,7 @@ impl TranscriptLedgerStore {
         // Dropping the waiter must not release the reader fence or lose the writer.
         self.lifecycle_tasks()
             .spawn_local(async move {
+                let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 store.close_taken_writer(&opener, key, &ticket, entry).await
@@ -132,6 +133,7 @@ impl TranscriptLedgerStore {
         let opener = self.opener()?;
         let drain = self.begin_ledger_drain(DrainMode::Shutdown)?;
         self.seal_activity_readers().await;
+        self.seal_passive_checkpoints().await;
         let mut result = self
             .drain_managed_writers(&opener, &drain)
             .await
@@ -163,6 +165,7 @@ impl TranscriptLedgerStore {
         self.lifecycle_tasks()
             .spawn_local(async move {
                 let result = store.drain_managed_writers(&opener, &drain).await;
+                store.passive_checkpoints.cancel_and_join(None).await;
                 store.trash_removals.close();
                 store.wait_for_trash_removals().await;
                 store.trash_removals.reopen();
@@ -196,6 +199,7 @@ impl TranscriptLedgerStore {
                 let ticket = self
                     .begin_drain_checkout(drain, &key)
                     .map_err(WriterDrainFailure::Unlocalized)?;
+                let _passive = self.retire_passive_checkpoints(key.chat_id()).await;
                 let _readers = self.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) =
                     self.take_reserved_writer_classified(ticket)

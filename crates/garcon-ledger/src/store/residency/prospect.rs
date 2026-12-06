@@ -106,6 +106,7 @@ impl TranscriptLedgerStore {
                 "Provisional ledger retirement failed for {chat_id}: {error}"
             ));
         } else {
+            self.forget_checkpoint_warning(chat_id);
             cache.open_failures.shift_remove(chat_id);
             fences.delete(chat_id);
             self.staging.abandon(chat_id);
@@ -134,6 +135,7 @@ impl TranscriptLedgerStore {
             };
             changed.notified().await;
         };
+        let _passive = self.retire_passive_checkpoints(key.chat_id()).await;
         let taken = async {
             self.wait_checkout(&ticket).await?;
             self.take_entry(&ticket)
