@@ -339,6 +339,152 @@ async fn returns_to_the_agent_default_model_when_the_request_names_none() {
 }
 
 #[tokio::test]
+async fn selects_model_families_and_clamps_thinking_levels_through_config_options() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run, model: &str, thinking_mode| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.model = model.into();
+            request.thinking_mode = thinking_mode;
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_SETTING".into(), "model-options".into());
+            request
+        };
+        runtime
+            .start_session(start(request("first", "gemini-test", ThinkingMode::Low)))
+            .await
+            .unwrap();
+        ended(&mut events).await;
+        for (run, model, thinking_mode) in [
+            ("second", "gemini-test-compact", ThinkingMode::Xhigh),
+            ("third", "gemini-test-orchestrator", ThinkingMode::Medium),
+            ("fourth", "gemini-test-medium", ThinkingMode::None),
+            ("fifth", "gemini-test", ThinkingMode::None),
+        ] {
+            runtime
+                .run_turn(resume(request(run, model, thinking_mode)))
+                .await
+                .unwrap();
+            ended(&mut events).await;
+        }
+        let option =
+            |id: &str, value: &str| json!({"sessionId":"session-1","configId":id,"value":value});
+        assert!(peer.method_params("session/set_model").is_empty());
+        assert_eq!(
+            peer.method_params("session/set_config_option"),
+            [
+                option("thought_level", "low"),
+                option("mode", "default"),
+                option("model", "gemini-test-compact"),
+                option("mode", "default"),
+                option("model", "gemini-test-orchestrator"),
+                option("mode", "default"),
+                option("model", "gemini-test"),
+                option("thought_level", "medium"),
+                option("mode", "default"),
+                option("thought_level", "high"),
+                option("mode", "default"),
+            ]
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn records_the_new_family_when_agy_does_not_apply_the_level() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run, model: &str, thinking_mode| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.model = model.into();
+            request.thinking_mode = thinking_mode;
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_SETTING".into(), "model-options".into());
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_REJECT_LEVEL".into(), "1".into());
+            request
+        };
+        runtime
+            .start_session(start(request("first", "gemini-test", ThinkingMode::None)))
+            .await
+            .unwrap();
+        ended(&mut events).await;
+        let rejected = runtime
+            .run_turn(resume(request(
+                "second",
+                "gemini-test-compact",
+                ThinkingMode::Low,
+            )))
+            .await;
+        assert_eq!(
+            rejected.err().map(|error| error.to_string()).as_deref(),
+            Some("Antigravity did not apply low for the thought_level option.")
+        );
+        runtime
+            .run_turn(resume(request("third", "gemini-test", ThinkingMode::None)))
+            .await
+            .unwrap();
+        let option =
+            |id: &str, value: &str| json!({"sessionId":"session-1","configId":id,"value":value});
+        assert_eq!(
+            peer.method_params("session/set_config_option"),
+            [
+                option("mode", "default"),
+                option("model", "gemini-test-compact"),
+                option("thought_level", "low"),
+                option("model", "gemini-test"),
+                option("mode", "default"),
+            ]
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn clamps_thinking_levels_to_listed_ids_without_a_model_option() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run, model: &str, thinking_mode| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.model = model.into();
+            request.thinking_mode = thinking_mode;
+            request
+        };
+        runtime
+            .start_session(start(request("first", "gemini-test", ThinkingMode::Medium)))
+            .await
+            .unwrap();
+        ended(&mut events).await;
+        for (run, model, thinking_mode) in [
+            ("second", "gemini-test", ThinkingMode::None),
+            ("third", "", ThinkingMode::Xhigh),
+            ("fourth", "", ThinkingMode::Low),
+        ] {
+            runtime
+                .run_turn(resume(request(run, model, thinking_mode)))
+                .await
+                .unwrap();
+            ended(&mut events).await;
+        }
+        let model = |id: &str| json!({"sessionId":"session-1","modelId":id});
+        assert_eq!(
+            peer.method_params("session/set_model"),
+            [model("gemini-test-high"), model("gemini-test-low"),]
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn rejects_unavailable_models_unconfirmed_modes_and_unsupported_input_before_prompt() {
     bounded(async {
         for (model, mode, command, setting, detail) in [

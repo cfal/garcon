@@ -1643,7 +1643,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
 /// removes one.
 const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
-    ("garcon-agent-antigravity", [0, 0, 3, 0, 0, 0]),
+    ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
     ("garcon-agent-codex", [0, 0, 22, 0, 0, 0]),
     ("garcon-agent-cursor", [0, 0, 5, 0, 0, 0]),

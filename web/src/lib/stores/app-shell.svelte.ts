@@ -10,8 +10,8 @@ const APP_SETTINGS_TABS = ['appearance', 'behavior', 'shortcuts'] as const;
 export const SETTINGS_TABS = [
 	...APP_SETTINGS_TABS,
 	'providers',
-	'authentication',
 	'other-agents',
+	'authentication',
 	'general',
 	'automation',
 	'notifications',

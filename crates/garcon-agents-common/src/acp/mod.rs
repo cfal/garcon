@@ -2,6 +2,7 @@
 
 pub mod agent_runtime;
 pub mod client;
+pub mod config_options;
 pub mod errors;
 pub mod event_converter;
 pub mod execution;

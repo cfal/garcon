@@ -4,7 +4,7 @@ use garcon_agent_antigravity::{
     antigravity_models::{AntigravityCliResult, antigravity_cli_failure, parse_antigravity_models},
     config::resolve_auth_method,
 };
-use garcon_cases::{CaseError, replay, text, unknown};
+use garcon_cases::{CaseError, NativeRetirements, replay_with_native_retirements, text, unknown};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{errors::AgentIntegrationError, resources::ExecutorResult};
 use serde::Serialize;
@@ -89,11 +89,17 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
 
 #[test]
 fn recorded_antigravity_config_models_auth_and_prompt_cases_match() {
-    replay(
+    // The native catalog groups thinking-level IDs into model families; the
+    // grouping is covered by reads_tab_separated_ids_and_labels_and_ignores_status_lines.
+    replay_with_native_retirements(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/config-models-auth"
         ),
+        NativeRetirements {
+            sha256: "04e0eaf82c36def629e83c7346caa2934f90e81c41c72ac0ef226d9dac3b80fd",
+            cases: &[("parseAntigravityModels", 0..=0)],
+        },
         dispatch,
     );
 }
@@ -120,7 +126,9 @@ fn reads_tab_separated_ids_and_labels_and_ignores_status_lines() {
         "Fetching available models...\n",
         "gemini-test-pro-high\tGemini Test Pro (High)\n",
         "gemini-test-pro-low\tGemini Test Pro (Low)\n",
-        "gemini-test-pro-low\tDuplicate\n"
+        "gemini-test-pro-low\tDuplicate\n",
+        "gemini-test-flash-xhigh\tGemini Test Flash (XHigh)\n",
+        "gemini-test-orchestrator-neon\tOrchestrator (Neon)\n"
     ));
     assert_eq!(
         models
@@ -128,8 +136,9 @@ fn reads_tab_separated_ids_and_labels_and_ignores_status_lines() {
             .map(|m| (m.value.as_str(), m.label.as_str()))
             .collect::<Vec<_>>(),
         [
-            ("gemini-test-pro-high", "Gemini Test Pro (High)"),
-            ("gemini-test-pro-low", "Gemini Test Pro (Low)"),
+            ("gemini-test-pro", "Gemini Test Pro"),
+            ("gemini-test-flash", "Gemini Test Flash"),
+            ("gemini-test-orchestrator-neon", "Orchestrator (Neon)"),
         ]
     );
 }
