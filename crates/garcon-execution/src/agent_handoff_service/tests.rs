@@ -42,6 +42,7 @@ use crate::{
     directory::{AgentDirectory, ExecutionIntegrationDirectory},
 };
 
+use super::preparation::ClosedProducer;
 use super::*;
 
 const CHAT: &str = "1795810498301000";

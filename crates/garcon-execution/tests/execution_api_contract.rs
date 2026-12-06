@@ -107,13 +107,21 @@ macro_rules! sources {
     };
 }
 
-const CHAT_EXECUTION: [(&str, &str); 19] = sources![
+const CHAT_EXECUTION: [(&str, &str); 27] = sources![
     "../src/accepted_input_handler.rs",
+    "../src/accepted_input_handler/direct.rs",
+    "../src/accepted_input_handler/steer.rs",
     "../src/accepted_input_transcript.rs",
     "../src/chat_execution_control_operations.rs",
     "../src/chat_execution_control_repository.rs",
     "../src/chat_execution_control_transitions.rs",
     "../src/chat_execution_coordinator.rs",
+    "../src/chat_execution_coordinator/direct_turn.rs",
+    "../src/chat_execution_coordinator/drain.rs",
+    "../src/chat_execution_coordinator/facets.rs",
+    "../src/chat_execution_coordinator/ports.rs",
+    "../src/chat_execution_coordinator/stop.rs",
+    "../src/chat_execution_coordinator/tracked_task.rs",
     "../src/control_input_delivery.rs",
     "../src/control_state.rs",
     "../src/execution_attempt.rs",
