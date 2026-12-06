@@ -76,7 +76,7 @@ function score(plant?: Plant, stockWarm = false) {
   return scoreServingPair(fixture('linux', plant, stockWarm), fixture('windows', undefined, stockWarm));
 }
 
-const cold = ({ kind, held }: Parameters<Plant>[0]) => kind === 'cold_open' && held;
+const cold = ({ kind, held }: Pick<Parameters<Plant>[0], 'kind' | 'held'>) => kind === 'cold_open' && held;
 
 test('requires complete passing witnesses on Linux and Windows', () => {
   expect(score().pass).toBe(true);
