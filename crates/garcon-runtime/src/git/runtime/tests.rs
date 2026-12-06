@@ -23,29 +23,35 @@ async fn a_missing_project_cannot_become_an_unchecked_repository_during_s() {
                 GitMethod::GetWorkingTreeFingerprint,
                 GitMethod::GetWorkbenchSnapshot,
             ] {
-                let mut runtime = GitRuntime::new(GitRuntimeOptions {
-                    scope: GitExecutorScope {
-                        executor_id: LOCAL_EXECUTOR_ID.into(),
-                        instance_id: "synthetic-appearing-project".into(),
-                    },
-                    project_base_path: base.to_str().unwrap().into(),
-                    child_environment: None,
-                    review_registry: None,
-                    assert_available: None,
-                });
                 let observations = Rc::new(Cell::new(0));
-                Rc::get_mut(&mut runtime.state)
-                    .unwrap()
-                    .observe_project_metadata = Some(Box::new({
-                    let observations = observations.clone();
-                    let appearing = appearing.clone();
-                    move |path, metadata| {
-                        assert_eq!(std::path::Path::new(path), appearing);
-                        assert_eq!(observations.replace(observations.get() + 1), 0);
-                        assert_eq!(metadata.as_ref().unwrap_err().kind(), ErrorKind::NotFound);
-                        std::fs::create_dir(&appearing).unwrap();
-                    }
-                }));
+                let runtime = GitRuntime::new_observed(
+                    GitRuntimeOptions {
+                        scope: GitExecutorScope {
+                            executor_id: LOCAL_EXECUTOR_ID.into(),
+                            instance_id: "synthetic-appearing-project".into(),
+                        },
+                        project_base_path: base.to_str().unwrap().into(),
+                        child_environment: None,
+                        review_registry: None,
+                        assert_available: None,
+                    },
+                    GitRuntimeHooks {
+                        project_metadata: Some(Box::new({
+                            let observations = observations.clone();
+                            let appearing = appearing.clone();
+                            move |path, metadata| {
+                                assert_eq!(std::path::Path::new(path), appearing);
+                                assert_eq!(observations.replace(observations.get() + 1), 0);
+                                assert_eq!(
+                                    metadata.as_ref().unwrap_err().kind(),
+                                    ErrorKind::NotFound
+                                );
+                                std::fs::create_dir(&appearing).unwrap();
+                            }
+                        })),
+                        ..Default::default()
+                    },
+                );
                 let request = ProjectOptions {
                     project_path: project_path.clone(),
                 };

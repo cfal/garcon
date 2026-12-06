@@ -5,23 +5,31 @@ use std::cell::Cell;
 
 use garcon_cases::child_test::{run_child_test, run_passing_child_test};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+use hmac::{Hmac, Mac};
+use hyper::Request;
+use sha2::Sha256;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::{LocalSet, yield_now};
 use tokio::time::sleep;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
+use url::Url;
 
 use crate::bulk_connection::{BulkConnectionTiming, BulkPhase};
 use crate::limits::{BULK_CONTROL_RESERVE_MESSAGES, RPC_QUEUE_MESSAGES};
+use crate::link_handshake::LinkHello;
 use crate::message_session::SessionSocket;
-use crate::noise_ws::{NoiseFrame, NoiseTransport, RejectedWrite};
+use crate::noise_ws::{
+    NoiseClientOptions, NoiseFrame, NoiseTransport, RejectedWrite, connect_noise_web_socket,
+};
 use crate::rpc::{ExecutorRpc, RpcCallOptions};
 use crate::rpc_admission::RpcAdmissionBudgets;
 use crate::rpc_connection::{ExecutorRpcConnection, ParkedRpcLanes, RpcConnectionOptions};
 use crate::rpc_journal::{RpcReplyJournal, RpcReplyJournalOptions};
 use crate::rpc_lane::{BulkConnectionControl, BulkControlType};
 
+use super::handshake::hex;
 use super::*;
 
 const EXECUTOR_ID: &str = "22222222-2222-4222-8222-222222222222";
