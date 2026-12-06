@@ -47,7 +47,7 @@ test('a failed registered plain start deletes its ledger before same-ID reuse', 
     chats, queue, agents, settings, transcripts, inspectProject,
     ledger: new CommandLedger(),
     chatMutationLock: new KeyedPromiseLock(),
-  } as ChatCommandServiceDeps));
+  } as unknown as ChatCommandServiceDeps));
 
   try {
     await chats.init();
