@@ -110,7 +110,7 @@ pub struct ClaudeCli {
 }
 
 impl ClaudeCli {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn new(
         executable: Rc<dyn Fn() -> OsString>,
         logger: Rc<dyn AgentLogger>,
@@ -207,7 +207,7 @@ impl ClaudeCli {
         Ok(turn)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn spawn_cli(
         self: &Rc<Self>,
         session: &Rc<ClaudeRunningSession>,
