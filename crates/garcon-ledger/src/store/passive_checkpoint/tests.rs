@@ -462,7 +462,13 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
             store.append("a", &view, &[notice()]).unwrap();
             timeout(WAIT, held.entered).await.unwrap().unwrap();
             let writes = async {
-                for _ in 0..96 {
+                for _ in 0..16 {
+                    assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
+                    tokio::task::yield_now().await;
+                }
+                // The rerun and subsequent checkpoints race with the remaining appends.
+                held.release.send(()).unwrap();
+                for _ in 0..240 {
                     assert_eq!(store.append("a", &view, &[notice()]).unwrap().len(), 1);
                     tokio::task::yield_now().await;
                 }
@@ -482,10 +488,9 @@ async fn warm_appends_share_wal_with_passive_and_activity_during_eviction() {
             timeout(WAIT, async { tokio::join!(writes, activity, eviction) })
                 .await
                 .unwrap();
-            held.release.send(()).unwrap();
             timeout(WAIT, held.closed).await.unwrap().unwrap();
             settled(&store).await;
-            assert_eq!(store.current_rows("a").unwrap().len(), 98);
+            assert_eq!(store.current_rows("a").unwrap().len(), 258);
             drop(pin);
             store.close_managed_for_shutdown().await.unwrap();
             #[cfg(feature = "test-support")]
