@@ -1,17 +1,11 @@
 //! Ports `legacy/server/controller/snippets/store.ts`.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashSet,
-    error::Error,
-    rc::Rc,
-};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
-    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
-    keyed_lock::KeyedLock,
+    json_file_store::{AtomicBytesWriter, JsonFileStore, WriteFileError},
     stored_json::parse_stored_json,
 };
 use garcon_contract::snippets::{
@@ -22,15 +16,17 @@ use garcon_js::{is_safe_integer, json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
-use tokio_util::task::TaskTracker;
 
-use crate::catalog_timestamp::CatalogTimestamp;
+use crate::{
+    catalog_timestamp::CatalogTimestamp,
+    revisioned_catalog::{
+        CatalogPolicy, RevisionedCatalog, map_catalog_write_error, serialize_pretty_json_bytes,
+    },
+};
 
 use super::{Result, errors::SnippetDomainError};
 
 const FILE_VERSION: u8 = 2;
-const MAX_REVISION: u64 = 9_007_199_254_740_991;
-const LOCK: &str = "snippets";
 
 #[derive(Debug, Clone, Serialize)]
 struct SnippetsFile {
@@ -116,61 +112,85 @@ impl DiagnosticError for SnippetCatalogCommittedUnknownError {
     }
 }
 
-#[async_trait::async_trait(?Send)]
-trait Writer {
-    async fn write(&self, path: &str, candidate: &SnippetsFile) -> Result<()>;
-}
+struct SnippetPolicy;
 
-#[async_trait::async_trait(?Send)]
-impl Writer for JsonFileStore {
-    async fn write(&self, path: &str, candidate: &SnippetsFile) -> Result<()> {
-        match self
-            .write_json_file_atomic(
-                path,
-                candidate,
-                JsonWriteOptions {
-                    mode: Some(0o600),
-                    ..JsonWriteOptions::default()
-                },
-            )
-            .await
-        {
-            Ok(()) => Ok(()),
-            Err(WriteFileError::Atomic(error)) if error.renamed => {
-                Err(SnippetCatalogCommittedUnknownError(error.into()).into())
-            }
-            Err(error) => Err(error.into()),
-        }
+impl CatalogPolicy for SnippetPolicy {
+    type State = SnippetsFile;
+
+    fn revision(state: &Self::State) -> u64 {
+        state.revision
+    }
+
+    fn set_revision(state: &mut Self::State, revision: u64) {
+        state.revision = revision;
+    }
+
+    fn serialize(state: &Self::State) -> Result<Vec<u8>> {
+        Ok(serialize_pretty_json_bytes(state).map_err(WriteFileError::from)?)
+    }
+
+    fn unknown_durability_error() -> Box<dyn Error> {
+        SnippetDomainError::new(
+            SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
+            "The snippets catalog has an unconfirmed save; restart the server before further catalog changes.",
+            503,
+        )
+        .into()
+    }
+
+    fn revision_conflict_error(_current: &Self::State) -> Box<dyn Error> {
+        let mut error = SnippetDomainError::new(
+            SnippetErrorCode::REVISION_CONFLICT,
+            "Snippets changed in another client; refresh and try again",
+            409,
+        );
+        error.retryable = true;
+        error.into()
+    }
+
+    fn revision_exhausted_error() -> Box<dyn Error> {
+        SnippetDomainError::new(
+            SnippetErrorCode::REVISION_EXHAUSTED,
+            "Snippet revision limit reached",
+            409,
+        )
+        .into()
+    }
+
+    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+        SnippetCatalogCommittedUnknownError(cause).into()
     }
 }
 
 pub struct SnippetStore {
-    path: String,
-    lock: KeyedLock,
-    persistence: Persistence,
-    file: RefCell<SnippetsFile>,
-    unknown_durability: Cell<bool>,
-    tasks: TaskTracker,
-    writer: Rc<dyn Writer>,
+    catalog: RevisionedCatalog<SnippetPolicy>,
 }
 
 impl SnippetStore {
     pub fn persistence(&self) -> Persistence {
-        self.persistence.clone()
+        self.catalog.persistence()
     }
 
     pub async fn open(workspace_dir: &str) -> Result<Rc<Self>> {
         Self::open_with_writer(workspace_dir, Rc::new(JsonFileStore::default())).await
     }
 
-    async fn open_with_writer(workspace_dir: &str, writer: Rc<dyn Writer>) -> Result<Rc<Self>> {
+    async fn open_with_writer(
+        workspace_dir: &str,
+        writer: Rc<dyn AtomicBytesWriter>,
+    ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace_dir, "snippets.json"]);
         let file = match fs::read(&path).await {
             Ok(raw) => {
                 let value = parse_stored_json(&String::from_utf8_lossy(&raw), "snippets.json")?;
                 let (file, migrated) = normalize_file(&value)?;
                 if migrated {
-                    writer.write(&path, &file).await?;
+                    let payload =
+                        serialize_pretty_json_bytes(&file).map_err(WriteFileError::from)?;
+                    writer
+                        .write_bytes(&path, &payload)
+                        .await
+                        .map_err(map_catalog_write_error::<SnippetPolicy>)?;
                 }
                 file
             }
@@ -178,36 +198,28 @@ impl SnippetStore {
             Err(error) => return Err(error.into()),
         };
         Ok(Rc::new(Self {
-            path,
-            lock: KeyedLock::new(),
-            persistence: Persistence::default(),
-            file: RefCell::new(file),
-            unknown_durability: Cell::new(false),
-            tasks: TaskTracker::new(),
-            writer,
+            catalog: RevisionedCatalog::new(path, file, writer),
         }))
     }
 
     pub async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
+        self.catalog.drain().await;
     }
 
     pub fn snapshot(&self) -> SnippetsSnapshot {
-        let file = self.file.borrow();
-        SnippetsSnapshot {
+        self.catalog.with_state(|file| SnippetsSnapshot {
             revision: file.revision,
             snippets: file.snippets.clone(),
-        }
+        })
     }
 
     pub fn get_by_short_name(&self, short_name: &str) -> Option<Snippet> {
-        self.file
-            .borrow()
-            .snippets
-            .iter()
-            .find(|entry| entry.definition.short_name == short_name)
-            .cloned()
+        self.catalog.with_state(|file| {
+            file.snippets
+                .iter()
+                .find(|entry| entry.definition.short_name == short_name)
+                .cloned()
+        })
     }
 
     pub async fn create(
@@ -291,36 +303,14 @@ impl SnippetStore {
         expected_revision: u64,
         change: impl FnOnce(&mut Vec<Snippet>) -> Result<()> + 'static,
     ) -> Result<()> {
-        let store = self.clone();
-        tokio::task::spawn_local(self.tasks.track_future(async move {
-            store.persistence.run_exclusive(&store.lock, LOCK, || async {
-                if store.unknown_durability.get() {
-                    return Err(SnippetDomainError::new(SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
-                        "The snippets catalog has an unconfirmed save; restart the server before further catalog changes.", 503).into());
-                }
-                let mut draft = store.file.borrow().clone();
-                if draft.revision != expected_revision {
-                    let mut error = SnippetDomainError::new(SnippetErrorCode::REVISION_CONFLICT,
-                        "Snippets changed in another client; refresh and try again", 409);
-                    error.retryable = true;
-                    return Err(error.into());
-                }
-                if draft.revision == MAX_REVISION {
-                    return Err(SnippetDomainError::new(SnippetErrorCode::REVISION_EXHAUSTED,
-                        "Snippet revision limit reached", 409).into());
-                }
+        self.catalog
+            .mutate(expected_revision, move |draft| {
                 change(&mut draft.snippets)?;
                 draft.snippets = sort_snippets_by_short_name(&draft.snippets);
-                draft.revision += 1;
-                let result = store.writer.write(&store.path, &draft).await;
-                let committed_unknown = result.as_ref().is_err_and(|error| error.is::<SnippetCatalogCommittedUnknownError>());
-                if result.is_ok() || committed_unknown {
-                    *store.file.borrow_mut() = draft;
-                    store.unknown_durability.set(committed_unknown);
-                }
-                result
-            }).await?
-        })).await?
+                Ok(())
+            })
+            .await?;
+        Ok(())
     }
 }
 

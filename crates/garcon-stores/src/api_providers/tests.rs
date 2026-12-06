@@ -23,7 +23,8 @@ use super::endpoint_resolver::{
 };
 use super::service::{ApiProviderService, PreparedDiscovery};
 use super::store::{ApiProviderStore, UpdateApiProviderInput};
-use super::{Result, SnapshotWriter, UncertainWrite};
+use super::{Result, UncertainWrite};
+use garcon_base::json_file_store::{AtomicJsonWriter, AtomicWriteFailure};
 
 #[path = "tests/assignment_store.rs"]
 mod assignment_store;
@@ -350,19 +351,23 @@ struct FaultWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl<T: Serialize> SnapshotWriter<T> for FaultWriter {
-    async fn write(&self, path: &str, value: &T) -> Result<()> {
+impl<T: Serialize> AtomicJsonWriter<T> for FaultWriter {
+    async fn write_json(
+        &self,
+        path: &str,
+        value: &T,
+    ) -> std::result::Result<(), AtomicWriteFailure> {
         self.writes.set(self.writes.get() + 1);
         if let Some(renamed) = self.fail.take() {
             let source = "synthetic provider disk failure".into();
             return if renamed {
-                self.disk.write(path, value).await?;
-                Err(UncertainWrite(source).into())
+                self.disk.write_json(path, value).await?;
+                Err(AtomicWriteFailure::new(true, UncertainWrite(source).into()))
             } else {
-                Err(source)
+                Err(AtomicWriteFailure::new(false, source))
             };
         }
-        self.disk.write(path, value).await
+        self.disk.write_json(path, value).await
     }
 }
 
@@ -465,11 +470,15 @@ async fn queued_assignment_changes_recheck_authority_and_hold_references_through
     }
 
     #[async_trait::async_trait(?Send)]
-    impl<T: Serialize> SnapshotWriter<T> for PausedWriter {
-        async fn write(&self, path: &str, value: &T) -> Result<()> {
+    impl<T: Serialize> AtomicJsonWriter<T> for PausedWriter {
+        async fn write_json(
+            &self,
+            path: &str,
+            value: &T,
+        ) -> std::result::Result<(), AtomicWriteFailure> {
             self.started.notify_one();
             self.resume.notified().await;
-            JsonFileStore::default().write(path, value).await
+            JsonFileStore::default().write_json(path, value).await
         }
     }
 

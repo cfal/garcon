@@ -3,13 +3,16 @@
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_contract::error_codes::ErrorCode;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::{
+    sync::{Mutex, MutexGuard},
+    task::{JoinError, JoinHandle},
+};
 use tokio_util::{
     sync::CancellationToken,
     task::{TaskTracker, task_tracker::TaskTrackerToken},
 };
 
-use crate::{domain_error::DomainError, keyed_lock::KeyedLock};
+use crate::{domain_error::DomainError, event_loop::spawn_started, keyed_lock::KeyedLock};
 
 #[derive(Clone, Default)]
 pub struct Persistence(Rc<State>);
@@ -97,6 +100,67 @@ impl Persistence {
     }
 }
 
+/// Tracks detached `LocalSet` writes so caller cancellation never drops an admitted mutation
+/// before its persistence settles, and shutdown can drain all in-flight writes.
+#[derive(Clone, Default)]
+pub struct DetachedWrites(TaskTracker);
+
+impl DetachedWrites {
+    pub fn new() -> Self {
+        Self(TaskTracker::new())
+    }
+
+    pub fn spawn_local<F>(&self, work: F) -> JoinHandle<F::Output>
+    where
+        F: Future + 'static,
+        F::Output: 'static,
+    {
+        self.0.spawn_local(work)
+    }
+
+    // The returned future carries the join handle, not the possibly large write future.
+    pub fn run<T, E, F>(&self, work: F) -> impl Future<Output = Result<T, E>> + use<T, E, F>
+    where
+        T: 'static,
+        E: From<JoinError> + 'static,
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        let task = tokio::task::spawn_local(self.0.track_future(work));
+        async move { task.await? }
+    }
+
+    pub fn run_started<T, E, F>(&self, work: F) -> impl Future<Output = Result<T, E>> + use<T, E, F>
+    where
+        T: 'static,
+        E: From<JoinError> + 'static,
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        let task = spawn_started(self.0.track_future(work));
+        async move { task.await? }
+    }
+
+    pub fn close(&self) {
+        self.0.close();
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub async fn wait(&self) {
+        self.0.wait().await;
+    }
+
+    pub async fn drain(&self) {
+        self.0.close();
+        self.0.wait().await;
+    }
+}
+
 fn shutting_down() -> DomainError {
     DomainError::new(
         ErrorCode::SERVER_SHUTTING_DOWN,
@@ -127,5 +191,47 @@ mod tests {
         drop(owner);
         drained.await;
         assert!(writes.lock(&lock).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn detached_writes_complete_and_drain_after_caller_cancellation() {
+        use std::cell::Cell;
+        use tokio::sync::Notify;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let writes = DetachedWrites::new();
+                let started = Rc::new(Cell::new(false));
+                let settled = Rc::new(Cell::new(false));
+                let gate = Rc::new(Notify::new());
+                let caller = tokio::task::spawn_local({
+                    let writes = writes.clone();
+                    let started = started.clone();
+                    let settled = settled.clone();
+                    let gate = gate.clone();
+                    async move {
+                        writes
+                            .run_started(async move {
+                                started.set(true);
+                                gate.notified().await;
+                                settled.set(true);
+                                Ok::<_, Box<dyn Error>>(())
+                            })
+                            .await
+                    }
+                });
+                tokio::task::yield_now().await;
+                assert!(started.get());
+                assert!(!writes.is_empty());
+                caller.abort();
+                assert!(caller.await.unwrap_err().is_cancelled());
+                assert!(!settled.get());
+                gate.notify_one();
+                writes.drain().await;
+                assert!(settled.get());
+                assert!(writes.is_closed());
+                assert!(writes.is_empty());
+            })
+            .await;
     }
 }

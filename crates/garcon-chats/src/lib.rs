@@ -27,6 +27,7 @@ pub mod chat_snapshot;
 pub mod chat_tag_mutation_service;
 pub mod chat_title;
 pub mod chat_transient_feed;
+mod debounced_save;
 #[cfg(test)]
 mod deep_transcript_tests;
 pub mod handoff_artifact;

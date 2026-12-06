@@ -1,6 +1,6 @@
-use garcon_base::reference_retention::ReferenceLease;
+use garcon_base::{json_file_store::AtomicWriteFailure, reference_retention::ReferenceLease};
 
-use std::{path::Path, process::Command};
+use std::{cell::Cell, path::Path, process::Command};
 
 use garcon_contract::preambles::{
     PreambleTagFilter, PreambleTagMatchMode, normalize_preamble_definition_input,
@@ -536,15 +536,25 @@ struct FaultWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl CatalogWriter for FaultWriter {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()> {
+impl AtomicBytesWriter for FaultWriter {
+    async fn write_bytes(
+        &self,
+        path: &str,
+        payload: &[u8],
+    ) -> std::result::Result<(), AtomicWriteFailure> {
         self.write_started.notify_one();
         self.release_write.notified().await;
         if self.rename {
-            JsonFileStore::default().write(path, payload).await?;
-            Err(PreambleCatalogCommittedUnknownError("simulated sync failure".into()).into())
+            JsonFileStore::default().write_bytes(path, payload).await?;
+            Err(AtomicWriteFailure::new(
+                true,
+                "simulated sync failure".into(),
+            ))
         } else {
-            Err("simulated rename failure".into())
+            Err(AtomicWriteFailure::new(
+                false,
+                "simulated rename failure".into(),
+            ))
         }
     }
 }

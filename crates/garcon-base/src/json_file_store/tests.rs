@@ -57,3 +57,57 @@ async fn failed_candidate_write_preserves_the_target_and_discards_the_candidate(
     )
     .await;
 }
+
+#[tokio::test]
+async fn atomic_writer_traits_persist_private_files_and_report_rename_phase() {
+    use super::*;
+
+    let dir = tempfile::tempdir().unwrap();
+    let json_path = dir.path().join("state.json");
+    let store = JsonFileStore::default();
+    store
+        .write_json(
+            json_path.to_str().unwrap(),
+            &serde_json::json!({"ok": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&json_path).await.unwrap(),
+        "{\n  \"ok\": true\n}\n"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&json_path).await.unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::set_permissions(&json_path, std::fs::Permissions::from_mode(0o644))
+            .await
+            .unwrap();
+        repair_private_permissions(
+            &json_path,
+            &crate::log::create_logger("test"),
+            "test",
+            "state.json",
+        )
+        .await;
+        assert_eq!(
+            fs::metadata(&json_path).await.unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    let blocked = dir.path().join("blocked");
+    fs::create_dir(&blocked).await.unwrap();
+    let pre_rename = store
+        .write_bytes(blocked.to_str().unwrap(), b"{}\n")
+        .await
+        .unwrap_err();
+    assert!(!pre_rename.renamed);
+    assert!(matches!(
+        pre_rename.cause.downcast_ref::<WriteFileError>(),
+        Some(WriteFileError::Atomic(error)) if !error.renamed
+    ));
+}

@@ -8,12 +8,12 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
-    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError, sync_directory},
+    json_file_store::{AtomicJsonWriter, JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    persistence::Persistence,
     reference_retention::{ReferenceLease, RetainReferences},
     stored_json::parse_stored_json,
 };
@@ -36,6 +36,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{fs, io::AsyncWriteExt};
 use uuid::Uuid;
+
+use crate::revisioned_catalog::reordered_by_id;
 
 type BoxError = Box<dyn Error>;
 type Result<T> = std::result::Result<T, BoxError>;
@@ -380,20 +382,7 @@ pub struct ScheduledPromptStoreOptions {
     pub retain_provider_references: Option<RetainReferences>,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("{source}")]
-pub struct ScheduledPromptWriteError {
-    pub renamed: bool,
-    #[source]
-    source: BoxError,
-}
-
-impl ScheduledPromptWriteError {
-    #[cfg(feature = "test-support")]
-    pub fn new(renamed: bool, source: BoxError) -> Self {
-        Self { renamed, source }
-    }
-}
+pub use garcon_base::json_file_store::AtomicWriteFailure as ScheduledPromptWriteError;
 
 #[async_trait::async_trait(?Send)]
 impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
@@ -402,19 +391,7 @@ impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
         path: &str,
         file: &ScheduledPromptsFile,
     ) -> std::result::Result<(), ScheduledPromptWriteError> {
-        self.write_json_file_atomic(
-            path,
-            file,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|error| ScheduledPromptWriteError {
-            renamed: matches!(&error, WriteFileError::Atomic(error) if error.renamed),
-            source: error.into(),
-        })
+        self.write_json(path, file).await
     }
 }
 
@@ -617,30 +594,14 @@ impl ScheduledPromptStore {
 
     pub async fn reorder(&self, ordered_ids: &[String], expected_revision: u64) -> Result<()> {
         self.mutate(Some(expected_revision), &[], &[], |draft| {
-            let supplied: HashSet<_> = ordered_ids.iter().collect();
-            if ordered_ids.len() != draft.prompts.len()
-                || supplied.len() != ordered_ids.len()
-                || draft
-                    .prompts
-                    .iter()
-                    .any(|prompt| !supplied.contains(&prompt.id))
-            {
-                return Err(ScheduledPromptDomainError::new(
-                    "SCHEDULED_PROMPT_VALIDATION_FAILED",
-                    "orderedPromptIds must contain every current prompt exactly once",
-                    400,
-                )
-                .into());
-            }
-            let mut by_id: std::collections::HashMap<_, _> = draft
-                .prompts
-                .drain(..)
-                .map(|prompt| (prompt.id.clone(), prompt))
-                .collect();
-            draft.prompts = ordered_ids
-                .iter()
-                .filter_map(|id| by_id.remove(id))
-                .collect();
+            draft.prompts = reordered_by_id(&draft.prompts, ordered_ids, |prompt| &prompt.id)
+                .ok_or_else(|| {
+                    ScheduledPromptDomainError::new(
+                        "SCHEDULED_PROMPT_VALIDATION_FAILED",
+                        "orderedPromptIds must contain every current prompt exactly once",
+                        400,
+                    )
+                })?;
             Ok((true, ()))
         })
         .await

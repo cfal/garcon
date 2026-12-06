@@ -2,6 +2,7 @@ use std::error::Error;
 use std::io;
 use std::path::Path;
 
+use futures::future::LocalBoxFuture;
 use garcon_js::clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string};
 use garcon_js::json::Opaque;
 use garcon_js::path::native;
@@ -73,6 +74,53 @@ pub enum WriteFileError {
     Atomic(#[from] AtomicJsonWriteError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{cause}")]
+pub struct AtomicWriteFailure {
+    pub renamed: bool,
+    #[source]
+    pub cause: BoxError,
+}
+
+impl AtomicWriteFailure {
+    pub fn new(renamed: bool, cause: BoxError) -> Self {
+        Self { renamed, cause }
+    }
+
+    pub fn from_write_error(error: WriteFileError) -> Self {
+        Self {
+            renamed: matches!(&error, WriteFileError::Atomic(atomic) if atomic.renamed),
+            cause: Box::new(error),
+        }
+    }
+}
+
+pub trait AtomicJsonWriter<T: ?Sized> {
+    fn write_json<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        path: &'life1 str,
+        value: &'life2 T,
+    ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait;
+}
+
+pub trait AtomicBytesWriter {
+    fn write_bytes<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        path: &'life1 str,
+        payload: &'life2 [u8],
+    ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait;
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -196,6 +244,74 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
         }
         result
     }
+}
+
+impl<C: Clock, G: Fn() -> Uuid, T: Serialize + ?Sized> AtomicJsonWriter<T> for JsonFileStore<C, G> {
+    fn write_json<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        path: &'life1 str,
+        value: &'life2 T,
+    ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            self.write_json_file_atomic(
+                path,
+                value,
+                JsonWriteOptions {
+                    mode: Some(0o600),
+                    trailing_newline: None,
+                },
+            )
+            .await
+            .map_err(AtomicWriteFailure::from_write_error)
+        })
+    }
+}
+
+impl<C: Clock, G: Fn() -> Uuid> AtomicBytesWriter for JsonFileStore<C, G> {
+    fn write_bytes<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        path: &'life1 str,
+        payload: &'life2 [u8],
+    ) -> LocalBoxFuture<'async_trait, Result<(), AtomicWriteFailure>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            self.write_file_atomic(path, payload, Some(0o600))
+                .await
+                .map_err(AtomicWriteFailure::from_write_error)
+        })
+    }
+}
+
+/// Repairs `path` to owner-only `0o600` permissions on Unix and logs a warning if `chmod` fails.
+pub async fn repair_private_permissions(
+    path: impl AsRef<Path>,
+    logger: &dyn Logger,
+    prefix: &str,
+    description: &str,
+) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
+        {
+            logger.warn(&format!(
+                "{prefix}: failed to repair {description} permissions: {error}"
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (path, logger, prefix, description);
 }
 
 async fn newest_quarantine_path(file_path: &str) -> io::Result<Option<String>> {

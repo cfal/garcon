@@ -2,17 +2,11 @@
 
 use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
-use std::{
-    cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
-    error::Error,
-    rc::Rc,
-};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
-    json_file_store::{JsonFileStore, WriteFileError},
-    keyed_lock::KeyedLock,
+    json_file_store::{AtomicBytesWriter, JsonFileStore},
     portable_path::is_canonical_executor_path,
     stored_json::parse_stored_json,
 };
@@ -25,9 +19,14 @@ use garcon_js::{clock::to_iso_string, is_safe_integer, json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
-use tokio_util::task::TaskTracker;
 
-use crate::catalog_timestamp::CatalogTimestamp;
+use crate::{
+    catalog_timestamp::CatalogTimestamp,
+    revisioned_catalog::{
+        CatalogPolicy, RevisionedCatalog, map_catalog_write_error, reordered_by_id,
+        serialize_pretty_json_bytes,
+    },
+};
 
 use super::{
     Result,
@@ -37,8 +36,6 @@ use super::{
 };
 
 const FILE_VERSION: u8 = 2;
-const LOCK: &str = "preambles";
-const MAX_REVISION: u64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,9 +59,7 @@ impl Default for PreamblesFile {
 
 impl PreamblesFile {
     fn byte_payload(&self) -> Result<Vec<u8>> {
-        let mut bytes = serde_json::to_vec_pretty(self)?;
-        bytes.push(b'\n');
-        Ok(bytes)
+        Ok(serialize_pretty_json_bytes(self)?)
     }
 
     fn lifetime_id_count(&self) -> usize {
@@ -245,21 +240,64 @@ impl DiagnosticError for PreambleCatalogCommittedUnknownError {
     }
 }
 
-#[async_trait::async_trait(?Send)]
-pub(super) trait CatalogWriter {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()>;
-}
+struct PreamblePolicy;
 
-#[async_trait::async_trait(?Send)]
-impl CatalogWriter for JsonFileStore {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()> {
-        match self.write_file_atomic(path, payload, Some(0o600)).await {
-            Ok(()) => Ok(()),
-            Err(WriteFileError::Atomic(error)) if error.renamed => {
-                Err(PreambleCatalogCommittedUnknownError(error.into()).into())
-            }
-            Err(error) => Err(error.into()),
-        }
+impl CatalogPolicy for PreamblePolicy {
+    type State = PreamblesFile;
+
+    fn revision(state: &Self::State) -> u64 {
+        state.revision
+    }
+
+    fn set_revision(state: &mut Self::State, revision: u64) {
+        state.revision = revision;
+    }
+
+    fn serialize(state: &Self::State) -> Result<Vec<u8>> {
+        state.byte_payload()
+    }
+
+    fn byte_limit() -> Option<(usize, fn() -> Box<dyn Error>)> {
+        Some((PREAMBLES_FILE_MAX_BYTES, || {
+            PreambleDomainError::new(
+                PreambleErrorCode::VALIDATION_FAILED,
+                "The preambles catalog would exceed the maximum file size",
+                400,
+            )
+            .into()
+        }))
+    }
+
+    fn unknown_durability_error() -> Box<dyn Error> {
+        PreambleDomainError::new(
+            PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
+            "The preambles catalog has an unconfirmed save; restart the server before further catalog changes.",
+            503,
+        )
+        .into()
+    }
+
+    fn revision_conflict_error(_current: &Self::State) -> Box<dyn Error> {
+        let mut error = PreambleDomainError::new(
+            PreambleErrorCode::REVISION_CONFLICT,
+            "Preambles changed in another client; refresh and try again",
+            409,
+        );
+        error.retryable = true;
+        error.into()
+    }
+
+    fn revision_exhausted_error() -> Box<dyn Error> {
+        PreambleDomainError::new(
+            PreambleErrorCode::REVISION_EXHAUSTED,
+            "Preamble revision limit reached",
+            409,
+        )
+        .into()
+    }
+
+    fn committed_unknown_error(cause: Box<dyn Error>) -> Box<dyn Error> {
+        PreambleCatalogCommittedUnknownError(cause).into()
     }
 }
 
@@ -270,18 +308,12 @@ pub struct BundledPreambleInstallResult {
 }
 
 pub struct PreambleStore {
-    path: String,
-    lock: KeyedLock,
-    persistence: Persistence,
-    file: RefCell<PreamblesFile>,
-    unknown_durability: Cell<bool>,
-    tasks: TaskTracker,
-    writer: Rc<dyn CatalogWriter>,
+    catalog: RevisionedCatalog<PreamblePolicy>,
 }
 
 impl PreambleStore {
     pub fn persistence(&self) -> Persistence {
-        self.persistence.clone()
+        self.catalog.persistence()
     }
 
     pub async fn open(workspace_dir: &str) -> Result<Rc<Self>> {
@@ -290,7 +322,7 @@ impl PreambleStore {
 
     pub(super) async fn open_with_writer(
         workspace_dir: &str,
-        writer: Rc<dyn CatalogWriter>,
+        writer: Rc<dyn AtomicBytesWriter>,
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace_dir, "preambles.json"]);
         let file = match fs::read(&path).await {
@@ -313,7 +345,10 @@ impl PreambleStore {
                             "Migrated preambles.json would exceed the maximum file size".into()
                         );
                     }
-                    writer.write(&path, &payload).await?;
+                    writer
+                        .write_bytes(&path, &payload)
+                        .await
+                        .map_err(map_catalog_write_error::<PreamblePolicy>)?;
                 }
                 file
             }
@@ -321,40 +356,32 @@ impl PreambleStore {
             Err(error) => return Err(error.into()),
         };
         Ok(Rc::new(Self {
-            path,
-            lock: KeyedLock::new(),
-            persistence: Persistence::default(),
-            file: RefCell::new(file),
-            unknown_durability: Cell::new(false),
-            tasks: TaskTracker::new(),
-            writer,
+            catalog: RevisionedCatalog::new(path, file, writer),
         }))
     }
 
     pub async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
+        self.catalog.drain().await;
     }
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
-        let file = self.file.borrow();
-        PreamblesSnapshot {
+        self.catalog.with_state(|file| PreamblesSnapshot {
             revision: file.revision,
             preambles: file.preambles.clone(),
-        }
+        })
     }
 
     pub fn get_by_snippet_short_name(&self, name: &str) -> Option<Preamble> {
-        self.file
-            .borrow()
-            .preambles
-            .iter()
-            .find(|preamble| preamble.definition.snippet_short_name.as_deref() == Some(name))
-            .cloned()
+        self.catalog.with_state(|file| {
+            file.preambles
+                .iter()
+                .find(|preamble| preamble.definition.snippet_short_name.as_deref() == Some(name))
+                .cloned()
+        })
     }
 
     pub fn lifetime_id_count(&self) -> usize {
-        self.file.borrow().lifetime_id_count()
+        self.catalog.with_state(PreamblesFile::lifetime_id_count)
     }
 
     pub(super) async fn install_bundled(
@@ -386,8 +413,7 @@ impl PreambleStore {
             })?);
         }
 
-        let (revision, missing, install) = {
-            let file = self.file.borrow();
+        let (revision, missing, install) = self.catalog.with_state(|file| {
             let known: HashSet<_> = file
                 .preambles
                 .iter()
@@ -398,7 +424,7 @@ impl PreambleStore {
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
             (file.revision, normalized.len(), normalized.len().min(slots))
-        };
+        });
         normalized.truncate(install);
         if install > 0 {
             self.mutate(revision, retain, move |file| {
@@ -514,13 +540,14 @@ impl PreambleStore {
         retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
-            file.preambles = reordered_preambles(&file.preambles, &ids).ok_or_else(|| {
-                PreambleDomainError::new(
-                    PreambleErrorCode::VALIDATION_FAILED,
-                    "Preamble order is invalid",
-                    400,
-                )
-            })?;
+            file.preambles = reordered_by_id(&file.preambles, &ids, |preamble| &preamble.id)
+                .ok_or_else(|| {
+                    PreambleDomainError::new(
+                        PreambleErrorCode::VALIDATION_FAILED,
+                        "Preamble order is invalid",
+                        400,
+                    )
+                })?;
             Ok(())
         })
         .await
@@ -532,51 +559,33 @@ impl PreambleStore {
         retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
-        let store = self.clone();
-        tokio::task::spawn_local(self.tasks.track_future(async move {
-            store.persistence.run_exclusive(&store.lock, LOCK, || async {
-                if store.unknown_durability.get() {
-                    return Err(PreambleDomainError::new(PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
-                        "The preambles catalog has an unconfirmed save; restart the server before further catalog changes.", 503).into());
-                }
-                let before = store.file.borrow().clone();
-                if before.revision != expected_revision {
-                    let mut error = PreambleDomainError::new(PreambleErrorCode::REVISION_CONFLICT,
-                        "Preambles changed in another client; refresh and try again", 409);
-                    error.retryable = true;
-                    return Err(error.into());
-                }
-                if before.revision == MAX_REVISION {
-                    return Err(PreambleDomainError::new(PreambleErrorCode::REVISION_EXHAUSTED,
-                        "Preamble revision limit reached", 409).into());
-                }
-                let mut draft = before.clone();
-                change(&mut draft)?;
-                if let Some(name) = duplicate_short_name(&draft.preambles) {
-                    return Err(PreambleDomainError::new(PreambleErrorCode::SNIPPET_NAME_CONFLICT,
-                        format!("A snippet named {name} already exists"), 409).into());
-                }
-                if draft.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
-                    return Err(lifetime_limit().into());
-                }
-                assert_catalog_composition(&draft.preambles)?;
-                draft.revision += 1;
-                let payload = draft.byte_payload()?;
-                if payload.len() > PREAMBLES_FILE_MAX_BYTES {
-                    return Err(PreambleDomainError::new(PreambleErrorCode::VALIDATION_FAILED,
-                        "The preambles catalog would exceed the maximum file size", 400).into());
-                }
-                let release = retain.map(|retain| retain(&draft.executor_ids(), &before.executor_ids())).transpose()?;
-                let result = store.writer.write(&store.path, &payload).await;
-                let committed_unknown = result.as_ref().is_err_and(|error| error.is::<PreambleCatalogCommittedUnknownError>());
-                if result.is_ok() || committed_unknown {
-                    *store.file.borrow_mut() = draft;
-                    store.unknown_durability.set(committed_unknown);
-                }
-                drop(release);
-                result
-            }).await?
-        })).await?
+        self.catalog
+            .mutate_with_retention(
+                expected_revision,
+                move |draft| {
+                    change(draft)?;
+                    if let Some(name) = duplicate_short_name(&draft.preambles) {
+                        return Err(PreambleDomainError::new(
+                            PreambleErrorCode::SNIPPET_NAME_CONFLICT,
+                            format!("A snippet named {name} already exists"),
+                            409,
+                        )
+                        .into());
+                    }
+                    if draft.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
+                        return Err(lifetime_limit().into());
+                    }
+                    assert_catalog_composition(&draft.preambles)?;
+                    Ok(())
+                },
+                move |draft, before| {
+                    retain
+                        .map(|retain| retain(&draft.executor_ids(), &before.executor_ids()))
+                        .transpose()
+                },
+            )
+            .await?;
+        Ok(())
     }
 }
 
@@ -589,25 +598,6 @@ fn normalize_created(value: Preamble) -> Result<Preamble> {
         )
         .into()
     })
-}
-
-pub fn reordered_preambles(
-    preambles: &[Preamble],
-    ordered_ids: &[String],
-) -> Option<Vec<Preamble>> {
-    if ordered_ids.len() != preambles.len()
-        || ordered_ids.iter().collect::<HashSet<_>>().len() != ordered_ids.len()
-    {
-        return None;
-    }
-    let by_id: HashMap<_, _> = preambles
-        .iter()
-        .map(|preamble| (&preamble.id, preamble))
-        .collect();
-    ordered_ids
-        .iter()
-        .map(|id| by_id.get(id).map(|preamble| (*preamble).clone()))
-        .collect()
 }
 
 fn not_found() -> PreambleDomainError {
