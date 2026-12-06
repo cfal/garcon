@@ -1,7 +1,6 @@
 import { Database } from 'bun:sqlite';
 import crypto from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { lstat, readdir, rm } from 'node:fs/promises';
+import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { yieldToEventLoop } from '@garcon/server-agent-common/shared/event-loop';
 import { LedgerActivityWorker } from './activity-worker.js';
@@ -99,15 +98,13 @@ import { composeInputPrompt, readResendCandidates } from './input-composition.js
 import { findTicketOutcomeOrdinal } from './ticket-outcome-query.js';
 import { readAnchorPage, type AnchorScanInput, type AnchorScanResult } from './anchor-page.js';
 import { readRawPage } from './raw-page.js';
+import { LedgerTrash } from './trash.js';
 import { measureLedgerTransaction } from './write-timings.js';
 
 const DEFAULT_CONNECTION_CACHE_SIZE = 10;
 const PREVIEW_EDGE_ROWS = 32;
 const PREVIEW_ROW_BYTES = 64 * 1024;
 const CHAT_DIRECTORY_PATTERN = /^[A-Za-z0-9_-]+$/;
-// Deleted chat directories wait here for asynchronous removal. The leading dot keeps it
-// outside CHAT_DIRECTORY_PATTERN.
-const TRASH_DIRECTORY = '.trash';
 const logger = createLogger('ledger:store');
 
 
@@ -140,6 +137,7 @@ export class TranscriptLedgerStore {
   readonly #openFailures = new Map<string, Error>();
   readonly #failureFences = new LedgerFailureFences<ConnectionEntry>();
   readonly #staging: StagingViews;
+  readonly #trash: LedgerTrash;
   #anchorReadEpoch = 0;
   #activityWorker: LedgerActivityWorker | null = null;
 
@@ -154,6 +152,7 @@ export class TranscriptLedgerStore {
     this.#now = options.now ?? (() => new Date().toISOString());
     this.#synchronous = options.synchronous ?? 'NORMAL';
     this.#staging = new StagingViews((chatId, work) => this.#write(chatId, work));
+    this.#trash = new LedgerTrash(this.#rootDirectory);
   }
 
   currentView(chatId: string): TranscriptView | null {
@@ -788,7 +787,7 @@ export class TranscriptLedgerStore {
     this.closeChat(chatId);
     this.#openFailures.delete(chatId);
     this.#failureFences.delete(chatId);
-    this.#discardDirectory(chatId);
+    this.#trash.discardDirectory(chatId);
   }
 
   // Also removes chat directories whose deletion a restart interrupted.
@@ -802,7 +801,6 @@ export class TranscriptLedgerStore {
       }
       return removed;
     }
-    void this.#sweepTrash();
     for (const name of names) {
       if (!CHAT_DIRECTORY_PATTERN.test(name) || registeredChatIds.has(name)) continue;
       const directory = path.join(this.#rootDirectory, name);
@@ -814,12 +812,13 @@ export class TranscriptLedgerStore {
         this.closeChat(name);
         this.#openFailures.delete(name);
         this.#failureFences.delete(name);
-        this.#discardDirectory(name);
+        this.#trash.moveToTrash(name);
       } else {
         rmSync(directory, { force: true });
       }
       removed.push(name);
     }
+    this.#trash.sweep();
     return removed;
   }
 
@@ -843,46 +842,12 @@ export class TranscriptLedgerStore {
     if (firstFailure) throw firstFailure;
   }
 
-  // A rename within the ledger root is constant-time, so the chat's files disappear at
-  // once, while unlinking a large ledger can take the filesystem a noticeable time, so the
-  // removal runs off the event loop.
-  #discardDirectory(name: string): void {
-    const target = path.join(this.#trashDirectory(), `${name}-${crypto.randomUUID()}`);
-    try {
-      renameSync(path.join(this.#rootDirectory, name), target);
-    } catch (error) {
-      if (hasNodeErrorCode(error, 'ENOENT')) return;
-      throw error;
-    }
-    void this.#removeDeleted(target);
+  async finishTrashRemovals(): Promise<void> {
+    await this.#trash.finish();
   }
 
-  // Replaces anything but a real directory at the trash path, so removal never follows a link
-  // out of the ledger root.
-  #trashDirectory(): string {
-    const trash = path.join(this.#rootDirectory, TRASH_DIRECTORY);
-    const stats = lstatIfExists(trash);
-    if (stats?.isDirectory()) return trash;
-    if (stats) rmSync(trash, { force: true });
-    mkdirSync(trash, { mode: 0o700 });
-    return trash;
-  }
-
-  // Empties the trash entry by entry; removing the directory itself could race a rename into it.
-  async #sweepTrash(): Promise<void> {
-    const trash = path.join(this.#rootDirectory, TRASH_DIRECTORY);
-    const stats = await lstat(trash).catch(() => null);
-    if (!stats?.isDirectory()) return;
-    const entries = await readdir(trash).catch(() => []);
-    for (const entry of entries) await this.#removeDeleted(path.join(trash, entry));
-  }
-
-  async #removeDeleted(target: string): Promise<void> {
-    try {
-      await rm(target, { recursive: true, force: true });
-    } catch (error) {
-      logger.warn('Deleted transcript ledger removal failed; it is retried on the next start', error);
-    }
+  async waitForTrashRemovals(): Promise<void> {
+    await this.#trash.wait();
   }
 
   #read<T>(chatId: string, work: (entry: ConnectionEntry) => T): T {

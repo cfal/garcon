@@ -324,6 +324,7 @@ impl TranscriptLedgerService {
         self.store.seal_activity_readers().await;
         let result = self.close_for_shutdown();
         self.wait_for_trash_removals().await;
+        self.store.remove_empty_trash_after_shutdown().await;
         result
     }
 

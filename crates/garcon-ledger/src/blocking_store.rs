@@ -33,7 +33,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
-    connection_setup::LedgerSynchronous,
+    connection_setup::{CloseStaging, LedgerSynchronous},
     directories::ensure_ledger_root_directory,
 };
 
@@ -317,6 +317,15 @@ impl LedgerOpener {
     /// close. Closes take no open permit, so they progress while every
     /// permit is held, and the opener accepts them after it seals.
     pub fn close_off_loop(self: &Rc<Self>, key: LedgerKey, entry: ConnectionEntry) -> CloseFlight {
+        self.close_with_staging_off_loop(key, entry, CloseStaging::Preserve)
+    }
+
+    pub(crate) fn close_with_staging_off_loop(
+        self: &Rc<Self>,
+        key: LedgerKey,
+        entry: ConnectionEntry,
+        staging: CloseStaging,
+    ) -> CloseFlight {
         let (deliver, receiver) = oneshot::channel();
         let opener = self.clone();
         let flight = CloseFlight {
@@ -325,7 +334,7 @@ impl LedgerOpener {
             receiver,
         };
         self.work.spawn_local(async move {
-            let outcome = opener.close_on_pool(&key, entry).await;
+            let outcome = opener.close_on_pool(&key, entry, staging).await;
             if let Err(CloseOutcome::CloseFailed { entry, .. }) = deliver.send(outcome) {
                 opener.failed_closes.borrow_mut().push((key, entry));
             }
@@ -427,13 +436,18 @@ impl LedgerOpener {
     }
 
     /// Closes `entry` on the blocking pool, recording a lost close for drain.
-    async fn close_on_pool(&self, key: &LedgerKey, entry: ConnectionEntry) -> CloseOutcome {
+    async fn close_on_pool(
+        &self,
+        key: &LedgerKey,
+        entry: ConnectionEntry,
+        staging: CloseStaging,
+    ) -> CloseOutcome {
         #[cfg(test)]
         let planted_panic = self.probes.take_close_panic();
         let outcome = tokio::task::spawn_blocking(move || {
             #[cfg(test)]
             assert!(!planted_panic, "planted ledger close panic");
-            open_job::close(entry)
+            open_job::close(entry, staging)
         })
         .await
         .unwrap_or_else(|error| CloseOutcome::Lost(open_job::lost_close(&error)));
@@ -496,7 +510,10 @@ impl LedgerOpener {
             InstallOutcome::Accepted => result,
             InstallOutcome::Stale(None) => FlightResult::Stale,
             InstallOutcome::Stale(Some(entry)) => {
-                match self.close_on_pool(&flight.key, entry).await {
+                match self
+                    .close_on_pool(&flight.key, entry, CloseStaging::Preserve)
+                    .await
+                {
                     CloseOutcome::Closed | CloseOutcome::ClosedCheckpointFailed(_) => {
                         FlightResult::Stale
                     }

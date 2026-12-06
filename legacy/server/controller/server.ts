@@ -291,6 +291,7 @@ export async function startServer(): Promise<void> {
     transcriptStore.removeUnregisteredChatDirectories(
       chatRegistry.loadedFromDisk ? new Set(chatRegistry.listChatIds()) : null,
     );
+    await transcriptStore.waitForTrashRemovals();
     const transcriptLedger = new TranscriptLedgerService(transcriptStore, {
       serverInstanceId: runtimeState.identity.instanceId,
       onListenerError(error) {
@@ -950,7 +951,7 @@ export async function startServer(): Promise<void> {
           () => tokenFitting.close(),
           () => transcriptRendering.close(),
           () => executors.dispose(),
-          () => transcriptLedger.close(),
+          () => transcriptLedger.closeForShutdown(),
           () => terminalManager.shutdown(),
           () => metadataClosed,
           () => metadata.flush(),

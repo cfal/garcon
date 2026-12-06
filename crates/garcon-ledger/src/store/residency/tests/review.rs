@@ -112,7 +112,6 @@ async fn an_abandoned_open_waits_for_reset_before_reporting_its_key_retired() {
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_settled_probe_failure_waits_for_reset_instead_of_leaking_busy() {
     managed(async |root, store| {

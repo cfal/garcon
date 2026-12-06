@@ -90,7 +90,7 @@ async fn tlv5_l06_05_commits_the_prior_terminal_before_dispatching_a_queued_succ
                     reached_successor
                         .send((
                             request.context.run_id.clone(),
-                            store.current_rows(CHAT).unwrap(),
+                            fixture_rows(&store, CHAT).unwrap(),
                         ))
                         .unwrap();
                 })));
@@ -279,12 +279,7 @@ async fn queue_mutations_return_normalized_authoritative_state() {
 async fn tlv5_l04_03_queue_removal_publishes_only_after_the_input_commits() {
     with_pause(async |f, entry, paused| {
         const MESSAGE: &str = "message-first";
-        assert!(
-            f.store
-                .find_submission_row(CHAT, &f.view, MESSAGE)
-                .unwrap()
-                .is_none()
-        );
+        assert!(f.submission(&f.view, MESSAGE).unwrap().is_none());
         let dequeued = Rc::new(Cell::new(false));
         let _dequeue = f.execution().on_execution_control_updated({
             let store = f.store.clone();
@@ -299,6 +294,7 @@ async fn tlv5_l04_03_queue_removal_publishes_only_after_the_input_commits() {
                         .any(|receipt| receipt.entry_id == entry)
                 {
                     assert!(event.entries.iter().all(|candidate| candidate.id != entry));
+                    let _pin = fixture_writer(&store, CHAT)?;
                     assert!(store.find_submission_row(CHAT, &view, MESSAGE)?.is_some());
                     dequeued.set(true);
                 }

@@ -1356,6 +1356,15 @@ mod tests {
             .unwrap();
     }
 
+    fn add_controller_chat(controller: &Controller, chat: &str) {
+        let chats = controller.chats();
+        let store = &chats.execution.start_commands.transcript_store;
+        if store.uses_managed_residency() {
+            store.register_chat_key(chat).unwrap();
+        }
+        add_chat(&chats.registry(), chat);
+    }
+
     async fn start_with_chats(
         chats: &[&str],
     ) -> (
@@ -1371,9 +1380,8 @@ mod tests {
         let workspace = PathBuf::from(&config.workspace_dir);
         let local = Rc::new(DisposeProbe::default());
         let controller = Controller::start(config, local.clone()).await.unwrap();
-        let registry = controller.chats().registry();
         for chat in chats {
-            add_chat(&registry, chat);
+            add_controller_chat(&controller, chat);
         }
         (root, workspace, local, controller)
     }

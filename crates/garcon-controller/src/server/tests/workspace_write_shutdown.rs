@@ -16,7 +16,9 @@ use tokio::{
     time::timeout,
 };
 
-use super::{Controller, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, add_chat, cli_endpoint, config};
+use super::{
+    Controller, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, add_controller_chat, cli_endpoint, config,
+};
 
 const CHAT: &str = "1787000000000001";
 const PARENT: &str = "1787000000000002";
@@ -75,7 +77,7 @@ pub(super) async fn start_with_http_chats(
     // Store paths come from the lease's real path, not the configured spelling.
     let workspace = controller.lease.workspace_dir().to_owned();
     for chat in chats {
-        add_chat(&controller.chats().registry(), chat);
+        add_controller_chat(&controller, chat);
     }
     (root, workspace, controller)
 }

@@ -118,7 +118,7 @@ async fn tlv5_chat_row_04_the_mounted_append_waits_for_reload_and_refuses_its_ol
                 AT,
                 "Synthetic replacement reply",
             )];
-            let before = f.store.current_rows(CHAT).unwrap();
+            let before = f.rows(CHAT).unwrap();
             let (entered, importing) = oneshot::channel();
             let (release, permitted) = oneshot::channel();
             f.provider.import_barrier.set(Some((entered, permitted)));
@@ -134,7 +134,7 @@ async fn tlv5_chat_row_04_the_mounted_append_waits_for_reload_and_refuses_its_ol
                 let mut append = pin!(append_row(&f, &f.view));
                 // The mounted route reads an already-buffered body and then waits at the held mutation lock.
                 assert!(append.as_mut().now_or_never().is_none());
-                assert_eq!(f.store.current_rows(CHAT).unwrap(), before);
+                assert_eq!(f.rows(CHAT).unwrap(), before);
                 release.send(()).unwrap();
                 let next = timeout(WAIT, replacing)
                     .await
@@ -147,8 +147,7 @@ async fn tlv5_chat_row_04_the_mounted_append_waits_for_reload_and_refuses_its_ol
                 assert_eq!(status, 409, "{refusal}");
                 assert_eq!(refusal["errorCode"], "STALE_TRANSCRIPT_VIEW");
                 assert!(
-                    f.store
-                        .find_submission_row(CHAT, &next, "synthetic-row-message")
+                    f.submission(&next, "synthetic-row-message")
                         .unwrap()
                         .is_none()
                 );
@@ -158,8 +157,7 @@ async fn tlv5_chat_row_04_the_mounted_append_waits_for_reload_and_refuses_its_ol
             assert_eq!(status, 200, "{body}");
             assert_eq!(body["status"], "appended");
             let stored = f
-                .store
-                .find_submission_row(CHAT, &next_view, "synthetic-row-message")
+                .submission(&next_view, "synthetic-row-message")
                 .unwrap()
                 .unwrap();
             assert_eq!(body["ordinal"], stored.ordinal);

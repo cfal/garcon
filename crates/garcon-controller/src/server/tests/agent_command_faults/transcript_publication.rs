@@ -139,7 +139,7 @@ async fn mounted_replay_reports_a_missing_page_instead_of_subscribing_without_pr
                     [f.view.as_str()],
                 ).unwrap(), 1);
                 drop(db);
-                assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 2);
+                assert_eq!(f.watermark(CHAT).unwrap().ordinal, 2);
 
                 browser.send(request("missing")).await;
                 assert_eq!(browser.next_matching(&replies).await, json!({
@@ -202,8 +202,8 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                 .into_iter()
                 .enumerate()
                 {
-                    f.ledger
-                        .append_chat_row(
+                    f.with_writer(CHAT, || {
+                        f.ledger.append_chat_row(
                             CHAT,
                             AppendChatRowInput {
                                 view_id: &f.view,
@@ -215,7 +215,8 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                                 content: "Synthetic CLI body",
                             },
                         )
-                        .unwrap();
+                    })
+                    .unwrap();
                     let frame = browser.next_matching(&["chat-messages"]).await;
                     assert_eq!(frame["transcriptViewId"], f.view.as_str());
                     assert_eq!(frame["messages"].as_array().unwrap().len(), 1);
@@ -228,7 +229,7 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                     assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline.clone()));
                 }
 
-                let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+                let producer = f.producer().unwrap();
                 producer
                     .sink()
                     .publish(AgentProducerEvent::Rows {
@@ -319,7 +320,7 @@ async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
                 wiring.schedule_chat_task_for_test(CHAT, {
                     let store = f.store.clone();
                     async move {
-                        assert_eq!(store.high_watermark(CHAT).unwrap().ordinal, 1);
+                        assert_eq!(fixture_watermark(&store, CHAT).unwrap().ordinal, 1);
                         checked.send(()).unwrap();
                         Ok(())
                     }
@@ -350,9 +351,17 @@ async fn drains_registered_cli_row_on_both_sockets_before_closing_the_ledger() {
                 });
                 result.unwrap();
                 assert_eq!(observed.get(), 1);
-                assert!(f.store.high_watermark(CHAT).is_err());
             }).await.unwrap();
             f.controller.shutdown().await.unwrap();
+            if f.store.uses_managed_residency() {
+                let error = f.store.capture_chat_key(CHAT).unwrap_err();
+                assert_eq!(
+                    error.downcast_ref(),
+                    Some(&garcon_ledger::store::LedgerAdmissionError::Sealed)
+                );
+            } else {
+                assert!(f.store.high_watermark(CHAT).is_err());
+            }
         })
         .await;
 }

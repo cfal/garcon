@@ -14,7 +14,9 @@ use rusqlite::ffi;
 use super::{CloseOutcome, OpenOutcome};
 use crate::{
     connection_entry::{ConnectionCloseAttempt, ConnectionEntry},
-    connection_setup::{LedgerSynchronous, close_connection, open_connection_observed},
+    connection_setup::{
+        CloseStaging, LedgerSynchronous, close_connection_with_staging, open_connection_observed,
+    },
     errors::{LedgerError, SafeFenceDiagnostic, safe_fence_diagnostic},
     file_stat::stat_size_if_exists,
     sqlite_operations::{QueryFailure, SqliteError, TransactionFailure},
@@ -132,8 +134,8 @@ impl OpenOutcome {
 
 /// Closes `entry` on the calling thread. A refused close returns the entry
 /// with its failure, so the caller keeps it rather than dropping a live handle.
-pub(super) fn close(entry: ConnectionEntry) -> CloseOutcome {
-    match close_connection(entry) {
+pub(super) fn close(entry: ConnectionEntry, staging: CloseStaging) -> CloseOutcome {
+    match close_connection_with_staging(entry, staging) {
         ConnectionCloseAttempt::Closed {
             checkpoint_failure: None,
         } => CloseOutcome::Closed,
@@ -157,7 +159,7 @@ pub(super) fn close(entry: ConnectionEntry) -> CloseOutcome {
 /// still refuses to close is leaked here, for the process to release, and
 /// its failure returned; dropping it would only retry the close and lose it.
 pub(super) fn close_at_shutdown(entry: ConnectionEntry) -> Option<OpenFailure> {
-    match close(entry) {
+    match close(entry, CloseStaging::Preserve) {
         CloseOutcome::CloseFailed { entry, failure } => {
             LOGGER.error(&format!(
                 "Ledger connection left open at shutdown after a failed close: {failure}"

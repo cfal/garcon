@@ -99,12 +99,31 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             assert_eq!(written.chat_name(&id).as_deref(), Some("Synthetic title"));
             assert_eq!(written.snapshot().normal_chat_ids, [id.to_string()]);
 
+            let failed_view = preparation.transcript_store.initialize_current_view(
+                &id,
+                garcon_ledger::store::InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            ).unwrap();
             preparation.compensate().await.unwrap();
             let persisted = ChatRegistry::open(root.path()).await.unwrap();
             let written = SettingsStore::open(workspace, Default::default()).await.unwrap();
             assert!(!persisted.has_chat(&id));
             assert!(written.chat_name(&id).is_none());
             assert!(written.snapshot().normal_chat_ids.is_empty());
+            assert!(!root.path().join(id.as_ref()).join("ledger.sqlite").exists());
+            let fresh = preparation.transcript_store.initialize_current_view(
+                &id,
+                garcon_ledger::store::InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            ).unwrap();
+            assert_ne!(failed_view.view_id, fresh.view_id);
+            preparation.transcript_service.drain_unmanaged_for_shutdown().await.unwrap();
         })
         .await;
 }

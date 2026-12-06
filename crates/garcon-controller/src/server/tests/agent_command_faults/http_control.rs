@@ -13,7 +13,7 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
         .run_until(async {
             let f = Fixture::open(true).await;
             timeout(WAIT, async {
-                let idle_rows = f.store.current_rows(CHAT).unwrap();
+                let idle_rows = f.rows(CHAT).unwrap();
                 let (status, _, idle) = f
                     .http(
                         "POST",
@@ -23,11 +23,11 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
                     .await;
                 assert_eq!(status, 200, "{idle}");
                 assert_eq!(idle["outcome"], "already-idle");
-                assert_eq!(f.store.current_rows(CHAT).unwrap(), idle_rows);
+                assert_eq!(f.rows(CHAT).unwrap(), idle_rows);
                 assert_eq!(f.provider.abort_count.get(), 0);
 
                 let (prior, release_prior) = start_held_run(&f).await;
-                let before_interrupt = f.store.current_rows(CHAT).unwrap().len();
+                let before_interrupt = f.rows(CHAT).unwrap().len();
                 let (status, _, interrupted) = f
                     .http(
                         "POST",
@@ -38,7 +38,7 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
                 assert_eq!(status, 200, "{interrupted}");
                 assert_eq!(interrupted["outcome"], "interrupt-requested");
                 assert_eq!(f.provider.abort_count.get(), 1);
-                let interrupted_rows = f.store.current_rows(CHAT).unwrap();
+                let interrupted_rows = f.rows(CHAT).unwrap();
                 assert_eq!(interrupted_rows.len(), before_interrupt + 1);
                 assert!(matches!(
                     &interrupted_rows.last().unwrap().data,
@@ -66,7 +66,7 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
                 let successor = successor["turnId"].as_str().unwrap();
                 successor_active.await.unwrap();
                 assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(successor));
-                let before_late = f.store.current_rows(CHAT).unwrap();
+                let before_late = f.rows(CHAT).unwrap();
                 let (seen, late_delivered) = oneshot::channel();
                 let seen = Cell::new(Some(seen));
                 let _observed =
@@ -86,7 +86,7 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
                     })));
                 release_prior.send(()).unwrap();
                 late_delivered.await.unwrap();
-                assert_eq!(f.store.current_rows(CHAT).unwrap(), before_late);
+                assert_eq!(f.rows(CHAT).unwrap(), before_late);
                 assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(successor));
                 assert!(f.execution().owns_execution(CHAT));
 
@@ -94,7 +94,7 @@ async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_canno
                 let _idle = idle_once(f.execution(), idle);
                 release_successor.send(()).unwrap();
                 settled.await.unwrap();
-                let rows = f.store.current_rows(CHAT).unwrap();
+                let rows = f.rows(CHAT).unwrap();
                 assert!(matches!(
                     rows.last().unwrap().data,
                     LedgerRowData::RunEnded {

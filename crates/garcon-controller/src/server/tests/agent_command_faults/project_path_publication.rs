@@ -14,6 +14,7 @@ use garcon_interface::{
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
+use garcon_ledger::view_reader::TranscriptViewAdoption;
 
 use super::*;
 
@@ -26,6 +27,7 @@ fn native(path: &Path) -> AgentNativeSessionRef {
 }
 
 fn publish(ledger: &Rc<TranscriptLedgerService>, native_session: AgentNativeSessionRef) {
+    let _pin = ledger.pin_installed_if_managed(CHAT).unwrap();
     let lease = ledger.open_producer(CHAT, AGENT).unwrap();
     lease
         .sink()
@@ -53,6 +55,7 @@ impl AgentProjectPathUpdatePreparation for Relocation {
     }
 
     async fn commit(&self) -> ExecutionOperationResult<()> {
+        let _pin = fixture_writer(&self.store, CHAT)?;
         let row = self.store.current_session(CHAT)?.unwrap();
         let LedgerRowData::Session { detail } = row.data else {
             panic!("expected the authoritative session row");
@@ -169,14 +172,17 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     .set(Some("Native import must not run"));
                 let local = Local::new(previous, &provider);
                 let reopened = Controller::start(restart, Rc::new(local)).await.unwrap();
-                reopened
-                    .chats()
-                    .execution
-                    .runtime
-                    .adoption
-                    .ensure(CHAT, None)
-                    .await
-                    .unwrap();
+                let surface = reopened.chats();
+                let store = &surface.execution.start_commands.transcript_store;
+                let adoption = surface.execution.runtime.adoption.as_ref();
+                if store.uses_managed_residency() {
+                    let key = store.capture_chat_key(CHAT).unwrap();
+                    TranscriptViewAdoption::ensure(adoption, &key, None)
+                        .await
+                        .unwrap();
+                } else {
+                    adoption.ensure_unmanaged(CHAT, None).await.unwrap();
+                }
                 reopened.chats().registry().flush().await.unwrap();
                 let disk = ChatRegistry::open(&workspace).await.unwrap();
                 let authoritative = if matches!(phase, Publication::BeforeCommit) {

@@ -15,7 +15,7 @@ async fn captures_no_steering_target_before_the_chat_has_a_native_session() {
             provider.steering_enabled.set(true);
             provider.steer_available.set(true);
             let f = Fixture::open_using(false, provider).await;
-            f.ledger.open_producer(CHAT, AGENT).unwrap();
+            f.producer().unwrap();
             f.ledger.begin_run(CHAT, Some("synthetic-turn")).unwrap();
             let runner = &f.controller.chats().execution.runtime.turn_runner;
             assert!(

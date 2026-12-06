@@ -1,11 +1,39 @@
 use super::*;
 use crate::store::residency::tests::managed;
 use crate::{
+    connection_setup::CloseStaging,
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft},
     errors::safe_fence_diagnostic,
     sqlite_operations::SqliteError,
     store::InitializeViewInput,
 };
+
+#[tokio::test]
+async fn dropping_a_prospect_after_admission_seals_does_not_start_a_transfer() {
+    for mode in [DrainMode::Reset, DrainMode::Shutdown] {
+        managed(async |_, store| {
+            let prospect = store.reserve_prospective_chat("prospect").await.unwrap();
+            let key = prospect.key().clone();
+            let pin = store.ensure_open_pinned(&key).await.unwrap();
+            let drain = store.begin_ledger_drain(mode).unwrap();
+            drop(prospect);
+            assert_eq!(
+                store.ledger_drain_keys(&drain).unwrap().as_slice(),
+                std::slice::from_ref(&key),
+            );
+            drop(pin);
+            let checkout = store.begin_drain_checkout(&drain, &key).unwrap();
+            let (checkout, entry) = store.take_reserved_writer(checkout).await.unwrap();
+            let opener = store.opener().unwrap();
+            store
+                .close_taken_writer(&opener, key, &checkout, entry, CloseStaging::Preserve)
+                .await
+                .unwrap();
+            store.finish_ledger_drain(drain, Ok(())).unwrap();
+        })
+        .await;
+    }
+}
 
 #[tokio::test]
 async fn passive_checkpoint_failure_does_not_leave_a_close_fence() {

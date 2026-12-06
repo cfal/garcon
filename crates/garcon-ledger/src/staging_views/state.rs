@@ -105,19 +105,28 @@ impl StagingViews {
     }
 
     pub fn abandon(&self, chat_id: &str) {
+        self.abandon_retained_chat(chat_id);
+    }
+
+    pub fn abandon_retained_chat(&self, chat_id: &str) -> bool {
         *self
             .generations
             .borrow_mut()
             .entry(chat_id.into())
             .or_default() += 1;
-        self.active.borrow_mut().shift_remove(chat_id);
+        self.active.borrow_mut().shift_remove(chat_id).is_some()
     }
 
     pub fn abandon_all(&self) {
+        self.abandon_all_retained_chats();
+    }
+
+    pub fn abandon_all_retained_chats(&self) -> HashSet<String> {
         let active = std::mem::take(&mut *self.active.borrow_mut());
-        for (chat_id, _) in active {
-            self.abandon(&chat_id);
+        for chat_id in active.keys() {
+            self.abandon(chat_id);
         }
+        active.into_keys().collect()
     }
 
     pub fn retain(&self, chat_id: &str, view_id: &TranscriptViewId) {

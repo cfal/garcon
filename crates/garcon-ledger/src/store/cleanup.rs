@@ -98,10 +98,8 @@ impl TranscriptLedgerStore {
             let _pending = pending;
             sweep_trash(&root.join(TRASH_DIRECTORY));
         });
-        if result.is_err() {
-            // The legacy caller cannot retain the store when startup fails here.
-            let _ = sweep.await;
-        }
+        // Startup keeps rename admission closed until the sweep removes empty trash.
+        let _ = sweep.await;
         result
     }
 
@@ -140,7 +138,13 @@ impl TranscriptLedgerStore {
                         CheckoutTakeFailure::Other(error) => error,
                     })?;
                 store
-                    .close_taken_writer(&opener, key, &ticket, entry)
+                    .close_taken_writer(
+                        &opener,
+                        key,
+                        &ticket,
+                        entry,
+                        crate::connection_setup::CloseStaging::Preserve,
+                    )
                     .await
                     .map_err(PhysicalRetirementFailure::Close)?;
                 store.staging.abandon(&chat);
@@ -186,6 +190,12 @@ impl TranscriptLedgerStore {
 
     pub(crate) async fn wait_for_trash_removals(&self) {
         self.trash_removals.wait().await;
+    }
+
+    pub(crate) async fn remove_empty_trash_after_shutdown(&self) {
+        let trash =
+            Path::new(&self.state.borrow().connections.root_directory).join(TRASH_DIRECTORY);
+        let _ = tokio::task::spawn_blocking(move || remove_empty_trash(&trash)).await;
     }
 
     fn remove_trash_in_background(&self, target: PathBuf) {
@@ -265,6 +275,18 @@ fn sweep_trash(trash: &Path) {
         for entry in entries.flatten() {
             remove_deleted(&entry.path());
         }
+        remove_empty_trash(trash);
+    }
+}
+
+fn remove_empty_trash(trash: &Path) {
+    if let Err(error) = ignore_missing(fs::remove_dir(trash))
+        && !matches!(
+            error.kind(),
+            io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotADirectory
+        )
+    {
+        LOGGER.warn(&format!("Could not remove empty ledger trash: {error}"));
     }
 }
 
@@ -398,7 +420,7 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("ledger.sqlite"), "old").unwrap();
         sweep_trash(root.path());
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        assert!(!root.path().exists());
     }
 
     #[cfg(unix)]

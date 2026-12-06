@@ -317,7 +317,6 @@ async fn delete_ticket_holds_absence_until_the_rename_and_never_retargets_waiter
     .await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn transient_probe_failure_is_not_absence_or_a_persistent_open_fence() {
     managed(async |root, store| {

@@ -902,6 +902,10 @@ impl DirectInputPreparation for StartPreparation {
             self.chats.flush().await?;
         }
         match self.ledger_custody.get() {
+            StartLedgerCustody::Unowned if self.registered.get() => {
+                self.transcript_service.close_producer(id)?;
+                self.transcript_store.delete_chat_unmanaged(id)?;
+            }
             StartLedgerCustody::Unowned => {}
             StartLedgerCustody::Seed => {
                 if let Some(target) = &self.target {

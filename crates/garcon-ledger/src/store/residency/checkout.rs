@@ -1,4 +1,4 @@
-use std::marker::PhantomData;
+use std::{collections::HashSet, marker::PhantomData};
 
 use crate::{
     blocking_store::CloseOutcome, connection_entry::ConnectionCloseAttempt, errors::LedgerError,
@@ -85,7 +85,14 @@ pub(in crate::store) enum DrainMode {
 pub(in crate::store) struct DrainTicket {
     mode: DrainMode,
     serial: u64,
+    cleanup_chats: HashSet<String>,
     _loop_local: PhantomData<Rc<()>>,
+}
+
+impl DrainTicket {
+    pub(in crate::store) fn cleans_staging(&self, key: &LedgerKey) -> bool {
+        self.cleanup_chats.contains(key.chat_id())
+    }
 }
 
 impl Slot {
@@ -644,6 +651,7 @@ impl TranscriptLedgerStore {
         }
         let serial = residency.next_serial();
         residency.drain = Drain::Running { serial, mode };
+        let cleanup_chats = self.staging.abandon_all_retained_chats();
         if mode == DrainMode::Shutdown {
             residency.opener.seal();
         }
@@ -651,6 +659,7 @@ impl TranscriptLedgerStore {
         Ok(DrainTicket {
             mode,
             serial,
+            cleanup_chats,
             _loop_local: PhantomData,
         })
     }
