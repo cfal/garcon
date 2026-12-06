@@ -4,6 +4,7 @@ use super::{
     Admission, CheckoutReason, LedgerKey, LedgerResult, Registration, TranscriptLedgerStore,
     validate_chat_directory_name,
 };
+use crate::connection_setup::CloseStaging;
 use crate::store::{LOGGER, StoreState};
 
 #[must_use = "the provisional chat key is live only while reserved or registered"]
@@ -34,12 +35,16 @@ impl Drop for ProspectiveLedger {
         if slot.registration != Registration::Prospective {
             return;
         }
+        // A later drain joins this close instead of taking its writer.
+        let staging = CloseStaging::for_retained(
+            !slot.deleting && self.store.staging.abandon_retained_chat(self.key.chat_id()),
+        );
         slot.registration = Registration::Releasing;
         residency.signal();
         let store = self.store.clone();
         let key = self.key.clone();
         self.store.lifecycle_tasks().spawn_local(async move {
-            store.release_prospect(key).await;
+            store.release_prospect(key, staging).await;
         });
     }
 }
@@ -87,8 +92,8 @@ impl TranscriptLedgerStore {
         }
     }
 
-    async fn release_prospect(&self, key: LedgerKey) {
-        let result = self.close_prospect(&key).await;
+    async fn release_prospect(&self, key: LedgerKey, staging: CloseStaging) {
+        let result = self.close_prospect(&key, staging).await;
         let chat_id = key.chat_id.as_ref();
         let mut state = self.state.borrow_mut();
         let StoreState {
@@ -119,7 +124,7 @@ impl TranscriptLedgerStore {
         residency.signal();
     }
 
-    async fn close_prospect(&self, key: &LedgerKey) -> LedgerResult<()> {
+    async fn close_prospect(&self, key: &LedgerKey, staging: CloseStaging) -> LedgerResult<()> {
         let opener = self.opener()?;
         let ticket = loop {
             let changed = {
@@ -158,7 +163,12 @@ impl TranscriptLedgerStore {
             }
         };
         let outcome = match entry {
-            Some(entry) => Some(opener.close_off_loop(key.clone(), entry).outcome().await),
+            Some(entry) => Some(
+                opener
+                    .close_with_staging_off_loop(key.clone(), entry, staging)
+                    .outcome()
+                    .await,
+            ),
             None => None,
         };
         self.finish_close(&ticket, outcome)

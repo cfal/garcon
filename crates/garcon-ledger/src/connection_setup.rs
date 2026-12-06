@@ -511,6 +511,16 @@ pub(crate) enum CloseStaging {
     DiscardAbandoned,
 }
 
+impl CloseStaging {
+    pub(crate) fn for_retained(had_retained: bool) -> Self {
+        if had_retained {
+            Self::DiscardAbandoned
+        } else {
+            Self::Preserve
+        }
+    }
+}
+
 pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
     close_connection_with_staging(entry, CloseStaging::Preserve)
 }

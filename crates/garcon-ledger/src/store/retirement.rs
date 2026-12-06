@@ -68,7 +68,7 @@ impl TranscriptLedgerStore {
     pub(crate) async fn close_managed_chat(self: &Rc<Self>, key: &LedgerKey) -> LedgerResult<()> {
         let opener = self.opener()?;
         let ticket = self.begin_checkout(key, CheckoutReason::Close)?;
-        let staging = staging_for_close(self.staging.abandon_retained_chat(key.chat_id()));
+        let staging = CloseStaging::for_retained(self.staging.abandon_retained_chat(key.chat_id()));
         self.retire_writer(opener, key.clone(), ticket, staging)
             .await
     }
@@ -223,7 +223,7 @@ impl TranscriptLedgerStore {
                                 WriterDrainFailure::Unlocalized(error)
                             }
                         })?;
-                let staging = staging_for_close(drain.cleans_staging(&key));
+                let staging = CloseStaging::for_retained(drain.cleans_staging(&key));
                 self.close_taken_writer(opener, key.clone(), &ticket, entry, staging)
                     .await
                     .map_err(WriterDrainFailure::Close)
@@ -294,14 +294,6 @@ impl TranscriptLedgerStore {
     }
 }
 
-fn staging_for_close(had_retained: bool) -> CloseStaging {
-    if had_retained {
-        CloseStaging::DiscardAbandoned
-    } else {
-        CloseStaging::Preserve
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,7 +307,12 @@ mod tests {
         };
         tokio::task::LocalSet::new()
             .run_until(async {
-                for mode in [None, Some(DrainMode::Reset), Some(DrainMode::Shutdown)] {
+                for (mode, prospective) in [
+                    (None, false),
+                    (Some(DrainMode::Reset), false),
+                    (Some(DrainMode::Shutdown), false),
+                    (Some(DrainMode::Shutdown), true),
+                ] {
                     let root = tempfile::tempdir().unwrap();
                     let store = Rc::new(
                         TranscriptLedgerStore::new_managed(
@@ -325,7 +322,15 @@ mod tests {
                         .unwrap(),
                     );
                     let chat = "retiring";
-                    let key = store.register_chat_key(chat).unwrap();
+                    let prospect = if prospective {
+                        Some(store.reserve_prospective_chat(chat).await.unwrap())
+                    } else {
+                        None
+                    };
+                    let key = match &prospect {
+                        Some(prospect) => prospect.key().clone(),
+                        None => store.register_chat_key(chat).unwrap(),
+                    };
                     let pin = store.ensure_open_pinned(&key).await.unwrap();
                     let row = LedgerRowDraft {
                         at: "2026-01-01T00:00:00.000Z".into(),
@@ -360,6 +365,7 @@ mod tests {
                         .await
                         .unwrap();
                     let pin = store.pin_installed(&key).unwrap();
+                    drop(prospect);
                     let mut closing = std::pin::pin!(async {
                         match mode {
                             None => store.close_managed_chat(&key).await,
