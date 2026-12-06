@@ -93,16 +93,16 @@ async fn the_next_owner_can_install_a_consumer_after_the_first_registration_drop
         Rc::new(RemoteSessions::default()),
         Rc::new(create_logger("fixture")),
     );
-    let consumer = || Rc::new(FixtureConsumer(Rc::new(create_logger("fixture"))));
+    let consumer = || Rc::new(fixture::FixtureConsumer(Rc::new(create_logger("fixture"))));
     let off = producers.install_remote_consumer(consumer()).unwrap();
-    assert!(producers.consumer.borrow().is_some());
+    assert!(producers.consumer.current().is_some());
     off();
-    assert!(producers.consumer.borrow().is_none());
+    assert!(producers.consumer.current().is_none());
     let second = producers.install_remote_consumer(consumer()).unwrap();
     off();
-    assert!(producers.consumer.borrow().is_some());
+    assert!(producers.consumer.current().is_some());
     second();
-    assert!(producers.consumer.borrow().is_none());
+    assert!(producers.consumer.current().is_none());
 }
 
 #[tokio::test]
@@ -130,7 +130,6 @@ async fn lost_launch_stop_claims_a_reconnect_waiter_before_the_replacement_sessi
                 acknowledged: Cell::new(0),
                 unsettled: RefCell::default(),
                 resume: RefCell::default(),
-                test_gap_reported: Cell::new(false),
             };
             sessions.set_backing(RpcLane::Primary, Some(current.backing.clone()));
             sessions.set_availability(ExecutorAvailability::Ready);
