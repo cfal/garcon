@@ -12,15 +12,12 @@ impl ShareRendering for Rendering {
     async fn render_share_snapshot(
         &self,
         header: ShareSnapshotHeader,
-        _: u64,
-        _: Vec<StoredLedgerRow>,
-        _: Option<&CancellationToken>,
+        content_start: u64,
+        render: RenderShareRows,
+        signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<RenderedShareSnapshot> {
-        Ok(RenderedShareSnapshot {
-            header,
-            snapshot: b"synthetic snapshot".to_vec(),
-            text: b"synthetic text".to_vec(),
-        })
+        let stop = CancellationToken::new();
+        Ok(render(header, content_start, signal.unwrap_or(&stop))?)
     }
 
     async fn upgrade_share_snapshot(
@@ -53,7 +50,15 @@ async fn share_revoke_reports_presence_under_the_chat_lock_and_drains_on_close()
     let index_path = store.index_path();
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut publish_hold = hold_rename(&index_path, 0);
-        let mut publish = pin!(store.publish(CHAT, publication, vec![], None));
+        let render: RenderShareRows = Box::new(|header, start, _| {
+            assert_eq!(start, 1);
+            Ok(RenderedShareSnapshot {
+                header,
+                snapshot: b"synthetic snapshot".to_vec(),
+                text: b"synthetic text".to_vec(),
+            })
+        });
+        let mut publish = pin!(store.publish(CHAT, publication, render, None));
         let (absent, ()) = tokio::join!(
             biased;
             store.revoke_share_by_chat_id(CHAT),

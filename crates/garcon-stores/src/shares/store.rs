@@ -12,7 +12,6 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::{
     KeyedLock,
     domain_error::DomainError,
-    event_loop::microtask_hop,
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, ScopedLogger, create_logger},
     stored_json::parse_stored_json,
@@ -23,7 +22,6 @@ use garcon_js::{
     clock::{Clock, SystemClock},
     utf16,
 };
-use garcon_ledger::codec::StoredLedgerRow;
 use indexmap::IndexMap;
 use serde::Serialize;
 use tokio::{fs, io::AsyncReadExt};
@@ -330,7 +328,7 @@ impl ShareStore {
         &self,
         chat_id: &str,
         publication: SharePublication,
-        rows: Vec<StoredLedgerRow>,
+        render: RenderShareRows,
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<ShareIndexEntry> {
         {
@@ -358,7 +356,7 @@ impl ShareStore {
                         .render_share_snapshot(
                             publication.header(token.clone()),
                             start,
-                            rows,
+                            render,
                             signal,
                         )
                         .await?;
@@ -517,8 +515,6 @@ impl ShareStore {
                 self.state.borrow().available()?;
                 let token = self.state.borrow().chats.get(chat_id).cloned();
                 let Some(token) = token else {
-                    // The original awaits even an empty revocation before releasing the chat lock.
-                    microtask_hop().await;
                     return Ok(false);
                 };
                 self.commit(|index| {
