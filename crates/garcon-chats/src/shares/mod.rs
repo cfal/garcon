@@ -52,7 +52,7 @@ pub fn render_share_rows(rows: Vec<StoredLedgerRow>) -> RenderShareRows {
     })
 }
 
-fn render_stored_share(
+pub(super) fn render_stored_share(
     mut header: ShareSnapshotHeader,
     content_start: u64,
     rows: Vec<StoredLedgerRow>,
