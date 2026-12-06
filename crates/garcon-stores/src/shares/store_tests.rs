@@ -101,7 +101,8 @@ async fn share_revoke_reports_presence_under_the_chat_lock_and_drains_on_close()
         assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
         assert!(!store.artifact(&entry.share_token, "txt").exists());
         assert!(!store.artifact(&entry.share_token, "ndjson").exists());
-        let index: Value = serde_json::from_slice(&fs::read(&index_path).await.unwrap()).unwrap();
+        let index: Value =
+            garcon_js::json::from_slice(&fs::read(&index_path).await.unwrap()).unwrap();
         assert_eq!(index, json!({"version": 2, "shares": {}}));
     })
     .await
