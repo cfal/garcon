@@ -590,10 +590,12 @@ describe('sidebar search interactions', () => {
 				'[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]',
 			),
 		);
-		expect(items.slice(0, 7).map((item) => item.textContent?.trim())).toEqual([
+		const labels = items.map((item) => item.textContent?.trim());
+		expect(labels.slice(0, 6)).toEqual([
 			'Unread', 'Active', 'Tile working chats', 'Mark all as read',
-			'Manual', 'Recent activity', 'Sidebar display',
+			'Manual', 'Recent activity',
 		]);
+		expect(labels.indexOf('Sidebar display')).toBe(labels.indexOf('Settings') + 1);
 		expect(screen.getByRole('menuitemradio', { name: 'Manual' })).toBeTruthy();
 		expect(screen.getByRole('menuitemradio', { name: 'Recent activity' })).toBeTruthy();
 		expect(screen.queryByRole('menuitemradio', { name: 'Project' })).toBeNull();
@@ -777,7 +779,7 @@ describe('sidebar search interactions', () => {
 			expect(screen.getByRole('menu')).toBeTruthy();
 		});
 
-		expect(document.querySelectorAll('[data-slot="dropdown-menu-separator"]')).toHaveLength(4);
+		expect(document.querySelectorAll('[data-slot="dropdown-menu-separator"]')).toHaveLength(3);
 	});
 
 	it('renders sidebar pill searches and clears a non-matching active search banner', async () => {

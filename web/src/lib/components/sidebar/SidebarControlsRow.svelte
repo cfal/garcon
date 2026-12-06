@@ -200,11 +200,6 @@
 					</DropdownMenuRadioGroup>
 				</DropdownMenuGroup>
 				<DropdownMenuSeparator />
-				<DropdownMenuItem onclick={showDisplay}>
-					<Settings class="h-3.5 w-3.5" />
-					{m.sidebar_display_title()}
-				</DropdownMenuItem>
-				<DropdownMenuSeparator />
 				<DropdownMenuCheckboxItem
 					checked={chatListAutohide}
 					disabled={!chatListAutohideAvailable}
@@ -240,6 +235,10 @@
 				<DropdownMenuItem onclick={onShowSettings}>
 					<Settings class="h-3.5 w-3.5" />
 					{m.settings_title()}
+				</DropdownMenuItem>
+				<DropdownMenuItem onclick={showDisplay}>
+					<Settings class="h-3.5 w-3.5" />
+					{m.sidebar_display_title()}
 				</DropdownMenuItem>
 				<NativeServerChooserItem />
 				<NativeTitlebarItem />
