@@ -1,8 +1,5 @@
 //! Client-side publication, resumption, and launch settlement for the worker relay.
 
-#[cfg(any(test, feature = "test-support"))]
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -102,8 +99,6 @@ struct Binding {
     acknowledged: Cell<u64>,
     unsettled: RefCell<IndexMap<String, Rc<UnsettledLaunch>>>,
     resume: RefCell<Option<ResumeReport>>,
-    #[cfg(any(test, feature = "test-support"))]
-    test_gap_reported: Cell<bool>,
 }
 
 impl Binding {
@@ -140,15 +135,39 @@ impl Binding {
     }
 }
 
+#[derive(Default)]
+struct ConsumerSlot {
+    installed: RefCell<Option<Rc<dyn RemoteProducerConsumer>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    fixture: std::cell::OnceCell<Rc<fixture::FixtureObservation>>,
+}
+
+impl ConsumerSlot {
+    fn current(&self) -> Option<Rc<dyn RemoteProducerConsumer>> {
+        let consumer = self.installed.borrow().clone();
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(fixture) = self.fixture.get() {
+            return fixture.select(consumer);
+        }
+        consumer
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn subscribe_fixture(_: &RemoteProducers, _: Rc<ProducerListener>) -> Box<dyn Fn()> {
+        unreachable!("remote producers require a settlement consumer")
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod fixture;
+
 pub(super) struct RemoteProducers {
     weak: Weak<Self>,
     integration_id: String,
     sessions: Rc<RemoteSessions>,
     logger: Rc<dyn Logger>,
     bindings: RefCell<IndexMap<String, Rc<Binding>>>,
-    consumer: RefCell<Option<Rc<dyn RemoteProducerConsumer>>>,
-    #[cfg(any(test, feature = "test-support"))]
-    test_listeners: ListenerSet<ProducerListener>,
+    consumer: ConsumerSlot,
     ack: RefCell<Option<CancellationToken>>,
 }
 
@@ -164,16 +183,9 @@ impl RemoteProducers {
             sessions,
             logger,
             bindings: RefCell::default(),
-            consumer: RefCell::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            test_listeners: ListenerSet::default(),
+            consumer: ConsumerSlot::default(),
             ack: RefCell::default(),
         })
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn subscribe_for_test(&self, listener: Rc<ProducerListener>) -> Subscription {
-        self.test_listeners.subscribe_unique(listener)
     }
 
     pub fn retire(&self) {
@@ -236,8 +248,6 @@ impl RemoteProducers {
             acknowledged: Cell::new(0),
             unsettled: RefCell::default(),
             resume: RefCell::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            test_gap_reported: Cell::new(false),
         });
         let displaced = self
             .bindings
@@ -606,7 +616,7 @@ impl RemoteProducers {
         {
             return Ok(());
         }
-        let consumer = self.consumer.borrow().clone();
+        let consumer = self.consumer.current();
         let Some(consumer) = consumer else {
             state.retire_ingress(BindingIngress::Draining);
             return Ok(());
@@ -617,21 +627,9 @@ impl RemoteProducers {
         };
         let producer = self.weak.clone();
         let weak_state = Rc::downgrade(&state);
-        #[cfg(any(test, feature = "test-support"))]
-        let observed = self
-            .test_listeners
-            .iter_live()
-            .next()
-            .map(|_| (frame.event.map(str::to_owned), missing_before.is_some()));
         let receipt = RemoteProducerReceipt::new(state.lifetime.clone(), move |settlement| {
             if let Some((producer, state)) = producer.upgrade().zip(weak_state.upgrade()) {
-                producer.complete(
-                    &state,
-                    seq,
-                    settlement,
-                    #[cfg(any(test, feature = "test-support"))]
-                    observed,
-                );
+                producer.complete(&state, seq, settlement);
             }
         });
         let frame = RemoteProducerFrame {
@@ -667,13 +665,7 @@ impl RemoteProducers {
         state.ingress.get() == BindingIngress::Open && self.is_current(state)
     }
 
-    fn complete(
-        &self,
-        state: &Rc<Binding>,
-        seq: u64,
-        result: RemoteProducerSettlement,
-        #[cfg(any(test, feature = "test-support"))] observed: Option<(Option<String>, bool)>,
-    ) {
+    fn complete(&self, state: &Rc<Binding>, seq: u64, result: RemoteProducerSettlement) {
         if !self.is_current(state) {
             return;
         }
@@ -684,10 +676,6 @@ impl RemoteProducers {
         );
         if let Some(run) = &result.finished_launch {
             state.forget_launch(run);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some((raw, had_gap)) = observed {
-            self.observe_settlement(state, raw.as_deref(), had_gap, &result);
         }
         if result.disposition == RemoteProducerDisposition::Failed {
             self.retire_failed(
@@ -722,9 +710,7 @@ impl RemoteProducers {
             }
             BindingFailure::Publication(error) => error,
         };
-        #[cfg(any(test, feature = "test-support"))]
-        let observed = error.clone();
-        let consumer = self.consumer.borrow().clone();
+        let consumer = self.consumer.current();
         if let Some(consumer) = consumer {
             if overloaded {
                 consumer.binding_lost(state.reference.clone(), error);
@@ -732,13 +718,6 @@ impl RemoteProducers {
                 consumer.binding_failed(state.reference.clone(), error);
             }
         }
-        #[cfg(any(test, feature = "test-support"))]
-        self.observe_event(
-            state,
-            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::PublicationFailed {
-                error: observed,
-            }),
-        );
     }
 
     fn request_close(&self, state: &Binding) {
@@ -840,67 +819,9 @@ impl RemoteProducers {
             binding: state.reference.clone(),
             event,
         };
-        let consumer = self.consumer.borrow().clone();
-        #[cfg(not(any(test, feature = "test-support")))]
-        if let Some(consumer) = consumer {
+        if let Some(consumer) = self.consumer.current() {
             consumer.notify(notification);
         }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            if let Some(consumer) = consumer {
-                consumer.notify(notification.clone());
-            }
-            self.notify_test_listeners(state, notification);
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn notify_test_listeners(&self, state: &Binding, notification: AgentProducerNotification) {
-        self.test_listeners.iter_live().for_each(|listener| {
-            if let Err(error) = listener(notification.clone()) {
-                let reason = failure_reason(Failure::Error(error.as_ref()));
-                self.logger.error(&format!(
-                    "Executor producer listener failed ({}, binding={}): {reason}",
-                    self.integration_id, state.reference.id
-                ));
-            }
-        });
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn observe_settlement(
-        &self,
-        state: &Binding,
-        raw: Option<&str>,
-        had_gap: bool,
-        settlement: &RemoteProducerSettlement,
-    ) {
-        use AgentProducerNotificationEvent::Control;
-        use RemoteProducerDisposition::{Failed, Gap};
-        if (had_gap && settlement.preceding_gap_registered || settlement.disposition == Gap)
-            && !state.test_gap_reported.replace(true)
-        {
-            self.observe_event(state, Control(AgentProducerControlEvent::PublicationGap));
-        }
-        if !matches!(settlement.disposition, Failed | Gap)
-            && let Ok(event) =
-                garcon_js::json::from_str_in_transcript_envelope::<Opaque>(raw.unwrap_or("null"))
-            && let Ok(event) = decode_event(&event, &state.reference.scope)
-        {
-            state.test_gap_reported.set(false);
-            self.observe_event(state, event);
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn observe_event(&self, state: &Binding, event: AgentProducerNotificationEvent) {
-        self.notify_test_listeners(
-            state,
-            AgentProducerNotification {
-                binding: state.reference.clone(),
-                event,
-            },
-        );
     }
 
     fn schedule_acknowledgement(&self) {
@@ -983,17 +904,14 @@ impl AgentProducers for RemoteProducers {
 
     #[cfg(feature = "test-support")]
     fn install_fixture_consumer(&self) {
-        let mut installed = self.consumer.borrow_mut();
-        if installed.is_none() {
-            *installed = Some(Rc::new(FixtureConsumer(self.logger.clone())));
-        }
+        self.consumer.install_fixture(self.logger.clone());
     }
 
     fn install_remote_consumer(
         &self,
         consumer: Rc<dyn RemoteProducerConsumer>,
     ) -> Option<Box<dyn Fn()>> {
-        let mut installed = self.consumer.borrow_mut();
+        let mut installed = self.consumer.installed.borrow_mut();
         assert!(
             installed.is_none(),
             "executor integration has two producer consumers"
@@ -1003,7 +921,7 @@ impl AgentProducers for RemoteProducers {
         let producers = self.weak.clone();
         Some(Box::new(move || {
             if let Some(producers) = producers.upgrade() {
-                let mut installed = producers.consumer.borrow_mut();
+                let mut installed = producers.consumer.installed.borrow_mut();
                 if installed
                     .as_ref()
                     .is_some_and(|consumer| Rc::downgrade(consumer).ptr_eq(&current))
@@ -1015,48 +933,8 @@ impl AgentProducers for RemoteProducers {
     }
 
     fn subscribe(&self, listener: Rc<ProducerListener>) -> Box<dyn Fn()> {
-        #[cfg(any(test, feature = "test-support"))]
-        return self.subscribe_for_test(listener).into_unsubscribe();
-        #[cfg(not(any(test, feature = "test-support")))]
-        {
-            let _ = listener;
-            unreachable!("remote producers require a settlement consumer")
-        }
+        ConsumerSlot::subscribe_fixture(self, listener)
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) struct FixtureConsumer(pub(super) Rc<dyn Logger>);
-
-#[cfg(any(test, feature = "test-support"))]
-impl RemoteProducerConsumer for FixtureConsumer {
-    fn try_offer(
-        &self,
-        frame: RemoteProducerFrame<'_>,
-        receipt: RemoteProducerReceipt,
-    ) -> Result<(), (RemoteProducerOfferRefusal, RemoteProducerReceipt)> {
-        let event = decode_remote_event(&frame, self.0.as_ref());
-        let (disposition, failure) = match &event {
-            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::PublicationGap) => {
-                (RemoteProducerDisposition::Gap, None)
-            }
-            AgentProducerNotificationEvent::Control(
-                AgentProducerControlEvent::PublicationFailed { error },
-            ) => (RemoteProducerDisposition::Failed, Some(error.clone())),
-            _ => (RemoteProducerDisposition::NoOp, None),
-        };
-        receipt.settle(RemoteProducerSettlement {
-            disposition,
-            preceding_gap_registered: frame.missing_before.is_some(),
-            finished_launch: finished_launch(&event),
-            failure,
-        });
-        Ok(())
-    }
-
-    fn binding_failed(&self, _: AgentProducerBinding, _: AgentRunFailureDetail) {}
-
-    fn notify(&self, _: AgentProducerNotification) {}
 }
 
 fn launch_options(options: Option<ExecutorCallOptions>) -> HeldCallOptions {

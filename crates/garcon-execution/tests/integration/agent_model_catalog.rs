@@ -9,7 +9,7 @@ use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     errors::error_metadata,
     executor_disconnect::ExecutorSessionLostError,
-    log::create_logger,
+    log::{Logger, create_logger},
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
@@ -44,7 +44,10 @@ use garcon_js::{Number, clock::ManualClock, json::Opaque};
 use indexmap::IndexMap;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::{sync::oneshot, task::LocalSet};
+use tokio::{
+    sync::{Notify, oneshot},
+    task::LocalSet,
+};
 use tokio_util::sync::CancellationToken;
 
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
@@ -597,6 +600,180 @@ async fn an_old_catalog_failure_cannot_evict_a_replacement() {
         trace["values"],
         json!([["agent-2", 2000], "Old executor unavailable", true])
     );
+}
+
+#[derive(Default)]
+struct Rejections {
+    errors: RefCell<Vec<String>>,
+    reported: Notify,
+}
+
+impl Logger for Rejections {
+    fn debug(&self, _: &str) {}
+    fn info(&self, _: &str) {}
+    fn warn(&self, _: &str) {}
+    fn error(&self, message: &str) {
+        self.errors.borrow_mut().push(message.to_owned());
+        self.reported.notify_one();
+    }
+}
+
+#[derive(Default)]
+struct PanickingCatalog {
+    calls: Cell<usize>,
+    release: RefCell<Option<oneshot::Receiver<()>>>,
+}
+
+impl PanickingCatalog {
+    fn held() -> (Rc<Self>, oneshot::Sender<()>) {
+        let (release, held) = oneshot::channel();
+        (
+            Rc::new(Self {
+                calls: Cell::new(0),
+                release: RefCell::new(Some(held)),
+            }),
+            release,
+        )
+    }
+}
+
+#[async_trait(?Send)]
+impl ModelCatalog for PanickingCatalog {
+    async fn get_agent_catalog_entries(
+        &self,
+        _: &str,
+        _: Option<&[String]>,
+    ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+        let calls = self.calls.get() + 1;
+        self.calls.set(calls);
+        if calls == 1 {
+            let release = self.release.take();
+            if let Some(held) = release {
+                held.await.unwrap();
+            }
+            panic!("synthetic catalog unwind");
+        }
+        Ok(vec![agent(&format!("agent-{calls}"))])
+    }
+
+    fn get_catalog(&self, _: &str) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
+        Ok(Vec::new())
+    }
+}
+
+const CATALOG_PANIC: &str = "model_catalog.load panicked: synthetic catalog unwind";
+
+fn panic_cache(logger: Rc<Rejections>) -> Rc<ModelCatalogResponseCache> {
+    Rc::new(ModelCatalogResponseCache::new(
+        Rc::new(ManualClock::new(2_000)),
+        Rc::new(install_unhandled_rejection_policy(logger)),
+    ))
+}
+
+#[tokio::test]
+async fn a_panic_in_the_inline_catalog_poll_reports_and_allows_retry() {
+    LocalSet::new()
+        .run_until(async {
+            let log = Rc::new(Rejections::default());
+            let cache = panic_cache(log.clone());
+            let ports = Rc::new(PanickingCatalog::default());
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let mut first = Box::pin(read());
+            assert!(futures::poll!(first.as_mut()).is_pending());
+            assert_eq!(ports.calls.get(), 1, "the first provider poll is eager");
+            assert_eq!(first.await.unwrap_err().to_string(), CATALOG_PANIC);
+            let retried = read()
+                .await
+                .expect("the inline panic must not poison the retry");
+            assert_eq!(retried.body.catalog.agents[0].id, "agent-2");
+            assert!(log.errors.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panic_in_the_delayed_catalog_poll_settles_active_waiters_and_allows_retry() {
+    LocalSet::new()
+        .run_until(async {
+            let log = Rc::new(Rejections::default());
+            let cache = panic_cache(log.clone());
+            let (ports, release) = PanickingCatalog::held();
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let mut first = Box::pin(read());
+            let mut second = Box::pin(read());
+            let mut abandoned = Box::pin(read());
+            for waiter in [&mut first, &mut second, &mut abandoned] {
+                assert!(futures::poll!(waiter.as_mut()).is_pending());
+            }
+            assert_eq!(ports.calls.get(), 1);
+            drop(abandoned);
+            release.send(()).unwrap();
+            let first = first.await.unwrap_err();
+            let second = second.await.unwrap_err();
+            assert_eq!(first.to_string(), CATALOG_PANIC);
+            assert!(std::ptr::eq(first.as_error(), second.as_error()));
+            let retried = read()
+                .await
+                .expect("the resumed panic must not poison the retry");
+            assert_eq!(retried.body.catalog.agents[0].id, "agent-2");
+            assert!(log.errors.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_catalog_panic_after_every_waiter_drops_reports_one_unhandled_rejection() {
+    LocalSet::new()
+        .run_until(async {
+            let log = Rc::new(Rejections::default());
+            let cache = panic_cache(log.clone());
+            let (ports, release) = PanickingCatalog::held();
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let mut waiter = Box::pin(read());
+            assert!(futures::poll!(waiter.as_mut()).is_pending());
+            drop(waiter);
+            release.send(()).unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(1), log.reported.notified())
+                .await
+                .unwrap();
+            assert_eq!(
+                *log.errors.borrow(),
+                [format!("unhandled rejection (non-fatal): {CATALOG_PANIC}")]
+            );
+            assert_eq!(read().await.unwrap().body.catalog.agents[0].id, "agent-2");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_stale_catalog_panic_cannot_evict_a_replacement_entry() {
+    LocalSet::new()
+        .run_until(async {
+            for cleared in [true, false] {
+                let cache = panic_cache(Rc::new(Rejections::default()));
+                let (ports, release) = PanickingCatalog::held();
+                let read =
+                    |instance| cache.get_snapshot(ports.clone(), Some(REMOTE), Some(instance));
+                let mut old = Box::pin(read("initial"));
+                assert!(futures::poll!(old.as_mut()).is_pending());
+                let instance = if cleared {
+                    cache.clear(Some(REMOTE));
+                    "initial"
+                } else {
+                    "replacement"
+                };
+                let replacement = read(instance).await.unwrap();
+                release.send(()).unwrap();
+                assert_eq!(old.await.unwrap_err().to_string(), CATALOG_PANIC);
+                let current = read(instance).await.unwrap();
+                assert!(
+                    Rc::ptr_eq(&current, &replacement),
+                    "stale settlement evicted the replacement (cleared={cleared})"
+                );
+                assert_eq!(ports.calls.get(), 2);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
