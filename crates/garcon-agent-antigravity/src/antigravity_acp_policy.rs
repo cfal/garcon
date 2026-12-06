@@ -5,6 +5,7 @@ use std::rc::Rc;
 use garcon_agents_common::{
     acp::{
         client::AcpClient,
+        config_options::{config_option_choices, config_option_value, find_config_option},
         errors::AcpRpcError,
         policy::{
             AcpAgentPolicy, AcpPrompt, AcpSessionConfigurationContext, AcpSessionStatePatch,
@@ -189,8 +190,8 @@ pub(crate) async fn apply_model_selection(
         .and_then(|models| models.get("currentModelId"))
         .and_then(Value::as_str);
     let current_family = config_options
-        .and_then(|options| select_option(options, MODEL_OPTION))
-        .and_then(current_value)
+        .and_then(|options| find_config_option(options, MODEL_OPTION))
+        .and_then(config_option_value)
         .or_else(|| current_model_id.map(|id| split_model_effort(id).0));
     let model = model.filter(|model| !model.is_empty()).or_else(|| {
         (thinking_mode != ThinkingMode::None)
@@ -202,16 +203,16 @@ pub(crate) async fn apply_model_selection(
     };
     let target = model_target(model, thinking_mode);
     if let Some(options) = config_options
-        && select_option(options, MODEL_OPTION)
-            .is_some_and(|option| offered_values(option).contains(&target.family))
+        && find_config_option(options, MODEL_OPTION)
+            .is_some_and(|option| config_option_choices(option).contains(&target.family))
     {
         let options =
             apply_family_and_effort(client, session_id, options, target, record_options).await?;
         let applied = native_model_id(
-            select_option(&options, MODEL_OPTION)
-                .and_then(current_value)
+            find_config_option(&options, MODEL_OPTION)
+                .and_then(config_option_value)
                 .unwrap_or(target.family),
-            select_option(&options, THOUGHT_LEVEL_OPTION).and_then(current_value),
+            find_config_option(&options, THOUGHT_LEVEL_OPTION).and_then(config_option_value),
         );
         let mut updated = models
             .and_then(Value::as_object)
@@ -246,19 +247,21 @@ async fn apply_family_and_effort(
     record_options: &dyn Fn(&Value),
 ) -> ExecutorResult<Value> {
     let mut options = options.clone();
-    if select_option(&options, MODEL_OPTION).and_then(current_value) != Some(target.family) {
+    if find_config_option(&options, MODEL_OPTION).and_then(config_option_value)
+        != Some(target.family)
+    {
         options = set_confirmed_option(client, session_id, MODEL_OPTION, target.family).await?;
         // A failed level write must not leave the session recorded on the previous family.
         record_options(&options);
     }
-    let Some(thought_level) = select_option(&options, THOUGHT_LEVEL_OPTION) else {
+    let Some(thought_level) = find_config_option(&options, THOUGHT_LEVEL_OPTION) else {
         return Ok(options);
     };
-    let offered = offered_values(thought_level);
+    let offered = config_option_choices(thought_level);
     let Some(level) = closest_offered_effort(target.requested_effort(), &offered) else {
         return Ok(options);
     };
-    if current_value(thought_level) == Some(level) {
+    if config_option_value(thought_level) == Some(level) {
         return Ok(options);
     }
     let level = level.to_owned();
@@ -271,12 +274,8 @@ async fn set_confirmed_option(
     id: &str,
     value: &str,
 ) -> ExecutorResult<Value> {
-    let result = client
-        .set_session_config_option(session_id, id, value)
-        .await?;
-    let options = result.get("configOptions").cloned().unwrap_or(Value::Null);
-    let applied = select_option(&options, id).and_then(current_value);
-    if applied != Some(value) {
+    let options = set_option(client, session_id, id, value).await?;
+    if find_config_option(&options, id).and_then(config_option_value) != Some(value) {
         return Err(integration_error(
             Code::PROVIDER_FAILURE,
             format!("Antigravity did not apply {value} for the {id} option."),
@@ -285,59 +284,38 @@ async fn set_confirmed_option(
     Ok(options)
 }
 
+async fn set_option(
+    client: &AcpClient,
+    session_id: &str,
+    id: &str,
+    value: &str,
+) -> ExecutorResult<Value> {
+    let result = client
+        .set_session_config_option(session_id, id, value)
+        .await?;
+    Ok(result.get("configOptions").cloned().unwrap_or(Value::Null))
+}
+
 const MODEL_OPTION: &str = "model";
 const THOUGHT_LEVEL_OPTION: &str = "thought_level";
+const MODE_OPTION: &str = "mode";
 
-fn select_option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
-    options
-        .as_array()?
-        .iter()
-        .find(|option| option.get("id").and_then(Value::as_str) == Some(id))
-}
-
-fn current_value(option: &Value) -> Option<&str> {
-    option.get("currentValue").and_then(Value::as_str)
-}
-
-// ACP select options may nest choices in groups.
-fn offered_values(option: &Value) -> Vec<&str> {
-    option_choices(option)
-        .flat_map(|choice| match choice.get("value") {
-            Some(_) => vec![choice],
-            None => option_choices(choice).collect(),
-        })
-        .filter_map(|choice| choice.get("value").and_then(Value::as_str))
-        .collect()
-}
-
-fn option_choices(value: &Value) -> impl Iterator<Item = &Value> {
-    value
-        .get("options")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
-fn session_mode_option(config_options: Option<&Value>) -> ExecutorResult<Option<&Value>> {
-    let Some(config_options) = config_options.filter(|options| !options.is_null()) else {
+fn session_mode_option(config_options: &Value) -> ExecutorResult<Option<&Value>> {
+    if config_options.is_null() {
         return Ok(None);
-    };
-    let options = config_options
-        .as_array()
-        .filter(|options| {
-            options
-                .iter()
-                .all(|option| option.get("id").is_some_and(Value::is_string))
-        })
-        .ok_or_else(|| {
-            integration_error(
-                Code::PROVIDER_FAILURE,
-                "Antigravity returned invalid session config options.",
-            )
-        })?;
-    Ok(options
-        .iter()
-        .find(|option| option.get("id").and_then(Value::as_str) == Some("mode")))
+    }
+    let valid = config_options.as_array().is_some_and(|options| {
+        options
+            .iter()
+            .all(|option| option.get("id").is_some_and(Value::is_string))
+    });
+    if !valid {
+        return Err(integration_error(
+            Code::PROVIDER_FAILURE,
+            "Antigravity returned invalid session config options.",
+        ));
+    }
+    Ok(find_config_option(config_options, MODE_OPTION))
 }
 
 pub(crate) async fn apply_mode(
@@ -346,16 +324,10 @@ pub(crate) async fn apply_mode(
     config_options: Option<&Value>,
     mode: &str,
 ) -> ExecutorResult<Value> {
-    if config_options.is_some_and(|options| !options.is_null()) {
+    if let Some(config_options) = config_options.filter(|options| !options.is_null()) {
         let mode_option = session_mode_option(config_options)?;
-        let advertised = mode_option
-            .and_then(|option| option.get("options"))
-            .and_then(Value::as_array)
-            .is_some_and(|choices| {
-                choices
-                    .iter()
-                    .any(|choice| choice.get("value").and_then(Value::as_str) == Some(mode))
-            });
+        let advertised =
+            mode_option.is_some_and(|option| config_option_choices(option).contains(&mode));
         if (mode_option.is_some() || mode != "default") && !advertised {
             return Err(integration_error(
                 Code::PROVIDER_FAILURE,
@@ -364,14 +336,8 @@ pub(crate) async fn apply_mode(
         }
     }
 
-    let result = client
-        .set_session_config_option(session_id, "mode", mode)
-        .await?;
-    let options = result.get("configOptions");
-    let applied = session_mode_option(options)?
-        .and_then(|option| option.get("currentValue"))
-        .and_then(Value::as_str);
-    match applied {
+    let options = set_option(client, session_id, MODE_OPTION, mode).await?;
+    match session_mode_option(&options)?.and_then(config_option_value) {
         None => Err(integration_error(
             Code::PROVIDER_FAILURE,
             format!("Antigravity did not confirm the requested {mode} mode."),
@@ -382,8 +348,7 @@ pub(crate) async fn apply_mode(
                 "Antigravity did not apply the requested mode: expected {mode}, got {applied}."
             ),
         )),
-        // INFALLIBLE: a confirmed mode came from the options array.
-        Some(_) => Ok(options.expect("confirmed mode has options").clone()),
+        Some(_) => Ok(options),
     }
 }
 
