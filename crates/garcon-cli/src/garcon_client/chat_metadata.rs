@@ -13,6 +13,9 @@ use garcon_contract::{
     },
     chat_tag_mutations::normalize_recover_chat_tags_response,
     chat_tags_contracts::{SetChatTagsRequest, SetChatTagsResponse, parse_set_chat_tags_response},
+    chat_title_contracts::{
+        UpdateChatTitleRequest, UpdateChatTitleResponse, parse_update_chat_title_response,
+    },
 };
 use garcon_js::json;
 use http::Method;
@@ -24,7 +27,7 @@ use super::{
     is_ambiguous_submission_error, is_definitive_mutation_rejection, one_shot_mutation,
     submission_error,
 };
-use crate::errors::CliErrorPhase;
+use crate::errors::{CliError, CliErrorPhase, CliExitCode};
 
 impl GarconClient {
     pub async fn set_chat_pinned(
@@ -210,6 +213,46 @@ impl GarconClient {
                 ));
             }
             Ok(response)
+        })
+        .await
+    }
+
+    pub async fn update_chat_title(
+        &self,
+        request: &UpdateChatTitleRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<UpdateChatTitleResponse, GarconClientError> {
+        let phase = CliErrorPhase::TitleUpdate;
+        one_shot_mutation(phase, signal, is_definitive_mutation_rejection, async {
+            let body = serde_json::to_value(request)
+                .map(json::Opaque::from)
+                .map_err(|error| {
+                    CliError::new(phase, error.to_string(), CliExitCode::ConnectionFailure)
+                        .with_cause(error)
+                })?;
+            let value = self
+                .request(
+                    phase,
+                    Method::PUT,
+                    "/api/v1/app/session-name",
+                    Some(&body),
+                    signal,
+                    Some(REQUEST_TIMEOUT),
+                )
+                .await?;
+            parse_update_chat_title_response(&value)
+                .filter(|response| {
+                    response.chat_id == request.chat_id
+                        && response.title == garcon_js::trim(&request.title)
+                })
+                .ok_or_else(|| {
+                    CliError::new(
+                        phase,
+                        "server returned an invalid title update response",
+                        CliExitCode::ConnectionFailure,
+                    )
+                    .into()
+                })
         })
         .await
     }
