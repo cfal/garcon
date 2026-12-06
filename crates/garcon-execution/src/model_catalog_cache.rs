@@ -6,13 +6,18 @@ use std::{
     error::Error,
     fmt,
     future::Future,
+    pin::Pin,
     rc::Rc,
     task::{Context, Poll, Waker},
 };
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use garcon_base::unhandled_rejection_policy::UnhandledRejectionPolicy;
+use garcon_base::{
+    log::create_logger,
+    panic_containment::{contain_future, defer},
+    unhandled_rejection_policy::UnhandledRejectionPolicy,
+};
 use garcon_contract::{
     agents::{AgentCatalog, AgentCatalogEntry},
     api_providers::ApiProviderCatalogEntry,
@@ -224,7 +229,22 @@ impl ModelCatalogResponseCache {
     ) -> SnapshotReceiver {
         let (resolved, receiver) = watch::channel(None);
         *entry.inflight.borrow_mut() = Some(receiver.clone());
-        let mut load = Box::pin({
+        let release = defer({
+            let owner = self.clone();
+            let entry = entry.clone();
+            let executor_id = executor_id.clone();
+            move || {
+                entry.inflight.borrow_mut().take();
+                let mut executors = owner.executors.borrow_mut();
+                if executors
+                    .get(&executor_id)
+                    .is_some_and(|current| Rc::ptr_eq(current, &entry))
+                {
+                    executors.remove(&executor_id);
+                }
+            }
+        });
+        let mut load = contain_future("model_catalog.load", {
             let clock = self.clock.clone();
             let executor_id = executor_id.clone();
             async move {
@@ -232,29 +252,34 @@ impl ModelCatalogResponseCache {
             }
         });
         // A shared catalog load survives the last caller dropping its wait.
-        let first = load.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        let first = Pin::new(&mut load).poll(&mut Context::from_waker(Waker::noop()));
         let owner = self.clone();
         tokio::task::spawn_local(async move {
-            let result = match first {
+            let loaded = match first {
                 Poll::Ready(result) => result,
                 Poll::Pending => load.await,
-            }
-            .map(Rc::new)
-            .map_err(|error| CatalogSnapshotError(Rc::new(error)));
-            let mut executors = owner.executors.borrow_mut();
-            if executors
-                .get(&executor_id)
-                .is_some_and(|current| Rc::ptr_eq(current, &entry))
-            {
-                match &result {
-                    Ok(snapshot) => *entry.cached.borrow_mut() = Some(snapshot.clone()),
-                    Err(_) => {
-                        executors.remove(&executor_id);
-                    }
+            };
+            let result = loaded
+                .unwrap_or_else(|report| {
+                    report.log(&create_logger("model-catalog"), "Catalog load panicked");
+                    Err(report.summary().into())
+                })
+                .map(Rc::new)
+                .map_err(|error| CatalogSnapshotError(Rc::new(error)));
+            if let Ok(snapshot) = &result {
+                if owner
+                    .executors
+                    .borrow()
+                    .get(&executor_id)
+                    .is_some_and(|current| Rc::ptr_eq(current, &entry))
+                {
+                    *entry.cached.borrow_mut() = Some(snapshot.clone());
                 }
+                entry.inflight.borrow_mut().take();
+                release.disarm();
+            } else {
+                release.run_now();
             }
-            drop(executors);
-            *entry.inflight.borrow_mut() = None;
             if let Err(error) = &result
                 && resolved.receiver_count() == 0
             {
@@ -271,7 +296,62 @@ impl ModelCatalogResponseCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_js::json::{MAX_JSON_DEPTH, from_str};
+    use garcon_js::{
+        clock::ManualClock,
+        json::{MAX_JSON_DEPTH, from_str},
+    };
+    use std::cell::Cell;
+    use tokio::task::LocalSet;
+
+    struct HeldCatalog(Cell<usize>);
+
+    #[async_trait(?Send)]
+    impl ModelCatalog for HeldCatalog {
+        async fn get_agent_catalog_entries(
+            &self,
+            _: &str,
+            _: Option<&[String]>,
+        ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+            let attempt = self.0.replace(self.0.get() + 1);
+            if attempt == 0 {
+                std::future::pending().await
+            } else {
+                Ok(Vec::new())
+            }
+        }
+
+        fn get_catalog(&self, _: &str) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_the_catalog_loader_releases_its_inflight_claim() {
+        let cache = Rc::new(ModelCatalogResponseCache::new(
+            Rc::new(ManualClock::new(0)),
+            Rc::new(
+                garcon_base::unhandled_rejection_policy::install_unhandled_rejection_policy(
+                    Rc::new(create_logger("test")),
+                ),
+            ),
+        ));
+        let catalog = Rc::new(HeldCatalog(Cell::new(0)));
+        LocalSet::new()
+            .run_until(async {
+                let mut held = Box::pin(cache.get_snapshot(catalog.clone(), None, None));
+                assert!(futures::poll!(held.as_mut()).is_pending());
+            })
+            .await;
+        LocalSet::new()
+            .run_until(async {
+                cache
+                    .get_snapshot(catalog.clone(), None, None)
+                    .await
+                    .expect("a dropped loader must not leave a closed receiver in the cache");
+                assert_eq!(catalog.0.get(), 2);
+            })
+            .await;
+    }
 
     #[test]
     fn canonicalizes_max_depth_catalog_objects_on_a_two_mib_stack() {
