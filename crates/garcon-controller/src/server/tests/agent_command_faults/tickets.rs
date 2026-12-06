@@ -1,6 +1,6 @@
 use garcon_base::{KeyedLock, interactive_deadline::interactive_deadline};
 use garcon_chats::{
-    agent_command_composition::AgentTicketCommands,
+    agent_command_composition::{AgentCommandLedgerNotices, AgentTicketCommands},
     agent_command_rejections::AgentCommandRejections,
     agent_command_replies::{
         AgentCommandContext, AgentCommandNotice, AgentCommandNotices, AgentCommandReplyContext,
@@ -230,11 +230,34 @@ async fn shutdown_keeps_the_workspace_lease_under_an_admitted_private_cli_ticket
         .await;
 }
 
-struct View(Rc<TranscriptLedgerStore>);
+struct View(AgentCommandLedgerNotices);
+
+impl View {
+    fn from_fixture(fixture: &Fixture) -> Rc<Self> {
+        Rc::new(Self(AgentCommandLedgerNotices {
+            store: fixture.store.clone(),
+            service: fixture.ledger.clone(),
+        }))
+    }
+}
 
 impl AgentCommandNotices for View {
+    fn capture_chat_key(
+        &self,
+        chat: &str,
+    ) -> LedgerResult<Option<garcon_ledger::store::LedgerKey>> {
+        self.0.capture_chat_key(chat)
+    }
+
+    fn probe_existing_pinned<'a>(
+        &'a self,
+        key: &'a garcon_ledger::store::LedgerKey,
+    ) -> futures::future::LocalBoxFuture<'a, LedgerResult<Option<LedgerPin>>> {
+        self.0.probe_existing_pinned(key)
+    }
+
     fn existing_current_view(&self, chat: &str) -> LedgerResult<Option<TranscriptViewId>> {
-        Ok(self.0.current_view(chat)?.map(|view| view.view_id))
+        self.0.existing_current_view(chat)
     }
 
     fn append_notice(
@@ -342,7 +365,7 @@ impl Tickets {
                     let registry = registry.clone();
                     move |id| registry.has_chat(id)
                 }),
-                notices: Rc::new(View(server.store.clone())),
+                notices: View::from_fixture(&server),
                 execution: delivery.clone(),
                 chat_mutation_lock: lock,
                 clock,
@@ -629,7 +652,7 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
     let context = AgentCommandContext {
         replies: AgentCommandReplyContext {
             chat_exists: Rc::new(move |chat| registry.has_chat(chat)),
-            notices: Rc::new(View(server.store.clone())),
+            notices: View::from_fixture(&server),
             execution: Rc::new(AgentCommandQueue(execution.clone())),
             chat_mutation_lock: surface
                 .execution
@@ -742,7 +765,7 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
     execution.wait_for_dispatches().await.unwrap();
     assert_eq!(accepted.get(), 0);
     assert_eq!(server.provider.resumed.borrow().len(), 2);
-    let rows = server.store.current_rows(CHAT).unwrap();
+    let rows = server.rows(CHAT).unwrap();
     assert_eq!(
         rows.iter()
             .filter(|row| matches!(row.data, LedgerRowData::UserInput { .. }))
@@ -833,7 +856,7 @@ async fn commits_attributed_writes_compact_notices_and_result_delivery_outside_t
         assert_eq!(serde_json::to_value(&history.items[0]).unwrap()["source"], json!({
             "chatId":CHAT, "transcriptViewId":f.server.view, "ordinal":1,
         }));
-        let rows = f.server.store.current_rows(CHAT).unwrap();
+        let rows = f.server.rows(CHAT).unwrap();
         assert!(matches!(&rows[..], [LedgerRow { data: LedgerRowData::Notice { message, detail }, .. }]
             if message == "Created ticket G-1" && serde_json::to_value(detail).unwrap().get("title").is_none()));
         assert!(!serde_json::to_string(&rows).unwrap().contains("Synthetic ticket"));
@@ -944,20 +967,12 @@ async fn fences_source_loss_cancellation_and_shutdown_while_a_default_is_held() 
                         let replacement =
                             garcon_ledger::contracts::transcript_view_id("replacement").unwrap();
                         f.server
-                            .store
-                            .stage_view(
-                                CHAT,
-                                garcon_ledger::store::StageViewInput {
-                                    view_id: replacement.clone(),
-                                    content_start_ordinal: 1,
-                                    rows: &[],
-                                },
-                            )
+                            .replace_view(garcon_ledger::store::StageViewInput {
+                                view_id: replacement.clone(),
+                                content_start_ordinal: 1,
+                                rows: &[],
+                            })
                             .await
-                            .unwrap();
-                        f.server
-                            .store
-                            .replace_current_view(CHAT, &f.server.view, &replacement)
                             .unwrap();
                     }
                     "delete" => assert!(

@@ -114,7 +114,7 @@ async fn add_target(f: &Fixture) {
 
 fn assert_no_continuation(f: &Fixture) {
     assert!(!f.controller.chats().registry().has_chat(TARGET));
-    assert!(f.store.existing_current_view(TARGET).unwrap().is_none());
+    f.assert_no_view(TARGET);
     assert_eq!(f.provider.start_count.get(), 0);
 }
 
@@ -206,7 +206,7 @@ async fn creates_a_target_under_the_same_agent_after_seeding_its_ledger() {
     with_source(true, async |f| {
         seed_old_carryover(f);
         f.publish("Synthetic source response.");
-        let high = f.store.high_watermark(CHAT).unwrap();
+        let high = f.watermark(CHAT).unwrap();
         let registry = f.controller.chats().registry();
         let source = registry.get_chat(CHAT).unwrap();
         let registered = Rc::new(RefCell::new(None));
@@ -251,10 +251,10 @@ async fn leaves_the_source_chat_untouched() {
         seed_old_carryover(f);
         let registry = f.controller.chats().registry();
         let before = registry.get_chat(CHAT).unwrap();
-        let rows = f.store.current_rows(CHAT).unwrap();
+        let rows = f.rows(CHAT).unwrap();
         submit(f).await;
         assert_eq!(registry.get_chat(CHAT), Some(before));
-        assert_eq!(f.store.current_rows(CHAT).unwrap(), rows);
+        assert_eq!(f.rows(CHAT).unwrap(), rows);
     })
     .await;
 }
@@ -303,7 +303,7 @@ async fn submits_the_prompt_as_the_target_chat_first_turn() {
         let launch = timeout(WAIT, launch).await.unwrap().unwrap();
         assert_eq!(launch.chat, TARGET);
         assert_eq!(reply["turnId"], launch.run.as_str());
-        let rows = f.store.current_rows(TARGET).unwrap();
+        let rows = f.rows(TARGET).unwrap();
         let inputs = rows
             .iter()
             .filter_map(|row| match &row.data {
@@ -384,8 +384,21 @@ async fn refuses_a_pre_existing_target_that_is_not_this_operation_attempt() {
     .await;
 }
 
-fn preseed_target_metadata(f: &Fixture) {
+async fn preseed_target_metadata(f: &Fixture) {
     let metadata = &f.controller.chats().execution.start_commands.metadata;
+    let target = if f.store.uses_managed_residency() {
+        let target = f.store.reserve_prospective_chat(TARGET).await.unwrap();
+        assert!(
+            f.store
+                .probe_existing_pinned(target.key())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        Some(target)
+    } else {
+        None
+    };
     metadata
         .add_new_chat_metadata(&ChatId::parse_str(CHAT).unwrap(), "Synthetic source")
         .unwrap();
@@ -395,6 +408,7 @@ fn preseed_target_metadata(f: &Fixture) {
             "Synthetic stale metadata",
         )
         .unwrap();
+    drop(target);
 }
 
 async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {
@@ -415,7 +429,7 @@ async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {
 #[tokio::test]
 async fn rolls_back_a_target_that_fails_after_it_was_registered() {
     with_source(false, async |f| {
-        preseed_target_metadata(f);
+        preseed_target_metadata(f).await;
         let settings = &f.controller.chats().settings;
         settings
             .set_session_name(TARGET, "Synthetic previous name")
@@ -438,7 +452,7 @@ async fn rolls_back_a_target_that_fails_after_it_was_registered() {
 #[tokio::test]
 async fn keeps_a_surviving_target_named_rather_than_orphaning_it() {
     with_source(false, async |f| {
-        preseed_target_metadata(f);
+        preseed_target_metadata(f).await;
         let settings = &f.controller.chats().settings;
         settings
             .set_session_name(TARGET, "Synthetic surviving name")
@@ -473,8 +487,9 @@ async fn deletes_the_prepared_ledger_when_seeding_fails_before_registering() {
     with_source(false, async |f| {
         // The original title says "deletes", but its assertion preserves a ledger
         // that this attempt did not create.
-        let existing = f
-            .store
+        let root = f._root.path().join("workspace/transcript-ledgers");
+        let seed = TranscriptLedgerStore::new(&root.to_string_lossy(), Default::default()).unwrap();
+        let existing = seed
             .initialize_current_view(
                 TARGET,
                 InitializeViewInput {
@@ -484,12 +499,16 @@ async fn deletes_the_prepared_ledger_when_seeding_fails_before_registering() {
                 },
             )
             .unwrap();
+        seed.close().unwrap();
         refuses(f, input(), 409, "IDEMPOTENCY_CONFLICT").await;
         assert!(!f.controller.chats().registry().has_chat(TARGET));
+        let readback =
+            TranscriptLedgerStore::new(&root.to_string_lossy(), Default::default()).unwrap();
         assert_eq!(
-            f.store.existing_current_view(TARGET).unwrap().unwrap(),
+            readback.existing_current_view(TARGET).unwrap().unwrap(),
             existing
         );
+        readback.close().unwrap();
         assert_eq!(f.provider.start_count.get(), 0);
     })
     .await;
@@ -634,7 +653,7 @@ async fn refuses_any_executing_source_materializing_or_mid_turn() {
         assert!(f.execution().owns_execution(CHAT));
         refuses(f, input(), 409, "SESSION_BUSY").await;
         assert!(!f.controller.chats().registry().has_chat(TARGET));
-        assert!(f.store.existing_current_view(TARGET).unwrap().is_none());
+        f.assert_no_view(TARGET);
         release.send(()).unwrap();
     })
     .await;

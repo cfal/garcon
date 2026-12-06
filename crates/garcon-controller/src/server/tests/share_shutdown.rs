@@ -24,7 +24,7 @@ use super::{
     add_chat, start_with_chats,
     workspace_write_shutdown::{start_with_http_chats, wait_for_held_rename},
 };
-use crate::server::{Controller, SHUTDOWN_TIMEOUT};
+use crate::server::{Controller, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT};
 
 const CHAT: &str = "1787000000000001";
 
@@ -93,21 +93,23 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
                 } => {}
             }
             tokio::time::advance(SHUTDOWN_TIMEOUT).await;
-            let mut response = String::new();
-            tokio::select! {
-                biased;
-                _ = &mut shutdown => panic!("shutdown released the lease under an admitted revoke"),
-                result = client.read_to_string(&mut response) => {
-                    if let Err(error) = result {
-                        assert!(
-                            matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted),
-                            "{error}"
-                        );
-                    }
-                    assert!(response.is_empty(), "{response}");
-                }
-            }
             tokio::time::resume();
+            let mut response = String::new();
+            tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, async {
+                tokio::select! {
+                    biased;
+                    _ = &mut shutdown => panic!("shutdown released the lease under an admitted revoke"),
+                    result = client.read_to_string(&mut response) => {
+                        if let Err(error) = result {
+                            assert!(
+                                matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted),
+                                "{error}"
+                            );
+                        }
+                        assert!(response.is_empty(), "{response}");
+                    }
+                }
+            }).await.expect("listener did not stop while the durable revoke was held");
             tokio::select! {
                 biased;
                 _ = &mut shutdown => panic!("shutdown skipped the admitted revoke"),
@@ -208,10 +210,14 @@ async fn park_share_creation(
     JoinHandle<ExecutorResult<ShareIndexEntry>>,
 ) {
     let surface = controller.chats();
-    surface
-        .execution
-        .start_commands
-        .transcript_store
+    let store = &surface.execution.start_commands.transcript_store;
+    let pin = if store.uses_managed_residency() {
+        let key = store.register_chat_key(CHAT).unwrap();
+        Some(store.ensure_open_pinned(&key).await.unwrap())
+    } else {
+        None
+    };
+    store
         .initialize_current_view(
             CHAT,
             InitializeViewInput {
@@ -221,6 +227,7 @@ async fn park_share_creation(
             },
         )
         .unwrap();
+    drop(pin);
     let (shares, writes) = surface.share_test_handles()();
     let reader = surface.transcript_reader();
     let (park, parked) = oneshot::channel();
@@ -230,7 +237,7 @@ async fn park_share_creation(
             .with_stored_snapshot(
                 CHAT,
                 |capture| async move {
-                    // The share POST runs on this tracker and enters publication after capture.
+                    // As in the share POST, publication holds the snapshot's writer pin.
                     park.send(()).unwrap();
                     held.await.unwrap();
                     let publication = SharePublication {
@@ -298,8 +305,15 @@ async fn shutdown_drains_share_creation_before_closing_rendering() {
 async fn shutdown_bounds_a_parked_share_creation() {
     LocalSet::new()
         .run_until(async {
-            let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let (_root, workspace, _, controller) = start_with_chats(&[CHAT]).await;
             let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
+            let closed = controller.resources.closed.clone();
+            let managed = controller
+                .chats()
+                .execution
+                .start_commands
+                .transcript_store
+                .uses_managed_residency();
             let (shares, writes) = controller.chats().share_test_handles()();
             let (release, creation) = park_share_creation(&controller).await;
 
@@ -318,8 +332,31 @@ async fn shutdown_bounds_a_parked_share_creation() {
             tokio::time::pause();
             tokio::time::advance(SHUTDOWN_TIMEOUT).await;
             tokio::time::resume();
-            let error = shutdown.await.unwrap_err();
-            release.send(()).unwrap();
+            let error = if managed {
+                tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, async {
+                    tokio::select! {
+                        biased;
+                        _ = &mut shutdown => panic!("shutdown retired a pinned share snapshot"),
+                        () = async {
+                            while !closed.borrow().contains(&"chats") {
+                                tokio::task::yield_now().await;
+                            }
+                        } => {}
+                    }
+                })
+                .await
+                .expect("the snapshot pin blocked chat disposal rather than ledger retirement");
+                assert!(workspace.join(WORKSPACE_LOCK_NAME).exists());
+                release.send(()).unwrap();
+                tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, shutdown)
+                    .await
+                    .expect("shutdown did not retire the released share snapshot")
+                    .unwrap_err()
+            } else {
+                let error = shutdown.await.unwrap_err();
+                release.send(()).unwrap();
+                error
+            };
             assert_eq!(
                 error.to_string(),
                 "server: shutdown background phases timed out"

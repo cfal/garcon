@@ -66,11 +66,17 @@ use garcon_interface::{
     producer::{AgentProducedRow, AgentProducerEvent},
 };
 use garcon_ledger::{
-    contracts::{LedgerRow, LedgerRowData, LedgerRowDraft, RunOutcome, TranscriptViewId},
+    contracts::{
+        LedgerRow, LedgerRowData, LedgerRowDraft, RunOutcome, TranscriptView, TranscriptViewId,
+    },
     presentation::ledger_rows_to_transcript_messages,
+    producer_lease::ProducerLease,
     reload::{TranscriptReloadOptions, TranscriptReloadService, TranscriptReloadServiceOptions},
     service::{TranscriptLedgerService, TranscriptNoticeInput},
-    store::{InitializeViewInput, TranscriptLedgerStore},
+    sqlite_operations::LedgerResult,
+    store::{
+        InitializeViewInput, LedgerPin, StageViewInput, TranscriptLedgerStore, TranscriptWatermark,
+    },
 };
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
@@ -86,6 +92,44 @@ const AT: &str = "2030-01-01T00:00:00.000Z";
 const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
+
+fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Option<LedgerPin>> {
+    store
+        .uses_managed_residency()
+        .then(|| store.pin_installed(&store.capture_chat_key(chat)?))
+        .transpose()
+}
+
+fn fixture_rows(store: &TranscriptLedgerStore, chat: &str) -> LedgerResult<Vec<LedgerRow>> {
+    let _pin = fixture_writer(store, chat)?;
+    store.current_rows(chat)
+}
+
+fn fixture_watermark(
+    store: &TranscriptLedgerStore,
+    chat: &str,
+) -> LedgerResult<TranscriptWatermark> {
+    let _pin = fixture_writer(store, chat)?;
+    store.high_watermark(chat)
+}
+
+async fn seed_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> Option<LedgerPin> {
+    if store.uses_managed_residency() {
+        let key = store.register_chat_key(chat).unwrap();
+        Some(store.ensure_open_pinned(&key).await.unwrap())
+    } else {
+        None
+    }
+}
+
+async fn probe_fixture_writer(store: &Rc<TranscriptLedgerStore>, chat: &str) -> Option<LedgerPin> {
+    if store.uses_managed_residency() {
+        let key = store.capture_chat_key(chat).unwrap();
+        Some(store.probe_existing_pinned(&key).await.unwrap().unwrap())
+    } else {
+        None
+    }
+}
 
 async fn start_with_repair_gate(
     config: ServerConfig,
@@ -270,8 +314,121 @@ impl Fixture {
         &self.controller.chats().execution.runtime.coordinator
     }
 
+    fn rows(&self, chat: &str) -> LedgerResult<Vec<LedgerRow>> {
+        fixture_rows(&self.store, chat)
+    }
+
+    fn watermark(&self, chat: &str) -> LedgerResult<TranscriptWatermark> {
+        fixture_watermark(&self.store, chat)
+    }
+
+    fn with_writer<T>(
+        &self,
+        chat: &str,
+        operation: impl FnOnce() -> LedgerResult<T>,
+    ) -> LedgerResult<T> {
+        let _pin = fixture_writer(&self.store, chat)?;
+        operation()
+    }
+
+    fn submission(
+        &self,
+        view: &TranscriptViewId,
+        client_message_id: &str,
+    ) -> LedgerResult<Option<LedgerRow>> {
+        self.with_writer(CHAT, || {
+            self.store
+                .find_submission_row(CHAT, view, client_message_id)
+        })
+    }
+
+    fn assert_no_view(&self, chat: &str) {
+        if self.store.uses_managed_residency() {
+            // An unregistered target cannot be probed through the managed store.
+            // Read disk directly so a missing slot cannot hide an orphaned view.
+            let path = self
+                ._root
+                .path()
+                .join("workspace/transcript-ledgers")
+                .join(chat)
+                .join("ledger.sqlite");
+            if path.try_exists().unwrap() {
+                let connection = rusqlite::Connection::open_with_flags(
+                    path,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .unwrap();
+                let views: i64 = connection
+                    .query_row(
+                        "SELECT count(*) FROM transcript_views WHERE status = 'current'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(views, 0, "unexpected current view for {chat}");
+            }
+        } else {
+            assert!(self.store.existing_current_view(chat).unwrap().is_none());
+        }
+    }
+
+    fn append(
+        &self,
+        chat: &str,
+        view: &TranscriptViewId,
+        rows: &[LedgerRowDraft],
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        self.with_writer(chat, || self.store.append(chat, view, rows))
+    }
+
+    fn producer(&self) -> LedgerResult<Rc<ProducerLease>> {
+        self.with_writer(CHAT, || self.ledger.open_producer(CHAT, AGENT))
+    }
+
+    async fn remove_fixture_view(&self, chat: &str) {
+        if self.store.uses_managed_residency() {
+            let key = self.store.capture_chat_key(chat).unwrap();
+            self.store.delete_chat(&key).await.unwrap();
+            self.store.register_chat_key(chat).unwrap();
+        } else {
+            self.store.delete_chat_unmanaged(chat).unwrap();
+        }
+    }
+
+    fn checkpoint_fixture_prefix(&self) {
+        // Establish the reader's old WAL prefix without changing controller producer custody.
+        let db = rusqlite::Connection::open(&self.db).unwrap();
+        let (busy, log, checkpointed): (i64, i64, i64) = db
+            .query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(busy, 0);
+        assert_eq!(log, checkpointed);
+    }
+
+    async fn replace_view(&self, input: StageViewInput<'_>) -> LedgerResult<TranscriptView> {
+        if self.store.uses_managed_residency() {
+            let key = self.store.capture_chat_key(CHAT)?;
+            let mut staged = self
+                .store
+                .stage_view_for_key(&key, &self.view, input, None)
+                .await?;
+            let pin = self
+                .store
+                .probe_existing_pinned(&key)
+                .await?
+                .ok_or("Fixture writer is missing after staging")?;
+            self.ledger.replace_managed_current_view(&mut staged, &pin)
+        } else {
+            let staged = self.store.stage_view(CHAT, input).await?;
+            self.ledger
+                .replace_current_view(CHAT, &self.view, &staged.view_id)
+        }
+    }
+
     fn publish(&self, content: &str) {
-        let producer = self.ledger.open_producer(CHAT, AGENT).unwrap();
+        let producer = self.producer().unwrap();
         producer
             .sink()
             .publish(AgentProducerEvent::Rows {
@@ -317,6 +474,7 @@ impl Fixture {
     }
 
     fn notice(&self, view: &TranscriptViewId, at: &str, detail: Option<&TranscriptNoticeDetail>) {
+        let _pin = fixture_writer(&self.store, CHAT).unwrap();
         self.ledger
             .append_notice(
                 CHAT,
@@ -406,7 +564,7 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
                 .is_some(),
                 "dispatch must start after both mutation locks are released"
             );
-            let rows = fixture.store.current_rows(&child.chat).unwrap();
+            let rows = fixture.rows(&child.chat).unwrap();
             assert_eq!(
                 rows.iter()
                     .filter(|row| matches!(row.data, LedgerRowData::UserInput { .. }))
@@ -445,7 +603,7 @@ async fn preserves_committed_failure(interrupt: bool) {
         .fail_run(&child.chat, &child.run, None)
         .unwrap()
         .unwrap();
-    let rows = fixture.store.current_rows(&child.chat).unwrap();
+    let rows = fixture.rows(&child.chat).unwrap();
     assert!(matches!(
         rows.last().unwrap().data,
         LedgerRowData::RunEnded {
@@ -470,7 +628,7 @@ async fn preserves_committed_failure(interrupt: bool) {
         .ledger
         .capture_after_commit_dispatch(&child.chat, || ())
         .await;
-    let rows = fixture.store.current_rows(&child.chat).unwrap();
+    let rows = fixture.rows(&child.chat).unwrap();
     let phases: Vec<_> = rows
         .iter()
         .filter_map(notice_value)
@@ -517,7 +675,7 @@ async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnos
                 .ledger
                 .capture_after_commit_dispatch(&chat, || ())
                 .await;
-            let rows = fixture.store.current_rows(&chat).unwrap();
+            let rows = fixture.rows(&chat).unwrap();
             assert!(rows.iter().any(|row| matches!(&row.data,
                 LedgerRowData::RunEnded { error: Some(error), .. }
                 if error.message.as_deref() == Some(DIAGNOSTIC)
@@ -627,7 +785,7 @@ async fn drops_old_view(receipt: Option<ServerControlReceipt>) {
             .is_empty()
     );
     assert!(fixture.provider.resumed.borrow().is_empty());
-    let rows = serde_json::to_string(&fixture.store.current_rows(CHAT).unwrap()).unwrap();
+    let rows = serde_json::to_string(&fixture.rows(CHAT).unwrap()).unwrap();
     assert!(!rows.contains("Old view result.") && !rows.contains("Synthetic receipt"));
 
     let (entered, enter) = oneshot::channel();
@@ -718,7 +876,7 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             }
             *fixture.provider.history.borrow_mut() = history;
             let replaced = timeout(WAIT, reload.reload(CHAT, TranscriptReloadOptions::default())).await.unwrap().unwrap();
-            let rows = fixture.store.current_rows(CHAT).unwrap();
+            let rows = fixture.rows(CHAT).unwrap();
             let requests: Vec<_> = rows.iter().filter(|row| notice_value(row).is_some_and(|detail| detail["type"].as_str().is_some_and(|kind| kind.ends_with("-request")))).map(|row| row.ordinal).collect();
             assert_eq!(requests, [2, 3, 4]);
             let notices = serde_json::to_value(ledger_rows_to_transcript_messages(CHAT, &rows)).unwrap();
@@ -726,8 +884,15 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
                 assert!(notices.as_array().unwrap().iter().any(|entry| entry["message"]["detail"] == *detail && entry["message"]["title"] == *title), "missing imported command outcome {detail}");
             }
             assert!(!notices.to_string().contains("nativeResultInput"));
-            fixture.store.close_chat(CHAT).unwrap();
-            assert_eq!(fixture.ledger.native_activity_state(CHAT).unwrap().provider_watermark.unwrap().at, RESULT_AT);
+            if fixture.store.uses_managed_residency() {
+                fixture.ledger.close_managed_chat(CHAT).await.unwrap();
+            } else {
+                fixture.store.close_chat(CHAT).unwrap();
+            }
+            {
+                let _pin = probe_fixture_writer(&fixture.store, CHAT).await;
+                assert_eq!(fixture.ledger.native_activity_state(CHAT).unwrap().provider_watermark.unwrap().at, RESULT_AT);
+            }
             let (activity, warnings) = activity_probe(&fixture);
             fixture.provider.native_at.set(Some(RESULT_AT));
             activity.request_activation_check(CHAT);

@@ -12,7 +12,11 @@ const SNAPSHOT_START: &str = r#"<garcon-start-agent ref="task" fork="true" async
 async fn unmanaged_controller_preserves_read_publish_search_probe_and_creation_paths() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::open(true).await;
+            let mut resources = ControllerResources::default();
+            resources.startup_observer.store_constructor = Some(Box::new(TranscriptLedgerStore::new));
+            let fixture = Fixture::open_with_resources(
+                tempfile::tempdir().unwrap(), true, Rc::new(Provider::default()), None, None, resources,
+            ).await;
             assert!(!fixture.ledger.has_managed_lifecycle());
             fixture.publish(TEXT);
             let mut browser = Browser::connect(&fixture.controller).await;

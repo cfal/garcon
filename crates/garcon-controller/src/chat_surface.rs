@@ -245,7 +245,7 @@ impl TranscriptStorage {
             activity_tracker: Some(activities),
             ..Default::default()
         };
-        let construct = TranscriptLedgerStore::new;
+        let construct = TranscriptLedgerStore::new_managed;
         #[cfg(test)]
         let construct = |root: &str, options| match store_constructor {
             Some(constructor) => constructor(root, options),

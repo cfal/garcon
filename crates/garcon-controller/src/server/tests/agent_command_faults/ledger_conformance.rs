@@ -196,6 +196,9 @@ async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_i
             let f = Fixture::open(true).await;
             let registry = f.controller.chats().registry();
             let entry = registry.get_chat(CHAT).unwrap();
+            if f.store.uses_managed_residency() {
+                f.store.register_chat_key(PEER).unwrap();
+            }
             assert!(
                 registry
                     .add_chat(NewChatRegistryEntry::new(
@@ -209,7 +212,7 @@ async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_i
             );
             let (status, peer) = read_history(&f, PEER, false).await;
             assert_eq!(status, 200, "{peer}");
-            f.store.delete_chat_unmanaged(CHAT).unwrap();
+            f.remove_fixture_view(CHAT).await;
 
             let patch = |segments| ChatRegistryPatch {
                 carry_over_segments: Some(segments),
@@ -330,7 +333,7 @@ async fn tlv5_l08_01_replay_05_qualify_live_replay_page_and_search_addresses_by_
                         },
                     })
                     .collect::<Vec<_>>();
-                let committed = f.store.append(CHAT, &f.view, &initial).unwrap();
+                let committed = f.append(CHAT, &f.view, &initial).unwrap();
                 let expected = serde_json::to_value(ledger_rows_to_transcript_messages(CHAT, &committed)).unwrap();
                 let mut browser = Browser::connect(&f.controller).await;
                 let first = replay_page(&mut browser, &f, 0, None).await;
@@ -428,6 +431,7 @@ async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatc
                     let view = f.view.clone();
                     move |chat, _| {
                         assert_eq!(chat, CHAT);
+                        let _pin = fixture_writer(&store, CHAT)?;
                         let committed = store.find_submission_row(CHAT, &view, STRANDED_MESSAGE)?.unwrap();
                         assert!(matches!(committed.data, LedgerRowData::UserInput { detail }
                             if detail.message.content == STRANDED_CONTENT));
@@ -464,7 +468,10 @@ async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatc
             let store = &chats.execution.start_commands.transcript_store;
             let coordinator = &chats.execution.runtime.coordinator;
             let view = store.existing_current_view(CHAT).unwrap().unwrap().view_id;
-            let before = store.current_rows(CHAT).unwrap();
+            let before = {
+                let _pin = probe_fixture_writer(store, CHAT).await;
+                store.current_rows(CHAT).unwrap()
+            };
             assert_eq!(before.len(), 2, "{before:?}");
             assert!(matches!(&before[1].data, LedgerRowData::UserInput { detail }
                 if detail.message.content == STRANDED_CONTENT));
@@ -472,7 +479,7 @@ async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatc
             let (status, _, retry) = super::http_runs::request(&restarted, "POST", "run", stranded_request(&view)).await;
             assert_eq!(status, 202, "{retry}");
             coordinator.wait_for_dispatches().await.unwrap();
-            assert_eq!(store.current_rows(CHAT).unwrap(), before);
+            assert_eq!(fixture_rows(store, CHAT).unwrap(), before);
             assert!(provider.resumed.borrow().is_empty());
             assert_eq!(provider.start_count.get(), 0);
             assert!(!coordinator.owns_execution(CHAT));
@@ -541,7 +548,7 @@ async fn tlv5_handoff_01_refuses_busy_and_queued_sources_then_closes_before_chec
             };
             let journal = f._root.path().join("workspace/agent-ownership-journal.json");
             let journal_before = std::fs::read(&journal).ok();
-            let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+            let producer = f.producer().unwrap();
             let coordinator = f.execution();
             let held = coordinator.reserve_direct_turn(CHAT, &TurnIdentity {
                 turn_id: Some("synthetic-reservation".into()),
@@ -569,7 +576,7 @@ async fn tlv5_handoff_01_refuses_busy_and_queued_sources_then_closes_before_chec
             assert_eq!(cleared["control"]["queue"]["entries"], json!([]), "{cleared}");
             assert!(cleared["control"]["queue"]["pause"].is_null(), "{cleared}");
 
-            f.store.checkpoint_for_handoff(CHAT).unwrap();
+            f.checkpoint_fixture_prefix();
             let reader = rusqlite::Connection::open(&f.db).unwrap();
             reader.execute_batch("BEGIN").unwrap();
             let read_count = || reader.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get::<_, i64>(0)).unwrap();
@@ -579,23 +586,23 @@ async fn tlv5_handoff_01_refuses_busy_and_queued_sources_then_closes_before_chec
                 provider_meta: None,
             }]}).unwrap();
             assert_eq!(read_count(), 1);
-            let before = f.store.current_rows(CHAT).unwrap();
+            let before = f.rows(CHAT).unwrap();
             assert_eq!(before.len(), 2);
             let (status, blocked_checkpoint) = post_handoff("with-pinned-checkpoint").await;
             assert_eq!(status, 500, "{blocked_checkpoint}");
             assert!(producer.closed());
             assert_eq!(std::fs::read(&journal).ok(), journal_before);
-            assert_eq!(f.store.current_rows(CHAT).unwrap(), before);
+            assert_eq!(f.rows(CHAT).unwrap(), before);
             assert_eq!(f.controller.chats().registry().get_chat(CHAT).unwrap().agent_id, AGENT);
             reader.execute_batch("ROLLBACK").unwrap();
 
             let (status, completed) = post_handoff("after-checkpoint-release").await;
             assert_eq!(status, 200, "{completed}");
-            let rows = f.store.current_rows(CHAT).unwrap();
+            let rows = f.rows(CHAT).unwrap();
             assert_eq!(&rows[..2], before.as_slice());
             assert!(matches!(&rows[2].data, LedgerRowData::AgentSwitch { .. }));
             assert_eq!(rows.len(), 3);
-            assert_eq!(f.store.high_watermark(CHAT).unwrap().view_id, f.view);
+            assert_eq!(f.watermark(CHAT).unwrap().view_id, f.view);
             let registry = f.controller.chats().registry();
             let durable = garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap()).await.unwrap();
             assert_eq!(durable.get_chat(CHAT).unwrap().agent_id, "codex");

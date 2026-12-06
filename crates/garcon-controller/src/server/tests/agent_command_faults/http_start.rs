@@ -149,7 +149,7 @@ async fn delayed_deletion_settles_only_the_removed_chats_command_receipts() {
             finish(old_run.clone());
             f.ledger.capture_after_commit_dispatch(CHAT, || ()).await;
             assert!(matches!(
-                f.store.current_rows(CHAT).unwrap().last().unwrap().data,
+                f.rows(CHAT).unwrap().last().unwrap().data,
                 LedgerRowData::RunEnded {
                     outcome: RunOutcome::Finished,
                     ..
@@ -248,7 +248,7 @@ async fn rejects_a_nonexistent_parent_before_creating_the_child() {
             Some(&format!("Parent chat not found: {MISSING}")),
         )
         .await;
-        assert!(f.store.existing_current_view(CHILD).unwrap().is_none());
+        f.assert_no_view(CHILD);
     })
     .await;
 }
@@ -533,13 +533,36 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
             .await
             .unwrap();
         assert_eq!(record.status, CommandLedgerStatus::Failed);
-        assert!(
-            f.store
-                .current_rows(CHILD)
-                .unwrap()
-                .iter()
-                .all(|row| { !matches!(row.data, LedgerRowData::Session { .. }) })
-        );
+        if f.store.uses_managed_residency() {
+            let database = f
+                ._root
+                .path()
+                .join("workspace/transcript-ledgers")
+                .join(CHILD)
+                .join("ledger.sqlite");
+            if database.try_exists().unwrap() {
+                let connection = rusqlite::Connection::open_with_flags(
+                    database,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .unwrap();
+                let sessions: i64 = connection
+                    .query_row(
+                        "SELECT count(*) FROM transcript_rows WHERE kind = 'session'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(sessions, 0);
+            }
+        } else {
+            assert!(
+                f.rows(CHILD)
+                    .unwrap()
+                    .iter()
+                    .all(|row| { !matches!(row.data, LedgerRowData::Session { .. }) })
+            );
+        }
     })
     .await;
 }

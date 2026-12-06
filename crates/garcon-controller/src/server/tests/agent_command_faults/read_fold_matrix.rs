@@ -49,8 +49,8 @@ async fn assert_live_matrix(f: &Fixture, browser: &mut Browser) {
     let ChatMessage::User(input) = message("user-message", AT, INPUT) else {
         unreachable!()
     };
-    f.ledger
-        .append_input_and_compose(
+    f.with_writer(CHAT, || {
+        f.ledger.append_input_and_compose(
             CHAT,
             AppendInput {
                 view_id: &f.view,
@@ -67,9 +67,10 @@ async fn assert_live_matrix(f: &Fixture, browser: &mut Browser) {
                 preambles: &[],
             },
         )
-        .unwrap();
+    })
+    .unwrap();
     assert_frame(f, browser, 1, Some("user-message")).await;
-    let lease = f.ledger.open_producer(CHAT, AGENT).unwrap();
+    let lease = f.producer().unwrap();
     let sink = lease.sink();
     let publish = |event| sink.publish(event).unwrap();
     let provider_row = |kind, at, content| AgentProducerEvent::Rows {
@@ -327,7 +328,7 @@ async fn tlv5_adopt_05_recovered_history_preserves_the_warning_only_for_display(
                 panic!("expected a user message");
             };
             let draft = |data| LedgerRowDraft { at: AT.into(), provider_meta: None, data };
-            f.store.append(CHAT, &f.view, &[
+            f.append(CHAT, &f.view, &[
                 draft(LedgerRowData::UserInput {
                     detail: input_detail(prompt, vec![], Some("synthetic-recovery-input".into()), false),
                 }),
@@ -337,7 +338,7 @@ async fn tlv5_adopt_05_recovered_history_preserves_the_warning_only_for_display(
                 }),
                 draft(LedgerRowData::ProviderRow { message: message("assistant-message", AT, REPLY) }),
             ]).unwrap();
-            f.ledger.append_notice(CHAT, &f.view, TranscriptNoticeInput {
+            f.with_writer(CHAT, || f.ledger.append_notice(CHAT, &f.view, TranscriptNoticeInput {
                 title: None,
                 content: &warning,
                 detail: Some(&TranscriptNoticeDetail::CarryoverMigrationQuarantine {
@@ -345,12 +346,12 @@ async fn tlv5_adopt_05_recovered_history_preserves_the_warning_only_for_display(
                     error_code: ERROR.into(),
                 }),
                 at: Some(AT),
-            }).unwrap();
+            })).unwrap();
             // The current binding starts after the frozen conversation and warning.
-            let session_rows = f.store.append(CHAT, &f.view, &[
+            let session_rows = f.append(CHAT, &f.view, &[
                 draft(LedgerRowData::Session { detail: session() }),
             ]).unwrap();
-            f.store.advance_content_start(CHAT, &f.view, session_rows[0].ordinal).unwrap();
+            f.with_writer(CHAT, || f.store.advance_content_start(CHAT, &f.view, session_rows[0].ordinal)).unwrap();
 
             let recovered = f.reload().reload(CHAT, TranscriptReloadOptions::default()).await.unwrap();
             assert_ne!(recovered.view_id, f.view);
@@ -358,7 +359,7 @@ async fn tlv5_adopt_05_recovered_history_preserves_the_warning_only_for_display(
             assert_eq!(replacement["chatId"], CHAT);
             assert_eq!(replacement["transcriptViewId"], recovered.view_id.as_str());
 
-            let rows = f.store.current_rows(CHAT).unwrap();
+            let rows = f.rows(CHAT).unwrap();
             let display = garcon_js::json::to_value(&ledger_rows_to_transcript_messages(CHAT, &rows)).unwrap();
             let display = display.as_array().unwrap();
             assert_eq!(display.len(), 3);
@@ -425,7 +426,7 @@ fn search_indexes_a_depth_limit_row_with_a_bounded_projection_on_a_small_stack()
                     );
                     let message = parse_chat_message(&garcon_js::json::Opaque::parse(&wire).unwrap())
                         .unwrap().unwrap();
-                    let lease = f.ledger.open_producer(CHAT, AGENT).unwrap();
+                    let lease = f.producer().unwrap();
                     lease.sink().publish(AgentProducerEvent::Rows {
                         rows: vec![AgentProducedRow { message, provider_meta: None }],
                     }).unwrap();

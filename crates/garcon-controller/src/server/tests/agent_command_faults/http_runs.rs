@@ -314,7 +314,7 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
             let chat = disk.get_chat(CHAT).unwrap();
             assert_eq!(chat.agent_id, "codex");
             assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
-            assert_eq!(f.store.high_watermark(CHAT).unwrap().view_id, f.view);
+            assert_eq!(f.watermark(CHAT).unwrap().view_id, f.view);
             assert_eq!(target.start_count.get(), 0);
             f.close().await;
         })
@@ -554,8 +554,8 @@ async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
             else {
                 panic!("Expected a user message");
             };
-            f.ledger
-                .append_input_and_compose(
+            f.with_writer(CHAT, || {
+                f.ledger.append_input_and_compose(
                     CHAT,
                     AppendInput {
                         view_id: &f.view,
@@ -565,7 +565,8 @@ async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
                         preambles: &[],
                     },
                 )
-                .unwrap();
+            })
+            .unwrap();
             let (status, _, reply) = f.http("POST", "agent-handoff", json!({
                 "chatId":CHAT, "clientRequestId":"metadata-handoff", "handoff":handoff_target(),
             })).await;
@@ -642,7 +643,7 @@ async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoi
             let f =
                 Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
                     .await;
-            f.store.checkpoint_for_handoff(CHAT).unwrap();
+            f.checkpoint_fixture_prefix();
             let reader = rusqlite::Connection::open(&f.db).unwrap();
             reader.execute_batch("BEGIN").unwrap();
             let count = || {
@@ -663,7 +664,7 @@ async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoi
                     .unwrap()
                     .get_chat(CHAT)
                     .unwrap();
-            let rows = f.store.current_rows(CHAT).unwrap();
+            let rows = f.rows(CHAT).unwrap();
             assert_eq!(rows.len(), 2);
             let journal_path = f
                 ._root
@@ -680,7 +681,7 @@ async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoi
             })).await;
             assert_eq!(status, 500, "{reply}");
             assert_eq!(registry.get_chat(CHAT), Some(entry));
-            assert_eq!(f.store.current_rows(CHAT).unwrap(), rows);
+            assert_eq!(f.rows(CHAT).unwrap(), rows);
             assert_eq!(journal(), journal_before);
             reader.execute_batch("ROLLBACK").unwrap();
             drop(reader);
@@ -700,15 +701,11 @@ async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoi
             let restarted = Controller::start(config, Rc::new(local)).await.unwrap();
             let chats = restarted.chats();
             assert_eq!(chats.registry().get_chat(CHAT), Some(durable_source));
-            assert_eq!(
-                chats
-                    .execution
-                    .start_commands
-                    .transcript_store
-                    .current_rows(CHAT)
-                    .unwrap(),
-                rows
-            );
+            {
+                let store = &chats.execution.start_commands.transcript_store;
+                let _pin = probe_fixture_writer(store, CHAT).await;
+                assert_eq!(store.current_rows(CHAT).unwrap(), rows);
+            }
             assert_eq!(journal(), journal_before);
             restarted.shutdown().await.unwrap();
         })
@@ -758,7 +755,7 @@ async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() 
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
-            f.store.delete_chat_unmanaged(CHAT).unwrap();
+            f.remove_fixture_view(CHAT).await;
             f.provider
                 .import_failure
                 .set(Some("Synthetic private source failure"));
@@ -781,20 +778,23 @@ async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() 
             assert_eq!(f.provider.start_count.get(), 0);
 
             // Restores the same view named by the request once the source is available.
-            f.store
-                .initialize_current_view(
-                    CHAT,
-                    InitializeViewInput {
-                        view_id: Some(f.view.clone()),
-                        content_start_ordinal: 1,
-                        rows: &[LedgerRowDraft {
-                            at: AT.into(),
-                            provider_meta: None,
-                            data: LedgerRowData::Session { detail: session() },
-                        }],
-                    },
-                )
-                .unwrap();
+            {
+                let _pin = seed_fixture_writer(&f.store, CHAT).await;
+                f.store
+                    .initialize_current_view(
+                        CHAT,
+                        InitializeViewInput {
+                            view_id: Some(f.view.clone()),
+                            content_start_ordinal: 1,
+                            rows: &[LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::Session { detail: session() },
+                            }],
+                        },
+                    )
+                    .unwrap();
+            }
             let (idle, drained) = oneshot::channel();
             let _listener = idle_once(f.execution(), idle);
             let (status, _, body) = f.http("POST", "run", input).await;
@@ -853,7 +853,7 @@ async fn post_run_returns_before_agent_completion_and_persists_before_running() 
                 .before_resume
                 .set(Some(Box::new(move |request| {
                     assert_eq!(request.prompt, PROMPT);
-                    let rows = store.current_rows(CHAT).unwrap();
+                    let rows = fixture_rows(&store, CHAT).unwrap();
                     let inputs: Vec<_> = rows
                         .iter()
                         .filter_map(|row| match &row.data {
@@ -901,7 +901,7 @@ async fn does_not_duplicate_a_handoff_notice_when_accepted_input_is_replayed() {
         let (status, _, accepted) = f.http("POST", "run", request.clone()).await;
         let turn = check_acknowledgement(status, &accepted);
         assert_eq!(timeout(WAIT, launched).await.unwrap().unwrap().run, turn);
-        let notices = || f.store.current_rows(CHAT).unwrap().into_iter()
+        let notices = || f.rows(CHAT).unwrap().into_iter()
             .filter(|row| matches!(row.data, LedgerRowData::Notice { .. })).collect::<Vec<_>>();
         let before = notices();
         assert!(matches!(&before[..], [row] if matches!(&row.data, LedgerRowData::Notice { message, .. }
@@ -939,7 +939,7 @@ async fn tlv5_l04_06_rejects_a_stale_run_before_deduplicating_into_the_replaceme
             release.send(()).unwrap();
             timeout(WAIT, drained).await.unwrap().unwrap();
 
-            let durable = f.store.current_rows(CHAT).unwrap();
+            let durable = f.rows(CHAT).unwrap();
             let input = durable.iter().find(|row| matches!(&row.data,
                 LedgerRowData::UserInput { detail }
                 if detail.client_message_id.as_deref() == Some(MESSAGE) && detail.message.content == PROMPT
@@ -949,7 +949,7 @@ async fn tlv5_l04_06_rejects_a_stale_run_before_deduplicating_into_the_replaceme
             let (status, _, reply) = f.http("POST", "run", f.direct_input("stale-request", MESSAGE)).await;
             assert_eq!(status, 409, "{reply}");
             assert_eq!(reply["errorCode"], "STALE_TRANSCRIPT_VIEW");
-            assert_eq!(f.store.current_rows(CHAT).unwrap(), durable);
+            assert_eq!(f.rows(CHAT).unwrap(), durable);
             assert_eq!(f.provider.resumed.borrow().len(), 1);
             let commands = &f.controller.chats().execution.runtime.command_ledger;
             assert!(commands.get_record(&command_ledger_key("agent-run", CHAT, "stale-request")).await.is_none());
