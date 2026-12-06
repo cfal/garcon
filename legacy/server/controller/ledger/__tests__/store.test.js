@@ -1777,6 +1777,8 @@ describe('TranscriptLedgerStore', () => {
     expect(await fs.stat(path.join(root, 'chat-one')).catch(() => null)).toBeNull();
     await waitFor(async () => (await fs.readdir(path.join(root, '.trash'))).length === 0);
     store.deleteChat('never-created-chat');
+    await store.finishTrashRemovals();
+    await expect(fs.lstat(path.join(root, '.trash'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('empties deletions a restart interrupted during startup cleanup', async () => {
@@ -1786,7 +1788,8 @@ describe('TranscriptLedgerStore', () => {
 
     expect(store.removeUnregisteredChatDirectories(new Set())).toEqual([]);
 
-    await waitFor(async () => (await fs.readdir(path.join(root, '.trash'))).length === 0);
+    await store.waitForTrashRemovals();
+    await expect(fs.lstat(path.join(root, '.trash'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('replaces a redirected trash directory without touching its target', async () => {
@@ -1801,6 +1804,7 @@ describe('TranscriptLedgerStore', () => {
 
     try {
       expect(store.removeUnregisteredChatDirectories(new Set(['chat-one']))).toEqual([]);
+      await store.waitForTrashRemovals();
       store.deleteChat('chat-one');
 
       expect((await fs.lstat(path.join(root, '.trash'))).isDirectory()).toBe(true);

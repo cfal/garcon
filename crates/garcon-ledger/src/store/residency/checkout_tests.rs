@@ -17,7 +17,10 @@ async fn dropping_a_prospect_after_admission_seals_does_not_start_a_transfer() {
             let pin = store.ensure_open_pinned(&key).await.unwrap();
             let drain = store.begin_ledger_drain(mode).unwrap();
             drop(prospect);
-            assert_eq!(store.ledger_drain_keys(&drain).unwrap(), [key.clone()]);
+            assert_eq!(
+                store.ledger_drain_keys(&drain).unwrap().as_slice(),
+                std::slice::from_ref(&key),
+            );
             drop(pin);
             let checkout = store.begin_drain_checkout(&drain, &key).unwrap();
             let (checkout, entry) = store.take_reserved_writer(checkout).await.unwrap();

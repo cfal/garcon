@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fs, path::Path, process::Command, time::Duration};
+use std::{collections::HashSet, fs, path::Path, process::Command};
 
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
@@ -205,14 +205,7 @@ async fn missing_registry_authority_refuses_even_trash_only_and_never_deletes() 
         .remove_unregistered_chat_directories(Some(&HashSet::new()))
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while interrupted.exists() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(temp.path().join(".trash").is_dir());
+    assert!(!temp.path().join(".trash").exists());
 }
 
 #[cfg(unix)]
@@ -231,11 +224,7 @@ async fn orphan_and_trash_symlinks_never_delete_their_targets() {
         .unwrap();
     removed.sort();
     assert_eq!(removed, ["orphan-dir", "orphan-link"]);
-    assert!(
-        fs::symlink_metadata(temp.path().join(".trash"))
-            .unwrap()
-            .is_dir()
-    );
+    assert!(fs::symlink_metadata(temp.path().join(".trash")).is_err());
     assert!(fs::symlink_metadata(temp.path().join("orphan-link")).is_err());
     assert!(outside.path().join("keep").is_file());
 }

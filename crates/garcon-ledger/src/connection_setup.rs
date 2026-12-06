@@ -511,10 +511,16 @@ pub(crate) enum CloseStaging {
     DiscardAbandoned,
 }
 
-pub(crate) fn close_connection(
+pub fn close_connection(entry: ConnectionEntry) -> ConnectionCloseAttempt {
+    close_connection_with_staging(entry, CloseStaging::Preserve)
+}
+
+pub(crate) fn close_connection_with_staging(
     entry: ConnectionEntry,
     staging: CloseStaging,
 ) -> ConnectionCloseAttempt {
+    #[cfg(feature = "test-support")]
+    crate::storage_gate::sqlite_close_started();
     if matches!(staging, CloseStaging::DiscardAbandoned)
         && let Err(error) = load_views(&entry.db)
             .and_then(|views| clean_staging_views(&entry.db, views, &HashSet::new()))
@@ -524,10 +530,7 @@ pub(crate) fn close_connection(
         ));
     }
     #[cfg(feature = "test-support")]
-    {
-        crate::storage_gate::sqlite_close_started();
-        crate::storage_gate::sqlite_entry("passiveCheckpoint");
-    }
+    crate::storage_gate::sqlite_entry("passiveCheckpoint");
     let checkpoint_failure = entry
         .db
         .execute_batch("PRAGMA wal_checkpoint(PASSIVE)")

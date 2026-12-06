@@ -842,7 +842,7 @@ impl ConnectionCache {
 
     fn close_entry(&mut self, entry: ConnectionEntry) -> LedgerResult<()> {
         let chat_id = entry.chat_id.clone();
-        match close_connection(entry, crate::connection_setup::CloseStaging::Preserve) {
+        match close_connection(entry) {
             ConnectionCloseAttempt::Closed { checkpoint_failure } => {
                 self.failed_close.shift_remove(&chat_id);
                 if let Some(error) = checkpoint_failure {
