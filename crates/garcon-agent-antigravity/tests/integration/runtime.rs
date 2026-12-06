@@ -384,8 +384,46 @@ async fn selects_model_families_and_clamps_thinking_levels_through_config_option
                 option("model", "gemini-test"),
                 option("thought_level", "medium"),
                 option("mode", "default"),
+                option("thought_level", "high"),
                 option("mode", "default"),
             ]
+        );
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn clamps_thinking_levels_to_listed_ids_without_a_model_option() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run, model: &str, thinking_mode| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.model = model.into();
+            request.thinking_mode = thinking_mode;
+            request
+        };
+        runtime
+            .start_session(start(request("first", "gemini-test", ThinkingMode::Medium)))
+            .await
+            .unwrap();
+        ended(&mut events).await;
+        for (run, model, thinking_mode) in [
+            ("second", "gemini-test", ThinkingMode::None),
+            ("third", "", ThinkingMode::Xhigh),
+            ("fourth", "", ThinkingMode::Low),
+        ] {
+            runtime
+                .run_turn(resume(request(run, model, thinking_mode)))
+                .await
+                .unwrap();
+            ended(&mut events).await;
+        }
+        let model = |id: &str| json!({"sessionId":"session-1","modelId":id});
+        assert_eq!(
+            peer.method_params("session/set_model"),
+            [model("gemini-test-high"), model("gemini-test-low"),]
         );
         runtime.shutdown().await.unwrap();
     })

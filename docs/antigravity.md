@@ -138,9 +138,9 @@ Before each turn, Garcon sets the family through the ACP `model` config option a
 
 - Selecting a family resets `thought_level` to `high`, and each family offers its own levels: Gemini 4 Carbon and the Claude models stop at `high`, and Orchestrator families have no `thought_level` option.
 - A requested level that the family does not offer is clamped to the highest offered level below it, or to the lowest offered level when every offered level is higher.
-- Thinking mode `none` keeps agy's default level for a bare family, and keeps the encoded level for a saved ID such as `gemini-4-neon-high`. An explicit thinking mode replaces a saved level.
-- With the Default model and an explicit thinking mode, Garcon sets only the level on the session's current family.
-- A session that does not advertise the requested family in its `model` option falls back to `session/set_model` with the native ID (`<family>-<level>`).
+- Thinking mode `none` applies agy's default level (`high`) to a bare family, and keeps the encoded level of a saved ID such as `gemini-4-neon-medium`. An explicit thinking mode replaces a saved level.
+- With the Default model, Garcon uses the native default learned for the project with the requested thinking mode. When no default has been learned, an explicit thinking mode sets only the level on the session's current family.
+- A session that does not advertise the requested family in its `model` option falls back to `session/set_model`. It sends `<family>-<level>`, clamped to the levels that `models.availableModels` lists for the family, or the bare family when none are listed.
 
 Orchestrator families pair a planner with an executor; Orchestrator (Neon) plans with Gemini 4 Neon and executes with Gemini 4 Hydrogen. ACP exposes no planner or executor choice, so Garcon uses agy's default pairing.
 

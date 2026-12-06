@@ -26,7 +26,9 @@ use serde_json::{Value, json};
 
 use crate::{
     config::{AntigravityConfig, child_environment, integration_error},
-    model_effort::{ModelTarget, closest_offered_effort, model_target},
+    model_effort::{
+        ModelTarget, closest_offered_effort, model_target, native_model_id, split_model_effort,
+    },
 };
 
 pub const ANTIGRAVITY_AGENT_ID: &str = "antigravity";
@@ -174,9 +176,13 @@ pub(crate) async fn apply_model_selection(
     model: Option<&str>,
     thinking_mode: ThinkingMode,
 ) -> ExecutorResult<ModelSelection> {
+    let current_model_id = models
+        .and_then(|models| models.get("currentModelId"))
+        .and_then(Value::as_str);
     let current_family = config_options
         .and_then(|options| select_option(options, MODEL_OPTION))
-        .and_then(current_value);
+        .and_then(current_value)
+        .or_else(|| current_model_id.map(|id| split_model_effort(id).0));
     let model = model.filter(|model| !model.is_empty()).or_else(|| {
         (thinking_mode != ThinkingMode::None)
             .then_some(current_family)
@@ -191,12 +197,31 @@ pub(crate) async fn apply_model_selection(
             .is_some_and(|option| offered_values(option).contains(&target.family))
     {
         let options = apply_family_and_effort(client, session_id, options, target).await?;
+        let applied = native_model_id(
+            select_option(&options, MODEL_OPTION)
+                .and_then(current_value)
+                .unwrap_or(target.family),
+            select_option(&options, THOUGHT_LEVEL_OPTION).and_then(current_value),
+        );
+        let mut updated = models
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        updated.insert("currentModelId".into(), Value::from(applied));
         return Ok(ModelSelection {
-            models: None,
+            models: Some(updated.into()),
             config_options: Some(options),
         });
     }
-    let models = apply_model(client, session_id, models, Some(&target.native_model_id())).await?;
+    let listed: Vec<&str> = models
+        .and_then(|models| models.get("availableModels"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("modelId").and_then(Value::as_str))
+        .collect();
+    let model_id = target.listed_model_id(&listed);
+    let models = apply_model(client, session_id, models, Some(&model_id)).await?;
     Ok(ModelSelection {
         models,
         config_options: None,
@@ -213,13 +238,11 @@ async fn apply_family_and_effort(
     if select_option(&options, MODEL_OPTION).and_then(current_value) != Some(target.family) {
         options = set_confirmed_option(client, session_id, MODEL_OPTION, target.family).await?;
     }
-    let Some(effort) = target.effort else {
-        return Ok(options);
-    };
     let Some(thought_level) = select_option(&options, THOUGHT_LEVEL_OPTION) else {
         return Ok(options);
     };
-    let Some(level) = closest_offered_effort(effort, &offered_values(thought_level)) else {
+    let offered = offered_values(thought_level);
+    let Some(level) = closest_offered_effort(target.requested_effort(), &offered) else {
         return Ok(options);
     };
     if current_value(thought_level) == Some(level) {

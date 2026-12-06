@@ -15,7 +15,16 @@ pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::Xhigh,
 ];
 
-const EFFORT_LEVELS: &[ThinkingMode] = &[
+// agy encodes only these levels in model IDs and `thought_level` values.
+const NATIVE_LEVELS: &[ThinkingMode] = &[
+    ThinkingMode::Low,
+    ThinkingMode::Medium,
+    ThinkingMode::High,
+    ThinkingMode::Xhigh,
+];
+
+// Ranks requests above xhigh so that they clamp to the highest offered level.
+const EFFORT_ORDER: &[ThinkingMode] = &[
     ThinkingMode::Low,
     ThinkingMode::Medium,
     ThinkingMode::High,
@@ -24,12 +33,15 @@ const EFFORT_LEVELS: &[ThinkingMode] = &[
     ThinkingMode::Ultra,
 ];
 
+/// The level agy applies when a family is selected without one (verified on 1.5.25).
+pub const AGY_DEFAULT_EFFORT: ThinkingMode = ThinkingMode::High;
+
 fn effort_rank(mode: ThinkingMode) -> Option<usize> {
-    EFFORT_LEVELS.iter().position(|level| *level == mode)
+    EFFORT_ORDER.iter().position(|level| *level == mode)
 }
 
 fn effort_from_str(value: &str) -> Option<ThinkingMode> {
-    EFFORT_LEVELS
+    NATIVE_LEVELS
         .iter()
         .copied()
         .find(|level| level.as_str() == value)
@@ -67,8 +79,8 @@ pub struct ModelTarget<'a> {
     pub effort: Option<ThinkingMode>,
 }
 
-/// An explicit thinking mode wins over a level encoded in a saved model ID; with no
-/// thinking mode, a saved level is kept and a bare family uses agy's default level.
+/// An explicit thinking mode wins over a level encoded in a saved model ID. Without
+/// either, the effort is left unset and agy's default level applies.
 pub fn model_target(model: &str, thinking_mode: ThinkingMode) -> ModelTarget<'_> {
     let (family, encoded) = split_model_effort(model);
     let effort = match thinking_mode {
@@ -79,11 +91,38 @@ pub fn model_target(model: &str, thinking_mode: ThinkingMode) -> ModelTarget<'_>
 }
 
 impl ModelTarget<'_> {
-    pub fn native_model_id(&self) -> String {
-        match self.effort {
-            Some(effort) => format!("{}-{}", self.family, effort.as_str()),
+    pub fn requested_effort(&self) -> ThinkingMode {
+        self.effort.unwrap_or(AGY_DEFAULT_EFFORT)
+    }
+
+    /// Picks the `session/set_model` ID from the native IDs a session lists. An empty
+    /// list proves nothing, so the request is sent as is.
+    pub fn listed_model_id(&self, available: &[&str]) -> String {
+        if available.is_empty() {
+            return match self.effort {
+                Some(effort) => format!("{}-{}", self.family, effort.as_str()),
+                None => self.family.to_owned(),
+            };
+        }
+        let offered: Vec<&str> = available
+            .iter()
+            .filter_map(|id| match split_model_effort(id) {
+                (family, Some(level)) if family == self.family => Some(level.as_str()),
+                _ => None,
+            })
+            .collect();
+        match closest_offered_effort(self.requested_effort(), &offered) {
+            Some(level) => format!("{}-{level}", self.family),
             None => self.family.to_owned(),
         }
+    }
+}
+
+/// Composes the native ID of a family and the level a session reports.
+pub fn native_model_id(family: &str, level: Option<&str>) -> String {
+    match level.and_then(effort_from_str) {
+        Some(level) => format!("{family}-{}", level.as_str()),
+        None => family.to_owned(),
     }
 }
 
@@ -121,6 +160,10 @@ mod tests {
             split_model_effort("gemini-pro-orchestrator-neon"),
             ("gemini-pro-orchestrator-neon", None)
         );
+        assert_eq!(
+            split_model_effort("gemini-x-ultra"),
+            ("gemini-x-ultra", None)
+        );
         assert_eq!(split_model_effort("high"), ("high", None));
         assert_eq!(split_model_effort("-high"), ("-high", None));
     }
@@ -136,9 +179,9 @@ mod tests {
     #[test]
     fn explicit_mode_overrides_saved_level() {
         let target = model_target("gemini-4-neon-high", ThinkingMode::Low);
-        assert_eq!(target.native_model_id(), "gemini-4-neon-low");
-        let kept = model_target("gemini-4-neon-high", ThinkingMode::None);
-        assert_eq!(kept.native_model_id(), "gemini-4-neon-high");
+        assert_eq!(target.requested_effort(), ThinkingMode::Low);
+        let kept = model_target("gemini-4-neon-medium", ThinkingMode::None);
+        assert_eq!(kept.requested_effort(), ThinkingMode::Medium);
         let family = model_target("gemini-4-neon", ThinkingMode::None);
         assert_eq!(
             family,
@@ -146,6 +189,42 @@ mod tests {
                 family: "gemini-4-neon",
                 effort: None
             }
+        );
+    }
+
+    #[test]
+    fn picks_listed_model_ids() {
+        let listed = [
+            "gemini-4-carbon-low",
+            "gemini-4-carbon-high",
+            "gemini-pro-orchestrator-neon",
+        ];
+        let id = |model, mode| model_target(model, mode).listed_model_id(&listed);
+        assert_eq!(
+            id("gemini-4-carbon", ThinkingMode::Xhigh),
+            "gemini-4-carbon-high"
+        );
+        assert_eq!(
+            id("gemini-4-carbon", ThinkingMode::Medium),
+            "gemini-4-carbon-low"
+        );
+        assert_eq!(
+            id("gemini-4-carbon", ThinkingMode::None),
+            "gemini-4-carbon-high"
+        );
+        assert_eq!(
+            id("gemini-pro-orchestrator-neon", ThinkingMode::Low),
+            "gemini-pro-orchestrator-neon"
+        );
+        let unlisted = model_target("gemini-4-carbon", ThinkingMode::Low);
+        assert_eq!(unlisted.listed_model_id(&[]), "gemini-4-carbon-low");
+        assert_eq!(
+            native_model_id("gemini-4-neon", Some("xhigh")),
+            "gemini-4-neon-xhigh"
+        );
+        assert_eq!(
+            native_model_id("gemini-pro-orchestrator", None),
+            "gemini-pro-orchestrator"
         );
     }
 
