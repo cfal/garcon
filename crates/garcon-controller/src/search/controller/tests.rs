@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::Command;
 use tokio::{sync::Notify, task::LocalSet};
 
+use super::frames::searchable_rows;
 use super::*;
 use crate::test_support::{WatchdogPhases, with_watchdog};
 
