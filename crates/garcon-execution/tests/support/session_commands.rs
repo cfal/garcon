@@ -20,7 +20,6 @@ use garcon_execution::{
     },
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
-    directory::AgentDirectory,
     session_commands::{CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands},
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
@@ -32,6 +31,7 @@ use garcon_execution::{
 };
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
+use garcon_remote_client::directory::AgentDirectory;
 use serde_json::json;
 use tokio::task::LocalSet;
 

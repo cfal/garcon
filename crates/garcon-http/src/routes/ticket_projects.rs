@@ -8,8 +8,9 @@ use garcon_contract::{
     executors::parse_executor_id,
     ticket_validation::{ticket_record, ticket_string},
 };
-use garcon_execution::{executor_manager::ExecutorManager, ticket_project::resolve_ticket_project};
+use garcon_execution::ticket_project::resolve_ticket_project;
 use garcon_interface::abort_signal::AbortSignal;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::tickets::errors::ticket_error;
 use http::{Method, StatusCode};
 use serde_json::Value;

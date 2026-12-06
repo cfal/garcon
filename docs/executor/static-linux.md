@@ -133,7 +133,7 @@ Do not change the product or update goldens to make a check pass.
    ```bash
    GARCON_TEST_RUST_EXECUTOR_BINARY="$worker" \
      cargo test --locked --release \
-     -p garcon-execution --test integration -- \
+     -p garcon-remote-client --test integration -- \
      --ignored remote_client_interop::native_worker_supports_both_dial_directions
    ```
 

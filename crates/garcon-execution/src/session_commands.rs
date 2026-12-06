@@ -55,7 +55,6 @@ use crate::{
     },
     command_validation_error::CommandValidationError,
     control_state::StoredChatExecutionControlState,
-    directory::AgentDirectory,
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     types::{
@@ -63,6 +62,7 @@ use crate::{
         DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{validation}")]

@@ -11,10 +11,8 @@ use garcon_contract::{
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::{OptionalNullable, performance_now_ms};
 
-use crate::{
-    executor_manager::ExecutorManager,
-    types::{ExecutionOperationResult, ProjectAdmissionPort},
-};
+use crate::types::{ExecutionOperationResult, ProjectAdmissionPort};
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 pub struct ProjectAdmission {
     chats: Rc<ChatRegistry>,

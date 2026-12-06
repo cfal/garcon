@@ -18,7 +18,6 @@ use garcon_base::{
     executor_disconnect::as_agent_call_error,
 };
 use garcon_contract::chat_modes::ThinkingMode;
-use garcon_execution::executor_manager_ports::BindReverseRequests;
 use garcon_interface::{
     abort_signal::AbortSignal,
     errors::{AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode},
@@ -30,6 +29,7 @@ use garcon_interface::{
 };
 use garcon_js::Number;
 use garcon_link::rpc::{ExecutorRpc, RpcTimeout};
+use garcon_remote_client::executor_manager_ports::BindReverseRequests;
 use remote_faults::{
     assert_unknown, context, in_both_directions, in_both_directions_with_ports,
     in_both_directions_with_reverse_requests, resume, start,

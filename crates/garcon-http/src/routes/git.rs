@@ -17,8 +17,8 @@ use garcon_contract::{
     git_refs::parse_git_ref_sort,
     git_request_validation::validate_git_request,
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::resources::ExecutorCallOptions;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value, json};

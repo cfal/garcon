@@ -149,7 +149,7 @@ async fn a_root_change_cannot_change_the_accepted_provider_manifest() {
 remote_fault_test! {
 async fn a_superseded_candidate_cannot_publish_over_the_accepted_session() {
     let (entered, mut reached) = mpsc::unbounded_channel();
-    let barrier: garcon_execution::remote_client::AfterInitialize = Rc::new(move |info| {
+    let barrier: garcon_remote_client::remote_client::AfterInitialize = Rc::new(move |info| {
         let gate = (info.project_base_path == "/stale").then(|| {
             let (release, paused) = oneshot::channel();
             let (resumed, settled) = oneshot::channel();

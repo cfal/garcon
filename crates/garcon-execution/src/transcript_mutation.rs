@@ -24,8 +24,9 @@ use garcon_ledger::{
 use crate::{
     agent_registry::registered_transcript_chat,
     chat_execution_coordinator::ChatExecutionCoordinator, control_state::has_pending_turn_input,
-    directory::AgentDirectory, types::ChatExecutionCommands,
+    types::ChatExecutionCommands,
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 type Carryover = Vec<CarryOverSegmentRef>;
 
@@ -108,13 +109,21 @@ fn registry_error(error: RegistryError) -> Box<dyn std::error::Error> {
     }
 }
 
-impl TranscriptReloadIntegrations for AgentDirectory {
+pub struct ReloadIntegrations(Rc<AgentDirectory>);
+
+impl ReloadIntegrations {
+    pub fn new(directory: Rc<AgentDirectory>) -> Self {
+        Self(directory)
+    }
+}
+
+impl TranscriptReloadIntegrations for ReloadIntegrations {
     fn require(
         &self,
         agent_id: &str,
         executor_id: Option<&str>,
     ) -> LedgerResult<NativeHistoryIntegration> {
-        let integration = AgentDirectory::require(self, agent_id, executor_id)?;
+        let integration = self.0.require(agent_id, executor_id)?;
         Ok(NativeHistoryIntegration {
             agent_id: integration.descriptor.id.clone(),
             settings: integration.settings.clone(),

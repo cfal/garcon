@@ -37,6 +37,7 @@ garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
+garcon-remote-client = { workspace = true, features = ["test-support"] }
 garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
 garcon-stores.workspace = true
 http-body-util = "0.1"

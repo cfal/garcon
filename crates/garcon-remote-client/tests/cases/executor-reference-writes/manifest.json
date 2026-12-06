@@ -1,9 +1,9 @@
 {
-  "module": "crates/garcon-execution/tests/support/executor-reference-writes-oracle.ts",
+  "module": "crates/garcon-remote-client/tests/support/executor-reference-writes-oracle.ts",
   "tests": [
     "legacy/server/controller/executors/__tests__/reference-publication.test.ts"
   ],
-  "inputs": "crates/garcon-execution/tests/inputs/executor-reference-writes.jsonl",
+  "inputs": "crates/garcon-remote-client/tests/inputs/executor-reference-writes.jsonl",
   "guards": [],
   "jsonArguments": [
     {

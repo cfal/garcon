@@ -27,6 +27,12 @@ docs/rust/                 Port decisions, map, rules, benchmarks and research
 The native crates follow the boundaries below; [docs/rust/MAP.md](rust/MAP.md) maps
 each original module to its crate.
 
+`crates/garcon-execution` owns chat execution policy and embedded ticket commands.
+`crates/garcon-remote-client` owns the controller's executor directory, remote
+runtime adapters, reconnect handling, reverse CLI dispatch and executor reference
+guards. It uses `garcon-link` without depending directly on chat state or the
+transcript ledger.
+
 Cargo commands for the shipped backend run from the repository root.
 The native app uses the same toolchain but keeps its own Cargo workspace and lock file.
 

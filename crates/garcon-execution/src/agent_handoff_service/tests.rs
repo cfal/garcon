@@ -37,10 +37,8 @@ use garcon_stores::api_providers::{
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
-use crate::{
-    catalog_service::AgentCatalogService,
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
-};
+use crate::catalog_service::AgentCatalogService;
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 
 use super::preparation::ClosedProducer;
 use super::*;

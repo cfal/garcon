@@ -4,17 +4,19 @@ use garcon_contract::{
     agents::AgentCatalogEntry, executors::LOCAL_EXECUTOR_ID, git_execution::GitExecutorScope,
 };
 use garcon_execution::{
-    directory::AgentDirectory,
-    executor_manager::ExecutorManagerOptions,
-    executor_manager_ports::{CreateRemoteExecutor, RemoteExecutorFactory},
     generation_config_source::{AgentAuthMap, AgentReadinessMap},
-    remote_client::RemoteExecutorClientFactory,
     types::ExecutionOperationResult,
 };
 use garcon_js::SystemClock;
 use garcon_link::{
     link_handshake::LinkRole,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
+};
+use garcon_remote_client::{
+    directory::AgentDirectory,
+    executor_manager::ExecutorManagerOptions,
+    executor_manager_ports::{CreateRemoteExecutor, RemoteExecutorFactory},
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::{
     api_providers::{

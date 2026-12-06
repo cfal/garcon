@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use garcon_interface::resources::ExecutorCallOptions;
 
-use crate::{executor_manager::ExecutorManager, types::ExecutionOperationResult};
+use crate::types::ExecutionOperationResult;
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 #[async_trait(?Send)]
 pub trait ResolveFileMentions {

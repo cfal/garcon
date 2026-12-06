@@ -11,12 +11,6 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::{AgentExecutionTarget, ExecutorSnapshotAvailability},
 };
-use garcon_execution::{
-    directory::ExecutionIntegrationDirectory,
-    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
-    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
-    remote_client::RemoteExecutorClientFactory,
-};
 use garcon_executor::testing::WorkerFixture;
 use garcon_http::{file_response::buffered_body, listener::Listener};
 use garcon_interface::{
@@ -36,6 +30,12 @@ use garcon_link::{
     rpc_lane::RpcLane,
     rpc_protocol::{ExecutorRpcRequest, method},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
+};
+use garcon_remote_client::{
+    directory::ExecutionIntegrationDirectory,
+    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
+    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use http_body_util::Full;

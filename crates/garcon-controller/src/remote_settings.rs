@@ -17,7 +17,6 @@ use garcon_contract::{
     },
 };
 use garcon_execution::{
-    directory::AgentDirectory,
     generation_config_source::{
         AgentGenerationSource, GenerationContext, SettingsGenerationDiscovery,
         resolve_generation_contexts_for_selections, resolve_settings_generation_contexts,
@@ -28,6 +27,7 @@ use garcon_http::routes::app_settings::{
     AppSettingsHost, AppSettingsSnapshot, RemoteSettingsSource, SearchSettingsError,
 };
 use garcon_interface::resources::ExecutorResult;
+use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     settings::{SettingsFeaturePatch, SettingsStore, sorted_pinned_project_paths},
     telegram_settings_store::TelegramSettingsStore,

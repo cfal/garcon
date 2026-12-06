@@ -15,9 +15,9 @@ use tokio_util::task::TaskTracker;
 use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
-    executor_manager::ExecutorManager,
     types::ExecutionOperationResult,
 };
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 pub trait ExecutorAvailabilitySessions {
     fn execution_session_lost(&self, executor_id: &str);

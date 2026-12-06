@@ -15,7 +15,6 @@ use garcon_contract::{
     executors::effective_executor_id,
     ws_events::TranscriptSearchStatusMessage,
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
@@ -30,6 +29,7 @@ use garcon_interface::{
 };
 use garcon_js::json::Opaque;
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_search::transcript_search_service::{
     TranscriptSearchService, TranscriptSearchServiceOptions,
 };

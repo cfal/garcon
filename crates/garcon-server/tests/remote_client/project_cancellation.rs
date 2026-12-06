@@ -13,10 +13,6 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_chats::store::ChatRegistry;
-use garcon_execution::{
-    executor_manager::{ExecutorManager, ExecutorManagerOptions},
-    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
-};
 use garcon_executor::{Executor, ExecutorOptions};
 use garcon_http::{
     file_response::buffered_body,
@@ -25,6 +21,10 @@ use garcon_http::{
     routes::project_resolution::create_project_resolution_routes,
 };
 use garcon_interface::execution_runtime::ExecutorAvailability;
+use garcon_remote_client::{
+    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
+};
 use garcon_runtime::projects::project_service::testing::observe_inspection;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use hyper::{Method, Request};

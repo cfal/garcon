@@ -5,8 +5,7 @@ use garcon_base::{
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_execution::{
-    executor_manager::ExecutorManager, generation_config_source::AgentGenerationSource,
-    model_catalog_cache::ModelCatalogResponseCache,
+    generation_config_source::AgentGenerationSource, model_catalog_cache::ModelCatalogResponseCache,
 };
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
@@ -17,6 +16,7 @@ use garcon_http::{
     },
 };
 use garcon_js::Clock;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::{access::ApiProviderAccess, service::ApiProviderService};
 
 use crate::execution::ExecutionHandles;

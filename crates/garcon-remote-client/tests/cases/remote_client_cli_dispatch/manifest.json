@@ -1,7 +1,7 @@
 {
-  "module": "crates/garcon-execution/tests/support/remote_client_cli_dispatch_fixture.ts",
+  "module": "crates/garcon-remote-client/tests/support/remote_client_cli_dispatch_fixture.ts",
   "tests": [
-    "crates/garcon-execution/tests/support/remote_client_cli_dispatch_fixture.cases.ts"
+    "crates/garcon-remote-client/tests/support/remote_client_cli_dispatch_fixture.cases.ts"
   ],
   "inputs": null,
   "guards": [

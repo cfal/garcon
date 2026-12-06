@@ -33,10 +33,10 @@ use crate::{
         QueuedInputTranscriptResult,
     },
     agent_registry::AgentRegistry,
-    directory::AgentDirectory,
     runtime_router::session_lifecycle::OwnershipTransferPending,
     types::{ExecutionOperationResult, UserInputAdmissionOptions, UserInputCommandType},
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub trait InputPreambleSelection {
     fn resolve(&self, session: &ChatRegistryEntry) -> Vec<Preamble>;

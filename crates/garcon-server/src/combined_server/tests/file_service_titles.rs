@@ -15,15 +15,15 @@ use super::*;
 #[tokio::test]
 async fn returns_a_quiet_client_closed_response_for_cancelled_local_file_requests() {
     use garcon_base::log::create_logger;
-    use garcon_execution::{
-        executor_manager::{ExecutorManager, ExecutorManagerOptions},
-        remote_client::RemoteExecutorClientFactory,
-    };
     use garcon_http::{
         http_route::{HttpRouteOptions, HttpRouter},
         http_route_types::{AuthenticateHttpRequest, RouteFuture, RouteResponse, ServerPrincipal},
         listener::{HttpRequest, RequestBody},
         routes::files::create_files_routes,
+    };
+    use garcon_remote_client::{
+        executor_manager::{ExecutorManager, ExecutorManagerOptions},
+        remote_client::RemoteExecutorClientFactory,
     };
     use garcon_stores::executors::config_store::ExecutorConfigStore;
     use http_body_util::BodyExt;

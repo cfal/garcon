@@ -1,12 +1,19 @@
+use std::rc::Rc;
+
+use garcon_base::domain_error::as_domain_error;
 use garcon_base::reference_retention::ReferenceLease;
+use garcon_contract::{api_providers::ApiProviderModelDiscoveryResponse, error_codes::ErrorCode};
 use garcon_execution::api_provider_discovery::ApiProviderDiscoveryService;
+use garcon_interface::execution_runtime::ExecutorAvailability;
 use garcon_js::SystemClock;
+use garcon_remote_client::executor_manager_fixture::{ID, Runtime, fixture_with_local};
 use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
     service::ApiProviderService, store::ApiProviderStore,
 };
 
-use super::*;
+use serde_json::{Value, json};
+use tokio::task::{LocalSet, yield_now};
 
 async fn live(
     check: impl AsyncFnOnce(&ApiProviderDiscoveryService, &ApiProviderStore, &Runtime, &Runtime),

@@ -11,11 +11,11 @@ use garcon_interface::resources::ExecutorCallOptions;
 use garcon_ledger::{contracts::TranscriptViewId, store::TranscriptLedgerStore};
 
 use crate::{
-    executor_manager::ExecutorManager,
     transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
     types::ExecutionOperationResult,
     working_directory_settlement::{WorkingDirectoryBinding, WorkingDirectoryPorts},
 };
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 pub struct RegisteredWorkingDirectory {
     pub chats: Rc<ChatRegistry>,

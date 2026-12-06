@@ -5,15 +5,15 @@
 
 use std::rc::Rc;
 
-use garcon_base::{log::Logger, subscription::Subscription};
+use garcon_base::{
+    log::Logger, operation_result::ExecutionOperationResult, subscription::Subscription,
+};
 use garcon_contract::executors::ExecutorBulkStatus;
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_link::{
     rpc::ExecutorRpc, rpc_connection::RpcConnectionDiagnostics, rpc_protocol::IntegrationManifest,
     websocket_link::WebSocketLink,
 };
-
-use crate::types::ExecutionOperationResult;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteExecutorInventory {

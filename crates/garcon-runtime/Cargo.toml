@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-test-support = []
+test-support = ["dep:tempfile"]
 
 [dependencies]
 async-trait.workspace = true
@@ -29,6 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"
 sha2.workspace = true
+tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["io"] }
@@ -45,6 +46,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [dev-dependencies]
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+garcon-runtime = { path = ".", features = ["test-support"] }
 tempfile.workspace = true
 time = { version = "0.3", features = ["parsing"] }
 tokio = { workspace = true, features = ["test-util"] }

@@ -7,12 +7,10 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
     slash_commands::{SlashCommand, SlashCommandsResponse},
 };
-use garcon_execution::{
-    agent_registry::AgentRegistry, executor_manager::ExecutorManager,
-    types::ExecutionOperationResult,
-};
+use garcon_execution::{agent_registry::AgentRegistry, types::ExecutionOperationResult};
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::trim;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, Response, StatusCode};
 use tokio_util::sync::CancellationToken;
 

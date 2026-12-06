@@ -43,7 +43,6 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
-    directory::AgentDirectory,
     execution_planning::to_agent_endpoint_selection,
     session_types::AgentSessionSettingsPatch,
     types::{
@@ -51,6 +50,7 @@ use crate::{
         TranscriptSnapshotReservation, execution_error_input,
     },
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 #[derive(Debug, Clone)]
 pub struct AgentConfigurationInput {

@@ -40,7 +40,6 @@ use crate::{
         assert_content, include_raw_command_identity, require_message_id, require_request_id,
         validation,
     },
-    directory::AgentDirectory,
     fork_chat::inherit_chat_presentation,
     fork_commands::{assert_agent_available, normalize_source_thinking, source_chat},
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
@@ -51,6 +50,7 @@ use crate::{
         ExecutionOperationResult,
     },
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub struct SelfHandoffCommands {
     pub session: Rc<SessionCommands>,

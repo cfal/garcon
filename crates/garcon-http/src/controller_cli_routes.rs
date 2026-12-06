@@ -11,10 +11,10 @@ use garcon_base::{
     log::{ScopedLogger, create_logger},
     panic_containment::contain_future,
 };
-use garcon_execution::remote_client::cli_dispatcher::{
+use garcon_link::cli_protocol::{CliHttpRequest, cli_route};
+use garcon_remote_client::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
-use garcon_link::cli_protocol::{CliHttpRequest, cli_route};
 use http::{
     Method, Request,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},

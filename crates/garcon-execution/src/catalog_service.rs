@@ -36,10 +36,10 @@ use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    directory::AgentDirectory,
     execution_errors::execution_domain_error,
     types::{ExecutionOperationResult, execution_error_input},
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 pub struct CatalogQuerySignal<'a> {
     pub token: &'a CancellationToken,

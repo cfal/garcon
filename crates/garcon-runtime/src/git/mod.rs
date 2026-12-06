@@ -46,9 +46,8 @@ mod commit_message_tests;
 mod comparison_tests;
 #[cfg(test)]
 mod diff_engine_tests;
-#[cfg(test)]
-#[path = "../../tests/support/git_fixture.rs"]
-pub(crate) mod git_fixture;
+#[cfg(any(test, feature = "test-support"))]
+pub mod git_fixture;
 #[cfg(test)]
 mod mutation_tests;
 #[cfg(test)]

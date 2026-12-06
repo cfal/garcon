@@ -32,11 +32,11 @@ use garcon_contract::{
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload},
     tickets::{TicketHistoryQuery, TicketListQuery, TicketReadQuery},
 };
-use garcon_execution::remote_client::cli_dispatcher::{
-    CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
-};
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_link::cli_protocol::{CLI_OPERATIONS, CliHttpRequest};
+use garcon_remote_client::remote_client::cli_dispatcher::{
+    CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
+};
 use remote_faults::cli::{CONTROLLER, bind_discoverable_dispatcher, discover_client};
 use serde_json::json;
 use syn::{ImplItem, ItemImpl, Type, Visibility, visit::Visit};

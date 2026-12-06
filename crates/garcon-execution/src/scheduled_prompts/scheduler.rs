@@ -129,7 +129,7 @@ pub trait ScheduledProjectInspector {
 }
 
 #[async_trait::async_trait(?Send)]
-impl ScheduledProjectInspector for crate::executor_manager::ExecutorManager {
+impl ScheduledProjectInspector for garcon_remote_client::executor_manager::ExecutorManager {
     async fn inspect(
         &self,
         path: String,

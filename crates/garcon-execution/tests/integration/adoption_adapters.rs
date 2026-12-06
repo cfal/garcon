@@ -18,8 +18,9 @@ use garcon_contract::{
     transcript_seed::{NativeSeedPlacement, NativeSeedReceiptInput, create_native_seed_receipt},
 };
 use garcon_execution::{
-    agent_registry::{AdoptionChatRegistry, AgentRegistry, AgentRegistryOptions},
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
+    agent_registry::{
+        AdoptionChatRegistry, AdoptionIntegrations, AgentRegistry, AgentRegistryOptions,
+    },
     runtime_router::{
         AgentRuntimeRouterOptions, RouterPermissionClaim, RoutingChat, RuntimeRouterChats,
         RuntimeRouterLedger,
@@ -55,6 +56,7 @@ use garcon_js::json::Opaque;
 use garcon_ledger::adoption::{
     TranscriptAdoptionIntegrations, TranscriptAdoptionRegistry, TranscriptSessionCache,
 };
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Value, json};
 
 #[path = "adoption_adapters/handoff.rs"]
@@ -309,9 +311,10 @@ fn integration_adapter_passes_only_the_selected_executors_legacy_importer() {
     for expected in [None, Some(legacy)] {
         let integration = fixture_integration(expected.clone(), Some(native.clone()), None);
         let settings = integration.settings.clone();
-        let directory = AgentDirectory::new(Rc::new(DirectoryFixture(integration)));
+        let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
+        let adapter = AdoptionIntegrations::new(directory);
         let projection =
-            TranscriptAdoptionIntegrations::require(&directory, "test", Some(REMOTE)).unwrap();
+            TranscriptAdoptionIntegrations::require(&adapter, "test", Some(REMOTE)).unwrap();
         assert_eq!(projection.agent_id, "test");
         assert!(Rc::ptr_eq(&projection.settings, &settings));
         match expected {

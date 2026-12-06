@@ -12,12 +12,13 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_execution::{
-    agent_registry::AgentRegistry, executor_manager::ExecutorManager,
-    session_commands::SessionCommands, session_settings_service::AgentSessionSettingsService,
+    agent_registry::AgentRegistry, session_commands::SessionCommands,
+    session_settings_service::AgentSessionSettingsService,
     session_types::AgentSessionSettingsPatch,
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::{OptionalNullable, json::Opaque, trim};
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use http::{Method, StatusCode};
 use serde::Serialize;

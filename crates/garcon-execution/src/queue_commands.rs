@@ -27,7 +27,6 @@ use crate::{
     },
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
-    directory::AgentDirectory,
     registered_execution_commands::chat_execution_policy,
     types::{
         AcceptedExecutionCommand, AcceptedQueueCreate, AcceptedQueueDelete, AcceptedQueueMove,
@@ -35,6 +34,7 @@ use crate::{
         QueueEntryMutationCode, QueueEntryMutationError,
     },
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

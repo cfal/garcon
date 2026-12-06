@@ -18,7 +18,6 @@ use garcon_base::{
     interactive_deadline::read_before,
 };
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
-use garcon_execution::executor_manager_ports::BindReverseRequests;
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     execution::{
@@ -35,6 +34,7 @@ use garcon_interface::{
 };
 use garcon_js::performance_now_ms;
 use garcon_link::rpc::RpcTimeout;
+use garcon_remote_client::executor_manager_ports::BindReverseRequests;
 use remote_faults::{
     Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
     in_both_directions, in_both_directions_with_grace, in_both_directions_with_ports,

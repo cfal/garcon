@@ -1380,6 +1380,7 @@ dependencies = [
  "garcon-ledger",
  "garcon-link",
  "garcon-outbound",
+ "garcon-remote-client",
  "garcon-search",
  "garcon-stores",
  "indexmap",
@@ -1411,7 +1412,7 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",
- "garcon-link",
+ "garcon-remote-client",
  "garcon-stores",
  "indexmap",
  "regress",
@@ -1489,6 +1490,7 @@ dependencies = [
  "garcon-js",
  "garcon-ledger",
  "garcon-link",
+ "garcon-remote-client",
  "garcon-stores",
  "http",
  "http-body-util",
@@ -1640,6 +1642,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-remote-client"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "futures",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "garcon-link",
+ "garcon-remote-client",
+ "garcon-stores",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-runtime"
 version = "0.0.0"
 dependencies = [
@@ -1653,6 +1682,7 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-outbound",
+ "garcon-runtime",
  "indexmap",
  "libc",
  "portable-pty",
@@ -1717,6 +1747,7 @@ dependencies = [
  "garcon-js",
  "garcon-ledger",
  "garcon-link",
+ "garcon-remote-client",
  "garcon-runtime",
  "garcon-stores",
  "http-body-util",

@@ -28,7 +28,7 @@ use garcon_controller::execution::{
     ExecutionStartup, ExecutionStores,
 };
 use garcon_execution::{
-    agent_registry::AdoptionChatRegistry,
+    agent_registry::{AdoptionChatRegistry, AdoptionIntegrations},
     registered_input::InputPreambleSelection,
     runtime_router::LaunchContext,
     types::{ChatExecutionCommands, ExecutionOperationResult},
@@ -247,7 +247,7 @@ async fn bind_stores(
     let adoption = Rc::new(ExecutionAdoption::new(TranscriptAdoptionOptions {
         store: ledger_store.clone(),
         registry: Rc::new(AdoptionChatRegistry::new(chats.clone())),
-        integrations: foundation.directory.clone(),
+        integrations: Rc::new(AdoptionIntegrations::new(foundation.directory.clone())),
         frozen_history: fixture.clone(),
         on_adopted: None,
         logger: None,

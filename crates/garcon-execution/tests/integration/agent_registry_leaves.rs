@@ -15,7 +15,6 @@ use garcon_base::{
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::executors::AgentExecutionTarget;
 use garcon_execution::{
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     event_bus::{AgentEventBus, AgentRunCompletionOutcome, CommittedRunOutcome, TurnEventMetadata},
     listener_dispatch::{ListenerWork, dispatch_listeners_sequentially},
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
@@ -28,6 +27,7 @@ use garcon_interface::{
     integration::AgentIntegration,
     producer::AgentRunFailureDetail,
 };
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;

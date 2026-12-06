@@ -31,6 +31,7 @@ members = [
   "crates/garcon-ledger",
   "crates/garcon-link",
   "crates/garcon-outbound",
+  "crates/garcon-remote-client",
   "crates/garcon-runtime",
   "crates/garcon-search",
   "crates/garcon-server",
@@ -58,6 +59,7 @@ garcon-js = { path = "crates/garcon-js" }
 garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }
 garcon-outbound = { path = "crates/garcon-outbound" }
+garcon-remote-client = { path = "crates/garcon-remote-client" }
 garcon-stores = { path = "crates/garcon-stores" }
 garcon-tls = { path = "crates/garcon-tls" }
 async-trait = "0.1"

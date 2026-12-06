@@ -5,7 +5,6 @@ use garcon_contract::{
     project_resolution::ProjectResolution,
     ws_events::{PreamblesInvalidatedMessage, SnippetsInvalidatedMessage},
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_http::ws::CHAT_TOPIC;
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
@@ -19,6 +18,7 @@ use garcon_http::{
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{Clock, OptionalNullable};
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::preambles::{
     project_path_service::{ProjectInspectOptions, ProjectInspector},
     service::PreambleService,

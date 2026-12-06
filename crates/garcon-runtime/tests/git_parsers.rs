@@ -12,9 +12,6 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::task::LocalSet;
 
-#[path = "support/git_fixture.rs"]
-mod git_fixture;
-
 use garcon_runtime::git::comparison_errors::{
     is_expected_missing_git_result, is_unresolved_revision, needs_revision_failure_diagnostics,
 };
@@ -23,6 +20,7 @@ use garcon_runtime::git::diff_file_list::{
 };
 use garcon_runtime::git::git_domain_error::GitDomainError;
 use garcon_runtime::git::git_error_classifier::classify_git_error;
+use garcon_runtime::git::git_fixture::GitFixture;
 use garcon_runtime::git::log_records::nul_records;
 use garcon_runtime::git::pathspecs::{
     chunk_git_pathspecs, exact_git_pathspecs, literal_git_pathspec,
@@ -39,7 +37,6 @@ use garcon_runtime::git::worktree_porcelain::{
     parse_worktree_porcelain_lines, parse_worktree_porcelain_z, read_porcelain_worktree_records,
 };
 use garcon_runtime::git::worktree_record::{WorktreeRecord, compare_worktree_paths};
-use git_fixture::GitFixture;
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/git");
 

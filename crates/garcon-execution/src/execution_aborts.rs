@@ -10,10 +10,8 @@ use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_interface::execution_v5::AgentExecutionHandle;
 use indexmap::IndexMap;
 
-use crate::{
-    directory::AgentDirectory,
-    types::{ExecutionOperationResult, LocalExecutionFuture},
-};
+use crate::types::{ExecutionOperationResult, LocalExecutionFuture};
+use garcon_remote_client::directory::AgentDirectory;
 
 pub trait ExecutionAbortDirectory {
     fn is_ready(&self, executor_id: &str) -> bool;

@@ -14,7 +14,6 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     execution_aborts::{ExecutionAbortDirectory, ExecutionAborts},
     producer_bindings::{
         LaunchSettledEvent, ProducerBindingEvents, ProducerBindings, TranscriptProducerLease,
@@ -38,6 +37,7 @@ use garcon_ledger::{
     service::TranscriptLedgerService,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 

@@ -57,7 +57,9 @@ use garcon_execution::{
     agent_command_ports::AgentCommandQueue,
     chat_execution_coordinator::ChatExecutionCoordinator,
     command_ledger::CommandLedgerStatus,
-    transcript_mutation::{TranscriptMutationCoordinator, TranscriptMutationRegistry},
+    transcript_mutation::{
+        ReloadIntegrations, TranscriptMutationCoordinator, TranscriptMutationRegistry,
+    },
     types::ChatExecutionCommands,
 };
 use garcon_interface::{
@@ -454,7 +456,7 @@ impl Fixture {
                 ledger: self.ledger.clone(),
                 adoption: runtime.adoption.clone(),
                 registry: Rc::new(TranscriptMutationRegistry::new(surface.registry())),
-                integrations: runtime.directory.clone(),
+                integrations: Rc::new(ReloadIntegrations::new(runtime.directory.clone())),
                 execution: Rc::new(TranscriptMutationCoordinator::new(
                     runtime.coordinator.clone(),
                 )),

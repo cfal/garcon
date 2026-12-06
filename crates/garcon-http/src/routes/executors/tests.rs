@@ -7,9 +7,6 @@ use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::{LOCAL_EXECUTOR_ID, parse_executor_connection},
 };
-use garcon_execution::{
-    executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
-};
 use garcon_interface::{
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
@@ -20,6 +17,9 @@ use garcon_interface::{
     integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
     terminals::ExecutionTerminalService,
+};
+use garcon_remote_client::{
+    executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::public_url::executor_public_url;
 use http::{Request, header};

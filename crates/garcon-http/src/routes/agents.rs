@@ -13,11 +13,11 @@ use garcon_contract::{
     executors::{LOCAL_EXECUTOR_ID, parse_executor_id},
 };
 use garcon_execution::{
-    executor_manager::ExecutorManager, generation_config_source::AgentGenerationSource,
-    model_catalog_cache::ModelCatalogResponseCache,
+    generation_config_source::AgentGenerationSource, model_catalog_cache::ModelCatalogResponseCache,
 };
 use garcon_interface::{errors::AgentIntegrationErrorCode, services::AgentAuthLoginCapabilities};
 use garcon_js::trim;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::api_providers::service::ApiProviderService;
 use http::{Method, StatusCode};
 use indexmap::IndexMap;

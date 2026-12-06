@@ -25,7 +25,6 @@ use garcon_execution::{
         ChatExecutionCoordinatorDeps, ChatExecutionCoordinatorHost, ChatExecutionCoordinatorOptions,
     },
     command_ledger::{CommandLedger, CommandLedgerStatus, CommandTurnResult, LedgerAcceptInput},
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     runtime_router::{
         AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
     },
@@ -49,6 +48,7 @@ use garcon_ledger::{
     },
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 

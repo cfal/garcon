@@ -7,8 +7,8 @@ use garcon_base::{
 };
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::ws_events::ExecutorsChangedMessage;
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
+use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::{
     api_providers::assignments::ApiProviderAssignmentStore, settings::SettingsStore,
 };

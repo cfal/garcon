@@ -9,7 +9,7 @@ use garcon_interface::{
 };
 use garcon_stores::tickets::errors::ticket_error;
 
-use crate::executor_manager::ExecutorManager;
+use garcon_remote_client::executor_manager::ExecutorManager;
 
 pub async fn resolve_ticket_project(
     executors: &ExecutorManager,

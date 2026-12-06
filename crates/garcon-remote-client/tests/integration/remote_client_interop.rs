@@ -17,10 +17,6 @@ use garcon_contract::executors::ExecutorBulkAvailability;
 use garcon_contract::file_contracts::{FileSaveConflictResolution, SaveTextRequest};
 use garcon_contract::git::{GitQuickSummaryResponse, ProjectOptions};
 use garcon_contract::terminal::TerminalCreateRequest;
-use garcon_execution::{
-    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
-    remote_client::RemoteExecutorClientFactory,
-};
 use garcon_interface::{
     execution_runtime::{ExecutionProjectInspectRequest, ExecutorAvailability},
     files::{ExecutionDirectoryCreation, ExecutionFileSave, ExecutionFileTarget},
@@ -31,6 +27,10 @@ use garcon_js::json::parse;
 use garcon_link::{
     link_handshake::LinkRole,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
+};
+use garcon_remote_client::{
+    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
+    remote_client::RemoteExecutorClientFactory,
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},

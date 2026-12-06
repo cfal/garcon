@@ -9,12 +9,12 @@ use garcon_contract::{
     git_execution::{ExecutionGhResult, gh_operation_timeout_ms},
     git_request_validation::validate_gh_request,
 };
-use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{
     git::ExecutionGhService,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::string_to_number;
+use garcon_remote_client::executor_manager::ExecutorManager;
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::json;

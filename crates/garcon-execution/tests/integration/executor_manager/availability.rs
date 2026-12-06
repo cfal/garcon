@@ -26,7 +26,7 @@ use tokio::{
 };
 use tokio_util::task::TaskTracker;
 
-use super::{ID, fixture};
+use garcon_remote_client::executor_manager_fixture::{ID, fixture};
 
 struct Effects {
     chats: RefCell<IndexMap<String, String>>,

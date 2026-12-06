@@ -24,7 +24,6 @@ use garcon_contract::{
     },
 };
 use garcon_execution::{
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     scheduled_prompts::{
         dispatcher::{
             ScheduledChatStartInput, ScheduledExistingChatInput, ScheduledExistingChatOutcome,
@@ -36,6 +35,7 @@ use garcon_execution::{
 };
 use garcon_interface::{integration::AgentIntegration, resources::ExecutorResult};
 use garcon_js::{OptionalNullable, clock::ManualClock, date_parse::date_parse};
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use garcon_stores::{
     preambles::store::PreambleStore,
     scheduled_prompts::store::{ScheduledPromptDomainError, next_run_at},

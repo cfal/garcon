@@ -27,6 +27,7 @@ garcon-ipc.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
 garcon-link.workspace = true
+garcon-remote-client.workspace = true
 garcon-stores.workspace = true
 http = "1"
 http-body-util = "0.1"

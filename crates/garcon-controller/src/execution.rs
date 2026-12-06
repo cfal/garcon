@@ -35,19 +35,16 @@ use garcon_execution::{
     },
     command_ledger::{CommandLedger, CommandLedgerOptions},
     control_state::StoredControlInputEntry,
-    directory::AgentDirectory,
     executor_availability_wiring::{
         ExecutorAvailabilityChats, ExecutorAvailabilityObservers, ExecutorAvailabilityQueue,
         recover_executor_queue, wire_executor_availability_observers,
     },
     executor_config_guards::executor_config_guards,
-    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
     project_admission::ProjectAdmission,
     queued_steer_delivery::QueuedSteerContent,
     registered_execution_commands::{append_control_receipt, chat_execution_policy},
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     registered_working_directory::RegisteredWorkingDirectory,
-    remote_client::RemoteExecutorClientFactory,
     runtime_router::{
         AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
         RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
@@ -68,6 +65,11 @@ use garcon_js::clock::{SystemClock, performance_now_ms};
 use garcon_ledger::{
     adoption::TranscriptAdoptionService, contracts::LedgerRowData,
     service::TranscriptLedgerService, store::TranscriptLedgerStore,
+};
+use garcon_remote_client::{
+    directory::AgentDirectory,
+    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, endpoint_resolver::ApiProviderEndpointResolver},

@@ -19,7 +19,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::AgentRegistry, chat_execution_coordinator::ChatExecutionCoordinator,
-    directory::AgentDirectory, listener_dispatch::ListenerWork,
+    listener_dispatch::ListenerWork,
 };
 use garcon_interface::producer::AgentFinalResponse;
 use garcon_js::{trim, utf16};
@@ -27,6 +27,7 @@ use garcon_ledger::{
     contracts::{LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRowData, RunOutcome},
     service::TranscriptCommitEvent,
 };
+use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{settings::SettingsStore, telegram_settings_store::TelegramSettingsStore};
 use indexmap::{IndexMap, IndexSet};
 use std::{borrow::Cow, cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc};

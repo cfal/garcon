@@ -39,11 +39,13 @@ use garcon_ledger::producer_lease::{ProducerLease, ProducerWrite};
 use tokio::sync::watch;
 
 use crate::{
-    remote_client::{decode_remote_event, finished_launch},
-    remote_producer_budget::RemoteProducerBudget,
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     turn_terminal_settlement::ProducerLeaseState,
     types::LocalExecutionFuture,
+};
+use garcon_remote_client::{
+    remote_client::{decode_remote_event, finished_launch},
+    remote_producer_budget::RemoteProducerBudget,
 };
 
 pub trait TranscriptProducerLease: ProducerLeaseState + AgentProducerSink {

@@ -21,7 +21,6 @@ use garcon_execution::{
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
     control_state::to_client_chat_execution_control_state,
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     file_mentions_port::ResolveFileMentions,
     queue_commands::{QueueAction, QueueCommands},
     queue_steer_error::QueueEntrySteerError,
@@ -37,6 +36,7 @@ use garcon_ledger::{
     store::{TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde_json::{Map, Value, json};
 use std::{cell::Cell, error::Error, path::Path, rc::Rc};
 use tokio::task::LocalSet;

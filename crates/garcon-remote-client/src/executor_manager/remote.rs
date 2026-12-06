@@ -5,6 +5,7 @@ use std::{
 };
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::operation_result::ExecutionOperationResult;
 use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::AgentCredentialReference, error_codes::ErrorCode, executors::ExecutorError,
@@ -36,7 +37,6 @@ use crate::{
         cli_dispatcher::CliDispatchAccess,
         wire::{decode, encode, own_rpc_error},
     },
-    types::ExecutionOperationResult,
 };
 
 use super::{

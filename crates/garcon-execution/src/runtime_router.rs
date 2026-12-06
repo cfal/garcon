@@ -42,13 +42,13 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    directory::AgentDirectory,
     session_types::{
         AgentSteerOptions, PersistedChatExecutionConfig, require_chat_execution_config,
     },
     steering_errors::steering_unsupported_error,
     types::{ExecutionOperationResult, PrepareSteerDelivery, execution_error_input},
 };
+use garcon_remote_client::directory::AgentDirectory;
 
 /// The router's projection of the chat registry, not a second chat store.
 #[derive(Debug, Clone)]

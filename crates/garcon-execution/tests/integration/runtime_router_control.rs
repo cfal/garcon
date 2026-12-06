@@ -14,7 +14,6 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
-    directory::{AgentDirectory, ExecutionIntegrationDirectory},
     runtime_router::{
         AgentRuntimeRouter, AgentRuntimeRouterOptions, RouterPermissionClaim, RoutingChat,
         RuntimeRouterChats, RuntimeRouterIntegrations, RuntimeRouterLedger,
@@ -36,6 +35,7 @@ use garcon_interface::{
     },
 };
 use garcon_js::OptionalNullable;
+use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{

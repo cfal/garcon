@@ -13,7 +13,8 @@ use garcon_interface::usage_history::{AgentUsageHistory, AgentUsageReadRequest};
 use garcon_js::{Clock, json, to_iso_string, utf16};
 use tokio::{task::spawn_local, time::sleep};
 
-use crate::{directory::AgentDirectory, types::ExecutionOperationResult};
+use crate::types::ExecutionOperationResult;
+use garcon_remote_client::directory::AgentDirectory;
 
 const MAX_FAILURE_MESSAGE_LENGTH: usize = 500;
 

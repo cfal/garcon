@@ -14,16 +14,16 @@ use garcon_base::{
 };
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::error_codes::ErrorCode;
-use garcon_execution::remote_client::cli_dispatcher::{
-    CliDispatchAccess, CliRouteResponse, ControllerCliDispatcher, ControllerCliRoutes,
-    DelegatedCliContext,
-};
 use garcon_link::{
     cli_protocol::{CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest},
     message_session::{SessionError, SessionSocket},
     rpc::{ExecutorRpc, ExecutorRpcContinuity, GuardRpcReply, RpcReplyGuard},
     rpc_lane::RpcLane,
     session_transport::{SessionTransport, SessionTransportOptions},
+};
+use garcon_remote_client::remote_client::cli_dispatcher::{
+    CliDispatchAccess, CliRouteResponse, ControllerCliDispatcher, ControllerCliRoutes,
+    DelegatedCliContext,
 };
 use serde_json::{Value, json};
 use tokio::{

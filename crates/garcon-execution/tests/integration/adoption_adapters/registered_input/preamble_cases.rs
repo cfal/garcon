@@ -6,11 +6,11 @@ use garcon_contract::{
     preambles::{PREAMBLE_FILE_CONTEXT_SEPARATOR, PreamblesSnapshot},
 };
 use garcon_execution::{
-    catalog_service::AgentCatalogService, directory::ExecutionIntegrationDirectory,
-    generation_config_source::AgentGenerationSource,
+    catalog_service::AgentCatalogService, generation_config_source::AgentGenerationSource,
 };
 use garcon_interface::integration::AgentIntegration;
 use garcon_ledger::contracts::LedgerRow;
+use garcon_remote_client::directory::ExecutionIntegrationDirectory;
 use garcon_stores::preambles::selection::{
     assert_preamble_selection_composition, resolve_preamble_selection,
 };

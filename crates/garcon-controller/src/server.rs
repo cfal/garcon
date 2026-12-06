@@ -31,7 +31,6 @@ use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::server_runtime::CliContext;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
-use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::cli_listener::{CliListener, CliListenerOptions};
@@ -68,6 +67,7 @@ use garcon_http::ws::{
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::SystemClock;
+use garcon_remote_client::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;

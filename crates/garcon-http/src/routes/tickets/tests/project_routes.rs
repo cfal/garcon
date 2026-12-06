@@ -12,10 +12,6 @@ use garcon_contract::{
     },
     tickets::{TicketProjectDefault, TicketProjectKind, TicketStatus},
 };
-use garcon_execution::{
-    executor_manager::{ExecutorManager, ExecutorManagerOptions},
-    remote_client::RemoteExecutorClientFactory,
-};
 use garcon_interface::{
     abort_signal::AbortSignal,
     execution_runtime::{
@@ -29,6 +25,10 @@ use garcon_interface::{
     integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
     terminals::ExecutionTerminalService,
+};
+use garcon_remote_client::{
+    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 
