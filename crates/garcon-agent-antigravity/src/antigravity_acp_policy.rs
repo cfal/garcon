@@ -103,9 +103,12 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
     Ok(())
 }
 
+fn available_models(models: Option<&Value>) -> Option<&Value> {
+    models?.get("availableModels")
+}
+
 fn available_model_ids(models: Option<&Value>) -> Vec<&str> {
-    models
-        .and_then(|models| models.get("availableModels"))
+    available_models(models)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -113,17 +116,28 @@ fn available_model_ids(models: Option<&Value>) -> Vec<&str> {
         .collect()
 }
 
+// A non-empty list restricts the session to the models it names; an empty or missing
+// one offers any model.
+fn is_unlisted(models: Option<&Value>, model: &str) -> bool {
+    available_models(models)
+        .and_then(Value::as_array)
+        .is_some_and(|available| {
+            !available.is_empty() && !available_model_ids(models).contains(&model)
+        })
+}
+
+fn current_model_id(models: Option<&Value>) -> Option<&str> {
+    models?.get("currentModelId").and_then(Value::as_str)
+}
+
+fn non_empty(model: Option<&str>) -> Option<&str> {
+    model.filter(|model| !model.is_empty())
+}
+
 fn offered_model<'a>(models: Option<&Value>, model: Option<&'a str>) -> Option<&'a str> {
-    let model = model.filter(|model| !model.is_empty())?;
-    // A malformed list offers nothing; an empty or missing one offers any model.
-    if models
-        .and_then(|models| models.get("availableModels"))
-        .is_some_and(|available| !available.is_array())
-    {
-        return None;
-    }
-    let available = available_model_ids(models);
-    (available.is_empty() || available.contains(&model)).then_some(model)
+    let model = non_empty(model)?;
+    let malformed = available_models(models).is_some_and(|available| !available.is_array());
+    (!malformed && !is_unlisted(models, model)).then_some(model)
 }
 
 fn with_current_model(models: Option<&Value>, model: &str) -> Value {
@@ -141,18 +155,13 @@ pub(crate) async fn apply_model(
     models: Option<&Value>,
     model: Option<&str>,
 ) -> ExecutorResult<Option<Value>> {
-    let Some(model) = model.filter(|model| !model.is_empty()) else {
+    let Some(model) = non_empty(model) else {
         return Ok(None);
     };
-    if models
-        .and_then(|models| models.get("currentModelId"))
-        .and_then(Value::as_str)
-        == Some(model)
-    {
+    if current_model_id(models) == Some(model) {
         return Ok(None);
     }
-    let available = available_model_ids(models);
-    if !available.is_empty() && !available.contains(&model) {
+    if is_unlisted(models, model) {
         return Err(integration_error(
             Code::PROVIDER_FAILURE,
             format!("Antigravity model {model} is not available for this account."),
@@ -179,13 +188,8 @@ pub(crate) async fn apply_model_selection(
     let current_family = config_options
         .and_then(|options| find_config_option(options, MODEL_OPTION))
         .and_then(config_option_value)
-        .or_else(|| {
-            models
-                .and_then(|models| models.get("currentModelId"))
-                .and_then(Value::as_str)
-                .map(|id| split_model_effort(id).0)
-        });
-    let model = model.filter(|model| !model.is_empty()).or_else(|| {
+        .or_else(|| current_model_id(models).map(|id| split_model_effort(id).0));
+    let model = non_empty(model).or_else(|| {
         (thinking_mode != ThinkingMode::None)
             .then_some(current_family)
             .flatten()
@@ -379,4 +383,38 @@ pub fn create_antigravity_acp_policy(config: AntigravityConfig) -> AcpAgentPolic
     }));
     policy.resolve_native_path = Some(Rc::new(create_antigravity_native_path));
     policy
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offers_only_listed_models() {
+        let models = |available: Value| Some(json!({ "availableModels": available }));
+        let listed = models(json!([{ "modelId": "gemini-4-neon-high" }]));
+        assert_eq!(
+            offered_model(listed.as_ref(), Some("gemini-4-neon-high")),
+            Some("gemini-4-neon-high")
+        );
+        assert_eq!(
+            offered_model(listed.as_ref(), Some("gemini-4-neon-low")),
+            None
+        );
+        assert_eq!(
+            offered_model(models(json!([])).as_ref(), Some("any")),
+            Some("any")
+        );
+        assert_eq!(offered_model(None, Some("any")), Some("any"));
+        assert_eq!(
+            offered_model(models(json!(false)).as_ref(), Some("any")),
+            None
+        );
+        let unnamed = models(json!(["gemini-4-neon-high"]));
+        assert_eq!(
+            offered_model(unnamed.as_ref(), Some("gemini-4-neon-high")),
+            None
+        );
+        assert!(is_unlisted(unnamed.as_ref(), "gemini-4-neon-high"));
+    }
 }
