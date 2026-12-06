@@ -609,7 +609,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -853,7 +859,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:Jxf1L1myQHAC3l4JCvDub9GAhGYA8vBgpXhDrfh_8yk\"",
+          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid}}"
         },
@@ -1474,7 +1480,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -1718,7 +1730,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:Jxf1L1myQHAC3l4JCvDub9GAhGYA8vBgpXhDrfh_8yk\"",
+          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid}}"
         },
@@ -3108,7 +3120,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -3352,7 +3370,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:Jxf1L1myQHAC3l4JCvDub9GAhGYA8vBgpXhDrfh_8yk\"",
+          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid}}"
         },
@@ -3504,7 +3522,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "etag": "W/\"model-catalog:Jxf1L1myQHAC3l4JCvDub9GAhGYA8vBgpXhDrfh_8yk\"",
+          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
           "x-garcon-executor-instance": "{{uuid}}"
         },
         "request": {
@@ -4124,7 +4142,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -4368,7 +4392,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:Jxf1L1myQHAC3l4JCvDub9GAhGYA8vBgpXhDrfh_8yk\"",
+          "etag": "W/\"model-catalog:-aYGiZLDitcfkJv_OsnbcMpmLxT-njQNK8FIEx3N2Es\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{uuid}}"
         },
@@ -5238,7 +5262,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -6103,7 +6133,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -6996,7 +7032,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -7955,7 +7997,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -8230,7 +8278,7 @@
           "cache-control": "private, no-cache",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
-          "etag": "W/\"model-catalog:urdB3v54BWFHXeCD6e1mjzVYZq2MtTSO-Yi7jFF9dc4\"",
+          "etag": "W/\"model-catalog:1XtzO6wg6ZvtSKzrkz7KvN4M9vKp3ORT1EQp-Kob-No\"",
           "vary": "Accept-Encoding",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
         },
@@ -9006,7 +9054,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -10052,7 +10106,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -10916,7 +10976,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -11249,7 +11315,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -11891,7 +11957,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -12796,7 +12868,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -13113,7 +13191,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -13839,7 +13917,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -16801,7 +16885,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -17519,7 +17603,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -18735,7 +18825,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -19377,7 +19467,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -20282,7 +20378,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -21696,7 +21798,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -22422,7 +22524,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -22739,7 +22847,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -23361,7 +23469,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -24226,7 +24340,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -25091,7 +25211,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -25956,7 +26082,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -26821,7 +26953,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -27341,7 +27479,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -27983,7 +28121,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -28888,7 +29032,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -29257,7 +29407,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -29899,7 +30049,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -30804,7 +30960,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -31370,7 +31532,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13759",
+          "content-length": "13795",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -32009,7 +32171,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -32909,7 +33077,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -33593,7 +33767,7 @@
         },
         "headers": {
           "cache-control": "private, no-cache",
-          "content-length": "13771",
+          "content-length": "13807",
           "content-type": "application/json;charset=utf-8",
           "etag": "{{catalog-empty-provider-list.headers.etag}}",
           "x-garcon-executor-instance": "{{list-executors.body.executors[0].instanceId}}"
@@ -34235,7 +34409,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -35140,7 +35320,13 @@
                     "plan"
                   ],
                   "supportedProtocols": [],
-                  "supportedThinkingModes": [],
+                  "supportedThinkingModes": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh"
+                  ],
                   "supportsCompact": false,
                   "supportsFork": true,
                   "supportsForkAtMessage": true,
@@ -35456,7 +35642,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13759",
+          "content-length": "13795",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -36095,7 +36281,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -36995,7 +37187,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,

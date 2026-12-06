@@ -608,7 +608,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -1468,7 +1474,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -3228,7 +3240,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13759",
+          "content-length": "13795",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3867,7 +3879,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -4767,7 +4785,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,
@@ -5079,7 +5103,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "13759",
+          "content-length": "13795",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -5802,7 +5826,13 @@
                   "plan"
                 ],
                 "supportedProtocols": [],
-                "supportedThinkingModes": [],
+                "supportedThinkingModes": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
                 "supportsCompact": false,
                 "supportsFork": true,
                 "supportsForkAtMessage": true,

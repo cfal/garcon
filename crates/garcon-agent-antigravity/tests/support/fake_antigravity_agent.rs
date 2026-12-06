@@ -596,12 +596,32 @@ impl FakeAntigravityAgent {
                 self.reply(&id, result, gate(&self.resume_gate));
             }
             Some("session/set_config_option") => {
-                let result = self.config_reply.borrow().clone().unwrap_or_else(|| {
-                    let mut option = mode_option();
-                    option["options"] = json!(*self.mode_options.borrow());
-                    option["currentValue"] = params["value"].clone();
-                    json!({ "configOptions": [option] })
-                });
+                // Writes update the options reported by session/new, so model and
+                // thought_level writes are confirmed like agy confirms them.
+                let echoed = self
+                    .new_session_config_options
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(Value::as_array_mut)
+                    .map(|options| {
+                        for option in options.iter_mut() {
+                            if option["id"] == params["configId"] {
+                                option["currentValue"] = params["value"].clone();
+                            }
+                        }
+                        json!({ "configOptions": options.clone() })
+                    });
+                let result = self
+                    .config_reply
+                    .borrow()
+                    .clone()
+                    .or(echoed)
+                    .unwrap_or_else(|| {
+                        let mut option = mode_option();
+                        option["options"] = json!(*self.mode_options.borrow());
+                        option["currentValue"] = params["value"].clone();
+                        json!({ "configOptions": [option] })
+                    });
                 self.reply(&id, result, gate(&self.config_reply_gate));
             }
             Some("session/prompt") => {
