@@ -910,11 +910,22 @@ mod tests {
         tokio::time::timeout(ACTIVITY_TEST_TIMEOUT, seal)
             .await
             .expect("seal did not finish after releasing its reader");
-        assert_eq!(
-            open_ledger_descriptors(&ledger),
-            writer,
-            "a joined reader still owns a connection"
-        );
+        let after_seal = open_ledger_descriptors(&ledger);
+        if after_seal != writer {
+            // SQLite's Unix VFS can park the closed reader's database descriptor
+            // while the writer holds POSIX locks. A live reader's fd is not reusable.
+            assert_eq!(after_seal, writer + 1, "unexpected ledger descriptors");
+            let _reopened = Connection::open_with_flags(
+                ledger.join("ledger.sqlite"),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            assert_eq!(
+                open_ledger_descriptors(&ledger),
+                after_seal,
+                "a joined reader still owns a connection"
+            );
+        }
         store.close().unwrap();
         assert_eq!(open_ledger_descriptors(&ledger), 0);
     }

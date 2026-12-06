@@ -1022,6 +1022,7 @@ impl HandoffPreparation {
             Some(guard) => guard.decide(Box::new(|| decide().boxed_local())).await?,
             None => decide().await?,
         };
+        drop(verified_writer);
         let epoch = intent.target.agent_ownership_epoch.clone();
         self.service.roll_forward(intent).await?;
         if let Some(result) = outcome {
