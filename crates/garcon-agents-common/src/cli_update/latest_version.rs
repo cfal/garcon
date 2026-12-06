@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use super::{
     bounded_command::{BoundedCommandOptions, run_bounded_command},
-    cli_probe::find_executable,
+    cli_probe::find_executable_async,
     cli_version::is_cli_version,
     installer_environment::Environment,
 };
@@ -151,7 +151,7 @@ impl LatestVersionCache {
 pub fn npm_latest_version(package_name: String, env: Environment) -> LatestVersionLookup {
     Box::new(move || {
         async move {
-            let Some(npm) = find_executable("npm", &env) else {
+            let Some(npm) = find_executable_async("npm", &env).await else {
                 return Ok(fetch_npm_registry_version(&package_name).await);
             };
             let args = vec![

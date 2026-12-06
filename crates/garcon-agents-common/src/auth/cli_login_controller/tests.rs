@@ -28,6 +28,12 @@ impl AgentLogger for Logger {
     }
 }
 
+fn sync_command(
+    command: impl Fn() -> ExecutorResult<CliLoginCommand> + 'static,
+) -> Rc<ResolveLoginCommand> {
+    Rc::new(move || Box::pin(std::future::ready(command())))
+}
+
 fn options(logger: Rc<Logger>) -> CliLoginControllerOptions {
     let mut opts = CliLoginControllerOptions::new(
         || {
@@ -165,7 +171,7 @@ async fn propagates_lazy_command_and_environment_read_failures_in_both_login_mod
                     });
                     let mut opts = options(Rc::new(Logger::default()));
                     opts.mode = mode;
-                    opts.command = Rc::new({
+                    opts.command = sync_command({
                         let reader = reader.clone();
                         move || {
                             Ok(CliLoginCommand {
@@ -417,7 +423,7 @@ async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_std
         let (succeeded, wait_succeeded) = oneshot::channel();
         let succeeded = RefCell::new(Some(succeeded));
         let mut opts = options(Rc::new(Logger::default()));
-        opts.command = Rc::new(|| Ok(CliLoginCommand { executable: "bun".into(), args: vec!["-e".into(), r#"
+        opts.command = sync_command(|| Ok(CliLoginCommand { executable: "bun".into(), args: vec!["-e".into(), r#"
             const { createInterface } = require('node:readline');
             process.stdout.write('Open https://auth.example/');
             process.stderr.write('other stream\n');
@@ -627,7 +633,7 @@ async fn stop_kills_and_reaps_a_browser_login_that_ignores_term() {
             let root = tempfile::tempdir().unwrap();
             let mut opts = options(Rc::new(Logger::default()));
             opts.cwd = Some(root.path().to_path_buf());
-            opts.command = Rc::new(|| {
+            opts.command = sync_command(|| {
                 Ok(CliLoginCommand {
                     executable: "/bin/sh".into(),
                     args: [

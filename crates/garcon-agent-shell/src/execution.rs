@@ -60,7 +60,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    catalog::{DiscoveredShell, is_notes_mode, require_shell},
+    catalog::{DiscoveredShell, is_notes_mode, require_shell_async},
     check_signal,
     native_store::{NativeLog, ShellNativeStore},
     output::CommandOutputTail,
@@ -203,9 +203,15 @@ impl ShellExecution {
             Some(Command {
                 source: source.to_owned(),
                 format,
-                shell: require_shell(self.0.environment.as_ref(), &request.context.model)?,
+                shell: require_shell_async(self.0.environment.as_ref(), &request.context.model)
+                    .await?,
             })
         };
+        assert_open()?;
+        if binding.closed.get() || binding.detached.get() {
+            return Err(stale("Producer binding is unavailable").into());
+        }
+        self.0.assert_available(chat)?;
         let session_id = session()?;
         let handle =
             create_agent_resource_ref(self.0.scope.clone(), AgentExecutionKind::Execution, || {
@@ -306,7 +312,10 @@ impl ShellExecution {
                 .store
                 .load(&session_id, &reader.chat_id)
                 .await?;
-            log.reconcile()?;
+            if let Err(error) = log.reconcile().await {
+                let _ = log.close().await;
+                return Err(error);
+            }
             Ok::<_, Box<dyn std::error::Error>>(stream::try_unfold(
                 (log.messages(signal), reader),
                 |(mut messages, reader)| async move {
@@ -460,6 +469,7 @@ impl State {
             Ok(log) => {
                 let result = match log
                     .reconcile()
+                    .await
                     .and_then(|()| check_signal(Some(&invocation.cancellation)))
                 {
                     Err(error) => Ok(invocation_failure(
@@ -468,7 +478,10 @@ impl State {
                         failure_detail(error.as_ref()),
                     )),
                     Ok(()) => match command {
-                        None => self.record_note(&log, invocation, request, &mut session_published),
+                        None => {
+                            self.record_note(&log, invocation, request, &mut session_published)
+                                .await
+                        }
                         Some(command) => {
                             self.run_command(
                                 &log,
@@ -481,10 +494,15 @@ impl State {
                         }
                     },
                 };
-                drop(log);
-                if !request.resume && !session_published {
-                    self.store.remove(&invocation.session_id).await?;
-                }
+                let result = match log.close().await {
+                    Ok(()) => {
+                        if !request.resume && !session_published {
+                            self.store.remove(&invocation.session_id).await?;
+                        }
+                        result
+                    }
+                    Err(error) => result.and(Err(error)),
+                };
                 result.unwrap_or_else(|error| {
                     invocation_failure(invocation, request, failure_detail(error.as_ref()))
                 })
@@ -493,7 +511,7 @@ impl State {
         Ok(outcome)
     }
 
-    fn record_note(
+    async fn record_note(
         &self,
         log: &NativeLog,
         invocation: &Invocation,
@@ -512,7 +530,8 @@ impl State {
             Some(&json!({
                 "kind": "note", "version": 1, "format": format, "completed": true,
             })),
-        )?;
+        )
+        .await?;
         *session_published = self.publish_session(invocation)?;
         self.publish_started(invocation, request);
         Ok(run_ended(
@@ -544,7 +563,7 @@ impl State {
             "source": command.source, "format": command.format, "family": command.shell.family.as_str(),
             "executable": command.shell.executable, "projectPath": context.project_path,
             "executorId": context.executor_id,
-        })))?;
+        }))).await?;
         let mut output = CommandOutputTail::default();
         let mut offsets = [0, 0];
         let result = async {
@@ -583,10 +602,10 @@ impl State {
         }
         .await;
         let snapshot = output.messages();
-        let publish_output = || {
+        let publish_output = async || {
             for message in &snapshot {
                 let message = ChatMessage::CommandOutput(message.clone());
-                log.append(&command_id, &message, None)?;
+                log.append(&command_id, &message, None).await?;
                 self.publish_row(invocation, message);
             }
             Ok::<_, Box<dyn std::error::Error>>(())
@@ -627,15 +646,19 @@ impl State {
         let combined = match outcome {
             // If output persistence fails after the command ends, record an
             // incomplete result without retrying any of the output rows.
-            Ok(outcome) => publish_output().and_then(|()| {
-                let message = result_message(outcome.clone())?;
-                log.append_process_result(&message)?;
-                let text = message.content.clone();
-                self.publish_row(invocation, ChatMessage::CommandResult(message));
-                Ok((outcome, text))
-            }),
+            Ok(outcome) => {
+                async {
+                    publish_output().await?;
+                    let message = result_message(outcome.clone())?;
+                    log.append_process_result(&message).await?;
+                    let text = message.content.clone();
+                    self.publish_row(invocation, ChatMessage::CommandResult(message));
+                    Ok((outcome, text))
+                }
+                .await
+            }
             Err(error) => {
-                publish_output()?;
+                publish_output().await?;
                 Err(error)
             }
         };
@@ -657,13 +680,15 @@ impl State {
                         reason: utf16::truncate(&error.to_string(), 1024).to_owned(),
                     },
                 };
-                let recorded = result_message(partial).and_then(|message| {
+                let recorded = async {
+                    let message = result_message(partial)?;
                     let text = message.content.clone();
                     let message = ChatMessage::CommandResult(message);
-                    log.append(&command_id, &message, None)?;
+                    log.append(&command_id, &message, None).await?;
                     self.publish_row(invocation, message);
-                    Ok(text)
-                });
+                    Ok::<_, Box<dyn std::error::Error>>(text)
+                }
+                .await;
                 match recorded {
                     Ok(text) => failure.message = Some(text),
                     Err(error) => self.logger.error(

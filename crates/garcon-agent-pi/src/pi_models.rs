@@ -14,9 +14,9 @@ use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
     execution::admission::check_signal,
-    lifecycle::process_control::{probe_executable, spawn_with_child_path},
+    lifecycle::process_control::{probe_executable_async, spawn_with_child_path},
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
-    spawn_failure::spawn_failure,
+    spawn_failure::spawn_failure_async,
 };
 use garcon_base::errors::{ErrorInput, NamedError, abort_error, has_node_error_code};
 use garcon_contract::agents::AgentModelOption;
@@ -141,22 +141,25 @@ pub async fn get_pi_available_models(
     )])));
     env.shift_remove("FORCE_COLOR");
     let path = env.get("PATH").map(OsStr::new);
-    let mut child = probe_executable(binary, path, || {
-        spawn_with_child_path(binary, path, |command| {
-            command
-                .arg("--list-models")
-                .env_clear()
-                .envs(&env)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true);
-            #[cfg(unix)]
-            command.process_group(0);
-        })
-    })
-    .flatten()
-    .map_err(|error| spawn_failure(binary, error))?;
+    if let Err(error) = probe_executable_async(binary, path).await {
+        return Err(spawn_failure_async(binary, error).await.into());
+    }
+    check_signal(Some(signal))?;
+    let mut child = match spawn_with_child_path(binary, path, |command| {
+        command
+            .arg("--list-models")
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+    }) {
+        Ok(child) => child,
+        Err(error) => return Err(spawn_failure_async(binary, error).await.into()),
+    };
     let pid = child.id();
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();

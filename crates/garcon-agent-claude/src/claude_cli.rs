@@ -276,7 +276,8 @@ impl ClaudeCli {
             arguments: args.into_iter().map(OsString::from).collect(),
             cwd: options.project_path.clone().into(),
             environment,
-        })?;
+        })
+        .await?;
         session
             .provider_state
             .set(ClaudeProviderSessionState::Unknown);

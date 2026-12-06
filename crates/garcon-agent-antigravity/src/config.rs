@@ -1,13 +1,13 @@
 //! Ports `legacy/server-agents/antigravity/src/config.ts`.
 
-use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, rc::Rc};
+use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc::Rc};
 
 #[cfg(unix)]
 use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_agents_common::{
     acp::{policy::AcpChildEnv, shutdown::AcpShutdown},
     environment::read_environment::read_environment,
-    which::which,
+    which::{which, which_async},
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -42,9 +42,24 @@ impl AntigravityConfig {
     }
 
     pub fn binary(&self) -> ExecutorResult<String> {
-        let command = read_environment(self.environment.as_ref(), "GARCON_ANTIGRAVITY_BINARY")?;
-        which(OsStr::new(command.as_deref().unwrap_or("agy")))
-            .map(|path| path.to_string_lossy().into_owned())
+        let command = self.binary_name()?;
+        Self::resolved_binary(which(OsStr::new(&command)))
+    }
+
+    pub async fn binary_async(&self) -> ExecutorResult<String> {
+        let command = self.binary_name()?;
+        Self::resolved_binary(which_async(command).await)
+    }
+
+    fn binary_name(&self) -> ExecutorResult<String> {
+        Ok(
+            read_environment(self.environment.as_ref(), "GARCON_ANTIGRAVITY_BINARY")?
+                .unwrap_or_else(|| "agy".to_owned()),
+        )
+    }
+
+    fn resolved_binary(path: Option<PathBuf>) -> ExecutorResult<String> {
+        path.map(|path| path.to_string_lossy().into_owned())
             .ok_or_else(|| {
                 integration_error(Code::BINARY_NOT_FOUND,
                     "Antigravity CLI not found on this executor. Install agy or set GARCON_ANTIGRAVITY_BINARY.")

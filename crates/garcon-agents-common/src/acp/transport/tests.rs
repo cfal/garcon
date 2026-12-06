@@ -128,7 +128,7 @@ fn recorder(order: Rc<RefCell<Vec<&'static str>>>, mark: &'static str) -> SentCa
 }
 
 /// A transport over a fake process whose flush the test confirms.
-fn held_transport() -> (AcpTransport, FakeAcpControl, Rc<Deferred<Report>>) {
+async fn held_transport() -> (AcpTransport, FakeAcpControl, Rc<Deferred<Report>>) {
     let (process, control) = FakeAcpProcess::create();
     let flush = Rc::new(Deferred::<Report>::new());
     control.on_flush({
@@ -138,6 +138,7 @@ fn held_transport() -> (AcpTransport, FakeAcpControl, Rc<Deferred<Report>>) {
     let transport = transport_for(process, 1000.0);
     transport
         .connect(&spec("agent", &[], BTreeMap::new()))
+        .await
         .unwrap();
     (transport, control, flush)
 }
@@ -151,6 +152,7 @@ mod cases {
         let transport = transport_for(process, 50.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
 
         let request = transport.request("echo", None, AcpRequestOptions::default());
@@ -171,6 +173,7 @@ mod cases {
         let transport = transport_for(process, 50.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let sent = Rc::new(Cell::new(0));
         let counted: SentCallback = Rc::new({
@@ -209,6 +212,7 @@ mod cases {
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let order = Rc::new(RefCell::new(Vec::new()));
         let _rpc_message = transport.on_rpc_message({
@@ -255,7 +259,7 @@ mod cases {
     }
 
     pub(super) async fn orders_buffered_output_and_exit(confirmed: bool) {
-        let (transport, control, flush) = held_transport();
+        let (transport, control, flush) = held_transport().await;
         let order = Rc::new(RefCell::new(Vec::new()));
         let _rpc_message = transport.on_rpc_message({
             let order = Rc::clone(&order);
@@ -316,7 +320,7 @@ mod cases {
             &REPLYING_CHILD.replacen("TERMINATE", "exec 1>&-", 1),
             1500.0,
         );
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         let ping = transport.request("ping", None, AcpRequestOptions::default());
         assert_eq!(text(&within(ping).await.unwrap()), r#""alive""#);
         let unanswered = transport.request("unanswered", None, AcpRequestOptions::default());
@@ -342,7 +346,7 @@ mod cases {
                 let observed = Rc::clone(&observed);
                 move |spec| {
                     Ok(Box::new(ChildWithHeldStdout {
-                        process: pipe::spawn(spec)?,
+                        process: pipe::from_child(pipe::spawn_child(spec)?),
                         gate: gate.borrow_mut().take(),
                         reading: Rc::clone(&reading),
                         observed: Rc::clone(&observed),
@@ -354,6 +358,7 @@ mod cases {
         let script = REPLYING_CHILD.replacen("TERMINATE", "exit 7", 1);
         transport
             .connect(&child_spec("sh", &["-c", &script]))
+            .await
             .unwrap();
         within(reading.shared()).await.unwrap();
         let unanswered = transport.request("unanswered", None, AcpRequestOptions::default());
@@ -494,7 +499,7 @@ setInterval(() => {}, 10000);
             let seen = Rc::clone(&seen);
             move |_| seen.borrow_mut().push("stderr")
         });
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         let size = 4 * 1024 * 1024;
         let prompt = transport.request(
             "session/prompt",
@@ -541,6 +546,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 10.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let (sent, callback) = counter();
         let prompt = transport.request(
@@ -562,7 +568,7 @@ setInterval(() => {}, 10000);
 
     pub(super) async fn retires_a_stalled_send_before_an_unterminated_output_line_can_exhaust_the_buffer()
      {
-        let (transport, control, flush) = held_transport();
+        let (transport, control, flush) = held_transport().await;
         let (sent, callback) = counter();
         let received = Rc::new(Cell::new(0usize));
         let _rpc_message = transport.on_rpc_message({
@@ -599,6 +605,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let (sent, callback) = counter();
         control.report_next_write(StdinReport::Accepted(Some(2)));
@@ -617,7 +624,7 @@ setInterval(() => {}, 10000);
     }
 
     pub(super) async fn does_not_acknowledge_a_flush_completed_after_close() {
-        let (transport, _control, flush) = held_transport();
+        let (transport, _control, flush) = held_transport().await;
         let (sent, callback) = counter();
         let prompt = transport.request(
             "session/prompt",
@@ -639,6 +646,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 5.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let error = within(transport.request("slow", None, AcpRequestOptions::default()))
             .await
@@ -654,6 +662,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 5.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let request = transport.request(
             "session/prompt",
@@ -680,6 +689,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         transport.close();
@@ -693,6 +703,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let exit = Rc::new(Deferred::new());
         let _exit = transport.on_exit({
@@ -745,6 +756,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let exit = Rc::new(Deferred::new());
         let _exit = transport.on_exit({
@@ -798,11 +810,11 @@ setInterval(() => {}, 10000);
             request_timeout_ms: Some(1000.0),
         });
         let spec = spec("agent", &[], BTreeMap::new());
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         previous.write_stdout(b"{");
         settle().await;
         transport.close();
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         let pending = transport.request("ping", None, AcpRequestOptions::default());
         current.write_stdout_line(&json!({"id": 1, "result": "pong"}));
         assert_eq!(within(pending).await.unwrap(), json!("pong"));
@@ -814,6 +826,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let detached = Rc::new(Cell::new(false));
         drop(transport.on_exit({
@@ -857,6 +870,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         transport
             .notify("session/cancel", Some(json!({"sessionId": "session-1"})))
@@ -895,6 +909,7 @@ setInterval(() => {}, 10000);
         });
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let request = transport.request(
             "echo",
@@ -982,6 +997,7 @@ setInterval(() => {}, 10000);
         });
         transport
             .connect(&spec("sh", &["-c", script], env))
+            .await
             .unwrap();
         assert_eq!(within(exit.shared()).await.unwrap(), 0);
         let answer = answer.borrow();
@@ -1001,7 +1017,7 @@ setInterval(() => {}, 10000);
                 Ok(())
             }
         });
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         let (sent, callback) = counter();
         // The echoed frame carries an id but no result: it is a message, not
         // the request's reply, which stays pending until the transport closes.
@@ -1036,7 +1052,7 @@ setInterval(() => {}, 10000);
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         wait_for_closed_input(&transport, &lines).await;
         let (sent, callback) = counter();
         let request = transport.request(
@@ -1071,7 +1087,7 @@ setInterval(() => {}, 10000);
             ],
             1000.0,
         );
-        let mut process = pipe::spawn(&spec).unwrap();
+        let mut process = pipe::spawn(&spec).await.unwrap();
         let stdin = process.stdin().unwrap();
         let written = stdin
             .borrow_mut()
@@ -1109,7 +1125,7 @@ setInterval(() => {}, 10000);
             let exited = Rc::clone(&exited);
             move |_| exited.set(true)
         });
-        transport.connect(&spec).unwrap();
+        transport.connect(&spec).await.unwrap();
         wait_for_closed_input(&transport, &lines).await;
         transport.notify("session/cancel", None).unwrap();
         sleep(Duration::from_millis(50)).await;
@@ -1123,6 +1139,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let write = Deferred::<Report>::new();
         control.report_next_write(write.report());
@@ -1147,6 +1164,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         control.report_next_write(StdinReport::Closed);
         transport.notify("session/cancel", None).unwrap();
@@ -1178,6 +1196,7 @@ setInterval(() => {}, 10000);
         });
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         control.write_stderr_line("first");
         control.write_stderr(b"  second  \n\n");
@@ -1203,6 +1222,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         control.fail_stdout("Synthetic stdout failure");
@@ -1224,6 +1244,7 @@ setInterval(() => {}, 10000);
         });
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         transport.close();
         assert_eq!(control.kills(), [AcpSignal::Sigterm]);
@@ -1240,6 +1261,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 1000.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let (sent, callback) = counter();
         let request = transport.request(
@@ -1261,6 +1283,7 @@ setInterval(() => {}, 10000);
         let transport = transport_for(process, 0.0);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         let _fault =
@@ -1273,7 +1296,7 @@ setInterval(() => {}, 10000);
     }
 
     pub(super) async fn delivers_held_output_and_the_exit_code_after_the_drain_limit() {
-        let (transport, control, flush) = held_transport();
+        let (transport, control, flush) = held_transport().await;
         let exit = Rc::new(Deferred::<i32>::new());
         let _exit = transport.on_exit({
             let exit = Rc::clone(&exit);
@@ -1324,6 +1347,7 @@ setInterval(() => {}, 10000);
         });
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         let fault = garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit");
@@ -1339,6 +1363,7 @@ setInterval(() => {}, 10000);
 
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         let request = transport.request("echo", None, AcpRequestOptions::default());
         let written = next_control.written();
@@ -1360,6 +1385,7 @@ setInterval(() => {}, 10000);
         });
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
+            .await
             .unwrap();
         control.close_stdout();
         control.exit(3);
@@ -1471,7 +1497,7 @@ setInterval(() => {}, 10000);
                 let _ = exited.send(code);
             }
         });
-        transport.connect(&failing).unwrap();
+        transport.connect(&failing).await.unwrap();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
 
         let error = within(pending).await.unwrap_err();
@@ -1487,6 +1513,7 @@ setInterval(() => {}, 10000);
                     r#"read -r line; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":"pong"}'; exec sleep 60"#,
                 ],
             ))
+            .await
             .unwrap();
         let reply = within(transport.request("ping", None, AcpRequestOptions::default())).await;
         assert_eq!(text(&reply.unwrap()), r#""pong""#);
@@ -1507,8 +1534,8 @@ fn a_reader_dropped_with_its_local_set_closes_its_generation() {
     let pending = {
         let local = tokio::task::LocalSet::new();
         let _local = local.enter();
-        transport
-            .connect(&spec("agent", &[], BTreeMap::new()))
+        runtime
+            .block_on(transport.connect(&spec("agent", &[], BTreeMap::new())))
             .unwrap();
         transport.request("slow", None, AcpRequestOptions::default())
     };
@@ -1530,8 +1557,8 @@ fn an_unwind_that_drops_an_unpolled_reader_closes_its_generation() {
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let local = tokio::task::LocalSet::new();
         let _local = local.enter();
-        transport
-            .connect(&spec("agent", &[], BTreeMap::new()))
+        runtime
+            .block_on(transport.connect(&spec("agent", &[], BTreeMap::new())))
             .unwrap();
         panic!("an unwind drops the transport's unpolled tasks");
     }));
@@ -1595,6 +1622,7 @@ async fn an_oversized_acp_line_rejects_the_request_and_kills_the_process() {
             );
             transport
                 .connect(&spec("agent", &[], BTreeMap::new()))
+                .await
                 .unwrap();
             let first = transport.request("test", None, AcpRequestOptions::default());
             control.write_stdout(at_limit);
@@ -1639,6 +1667,7 @@ async fn an_oversized_stderr_line_is_rejected_even_while_a_send_holds_output() {
             );
             transport
                 .connect(&spec("agent", &[], BTreeMap::new()))
+                .await
                 .unwrap();
             let request = transport.request(
                 "test",
