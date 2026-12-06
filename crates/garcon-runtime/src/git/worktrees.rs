@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/worktrees.ts`.
-
 use std::convert::Infallible;
 use std::io::ErrorKind;
 use std::rc::Rc;

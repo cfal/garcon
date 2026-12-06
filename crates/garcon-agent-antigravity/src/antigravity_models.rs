@@ -1,5 +1,3 @@
-//! Ports `agents/antigravity/antigravity-models.ts`.
-
 use std::{collections::HashSet, process::Stdio, rc::Rc, time::Duration};
 
 use futures::future::LocalBoxFuture;
@@ -66,12 +64,10 @@ pub async fn run_antigravity_models(
     let process = AcpCommand::spawn(&mut command, shutdown, |error| {
         classify_launch_error(error.into(), Some(&binary))
     })?;
-    // INFALLIBLE: both streams were configured as pipes above.
     let mut stdout = process.take_stdout().expect("stdout pipe");
     let mut stderr = process.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();
     let mut err = Vec::new();
-    // A descendant can keep the pipes open after agy exits.
     let signal = shutdown.map(AcpShutdown::signal);
     let status = wait_unless_aborted(
         async {
@@ -116,8 +112,6 @@ fn model(value: &str, label: &str) -> AgentModelOption {
     }
 }
 
-/// Lists one entry per model family; the thinking level each line encodes is chosen
-/// through the agent's thinking mode instead.
 pub fn parse_antigravity_models(output: &str) -> Vec<AgentModelOption> {
     let mut seen = HashSet::new();
     output

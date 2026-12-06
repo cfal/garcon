@@ -1,5 +1,3 @@
-//! Chat list and selection routes from `legacy/server/controller/routes/chats.ts`.
-
 use std::{collections::HashMap, error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;

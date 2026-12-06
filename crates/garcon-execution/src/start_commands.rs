@@ -1,5 +1,3 @@
-//! Fresh-chat admission for browser, CLI, scheduled, and delegated starts.
-
 mod delegated;
 #[cfg(test)]
 mod tests;
@@ -226,7 +224,6 @@ impl StartCommands {
                 &input.client_request_id,
             ))
             .await;
-        // The ledger read is ready, but Bun suspends here under the chat lock.
         microtask_hop().await;
         let Some(existing) = existing else {
             return Ok(None);
@@ -625,7 +622,6 @@ impl StartCommands {
         let signal = self.title_shutdown.clone();
         let chat = chat_id.clone();
         let prompt = prompt.to_owned();
-        // Shutdown joins admitted settings writes, not this optional discovery or query.
         tokio::task::spawn_local(async move {
             generator
                 .maybe_generate_chat_title(&chat, &prompt, Some(&signal))
@@ -834,7 +830,6 @@ fn start_payload(
         "userMessagePresentation": input.user_message_presentation,
     });
     if input.agent_settings.is_none() {
-        // INFALLIBLE: the command fingerprint is an object literal.
         payload
             .as_object_mut()
             .expect("start payload object")

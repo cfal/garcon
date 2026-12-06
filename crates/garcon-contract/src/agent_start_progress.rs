@@ -1,5 +1,3 @@
-//! Ports contract/agent-start-progress.ts.
-
 use serde::Serialize;
 use serde_json::Value;
 

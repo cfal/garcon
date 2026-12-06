@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/setup.ts`.
-
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -156,7 +154,6 @@ impl PullRequestReviewsRuntime {
         }
     }
 
-    /// Fails closed while review storage is unavailable.
     pub fn references_api_provider(&self, id: &str) -> bool {
         self.service
             .as_ref()

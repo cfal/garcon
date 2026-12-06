@@ -55,7 +55,6 @@ use watchdog::enter;
 pub use watchdog::{mark, run_guarded};
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-// This bounds one dial direction (setup, body, and disposal), not a product deadline.
 pub const LIMIT: Duration = Duration::from_secs(120);
 
 pub struct FrozenTime {
@@ -66,8 +65,6 @@ impl FrozenTime {
     pub fn new() -> Self {
         tokio::time::pause();
         let (until_drop, dropped) = oneshot::channel();
-        // Tokio inhibits auto-advance during blocking work, so real I/O can
-        // reach a barrier without spending any of the request's budget.
         tokio::task::spawn_blocking(move || {
             let _ = dropped.blocking_recv();
         });
@@ -87,7 +84,6 @@ type ConfigureChildEnvironment = fn(&str, &mut Vec<(OsString, OsString)>);
 
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
-    /// The budget of the original test a counterpart mirrors, which the watchdog never undercuts.
     pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,

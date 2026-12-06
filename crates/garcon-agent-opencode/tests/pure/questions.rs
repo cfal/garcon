@@ -1,5 +1,3 @@
-//! Ports `questions.test.js`.
-
 use std::sync::LazyLock;
 
 use crate::support::event;

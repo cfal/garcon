@@ -1,5 +1,3 @@
-//! Ports `contract/garcon-commands.ts`.
-
 use std::collections::{HashMap, HashSet};
 
 use garcon_js::{trim, utf16};

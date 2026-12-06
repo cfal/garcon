@@ -96,7 +96,6 @@ pub struct TranscriptLedgerServiceOptions {
     pub command_sink: Option<Rc<GarconCommandSink>>,
 }
 
-/// Commits synchronously on the controller's LocalSet and defers listener delivery.
 pub struct TranscriptLedgerService {
     store: Rc<TranscriptLedgerStore>,
     clock: Rc<dyn Clock>,
@@ -143,7 +142,6 @@ impl TranscriptLedgerService {
             .await
     }
 
-    /// Subscribes to committed rows and view replacements.
     pub fn subscribe(&self, listener: Rc<TranscriptCommitListener>) -> Subscription {
         self.notifications.subscribe(listener)
     }
@@ -152,7 +150,6 @@ impl TranscriptLedgerService {
         self.notifications.drain().await;
     }
 
-    /// Captures a subscriber's state after dispatching the chat's commits accepted so far.
     pub fn capture_after_commit_dispatch<T: Default + 'static>(
         &self,
         chat_id: &str,
@@ -161,7 +158,6 @@ impl TranscriptLedgerService {
         self.notifications.capture_after_dispatch(chat_id, capture)
     }
 
-    /// The caller checks ownership under the shared chat mutation lock before calling.
     pub fn append_chat_row(
         &self,
         chat_id: &str,
@@ -238,7 +234,6 @@ impl TranscriptLedgerService {
                 data: LedgerRowData::AgentSwitch { detail },
             }],
         )?;
-        // INFALLIBLE: the append received exactly one draft.
         let row = rows.pop().expect("materialized agent-switch row");
         self.notifications.notify(TranscriptCommitEvent::Rows {
             chat_id: chat_id.into(),

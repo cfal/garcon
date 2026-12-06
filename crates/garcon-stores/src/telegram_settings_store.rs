@@ -1,5 +1,3 @@
-//! Owns the controller's private `notifications.json` file.
-
 use std::cell::RefCell;
 use std::error::Error;
 use std::io;
@@ -392,7 +390,6 @@ async fn read(path: &str) -> Result<NotificationSecretsSnapshot, BoxError> {
         .await?)
 }
 
-// Lets a test hold a store's write in flight before anything reaches the file.
 #[cfg(feature = "test-support")]
 pub mod testing {
     use std::{cell::RefCell, rc::Rc};
@@ -410,7 +407,6 @@ pub mod testing {
         NEXT_WRITER.with_borrow_mut(Option::take)
     }
 
-    /// Makes the next store `open` creates write through `gate`.
     pub fn gate_next_store(gate: Rc<WriteGate>) {
         NEXT_WRITER.with_borrow_mut(|next| *next = Some(gate));
     }
@@ -430,7 +426,6 @@ pub mod testing {
     }
 
     impl WriteGate {
-        /// Holds the next write once it arrives, until the hold is released.
         pub fn hold_next_write(&self) -> WriteHold {
             let (arrived, reached) = oneshot::channel();
             let (release, released) = oneshot::channel();
@@ -443,7 +438,6 @@ pub mod testing {
     }
 
     pub struct WriteHold {
-        /// Resolves once the held write has arrived.
         pub reached: oneshot::Receiver<()>,
         release: Option<oneshot::Sender<()>>,
     }

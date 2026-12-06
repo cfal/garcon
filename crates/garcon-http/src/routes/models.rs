@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/models.ts` and its response projection.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

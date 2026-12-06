@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/usage.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;

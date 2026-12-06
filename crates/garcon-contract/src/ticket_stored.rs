@@ -1,5 +1,3 @@
-//! Ports `contract/ticket-stored.ts`.
-
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};
 

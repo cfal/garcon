@@ -21,8 +21,6 @@ use garcon_stores::api_providers::{access::ApiProviderAccess, service::ApiProvid
 
 use crate::execution::ExecutionHandles;
 
-/// Builds the model catalog response cache. Executor changes clear it here;
-/// provider changes clear it in `ProviderConfiguration::routes`.
 pub(super) fn create_model_catalog_cache(
     manager: &Rc<ExecutorManager>,
     clock: Rc<dyn Clock>,

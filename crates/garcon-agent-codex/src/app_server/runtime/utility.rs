@@ -103,8 +103,6 @@ impl CodexAppServerUtility {
                 let utility = self.clone();
                 let generation = state.next_generation;
                 state.next_generation += 1;
-                // Armed before the spawn: a failed load, a contained panic, or a
-                // task dropped before it settles forgets its snapshot.
                 let forget = defer({
                     let utility = Rc::downgrade(&self.0);
                     move || {
@@ -119,9 +117,6 @@ impl CodexAppServerUtility {
                         }
                     }
                 });
-                // The whole load is contained before it is shared, so a panic
-                // anywhere in it settles every waiter instead of poisoning the
-                // cached future.
                 let logger = self.0.logger.clone();
                 let task = contain_future(THREAD_LIST_SITE, async move {
                     let result = utility

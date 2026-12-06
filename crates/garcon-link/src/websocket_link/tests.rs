@@ -1321,7 +1321,6 @@ async fn run_reply_write_failure_worker(address: &str) {
                         first_requests.set(first_requests.get() + 1);
                         let undelivered = undelivered.clone();
                         observe(Rc::new(move || undelivered.set(undelivered.get() + 1)));
-                        // Exceeds twelve Noise records, but fits below the socket write watermark.
                         json!("x".repeat(448 * 1024))
                     } else {
                         json!({
@@ -1453,8 +1452,6 @@ async fn slow_bulk_stays_live_and_silent_bulk_retires_without_primary_loss_in_ei
                     Ok(())
                 }));
                 const FRAGMENT: usize = 32 * 1024;
-                // A peer with no heartbeat task proves that fragments alone keep
-                // the receiver live. Its outbound records must stay in sequence.
                 let peer = left
                     .state
                     .borrow()
@@ -2036,8 +2033,6 @@ async fn aborted_handshakes_release_their_pending_admission_so_later_executors_c
                 handshake_timeout_ms: Some(50),
                 ..NoiseLimits::default()
             });
-            // At the real limit of 64, a few dozen leaked handshakes would refuse
-            // every executor until a restart.
             config.socket_admission = Some(Rc::new(ExecutorSocketAdmission::new(4, 2)));
             let link = WebSocketLink::new(config).unwrap();
             let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
@@ -2940,11 +2935,9 @@ async fn a_late_silent_link_tick_does_not_expire_bulk_before_primary() {
                     Instant::now() - Duration::from_micros(500);
                 pair.controller.start_heartbeat(&bulk);
                 tokio::time::advance(bulk_offset).await;
-                // Primary had setup traffic after bulk authenticated.
                 primary.state.borrow_mut().last_received_at = Instant::now();
 
                 for tick in [5, 10, 15] {
-                    // A late millisecond-wheel wake must not move expiry up a whole interval.
                     let at =
                         start + Duration::from_secs(tick) + bulk_offset + Duration::from_millis(2);
                     tokio::time::advance(at - Instant::now()).await;

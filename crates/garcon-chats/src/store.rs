@@ -1,5 +1,3 @@
-//! In-memory authority and persistence for `chats.json`.
-
 mod mutations;
 
 use garcon_base::persistence::Persistence;

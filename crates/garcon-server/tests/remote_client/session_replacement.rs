@@ -1,5 +1,3 @@
-//! Native counterparts to legacy/server/remote/transport/__tests__/session-replacement.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{
@@ -795,7 +793,6 @@ async fn output_beyond_the_session_queue_replays_in_order_without_replacing_the_
 
 async fn replay_backlog(bounded_retention: bool) {
     let limits = FixtureLimits {
-        // The original gives the unbounded replay twice its ordinary test budget.
         timeout: if bounded_retention {
             Duration::ZERO
         } else {
@@ -833,7 +830,6 @@ async fn replay_backlog(bounded_retention: bool) {
                 Ok(())
             }
         })).unwrap();
-        // Suspend both peers before publishing, without keeping a replacement link idle.
         old.close(None);
         worker.close(None);
         let count = if bounded_retention { 8 } else { 20_000 };
@@ -885,7 +881,6 @@ async fn replay_backlog(bounded_retention: bool) {
             (replacement.id.clone(), indices)
         };
         let (replacement, indices) = if !bounded_retention && !cfg!(debug_assertions) {
-            // The reference allows 30 seconds for the replay to drain.
             tokio::time::timeout(Duration::from_secs(30), replay)
                 .await
                 .expect("20,000-row replay did not finish within 30 seconds")

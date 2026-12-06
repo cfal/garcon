@@ -115,8 +115,6 @@ pub enum LedgerCodecError {
 }
 
 impl LedgerCodecError {
-    /// The variants the original throws as a `TypeError`. Failure fences return
-    /// them to the caller as domain errors instead of fencing the chat.
     pub fn is_domain_error(&self) -> bool {
         match self {
             Self::Type(_) | Self::InvalidAsyncQuestionReply(_) | Self::Serialize(_) => true,
@@ -223,7 +221,6 @@ mod tests {
 
     use super::*;
 
-    // Fails to compile when a variant is added, so the cases below must grow with it.
     fn variant(error: &LedgerCodecError) -> usize {
         match error {
             LedgerCodecError::Type(_) => 0,

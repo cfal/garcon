@@ -26,8 +26,6 @@ async fn every_workspace_route_has_an_admission_disposition() {
     LocalSet::new()
         .run_until(async {
             let (root, _, mut controller) = start_with_http_chats(&[]).await;
-            // Both listeners use the inventoried application routes. The private listener's
-            // own read-only context is not a workspace route and refuses requests at quiesce.
             let inventory = std::mem::take(&mut controller.resources.workspace_route_inventory);
             let observed: std::collections::BTreeSet<_> = inventory
                 .iter()
@@ -72,7 +70,6 @@ pub(super) async fn start_with_http_chats(
     let mut config = config(root.path());
     config.auth_disabled = true;
     let controller = Controller::start_without_local(config).await.unwrap();
-    // Store paths come from the lease's real path, not the configured spelling.
     let workspace = controller.lease.workspace_dir().to_owned();
     for chat in chats {
         add_chat(&controller.chats().registry(), chat);
@@ -137,13 +134,11 @@ async fn assert_late_body_at_listener(
         )
         .await
         .unwrap();
-    // Hyper sends Continue only after the admitted handler polls the body.
     let mut header = String::new();
     client.read_line(&mut header).await.unwrap();
     client.read_line(&mut header).await.unwrap();
     assert_eq!(header, "HTTP/1.1 100 Continue\r\n\r\n");
 
-    // Keep the listener running for a request admitted before quiesce.
     let registry = controller.chats().registry();
     registry.flush().await.unwrap();
     controller.shutting_down.set(true);

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/amp-auth.ts`.
-
 use std::process::Stdio;
 
 use garcon_agents_common::lifecycle::process_control::probe_executable;

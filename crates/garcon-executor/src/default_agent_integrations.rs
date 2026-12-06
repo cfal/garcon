@@ -1,5 +1,3 @@
-//! The worker's provider roster. Ports `legacy/server/runtime/agents/default-agent-integrations.ts`.
-
 use garcon_agent_claude::ClaudeAgentIntegration;
 use garcon_agent_direct_anthropic_compatible::DirectAnthropicCompatibleIntegration;
 use garcon_agent_direct_openai_compatible::DirectOpenAiCompatibleIntegration;
@@ -8,28 +6,18 @@ use garcon_agent_opencode::OpenCodeAgentIntegration;
 use garcon_interface::integration::AgentIntegrationClass;
 
 pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationClass> {
-    // Original order: Claude, Codex, Direct Responses, Direct Chat, Direct Anthropic,
-    // OpenCode, Amp, Cursor, Antigravity, Factory, Pi, Shell (Linux and macOS only).
     vec![
-        // Claude
         &ClaudeAgentIntegration,
-        // Codex
         &garcon_agent_codex::CodexAgentIntegration,
         &DirectOpenAiResponsesCompatibleIntegration,
         &DirectOpenAiCompatibleIntegration,
         &DirectAnthropicCompatibleIntegration,
         &OpenCodeAgentIntegration,
-        // Amp
         &garcon_agent_amp::AmpAgentIntegration,
-        // Cursor
         &garcon_agent_cursor::CursorAgentIntegration,
-        // Antigravity
         &garcon_agent_antigravity::AntigravityAgentIntegration,
-        // Factory
         &garcon_agent_factory::FactoryAgentIntegration,
-        // Pi
         &garcon_agent_pi::PiAgentIntegration,
-        // Shell (Linux and macOS only)
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         &garcon_agent_shell::ShellIntegration,
     ]

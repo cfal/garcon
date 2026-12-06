@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/interface/src/contracts/resources.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;

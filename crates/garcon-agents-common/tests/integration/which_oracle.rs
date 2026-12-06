@@ -1,8 +1,3 @@
-//! `which` against Bun 1.4.3, the runtime of the original, on the PATH
-//! layouts `tests/oracles/which.ts` generates: the oracle runs every case in
-//! its own Bun process and prints the answer Bun gave. The layouts are
-//! POSIX, so this test exists only on Unix.
-
 #![cfg(unix)]
 
 use std::ffi::OsStr;
@@ -21,7 +16,6 @@ struct Case {
     name: String,
     path: Option<String>,
     cwd: String,
-    // A directory the case holds at mode 0000 while it runs.
     #[serde(default)]
     hold_directory: Option<String>,
     expected: Option<String>,
@@ -32,7 +26,6 @@ struct Reply {
     cases: Vec<Case>,
 }
 
-// Restores the directory's mode even when the case's assertion fails.
 struct Unsearchable<'a>(&'a Path);
 
 impl<'a> Unsearchable<'a> {
@@ -67,7 +60,6 @@ fn which_matches_bun_on_generated_path_layouts() {
     );
     let reply: Reply = garcon_js::json::from_slice(&output.stdout).expect("the oracle prints JSON");
     assert!(reply.cases.len() >= 110, "{} cases", reply.cases.len());
-    // The unsearchable cases hold their directory only if their hold arrived.
     assert_eq!(
         reply
             .cases

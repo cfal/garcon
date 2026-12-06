@@ -126,7 +126,6 @@ impl AgentMigrationStore for FileAgentMigrationStore {
                 .run_exclusive(&store.file_path, || store.commit_state(request), None)
                 .await?
         });
-        // Queues in call order, but the queued write and its lock outlive the caller.
         match futures::poll!(&mut write) {
             Poll::Ready(result) => result,
             Poll::Pending => tokio::task::spawn_local(write).await?,

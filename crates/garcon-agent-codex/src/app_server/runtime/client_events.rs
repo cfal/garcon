@@ -194,7 +194,6 @@ mod tests {
                     }
                 });
                 assert_eq!(Rc::strong_count(&logger), held + 1);
-                // The caller polls its shutdown once and goes away before the process exits.
                 assert!(client.shutdown().now_or_never().is_none());
                 tokio::time::timeout(Duration::from_secs(5), async {
                     while !exited.get() || Rc::strong_count(&logger) != held {

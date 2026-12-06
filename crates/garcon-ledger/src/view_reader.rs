@@ -34,7 +34,6 @@ use shutdown::ReadShutdown;
 
 const MAX_STORED_SNAPSHOTS: usize = 4;
 
-/// Creates a current view only for a registered chat and repairs its session cache.
 pub trait TranscriptViewAdoption {
     fn ensure<'a>(
         &'a self,
@@ -302,7 +301,6 @@ impl TranscriptViewReader {
         let _slot = SnapshotSlot(&self.stored_snapshots);
         let result = async {
             let view = self.adoption.ensure(chat_id, Some(signal)).await;
-            // An existing view is ready in Rust; Bun still awaits it before capturing rows.
             microtask_hop().await;
             let view = view?;
             signal.check()?;

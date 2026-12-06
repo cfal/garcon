@@ -74,7 +74,6 @@ impl AuthRoutes {
         }))
     }
 
-    /// Runs after the listener stops accepting requests, before releasing the workspace lease.
     pub async fn drain(&self) {
         self.writes.close();
         self.writes.wait().await;
@@ -230,7 +229,6 @@ impl AuthRoutes {
         let token = get_token_from_request(&request);
         let store = &self.service.store;
         let healthy = store.assert_healthy();
-        // Bun awaits verification of even a cached snapshot under this guard.
         microtask_hop().await;
         healthy?;
         let claims = self
@@ -301,8 +299,6 @@ where
             let result = handler(Rc::clone(&auth), request, context);
             let writes = writing.then(|| auth.writes.clone());
             async move {
-                // Dropping the HTTP future signals cancellation, but cannot release a write's
-                // admission or store lock while its filesystem operation is still settling.
                 let result = match writes {
                     Some(writes) => {
                         spawn_started(

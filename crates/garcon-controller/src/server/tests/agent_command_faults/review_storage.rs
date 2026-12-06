@@ -80,8 +80,6 @@ async fn hold_review_update(root: &Path) -> HeldReviewWrite {
         })),
         ..Default::default()
     });
-    // The initial scan of the seeded repository fails without a Local executor.
-    // Settle its invalidation before attaching the browsers for the later update.
     let controller = Controller::start_without_local(options).await.unwrap();
     let address = controller.address;
     let mut boot = wait_for_boot_scan(&controller).await;

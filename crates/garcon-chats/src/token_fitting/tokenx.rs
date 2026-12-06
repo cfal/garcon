@@ -1,5 +1,3 @@
-//! The default estimator from tokenx 2.1.1, used by `budget.ts`.
-
 use std::{collections::HashMap, sync::LazyLock};
 
 use garcon_js::{
@@ -19,8 +17,6 @@ pub fn estimate_handoff_tokens(text: &str) -> usize {
 }
 
 pub fn estimate_handoff_tokens_utf16(units: &[u16]) -> usize {
-    // An unpaired surrogate and U+FFFD both occupy one unit and match none
-    // of the delimiter, language, emoji, or CJK classes.
     estimate(
         char::decode_utf16(units.iter().copied())
             .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER)),
@@ -89,8 +85,6 @@ static LANGUAGE_FORMS: LazyLock<HashMap<char, usize>> = LazyLock::new(|| {
 });
 
 fn canonicalize(character: char) -> char {
-    // Legacy RegExp ignore-case folds one UTF-16 unit and never folds a
-    // non-ASCII unit to ASCII.
     if character.len_utf16() != 1 {
         return character;
     }

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/instance-lifecycle.ts`.
-
 use std::{cell::RefCell, rc::Rc};
 
 use futures::{

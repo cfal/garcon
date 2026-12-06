@@ -115,7 +115,6 @@ async fn initial_input_does_not_read_control_during_the_coordinators_first_poll(
             assert!(execution.owns_execution(CHAT));
             assert_eq!(ports.project_checks.get(), 0);
 
-            // This update completes without giving up the caller's poll.
             let mut control = ports.control_repository.load(CHAT);
             control.pause = Some(QueuePause {
                 id: "pause".into(),

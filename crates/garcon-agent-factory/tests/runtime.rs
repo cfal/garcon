@@ -977,7 +977,6 @@ async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
 async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        // The name is nowhere on the PATH of a test machine.
         let missing = "garcon-factory-missing-4e8b1d";
         let original = Command::new("bun")
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/missing-binary.ts"))
@@ -1207,7 +1206,6 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
         .await;
 }
 
-/// Live processes whose command line names every marker; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn live_processes_naming(markers: &[&str]) -> usize {
     std::fs::read_dir("/proc")
@@ -1237,7 +1235,6 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                 let root = tempfile::tempdir().unwrap();
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
-                // The reader's failure log panics too, before the turn is settled.
                 let runtime = setup_with_logger(
                     root.path(),
                     Rc::new(PanicsOnError {
@@ -1267,7 +1264,6 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                 }
                 assert!(logger.has(|message, _| message == "Factory stdout reader failed."));
 
-                // The fence admits the chat's next start once it observes the killed child's exit.
                 let started = loop {
                     match runtime
                         .start_session(request(
@@ -1294,7 +1290,6 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
         .await;
 }
 
-/// Records every call, then panics on one error message.
 #[cfg(target_os = "linux")]
 struct PanicsOnError {
     message: &'static str,
@@ -1361,8 +1356,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                     })
                     .await
                     .unwrap();
-                // The turn's process outlives its completion event; dropping its reader
-                // before the exit is observed would fence the session.
                 while live_processes_naming(&[&marker]) > 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
@@ -1384,7 +1377,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
                 agent_session_id: id.clone(),
             });
             let mut resume = std::pin::pin!(resume);
-            // Stops at the poll that spawns the turn process and, with it, its reader.
             timeout(Duration::from_secs(10), async {
                 loop {
                     assert!(
@@ -1420,7 +1412,6 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     .expect("the dropped reader left its child running");
 }
 
-/// Whether the process exists and has not exited; a zombie has exited.
 #[cfg(target_os = "linux")]
 fn process_running(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
@@ -1440,8 +1431,6 @@ async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
         .run_until(async {
             timeout(Duration::from_secs(20), async {
                 let root = tempfile::tempdir().unwrap();
-                // A droid stand-in that ignores TERM, so a fence cannot end it
-                // before its minute-long grace, and reports init only after `go`.
                 let binary = root.path().join("droid");
                 let script = r#"#!/bin/sh
 if [ "$1" = exec ] && [ "$2" = --help ]; then

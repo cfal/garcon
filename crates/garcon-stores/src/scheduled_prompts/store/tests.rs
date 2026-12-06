@@ -586,7 +586,6 @@ async fn mode(path: &str) -> u32 {
 async fn an_unreadable_prompts_file_fails_to_load_instead_of_starting_empty() {
     let workspace = tempfile::tempdir().unwrap();
     let store = store(&workspace);
-    // A directory is unreadable as a file for every user, whatever the mode.
     fs::create_dir(&store.file_path).await.unwrap();
     let error = store.init().await.unwrap_err();
     assert_eq!(

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/scheduled-prompts/dispatcher.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -115,7 +113,6 @@ fn render_command(
         .raw_prompt
         .as_deref()
         .map(|token| {
-            // A lone code unit cannot be part of an ASCII template token.
             garcon_js::json::map_json_string_chunks(token, |chunk, _| {
                 Ok(render_scheduled_prompt(chunk, values)?)
             })

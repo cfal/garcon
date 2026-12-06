@@ -1,5 +1,3 @@
-//! Browser Git calls use the same service for Local and remote repositories.
-
 mod generation;
 mod generation_selection;
 mod generation_text;

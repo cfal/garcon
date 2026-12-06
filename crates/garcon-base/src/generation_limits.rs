@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/generation-limits.ts`.
-
 use std::{cell::Cell, error::Error, rc::Rc, time::Duration};
 
 use tokio::{
@@ -19,7 +17,6 @@ pub struct GenerationRequestSignal {
 }
 
 impl GenerationRequestSignal {
-    /// Follows the caller's signal with no deadline of its own.
     pub fn without_timeout(external: &CancellationToken) -> Self {
         Self {
             token: external.clone(),

@@ -1,5 +1,3 @@
-//! Process-backed cases from worker-cli.test.ts, worker-lifecycle.test.ts and noise-tls.test.ts.
-
 #![cfg(unix)]
 
 use std::{net::UdpSocket, path::Path, process::Stdio, rc::Rc, time::Duration};

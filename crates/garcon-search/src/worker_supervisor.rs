@@ -1,5 +1,3 @@
-//! Request delivery is retired before a connection-owning thread is joined.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,

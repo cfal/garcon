@@ -1,5 +1,3 @@
-//! Ports `contract/chat-id.ts`.
-
 use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
@@ -14,32 +12,21 @@ use garcon_js::{is_integer, is_safe_integer, utf16};
 
 pub const CHAT_ID_LENGTH: usize = 16;
 
-// Without the `u` flag `\d` is ASCII-only in JavaScript, where it is Unicode
-// in the `regex` crate.
-static CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
-    Regex::new(r"^[0-9]{16}$").expect("CHAT_ID_PATTERN compiles")
-});
-static LEGACY_SECONDS_CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
-    Regex::new(r"^[0-9]{10}$").expect("LEGACY_SECONDS_CHAT_ID_PATTERN compiles")
-});
+static CHAT_ID_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{16}$").expect("CHAT_ID_PATTERN compiles"));
+static LEGACY_SECONDS_CHAT_ID_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{10}$").expect("LEGACY_SECONDS_CHAT_ID_PATTERN compiles"));
 static LEGACY_MILLISECONDS_CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
     Regex::new(r"^[0-9]{13}$").expect("LEGACY_MILLISECONDS_CHAT_ID_PATTERN compiles")
 });
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
-/// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_CHAT_ID: u64 = 9_007_199_254_740_991;
-/// The widest time a `Date` holds.
 const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
 
-/// A canonical chat ID: a 16-digit Unix-microsecond timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct ChatId(String);
 
 impl ChatId {
-    /// Reads a canonical chat ID from a string.
     pub fn parse_str(text: &str) -> Result<Self, InvalidChatIdError> {
         microseconds_of(text)?;
         Ok(Self(text.to_owned()))
@@ -78,8 +65,6 @@ impl fmt::Display for ChatId {
     }
 }
 
-// A chat ID that comes from JSON is validated as it is read, so that a
-// `ChatId` is never an ID the original would reject.
 impl<'de> Deserialize<'de> for ChatId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ChatId, D::Error> {
         let text = String::deserialize(deserializer)?;
@@ -88,7 +73,6 @@ impl<'de> Deserialize<'de> for ChatId {
     }
 }
 
-/// The error `parseChatId` throws. `value` is the value that was rejected.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("Chat ID must be a valid 16-digit Unix-microsecond timestamp")]
 pub struct InvalidChatIdError {
@@ -133,20 +117,17 @@ fn microseconds_of(text: &str) -> Result<u64, InvalidChatIdError> {
     if !CHAT_ID_PATTERN.is_match(text) {
         return Err(invalid());
     }
-    // INFALLIBLE: the pattern admits 16 ASCII digits, which a `u64` holds.
     let epoch_micros = text.parse().expect("16 digits parse as u64");
     if epoch_micros > MAX_SAFE_CHAT_ID {
         return Err(invalid());
     }
     let epoch_ms = (epoch_micros / MICROSECONDS_PER_MILLISECOND) as f64;
-    // `Number.isFinite(new Date(epochMs).getTime())`: a Date holds ±8.64e15 ms.
     if !is_safe_integer(epoch_ms) || epoch_ms <= 0.0 || epoch_ms.abs() > MAX_DATE_MS {
         return Err(invalid());
     }
     Ok(epoch_micros)
 }
 
-/// Reads a canonical chat ID.
 pub fn parse_chat_id(value: &Value) -> Result<ChatId, InvalidChatIdError> {
     let text = value
         .as_str()
@@ -154,18 +135,14 @@ pub fn parse_chat_id(value: &Value) -> Result<ChatId, InvalidChatIdError> {
     ChatId::parse_str(text)
 }
 
-/// Reads a canonical chat ID from an input that may be absent.
 pub fn parse_chat_id_input(value: Option<&Value>) -> Result<ChatId, InvalidChatIdError> {
     parse_chat_id(value.ok_or_else(|| InvalidChatIdError::new(InvalidChatIdValue::Undefined))?)
 }
 
-/// Reads the microseconds of a canonical chat ID.
 pub fn chat_id_from_epoch_microseconds(epoch_micros: u64) -> Result<ChatId, InvalidChatIdError> {
     ChatId::parse_str(&epoch_micros.to_string())
 }
 
-/// Reads the chat ID of a millisecond timestamp and the microseconds within
-/// that millisecond. Both are JavaScript numbers and are checked as such.
 pub fn chat_id_from_timestamp(
     epoch_ms: f64,
     micros_within_ms: f64,
@@ -180,23 +157,15 @@ pub fn chat_id_from_timestamp(
             micros_within_ms,
         )));
     }
-    // Both are safe integers, so the sum below 2^63 is exact.
     let epoch_micros = epoch_ms as u64 * MICROSECONDS_PER_MILLISECOND + micros_within_ms as u64;
     chat_id_from_epoch_microseconds(epoch_micros)
 }
 
-/// The time of the `Date` a chat ID was created at, in milliseconds since the
-/// epoch.
 pub fn chat_id_created_at(chat_id: &str) -> Result<i64, InvalidChatIdError> {
     let epoch_micros = microseconds_of(chat_id)?;
     Ok((epoch_micros / MICROSECONDS_PER_MILLISECOND) as i64)
 }
 
-/// Reads a chat ID of the legacy ten-digit second or thirteen-digit
-/// millisecond form as the canonical ID, or `None` for any other value. The
-/// padded ID is read like any other chat ID and not caught, so a legacy ID of
-/// all zeros, whose padded timestamp is zero, is rejected with
-/// `InvalidChatIdError` for the padded ID.
 pub fn legacy_chat_id_to_canonical(value: &Value) -> Result<Option<ChatId>, InvalidChatIdError> {
     let Some(text) = value.as_str() else {
         return Ok(None);
@@ -278,7 +247,6 @@ mod tests {
         ] {
             assert!(parse_chat_id(&value).is_err());
         }
-        // Arabic-Indic digits are not `[0-9]`.
         assert!(parse_chat_id(&json!("١٧٨٣٧٢٥٩٠٠٠٠٠١٢٣")).is_err());
     }
 
@@ -290,7 +258,6 @@ mod tests {
         assert!(chat_id_from_timestamp(f64::NAN, 0.0).is_err());
         assert!(chat_id_from_timestamp(1_783_725_900_000.5, 0.0).is_err());
         assert!(chat_id_from_timestamp(1_783_725_900_000.0, 0.5).is_err());
-        // `value` is the component that was rejected.
         assert_eq!(
             chat_id_from_timestamp(0.0, 7.0).unwrap_err().value,
             InvalidChatIdValue::Number(0.0)
@@ -354,7 +321,6 @@ mod tests {
 
     #[test]
     fn rejects_a_legacy_id_whose_padded_timestamp_is_zero() {
-        // The padded ID is read like any other and its rejection is not caught.
         for legacy in ["0000000000", "0000000000000"] {
             let error = legacy_chat_id_to_canonical(&json!(legacy)).unwrap_err();
             assert_eq!(
@@ -362,7 +328,6 @@ mod tests {
                 InvalidChatIdValue::from_json(Some(&json!("0000000000000000")))
             );
         }
-        // One microsecond past the epoch is a valid ID.
         assert_eq!(
             legacy_chat_id_to_canonical(&json!("0000000000001")),
             Ok(Some(ChatId("0000000000001000".to_owned())))

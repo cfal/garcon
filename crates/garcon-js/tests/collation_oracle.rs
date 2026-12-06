@@ -90,7 +90,6 @@ fn english_collations_match_bun() {
             let actual = collator.compare(left, right) as i8;
             if actual != expected {
                 let first_difference = left.chars().zip(right.chars()).find(|(a, b)| a != b);
-                // This Han-to-Han difference was accepted by the user on 2026-11-28.
                 if first_difference.is_some_and(|(a, b)| han.contains(&a) && han.contains(&b)) {
                     han_differences[mode] += 1;
                 } else {

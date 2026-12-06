@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/ref-validation.ts`.
-
 use garcon_js::trim;
 use tokio_util::sync::CancellationToken;
 

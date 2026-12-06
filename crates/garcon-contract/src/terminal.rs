@@ -1,5 +1,3 @@
-//! Ports `contract/terminal.ts`.
-
 use std::fmt;
 use std::sync::LazyLock;
 
@@ -31,7 +29,6 @@ pub enum TerminalServerAttachmentStatus {
     Detached,
 }
 
-/// One terminal as the server keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalMetadata {
@@ -46,7 +43,6 @@ pub struct TerminalMetadata {
     pub latest_output_sequence: Number,
 }
 
-/// A piece of terminal output, as UTF-8 text.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOutputChunk {
@@ -54,8 +50,6 @@ pub struct TerminalOutputChunk {
     pub data: String,
 }
 
-/// A piece of terminal output in base64, which keeps a split multi-byte
-/// character intact.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalEncodedOutputChunk {
@@ -63,7 +57,6 @@ pub struct TerminalEncodedOutputChunk {
     pub data_base64: String,
 }
 
-/// A request to create a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCreateRequest {
@@ -75,7 +68,6 @@ pub struct TerminalCreateRequest {
     pub requested_initial_working_directory: Option<String>,
 }
 
-/// A request to terminate a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalTerminateRequest {
@@ -83,7 +75,6 @@ pub struct TerminalTerminateRequest {
     pub request_id: String,
 }
 
-/// A request to rename a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalRenameRequest {
@@ -91,7 +82,6 @@ pub struct TerminalRenameRequest {
     pub title: Option<String>,
 }
 
-/// The terminals of an executor.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalListResponse {
@@ -126,7 +116,6 @@ pub struct TerminalRenameResponse {
     pub title: Option<String>,
 }
 
-/// One of the error codes a terminal stream reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TerminalErrorCode(&'static str);
 
@@ -189,7 +178,6 @@ const TERMINAL_ERROR_CODES: &[TerminalErrorCode] = &[
     TerminalErrorCode::TERMINAL_INTERNAL,
 ];
 
-/// The listed code `value` names.
 fn terminal_error_code(value: &Value) -> Option<TerminalErrorCode> {
     let text = value.as_str()?;
     TERMINAL_ERROR_CODES
@@ -198,8 +186,6 @@ fn terminal_error_code(value: &Value) -> Option<TerminalErrorCode> {
         .find(|code| code.as_str() == text)
 }
 
-/// Why a client attaches to a terminal: to read again what it missed, or to
-/// take the terminal over from the client that held it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TerminalAttachIntent {
@@ -207,7 +193,6 @@ pub enum TerminalAttachIntent {
     Takeover,
 }
 
-/// A message a client sends on a terminal stream.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -237,8 +222,6 @@ pub enum TerminalStreamClientPayload {
     },
 }
 
-/// A message a client sends on a terminal stream, with the attachment it
-/// belongs to.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalStreamClientMessage {
@@ -248,7 +231,6 @@ pub struct TerminalStreamClientMessage {
     pub attachment_id: Option<String>,
 }
 
-/// A message the server sends on a terminal stream.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "type",
@@ -298,8 +280,6 @@ pub enum TerminalStreamServerPayload {
     },
 }
 
-/// A message the server sends on a terminal stream, with the attachment it
-/// belongs to.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalStreamServerMessage {
@@ -309,8 +289,6 @@ pub struct TerminalStreamServerMessage {
     pub attachment_id: Option<String>,
 }
 
-/// The terminal a server message is about, or `None` for an error that
-/// concerns the whole connection.
 pub fn terminal_id_for_message(message: &TerminalStreamServerMessage) -> Option<String> {
     let scoped = |terminal_id: &str| (!terminal_id.is_empty()).then(|| terminal_id.to_owned());
     match &message.payload {
@@ -340,19 +318,15 @@ fn non_empty_string(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !trim(text).is_empty())
 }
 
-/// The string `value` names a terminal by, when it is a short enough name.
 fn terminal_identifier(value: &Value) -> Option<&str> {
     let identifier = non_empty_string(value)?;
     (identifier.len() <= TERMINAL_ID_MAX_BYTES).then_some(identifier)
 }
 
-/// An executor ID as the original casts it, where `is_executor_id` accepted it.
 fn executor_id(value: &Value) -> Option<&str> {
     value.as_str().filter(|_| is_executor_id(value))
 }
 
-/// A property the original leaves out when it is absent and requires to name
-/// a terminal when it is present.
 fn optional_terminal_identifier(input: &Map<String, Value>, key: &str) -> Option<Option<String>> {
     match input.get(key) {
         None => Some(None),
@@ -371,7 +345,6 @@ fn positive_integer(value: &Value) -> Option<Number> {
 }
 
 static BASE64_STRING_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
     Regex::new(r"^[A-Za-z0-9+/]*={0,2}$").expect("the base64 string pattern compiles")
 });
 
@@ -380,12 +353,10 @@ fn base64_string(value: &Value) -> Option<&str> {
     (utf16::len(text).is_multiple_of(4) && BASE64_STRING_PATTERN.is_match(text)).then_some(text)
 }
 
-// `TextEncoder` measures a string in UTF-8 bytes, which is `str::len`.
 fn is_title_control_character(character: char) -> bool {
     matches!(character, '\u{0000}'..='\u{001f}' | '\u{007f}')
 }
 
-/// A title as the server stores it: invalid, cleared (`null`), or set.
 enum Title<'a> {
     Invalid,
     Cleared,
@@ -415,14 +386,12 @@ fn normalize_terminal_title(value: &Value) -> Title<'_> {
 
 fn parse_normalized_terminal_title(value: &Value) -> Title<'_> {
     match normalize_terminal_title(value) {
-        // A string is kept only as it is, already trimmed.
         Title::Text(title) if value.as_str() == Some(title) => Title::Text(title),
         Title::Cleared if value.is_null() => Title::Cleared,
         _ => Title::Invalid,
     }
 }
 
-/// Reads a request to create a terminal.
 pub fn parse_terminal_create_request(value: &Value) -> Option<TerminalCreateRequest> {
     let input = record(value)?;
     let request_id = non_empty_string(input.get("requestId")?)?;
@@ -450,7 +419,6 @@ pub fn parse_terminal_create_request(value: &Value) -> Option<TerminalCreateRequ
     })
 }
 
-/// Reads a request to terminate a terminal.
 pub fn parse_terminal_terminate_request(value: &Value) -> Option<TerminalTerminateRequest> {
     let input = record(value)?;
     let terminal_id = terminal_identifier(input.get("terminalId")?)?;
@@ -461,7 +429,6 @@ pub fn parse_terminal_terminate_request(value: &Value) -> Option<TerminalTermina
     })
 }
 
-/// Reads a request to rename a terminal.
 pub fn parse_terminal_rename_request(value: &Value) -> Option<TerminalRenameRequest> {
     let input = record(value)?;
     let terminal_id = terminal_identifier(input.get("terminalId")?)?;
@@ -492,7 +459,6 @@ fn parse_terminal_stream_client_payload(value: &Value) -> Option<TerminalStreamC
                 "takeover" => TerminalAttachIntent::Takeover,
                 _ => return None,
             };
-            // A present epoch that names no terminal is kept as empty.
             let attachment_epoch = input
                 .get("attachmentEpoch")
                 .map(|epoch| terminal_identifier(epoch).unwrap_or("").to_owned());
@@ -528,7 +494,6 @@ fn parse_terminal_stream_client_payload(value: &Value) -> Option<TerminalStreamC
     Some(payload)
 }
 
-/// Reads one terminal as the server keeps it.
 pub fn parse_terminal_metadata(value: &Value) -> Option<TerminalMetadata> {
     let input = record(value)?;
     let terminal_id = terminal_identifier(input.get("terminalId")?)?;
@@ -553,7 +518,6 @@ pub fn parse_terminal_metadata(value: &Value) -> Option<TerminalMetadata> {
     };
     let exit_code = match input.get("exitCode")? {
         Value::Null => None,
-        // A JavaScript `number` is anything JSON holds as one.
         exit_code @ Value::Number(_) => Some(Number(exit_code.as_f64()?)),
         _ => return None,
     };
@@ -659,7 +623,6 @@ fn parse_terminal_stream_server_payload(value: &Value) -> Option<TerminalStreamS
     Some(payload)
 }
 
-/// Reads the terminals of an executor.
 pub fn parse_terminal_list_response(value: &Value) -> Option<TerminalListResponse> {
     let input = record(value)?;
     if input.get("success") != Some(&Value::Bool(true)) {
@@ -681,7 +644,6 @@ pub fn parse_terminal_list_response(value: &Value) -> Option<TerminalListRespons
     })
 }
 
-/// Reads the reply to a request to create a terminal.
 pub fn parse_terminal_create_response(value: &Value) -> Option<TerminalCreateResponse> {
     let input = record(value)?;
     if input.get("success") != Some(&Value::Bool(true)) {
@@ -693,7 +655,6 @@ pub fn parse_terminal_create_response(value: &Value) -> Option<TerminalCreateRes
     })
 }
 
-/// Reads the reply to a request to terminate a terminal.
 pub fn parse_terminal_terminate_response(value: &Value) -> Option<TerminalTerminateResponse> {
     let input = record(value)?;
     if input.get("success") != Some(&Value::Bool(true)) {
@@ -711,7 +672,6 @@ pub fn parse_terminal_terminate_response(value: &Value) -> Option<TerminalTermin
     })
 }
 
-/// Reads the reply to a request to rename a terminal.
 pub fn parse_terminal_rename_response(value: &Value) -> Option<TerminalRenameResponse> {
     let input = record(value)?;
     if input.get("success") != Some(&Value::Bool(true)) {
@@ -734,8 +694,6 @@ pub fn clone_terminal_metadata(metadata: &TerminalMetadata) -> TerminalMetadata 
     metadata.clone()
 }
 
-/// Reads a message a client sends on a terminal stream, with the attachment
-/// it belongs to.
 pub fn parse_terminal_stream_client_message(value: &Value) -> Option<TerminalStreamClientMessage> {
     let input = record(value)?;
     Some(TerminalStreamClientMessage {
@@ -744,8 +702,6 @@ pub fn parse_terminal_stream_client_message(value: &Value) -> Option<TerminalStr
     })
 }
 
-/// Reads a message the server sends on a terminal stream, with the attachment
-/// it belongs to.
 pub fn parse_terminal_stream_server_message(value: &Value) -> Option<TerminalStreamServerMessage> {
     let input = record(value)?;
     Some(TerminalStreamServerMessage {
@@ -761,14 +717,10 @@ mod tests {
 
     const METADATA: &str = r#"{"terminalId":"terminal-1","displaySequence":1,"title":null,"initialWorkingDirectory":"/workspace","processStatus":"running","attachmentStatus":"detached","createdAt":"2026-07-13T00:00:00.000Z","exitCode":null,"latestOutputSequence":2}"#;
 
-    /// What a parser made of a value, as the JSON the original writes for it,
-    /// and `None` where the original returns `null`.
     fn written<T: Serialize>(value: Option<T>) -> Option<String> {
         value.map(|value| serde_json::to_string(&value).unwrap())
     }
 
-    /// `JSON.parse(JSON.stringify(message))`, for a message written as the
-    /// original's object literal serializes.
     fn wire(message: &str) -> Value {
         garcon_js::json::parse(message).unwrap()
     }

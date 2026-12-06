@@ -16,7 +16,6 @@ mod http_policy_ipc;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    // The probe mode is named explicitly so that test-runner flags are never read as its arguments.
     if let [mode, config, role] = args.as_slice()
         && matches!(mode.as_str(), "ipc-fixture" | "ipc-busy-fixture")
     {

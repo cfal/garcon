@@ -1,5 +1,3 @@
-//! Shared reconnect deadlines and the grace for an admitted read.
-
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::performance_now_ms;
 use tokio_util::sync::CancellationToken;

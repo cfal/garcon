@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/index.ts`.
-
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
@@ -288,7 +286,6 @@ impl AgentLifecycle for OpenCodeLifecycle {
     }
 
     async fn stop(&self) -> ExecutorResult<()> {
-        // Lazy executor use can own a child without starting the purge timer.
         if self.active.replace(false) || self.runtime.has_server_work() {
             self.runtime.shutdown().await;
         }

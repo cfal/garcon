@@ -1,7 +1,3 @@
-//! Browser response assembly must serialize these projections, never
-//! their converted shared values. The controller projection appends
-//! `attachments`; the shared browser parser reconstructs it before `revision`.
-
 use garcon_contract::chat_execution_control::ChatExecutionControlState;
 use garcon_contract::queue_state::{
     ChatQueueState, QueueEntry, QueueEntryAttachment, QueueEntryKind, QueuePause,

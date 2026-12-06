@@ -1,5 +1,3 @@
-//! Keeps the controller and the executor separate crate graphs (ADR-022).
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,13 +7,10 @@ use syn::visit::Visit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Role {
-    /// Contracts and primitives either side may use.
     Shared,
     Executor,
     Controller,
-    /// The CLI: an HTTP client of the controller.
     Client,
-    /// Binaries and tools that compose both sides.
     Composition,
 }
 
@@ -42,15 +37,10 @@ fn may_depend_on(from: Role, to: Role) -> bool {
     }
 }
 
-/// An integration is a unit of its own (ADR-027): besides the shared crates it
-/// may use only the code every integration shares, never another integration,
-/// the runtime services, or the executor that hosts it.
 fn integration_may_depend_on(dependency: &str) -> bool {
     role(dependency) == Some(Role::Shared) || dependency == "garcon-agents-common"
 }
 
-/// The shared crates depend on each other in one direction only (ADR-024):
-/// a crate may use the ones before it in this list.
 const SHARED_ORDER: [&str; 9] = [
     "garcon-js",
     "garcon-cases",
@@ -685,7 +675,6 @@ fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown
     let before_abort = prefix.split_once("abort_for_shutdown(").unwrap().0;
     assert!(before_abort.contains("StartedChatSurface::quiesce_execution"));
     assert!(!before_abort.contains(".await"));
-    // The abort phase is the first suspension and precedes every drain.
     assert!(
         prefix.find("abort_for_shutdown(").unwrap()
             < prefix.find("drain!(\"browser socket drain\"").unwrap()
@@ -808,8 +797,6 @@ fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
     }
 }
 
-/// Whether a `cfg` attribute compiles its item only for tests: `test`,
-/// `feature = "test-support"`, an `all` with one of them, or an `any` of them.
 fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
     fn test_only(meta: &syn::Meta) -> bool {
         let nested = |list: &syn::MetaList| {
@@ -845,7 +832,6 @@ fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
             .is_ok_and(|meta| test_only(&meta))
 }
 
-/// The Rust sources of every crate, by crate directory.
 fn crate_sources() -> Vec<(String, PathBuf)> {
     let mut sources = Vec::new();
     for entry in crates_root().read_dir().unwrap() {
@@ -872,28 +858,16 @@ fn crate_sources() -> Vec<(String, PathBuf)> {
     sources
 }
 
-/// Lease and guard types released by something other than their own `Drop`,
-/// by crate directory and type name.
 const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
-    // Its MutexGuard and TaskTrackerToken fields release on drop.
     ("garcon-base", "WriteGuard"),
-    // Its WriteGuard field releases on drop.
     ("garcon-stores", "CatalogRevisionLease"),
-    // Its CatalogRevisionLease field releases on drop.
     ("garcon-controller", "BoardLease"),
-    // Its WorkspaceLease fields release on drop.
     ("garcon-controller", "ControllerLease"),
-    // Core closes it explicitly; its documentation says why it has no Drop.
     ("garcon-ledger", "ProducerLease"),
 ];
 
-/// Lease and guard types whose owners are adding a `Drop`. This list only shrinks.
 const AWAITING_DROP: [(&str, &str); 0] = [];
 
-/// A lease or guard that releases nothing when a panic unwinds past it leaks
-/// what it holds, so each type with such a name implements `Drop`. Types are
-/// read from the workspace's `src` trees, outside `#[cfg(test)]` modules, and
-/// keyed by crate as well as name, since a `Drop` impl lives in its type's crate.
 #[test]
 fn lease_and_guard_types_release_on_drop() {
     type Key = (String, String);
@@ -1000,9 +974,6 @@ fn lease_and_guard_types_release_on_drop() {
     }
 }
 
-/// A guard that asks `std::thread::panicking()` does not run when a contained
-/// future is dropped, which happens after `catch_unwind` has returned, nor when
-/// its task is simply dropped.
 #[test]
 fn production_code_does_not_ask_whether_the_thread_is_panicking() {
     #[derive(Default)]
@@ -1093,7 +1064,6 @@ fn production_code_does_not_ask_whether_the_thread_is_panicking() {
     );
 }
 
-/// The single-role binaries of ADR-023.
 const THIN_MAINS: [&str; 2] = [
     "garcon-executor/src/main.rs",
     "garcon-controller/src/main.rs",
@@ -1106,7 +1076,6 @@ const MUSL_ALLOCATOR: &str = concat!(
 );
 
 fn assert_thin_main(path: &str, main: &str) {
-    // The allocator is a whole-program link choice, not startup logic.
     let (before, after) = main
         .split_once(MUSL_ALLOCATOR)
         .filter(|(before, _)| before.is_empty() || before.ends_with('\n'))
@@ -1200,9 +1169,6 @@ fn codex_groups_integration_tests_except_process_isolated_fixtures() {
     );
 }
 
-/// Integration-test binaries in each workspace crate. Each links its crate and
-/// dev-dependencies once more, so a crate gains or loses one only on purpose,
-/// in the commit that updates this table.
 const TEST_BINARIES: [(&str, usize); 34] = [
     ("garcon-agent-amp", 5),
     ("garcon-agent-antigravity", 3),
@@ -1293,10 +1259,6 @@ fn every_crate_records_its_integration_test_binaries_in_the_table() {
     );
 }
 
-/// Unit-test modules that a crate's `src/` loads from its `tests/` through
-/// `#[path]`, as (declaring file, module file). Moving one beside the source
-/// it tests removes its entry; nothing else crosses between a crate's source
-/// and its tests that way, and `tests/` never loads `src/` modules.
 const SOURCE_MODULES_FROM_TESTS: [(&str, &str); 5] = [
     (
         "garcon-execution/src/remote_client/mod.rs",
@@ -1329,8 +1291,6 @@ const MACRO_PATH_REJECTION: &str = "declares a module or a #[path] attribute ins
 const INCLUDE_PATH_REJECTION: &str = "uses include!, which pulls in a file the boundary check \
      does not follow; declare a module for the file instead";
 
-/// The values of an item's `#[path]` attributes, written directly or through
-/// `cfg_attr` at any depth; `None` for a value that is not a string literal.
 fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
     fn collect(meta: &syn::Meta, paths: &mut Vec<Option<String>>) {
         match meta {
@@ -1365,7 +1325,6 @@ fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
     paths
 }
 
-/// Whether an attribute's tokens set `path`, directly or inside `cfg_attr`.
 fn sets_a_path(attribute: proc_macro2::TokenStream) -> bool {
     use proc_macro2::TokenTree;
     let tokens: Vec<TokenTree> = attribute.into_iter().collect();
@@ -1379,8 +1338,6 @@ fn sets_a_path(attribute: proc_macro2::TokenStream) -> bool {
     })
 }
 
-/// The file-level `#[path]` modules of one source file, test code included,
-/// and the constructs that would load a module the scan cannot see.
 #[derive(Default)]
 struct PathModules {
     paths: Vec<String>,
@@ -1459,7 +1416,6 @@ fn scan_path_modules(source: &str) -> syn::Result<PathModules> {
     Ok(modules)
 }
 
-/// The Rust files under a crate, skipping a build directory left inside it.
 fn all_rust_files(directory: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in directory.read_dir().unwrap() {
@@ -1480,7 +1436,6 @@ fn path_modules_stay_on_their_side_of_the_crate() {
     let metadata = metadata();
     let members = strings(&metadata["workspace_members"]);
     let root = crates_root().canonicalize().unwrap();
-    // Joined with "/" on every platform, as SOURCE_MODULES_FROM_TESTS is written.
     let relative = |path: &Path| {
         path.strip_prefix(&root)
             .unwrap_or(path)
@@ -1500,8 +1455,6 @@ fn path_modules_stay_on_their_side_of_the_crate() {
             .unwrap()
             .canonicalize()
             .unwrap();
-        // The top-level entry of the crate a path lies under: src, tests,
-        // benches, examples or a root file such as build.rs.
         let side = |path: &Path| {
             path.strip_prefix(&crate_root)
                 .ok()
@@ -1614,7 +1567,6 @@ fn the_path_module_scan_reads_file_level_paths_and_rejects_what_it_cannot_follow
     }
 }
 
-/// Crates whose source never ships, so the panic-site table leaves them out.
 const NOT_SHIPPING: [(&str, &str); 2] = [
     (
         "garcon-bench",
@@ -1626,7 +1578,6 @@ const NOT_SHIPPING: [(&str, &str); 2] = [
     ),
 ];
 
-/// The kinds of panic site the table counts, in its column order.
 const PANIC_SITE_KINDS: [&str; 6] = [
     "unwrap",
     "unwrap_err",
@@ -1636,11 +1587,6 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-/// Panic sites in each shipping crate's source outside test code, in the
-/// order of `PANIC_SITE_KINDS`, counted over every platform's code, macro
-/// arguments and constants included. Every site is a reviewed internal
-/// invariant; the table changes only on purpose, in the commit that adds or
-/// removes one.
 const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
@@ -1682,7 +1628,6 @@ const PANIC_SITES: [(&str, [usize; 6]); 32] = [
     ("garcon-tls", [0, 0, 0, 0, 0, 0]),
 ];
 
-/// Counts of each kind in `PANIC_SITE_KINDS`.
 type PanicSiteCounts = [usize; 6];
 
 const INCLUDE_REJECTION: &str = "include! pulls in code the panic-site scan does not read";
@@ -1701,22 +1646,17 @@ fn macro_site_kind(name: &str) -> Option<usize> {
     }
 }
 
-/// An out-of-line module a source file declares outside test code.
 struct DeclaredModule {
-    /// The inline modules enclosing the declaration, outermost first.
     within: Vec<String>,
     name: String,
     path: Option<String>,
 }
 
-/// The panic sites in one source file and the modules it declares, both
-/// outside items compiled only for tests.
 #[derive(Default)]
 struct PanicSiteScan {
     counts: PanicSiteCounts,
     modules: Vec<DeclaredModule>,
     within: Vec<String>,
-    /// Constructs the scan cannot follow, which shipping source may not use.
     rejected: Vec<&'static str>,
 }
 
@@ -1725,9 +1665,6 @@ impl PanicSiteScan {
         self.counts[kind] += 1;
     }
 
-    /// Macro bodies are not parsed, so their tokens are matched instead:
-    /// `.kind(...)`, any path ending in `::kind`, and `panic!` or
-    /// `unreachable!`, at any depth.
     fn scan_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::{Delimiter, TokenTree};
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
@@ -1835,8 +1772,6 @@ fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
     }
 }
 
-/// Whether attributes compile their item only for tests, or mark a test,
-/// directly or through `cfg_attr`.
 fn test_code(attrs: &[syn::Attribute]) -> bool {
     let marks_test = |path: &syn::Path| {
         path.segments
@@ -1919,8 +1854,6 @@ impl<'ast> Visit<'ast> for PanicSiteScan {
         }
     }
 
-    // Test hooks inside production functions: `#[cfg(test)]` on a statement,
-    // an expression, a match arm or a field initializer.
     fn visit_local(&mut self, local: &'ast syn::Local) {
         if !test_code(&local.attrs) {
             syn::visit::visit_local(self, local);
@@ -1958,8 +1891,6 @@ impl<'ast> Visit<'ast> for PanicSiteScan {
         syn::visit::visit_expr_method_call(self, call);
     }
 
-    // Any qualified path to a panicking method counts, whatever its owner:
-    // `Option::unwrap`, `<Result<T, E>>::expect`, or an alias's.
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         let qualified = path.qself.is_some() || path.path.segments.len() > 1;
         if qualified
@@ -1991,9 +1922,6 @@ fn scan_panic_sites(source: &str) -> syn::Result<PanicSiteScan> {
     Ok(scan)
 }
 
-/// The panic sites in each file of a crate reached from its target roots
-/// through modules compiled outside tests, and the constructs the scan
-/// rejected, by file.
 fn crate_panic_sites(
     roots: &[PathBuf],
 ) -> (
@@ -2002,7 +1930,6 @@ fn crate_panic_sites(
 ) {
     let mut files = BTreeMap::new();
     let mut rejected = Vec::new();
-    // Each file with the directory its out-of-line modules live in.
     let mut pending: Vec<(PathBuf, PathBuf)> = roots
         .iter()
         .map(|root| (root.clone(), root.parent().unwrap().to_path_buf()))
@@ -2170,7 +2097,6 @@ fn shipping_crates_record_every_panic_site_in_the_table() {
     );
 }
 
-/// Whether a manifest inherits the workspace lint table.
 fn takes_workspace_lints(manifest: &str) -> bool {
     let mut in_lints = false;
     manifest.lines().map(str::trim).any(|line| {
@@ -2326,7 +2252,6 @@ fn the_panic_site_scanner_counts_only_code_compiled_outside_tests() {
 fn the_panic_site_scanner_follows_paths_macros_and_modules_and_rejects_what_it_cannot_read() {
     let scan = |source: &str| scan_panic_sites(source).unwrap();
     let counts = |source: &str| scan(source).counts;
-    // A path outside any macro, so only the path visitor can see it.
     assert_eq!(
         counts(
             "fn f(v: Vec<Option<u8>>) -> Vec<u8> { v.into_iter().map(Option::unwrap).collect() }"

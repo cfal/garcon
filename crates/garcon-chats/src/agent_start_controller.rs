@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-start-controller.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -93,7 +91,6 @@ pub struct AgentStartFailure {
 
 #[async_trait(?Send)]
 pub trait AgentStartCommands {
-    /// The parent and allocated child mutation locks are held by the caller.
     async fn submit_agent_command_start_locked(
         &self,
         input: AgentStartRequest<'_>,

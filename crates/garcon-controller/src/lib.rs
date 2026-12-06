@@ -1,9 +1,3 @@
-//! The controller: configuration and the composition root (ADR-022).
-//!
-//! Ports `legacy/server/controller/config.ts` and `legacy/server/controller/server.ts`. The
-//! Local executor is injected by the binary that composes it; this crate never
-//! depends on an executor crate.
-
 pub mod attention_tracker;
 pub mod carryover_launch_context;
 mod chat_surface;

@@ -50,7 +50,6 @@ async fn start_local(
     })
     .await?;
     let api = executor.api();
-    // The controller awaits dispose before the executor's synchronous drop.
     *owner = Some(executor);
     Ok(api)
 }

@@ -1,5 +1,3 @@
-//! Ports `agents/cursor/cursor-auth.ts`.
-
 use std::time::Duration;
 
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/execution/admission.ts`.
-
 use garcon_base::errors::abort_error;
 use garcon_interface::{
     execution::AgentExecutionAdmission,

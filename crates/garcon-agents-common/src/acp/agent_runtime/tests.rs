@@ -686,7 +686,6 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
     .await;
 }
 
-/// Receives a run's events through its terminal, returning the rows before it.
 async fn through_terminal(
     events: &mut UnboundedReceiver<AgentRuntimeEvent>,
 ) -> (Vec<ChatMessage>, String, ProviderRunOutcome) {

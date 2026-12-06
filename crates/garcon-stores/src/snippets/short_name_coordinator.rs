@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/snippets/short-name-coordinator.ts`.
-
 use std::{collections::HashSet, future::Future, rc::Rc};
 
 use garcon_base::{keyed_lock::KeyedLock, persistence::Persistence};

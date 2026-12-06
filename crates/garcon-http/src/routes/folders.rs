@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/folders.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::errors::{ErrorInput, js_string};

@@ -1,6 +1,3 @@
-//! The `harness` of `runtime.test.ts`: the fake agent behind an Antigravity
-//! ACP runtime, with the events its turns publish.
-
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -54,7 +51,6 @@ use super::support;
 
 pub type Events = Rc<RefCell<Vec<AgentRuntimeEvent>>>;
 
-/// `spyOn(converter, ...)`: the converter behind counters.
 #[derive(Default)]
 pub struct SpyConverter {
     inner: Rc<AntigravityAcpEventConverter>,
@@ -128,7 +124,6 @@ impl Default for Harness {
 }
 
 pub fn config() -> AntigravityConfig {
-    // The policy resolves its binary before it spawns; the fake is spawned instead.
     AntigravityConfig::new(support::environment(
         &std::env::current_exe().expect("the test binary has a path"),
         Some("oauth-personal"),
@@ -189,7 +184,6 @@ impl Harness {
         }
     }
 
-    /// `{ ...request(), agentSessionId }`.
     pub fn resume(&self, agent_session_id: &str) -> AcpResumeRequest {
         AcpResumeRequest {
             execution: self.request(),
@@ -205,7 +199,6 @@ impl Harness {
         }
     }
 
-    /// `request(overrides)`: the start request of an execution.
     pub fn starting(&self, execution: AcpExecutionRequest) -> AcpStartRequest {
         AcpStartRequest {
             execution,
@@ -213,7 +206,6 @@ impl Harness {
         }
     }
 
-    /// `{ ...overrides, agentSessionId }`.
     pub fn resuming(
         &self,
         execution: AcpExecutionRequest,
@@ -226,7 +218,6 @@ impl Harness {
         }
     }
 
-    /// `new AcpExecution(runtime, createPathNativeSessionCodec('antigravity'))`.
     pub fn execution(&self) -> AcpExecution {
         AcpExecution {
             runtime: self.runtime.clone(),
@@ -235,7 +226,6 @@ impl Harness {
     }
 }
 
-/// `steerRequest(runtime, agentSessionId)`.
 pub fn steer_request(runtime: &AcpAgentRuntime, agent_session_id: &str) -> RuntimeSteerRequest {
     RuntimeSteerRequest {
         question_reply: None,
@@ -250,7 +240,6 @@ pub fn steer_request(runtime: &AcpAgentRuntime, agent_session_id: &str) -> Runti
     }
 }
 
-/// `prepareDelivery` that reports `entered` when called and settles with `gate`.
 pub fn gated_delivery(entered: &Deferred<()>, gate: &Deferred<()>) -> PrepareDelivery {
     let entered = entered.clone();
     let gate = gate.clone();
@@ -265,7 +254,6 @@ pub fn steer_json(result: &AgentSteerResult) -> Value {
     serde_json::to_value(result).expect("a steer result is JSON")
 }
 
-/// `waitFor`: polls every 5 ms and gives up after two seconds.
 pub async fn wait_for(mut predicate: impl FnMut() -> bool) {
     let started = Instant::now();
     loop {
@@ -279,23 +267,19 @@ pub async fn wait_for(mut predicate: impl FnMut() -> bool) {
     }
 }
 
-/// Pushes each event into `events`, as the harness's operation does.
 pub fn publisher(events: &Events) -> AgentRuntimePublisher {
     let events = Rc::clone(events);
     Rc::new(move |event| events.borrow_mut().push(event))
 }
 
-/// Waits until `count` runs have ended.
 pub async fn wait_ended(events: &Events, count: usize) {
     wait_for(|| run_ended(events).len() == count).await;
 }
 
-/// Waits until the agent received `count` frames of `method`.
 pub async fn wait_for_requests(agent: &FakeAntigravityAgent, method: &str, count: usize) {
     wait_for(|| agent.requests(method).len() == count).await;
 }
 
-/// The runtime for an operation started with [`launch`]: its future owns what it borrows.
 pub struct OwnedRuntime(AcpAgentRuntime);
 
 impl Harness {
@@ -321,22 +305,18 @@ impl OwnedRuntime {
     }
 }
 
-/// Starts the operation now, as calling an async function does.
 pub fn launch<T: 'static>(operation: impl Future<Output = T> + 'static) -> JoinHandle<T> {
     spawn_local(operation)
 }
 
-/// The result of an operation started with [`launch`].
 pub async fn joined<T>(operation: JoinHandle<T>) -> T {
     operation.await.expect("the operation did not panic")
 }
 
-/// The error a settled operation reports, if it failed.
 pub fn failure<T>(result: ExecutorResult<T>) -> Option<String> {
     result.err().map(|error| error.to_string())
 }
 
-/// `rejects.toThrow(text)`: the operation fails with a message that contains `text`.
 pub fn assert_rejects<T>(result: ExecutorResult<T>, text: &str) -> String {
     let message = failure(result).expect("the operation rejects");
     assert!(
@@ -369,7 +349,6 @@ pub fn count(events: &Events, kind: &str) -> usize {
         .count()
 }
 
-/// `runEnded(events)`: each `run-ended` event as the original prints it.
 pub fn run_ended(events: &Events) -> Vec<Value> {
     events
         .borrow()
@@ -395,7 +374,6 @@ pub fn outcomes(events: &Events) -> Vec<String> {
         .collect()
 }
 
-/// `publishedMessages(events)`: the message of every published row.
 pub fn published_messages(events: &Events) -> Vec<Value> {
     events
         .borrow()
@@ -412,7 +390,6 @@ pub fn published_messages(events: &Events) -> Vec<Value> {
         .collect()
 }
 
-/// `rows`: each `rows` event as the messages it published.
 pub fn row_events(events: &Events) -> Vec<Vec<Value>> {
     events
         .borrow()
@@ -428,7 +405,6 @@ pub fn row_events(events: &Events) -> Vec<Vec<Value>> {
         .collect()
 }
 
-/// `[type, content]` of each published message; `false` where it has none.
 pub fn published_pairs(events: &Events) -> Vec<Value> {
     published_messages(events)
         .into_iter()
@@ -458,7 +434,6 @@ pub fn permission_requested(events: &Events) -> bool {
     })
 }
 
-/// `interactivePermission(events)`: the requested permission and its decision.
 pub fn interactive_permission(
     events: &Events,
 ) -> (
@@ -490,7 +465,6 @@ pub async fn respond(decision: Rc<dyn RuntimePermissionResponse>, allow: bool) {
         .expect("the permission answer is delivered");
 }
 
-/// `executionAdmission`: its signal and what `markStarted` does.
 type MarkStarted = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
 
 pub struct Admission {
@@ -506,7 +480,6 @@ impl Default for Admission {
 }
 
 impl Admission {
-    /// `markStarted: async () => {}`.
     pub fn new() -> Self {
         Self {
             signal: CancellationToken::new(),
@@ -515,7 +488,6 @@ impl Admission {
         }
     }
 
-    /// `markStarted` reports `marking` when called and settles with `gate`.
     pub fn gated(marking: &Deferred<()>, gate: &Deferred<()>) -> Self {
         let marking = marking.clone();
         let gate = gate.clone();
@@ -555,7 +527,6 @@ pub fn settings() -> AgentSettingsEnvelope {
     }
 }
 
-/// A saved session configuration.
 pub fn configuration(mode: PermissionMode, model: &str) -> AgentSessionConfiguration {
     AgentSessionConfiguration {
         model: model.into(),
@@ -566,7 +537,6 @@ pub fn configuration(mode: PermissionMode, model: &str) -> AgentSessionConfigura
     }
 }
 
-/// The start request of the handoff tests: a selected history before its prompt.
 pub fn handoff_start(
     run_id: &str,
     project_path: &str,
@@ -603,7 +573,6 @@ pub fn image(name: &str, mime_type: &str) -> AgentAttachment {
     }
 }
 
-/// `runtime.getRunningSessions()` as `[id, status]`.
 pub fn running_sessions(runtime: &AcpAgentRuntime) -> Vec<Value> {
     runtime
         .get_running_sessions()
@@ -618,7 +587,6 @@ pub fn running_sessions(runtime: &AcpAgentRuntime) -> Vec<Value> {
         .collect()
 }
 
-/// The tool a requested permission asks about, as JSON.
 pub fn requested_tool_json(lifecycle: &AgentProviderPermissionLifecycle) -> Value {
     match lifecycle {
         AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested {
@@ -629,7 +597,6 @@ pub fn requested_tool_json(lifecycle: &AgentProviderPermissionLifecycle) -> Valu
     }
 }
 
-/// `{ kind, requestedTool: { type } }` of a requested permission.
 pub fn permission_kind(lifecycle: &AgentProviderPermissionLifecycle) -> &'static str {
     match lifecycle {
         AgentProviderPermissionLifecycle::Requested(_) => "requested",
@@ -637,7 +604,6 @@ pub fn permission_kind(lifecycle: &AgentProviderPermissionLifecycle) -> &'static
     }
 }
 
-/// `createTransport: () => new AcpTransport({ spawn: () => agent.process(), requestTimeoutMs })`.
 pub fn fake_transport(
     agent: &FakeAntigravityAgent,
     request_timeout_ms: Option<f64>,
@@ -652,7 +618,6 @@ pub fn fake_transport(
     })
 }
 
-/// `toMatchObject`: only the named fields of a JSON value.
 pub fn pick(value: &Value, keys: &[&str]) -> Value {
     json!(
         keys.iter()
@@ -661,12 +626,10 @@ pub fn pick(value: &Value, keys: &[&str]) -> Value {
     )
 }
 
-/// Whether a published row carries a message of this type.
 pub fn row_is(row: &garcon_interface::producer::AgentProducedRow, kind: &str) -> bool {
     serde_json::to_value(&row.message).expect("a message is JSON")["type"] == kind
 }
 
-/// The order of the published rows and of the interactive permission requests.
 pub fn published_order(events: &Events) -> Vec<String> {
     let mut order = Vec::new();
     for event in &*events.borrow() {
@@ -687,7 +650,6 @@ pub fn published_order(events: &Events) -> Vec<String> {
     order
 }
 
-/// A server restart: a new runtime on the same agent with the original's default timeouts.
 pub fn restarted_runtime(agent: &FakeAntigravityAgent) -> AcpAgentRuntime {
     let spawn: AcpSpawn = {
         let agent = agent.clone();

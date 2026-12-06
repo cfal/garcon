@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/scheduled-prompts/run-log.ts`.
-
 use std::{cell::RefCell, collections::VecDeque};
 
 use garcon_contract::scheduled_prompts::{

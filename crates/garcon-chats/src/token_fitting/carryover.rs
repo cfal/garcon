@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/token-fitting/carryover.ts`.
-
 use std::borrow::Cow;
 
 use garcon_contract::{

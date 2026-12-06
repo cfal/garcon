@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/sse.ts`.
-
 use futures::{Stream, StreamExt};
 use garcon_interface::resources::ExecutorResult;
 
@@ -57,8 +55,6 @@ where
                 line_start = 0;
                 continue;
             }
-            // The final line ending and the empty line are framing. Until
-            // the next LF arrives, up to three bytes could belong to them.
             if !blank && line_start + content_bytes > max_frame_bytes {
                 return Err(SseFrameTooLarge {
                     limit: max_frame_bytes,

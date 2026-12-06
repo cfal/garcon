@@ -1,5 +1,3 @@
-//! Replaying a recording against a port through a dispatcher.
-
 use std::{borrow::Cow, collections::BTreeMap, ops::RangeInclusive, path::Path};
 
 use serde_json::{Map, Value, json};
@@ -9,11 +7,8 @@ use crate::manifest::{self, RecordedCase};
 use crate::markers;
 use crate::result_order::{OrderExceptions, ResultOrderException};
 
-/// How many failing cases are listed before the grouped differences.
 const LISTED_FAILURES: usize = 50;
 
-/// What the port did for a call where the original threw, that it has no port
-/// of the function, or that it cannot receive an argument of the case.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseError {
     outcome: Outcome,
@@ -28,13 +23,10 @@ enum Outcome {
     },
     Thrown(Value),
     Unhandled,
-    /// A recorded argument that cannot be given to the port, with the reason.
     Undeliverable(String),
 }
 
 impl CaseError {
-    /// An `Error` the original threw, with its `name`, its `message`, and its
-    /// own enumerable properties such as `code` and `status`.
     pub fn new(name: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             outcome: Outcome::Error {
@@ -52,33 +44,24 @@ impl CaseError {
         self
     }
 
-    /// A value the original threw that was not an Error.
     pub fn thrown(value: impl Into<Value>) -> Self {
         Self {
             outcome: Outcome::Thrown(value.into()),
         }
     }
 
-    /// The port has no function of that name. The case fails whatever the
-    /// recording holds.
     pub fn unhandled(_function: &str) -> Self {
         Self {
             outcome: Outcome::Unhandled,
         }
     }
 
-    /// An argument of the case cannot be given to the port as it was
-    /// recorded. The case fails whatever the recording holds: the recording
-    /// holds a call the port cannot receive, and `--guard` and `--json` of the
-    /// recorder keep those out of it.
     pub fn undeliverable(reason: impl Into<String>) -> Self {
         Self {
             outcome: Outcome::Undeliverable(reason.into()),
         }
     }
 
-    // The outcome in the recording's form, for a throw. The other outcomes
-    // fail the case by themselves and are never compared.
     fn recorded(&self) -> Value {
         match &self.outcome {
             Outcome::Error {
@@ -99,10 +82,8 @@ impl CaseError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
-    /// Cases exercised by the native dispatcher, excluding native retirements.
     pub total: usize,
     pub passed: usize,
-    // Cases whose recorded result has a wildcard, which match less than exactly.
     pub with_wildcards: usize,
     pub known_differences: usize,
     pub native_retired: usize,
@@ -119,8 +100,6 @@ struct Report<'a> {
     stats: Stats,
 }
 
-// The comparison walks the result from its root; in the case file the result
-// is the `result` property, so the path is named from there.
 fn in_case(difference: Difference) -> Difference {
     Difference {
         path: format!("$.result{}", &difference.path[1..]),
@@ -128,8 +107,6 @@ fn in_case(difference: Difference) -> Difference {
     }
 }
 
-// Legacy root Errors did not record the outcome kind. For explicit outcomes
-// the dispatch arm, not the marker inside a returned value, supplies the kind.
 fn result_for<'a>(expected: &Value, actual: &'a Value, error_marker: &str) -> Cow<'a, Value> {
     if matches!(
         markers::kind(expected),
@@ -268,8 +245,6 @@ fn summary(report: &Report<'_>) -> String {
     summary
 }
 
-/// Failures that differ the same way share one field and kind, so one port
-/// bug that breaks forty cases is one line.
 fn grouped(failures: &[Failure<'_>]) -> Vec<(usize, String, &'static str, String)> {
     let mut groups: Vec<(String, &'static str, usize, String)> = Vec::new();
     for Failure { case, difference } in failures {
@@ -289,8 +264,6 @@ fn grouped(failures: &[Failure<'_>]) -> Vec<(usize, String, &'static str, String
         .collect()
 }
 
-// Array indexes are dropped, so the same field of different array items
-// groups together.
 fn group_field(path: &str) -> String {
     let mut grouped = String::with_capacity(path.len());
     let mut chars = path.chars().peekable();
@@ -334,13 +307,6 @@ fn render(report: &Report<'_>) -> String {
     lines.join("\n")
 }
 
-/// Calls `dispatch` for every recorded case of `cases_dir` with the case's
-/// function name and arguments, and compares what it returns with the
-/// recorded result, including object key order. Prints the first difference
-/// of each failing case and groups differences by path and kind, then panics
-/// unless every case matches. An approved `known-differences.jsonl` entry must
-/// match the port's result exactly and fails if the result matches the original again.
-/// An edited case file, an unhandled function, or a wildcard result fails.
 pub fn replay<F>(cases_dir: impl AsRef<Path>, dispatch: F) -> Stats
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
@@ -348,8 +314,6 @@ where
     replay_with_expected_wildcards(cases_dir, 0, dispatch)
 }
 
-/// Replays cases only if exactly `expected_wildcards` results contain a
-/// wildcard. Prints every case with a wildcard and its paths before dispatch.
 pub fn replay_with_expected_wildcards<F>(
     cases_dir: impl AsRef<Path>,
     expected_wildcards: usize,
@@ -374,10 +338,8 @@ pub struct ReplayOptions<'a> {
     pub result_order_exceptions: &'a [ResultOrderException<'a>],
 }
 
-/// Native bindings for removed contracts. The original still replays the entire corpus.
 pub struct NativeRetirements<'a> {
     pub sha256: &'a str,
-    /// Exact recorded IDs, grouped as `(function, first..=last)`.
     pub cases: &'a [(&'a str, RangeInclusive<usize>)],
 }
 
@@ -427,7 +389,6 @@ impl NativeRetirements<'_> {
     }
 }
 
-/// Validates the full corpus and retires only the named native IDs before dispatch.
 pub fn replay_with_native_retirements<F>(
     cases_dir: impl AsRef<Path>,
     retirements: NativeRetirements<'_>,
@@ -444,8 +405,6 @@ where
     )
 }
 
-/// Replays with explicitly scoped result order exceptions. Each exception
-/// must match at least one structurally comparable result subtree.
 pub fn replay_with_options<F>(
     cases_dir: impl AsRef<Path>,
     options: ReplayOptions<'_>,
@@ -634,7 +593,6 @@ mod tests {
         );
     }
 
-    // A recording on disk with the given cases of one function.
     fn recording(cases: &[(&str, Value, Value)]) -> (tempfile::TempDir, manifest::Recording) {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let lines: Vec<String> = cases
@@ -1095,7 +1053,6 @@ mod tests {
 
     #[test]
     fn an_undeliverable_argument_fails_the_case_with_its_reason() {
-        // Even against a wildcard: a port that cannot receive the argument has shown nothing.
         let (_directory, recording) = recording(&[
             (
                 "f",
@@ -1181,7 +1138,6 @@ mod tests {
             "extra"
         );
 
-        // A value is not an error.
         assert_eq!(
             check(&recording, &mut |_, _| Ok(json!("nope"))).failures[0]
                 .difference

@@ -1,5 +1,3 @@
-//! Splits a GitHub CLI diff into compact review bodies.
-
 use std::sync::LazyLock;
 
 use garcon_contract::git::GitReviewFilePatchBody;
@@ -25,13 +23,10 @@ pub struct GitDiffPatchFile {
     pub body: GitReviewFilePatchBody,
 }
 
-static QUOTED_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this is the original's fixed C-style escape pattern.
-    Regex::new(r#"\\([0-7]{1,3}|[abfnrtv"\\])"#).expect("valid Git path escape")
-});
+static QUOTED_ESCAPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\\([0-7]{1,3}|[abfnrtv"\\])"#).expect("valid Git path escape"));
 
 static DIFF_PATHS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this is the original's fixed header path pattern.
     Regex::new(r#"^("(?:[^"\\]|\\.)*"|a/.*?) ("(?:[^"\\]|\\.)*"|b/.*)$"#)
         .expect("valid Git diff header paths")
 });
@@ -83,7 +78,6 @@ fn decode_git_path(value: &str) -> String {
 }
 
 fn diff_header_paths(paths: &str) -> (Option<String>, Option<String>) {
-    // Equal unquoted paths disambiguate an embedded " b/" in the name.
     let length = utf16::len(paths);
     if length % 2 == 1 && paths.starts_with("a/") {
         let middle = (length / 2) as isize;

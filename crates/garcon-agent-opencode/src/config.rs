@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/config.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::environment::read_environment::read_environment;

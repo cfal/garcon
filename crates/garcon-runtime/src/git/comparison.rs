@@ -1,5 +1,3 @@
-//! Ports legacy/server/runtime/git/comparison.ts.
-
 use std::rc::Rc;
 
 use garcon_contract::git::{
@@ -234,7 +232,6 @@ async fn summarize_files(
     let unmerged = parse_unmerged_paths(inputs.unmerged);
     let mut summaries = Vec::with_capacity(files.len());
     let mut budget = create_untracked_summary_budget();
-    // Sorted admission keeps the shared untracked-byte budget independent of I/O timing.
     for file in files {
         check_cancelled(inputs.signal)?;
         let untracked = if file.status == "?" {

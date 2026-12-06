@@ -1,5 +1,3 @@
-//! Ports `contract/api-providers.ts`.
-
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -7,7 +5,6 @@ use serde_json::Value;
 
 use crate::agents::AgentModelOption;
 
-/// The protocol an API provider speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ApiProtocol {
     #[serde(rename = "anthropic-messages")]
@@ -25,7 +22,6 @@ impl ApiProtocol {
     }
 }
 
-/// How an API provider lists its models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModelDiscoveryKind {
     #[serde(rename = "none")]
@@ -40,7 +36,6 @@ pub enum ModelDiscoveryKind {
     OpenRouterModels,
 }
 
-/// The templates a new API provider starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApiProviderTemplateId {
@@ -80,7 +75,6 @@ pub const API_PROVIDER_TEMPLATE_IDS: &[ApiProviderTemplateId] = &[
     ApiProviderTemplateId::Custom,
 ];
 
-/// Which OpenAI APIs an endpoint serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenAiEndpointCapabilities {
@@ -88,7 +82,6 @@ pub struct OpenAiEndpointCapabilities {
     pub responses: bool,
 }
 
-/// What the clients see of an API provider. It holds no credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderCatalogEntry {
@@ -102,8 +95,6 @@ pub struct ApiProviderCatalogEntry {
     pub endpoints: Vec<ApiProviderEndpointCatalogEntry>,
 }
 
-/// Which API providers each executor may use, and the revision of those
-/// assignments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderAssignments {
@@ -111,7 +102,6 @@ pub struct ApiProviderAssignments {
     pub assignments: IndexMap<String, Vec<String>>,
 }
 
-/// The API providers and their assignments as the settings page shows them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderManagement {
@@ -119,7 +109,6 @@ pub struct ApiProviderManagement {
     pub assignments: ApiProviderAssignments,
 }
 
-/// What became of an assignment on the executors it was sent to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderAssignmentOutcome {
@@ -129,7 +118,6 @@ pub struct ApiProviderAssignmentOutcome {
     pub error: Option<String>,
 }
 
-/// Whether an assignment reached its executors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApiProviderAssignmentStatus {
@@ -138,7 +126,6 @@ pub enum ApiProviderAssignmentStatus {
     Unknown,
 }
 
-/// An API provider as a request to create it returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderCreateResult {
@@ -147,7 +134,6 @@ pub struct ApiProviderCreateResult {
     pub assignment: ApiProviderAssignmentOutcome,
 }
 
-/// An API provider as a request to change it returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderUpdateResult {
@@ -157,7 +143,6 @@ pub struct ApiProviderUpdateResult {
     pub assignment: Option<ApiProviderAssignmentOutcome>,
 }
 
-/// A model as a request names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderEndpointInputModel {
@@ -169,7 +154,6 @@ pub struct ApiProviderEndpointInputModel {
     pub is_local: Option<bool>,
 }
 
-/// An endpoint as a request to create or change a provider names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderEndpointInput {
@@ -190,7 +174,6 @@ pub struct ApiProviderEndpointInput {
     pub model_discovery: Option<ModelDiscoveryKind>,
 }
 
-/// A request to create or change an API provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderInput {
@@ -207,8 +190,6 @@ pub struct ApiProviderInput {
     pub endpoint: ApiProviderEndpointInput,
 }
 
-/// An endpoint as the clients see it. It holds no credential, only whether one
-/// is set and, when the store keeps it, a label for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderEndpointCatalogEntry {
@@ -227,7 +208,6 @@ pub struct ApiProviderEndpointCatalogEntry {
     pub model_discovery: Option<ModelDiscoveryKind>,
 }
 
-/// A request to list the models an endpoint serves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderModelDiscoveryRequest {
@@ -245,7 +225,6 @@ pub struct ApiProviderModelDiscoveryRequest {
     pub model_discovery: Option<ModelDiscoveryKind>,
 }
 
-/// What listing the models of an endpoint gave.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiProviderModelDiscoveryResponse {
@@ -256,13 +235,10 @@ pub struct ApiProviderModelDiscoveryResponse {
     pub error: Option<String>,
 }
 
-/// Whether `value` is the ID of an API provider: two to sixty-four lower-case
-/// letters, digits, underscores, or hyphens, the first of them a letter.
 pub fn is_api_provider_id(value: &Value) -> bool {
     crate::safe_id::is_safe_id(value)
 }
 
-/// Whether `value` names a template a new API provider starts from.
 pub fn is_api_provider_template_id(value: &Value) -> Option<ApiProviderTemplateId> {
     let text = value.as_str()?;
     API_PROVIDER_TEMPLATE_IDS
@@ -271,7 +247,6 @@ pub fn is_api_provider_template_id(value: &Value) -> Option<ApiProviderTemplateI
         .find(|template| template.as_str() == text)
 }
 
-/// The name the settings page gives the providers that speak `protocol`.
 pub fn label_for_protocol(protocol: &str) -> &'static str {
     if protocol == "anthropic-messages" {
         "Anthropic-compatible"
@@ -299,7 +274,6 @@ mod tests {
         ] {
             assert!(is_api_provider_id(&json!(valid)), "{valid}");
         }
-        // Sixty-four characters is the longest ID.
         let longest = format!("a{}", "b".repeat(63));
         assert!(is_api_provider_id(&json!(longest)));
         let too_long = format!("a{}", "b".repeat(64));
@@ -409,7 +383,6 @@ mod tests {
             label_for_protocol("anthropic-messages"),
             "Anthropic-compatible"
         );
-        // Any other protocol, as the original reads it.
         assert_eq!(label_for_protocol("openai-compatible"), "OpenAI-compatible");
         assert_eq!(label_for_protocol(""), "OpenAI-compatible");
         assert_eq!(
@@ -472,7 +445,6 @@ mod tests {
             serde_json::to_string(&created).unwrap()
         );
 
-        // An optional property stays absent when it is left out.
         let updated: ApiProviderUpdateResult = serde_json::from_value(json!({
             "id": "custom", "revision": 2, "label": "Custom",
             "createdAt": "c", "updatedAt": "u", "endpoints": [],
@@ -511,7 +483,6 @@ mod tests {
             serde_json::to_string(&null).unwrap(),
             r#"{"protocol":"anthropic-messages","baseUrl":"https://example.test","apiProviderId":null}"#
         );
-        // The protocol is one of the two the original names.
         assert!(
             serde_json::from_value::<ApiProviderModelDiscoveryRequest>(json!({
                 "protocol": "openai", "baseUrl": "b",

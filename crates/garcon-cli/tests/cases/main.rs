@@ -1,4 +1,3 @@
-// args.rs re-executes its own harness with an exact test name and a different HOME.
 mod automation_output;
 mod catalog_query;
 mod catalog_selection;

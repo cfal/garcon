@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/single-query-control.ts`.
-
 use std::error::Error;
 use std::future::Future;
 #[cfg(unix)]
@@ -48,8 +46,6 @@ where
     result
 }
 
-// `rm(directory, { recursive: true, force: true })`: a directory that is
-// already gone is no error, and its failure replaces the operation's outcome.
 async fn remove_directory(path: &Path) -> std::io::Result<()> {
     match tokio::fs::remove_dir_all(path).await {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -57,8 +53,6 @@ async fn remove_directory(path: &Path) -> std::io::Result<()> {
     }
 }
 
-// Runs a one-shot query in a disposable directory. A failure that is not
-// already an integration error becomes a non-retryable provider failure.
 pub async fn run_isolated_single_query<T, F, Fut>(
     request: &AgentSingleQueryRequest,
     operation: F,
@@ -145,7 +139,6 @@ pub fn single_query_cli_options(
 #[derive(Debug, Default)]
 pub struct SingleQueryControlOptions<'a> {
     pub signal: Option<AbortSignal>,
-    /// `timeoutMs` as the caller passed it: anything but a positive finite number means no timeout.
     pub timeout_ms: Option<&'a Value>,
 }
 
@@ -182,8 +175,6 @@ where
     let operation = operation(controller.clone());
     tokio::pin!(caller_cancelled, timeout, operation);
 
-    // An abort settles the caller's wait before the operation can react to it,
-    // as the abort listener registered first does in the original.
     tokio::select! {
         biased;
         reason = &mut caller_cancelled => {
@@ -501,7 +492,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(kept.downcast_ref::<AgentIntegrationError>(), Some(&failure));
 
-        // Each subclass passes as the integration error it extends.
         let call = AgentCallError::new(AgentDeliveryOutcome::Rejected, "Refused");
         let kept = run_isolated_single_query(&request(), {
             let call = call.clone();

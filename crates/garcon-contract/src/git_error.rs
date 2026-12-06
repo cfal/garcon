@@ -1,11 +1,8 @@
-//! Ports `contract/git-error.ts`.
-
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-/// One of the error codes the Git and GitHub services report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GitServiceErrorCode(&'static str);
 
@@ -52,9 +49,7 @@ impl GitServiceErrorCode {
         self.0
     }
 
-    /// The HTTP status an error of this code answers with.
     pub fn status(self) -> u16 {
-        // INFALLIBLE: every code is a row of `GIT_ERROR_STATUS`.
         let (_, status) = GIT_ERROR_STATUS
             .iter()
             .find(|(code, _)| *code == self)
@@ -84,7 +79,6 @@ impl<'de> Deserialize<'de> for GitServiceErrorCode {
     }
 }
 
-/// The HTTP status of every Git and GitHub service error code.
 pub const GIT_ERROR_STATUS: &[(GitServiceErrorCode, u16)] = &[
     (GitServiceErrorCode::GIT_INVALID_INPUT, 400),
     (GitServiceErrorCode::GIT_REQUEST_TOO_LARGE, 413),
@@ -125,7 +119,6 @@ pub const GIT_ERROR_STATUS: &[(GitServiceErrorCode, u16)] = &[
     (GitServiceErrorCode::GH_MUTATION_REJECTED, 409),
 ];
 
-/// Whether `value` names a Git or GitHub service error code.
 pub fn is_git_service_error_code(value: &Value) -> Option<GitServiceErrorCode> {
     let text = value.as_str()?;
     GIT_ERROR_STATUS
@@ -134,8 +127,6 @@ pub fn is_git_service_error_code(value: &Value) -> Option<GitServiceErrorCode> {
         .map(|(code, _)| *code)
 }
 
-/// The error the Git and GitHub services throw. Its `status` is the HTTP
-/// status of its code.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct GitServiceError {
@@ -193,7 +184,6 @@ mod tests {
             is_git_service_error_code(&json!("GH_MUTATION_REJECTED")),
             Some(GitServiceErrorCode::GH_MUTATION_REJECTED)
         );
-        // `Object.hasOwn` is false for what an object inherits.
         for value in [
             json!("toString"),
             json!("constructor"),

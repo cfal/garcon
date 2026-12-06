@@ -1,9 +1,5 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-env.ts`.
-
 use indexmap::IndexMap;
 
-// Auto-update stays disabled on every invocation. Airgap is opt-in because
-// it hides hosted models in discovery and blocks hosted execution.
 pub fn build_factory_cli_env(
     airgap: bool,
     base_env: Option<&IndexMap<String, String>>,

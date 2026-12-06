@@ -1,5 +1,3 @@
-//! Joins the two provider files to the controller's executor configuration.
-
 use std::{
     cell::{OnceCell, RefCell},
     error::Error,
@@ -91,7 +89,6 @@ impl ProviderConfiguration {
         }
     }
 
-    /// Provider changes clear the model catalog before browsers refetch it.
     pub(crate) fn routes(
         &self,
         sockets: &Rc<BrowserSockets>,
@@ -153,7 +150,6 @@ impl ProviderConfiguration {
 
 pub struct LocalCredentials {
     access: Rc<ApiProviderAccess>,
-    // The installed integrations hold this resolver through their hosts.
     executor: OnceCell<Weak<dyn ExecutionRuntimeApi>>,
 }
 

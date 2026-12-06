@@ -1,5 +1,3 @@
-//! Ports `contract/chat-tags-contracts.ts`.
-
 use garcon_js::trim;
 use serde::Serialize;
 use serde_json::Value;

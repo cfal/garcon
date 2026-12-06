@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/socket-admission.ts`.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -164,7 +162,6 @@ mod tests {
     #[test]
     fn a_released_lease_returns_its_pending_or_lane_capacity_exactly_once() {
         let admission = ExecutorSocketAdmission::new(1, 1);
-        // A handshake that never completes releases while still pending.
         let aborted = admission.acquire().unwrap();
         assert!(admission.acquire().is_none());
         aborted.release();
@@ -174,13 +171,10 @@ mod tests {
         assert!(admission.acquire().is_none());
         assert!(promoted.promote(RpcLane::Primary));
         assert!(!promoted.promote(RpcLane::Primary));
-        // Promotion moved the first lease out of the pending count and into its lane,
-        // which holds one socket.
         let pending = admission.acquire().unwrap();
         assert!(!pending.promote(RpcLane::Primary));
         assert!(pending.promote(RpcLane::Bulk));
 
-        // Releasing an active lease frees its lane, not the pending count.
         promoted.release();
         promoted.release();
         let primary = admission.acquire().unwrap();

@@ -1,5 +1,3 @@
-//! Builds the controller's public settings snapshot, as in `remote-snapshot.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

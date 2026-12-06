@@ -1,6 +1,3 @@
-//! Ports `legacy/server-agents/common/src/lib/jsonl.ts`. The directory is not a
-//! module of this crate, because `lib` names the crate root.
-
 use garcon_base::errors::NamedError;
 use garcon_js::json::Opaque;
 use garcon_js::{trim, trim_end, utf16};
@@ -39,7 +36,6 @@ pub fn parse_first_jsonl_value(line: &str) -> JsonlLineResult {
             error: syntax_error(message),
         };
     };
-    // The shared JSON boundary applies the Rust number and nesting limits.
     let Ok(value) = garcon_js::json::from_str::<Opaque>(&input[first.clone()]) else {
         return JsonlLineResult::Invalid {
             error: syntax_error(FAILED_TO_PARSE_JSONL),
@@ -76,7 +72,6 @@ mod tests {
 
     const COMPLETE: &str = r#"{"nested":{"items":[1,2]},"text":"value"}"#;
 
-    // The value of a `value` result as it crosses the JSON boundary.
     fn written(result: &JsonlLineResult) -> serde_json::Value {
         let JsonlLineResult::Value { value, .. } = result else {
             panic!("expected a value, got {result:?}");
@@ -176,15 +171,6 @@ mod tests {
     }
 }
 
-/// `Bun.JSONL.parseChunk`, which the original calls: JavaScriptCore's strict
-/// JSON lexer and recursive parser driven one value at a time, keeping the
-/// positions they keep. Read in the sources Bun 1.4.3 builds from:
-/// `BunObject.cpp` `jsFunctionJSONLParseChunk`, and `LiteralParser.cpp`
-/// `Lexer::lex`, `lexString`, `lexNumber`, `nextAfterValue`,
-/// `parseRecursively`, and `tryStreamingParse`
-/// (<https://github.com/oven-sh/WebKit/blob/0c06faadf65bf8e8c8ad3a5a8aca83e1e9ed653f/Source/JavaScriptCore/runtime/LiteralParser.cpp#L2317>).
-/// The structure cache never consumes a key here, as in a process that has
-/// parsed no JSON before.
 mod chunk {
     use std::ops::Range;
 
@@ -198,9 +184,7 @@ mod chunk {
     }
 
     pub(super) struct Chunk {
-        /// The text of each complete value.
         pub values: Vec<Range<usize>>,
-        /// How far the input was read, in UTF-16 code units.
         pub read: usize,
         pub status: Status,
     }
@@ -226,8 +210,6 @@ mod chunk {
                 values.push(start..lexer.value_end);
                 read = lexer.position_after_last_token;
 
-                // Exactly one value per line: anything but JSON whitespace
-                // between a value and the next newline is an error.
                 let input: &[u8] = lexer.input;
                 let remaining = &input[read..];
                 match remaining.iter().position(|byte| *byte == b'\n') {
@@ -267,10 +249,8 @@ mod chunk {
         Colon,
         String,
         NumberInt32,
-        /// A number with a fraction or an exponent, `true`, `false`, or `null`.
         Literal,
         End,
-        /// Every other token, and every token the lexer refuses.
         Other,
     }
 
@@ -280,9 +260,7 @@ mod chunk {
     }
 
     enum Entry {
-        /// A value whose first token is the current one.
         Value,
-        /// A property value, which the parser dispatches on the next character.
         ObjectValue,
         Finish,
     }
@@ -292,9 +270,7 @@ mod chunk {
         ptr: usize,
         token: Token,
         token_start: usize,
-        /// Where the last `lex` began, before the whitespace it skipped.
         position_after_last_token: usize,
-        /// Where the value that completed last ends, read before the token after it.
         value_end: usize,
     }
 
@@ -318,7 +294,6 @@ mod chunk {
             self.input.get(self.ptr).copied()
         }
 
-        // The first position at or after `at` that holds no digit.
         fn digits_from(&self, at: usize) -> usize {
             let mut end = at;
             while self
@@ -374,13 +349,10 @@ mod chunk {
                 b',' => self.advance(Token::Comma),
                 b':' => self.advance(Token::Colon),
                 b'(' | b')' | b';' | b'=' | b'.' => self.advance(Token::Other),
-                // A single quote and an unrecognized character leave the position where it is.
                 _ => self.set(Token::Other),
             }
         }
 
-        // A letter, digit, underscore, or dollar sign continues an identifier;
-        // U+200C and U+200D do only on the wider path.
         fn lex_identifier(&mut self) -> Token {
             while let Some(byte) = self.byte() {
                 let joiner = matches!(&self.input[self.ptr..], [0xE2, 0x80, 0x8C | 0x8D, ..]);
@@ -395,9 +367,6 @@ mod chunk {
             self.set(Token::Other)
         }
 
-        // A string ends at its closing quote, or is refused with the position
-        // on what ended it: a control character, an invalid escape, or the
-        // end of the input.
         fn lex_string(&mut self) -> Token {
             self.ptr += 1;
             loop {
@@ -457,9 +426,6 @@ mod chunk {
                 return self.set(Token::NumberInt32);
             }
 
-            // `WTF::parseJSONDouble`: the longest JSON number, which an
-            // exponent without digits does not extend. A fraction without
-            // digits leaves the number refused after the decimal point.
             let mut end = self.ptr;
             if self.byte() == Some(b'.') {
                 end = self.digits_from(end + 1);
@@ -479,8 +445,6 @@ mod chunk {
             self.set(Token::Literal)
         }
 
-        // The token after a value. A comma or a closing bracket is read
-        // without counting as a lexed token.
         fn next_after_value(&mut self) -> Token {
             self.value_end = self.ptr;
             match self.byte() {
@@ -508,8 +472,6 @@ mod chunk {
             }
         }
 
-        // `parsePrimitiveValue`: the current token is the value, and the next
-        // one follows it.
         fn parse_primitive_value(&mut self) -> bool {
             if !matches!(
                 self.token,
@@ -539,7 +501,6 @@ mod chunk {
                         }
                     }
                     Entry::ObjectValue => {
-                        // The parser's `parseValue`, which dispatches on the next character.
                         match self.byte() {
                             Some(b'"') => {
                                 self.lex_string();
@@ -605,8 +566,6 @@ mod chunk {
             }
         }
 
-        // `parseRecursively` on a `[` or `{` that is the current token: how
-        // the first member is entered.
         fn enter_container(&mut self, stack: &mut Vec<Frame>) -> Result<Entry, ()> {
             if self.token == Token::LBracket {
                 if self.lex() == Token::RBracket {

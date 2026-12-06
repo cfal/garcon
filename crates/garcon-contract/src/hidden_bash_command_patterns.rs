@@ -1,5 +1,3 @@
-//! Ports contract/hidden-bash-command-patterns.ts.
-
 use std::collections::HashSet;
 
 use garcon_js::{trim, utf16};
@@ -54,7 +52,6 @@ pub fn validate_hidden_bash_command_pattern(
     if utf16::len(pattern) > HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH {
         return TooLong;
     }
-    // Match Bun's UTF-16 parsing, but skip optimization for this syntax check.
     if mode == HiddenBashCommandPatternMode::Regex
         && regress::Regex::from_unicode(
             pattern.encode_utf16().map(u32::from),

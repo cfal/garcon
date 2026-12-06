@@ -1,5 +1,3 @@
-//! Typed carryover and handoff jobs from `token-fitting/tasks.ts`.
-
 use std::sync::Arc;
 
 use garcon_base::task_worker::TaskFailure;

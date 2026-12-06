@@ -1,6 +1,3 @@
-//! A recording on disk: `cases.jsonl`, one case per line, and `manifest.json`
-//! with the number of cases and the case file's SHA-256.
-
 use std::fs;
 use std::path::Path;
 
@@ -161,8 +158,6 @@ fn read_known(directory: &Path, cases: &mut [RecordedCase]) -> Result<(), String
     Ok(())
 }
 
-/// Reads a recording and fails when the case file is not the one the manifest
-/// was written for.
 #[expect(
     clippy::disallowed_methods,
     reason = "the manifest is written by the recorder, and this crate depends on no workspace crate"

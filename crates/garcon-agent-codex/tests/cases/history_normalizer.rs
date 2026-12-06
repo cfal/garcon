@@ -80,7 +80,6 @@ fn recorded_history_normalizer_matches() {
                         let Value::Object(mut fields) = row.take() else {
                             unreachable!()
                         };
-                        // Instance recordings include constructor parameters omitted from JSON.
                         let optional_tail: &[&str] = match class_name {
                             "AskUserQuestionToolUseMessage" => &["title", "questions"],
                             "AssistantMessage" => &["questions"],

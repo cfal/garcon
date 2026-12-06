@@ -1,5 +1,3 @@
-//! Executor startup arguments. Ports `legacy/server/remote/worker-cli.ts`.
-
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::net::Ipv6Addr;
@@ -376,12 +374,8 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
     Ok(WorkerCommand::Serve(options, environment))
 }
 
-/// Parsed worker startup, with CLI discovery installed for inherited children.
 pub struct WorkerStartup(Result<WorkerCommand, String>);
 
-/// Installs the process panic hook, prepares the worker command and sets the
-/// discovery context inherited directly by providers.
-///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStartup {
@@ -477,7 +471,6 @@ mod tests {
             ("USERPROFILE", home),
             ("GARCON_CONTROLLER_URL", &dial),
         ]);
-        // Windows uses the process profile, not the supplied worker HOME.
         let default_home = if cfg!(windows) {
             std::env::home_dir().unwrap()
         } else {

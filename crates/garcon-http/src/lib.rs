@@ -1,8 +1,3 @@
-//! The controller's HTTP and WebSocket surface.
-//!
-//! Ports `legacy/server/controller/lib/http-*`, `legacy/server/controller/routes/`, and
-//! `legacy/server/controller/ws/`, one module per TypeScript file.
-
 pub mod app_title;
 pub mod asset_cache;
 mod auth_body;

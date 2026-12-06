@@ -65,7 +65,6 @@ impl HttpRouter {
             .into_iter()
             .map(|(path, methods)| {
                 let mounted_path = format!("{}{path}", options.base_path);
-                // URLs can contain share tokens; only the registered pattern is logged.
                 let methods = methods
                     .into_iter()
                     .map(|(method, route)| {
@@ -98,7 +97,6 @@ impl HttpRouter {
         self
     }
 
-    /// Names each dispatched route in the stall reports of this tracker.
     pub fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
         self.activities = Some(activities);
         self
@@ -161,7 +159,6 @@ impl HttpRouter {
             return into_http(not_found(method));
         };
         let metadata = &mounted.route.metadata;
-        // The original catches a route's throw before it stamps the route's headers.
         let routed = contain_future(
             "http.route",
             self.wrap_route(mounted, metadata, request, peer),
@@ -390,7 +387,6 @@ pub(crate) fn route_error(
     code: Option<&str>,
     retryable: Option<bool>,
 ) -> RouteResponse {
-    // INFALLIBLE: these call sites use fixed valid statuses and serialize a string error envelope.
     json_error(message, status, code, retryable, None)
         .expect("fixed HTTP error envelope")
         .map(Some)
@@ -412,7 +408,6 @@ pub(crate) fn text_response(
     text: &'static str,
 ) -> RouteResponse {
     let mut reply = response(status, Some(Bytes::from_static(text.as_bytes())));
-    // Bun omits the implicit string-body media type on a HEAD response.
     if *method != Method::HEAD {
         reply.headers_mut().insert(
             CONTENT_TYPE,

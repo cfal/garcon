@@ -1,5 +1,3 @@
-//! Ports the runtime lifetime cases of `models.test.js`.
-
 use std::{future::pending, time::Duration};
 
 use super::{abort::wait_for, *};

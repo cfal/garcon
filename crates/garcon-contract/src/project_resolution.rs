@@ -1,5 +1,3 @@
-//! Ports `contract/project-resolution.ts`.
-
 use std::fmt;
 
 use garcon_js::{OptionalNullable, trim};
@@ -10,7 +8,6 @@ use crate::chat_id::parse_chat_id;
 use crate::executor_path::ExecutorPath;
 use crate::executors::{ExecutorId, effective_executor_id, is_executor_id};
 
-/// A project an operation runs in: the one a chat is bound to, or a path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -38,7 +35,6 @@ pub const PROJECT_UNAVAILABLE_REASONS: &[ProjectUnavailableReason] = &[
     ProjectUnavailableReason::PermissionDenied,
 ];
 
-/// Why a project path cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectUnavailableReason {
@@ -65,7 +61,6 @@ impl fmt::Display for ProjectUnavailableReason {
     }
 }
 
-/// Whether a project path can be used, and under which key when it can.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -77,15 +72,12 @@ pub enum ProjectResolution {
     Unavailable { reason: ProjectUnavailableReason },
 }
 
-/// What an executor answered about a project path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectResolutionResponse {
     pub target: ProjectTarget,
     pub resolution: ProjectResolution,
 }
 
-/// A key that tells two targets apart: a declared chat and a raw path are
-/// keyed separately, and an absent or `null` executor is the Local one.
 pub fn project_target_key(target: &ProjectTarget) -> String {
     let (kind, chat_id, executor_id, project_path) = match target {
         ProjectTarget::Chat {
@@ -105,7 +97,6 @@ pub fn project_target_key(target: &ProjectTarget) -> String {
     garcon_js::json::stringify(&Value::Array(parts))
 }
 
-/// Whether `value` names a reason a project path cannot be used.
 pub fn is_project_unavailable_reason(value: &Value) -> Option<ProjectUnavailableReason> {
     let text = value.as_str()?;
     PROJECT_UNAVAILABLE_REASONS
@@ -114,8 +105,6 @@ pub fn is_project_unavailable_reason(value: &Value) -> Option<ProjectUnavailable
         .find(|reason| reason.as_str() == text)
 }
 
-/// Reads what an executor answered about a project path, or `None` when the
-/// answer holds a field it has no place for or lacks one it needs.
 pub fn parse_project_resolution_response(value: &Value) -> Option<ProjectResolutionResponse> {
     let object = value.as_object()?;
     if !has_exact_keys(object, &["target", "resolution"]) {
@@ -136,7 +125,6 @@ fn parse_project_target(value: &Value) -> Option<ProjectTarget> {
         None => OptionalNullable::ABSENT,
         Some(Value::Null) => OptionalNullable::NULL,
         Some(executor_id) if is_executor_id(executor_id) => {
-            // INFALLIBLE: `is_executor_id` accepted a string.
             let executor_id = executor_id.as_str().expect("an executor ID is a string");
             OptionalNullable::some(executor_id.to_owned())
         }
@@ -171,7 +159,6 @@ fn parse_project_target(value: &Value) -> Option<ProjectTarget> {
     {
         return None;
     }
-    // The chat ID is read as a canonical one, whatever its value is here.
     let chat_id = parse_chat_id(object.get("chatId")?).ok()?;
     Some(ProjectTarget::Chat {
         chat_id: chat_id.as_str().to_owned(),
@@ -203,8 +190,6 @@ fn parse_project_resolution(value: &Value) -> Option<ProjectResolution> {
     None
 }
 
-/// Whether `object` has exactly the own keys `keys` names, as many as there
-/// are and no other.
 fn has_exact_keys(object: &Map<String, Value>, keys: &[&str]) -> bool {
     object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
 }
@@ -306,7 +291,6 @@ mod tests {
             executor_id,
             project_path: "/project \"a\"\n".to_owned(),
         };
-        // An absent and a `null` executor are both the Local one.
         assert_eq!(
             project_target_key(&path(OptionalNullable::ABSENT)),
             r#"["path","local","/project \"a\"\n"]"#
@@ -362,8 +346,6 @@ mod tests {
                 project_path: "/w".to_owned(),
             }
         );
-        // An executor ID that names no executor rejects the target, whatever
-        // its type; the executor is checked before the keys are.
         for target in [
             json!({ "kind": "path", "executorId": "worker", "projectPath": "/w" }),
             json!({ "kind": "path", "executorId": 5, "projectPath": "/w" }),

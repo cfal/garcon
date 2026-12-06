@@ -118,7 +118,6 @@ async fn publishes_the_handoff_seed_receipt_only_when_the_first_prompt_is_writte
 
         h.events.borrow_mut().clear();
         h.agent.config_reply.replace(None);
-        // The prompt write fails on its flush, as a `stdin.write` that throws does.
         let flush = Deferred::<usize>::new();
         h.agent.prompt_flush.replace(Some(flush.clone()));
         let task_execution = AcpExecution {
@@ -281,7 +280,6 @@ async fn closes_an_unregistered_start(cause: Cause) {
             h.runtime.start_purge_timer();
         }
     }
-    // The closed admission ends the opening process before the session replies.
     wait_for(|| h.agent.processes_killed.get() == 1).await;
     gate.resolve(());
     assert!(joined(start).await.is_err());
@@ -317,7 +315,6 @@ async fn cancels_a_cold_restore_without_retaining_its_process_or_blocking_a_fres
         }));
         wait_for_requests(&h.agent, "session/resume", 1).await;
         admission.abort();
-        // The cancelled restore ends its process before the session replies.
         wait_for(|| h.agent.processes_killed.get() == 1).await;
         gate.resolve(());
         assert_rejects(joined(turn).await, "aborted");
@@ -410,7 +407,6 @@ async fn closes_the_first_process_when_admission_ends_with_its_configuration_rpc
 async fn fences_both_restore_waiters_at_every_handoff_from_native_reply_through_prompt_reservation()
 {
     support::bounded(async {
-        // A yield lets every ready task run once, as each awaited microtask does.
         for handoff in 0..=64 {
             let h = Harness::default();
             let gate = Deferred::<()>::new();
@@ -424,7 +420,6 @@ async fn fences_both_restore_waiters_at_every_handoff_from_native_reply_through_
                 tokio::task::yield_now().await;
             }
             h.runtime.release_session("chat-1", Some("saved"));
-            // Any resurrected prompt settles too, so the assertion reports the extra restore.
             h.agent
                 .on_prompt(|fake, _| fake.end_prompt("end_turn", None));
             let _ = joined(first).await;
@@ -604,7 +599,6 @@ async fn does_not_restore_a_session_its_chat_released_while_a_follow_up_waited()
         assert!(h.runtime.abort(&started.agent_session_id));
 
         let follow_up = launch(h.owned().run_turn(h.resume(&started.agent_session_id)));
-        // The follow-up registers itself before the chat lets go, as it does when called.
         tokio::task::yield_now().await;
         h.runtime
             .release_session("chat-1", Some(&started.agent_session_id));
@@ -667,7 +661,6 @@ async fn does_not_let_a_waiter_resurrect_a_session_released_during_its_restore()
         let first = launch(h.owned().run_turn(h.resume(&started.agent_session_id)));
         wait_for_requests(&h.agent, "session/resume", 1).await;
         let waiter = launch(h.owned().run_turn(h.resume(&started.agent_session_id)));
-        // The waiter joins the restore in flight before the chat lets go, as it does when called.
         tokio::task::yield_now().await;
         h.runtime
             .release_session("chat-1", Some(&started.agent_session_id));
@@ -688,7 +681,6 @@ async fn does_not_register_a_session_that_finishes_starting_after_shutdown() {
         let h = Harness::default();
         h.agent
             .on_prompt(|fake, _| fake.end_prompt("end_turn", None));
-        // The held reply keeps the session starting until the runtime has stopped.
         let gate = Deferred::<()>::new();
         h.agent.new_session_gate.replace(Some(gate.clone()));
         let start = launch(h.owned().start_session(h.start()));

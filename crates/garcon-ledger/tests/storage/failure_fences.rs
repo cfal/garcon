@@ -170,7 +170,6 @@ fn corrupt_write() -> rusqlite::Error {
         .query_row("PRAGMA page_size", [], |row| row.get(0))
         .unwrap();
     drop(db);
-    // Zero is not a valid B-tree page type.
     let mut bytes = OpenOptions::new().write(true).open(&path).unwrap();
     let offset = u64::try_from((root_page - 1) * page_size).unwrap();
     bytes.seek(SeekFrom::Start(offset)).unwrap();

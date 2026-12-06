@@ -1,6 +1,3 @@
-//! Ports `legacy/server/controller/config.ts`. The resolved configuration is retained
-//! for the lifetime of the controller.
-
 use std::collections::BTreeMap;
 
 use garcon_base::domain_error::DomainError;
@@ -13,12 +10,9 @@ use serde::Serialize;
 
 pub const HELP_OPTIONS: &str = include_str!("help.txt");
 
-/// The binary whose invocations the help screen names.
 #[derive(Clone, Copy, Debug)]
 pub enum ServerBinary {
-    /// `garcon-server`, which also runs the worker as its `executor` subcommand.
     Combined,
-    /// `garcon-controller`, which has neither a Local executor nor a worker subcommand.
     ControllerOnly,
 }
 
@@ -30,7 +24,6 @@ pub fn help_text(binary: ServerBinary) -> String {
     format!("Garcon Server\n\nUsage:\n{usage}\n{HELP_OPTIONS}")
 }
 
-/// The executor subcommand owns its help before the controller looks for flags.
 pub fn is_help_requested(args: &[String]) -> bool {
     args.first().is_none_or(|arg| arg != "executor")
         && args
@@ -68,8 +61,6 @@ pub struct ServerConfig {
     pub rollback_carry_over_migration: bool,
 }
 
-/// Process inputs used by the configuration parser. The original takes the
-/// OS home and the user's shell independently of other configuration.
 pub struct ConfigEnvironment<'a> {
     pub variables: &'a BTreeMap<String, String>,
     pub server_root: &'a str,
@@ -124,8 +115,6 @@ pub fn parse_server_config(
             .unwrap_or(environment.process_home)
     };
     let config_from_env = environment.value("GARCON_CONFIG_DIR").map(str::to_owned);
-    // Select the fallback from this snapshot before the shared resolver can
-    // consult the live process home.
     let default_config = (explicit_config.is_none() && config_from_env.is_none())
         .then(|| native::join(&[home, ".garcon"]));
     let config_dir = resolve_config_directory(

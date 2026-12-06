@@ -1,5 +1,3 @@
-//! Process counterparts to integration-tests/tests/server/cli-runtime-startup.test.ts.
-
 use std::{fs, io::ErrorKind, path::Path, process::Output, rc::Rc, time::Duration};
 
 use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;

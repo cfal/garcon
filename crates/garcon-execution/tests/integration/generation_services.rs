@@ -371,7 +371,6 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
         .await;
 }
 
-/// The original refinement harness: a saved selection, with the given fields replaced.
 fn refinement(config: Value) -> Rc<Fixture> {
     let fixture = Rc::new(Fixture::default());
     let mut saved = json!({"agentId":"synthetic","model":"m"});
@@ -803,7 +802,6 @@ async fn titles_keep_a_late_manual_name_and_replace_it_on_demand() {
             let generation =
                 generator.maybe_generate_chat_title("synthetic-chat", "Draft $& text", None);
             tokio::pin!(generation, observed);
-            // The original awaits its settings read and model resolution before the query starts.
             assert!(futures::poll!(generation.as_mut()).is_pending());
             assert!(futures::poll!(observed.as_mut()).is_pending());
             tokio::select! {

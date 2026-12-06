@@ -1,5 +1,3 @@
-//! Native counterpart to integration-tests/tests/server/executor-launch-cancellation.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use futures::{future::LocalBoxFuture, poll};

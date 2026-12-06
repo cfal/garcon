@@ -19,7 +19,6 @@ const CODEX_NATIVE_CHANNEL: &str = "https://releases.openai.com/codex/channels/l
 
 pub fn codex_standalone_home(command_path: &str) -> Option<&str> {
     static PATH: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags(r"^(.*)/packages/standalone/", "is").expect("standalone Codex path")
     });
     let replaced = command_path.replace('\\', "/");
@@ -31,10 +30,8 @@ pub fn codex_standalone_home(command_path: &str) -> Option<&str> {
 }
 
 pub fn parse_codex_channel_release(body: &str) -> Option<String> {
-    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"^rust-v(\d+\.\d+\.\d+)$").expect("standalone Codex version")
-    });
+    static VERSION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^rust-v(\d+\.\d+\.\d+)$").expect("standalone Codex version"));
     let release: Opaque = from_str(body).ok()?;
     let tag = release["tag_name"].as_str()?;
     Some(tag[VERSION.find(tag)?.group(1)?].into())
@@ -52,7 +49,6 @@ pub fn create_codex_cli_updates(
                 owns_command_path: Rc::new(|command| codex_standalone_home(command).is_some()),
                 args: vec!["update".into()],
                 env: Some(Rc::new(|paths| {
-                    // The install was classified as native only if one of these paths matched.
                     codex_standalone_home(&paths.real)
                         .or_else(|| codex_standalone_home(&paths.resolved))
                         .map_or_else(Environment::new, |home| {

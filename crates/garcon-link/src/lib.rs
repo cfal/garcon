@@ -1,8 +1,3 @@
-//! The encrypted executor link.
-//!
-//! Ports `@cfal/noise-ws` and `legacy/server/remote/transport/`, one module per
-//! TypeScript file.
-
 pub mod bulk_connection;
 pub mod cli_admission;
 pub mod cli_protocol;

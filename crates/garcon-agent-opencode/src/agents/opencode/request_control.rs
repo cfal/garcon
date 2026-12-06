@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/request-control.ts`.
-
 use std::error::Error;
 use std::future::Future;
 use std::pin::Pin;
@@ -39,8 +37,6 @@ impl DiagnosticError for OpenCodeTimeoutError {
 
 type Operation<T, E> = Pin<Box<dyn Future<Output = Result<Result<T, E>, JoinError>>>>;
 
-/// Awaits `operation` as the original awaits a promise: a value that is ready on
-/// the first poll is returned one microtask later, not inside the caller's poll.
 pub(super) async fn await_promise<F: Future>(operation: F) -> F::Output {
     let mut operation = std::pin::pin!(operation);
     let mut first_poll = true;
@@ -55,11 +51,6 @@ pub(super) async fn await_promise<F: Future>(operation: F) -> F::Output {
     result
 }
 
-/// Runs `operation` under a signal that aborts with the timeout error once
-/// `timeout_ms` have passed and with the caller's reason when `caller_signal`
-/// aborts. Neither stops the operation: it keeps running after this has
-/// returned, as its promise does in the original, so cleanup that follows its
-/// own awaits still happens.
 pub async fn with_abortable_timeout<T, E, Fut>(
     operation: impl FnOnce(AbortSignal) -> Fut,
     timeout_ms: Option<f64>,
@@ -75,8 +66,6 @@ where
     if let Some(caller) = caller_signal.filter(|caller| caller.aborted()) {
         controller.abort(caller.abort_reason());
     }
-    // The operation is entered before anything else runs, as the body of a
-    // promise is; an already aborted signal keeps it from being entered.
     let mut work: Operation<T, E> = match (!controller.aborted()).then(|| {
         let signal = controller.clone();
         Box::pin(operation(signal))
@@ -109,7 +98,6 @@ where
             Err(failure.into())
         }
         () = &mut caller => {
-            // The caller's reason is what the operation's signal is aborted with.
             if let Some(caller) = caller_signal {
                 controller.abort(caller.abort_reason());
             }
@@ -149,8 +137,6 @@ mod tests {
         Ok(value)
     }
 
-    // An operation that waits for its signal, as a request does, and then
-    // reports the reason it was aborted with.
     async fn waiting(
         signal: AbortSignal,
         observed: Rc<Cell<Option<String>>>,

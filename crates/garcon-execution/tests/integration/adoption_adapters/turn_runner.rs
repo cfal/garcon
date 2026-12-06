@@ -1577,7 +1577,6 @@ async fn trace(scenario: &str) -> Value {
                 },
             ))
         };
-        // Each notification returns to the link callback normally.
         announce();
         announce();
         for _ in 0..3 {

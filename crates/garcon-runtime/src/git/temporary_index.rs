@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/temporary-index.ts`.
-
 use std::io::{self, ErrorKind};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;

@@ -1,6 +1,3 @@
-//! The pure lifecycle binding for an already allocated ownership epoch.
-//! Callers that need to allocate the epoch do so before invoking the helper.
-
 use garcon_contract::preambles::PendingPreambleBoundary;
 use serde::{Deserialize, Serialize};
 

@@ -41,7 +41,6 @@ async fn a_full_steering_table_rejects_without_arming_an_orphaned_timer() {
                         .is_some()
                 );
             }
-            // Every armed expiry task owns exactly one weak table reference.
             assert_eq!(Rc::weak_count(&steering.targets), 256);
             assert_eq!(
                 steering

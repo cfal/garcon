@@ -1,5 +1,3 @@
-//! Ports the facets of `legacy/server/remote/client/remote-agent-integration.ts`.
-
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
@@ -281,8 +279,6 @@ impl RemoteFacetClient {
                 if let Some(rpc) = rpc {
                     let reply = decode(reply.as_ref()).map_err(Rc::from)?;
                     if let Some(request) = cleanup(reply).map_err(Rc::from)? {
-                        // Cleanup first uses the captured session; only its
-                        // journal may reconcile it on the same worker instance.
                         rpc.call(&id, cleanup_method, request, RpcCallOptions::default())
                             .await?;
                     }

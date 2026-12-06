@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/rpc-connection.ts`.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::convert::Infallible;

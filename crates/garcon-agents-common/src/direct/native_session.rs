@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/native-session.ts`.
-
 use std::error::Error;
 use std::future::Future;
 

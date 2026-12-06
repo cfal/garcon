@@ -5,7 +5,6 @@ use garcon_js::path::native;
 static TYPES: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
 
 pub(super) fn content_type(path: &str) -> &'static str {
-    // mime-types asks Node's extname about `x.${path}`, including for dotfiles.
     let basename = native::basename(&format!("x.{path}"));
     let extension = basename
         .rfind('.')

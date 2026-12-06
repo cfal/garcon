@@ -2,12 +2,9 @@ use std::collections::HashSet;
 
 const ROOT: &str = "$.result";
 
-/// A caller-owned result subtree whose keys may come in different orders.
-/// Its values and array order are still compared normally.
 #[derive(Debug, Clone, Copy)]
 pub struct ResultOrderException<'a> {
     pub function: &'a str,
-    /// Starts with `$.result`. `[*]` matches any array index.
     pub path: &'a str,
     pub reason: &'a str,
 }

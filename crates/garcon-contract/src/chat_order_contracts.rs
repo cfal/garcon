@@ -1,5 +1,3 @@
-//! Ports `contract/chat-order-contracts.ts`.
-
 use garcon_js::trim;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

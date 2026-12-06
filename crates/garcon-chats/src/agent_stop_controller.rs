@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-stop-controller.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

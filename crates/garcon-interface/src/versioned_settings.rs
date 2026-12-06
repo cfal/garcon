@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/settings/versioned-settings.ts`.
-
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_contract::agent_integration::{

@@ -1,7 +1,3 @@
-//! The readers of recorded arguments against a recording on disk: a case
-//! whose argument a port cannot receive as JSON fails the replay and names the
-//! two ways out.
-
 use std::fs;
 use std::path::Path;
 
@@ -10,12 +6,10 @@ use sha2::{Digest, Sha256};
 
 use garcon_cases::{javascript_number, markers, replay, text, unknown};
 
-// NaN as a recording holds it.
 fn nan() -> Value {
     json!({ "$": "number", "value": "NaN" })
 }
 
-// A recording of `fixture.ts` with one case, written as the recorder writes it.
 fn recording(directory: &Path, origin: &str, argument: Value, result: Value) {
     let case =
         json!({ "id": "f#0", "fn": "f", "args": [argument], "result": result, "origin": origin });

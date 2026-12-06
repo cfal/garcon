@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/__tests__/integration.test.js`.
-
 use std::{cell::Cell, error::Error, time::Duration};
 
 use futures::FutureExt;

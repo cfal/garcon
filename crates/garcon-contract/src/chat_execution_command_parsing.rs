@@ -1,5 +1,3 @@
-//! Ports `contract/chat-execution-command-parsing.ts`.
-
 use garcon_js::OptionalNullable;
 use serde_json::{Map, Value};
 

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/tool-use-converter.ts`.
-
 use std::{collections::HashSet, sync::LazyLock};
 
 use garcon_agents_common::shared::normalize_util::{normalize_todo_items, normalize_tool_input};
@@ -12,8 +10,6 @@ use garcon_contract::chat_types::ToolUseChatMessage as Message;
 use garcon_js::{Number, OptionalNullable, is_whitespace, json::Opaque, string_to_number};
 use serde_json::{Map, Value};
 
-// The built-in tool inventory shipped by OpenCode 1.18.34.
-// https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/tool/registry.ts#L231-L249
 pub const OPENCODE_BUILTIN_TOOL_IDS: &[&str] = &[
     "invalid",
     "question",

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/generation-model-test.ts`.
-
 use std::error::Error;
 
 use garcon_base::{

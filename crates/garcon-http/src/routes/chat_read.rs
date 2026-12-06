@@ -1,5 +1,3 @@
-//! Ports POST /api/v1/chats/read from the chat routes.
-
 use std::rc::Rc;
 
 use garcon_base::{

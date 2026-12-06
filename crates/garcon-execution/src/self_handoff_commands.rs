@@ -1,5 +1,3 @@
-//! Continues a settled conversation in a fresh, provider-neutral chat.
-
 use std::{cell::Cell, future::Future, rc::Rc};
 
 use async_trait::async_trait;

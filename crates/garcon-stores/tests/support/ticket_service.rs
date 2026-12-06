@@ -1,5 +1,3 @@
-//! Drives the serving ticket service from the synchronous store fixtures.
-
 #![expect(
     dead_code,
     reason = "Each ticket test target uses a subset of the fixture."

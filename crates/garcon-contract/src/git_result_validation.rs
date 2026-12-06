@@ -1,5 +1,3 @@
-//! Ports `contract/git-result-validation.ts`.
-
 use std::collections::HashSet;
 
 use garcon_js::{is_safe_integer, json, number_to_string};
@@ -169,7 +167,6 @@ fn object_id(v: &Value) -> bool {
     lowercase_hex(v, 40..=64)
 }
 
-// Called only after each item and its string key have been validated.
 fn unique_by(v: &Value, key: &str) -> bool {
     v.as_array().is_some_and(|items| {
         let mut seen = HashSet::with_capacity(items.len());

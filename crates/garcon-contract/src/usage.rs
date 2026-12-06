@@ -1,5 +1,3 @@
-//! Ports `contract/usage.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{
@@ -23,10 +21,8 @@ pub const MAX_USAGE_MODEL_NAME_LENGTH: usize = 200;
 pub const USAGE_READ_TIMEOUT_MS: u64 = 110_000;
 const DAY_MS: i64 = 86_400_000;
 
-static USAGE_DAY_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the ISO calendar day shape is a valid regular expression.
-    Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").expect("usage day pattern")
-});
+static USAGE_DAY_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$").expect("usage day pattern"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,6 +1,3 @@
-//! Ports the `OpenCodeSteeringController` titles of
-//! `legacy/server-agents/opencode/src/agents/opencode/__tests__/steering.test.js`.
-
 use std::error::Error;
 
 use futures::FutureExt;

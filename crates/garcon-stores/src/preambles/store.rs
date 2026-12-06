@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/preambles/store.ts`.
-
 use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
 use std::{
@@ -182,8 +180,6 @@ fn parse_active(raw: &Value, source: &str) -> Result<Vec<Preamble>> {
                     return Err(INVALID_PATH.into());
                 }
                 if rule.project_path.contains('\u{fffd}') {
-                    // A projected surrogate must not turn a refused v1 file into a v2 write.
-                    // The alternate parse is used only for paths; other content is unchanged.
                     if marked.is_none() {
                         marked = Some(json::parse_replacing_unpaired_surrogate_values(
                             source, false,

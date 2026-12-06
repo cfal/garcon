@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-child-turn-replies.ts`.
-
 use std::{future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
@@ -37,7 +35,6 @@ pub enum ChildTurnReceipt {
 }
 
 pub trait ChildTurnTerminals {
-    /// Installs the receipt waiter synchronously, before the caller dispatches the child.
     fn wait_for_turn_terminal(
         &self,
         chat_id: &str,
@@ -119,14 +116,12 @@ impl AgentChildTurnReplies {
                             } else {
                                 None
                             };
-                            // The original lock awaits its async callback before release.
                             microtask_hop().await;
                             Ok::<_, Box<dyn std::error::Error>>(recorded)
                         },
                         None,
                     )
                     .await??;
-                // Delivery starts after the original parent mutation promise resolves.
                 microtask_hop().await;
                 if let Some(recorded) = recorded {
                     child.replies.deliver(&source, &recorded, &signal).await;
@@ -157,8 +152,6 @@ impl AgentChildTurnReplies {
         else {
             return None;
         };
-        // Register now, but let the parent reply task consume the receipt.
-        // A separate projection task delays recording by another wake.
         let pending = self
             .turns
             .wait_for_turn_terminal(chat_id, turn_id, signal.clone());

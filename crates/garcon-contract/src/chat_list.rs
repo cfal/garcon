@@ -1,5 +1,3 @@
-//! Ports `contract/chat-list.ts`.
-
 use garcon_js::{OptionalNullable, is_safe_integer, json::as_number};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -56,7 +54,6 @@ pub enum ChatOrderGroup {
     Orphan,
     Normal,
     Archived,
-    // The original validates `String(orderGroup)` but returns the input.
     #[serde(untagged)]
     CoercedArray([Box<ChatOrderGroup>; 1]),
 }
@@ -273,8 +270,6 @@ fn parse_order_group(value: &Value) -> Result<Option<ChatOrderGroup>, ChatListCo
             return parse_order_group(item)
                 .map(|group| group.map(|group| ChatOrderGroup::CoercedArray([Box::new(group)])));
         }
-        // Multiple elements cannot spell an order group, but String(array)
-        // still coerces each element and can throw before that check.
         for item in items {
             parse_order_group(item)?;
         }

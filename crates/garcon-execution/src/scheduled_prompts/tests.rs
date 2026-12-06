@@ -49,7 +49,6 @@ struct DispatchCommands {
     calls: RefCell<Vec<Value>>,
     existing_outcome: Option<ScheduledPromptRunOutcome>,
     start_id: Option<ChatId>,
-    /// A set value is the next start reply, in place of the allocated chat.
     start_reply: RefCell<Option<Option<ChatId>>>,
 }
 
@@ -266,7 +265,6 @@ fn new_chat_target() -> Value {
     })
 }
 
-// The second value counts how often the dispatcher asked for a chat ID.
 fn limited_dispatcher(
     commands: Rc<DispatchCommands>,
     allocate: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
@@ -349,7 +347,6 @@ async fn fails_when_the_command_service_does_not_return_the_allocated_chat_id() 
 #[tokio::test]
 async fn reports_the_domain_error_for_a_persisted_existing_chat_id_that_renders_over_the_limit() {
     let created = "1783725900000000";
-    // Exactly at the limit once the token renders the allocated chat's ID.
     let exact_for_canonical_id = format!(
         "{}{SCHEDULED_PROMPT_CHAT_ID_TOKEN}",
         "x".repeat(SCHEDULED_PROMPT_MAX_LENGTH - created.len())

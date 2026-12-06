@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/factory/src/index.ts`.
-
 pub mod config;
 pub mod execution;
 pub mod factory_auth;
@@ -174,7 +172,6 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             })),
             migrate_owned_storage: None,
         });
-        // INFALLIBLE: Factory uses the fixed positive default tail size.
         let activity = create_factory_native_activity_probe(sessions)
             .expect("default Factory native activity probe");
         AgentIntegration {

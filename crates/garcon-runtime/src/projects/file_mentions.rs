@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/projects/file-mentions.ts`.
-
 use std::collections::HashSet;
 
 use garcon_base::path_boundary::realpath;

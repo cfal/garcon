@@ -1313,7 +1313,6 @@ fn reopen_preserves_immutable_identity_and_creates_or_repairs_private_file_modes
     assert_eq!(ticket_file_modes(root.path()), [0o600; 3]);
 }
 
-// A umask belongs to the process, so the permissive one is set in a child that runs this test.
 #[cfg(unix)]
 #[test]
 fn permissive_umask_child() {
@@ -1464,8 +1463,6 @@ fn current(tickets: &TicketService, id: &str) -> Ticket<Option<String>> {
         .ticket
 }
 
-// A chain of the given length and a separate ticket that has one child.
-// Request identities start at `first`; the next unused one is returned last.
 fn chain_and_subtree(
     tickets: &TicketService,
     length: u64,
@@ -1585,7 +1582,6 @@ fn combined_link_cap_includes_related_and_incoming_blocking_edges() {
     assert_eq!(current(&tickets, &extra.id).revision, 1);
 }
 
-// Rewrites every stored "G-<number>" reference to the legacy "ISS-<number>" spelling.
 fn edit_stored_payloads(root: &Path, columns: &[(&str, &str)], edit: impl Fn(&str) -> String) {
     let store = TicketStore::open(root, TicketStoreOptions::default()).unwrap();
     store

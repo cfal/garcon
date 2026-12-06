@@ -1,5 +1,3 @@
-//! Admission for owner changes, with or without a new turn.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -323,8 +321,6 @@ impl HandoffCommands {
     }
 }
 
-/// Decides a handoff under the queue-control lock while the chat is idle. It owns no
-/// resource: `decide` takes the lock and releases it when its future completes or unwinds.
 struct IdleHandoffDecision {
     coordinator: Rc<ChatExecutionCoordinator>,
     chat: ChatId,

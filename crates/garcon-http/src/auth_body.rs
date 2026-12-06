@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/auth/http.ts`.
-
 use std::cell::Cell;
 use std::error::Error;
 use std::time::Duration;
@@ -135,7 +133,6 @@ where
     loop {
         let frame = body.frame().await;
         if std::mem::take(&mut first) {
-            // A buffered frame must still suspend the reader before releasing its slot.
             microtask_hop().await;
         }
         let Some(frame) = frame else { break };
@@ -163,7 +160,6 @@ where
 fn parse_username_write(text: &str) -> serde_json::Result<Value> {
     let (mut value, [unpaired]) = json::parse_with_unpaired_surrogate_fields(text, ["username"])?;
     if unpaired && let Some(username) = value.get_mut("username") {
-        // The validator rejects this control marker in its normal check order.
         *username = Value::String("\0".into());
     }
     Ok(value)
@@ -220,7 +216,6 @@ mod tests {
         }
     }
 
-    // A body the test feeds while a read is waiting on it.
     #[derive(Default)]
     struct Source {
         chunks: RefCell<VecDeque<Result<Bytes, io::Error>>>,

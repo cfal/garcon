@@ -60,7 +60,6 @@ impl RunPermissions {
         })
     }
 
-    /// A true result detaches this run from transcript permission delivery.
     pub fn observe(self: &Rc<Self>, event: &LedgerPermissionLifecycle, deadline: i64) -> bool {
         if !self.is_live() {
             return false;
@@ -130,7 +129,6 @@ impl RunPermissions {
         if let Some(drained) = drained {
             drained.cancelled().await;
         }
-        // The retry record is also a predecessor of terminal settlement.
         drop(self.serial.lock().await);
     }
 

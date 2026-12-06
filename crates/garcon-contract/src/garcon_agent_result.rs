@@ -1,5 +1,3 @@
-//! Ports `contract/garcon-agent-result.ts`.
-
 use std::borrow::Cow;
 
 use garcon_js::{

@@ -1,5 +1,3 @@
-//! Ports `contract/scheduled-prompt-render.ts`.
-
 use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

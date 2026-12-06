@@ -1,5 +1,3 @@
-//! Reads complete pull-request and review-policy connections from GitHub CLI.
-
 use std::collections::HashSet;
 
 use garcon_contract::gh::{

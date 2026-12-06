@@ -1,5 +1,3 @@
-//! Unicode 17 properties, matching the pinned Bun's Unicode regex classes.
-
 use icu_properties::{
     CodePointMapData, CodePointSetData,
     props::{

@@ -201,8 +201,6 @@ impl ChatExecutionCoordinatorHost for IdleExecution {
     async fn wait_for_transcript_commit_dispatch(&self, chat: &str) {
         if let Some((ledger, activity)) = &self.rejected_launch {
             ledger.capture_after_commit_dispatch(chat, || ()).await;
-            // Makes the old failure-path wait cover the interleaving where
-            // terminal activity runs before the coordinator is polled again.
             if self.launch_rejected.get() {
                 activity.notified().await;
             }
@@ -694,8 +692,6 @@ impl Fixture {
                     Ok(())
                 }),
         );
-        // The original dispatches commit listeners in a microtask. Wait for
-        // their synchronous prefix but keep the enqueued fanout blocked.
         let (delivery, delivered) = oneshot::channel();
         let delivery = RefCell::new(Some(delivery));
         let unsubscribe = self.ledger.subscribe(Rc::new(move |_| {

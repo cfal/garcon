@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/service.ts`.
-
 use garcon_base::{
     errors::abort_error,
     reference_retention::{ReferenceLease, RetainReferences},

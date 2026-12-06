@@ -1,5 +1,3 @@
-//! Controller launch fixture with the production registry, ledger and turn runner.
-
 use std::{path::Path, rc::Rc};
 
 use async_trait::async_trait;

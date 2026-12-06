@@ -1,5 +1,3 @@
-//! Advisory native transcript drift detection. It never mutates the ledger.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -264,8 +262,6 @@ impl Activity {
     }
 }
 
-// Native references compare by JSON value, but JavaScript's deep equality
-// also distinguishes the sign of zero.
 fn equal_json(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => {

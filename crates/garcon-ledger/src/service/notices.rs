@@ -53,7 +53,6 @@ fn normalize_notice<'a>(input: TranscriptNoticeInput<'a>) -> LedgerResult<Normal
 }
 
 impl TranscriptLedgerService {
-    /// Ports `appendSelectionChangeNotice` in `legacy/server/controller/ledger/service.ts`.
     pub fn append_selection_change_notice(
         &self,
         chat_id: &str,
@@ -84,7 +83,6 @@ impl TranscriptLedgerService {
         self.append_internal_notice(chat_id, view_id, normalize_notice(input)?)
     }
 
-    /// Returns the first identical notice in the current binding, without notifying again.
     pub async fn append_carryover_notice(
         &self,
         chat_id: &str,
@@ -111,7 +109,6 @@ impl TranscriptLedgerService {
         let mut first = 0;
         let mut after = 0;
         let mut found = None;
-        // Bun scans synchronously; batches here recheck the binding and tail after yielding.
         while let Some(current) = self
             .store
             .current_view(chat_id)?
@@ -124,7 +121,6 @@ impl TranscriptLedgerService {
             }
             let last = self.store.high_watermark(chat_id)?.ordinal;
             if after == last {
-                // No yield between the last comparison and a possible append.
                 if let Some(row) = found {
                     return Ok(row);
                 }
@@ -181,7 +177,6 @@ impl TranscriptLedgerService {
                 },
             }],
         )?;
-        // INFALLIBLE: the append received exactly one draft.
         let row = rows.pop().expect("materialized notice");
         self.notifications.notify(TranscriptCommitEvent::Rows {
             chat_id: chat_id.into(),

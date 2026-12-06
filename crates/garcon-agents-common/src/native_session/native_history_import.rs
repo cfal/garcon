@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/native-session/native-history-import.ts`.
-
 use std::error::Error;
 
 use futures::{StreamExt, TryStreamExt, stream};
@@ -14,8 +12,6 @@ use garcon_interface::resources::{AgentInstanceCallOptions, ExecutorResult};
 use super::evidence_source::AgentNativeEvidenceSnapshot;
 use super::provider_metadata::provider_metadata;
 
-// Bounds each batch's conversion here and downstream, and lets reload report
-// progress while it reads, instead of handing over a whole history at once.
 const IMPORT_BATCH_ROWS: usize = 256;
 
 pub struct HistoryImport<S> {
@@ -248,7 +244,6 @@ mod tests {
             "Native history import requires a selected session"
         );
         assert!(!error.retryable);
-        // An empty session id with no native session is no selection either.
         let mut request = request(Some(""));
         request.chat.native_session = None;
         assert!(importer.load(request, None).try_next().await.is_err());

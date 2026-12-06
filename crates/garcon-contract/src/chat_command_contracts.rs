@@ -1,5 +1,3 @@
-//! Ports `contract/chat-command-contracts.ts`.
-
 mod responses;
 pub use responses::*;
 
@@ -388,8 +386,6 @@ impl<'de> Deserialize<'de> for PermissionDecisionResponse {
         if !response.is_object() {
             return Err(D::Error::custom("response must be an object"));
         }
-        // Executor providers own arbitrary response objects. Only the command
-        // parser normalizes an explicitly typed question response.
         Ok(Self::Provider(response))
     }
 }

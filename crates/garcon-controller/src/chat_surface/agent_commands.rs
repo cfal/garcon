@@ -64,7 +64,6 @@ pub(super) struct AgentCommandRuntimeOptions<'a> {
 
 impl AgentCommandRuntime {
     pub(super) fn sink(self: &Rc<Self>) -> Rc<GarconCommandSink> {
-        // The controllers hold the ledger through their notice ports.
         let runtime = Rc::downgrade(self);
         Rc::new(move |command| {
             if let Some(runtime) = runtime.upgrade()

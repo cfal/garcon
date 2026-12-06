@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/prompt-refinement.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::{http_body::MalformedJsonError, http_error::json_error};

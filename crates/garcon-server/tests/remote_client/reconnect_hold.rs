@@ -1,6 +1,3 @@
-//! Producer-close and dispatch-deadline cases from
-//! legacy/server/remote/__tests__/reconnect-hold.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{
@@ -46,8 +43,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-// Allows real redial before the barrier, and stays below link liveness
-// when the remaining time is advanced on the fresh replacement session.
 const LOST_CALL_DEADLINE: Duration = Duration::from_secs(12);
 
 fn inspect(fixture: &Fixture) -> ExecutionProjectInspectRequest {

@@ -1,6 +1,3 @@
-//! A Pi CLI that cannot be started is reported as the original reports it,
-//! from the auth label to the failure of a single query.
-
 #![cfg(unix)]
 
 use std::{path::Path, rc::Rc};
@@ -13,7 +10,6 @@ use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::{Value, json};
 use tokio::{process::Command, task::LocalSet};
 
-// The name is nowhere on the PATH of a test machine.
 const MISSING_NAME: &str = "garcon-pi-missing-7c2f4a";
 
 struct Environment(String);

@@ -1,5 +1,3 @@
-//! The only owner of genesis adoption for a registered chat.
-
 use std::{error::Error, rc::Rc};
 
 use futures::{StreamExt, future::LocalBoxFuture};
@@ -217,7 +215,6 @@ impl<C> TranscriptAdoptionService<C> {
             })
             .await?;
         check_signal(signal)?;
-        // Seeding captures the deletion generation on its first poll.
         let latest = self.options.registry.get_chat(chat_id);
         if !latest.is_some_and(|latest| latest.ownership_epoch == entry.ownership_epoch) {
             return Err(type_error(format!(
@@ -345,7 +342,6 @@ impl<C> TranscriptAdoptionService<C> {
         }
         check_signal(signal)?;
         if let Some(receipt) = entry.session.native_seed_receipt.as_ref() {
-            // Receipt sanitation inspects only the first user message.
             let seed_candidate = first_user.map(|index| rows[index].message.clone());
             match sanitize_recorded_carried_context(
                 seed_candidate.into_iter().collect(),

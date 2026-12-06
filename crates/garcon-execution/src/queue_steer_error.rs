@@ -1,5 +1,3 @@
-//! Ports the queued steering error and its optional control snapshot.
-
 use std::error::Error;
 
 use garcon_base::{

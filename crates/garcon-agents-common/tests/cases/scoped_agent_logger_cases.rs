@@ -1,5 +1,3 @@
-//! Replays cases from `legacy/server-agents/common/src/logging/scoped-agent-logger.ts`.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -13,7 +11,6 @@ use serde_json::Value;
 
 type LoggerFields = IndexMap<String, Opaque>;
 
-// A value as it crosses the JSON boundary, where object keys follow JavaScript's order.
 fn wire(value: impl Serialize) -> Result<Value, CaseError> {
     let bytes =
         serde_json::to_vec(&value).map_err(|error| CaseError::undeliverable(error.to_string()))?;

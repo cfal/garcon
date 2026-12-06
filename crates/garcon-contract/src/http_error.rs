@@ -1,8 +1,5 @@
-//! Shared HTTP error payload.
-
 use serde::Serialize;
 
-/// Standard HTTP error envelope shared by routes and API clients.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpErrorResponse {

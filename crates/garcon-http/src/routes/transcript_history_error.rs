@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/transcript-history-error.ts`.
-
 use std::error::Error;
 
 use garcon_base::{

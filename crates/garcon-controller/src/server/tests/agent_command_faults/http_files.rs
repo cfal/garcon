@@ -112,7 +112,6 @@ async fn an_http_disconnect_cancels_a_tree_read_without_an_unhandled_route_error
                 drop(socket);
                 signal.cancelled().await;
 
-                // With a live peer, the same cancellation path can expose its response.
                 let mut socket = request().await;
                 calls.recv().await.unwrap().cancel();
                 let mut reply = String::new();

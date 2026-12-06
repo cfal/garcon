@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/runtime-options.ts`.
-
 use std::{ffi::OsStr, rc::Rc};
 
 use futures::{FutureExt, future::LocalBoxFuture};
@@ -12,8 +10,6 @@ use tokio_util::task::TaskTracker;
 use super::{instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance};
 use crate::config::OpenCodeConfig;
 
-// Cold platform-binary starts include transpile and plugin initialization.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/test/lib/cli-process.ts#L363
 const DEFAULT_STARTUP_TIMEOUT_MS: f64 = 15_000.0;
 const DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS: f64 = 3_000.0;
 const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 10_000.0;
@@ -45,7 +41,6 @@ pub struct OpenCodeRuntimeOptions {
     pub clock: Option<Rc<dyn Clock>>,
     pub new_id: Option<Rc<dyn Fn() -> String>>,
     pub create_instance: Option<OpenCodeInstanceFactory>,
-    /// `Bun.which('opencode')` reads the live PATH, which a test cannot change safely.
     pub find_executable: Option<Rc<dyn Fn() -> bool>>,
 }
 

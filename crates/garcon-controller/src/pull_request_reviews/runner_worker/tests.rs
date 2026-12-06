@@ -208,7 +208,6 @@ async fn overflow_behind_held_permission_state(removed: bool) {
     }
     assert!(permissions.observe(&requested(257), NOW + 100));
     let removal = if removed {
-        // Submission, not awaiting the receipt, puts removal ahead of the coalesced overflow.
         Some(
             db.reserve_removal()
                 .await
@@ -250,7 +249,6 @@ async fn overflow_behind_held_permission_state(removed: bool) {
     }
     tokio::time::timeout(WAIT, running).await.unwrap().unwrap();
     runner.request_pump();
-    // Keep the storage assertion independent of the early-pump assertion.
     tokio::time::timeout(WAIT, permissions.drain())
         .await
         .unwrap();

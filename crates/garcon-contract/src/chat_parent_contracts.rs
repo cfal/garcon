@@ -1,5 +1,3 @@
-//! Ports `contract/chat-parent-contracts.ts`.
-
 use serde::Serialize;
 use serde_json::Value;
 

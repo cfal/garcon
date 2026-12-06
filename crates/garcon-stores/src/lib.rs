@@ -1,8 +1,3 @@
-//! Controller-owned stores.
-//!
-//! Ports the stores under `legacy/server/controller/` (auth, settings, and the workspace
-//! catalogs), one module per TypeScript file.
-
 pub mod api_providers;
 pub mod auth;
 pub mod chat_boards;

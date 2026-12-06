@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/notifications/attention-tracker.ts`.
-
 use crate::telegram::TelegramNotifier;
 use garcon_base::{
     log::{Logger, create_logger},
@@ -177,7 +175,6 @@ impl AttentionTracker {
         }
     }
 
-    /// Returns the tracker that the controller retains for its workspace lifetime.
     pub fn attach(
         host: WorkspaceAttentionHost,
         telegram: Rc<TelegramNotifier>,
@@ -631,7 +628,6 @@ fn utf16_prefix(text: &str, limit: usize) -> (Cow<'_, str>, bool) {
         }
         units += character.len_utf16();
         if units > limit {
-            // A half surrogate is replaced at the JSON boundary.
             return (Cow::Owned(format!("{}\u{fffd}", &text[..index])), true);
         }
     }

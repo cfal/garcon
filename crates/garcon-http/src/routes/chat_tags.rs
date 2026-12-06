@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/chat-tags.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::chat_board_error::as_chat_board_error;

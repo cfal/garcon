@@ -82,8 +82,6 @@ impl LatestVersionCache {
         let lookup_expiry = expires_at.clone();
         let lookup_key = key.clone();
         let lookup = lookup();
-        // A contained panic drops the lookup while its shared result is still
-        // cached. The guard removes that entry before callers get the result.
         let forget = defer({
             let lookup_expiry = lookup_expiry.clone();
             move || {
@@ -97,8 +95,6 @@ impl LatestVersionCache {
                 }
             }
         });
-        // The whole lookup is contained before it is shared, so a panic in it
-        // gives every caller no version instead of poisoning the cached entry.
         let value = contain_future(LOOKUP_SITE, async move {
             let result = lookup.await;
             microtask_hop().await;
@@ -138,7 +134,6 @@ impl LatestVersionCache {
                 expires_at,
             },
         );
-        // npm and brew start their child in the prefix, before a caller can clear the cache.
         spawn_started(value.clone());
         value
     }

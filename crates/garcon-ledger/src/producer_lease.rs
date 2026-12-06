@@ -21,13 +21,6 @@ pub enum ProducerWrite {
     NoOp,
 }
 
-/// The capability a transcript producer publishes through. Core closes it
-/// explicitly, after the run's terminal publication, as the original does.
-///
-/// It has no `Drop`. The ledger service holds every open lease until `close`
-/// removes it, so an open lease is dropped only with the service itself, when
-/// `on_close` has nothing left to release. Its close listeners spawn binding
-/// cleanup, which must not run from drop glue while the service unwinds.
 pub struct ProducerLease {
     closed: Cell<bool>,
     publish: Box<Publish>,
@@ -73,8 +66,6 @@ impl ProducerLease {
         self.closed.get()
     }
 
-    /// Reports the registered commit or proved no-op separately from errors
-    /// in subsequent synchronous command dispatch.
     pub fn publish_with_disposition(
         &self,
         event: AgentProducerEvent,
@@ -95,7 +86,6 @@ impl ProducerLease {
         }
     }
 
-    /// Keeps binding cleanup attached even if its registration fails before close.
     pub fn retain_close_subscription(&self, subscription: Subscription) {
         if !self.closed() {
             self.close_subscriptions.borrow_mut().push(subscription);

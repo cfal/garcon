@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/server-instance.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -46,12 +44,8 @@ use crate::errors::{ContainedPanic, error, shared_error};
 
 const PROCESS_STOP_GRACE: Duration = Duration::from_millis(500);
 
-// The environment a child receives: every variable of the parent. A variable
-// the parent lists without a value is absent there, and one it lists as
-// `null` is kept apart from it, because the original writes the two apart.
 pub type ServerEnvironment = IndexMap<String, OptionalNullable<String>>;
 
-/// `process.env` for a spawn: each variable in the order the parent lists them.
 pub fn process_environment() -> ServerEnvironment {
     std::env::vars_os()
         .map(|(key, value)| {
@@ -72,7 +66,6 @@ fn plugin_specifier(entry: &Value) -> Option<&str> {
         return None;
     }
     let specifier = entry[0].as_str()?;
-    // `entry[1] !== null && typeof entry[1] === 'object' && !Array.isArray(entry[1])`
     let options = &entry[1];
     if !options.is_object() {
         return None;
@@ -139,7 +132,6 @@ pub fn merge_open_code_config_content(
             ),
         ));
     }
-    // The last entry that already names the plugin is kept as it is, options included.
     let session_identity_plugin_entry = plugins
         .iter()
         .rev()
@@ -152,14 +144,10 @@ pub fn merge_open_code_config_content(
         .cloned()
         .collect();
     plugins_kept.push(session_identity_plugin_entry);
-    // A `plugin` already in the configuration keeps its place, as spreading does.
     config.insert("plugin".to_owned(), Value::Array(plugins_kept));
     Ok(garcon_js::json::stringify(&Value::Object(config)))
 }
 
-/// The environment `opencode serve` runs with: the base environment without
-/// the ambient session identity and pure mode, its inline configuration
-/// carrying the Garcon plugin, and provider-managed updates off.
 pub fn build_open_code_server_env(
     base_env: Option<&ServerEnvironment>,
     session_identity_plugin_url: Option<&str>,
@@ -194,7 +182,6 @@ pub fn build_open_code_server_env(
             key.clone()
         };
         if normalized_key == "OPENCODE_CONFIG_CONTENT" {
-            // The first variable of that name that has a value is the inherited one.
             if inherited_config_content.is_none() {
                 inherited_config_content = server_env
                     .shift_remove(key)
@@ -220,7 +207,6 @@ pub fn build_open_code_server_env(
     Ok(server_env)
 }
 
-// `process.platform`, in the names Node gives it.
 fn process_platform() -> &'static str {
     if cfg!(windows) {
         "win32"
@@ -373,7 +359,6 @@ async fn wait_for_startup<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
                 let exit = exit?;
                 #[cfg(unix)]
                 {
-                    // waitid can observe exit before Tokio has delivered pipe readiness.
                     garcon_base::event_loop::yield_to_event_loop().await;
                     append_available_startup_output(stdout, &mut stdout_bytes, &mut output);
                     append_available_startup_output(stderr, &mut stderr_bytes, &mut output);
@@ -393,7 +378,6 @@ fn append_available_startup_output<T: AsyncRead + Unpin>(
     buffer: &mut [u8],
     output: &mut String,
 ) {
-    // A detached helper can hold the pipe open even after the sweep.
     for _ in 0..16 {
         match read_open_pipe(pipe, buffer).now_or_never() {
             Some(Ok(size)) if size > 0 => {
@@ -976,7 +960,6 @@ wait "$child"
         close.send(()).unwrap();
         assert!(matches!(futures::poll!(observed.as_mut()), Poll::Pending));
 
-        // The diagnostic pipe has no reader, so the wrapper cannot exit normally.
         let held = timeout(Duration::from_secs(5), async {
             let marker = path.with_extension("held");
             while !marker.exists() {

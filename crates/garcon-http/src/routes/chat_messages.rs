@@ -1,5 +1,3 @@
-//! Raw transcript history from `legacy/server/controller/routes/chats.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::{
@@ -200,7 +198,6 @@ fn raw_messages_query(url: &Url) -> Result<RawMessagesQuery, DomainError> {
     })
 }
 
-// The raw-history route uses Number(text), unlike snapshot's decimal-only limit.
 fn positive_query_integer(raw: &str) -> Option<u64> {
     let number = match raw.as_bytes() {
         [b'0', b'x' | b'X', ..] => prefixed_integer(&raw[2..], 16)?,

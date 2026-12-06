@@ -1,5 +1,3 @@
-//! Ports `contract/ws-protocol.ts`.
-
 use serde::Serialize;
 use serde_json::Value;
 

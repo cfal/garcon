@@ -1,5 +1,3 @@
-//! Replay and frame sizing for the browser's view-qualified subscription.
-
 use std::{error::Error, rc::Rc};
 
 use bytes::Bytes;
@@ -164,21 +162,16 @@ fn fit_chat_subscribed_page(
     let mut fitted = None;
     let mut suffix = std::collections::VecDeque::new();
     let mut lower = 0;
-    let mut upper = page.messages.len(); // The complete page was too large.
+    let mut upper = page.messages.len();
     while lower < upper {
         let count = lower + (upper - lower) / 2;
-        // Move rows between the candidate and the excluded suffix instead of
-        // cloning large messages at each probe.
         while count > page.messages.len() {
-            // INFALLIBLE: the probe is within the original message count.
             page.messages
                 .push(suffix.pop_front().expect("row in excluded suffix"));
         }
         while count < page.messages.len() {
-            // INFALLIBLE: the candidate has more than count rows.
             suffix.push_front(page.messages.pop().expect("row in candidate"));
         }
-        // INFALLIBLE: every probe excludes at least one row.
         let next = suffix.front().expect("excluded row").ordinal.0 as u64 - 1;
         page.last_ordinal = next;
         page.next_after_ordinal = next;

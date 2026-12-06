@@ -1,5 +1,3 @@
-//! Ports `contract/garcon-ticket-result.ts`.
-
 mod text_sources;
 
 use garcon_js::{

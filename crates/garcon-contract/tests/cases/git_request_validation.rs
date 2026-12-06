@@ -1,5 +1,3 @@
-//! The recorded cases of `contract/git-request-validation.ts`.
-
 use garcon_cases::{CaseError, markers, unknown};
 use garcon_contract::git_error::GitServiceError;
 use garcon_contract::git_request_validation::{
@@ -9,8 +7,6 @@ use serde_json::{Value, json};
 
 use super::helpers::{self, typed};
 
-/// The outcome of a check the original makes: it returns nothing, or throws
-/// its error.
 fn asserted(result: Result<(), GitServiceError>) -> Result<Value, CaseError> {
     match result {
         Ok(()) => Ok(markers::undefined()),
@@ -35,7 +31,6 @@ fn dispatch_git_request_validation(function: &str, args: &[Value]) -> Result<Val
             Ok(json!(is_git_document_ref(&value)))
         }
         "validateGhRequest" => {
-            // The call is typed; the request it checks is `unknown`.
             let method = typed(function, args, |value| {
                 serde_json::from_value(value.clone()).ok()
             })?;

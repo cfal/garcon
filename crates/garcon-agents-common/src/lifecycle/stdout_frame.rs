@@ -14,7 +14,6 @@ pub enum StdoutFrameReadError {
     TooLarge(#[from] StdoutFrameTooLarge),
 }
 
-/// Reads one byte line, returning whether an LF terminated it.
 pub async fn read_stdout_frame(
     reader: &mut (impl AsyncBufRead + Unpin),
     line: &mut Vec<u8>,
@@ -36,7 +35,6 @@ pub async fn read_stdout_frame(
     }
 }
 
-/// Appends a chunk of one line. A trailing LF is framing, not payload.
 pub fn append_stdout_frame(
     line: &mut Vec<u8>,
     chunk: &[u8],
@@ -48,7 +46,6 @@ pub fn append_stdout_frame(
     }
     let len = line.len() + payload.len();
     if len > line.capacity() {
-        // Amortize growth without doubling past the frame ceiling.
         let cap = line.capacity().saturating_mul(2).min(max_bytes);
         line.reserve_exact(len.max(cap) - line.len());
     }

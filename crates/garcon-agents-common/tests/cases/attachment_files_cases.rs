@@ -1,5 +1,3 @@
-//! Replays cases from `legacy/server-agents/common/src/shared/attachment-files.ts`.
-
 use garcon_agents_common::shared::attachment_files::{
     AttachmentFile, append_attachment_file_references, attachment_file_name,
 };

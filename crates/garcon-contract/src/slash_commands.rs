@@ -1,5 +1,3 @@
-//! Ports `contract/slash-commands.ts`.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

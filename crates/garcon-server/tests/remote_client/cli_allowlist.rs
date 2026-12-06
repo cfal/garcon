@@ -1,6 +1,3 @@
-//! Mirrors legacy/server/remote/transport/__tests__/cli-allowlist.test.ts through the
-//! Rust HTTP client, worker gateway, Noise link and controller dispatcher.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, collections::BTreeSet, fs, path::Path, rc::Rc};
@@ -125,8 +122,6 @@ async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<S
         model_protocol: OptionalNullable::ABSENT,
     };
     let mut covered = BTreeSet::new();
-    // The fake rejects application requests. Still require each method to
-    // reach the dispatcher so two methods cannot accidentally mask each other.
     macro_rules! exercise {
         ($method:ident($($arg:expr),* $(,)?)) => {{
             let before = routes.0.borrow().len();
@@ -365,7 +360,6 @@ fn public_client_methods() -> BTreeSet<String> {
             for method in &item.items {
                 if let ImplItem::Fn(method) = method {
                     let name = method.sig.ident.to_string();
-                    // Construction and context accessors do not dispatch operations.
                     if matches!(method.vis, Visibility::Public(_))
                         && !matches!(
                             name.as_str(),

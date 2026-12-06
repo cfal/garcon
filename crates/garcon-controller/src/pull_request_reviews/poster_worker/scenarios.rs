@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/__tests__/poster.test.ts`.
-
 use std::{rc::Rc, time::Duration};
 
 use garcon_base::tracked_tasks::TrackedTasks;

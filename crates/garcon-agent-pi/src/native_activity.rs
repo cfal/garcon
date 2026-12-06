@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/native-activity.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::native_session::{

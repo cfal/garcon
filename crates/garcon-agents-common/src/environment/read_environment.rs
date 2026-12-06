@@ -1,9 +1,6 @@
-//! Ports `legacy/server-agents/common/src/environment/read-environment.ts`.
-
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use garcon_js::trim;
 
-/// Returns the trimmed value of a variable, or `None` when it is unset or blank.
 pub fn read_environment(
     environment: &dyn AgentEnvironmentReader,
     name: &str,

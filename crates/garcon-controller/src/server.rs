@@ -108,7 +108,6 @@ pub struct Controller {
     pub instance_id: String,
     listener: RunningListener,
     cli_listener: RunningListener<Result<(), garcon_http::cli_listener::CloseError>>,
-    // Drop order keeps both leases held through resource teardown.
     resources: ControllerResources,
     lease: ControllerLease,
     lease_lost: CancellationToken,
@@ -118,20 +117,16 @@ pub struct Controller {
 }
 
 struct StartingController {
-    // A cancelled bind must drop opened resources while still holding the lease.
     resources: ControllerResources,
     lease: ControllerLease,
 }
 
-/// Runs the controller-only binary on its server thread, without a Local executor.
 pub fn run_controller_only(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
         run_starting_local(ServerBinary::ControllerOnly, startup, async |_| Ok(None))
     })
 }
 
-/// Builds Local on the controller's LocalSet after the workspace and provider
-/// policy are open and before the listener is bound.
 pub fn run_starting_local(
     binary: ServerBinary,
     startup: ControllerStartup,
@@ -168,9 +163,6 @@ fn run_process(
     let runtime = build_server_runtime()?;
     let result =
         tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local));
-    // The original calls process.exit once its orderly shutdown returns
-    // (legacy/server/controller/server.ts:971), so a blocking read left behind by the
-    // teardown cannot hold the process open. Dropping the runtime waits for it.
     runtime.shutdown_background();
     result
 }
@@ -203,7 +195,6 @@ async fn wait_for_shutdown(
 }
 
 impl Controller {
-    /// Starts the controller on the caller's LocalSet.
     pub async fn start(
         config: ServerConfig,
         local: Rc<dyn ExecutionRuntimeApi>,
@@ -399,7 +390,6 @@ impl Controller {
     }
 
     pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
-        // INFALLIBLE: successful startup has already installed the workspace features.
         self.resources
             .features
             .as_ref()
@@ -555,7 +545,6 @@ async fn bind_controller(
     if let Some(local) = &local {
         credentials.bind(local);
     }
-    // A slow database open must not consume the chat surface's startup search publication window.
     let prepared_tickets = prepare_tickets(lease.workspace_dir()).await;
     let prepared_reviews = prepare_reviews(lease.workspace_dir(), clock.now_ms()).await;
     let chats = resources.chats.insert(
@@ -740,7 +729,6 @@ async fn bind_controller(
         tickets.clone(),
         garcon_stores::api_providers::service::ApiProviderService::new(providers.access()),
     )?;
-    // A due schedule can start a turn as soon as the scheduler starts.
     scheduled.start().await?;
     let idle = config.http_idle_timeout_seconds.0;
     let git_budget_ms = if idle > 0.0 {
@@ -824,8 +812,6 @@ async fn bind_controller(
     .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(browser_sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
-    // Installed before the listener binds, as in the original: remote executors are already
-    // dialing and must not find the controller CLI still initializing.
     chats
         .execution
         .runtime
@@ -1361,8 +1347,6 @@ mod tests {
         (root, workspace, local, controller)
     }
 
-    /// Holds the chat lock, admits a write and drops its reply, and checks
-    /// that shutdown waits for the write before Local is disposed.
     async fn assert_shutdown_drains_parked_write(
         controller: Controller,
         local: &super::rollback_fixture::DisposeProbe,
@@ -1394,7 +1378,6 @@ mod tests {
             .unwrap();
         });
         held.await.unwrap();
-        // Polls the reply once, which admits the write, then drops it as a disconnected requester does.
         tokio::select! {
             biased;
             _ = reply => unreachable!("the chat lock is held"),
@@ -1920,7 +1903,6 @@ mod tests {
                     serde_json::json!({"enabled": true, "agentId": "synthetic", "model": "m"}),
                 );
                 settings.set_ui_settings(&patch).await.unwrap();
-                // Only the query is replaced; the store and settings stay the start path's.
                 let probe = Rc::new(Probe(RefCell::default()));
                 let routes = generation_routes::create_generation_routes(
                     settings,

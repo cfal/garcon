@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/title-model.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::log::{Logger, create_logger};
@@ -90,7 +88,6 @@ fn on_demand_title_selection(persisted: &Value) -> Value {
     let has_saved_target = ["agentId", "model", "apiProviderId", "modelEndpointId"]
         .iter()
         .any(|key| settings.get(*key).is_some_and(Value::is_string));
-    // A manual request enables a saved target. Otherwise readiness decides.
     if has_saved_target {
         settings.insert("enabled".into(), Value::Bool(true));
     } else {

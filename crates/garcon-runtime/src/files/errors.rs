@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/files/errors.ts`.
-
 use std::error::Error;
 
 use garcon_base::domain_error::DomainError;

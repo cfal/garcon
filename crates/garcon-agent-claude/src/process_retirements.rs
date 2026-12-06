@@ -45,7 +45,6 @@ impl ClaudeProcessRetirementTracker {
         let exits = Rc::downgrade(&self.process_exits);
         let agent_session_id = agent_session_id.to_owned();
         tokio::task::spawn_local(async move {
-            // An unobservable exit remains a fence against concurrent writers.
             if process_exit.as_ref().clone().await.is_err() {
                 return;
             }
@@ -91,7 +90,6 @@ impl ClaudeProcessRetirementTracker {
             .values()
             .flat_map(|group| group.process_exits.iter().map(|exit| exit.as_ref().clone()))
             .collect::<Vec<_>>();
-        // An observation error for one child must not abandon the other children.
         let errors = futures::future::join_all(process_exits)
             .await
             .into_iter()

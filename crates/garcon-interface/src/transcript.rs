@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/interface/src/contracts/transcript.ts`.
-
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, transcript_seed::NativeSeedReceipt,
 };

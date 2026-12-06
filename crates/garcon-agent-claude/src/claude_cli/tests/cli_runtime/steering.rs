@@ -1,5 +1,3 @@
-// The steering titles of `cli-runtime.test.js`.
-
 use garcon_agents_common::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
 use garcon_interface::{resources::ExecutorResult, services::AgentSteerResult};
 use tokio::task::JoinHandle;

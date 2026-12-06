@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/file-history.ts`.
-
 use garcon_contract::git::{
     BlameOptions, FileHistoryOptions, GitBlameLine, GitBlameResult, GitFileHistoryEntry,
     GitFileHistoryResult, GitGraphCommit, GitGraphResult, GraphOptions,

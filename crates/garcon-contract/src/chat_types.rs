@@ -1,5 +1,3 @@
-//! Shared transcript message contracts.
-
 mod messages;
 mod tool_use;
 

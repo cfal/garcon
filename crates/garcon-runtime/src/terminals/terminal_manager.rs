@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/terminals/terminal-manager.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
@@ -336,8 +334,6 @@ impl TerminalManager {
         request: TerminalCreateRequest,
     ) -> ExecutorResult<TerminalCreateResponse> {
         let manager = self.clone();
-        // The accepted create belongs to the manager even when its reply is lost. Its first
-        // step runs inline: the original's uncontended lock claims its place before returning.
         spawn_started(async move {
             manager
                 .0
@@ -538,7 +534,6 @@ impl TerminalManager {
         request_id: String,
     ) -> ExecutorResult<TerminalTerminateResponse> {
         let manager = self.clone();
-        // The original's uncontended lock terminates inline, before the caller continues.
         spawn_started(async move {
             manager
                 .0
@@ -864,8 +859,6 @@ impl TerminalManager {
         };
         if start {
             let manager = self.clone();
-            // However the drain ends, including a panic while reporting a failed operation or a
-            // task dropped before its first poll, the next enqueue can start another.
             let drained = defer({
                 let session = Rc::clone(&session);
                 move || session.borrow_mut().draining = false
@@ -876,8 +869,6 @@ impl TerminalManager {
                     let Some(operation) = session.borrow_mut().queue.pop_front() else {
                         break;
                     };
-                    // The original chains queued operations on promises, which never yield to
-                    // the event loop between them, so neither does this loop.
                     manager.run_contained(&session, operation);
                 }
             });
@@ -885,7 +876,6 @@ impl TerminalManager {
         Ok(())
     }
 
-    /// Contains one operation, as the original's chain catches a failed link and goes on.
     fn run_contained(&self, session: &SessionRef, queued: QueuedOperation) {
         let peer = Rc::clone(&queued.peer);
         if let Err(report) = contain_sync("terminals.input", || self.run_operation(session, queued))
@@ -935,11 +925,6 @@ impl TerminalManager {
             }
         };
         if let Some(pty) = pty {
-            // A write is handed to the PTY's writer thread and returns at once, as the
-            // original's synchronous write does, so the pending caps are released here at
-            // hand-off (the original releases them in the chain's finally). They bound what is
-            // queued in the manager, not what the thread still holds for a shell that reads
-            // nothing, which grows with the input sent.
             test_fault::maybe_panic("terminals.input");
             let result = match queued.operation {
                 Operation::Input(data) => pty.write(data),
@@ -1002,7 +987,6 @@ impl TerminalManager {
                                 },
                             );
                         }
-                        // A ready PTY channel must not fill the socket writer's inbox in one poll.
                         if output_bytes >= OUTPUT_TURN_BYTES {
                             output_bytes = 0;
                             yield_to_event_loop().await;
@@ -1147,7 +1131,6 @@ impl TerminalManager {
 fn pty_environment(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
-    // CommandBuilder replaces environment keys case-insensitively on Windows.
     let overrides = [
         ("GARCON_CONTROLLER_URL", ""),
         ("TERM", "xterm-256color"),
@@ -1216,7 +1199,6 @@ mod tests {
         TerminalManagerOptions,
     };
 
-    /// A terminal that takes no input and never exits.
     struct IdlePty;
 
     impl PtyControl for IdlePty {
@@ -1301,8 +1283,6 @@ mod tests {
                     .unwrap()
                     .terminal;
 
-                // One poll each, in the same turn. The body of terminate has run to its end;
-                // the create after it, which the cache answers at once, queues behind that.
                 let terminating =
                     manager.terminate(principal.clone(), created.terminal_id, "stop".to_owned());
                 tokio::pin!(terminating);
@@ -1311,7 +1291,6 @@ mod tests {
                 let creating = manager.create(principal.clone(), create_request(None));
                 tokio::pin!(creating);
                 assert!(futures::poll!(creating.as_mut()).is_pending());
-                // The probe is dropped at once, so it never holds the lock up from the create.
                 {
                     let mut probe = pin!(manager.0.create_lock.run_exclusive(
                         "alice",
@@ -1341,15 +1320,10 @@ mod tests {
                 let (_temp, manager) = manager_with_an_idle_pty();
                 let principal = alice();
 
-                // One poll: the accepted create claims its place and suspends at the
-                // directory resolution, with the lock held.
                 let creating = manager.create(principal.clone(), create_request(None));
                 tokio::pin!(creating);
                 assert!(futures::poll!(creating.as_mut()).is_pending());
 
-                // A later create, which a stale runtime refuses at once, and a terminate,
-                // which a missing terminal answers at once, are each polled twice with a turn
-                // between: both still wait for the accepted create after that turn.
                 let refused =
                     manager.create(principal.clone(), create_request(Some("stale-runtime")));
                 tokio::pin!(refused);

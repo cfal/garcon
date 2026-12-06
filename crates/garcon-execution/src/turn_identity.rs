@@ -1,5 +1,3 @@
-//! Ports the controller's turn identity and receipt owner.
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

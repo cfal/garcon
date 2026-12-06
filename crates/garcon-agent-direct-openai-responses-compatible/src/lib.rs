@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/direct-openai-responses-compatible/src/index.ts`.
-
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},
     router::create_direct_open_ai_responses_runtime,

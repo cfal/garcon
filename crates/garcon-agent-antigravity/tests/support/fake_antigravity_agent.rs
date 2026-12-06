@@ -1,9 +1,3 @@
-//! Ports the `FakeAntigravityAgent` of
-//! `legacy/server-agents/antigravity/src/agents/antigravity/__tests__/runtime.test.ts`:
-//! an ACP process without a process that speaks the agy 1.5 shapes the runtime
-//! depends on. Each spawn is a fresh process and later frames go to the newest
-//! one; the test shapes its replies, pipes and exit.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -31,7 +25,6 @@ use tokio::{
 
 pub const AGY_STEER_REFUSAL: &str = "Can't add this prompt to session: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again";
 
-/// A promise the test resolves or rejects: `Promise.withResolvers`.
 type Settled<T> = Result<T, Rc<io::Error>>;
 type Resolver<T> = Rc<RefCell<Option<oneshot::Sender<Settled<T>>>>>;
 
@@ -84,12 +77,10 @@ impl<T: Clone + 'static> Future for Deferred<T> {
     }
 }
 
-/// What a rejected promise reports as an I/O error.
 pub fn settled_error(error: Rc<io::Error>) -> io::Error {
     io::Error::other(error.to_string())
 }
 
-/// A request id as `String(id)` prints it.
 fn id_text(id: &Value) -> String {
     match id {
         Value::String(text) => text.clone(),
@@ -135,7 +126,6 @@ pub fn permission_options() -> Value {
     ])
 }
 
-/// Delays or drops the reply to `session/cancel`, as a slow or unresponsive agent would.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CancelReply {
     Immediate,
@@ -160,13 +150,11 @@ pub struct AgentState {
     pub sessions: RefCell<BTreeSet<String>>,
     next_session: Cell<u32>,
     session_models: RefCell<BTreeMap<String, String>>,
-    // When set, sessions offer only these models, as another account would.
     pub resume_available_models: RefCell<Value>,
     current: RefCell<Option<Rc<CurrentProcess>>>,
     batched: RefCell<Option<Vec<Value>>>,
     open_prompt: RefCell<Option<(Value, String)>>,
     unanswered_permissions: RefCell<BTreeSet<String>>,
-    // When set, a prompt sent during a turn is refused, as agy refuses one while a permission is unanswered.
     pub refuses_overlapping_prompts: Cell<bool>,
     pub manual_replies: Cell<bool>,
     pub overlap_reply_gate: RefCell<Option<Deferred<()>>>,
@@ -175,19 +163,15 @@ pub struct AgentState {
     pub resume_config_options: RefCell<Option<Vec<Value>>>,
     pub mode_options: RefCell<Vec<Value>>,
     pub config_reply: RefCell<Option<Value>>,
-    // When set, `session/resume` fails with this internal error.
     pub resume_failure: RefCell<Option<String>>,
-    // When set, `session/resume` replies only after this settles.
     pub resume_gate: RefCell<Option<Deferred<()>>>,
     pub new_session_gate: RefCell<Option<Deferred<()>>>,
     pub new_session_failure: RefCell<Option<String>>,
-    // When set, `session/new` reports these config options instead of the mode option.
     pub new_session_config_options: RefCell<Option<Value>>,
     pub processes_killed: Cell<u32>,
     pub capabilities: RefCell<Value>,
     pub auth_methods: RefCell<Vec<Value>>,
     pub resume_error_code: Cell<i64>,
-    // When set, `session/set_config_option` replies only after this settles.
     pub config_reply_gate: RefCell<Option<Deferred<()>>>,
     pub prompt_flush: RefCell<Option<Deferred<usize>>>,
     pub exit_after_kill: RefCell<Option<Deferred<()>>>,
@@ -248,7 +232,6 @@ impl FakeAntigravityAgent {
         }))
     }
 
-    /// A session an earlier process opened, as `agent.sessions.add(id)`.
     pub fn add_session(&self, id: &str) {
         self.sessions.borrow_mut().insert(id.to_owned());
     }
@@ -271,7 +254,6 @@ impl FakeAntigravityAgent {
             .collect()
     }
 
-    /// The frames that answer the request `id`.
     pub fn answers(&self, id: &str) -> Vec<Value> {
         self.received()
             .into_iter()
@@ -279,7 +261,6 @@ impl FakeAntigravityAgent {
             .collect()
     }
 
-    /// The `result` of the first frame that answers the request `id`.
     pub fn result_for(&self, id: &str) -> Option<Value> {
         self.answers(id).into_iter().next()?.get("result").cloned()
     }
@@ -300,7 +281,6 @@ impl FakeAntigravityAgent {
         self.request_permission_with(session_id, tool_call_id, permission_options());
     }
 
-    /// `requestPermission(sessionId, toolCallId, options)`.
     pub fn request_permission_with(&self, session_id: &str, tool_call_id: &str, options: Value) {
         self.request_tool_permission(
             session_id,
@@ -354,7 +334,6 @@ impl FakeAntigravityAgent {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
     }
 
-    /// Answers the prompt at `index` with `{ result }` or with `{ error }`.
     pub fn reply_to_prompt(&self, index: usize, reply: Value) {
         let Some(frame) = self.requests("session/prompt").get(index).cloned() else {
             panic!("No prompt at index {index}");
@@ -367,7 +346,6 @@ impl FakeAntigravityAgent {
         self.send(frame);
     }
 
-    /// Writes what `emit` sends as one stdout chunk.
     pub fn batch_output(&self, emit: impl FnOnce()) {
         *self.batched.borrow_mut() = Some(Vec::new());
         emit();
@@ -401,7 +379,6 @@ impl FakeAntigravityAgent {
         write(&mut current.streams.stderr.borrow_mut());
     }
 
-    /// Answers the open prompt and ends stdout at once.
     pub fn end_prompt_at_eof(&self) {
         let id = self.take_open_prompt().0;
         self.current_stdout(|stdout| {
@@ -412,7 +389,6 @@ impl FakeAntigravityAgent {
         self.close_stdout();
     }
 
-    /// Ends the newest process as a crash would.
     pub fn crash(&self, code: i32) {
         if let Some(current) = self.current.borrow().clone() {
             current.exited.resolve(code);
@@ -533,7 +509,6 @@ impl FakeAntigravityAgent {
             ),
             Some("authenticate") => self.reply(&id, json!({}), None),
             Some("session/set_model") => {
-                // agy keeps the chosen model with the conversation, so a resume reports it.
                 self.session_models
                     .borrow_mut()
                     .insert(text("sessionId"), text("modelId"));
@@ -596,8 +571,6 @@ impl FakeAntigravityAgent {
                 self.reply(&id, result, gate(&self.resume_gate));
             }
             Some("session/set_config_option") => {
-                // Writes update the options reported by session/new, so model and
-                // thought_level writes are confirmed like agy confirms them.
                 let echoed = self
                     .new_session_config_options
                     .borrow_mut()
@@ -666,7 +639,6 @@ impl FakeAntigravityAgent {
     }
 }
 
-/// One readable pipe the test writes into.
 #[derive(Default)]
 struct FakePipe {
     chunks: VecDeque<Vec<u8>>,
@@ -707,7 +679,6 @@ impl AsyncRead for FakePipeReader {
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut pipe = self.0.borrow_mut();
-        // A stream the test failed rejects every read; what it held is lost.
         if let Some(message) = &pipe.failure {
             return Poll::Ready(Err(io::Error::other(message.clone())));
         }
@@ -737,7 +708,6 @@ impl AcpStdin for AgentStdin {
     }
 
     fn flush(&mut self) -> io::Result<StdinReport> {
-        // `this.promptFlush ?? 0`: absent, the sink took everything.
         let pending = self.0.prompt_flush.borrow().clone();
         Ok(match pending {
             None => StdinReport::Accepted(Some(0)),
@@ -779,7 +749,6 @@ impl AcpProcess for FakeAcpProcess {
         self.agent
             .processes_killed
             .set(self.agent.processes_killed.get() + 1);
-        // A killed process ends by the signal, at once or after its gate.
         let after = self.agent.exit_after_kill.borrow().clone();
         match after {
             None => self.current.exited.resolve(143),

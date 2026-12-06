@@ -188,7 +188,6 @@ async fn subscription(address: SocketAddr) -> TcpStream {
     }
     assert!(head.starts_with(b"HTTP/1.1 101 "));
 
-    // Hyper sends 101 before the socket task registers the peer for broadcasts.
     let payload = br#"{"type":"ws-ping","clientRequestId":"catalog-ready"}"#;
     let mask = [1, 2, 3, 4];
     let mut ping = vec![0x81, 0x80 | u8::try_from(payload.len()).unwrap()];

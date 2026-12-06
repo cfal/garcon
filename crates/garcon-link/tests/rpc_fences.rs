@@ -1,6 +1,3 @@
-//! Fence regressions for the executor RPC. Each test drives real `SessionTransport`s joined
-//! by an in-memory socket, on both lanes wherever the lane carries the method.
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -29,8 +26,6 @@ use tokio::task::{LocalSet, yield_now};
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
-/// An in-memory socket: it records every frame and hands each one to the joined session,
-/// unless the test holds the frames to answer them itself.
 #[derive(Default)]
 struct Wire {
     blocked: Cell<bool>,
@@ -76,12 +71,9 @@ impl Side {
             .to_owned()
     }
 
-    /// Waits for the session to fail and returns the reason it failed with.
     async fn failure(&self) -> String {
         within(async {
             while self.rpc.transport.connected() {
-                // Sleeping, rather than only yielding, lets paused time reach the
-                // timeout when the session never fails.
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
         })
@@ -122,7 +114,6 @@ fn attached(
     }
 }
 
-/// A caller joined to the session that handles its calls.
 fn joined(
     lane: RpcLane,
     caller: ExecutorRpcContinuity,
@@ -159,8 +150,6 @@ fn joined_as(
     (caller, handler)
 }
 
-/// Per lane: a call that ends with its session, a journaled call, and one whose work may
-/// outlive the session.
 struct Methods {
     session: &'static str,
     journaled: (&'static str, Value),
@@ -191,7 +180,6 @@ fn call(
     rpc.call("", method, Opaque::from_value(request), options)
 }
 
-/// Options for a call that only its reply or its session's loss settles.
 fn unanswered() -> RpcCallOptions {
     RpcCallOptions {
         timeout: RpcTimeout::None,
@@ -199,7 +187,6 @@ fn unanswered() -> RpcCallOptions {
     }
 }
 
-/// A request frame as the far end of the lane sends it.
 fn frame(id: &str, seq: u64, method: &str, request: Value) -> String {
     json!({
         "type": "request", "id": id, "seq": seq, "integrationId": "",
@@ -217,7 +204,6 @@ fn assert_outcome(result: RpcResult, outcome: AgentDeliveryOutcome, message: &st
     assert_eq!(error.to_string(), message);
 }
 
-/// Compares a recorded frame with `expected`. The socket records numbers as JavaScript does.
 fn assert_frame(actual: &Value, expected: Value) {
     assert_eq!(actual, &parse(&expected.to_string()).unwrap());
 }
@@ -226,14 +212,12 @@ async fn within<T>(future: impl Future<Output = T>) -> T {
     timeout(Duration::from_secs(2), future).await.unwrap()
 }
 
-/// Yields until the session's spawned work has run.
 async fn settled() {
     for _ in 0..8 {
         yield_now().await;
     }
 }
 
-/// An answering handler that records the id of every call it runs.
 fn answering(
     handler: &Side,
     reply: impl Fn(&str) -> Value + 'static,
@@ -288,14 +272,11 @@ async fn an_in_flight_request_publishes_no_reply_once_its_rpc_retires() {
                     tokio::pin!(pending);
                     let id = within(entered_rx.recv()).await.unwrap();
 
-                    // The socket stays open, as it does when a replaced executor session retires.
                     handler.rpc.retire_unknown();
                     assert!(handler.rpc.transport.connected());
                     release.send(()).unwrap();
                     settled().await;
 
-                    // A handler runs in its own task, where a failed assertion would not reach
-                    // this test, so its observation of the cancellation token is checked here.
                     assert_eq!(
                         observed.get(),
                         Some(ends_with_session),
@@ -407,7 +388,6 @@ async fn a_call_on_a_retired_or_socketless_session_fails_before_dispatch() {
             for lane in RPC_LANES {
                 let method = methods(lane).session;
 
-                // Retired while its socket stays open: the fence, not the socket, refuses.
                 let (caller, _handler) = joined(
                     lane,
                     ExecutorRpcContinuity::default(),
@@ -423,7 +403,6 @@ async fn a_call_on_a_retired_or_socketless_session_fails_before_dispatch() {
                 assert!(caller.frames().is_empty(), "nothing was dispatched");
                 assert!(caller.rpc.transport.connected());
 
-                // No socket attached yet, as before a session opens.
                 let (socketless, wire) = detached(
                     lane,
                     "socketless",
@@ -500,7 +479,6 @@ async fn a_parked_call_superseded_under_its_id_cannot_remove_the_call_that_repla
             for lane in RPC_LANES {
                 let (method, request) = methods(lane).journaled;
                 let parked = Rc::new(ParkedRpcCalls::default());
-                // The lost call, the reconciliation and the call that replaces the lost id.
                 let ids = Rc::new(RefCell::new(VecDeque::from(["lost", "reconcile", "lost"])));
                 let ids_for_new = ids.clone();
                 let new_id =
@@ -539,7 +517,6 @@ async fn a_parked_call_superseded_under_its_id_cannot_remove_the_call_that_repla
                     ExecutorRpcContinuity::default(),
                     SessionTransportOptions::default(),
                 );
-                // The test answers the executor itself.
                 replacement.wire.held.set(true);
                 let reconciling = replacement.rpc.reconcile_parked();
                 tokio::pin!(reconciling);
@@ -557,7 +534,6 @@ async fn a_parked_call_superseded_under_its_id_cannot_remove_the_call_that_repla
                 tokio::pin!(fresh);
                 assert!(futures::poll!(fresh.as_mut()).is_pending());
 
-                // The worker never received the lost call, and its deadline has passed.
                 replacement.connection.receive(
                     json!({"type":"result","id":"reconcile","value":{"states":[
                         {"id":"lost","state":"not-received"}
@@ -565,7 +541,6 @@ async fn a_parked_call_superseded_under_its_id_cannot_remove_the_call_that_repla
                     .to_string(),
                 );
                 within(reconciling).await.unwrap();
-                // The fresh call still owns the id, so its reply reaches its caller.
                 replacement.connection.receive(
                     json!({"type":"result","id":"lost","value":"fresh reply"}).to_string(),
                 );
@@ -622,14 +597,12 @@ async fn producer_acknowledgements_travel_on_a_live_primary_session_only() {
                 }),
             );
 
-            // Nothing is sent for an empty list or from a retired session, even on an open socket.
             controller.rpc.acknowledge_producers(Vec::new());
             controller.rpc.retire_unknown();
             controller.rpc.acknowledge_producers(acknowledgements());
             assert_eq!(controller.frames().len(), 1);
             assert!(heard_rx.try_recv().is_err());
 
-            // The bulk lane refuses the primary notification.
             let (_, bulk_worker) = joined(
                 RpcLane::Bulk,
                 ExecutorRpcContinuity::default(),
@@ -644,7 +617,6 @@ async fn producer_acknowledgements_travel_on_a_live_primary_session_only() {
                 "Primary notification on the bulk lane"
             );
 
-            // A malformed acknowledgement retires the primary session.
             let (_, worker) = joined(
                 RpcLane::Primary,
                 ExecutorRpcContinuity::default(),
@@ -720,7 +692,6 @@ async fn request_and_outstanding_sequences_must_be_positive_safe_integers() {
                 assert!(handler.rpc.transport.connected());
             }
 
-            // A producer sequence has the same rule; the notification is primary-only.
             for seq in [json!(0), json!(-1), json!(1.5)] {
                 let (_, handler) = joined(
                     RpcLane::Primary,
@@ -822,7 +793,6 @@ async fn error_replies_decode_their_outcome_domain_and_status_or_retire_the_sess
                     ("terminal-not-found", 404)
                 );
 
-                // A domain error carries an integral HTTP status; anything else is invalid.
                 for status in [json!(1.5), json!(399), json!(600), json!(700), json!("503")] {
                     let (caller, _pending) = started();
                     error(
@@ -848,7 +818,6 @@ async fn error_replies_decode_their_outcome_domain_and_status_or_retire_the_sess
                     );
                     assert_eq!(caller.failure().await, reason, "{domain}");
                 }
-                // An unknown domain is refused even when its code is a valid provider code.
                 let (caller, _pending) = started();
                 error(
                     &caller,
@@ -903,7 +872,6 @@ async fn a_session_reconciles_once_and_an_unknown_state_fails_its_parked_call() 
                     ExecutorRpcContinuity::default(),
                     SessionTransportOptions::default(),
                 );
-                // The test answers the executor itself.
                 replacement.wire.held.set(true);
                 let reconciling = replacement.rpc.reconcile_parked();
                 tokio::pin!(reconciling);
@@ -922,7 +890,6 @@ async fn a_session_reconciles_once_and_an_unknown_state_fails_its_parked_call() 
                 );
                 assert_eq!(parked.size(), 0);
 
-                // The caller reconciles its parked calls once per session.
                 let again = within(replacement.rpc.reconcile_parked())
                     .await
                     .unwrap_err();
@@ -933,7 +900,6 @@ async fn a_session_reconciles_once_and_an_unknown_state_fails_its_parked_call() 
                 assert_eq!(again.to_string(), "Session reconciliation already started");
                 assert_eq!(replacement.frames().len(), 1);
 
-                // The executor answers reconciliation once per session.
                 let (_, executor) = joined(
                     lane,
                     ExecutorRpcContinuity::default(),
@@ -994,7 +960,6 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
             let send = |id: &str, seq: u64, method: &str, calls: Value| {
                 worker.connection.receive(frame(id, seq, method, calls))
             };
-            // Reconciliation proves that none of these requests reached the worker.
             send(
                 "reconcile",
                 1,
@@ -1015,7 +980,6 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
                 }),
             );
 
-            // A journaled resend that reconciliation announced runs.
             send("resend-journaled", 2, "files.read", Value::Null);
             settled().await;
             assert_frame(
@@ -1023,8 +987,6 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
                 json!({"type":"result","id":"resend-journaled","value":{"id":"resend-journaled"}}),
             );
 
-            // The same id for a session call, and journaled calls that were never
-            // announced, wait for the lane to open.
             for (index, (id, seq, method)) in [
                 ("resend-session", 3, "history.open"),
                 ("fresh-journaled", 4, "files.read"),
@@ -1051,7 +1013,6 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
             }
             assert_eq!(handled, ["resend-journaled"]);
 
-            // Opening the lane admits ordinary calls again.
             worker.rpc.activate_incoming();
             send("opened", 6, "history.open", Value::Null);
             settled().await;
@@ -1065,7 +1026,6 @@ async fn a_recovering_lane_runs_only_the_journaled_resends_that_reconciliation_a
         .await;
 }
 
-/// A journal-keeping session of `lane` whose first request records its receipt.
 fn receipt(journal: &Rc<RpcReplyJournal>, lane: RpcLane, session: &str) -> Side {
     let side = attached(
         lane,
@@ -1082,7 +1042,6 @@ fn receipt(journal: &Rc<RpcReplyJournal>, lane: RpcLane, session: &str) -> Side 
     side
 }
 
-/// Reconciles `calls` from `side` and returns each call's status by id.
 fn states(side: &Side, calls: &[(&str, &str, u64)]) -> Vec<(String, String)> {
     side.connection.receive(frame(
         "reconcile",
@@ -1114,7 +1073,6 @@ fn states(side: &Side, calls: &[(&str, &str, u64)]) -> Vec<(String, String)> {
 
 #[tokio::test(start_paused = true)]
 async fn each_lane_prunes_only_its_own_oldest_receipts_once_it_keeps_too_many_sessions() {
-    // The journal answers NotReceived from a receipt; without one the outcome is Unknown.
     const RECEIPT_SESSIONS: usize = 16;
     LocalSet::new()
         .run_until(async {
@@ -1131,7 +1089,6 @@ async fn each_lane_prunes_only_its_own_oldest_receipts_once_it_keeps_too_many_se
                 },
                 SessionTransportOptions::default(),
             );
-            // The observer's reconciliation is the seventeenth primary session.
             assert_eq!(
                 states(
                     &observer,
@@ -1143,7 +1100,6 @@ async fn each_lane_prunes_only_its_own_oldest_receipts_once_it_keeps_too_many_se
                 ]
             );
 
-            // Sixteen bulk sessions leave the primary receipts alone.
             let bulk: Vec<Side> = (1..=RECEIPT_SESSIONS)
                 .map(|index| receipt(&journal, RpcLane::Bulk, &format!("bulk-{index}")))
                 .collect();
@@ -1176,7 +1132,6 @@ async fn each_lane_prunes_only_its_own_oldest_receipts_once_it_keeps_too_many_se
         .await;
 }
 
-/// A caller and a journal-keeping handler whose journaled calls take `ids` in order.
 fn journaled_pair(
     lane: RpcLane,
     journal: &Rc<RpcReplyJournal>,
@@ -1241,8 +1196,6 @@ async fn retention_pressure_never_evicts_the_other_lane_or_a_call_without_a_repl
             assert_eq!(journal.running(), 0);
             assert!(journal.has("primary"));
 
-            // The bulk lane retains nothing beyond 300 bytes: each 500-byte reply is
-            // reduced to its placeholder until the lane is over its limit again.
             let (caller, handler) = journaled_pair(
                 RpcLane::Bulk,
                 &journal,
@@ -1276,7 +1229,6 @@ async fn retention_pressure_never_evicts_the_other_lane_or_a_call_without_a_repl
             );
             assert!(journal.has("oversized"), "its placeholder fits");
 
-            // The second placeholder puts the lane over its limit again.
             assert_outcome(
                 within(journaled_call(&caller, RpcLane::Bulk)).await,
                 AgentDeliveryOutcome::Unknown,
@@ -1357,10 +1309,8 @@ async fn retention_pressure_forgets_a_lost_sessions_reply_before_the_new_reply()
                 let _ran = answering(&lost, |_| json!("x".repeat(300)));
                 within(journaled_call(&first_caller, lane)).await.unwrap();
                 assert!(journal.has("lost"));
-                // The executor's session goes away without acknowledging its reply.
                 lost.rpc.retire_unknown();
 
-                // A replacement session of the same lane completes a journaled call.
                 let (second_caller, replacement) = journaled_pair(
                     lane,
                     &journal,
@@ -1413,14 +1363,12 @@ async fn an_acknowledgement_releases_only_a_retained_reply_of_the_acknowledging_
                         .receive(json!({"type":"reply-ack","ids":["running"]}).to_string())
                 };
 
-                // A call still running has nothing to release.
                 acknowledge(&handler);
                 assert!(journal.has("running"));
                 release.send(()).unwrap();
                 within(&mut running).await.unwrap();
                 assert!(journal.has("running"));
 
-                // A different session of the same lane cannot release it.
                 let other = attached(
                     lane,
                     "other",
@@ -1433,7 +1381,6 @@ async fn an_acknowledgement_releases_only_a_retained_reply_of_the_acknowledging_
                 acknowledge(&other);
                 assert!(journal.has("running"));
 
-                // The session that ran the call can.
                 acknowledge(&handler);
                 assert!(!journal.has("running"));
                 journal.dispose();
@@ -1446,7 +1393,6 @@ async fn an_acknowledgement_releases_only_a_retained_reply_of_the_acknowledging_
 async fn a_terminal_failure_is_retryable_on_the_wire_from_status_500() {
     LocalSet::new()
         .run_until(async {
-            // Retryable starts at 500 exactly.
             for (code, status, retryable) in [
                 (TerminalErrorCode::TERMINAL_UNAVAILABLE, 500, true),
                 (TerminalErrorCode::TERMINAL_UNAVAILABLE, 503, true),
@@ -1497,7 +1443,6 @@ async fn bulk_connection_control_reaches_only_a_primary_handler_and_only_within_
     const EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
     const REFUSED: &str = "Unexpected bulk connection control";
     type Heard = Rc<RefCell<Vec<(Option<BulkControlType>, String)>>>;
-    // A handler records what it is given; a primary session takes one, and keeps the peer.
     let hearing = |lane: RpcLane, heard: &Heard| {
         let (receiver, peer) = joined(
             lane,
@@ -1532,7 +1477,6 @@ async fn bulk_connection_control_reaches_only_a_primary_handler_and_only_within_
                 [(Some(BulkControlType::Prepare), EXECUTOR.to_owned())]
             );
 
-            // Whitespace alone can take a valid control over the byte limit.
             let heard: Heard = Rc::default();
             let (receiver, _peer) = hearing(RpcLane::Primary, &heard);
             receiver
@@ -1541,7 +1485,6 @@ async fn bulk_connection_control_reaches_only_a_primary_handler_and_only_within_
             assert_eq!(receiver.failure().await, REFUSED);
             assert!(heard.borrow().is_empty());
 
-            // A primary session without a handler refuses the control as well.
             let (receiver, _peer) = joined(
                 RpcLane::Primary,
                 ExecutorRpcContinuity::default(),
@@ -1614,7 +1557,6 @@ async fn a_parked_call_the_executor_never_received_is_sent_again_unless_its_dead
                         ExecutorRpcContinuity::default(),
                         SessionTransportOptions::default(),
                     );
-                    // The test answers the executor itself, so it holds the lane's frames.
                     replacement.wire.held.set(true);
                     let reconciling = replacement.rpc.reconcile_parked();
                     tokio::pin!(reconciling);
@@ -1669,8 +1611,6 @@ async fn a_parked_call_the_executor_never_received_is_sent_again_unless_its_dead
 
 #[tokio::test(start_paused = true)]
 async fn retention_pressure_reduces_an_undelivered_reply_before_a_delivered_placeholder() {
-    // The placeholder frame is about 190 bytes: two fit in 440 beside neither a 300-byte
-    // reply frame nor a 640-byte one.
     LocalSet::new()
         .run_until(async {
             let journal = RpcReplyJournal::new(RpcReplyJournalOptions {
@@ -1701,7 +1641,6 @@ async fn retention_pressure_reduces_an_undelivered_reply_before_a_delivered_plac
                 "the delivered placeholder stays answerable"
             );
 
-            // The new reply fits on its own but not beside the retained placeholder.
             assert_outcome(
                 within(journaled_call(&caller, RpcLane::Bulk)).await,
                 AgentDeliveryOutcome::Unknown,
@@ -1752,7 +1691,6 @@ async fn disposing_the_journal_forgets_every_reply_and_receipt() {
                 journal.dispose();
                 assert_eq!(journal.size(), 0);
                 assert!(!journal.has("kept"));
-                // The receipt went with the entries, so a later session finds no proof either.
                 let later = attached(
                     lane,
                     "later",
@@ -1810,9 +1748,6 @@ async fn a_reply_already_waiting_does_not_win_over_an_earlier_cancellation() {
                 tokio::pin!(pending);
                 let id = caller.latest_id();
 
-                // The reply was read from the socket before the caller cancels, and it is handled
-                // before the call's cancellation watcher gets a turn, as a reader that was
-                // woken first would handle it.
                 signal.cancel();
                 caller
                     .connection

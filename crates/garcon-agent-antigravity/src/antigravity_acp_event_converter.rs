@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts`.
-
 use std::cell::RefCell;
 use std::mem;
 use std::rc::Rc;
@@ -70,7 +68,6 @@ fn remember_call(calls: &mut IndexMap<String, TrackedCall>, call: TrackedCall) {
     evict_oldest_tool_entry(calls);
 }
 
-/// Agy streams upstream failures in-band; a marker quoted mid-answer is ordinary text.
 pub fn split_executor_error(text: &str) -> AcpSplitChunk {
     let index = if text.starts_with(EXECUTOR_MARKER) {
         Some(0)
@@ -133,7 +130,6 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         } else {
             remember_call(calls, resolved.clone());
         }
-        // A provisional display title is not evidence of what the user is approving.
         resolved.plan_title = None;
         Some(convert_antigravity_tool_use(&context.timestamp, &resolved))
     }

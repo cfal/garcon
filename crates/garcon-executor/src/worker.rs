@@ -1,5 +1,3 @@
-//! Process-owned executor services and the worker that serves them.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::ffi::OsString;
@@ -301,7 +299,6 @@ pub struct Executor {
 }
 
 impl Executor {
-    /// Starts Local, including each integration's migration and startup.
     pub async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
         Self::start_with_integrations(options, &default_agent_integrations()).await
     }
@@ -418,8 +415,6 @@ impl Executor {
         Ok((executor, api))
     }
 
-    /// Runs the remote worker until shutdown. The authenticated controller
-    /// supplies its executor identity before the process services are started.
     pub async fn serve(
         options: ExecutorWorkerOptions,
         environment: Vec<(OsString, OsString)>,
@@ -586,7 +581,6 @@ impl Worker {
             }
             api
         } else {
-            // The controller starts remote integrations through lifecycle RPCs.
             let executor = Executor::build_unstarted(
                 ExecutorOptions {
                     executor_id: transport.executor_id.clone(),
@@ -689,7 +683,6 @@ impl Worker {
             connection,
             server,
         }));
-        // The controller's bulk prepare ends the primary installation reserve.
         Ok(())
     }
 }
@@ -890,9 +883,7 @@ async fn serve_leased(
         Some(executor) => executor.api.dispose().await,
         None => Ok(()),
     };
-    // Cancellation fences new work, not a durable write already in progress.
     worker.handlers.wait().await;
-    // Cleanup runs even after startup fails and reports its own first error.
     gateway_cleanup.and(executor_cleanup).and(result)
 }
 

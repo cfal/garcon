@@ -127,7 +127,6 @@ fn power_of_two_integer(digits: &str, base: u32) -> Option<f64> {
     if bits > 1024 {
         return None;
     }
-    // Rounds once to the nearest even IEEE 754 double.
     let rounded =
         (significant >> 1) + u64::from(significant & 1 == 1 && (sticky || significant & 2 == 2));
     Some(rounded as f64 * 2_f64.powi(bits - 53))

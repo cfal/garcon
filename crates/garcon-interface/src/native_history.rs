@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/interface/src/contracts/native-history.ts`.
-
 use async_trait::async_trait;
 use futures::stream::LocalBoxStream;
 use garcon_contract::chat_types::ChatMessage;

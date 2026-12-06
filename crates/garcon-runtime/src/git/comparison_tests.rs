@@ -216,7 +216,6 @@ async fn compare_during_validation_edits(edits: &'static [&str]) {
                 assert_eq!(ready.files[0].path, "a.txt");
                 assert_eq!(ready.files[0].additions.0, 1.0);
                 normalize_document(&mut snapshot);
-                // The fingerprint includes ctime, so compare against this exact final tree.
                 json!({ "snapshots": [&request] })
             } else {
                 assert!(matches!(

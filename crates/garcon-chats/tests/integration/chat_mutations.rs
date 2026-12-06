@@ -683,8 +683,6 @@ async fn phased_update_claims_the_registry_writer_before_a_later_flush() {
         .await;
 }
 
-/// Pauses the next registry write, starts it and drops its requester, and
-/// checks that `drain` returns only once the paused write settles.
 async fn assert_drain_waits_for_a_detached_write(
     fixture: &Fixture,
     request: impl Future + 'static,

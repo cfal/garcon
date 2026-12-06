@@ -11,7 +11,6 @@ use super::{
 };
 
 pub struct ProcessGroupChild {
-    // The guard must drop before Tokio can hand the child to its orphan reaper.
     guard: Option<ChildKillGuard>,
     child: Child,
     pid: u32,
@@ -78,7 +77,6 @@ impl ProcessGroupChild {
         }
     }
 
-    /// Sweeps the group before reaping its leader. Repeated calls return the same exit.
     pub fn try_reap(
         &mut self,
         report_sweep_failure: fn(io::Error),
@@ -103,7 +101,6 @@ impl ProcessGroupChild {
                 }
             }
         }
-        // The unreaped session leader still owns this numeric group ID.
         let sweep = self.signal_group(TerminationSignal::Sigkill);
         self.disarm();
         let status = self
@@ -117,7 +114,6 @@ impl ProcessGroupChild {
         Ok(Some(status))
     }
 
-    /// Cancellation leaves the caller owning the child and its armed group guard.
     pub async fn reap(&mut self, report_sweep_failure: fn(io::Error)) -> io::Result<ExitStatus> {
         loop {
             if let Some(status) = self.try_reap(report_sweep_failure)? {

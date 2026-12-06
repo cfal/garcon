@@ -281,7 +281,6 @@ async fn a_panicking_exit_watch_still_publishes_the_exit() {
             assert_disconnected(member).await;
             client.shutdown().await.unwrap();
 
-            // Simulates reuse with a second fixture-owned group, never a live system PID.
             let replacement = Fixture::new();
             let replacement_client = replacement.client("term");
             let new_process = replacement.spawn(&replacement_client);

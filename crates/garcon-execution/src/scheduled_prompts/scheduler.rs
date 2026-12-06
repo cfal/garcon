@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/scheduled-prompts/scheduler.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -127,8 +125,6 @@ impl CronRuntime for TokioCronRuntime {
                     }
                     continue;
                 }
-                // A stopped timer lets the callback it is running finish; the scheduler drains it.
-                // Contain the callback in place instead of selecting cancellation against it.
                 if let Err(report) = contain_future("execution.scheduled_prompts.cron", async {
                     callback().await
                 })
@@ -413,8 +409,6 @@ impl ScheduledPromptScheduler {
         self.stop_jobs();
     }
 
-    /// Runs route work where `drain` awaits it. Dropping the returned handle leaves the
-    /// work running, because an admitted write outlives a disconnected client.
     pub fn spawn_tracked<T: 'static>(
         &self,
         work: impl Future<Output = T> + 'static,
@@ -422,8 +416,6 @@ impl ScheduledPromptScheduler {
         self.tasks.spawn_local(work)
     }
 
-    /// Awaits the callbacks and route work still in flight. The caller stops the timers
-    /// and the listener first, so nothing adds work while it waits.
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;

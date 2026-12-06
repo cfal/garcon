@@ -147,7 +147,6 @@ pub fn run_guarded(name: &'static str, test: impl FnOnce()) {
         .unwrap();
     WATCHDOG.with_borrow_mut(|slot| *slot = Some(watchdog.clone()));
 
-    // Runtime drop is inside the guarded closure, including on panic.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(test));
     WATCHDOG.with_borrow_mut(|slot| *slot = None);
     {

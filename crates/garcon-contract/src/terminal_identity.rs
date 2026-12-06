@@ -1,5 +1,3 @@
-//! Ports `contract/terminal-identity.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -1,5 +1,3 @@
-//! Controller ownership of executor-qualified terminal attachments.
-
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -476,8 +474,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// One executor's terminals. A terminal belongs to the principal that
-    /// created it and to the attachment that attached to it last.
     pub(crate) struct Terminals {
         runtime_id: String,
         entries: RefCell<IndexMap<String, (String, String)>>,
@@ -711,8 +707,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The Local executor with the fixture's terminals. A held resolution
-    /// answers only once it is released.
     struct Runtime {
         service: Rc<Terminals>,
         held: RefCell<Option<oneshot::Receiver<()>>>,
@@ -894,7 +888,6 @@ pub(crate) mod tests {
                 let id = created.terminal.terminal_id;
                 assert_eq!(executor_id(&id).unwrap(), LOCAL_EXECUTOR_ID);
 
-                // The same key in another principal mode owns nothing.
                 let other = terminal_authority("authenticated", "local", None);
                 assert!(
                     controller
@@ -904,7 +897,6 @@ pub(crate) mod tests {
                         .terminals
                         .is_empty()
                 );
-                // An unknown executor is reported, never replaced by Local.
                 let error = controller
                     .list(principal.clone(), "123e4567-e89b-42d3-a456-426614174000")
                     .await

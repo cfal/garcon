@@ -1,5 +1,3 @@
-//! Serves the non-persisting test and model-discovery operations.
-
 use std::rc::Rc;
 
 use garcon_contract::{

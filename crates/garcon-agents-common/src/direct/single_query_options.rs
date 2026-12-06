@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/single-query-options.ts`.
-
 use std::{future::Future, time::Duration};
 
 use garcon_base::errors::abort_error;

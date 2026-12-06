@@ -192,7 +192,6 @@ async fn anchor_replay_and_prefix_pages_match_bun_on_both_writers() {
     assert_eq!(native_result, expected);
 }
 
-// TLV5-REPLAY.01, .02, .05, .07: fixed-watermark raw storage continuations.
 #[tokio::test]
 async fn replay_keeps_its_fixed_watermark_and_rejects_a_replaced_view() {
     let root = tempfile::tempdir().unwrap();

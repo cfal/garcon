@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/execution/permission-modes.ts`.
-
 use garcon_contract::chat_modes::PermissionMode;
 
 pub fn is_manual_bypass_mode(mode: Option<PermissionMode>) -> bool {

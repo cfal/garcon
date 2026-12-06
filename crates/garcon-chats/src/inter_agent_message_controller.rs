@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/inter-agent-message-controller.ts`.
-
 use std::{cell::RefCell, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
@@ -41,7 +39,6 @@ pub struct InterAgentMessageRequest {
 pub enum InterAgentControlOffer {
     Delivered,
     Queued,
-    /// Observes the active turn settling; dropping the waiter does not cancel the turn.
     AfterTurn(LocalBoxFuture<'static, LedgerResult<()>>),
 }
 
@@ -109,7 +106,6 @@ pub struct InterAgentMessageControllerOptions {
 pub struct InterAgentMessageController {
     options: InterAgentMessageControllerOptions,
     attempts: RefCell<IndexMap<String, Vec<Rc<CancellationToken>>>>,
-    // Delivery order survives a turn wait without holding the target's mutation lock.
     deliveries: KeyedLock,
 }
 
@@ -140,7 +136,6 @@ impl InterAgentMessageController {
                 }
             }
         });
-        // The original begins target admission before returning from request.
         if delivery.as_mut().now_or_never().is_none() {
             self.options.tasks.spawn_local(delivery);
         }
@@ -175,7 +170,6 @@ impl InterAgentMessageController {
                             .map(|target| self.deliver_to_target(input, &source, target, signal)),
                     )
                     .await;
-                    // Like Promise.allSettled, this must suspend even if every target is ready.
                     microtask_hop().await;
                     if signal.is_cancelled() {
                         return;

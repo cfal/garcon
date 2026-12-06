@@ -1,5 +1,3 @@
-//! Ports contract/ws-value-parsing.ts.
-
 use garcon_js::{is_safe_integer, trim};
 use serde_json::Value;
 

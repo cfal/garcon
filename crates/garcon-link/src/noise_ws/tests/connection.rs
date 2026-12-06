@@ -1,5 +1,3 @@
-//! Ports `test/connection.test.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -402,7 +400,6 @@ fn enforces_the_record_budget_including_key_confirmation() {
 
 #[test]
 fn unexpected_or_detached_native_frame_types_fail_closed_without_throwing_out_of_the_handler() {
-    // A detached `ArrayBuffer` has no Rust counterpart: bytes are always readable.
     paused(async {
         let socket = NoiseConnection::new(
             false,
@@ -469,7 +466,6 @@ fn a_fragmented_message_has_a_total_deadline_rather_than_a_sliding_deadline() {
             if from != From::Left {
                 return Ok(Some(frame.to_vec()));
             }
-            // The first fragment is delivered; every later one is withheld.
             if kept.replace(true) {
                 return Ok(None);
             }
@@ -653,8 +649,6 @@ fn async_callback_rejection_closes_once_without_leaking_the_rejection_reason() {
     });
 }
 
-/// An authenticated but malicious peer: it holds the secret and a raw engine,
-/// so it can send records the protocol does not allow.
 struct Malicious {
     engine: Rc<RefCell<NoiseCrypto>>,
     socket: Rc<NoiseConnection>,
@@ -675,7 +669,6 @@ impl Malicious {
     }
 }
 
-/// The socket's transport, which answers through the engine instead of a peer.
 struct EngineTransport {
     engine: Rc<RefCell<NoiseCrypto>>,
     handshake: Cell<bool>,

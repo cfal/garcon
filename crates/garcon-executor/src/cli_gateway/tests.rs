@@ -752,7 +752,6 @@ async fn forwards_correlated_question_replies_unchanged_through_both_input_route
     }).await;
 }
 
-// The fixture checks Unix permission bits, not Windows ACLs.
 #[cfg(unix)]
 #[tokio::test]
 async fn existing_shared_readable_directories_retain_their_modes_while_the_socket_is_private() {
@@ -935,7 +934,6 @@ async fn slow_response_drains_keep_slots_after_the_rpc_replies() {
             sockets.spawn_local(serve_http(server, Rc::clone(&gateway), HTTP_TIMEOUTS));
             send(&mut client, "GET /api/v1/chats", &valid, b"").await;
             responses.recv().await.unwrap();
-            // Wait for the first response byte, then leave the bounded pipe full.
             assert_eq!(client.read_u8().await.unwrap(), b'H');
             clients.push(client);
         }

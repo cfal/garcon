@@ -1,5 +1,3 @@
-//! Ports `contract/chat-tag-mutations.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

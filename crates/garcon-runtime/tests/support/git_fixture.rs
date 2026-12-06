@@ -1,5 +1,3 @@
-//! Disposable real repositories, as in the original repository-fixture.js.
-
 use std::path::Path;
 use std::process::Stdio;
 

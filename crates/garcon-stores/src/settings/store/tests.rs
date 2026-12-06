@@ -527,8 +527,6 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
     }
 }
 
-// `setArchived` with a writer that fails after the rename. The plain cases are
-// in `chat_order_state_tests.rs`.
 mod desired_archive_state {
     use garcon_contract::chat_order_contracts::{
         PersistedChatOrderGroup, PersistedChatOrderGroup::*,

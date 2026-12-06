@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/untracked-patch.ts`.
-
 use std::cell::RefCell;
 
 use garcon_interface::resources::ExecutorResult;

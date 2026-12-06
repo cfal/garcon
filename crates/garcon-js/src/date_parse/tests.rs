@@ -72,7 +72,6 @@ fn dates_and_time_zones_match_bun_in_separate_processes() {
 
 #[test]
 fn check_current_zone() {
-    // This entry point runs once per TZ in a fresh process, not through set_var.
     if std::env::var_os("GARCON_DATE_ORACLE").is_none() {
         return;
     }

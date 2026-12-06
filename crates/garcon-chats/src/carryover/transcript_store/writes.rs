@@ -134,7 +134,6 @@ impl CarryOverTranscriptStore {
         let mut compressed_bytes = 0;
         let mut declared_uncompressed_bytes = 0;
         for id in &reachable {
-            // Corrupt roots are still retained and must not prevent collection.
             if let Ok(index) = self.read_index(id).await {
                 for page in &index.pages {
                     compressed_bytes += u128::from(page.compressed_bytes);
@@ -297,7 +296,6 @@ impl PreparedCarryOverSegment {
         if self.released.replace(true) {
             return;
         }
-        // A sweep must retain its original writer roots through the final delete.
         if let Ok(_roots) = self.store.0.root_state_lock.try_lock() {
             self.store.release_count(self.id());
         } else {

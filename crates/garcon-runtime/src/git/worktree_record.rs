@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/worktree-record.ts`.
-
 use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/review-diff-batch.ts`.
-
 use std::cell::RefCell;
 
 use garcon_base::concurrency::{ConcurrencyError, map_with_concurrency_result};
@@ -151,7 +149,6 @@ fn expected_rename_source<'a>(
     document: &RegisteredGitReviewDocument,
     file: &'a RegisteredGitReviewFile,
 ) -> Option<&'a str> {
-    // Only the reviewed facet's status can require a rename source.
     if matches!(document.source, Source::Workbench { .. })
         && matches!(file.change, Change::Workbench { .. })
         && !matches!(expected_status(document, file), "R" | "C")
@@ -526,7 +523,6 @@ pub async fn load_review_diff_batches(
             .await?
             .into_iter();
         for body in validation {
-            // INFALLIBLE: a successful batch emits one body for each eligible input, in order.
             let body = body.unwrap_or_else(|| loaded.next().expect("validated batch body"));
             budget.append(&mut bodies, body);
             if budget.exhausted {

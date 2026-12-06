@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/poster.ts`.
-
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -216,7 +214,6 @@ impl PullRequestReviewPoster {
         };
         drop(gate);
         let request = request.cloned();
-        // A dropped HTTP reply cannot free a posting slot while GitHub may still receive the mutation.
         self.store
             .settlements()
             .spawn_local(async move {
@@ -413,7 +410,6 @@ impl PullRequestReviewPoster {
                 })
                 .await;
         }
-        // Durable admission retains the actor if the outcome becomes unknown.
         let id = run_id.clone();
         let sha = reviewed_sha.to_owned();
         let attempt_actor = actor.clone();

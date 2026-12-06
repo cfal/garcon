@@ -1,6 +1,3 @@
-//! Ports the pure describes of `permissions.test.js`: the decision, the
-//! request, the tool, and the mode mapping.
-
 use crate::support::event;
 use garcon_agent_opencode::agents::opencode::permission_tool_converter::convert_opencode_permission_tool;
 use garcon_agent_opencode::agents::opencode::permissions::{

@@ -107,7 +107,6 @@ impl Fixture {
         let root = workspace.path().to_str().unwrap();
         let factory = Rc::new(RemoteExecutorClientFactory);
         let logger = Rc::new(create_logger("generation-test"));
-        // This executor is deliberately offline: these requests must stop before Git.
         let mut options = WebSocketLinkOptions::new(
             LinkRole::Controller,
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ".into(),

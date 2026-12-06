@@ -318,10 +318,8 @@ pub fn npm_global_prefix_from_command_path(
     real_command_path: &str,
     package_name: &str,
 ) -> Option<String> {
-    static MISE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
-        Regex::new(r"/mise/installs/([^/]+)/[^/]+$").expect("mise path pattern")
-    });
+    static MISE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"/mise/installs/([^/]+)/[^/]+$").expect("mise path pattern"));
     let slash_path = real_command_path.replace('\\', "/");
     let normalized = slash_path.to_lowercase();
     let package_index = normalized.rfind(&format!(
@@ -347,7 +345,6 @@ pub fn npm_global_prefix_from_command_path(
 
 pub fn homebrew_keg_from_command_path(real_command_path: &str) -> Option<HomebrewKeg> {
     static KEG: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: The fixed ECMAScript expression is valid.
         Regex::with_flags(r"^(.*)/(Cellar|Caskroom)/([^/]+)/[^/]+/", "i")
             .expect("Homebrew keg pattern")
     });

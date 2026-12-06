@@ -191,7 +191,6 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
             host.scope.clone(),
             new_id.clone(),
         );
-        // INFALLIBLE: The default activity tail bound is a positive safe integer.
         let activity = create_claude_native_activity_probe(native_sessions.clone())
             .expect("default native activity tail bound");
         let usage_history = create_transcript_usage_history(TranscriptUsageScannerOptions {
@@ -451,7 +450,6 @@ impl AgentAuth for ClaudeAuth {
                 label: String::new(),
             }
         } else {
-            // The auth probe catches binary resolution and spawn failures, unlike login launch.
             match self.config.binary() {
                 Ok(binary) => get_claude_auth_status(binary.as_ref(), None, None).await,
                 Err(_) => ClaudeAuthStatus {
@@ -585,7 +583,6 @@ impl AgentSingleQuery for ClaudeSingleQuery {
             &request.signal,
         )
         .await;
-        // The original yields on endpoint resolution even without an endpoint.
         microtask_hop().await;
         let endpoint = resolved?
             .as_ref()

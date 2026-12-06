@@ -1,5 +1,3 @@
-//! Ports `contract/workspace-layout.ts`.
-
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};
 

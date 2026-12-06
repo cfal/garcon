@@ -252,8 +252,6 @@ async fn due_schedules_dispatch_through_the_composed_commands_under_the_real_cro
                 }
                 Err(AgentScheduleError::Failed(error)) => panic!("{error}"),
             };
-            // An agent outside the directory cannot certify its policy, so the
-            // schedule keeps the chat selection and the prompt as written.
             assert_eq!(
                 created.target,
                 ScheduledPromptTarget::ExistingChat(ExistingChatScheduledPromptTarget {
@@ -360,7 +358,6 @@ async fn drain_awaits_a_dispatch_the_composed_cron_left_running() {
         .run_until(async {
             let started = Instant::now();
             cron_drain_phase(started, "initializing fixture");
-            // Persistence has its own fixture hang guard, not part of the drain bound.
             let fixture = tokio::time::timeout(FIXTURE_IO_HANG_GUARD, async {
                 let mut fixture = fixture().await;
                 start_held_dispatch(&mut fixture, started).await;
@@ -415,7 +412,6 @@ async fn start_held_dispatch(fixture: &mut Fixture, started: Instant) {
 }
 
 async fn drain_held_dispatch(fixture: &Fixture, started: Instant) {
-    // The callback holds the dispatch when the timers stop.
     fixture.scheduled.stop();
     cron_drain_phase(started, "stopped timers");
     let mut drain = Box::pin(fixture.scheduled.drain());

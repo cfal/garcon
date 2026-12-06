@@ -1,41 +1,12 @@
-//! `Bun.which`: the path of an executable on the PATH the process started with.
-//!
-//! No TypeScript file is ported here. The original calls the Bun API directly
-//! to learn whether a provider CLI is installed and where (`Bun.which
-//! ('opencode')`, and the same for every other CLI), so the lookup lives once
-//! here for every integration. The behavior is the one Bun 1.4.3 showed on
-//! generated PATH layouts on Linux as an unprivileged user;
-//! `tests/integration/which_oracle.rs` replays those layouts against this module.
-//!
-//! - A name without a separator is searched on PATH, split at `:`, in order.
-//!   An empty segment is skipped; it does not stand for the working directory.
-//!   A relative segment is joined to the working directory as it is, without
-//!   normalizing `.` or `..`, and the answer keeps that form.
-//! - A name with a separator is not searched: it is checked as given, after a
-//!   leading `//` loses one slash, and a relative one is joined to the working
-//!   directory without its leading `./`.
-//! - A candidate matches when it is a regular file whose owner execute bit is
-//!   set; no other permission bit is consulted. Directories, FIFOs, device
-//!   nodes, and files without that bit are skipped, and the search goes on.
-//! - `Bun.which` reads PATH from the environment the process started with and
-//!   ignores a PATH changed later through `process.env`. A worker never
-//!   changes its environment, so the live PATH is that one.
-//! - Windows is compile-checked only: Bun.which was not probed there.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// `Bun.which(name)`: the path of the first executable `name` on the live
-/// PATH, or `None`.
 pub fn which(name: &OsStr) -> Option<PathBuf> {
     let path = std::env::var_os("PATH");
-    // A deleted working directory leaves nothing to join a relative entry to.
     let cwd = std::env::current_dir().unwrap_or_default();
     which_in(name, path.as_deref(), &cwd)
 }
 
-/// `Bun.which(name)` on the given PATH and working directory, for callers and
-/// tests that supply them.
 pub fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
     platform::which_in(name, path, cwd)
 }
@@ -90,7 +61,6 @@ mod platform {
         None
     }
 
-    // Two components joined by one slash, whether or not the first ends with one.
     fn join(left: &[u8], right: &[u8]) -> Vec<u8> {
         let mut joined = Vec::with_capacity(left.len() + 1 + right.len());
         joined.extend_from_slice(left);
@@ -102,7 +72,6 @@ mod platform {
     }
 
     fn executable(path: &Path) -> bool {
-        // `metadata` follows symlinks, as the original's check does.
         std::fs::metadata(path)
             .is_ok_and(|metadata| metadata.is_file() && metadata.mode() & OWNER_EXECUTE != 0)
     }
@@ -114,9 +83,6 @@ mod platform {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
 
-    // Bun.which was not probed on Windows. This follows the lookup Windows
-    // commands get: PATH is split at `;`, a name without an extension is
-    // tried with each of PATHEXT, and any regular file is a match.
     const DEFAULT_PATH_EXT: &[&str] = &[".com", ".exe", ".bat", ".cmd"];
 
     pub fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
@@ -208,9 +174,6 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("the mode");
     }
 
-    // `first` holds an executable `tool`, a `tool`-like directory, a `silent`
-    // file with every bit but the owner's, and a `both` file that is not
-    // executable; `second` holds `tool` and an executable `both`.
     fn layout() -> Layout {
         let root = tempfile::tempdir().expect("a temporary directory");
         let (first, second) = (root.path().join("first"), root.path().join("second"));
@@ -266,12 +229,10 @@ mod tests {
             lookup("tool", Some(&format!("{second}:{first}")), root),
             Some(PathBuf::from(format!("{second}/tool")))
         );
-        // A file without the owner execute bit is passed over for a later match.
         assert_eq!(
             lookup("both", Some(&path), root),
             Some(PathBuf::from(format!("{second}/both")))
         );
-        // Only the owner execute bit counts, whichever other bits are set.
         fs::set_permissions(
             Path::new(first).join("silent"),
             fs::Permissions::from_mode(0o100),
@@ -281,7 +242,6 @@ mod tests {
             lookup("silent", Some(&path), root),
             Some(PathBuf::from(format!("{first}/silent")))
         );
-        // Without PATH a plain name is not searched.
         assert_eq!(lookup("tool", None, root), None);
         assert_eq!(lookup("tool", Some(""), root), None);
     }
@@ -322,7 +282,6 @@ mod tests {
                 "{entry}"
             );
         }
-        // A relative entry is joined to the working directory the caller names.
         assert_eq!(
             lookup("tool", Some("."), first),
             Some(PathBuf::from(format!("{first}/./tool")))
@@ -384,7 +343,6 @@ mod tests {
                 "{name}"
             );
         }
-        // A leading `//` loses one slash, and each further slash stays.
         assert_eq!(
             lookup(&format!("/{first}/tool"), None, root),
             Some(PathBuf::from(format!("{first}/tool")))

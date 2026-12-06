@@ -1,5 +1,3 @@
-//! The SQL text is checked on open against `sqlite_schema`.
-
 pub(super) const TICKET_SCHEMA_V1: &[&str] = &[
     "CREATE TABLE ticket_meta (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

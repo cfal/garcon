@@ -1,10 +1,5 @@
-//! Ports `contract/executor-path.ts`.
-
-/// An executor path. Executor paths use forward slashes; POSIX filename
-/// backslashes remain literal.
 pub type ExecutorPath = String;
 
-/// Whether `candidate` is `root` itself or lies below it.
 pub fn is_within_executor_path(root: &str, candidate: &str) -> bool {
     if candidate == root {
         return true;
@@ -34,7 +29,6 @@ mod tests {
         assert!(!is_within_executor_path("/work", "/worker"));
         assert!(!is_within_executor_path("/work", "/other/work"));
         assert!(!is_within_executor_path("/work/src", "/work"));
-        // A backslash is an ordinary character, not a separator.
         assert!(is_within_executor_path("/work", "/work/src\\a"));
         assert!(!is_within_executor_path("/work", "/work\\src"));
     }

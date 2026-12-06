@@ -94,7 +94,6 @@ fn worker() -> Worker {
             }),
             Request::Panic => panic!("synthetic worker failure"),
             Request::ArmJobFault => {
-                // Stays armed on this worker thread for the next job it takes.
                 std::mem::forget(test_fault::arm_once("task_worker.job"));
                 Ok((thread::current().id(), items))
             }
@@ -126,7 +125,6 @@ fn held_worker() -> HeldWorker {
                     .unwrap()
                     .send((thread::current().id(), token.clone()))
                     .unwrap();
-                // Deliberately ignores cancellation to exercise the retirement fence.
                 resume.lock().unwrap().recv_timeout(LIMIT).unwrap();
                 return Ok((thread::current().id(), vec!["retired result".into()]));
             }

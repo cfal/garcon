@@ -1,5 +1,3 @@
-//! Covers the instance-pin case in legacy/server/remote/__tests__/reconnect-hold.test.ts.
-
 use garcon_interface::execution_runtime::ExecutorServices;
 use garcon_link::{
     message_session::{SessionError, SessionSocket},

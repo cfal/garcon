@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/agent-cli-updates.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;

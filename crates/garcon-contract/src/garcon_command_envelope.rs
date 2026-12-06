@@ -1,5 +1,3 @@
-//! Ports `contract/garcon-command-envelope.ts`.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -291,7 +289,6 @@ fn scan_boundary(content: &[u16], start: f64, end: f64) -> Option<Boundary> {
         if !literal_prompt && ascii_starts_at(content, next, "<!") {
             break;
         }
-        // INFALLIBLE: the scan starts with one command and stops when a pop empties the stack.
         if let Some(close_end) =
             closing_end(content, next, *nesting.last().expect("nonempty nesting"))
             && close_end <= end_floor
@@ -312,7 +309,6 @@ fn scan_boundary(content: &[u16], start: f64, end: f64) -> Option<Boundary> {
             if literal_prompt {
                 break;
             }
-            // Native bodies keep their boundaries without shielding a later prompt closer.
             complete_framing = false;
         }
         let nested = command_at(content, next as f64);

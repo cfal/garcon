@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/log-records.ts`.
-
 use super::git_domain_error::GitDomainError;
 
 pub fn nul_records<'a>(

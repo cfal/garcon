@@ -1,5 +1,3 @@
-//! Ports `contract/chat-handoff-artifact-contracts.ts`.
-
 use garcon_js::{
     clock::to_iso_string, date_parse::date_parse, is_safe_integer, json::as_number, utf16,
 };

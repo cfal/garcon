@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/file-protocol.ts`.
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{error_codes::ErrorCode, file_contracts::MAX_FILE_VIEW_BYTES};
@@ -12,7 +10,6 @@ pub fn decode_file_data(value: &Value) -> Result<Vec<u8>, DomainError> {
         return Err(file_too_large());
     }
     let Ok(bytes) = STANDARD.decode(value) else {
-        // Buffer.from counts even noncanonical digits before checking the limit.
         let digits = value
             .bytes()
             .take_while(|&byte| byte != b'=')

@@ -1,5 +1,3 @@
-//! Controller-only binary (ADR-023 and ADR-030).
-
 use garcon_controller::server;
 
 #[cfg(target_env = "musl")]

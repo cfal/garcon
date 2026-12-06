@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/generation-effective.ts`.
-
 use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agents::{AgentGeneration, is_agent_id},

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/chat-search-routes.ts`.
-
 use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 
 use async_trait::async_trait;
@@ -125,7 +123,6 @@ pub fn parse_search_request(body: &Value) -> Result<NormalizedChatSearchRequest,
             "search must contain at most {CHAT_SEARCH_MAX_WORDS} words"
         )));
     }
-    // INFALLIBLE: a compiled query contains only strings, constants, and arrays of clauses.
     let compiled_bytes = serde_json::to_vec(&compiled)
         .expect("serializable search query")
         .len();
@@ -386,7 +383,6 @@ impl ChatSearchRouteDeps {
                     ));
                 }
                 if signal.is_cancelled() && is_abort_error(error.as_ref()) {
-                    // INFALLIBLE: 499 is a valid HTTP status code.
                     return Ok(crate::http_route::response(
                         StatusCode::from_u16(499).expect("client closed status"),
                         None,

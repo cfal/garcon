@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/chat-snapshot.ts`.
-
 use std::{error::Error, ops::Deref, rc::Rc};
 
 use garcon_base::{

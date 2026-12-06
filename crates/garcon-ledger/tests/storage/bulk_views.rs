@@ -318,7 +318,6 @@ async fn staged_cutover_and_storage_match_bun_in_both_directions() {
     assert_eq!(read_current(root), original);
 }
 
-// The Bun test names this case TLV5-L02.05-STORE-UNIT-01; the CTS catalogs it under L08.02.
 #[tokio::test]
 async fn tlv5_l08_02_store_unit_01_atomically_deletes_the_replaced_view_when_promoting_staging() {
     let temp = tempfile::tempdir().unwrap();

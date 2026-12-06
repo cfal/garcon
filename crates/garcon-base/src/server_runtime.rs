@@ -1,5 +1,3 @@
-//! Listener URLs and controller readiness logging.
-
 use garcon_js::number_to_string;
 
 use crate::log::Logger;

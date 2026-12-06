@@ -1,7 +1,3 @@
-//! Ports `legacy/server/controller/settings/__tests__/derived-chat-name.test.js`. It
-//! lives here because the store takes the title resolver as a parameter and
-//! `garcon-chats` owns the resolver the controller passes.
-
 use std::{cell::RefCell, collections::HashMap, path::Path, rc::Rc};
 
 use garcon_chats::chat_title::resolve_chat_title;
@@ -14,7 +10,6 @@ const THIRD: &str = "1000000000000003";
 const FOURTH: &str = "1000000000000004";
 const FIFTH: &str = "1000000000000005";
 
-/// The original's `chatIds` registry and `firstMessages` metadata.
 struct Names {
     settings: Rc<SettingsStore>,
     chat_ids: RefCell<Vec<ChatId>>,

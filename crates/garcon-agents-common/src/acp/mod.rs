@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/acp/`: the runtime shared by the ACP integrations.
-
 pub mod agent_runtime;
 pub mod client;
 pub mod config_options;
@@ -18,7 +16,6 @@ pub mod single_query;
 pub mod transport;
 pub mod turn_prompts;
 
-/// JavaScript semantics of the JSON values the ACP modules read.
 mod json_values;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

@@ -1,11 +1,9 @@
-//! Ports `contract/gh.ts`.
 use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{GitCall, GitReviewFilePatchBody, GitReviewFileSummary};
 
-/// The GitHub host a repository lives on and its `owner/name`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhRepositoryIdentity {
@@ -13,7 +11,6 @@ pub struct GhRepositoryIdentity {
     pub name_with_owner: String,
 }
 
-/// A GitHub account, by the ID GitHub reports and its login.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhActorIdentity {
@@ -81,7 +78,6 @@ gh_methods! {
     MinimizePullRequestComment, "minimizePullRequestComment", "gh.minimizePullRequestComment", MinimizePullRequestCommentRequest, PullRequestCommentMinimized;
 }
 
-/// The GitHub calls that change something on GitHub.
 pub const GH_MUTATIONS: &[GhMethod] = &[
     GhMethod::CreatePullRequestComment,
     GhMethod::MinimizePullRequestComment,
@@ -91,7 +87,6 @@ pub fn is_gh_mutation(method: GhMethod) -> bool {
     GH_MUTATIONS.contains(&method)
 }
 
-// GitHub rejects issue comments longer than this many characters.
 pub const GH_COMMENT_BODY_MAX_LENGTH: usize = 65_536;
 pub const GH_COMMENT_MARKER_MAX_LENGTH: usize = 256;
 pub const GH_COMMENT_ID_MAX_LENGTH: usize = 256;

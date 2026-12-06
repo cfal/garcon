@@ -1,5 +1,3 @@
-//! Process counterparts to integration-tests/tests/server/execution-worker-process.test.ts.
-
 use std::{
     cell::RefCell, os::unix::process::ExitStatusExt, path::Path, process::Stdio, rc::Rc,
     time::Duration,

@@ -1,5 +1,3 @@
-//! The shared HTTP client for provider requests.
-
 use std::env;
 use std::error::Error;
 use std::future::Future;
@@ -53,7 +51,6 @@ fn closed_connection(error: reqwest::Error) -> ProviderHttpError {
     }
 }
 
-/// Formats an interrupted stream, preserving unrelated body-decoding failures.
 pub fn interrupted_body_error(error: reqwest::Error) -> Box<dyn Error> {
     if socket_error_kinds(&error).any(|kind| {
         matches!(
@@ -153,7 +150,6 @@ fn create_client(
         .build()?)
 }
 
-/// Sends a request with the shared provider policy, leaving the response body unread.
 pub async fn send(
     method: Method,
     url: &str,
@@ -192,7 +188,6 @@ pub async fn post_json(
     .await
 }
 
-/// Fetches public metadata without credentials and permits redirects across origins.
 pub async fn get_public_metadata(
     url: &str,
     accept: Option<&str>,

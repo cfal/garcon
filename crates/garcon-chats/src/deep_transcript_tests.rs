@@ -53,7 +53,6 @@ fn deep_row(tool_use: bool) -> StoredLedgerRow {
             r#"{"type":"image","data":"synthetic-image-bytes"}"#,
         )
     };
-    // The ledger envelope, message, and leaf object consume three levels.
     let depth = json::MAX_JSON_DEPTH - 3;
     let nested = format!(
         "{}{leaf}{}",

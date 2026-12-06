@@ -1,5 +1,3 @@
-//! Browser framing and client-facing outbound buffering.
-
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::io;
@@ -122,8 +120,6 @@ impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
         }
         if socket.read_batch == ReadBatch::HasFrame && buf.remaining() > 0 {
             socket.read_batch = ReadBatch::Ready;
-            // A real I/O wait already returns to the runtime. Only hold bytes
-            // from an immediately ready read, before the codec can process them.
             let mut storage = [MaybeUninit::uninit(); READ_AHEAD_LIMIT];
             let mut next = ReadBuf::uninit(&mut storage[..buf.remaining().min(READ_AHEAD_LIMIT)]);
             std::task::ready!(Pin::new(&mut socket.socket).poll_read(cx, &mut next))?;
@@ -154,8 +150,6 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ClientSocket<S> {
     }
 
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        // The codec hands off encoded bytes synchronously; the socket loop
-        // flushes staged bytes independently of reads and the codec.
         Poll::Ready(Ok(()))
     }
 
@@ -181,7 +175,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             read_batch: ReadBatch::Ready,
             next_read: Bytes::new(),
         }));
-        // The inflater checks an exclusive boundary; the shared Bun limit is inclusive.
         let limit = shared_message_limit.saturating_add(1);
         let options = Options::default()
             .with_limits(limit, limit)
@@ -227,14 +220,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             self.socket.borrow_mut().read_batch = ReadBatch::HasFrame;
             match frame.opcode() {
                 OpCode::Ping => {
-                    // The codec stages the owed pong when the sink is driven.
                     if let Poll::Ready(Err(error)) = Pin::new(&mut *codec).poll_ready(cx) {
                         return Poll::Ready(Err(error));
                     }
                 }
                 OpCode::Close => {
-                    // Stages the protocol's own close acknowledgement, without
-                    // waiting for more input after the application retires it.
                     let _ = codec.poll_next_frame(cx);
                     self.state.set(SocketState::Closing);
                 }

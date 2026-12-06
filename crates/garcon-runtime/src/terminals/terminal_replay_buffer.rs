@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/terminals/terminal-replay-buffer.ts`.
-
 use std::collections::VecDeque;
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};

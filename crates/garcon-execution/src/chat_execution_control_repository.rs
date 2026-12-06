@@ -1,5 +1,3 @@
-//! Ports the process-local controller repository; it has no persistence API.
-
 use std::{cell::RefCell, collections::HashMap};
 
 use crate::control_state::{

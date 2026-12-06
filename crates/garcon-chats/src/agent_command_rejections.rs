@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-command-rejections.ts`.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -75,7 +73,6 @@ impl AgentCommandRejections {
                         created_at: to_iso_string(context.clock.now_ms())?,
                         receipt: None,
                     };
-                    // A late steer may be acknowledged without being sampled before the turn ends.
                     context
                         .execution
                         .queue_server_control_input(&source.chat_id, input, &signal)

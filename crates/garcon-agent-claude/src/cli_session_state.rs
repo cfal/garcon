@@ -133,8 +133,6 @@ fn settle_claude_provider_idle(
         (handlers.retire)(session);
         return;
     }
-    // Provider idle and the task count distinguish turn boundaries from run completion.
-    // https://github.com/anthropics/claude-agent-sdk-python/blob/f7529348747235da34af3ed202251228ff31db08/src/claude_agent_sdk/_internal/query.py#L870-L907
     if protocol.background_continuation_pending()
         && !protocol.abort_requested()
         && session.background_task_count.get() > 0

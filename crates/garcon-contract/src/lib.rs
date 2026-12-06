@@ -1,7 +1,3 @@
-//! Contracts shared by the server, worker, CLI, and web client (ADR-018).
-//!
-//! Ports `contract/`, one module per TypeScript file with the same name.
-
 pub mod agent_auth;
 pub mod agent_cli_update;
 pub mod agent_execution;

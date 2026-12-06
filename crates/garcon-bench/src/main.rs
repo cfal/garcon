@@ -1,12 +1,3 @@
-//! Load generator for comparing the native Garcon server with the TypeScript
-//! original. Each worker holds one keep-alive connection and issues requests
-//! back to back for the run's duration; latencies go into one histogram. The
-//! result is one JSON object on stdout. See docs/rust/BENCHMARKS.md.
-//!
-//! Usage:
-//!   garcon-bench http <url> [--header 'Name: value']... [--concurrency N] [--seconds S] [--warmup S]
-//!   garcon-bench ws <url> [--protocol P]... [--concurrency N] [--seconds S] [--warmup S]
-
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -117,7 +108,6 @@ async fn http_worker(options: &Options, measure_from: Instant, end: Instant) -> 
         .unwrap_or("/")
         .to_string();
     while Instant::now() < end {
-        // INFALLIBLE: path and authority come from the parsed HTTP URI.
         let mut request = Request::get(path.as_str())
             .header(hyper::header::HOST, authority.as_str())
             .body(Empty::<Bytes>::new())
@@ -201,7 +191,6 @@ async fn ws_worker(
             result.errors += 1;
             break;
         }
-        // Skips broadcasts until the reply to this ping arrives.
         let mut replied = false;
         while let Some(Ok(message)) = socket.next().await {
             if let Message::Text(text) = message
@@ -253,7 +242,6 @@ async fn main() {
     eprintln!("sample-start");
     tokio::time::sleep_until(end.into()).await;
     eprintln!("sample-end");
-    // INFALLIBLE: three significant digits are within the supported range of zero to five.
     let mut histogram = Histogram::<u64>::new(3).expect("three significant figures are supported");
     let (mut errors, mut bytes) = (0, 0);
     for worker in workers {

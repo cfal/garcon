@@ -1,5 +1,3 @@
-//! Native counterparts to terminals-rpc.test.js and terminal-pressure.test.js.
-
 #![cfg(unix)]
 
 use crate::{remote_fault_test, support::remote_faults};

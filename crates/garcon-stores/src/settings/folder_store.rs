@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/folder-store.ts` on the shared settings write lock.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;

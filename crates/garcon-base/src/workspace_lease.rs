@@ -76,7 +76,6 @@ pub struct WorkspaceLeaseOptions {
     pub stale_ms: Option<u64>,
     pub update_ms: Option<u64>,
     pub retries: Option<usize>,
-    /// Exits the process on a lost lease unless a caller supplies a handler.
     pub on_compromised: Option<Box<dyn FnOnce(WorkspaceLeaseCompromised)>>,
 }
 
@@ -95,7 +94,6 @@ impl WorkspaceLease {
         let Some(heartbeat) = pending.as_mut() else {
             return Ok(());
         };
-        // Waiting by reference retains the join if the releasing caller is dropped.
         let result = heartbeat.await;
         *pending = None;
         result?
@@ -131,7 +129,6 @@ impl LeaseOwnership {
     }
 
     fn claim_release(&self) -> bool {
-        // Drop and the heartbeat can race. Only one may touch the lock path.
         self.0
             .compare_exchange(
                 Ownership::Held as u8,
@@ -148,7 +145,6 @@ impl LeaseOwnership {
     }
 }
 
-/// Acquires and refreshes the lock on the current executor's `LocalSet`.
 pub async fn acquire_workspace_lease(
     workspace_dir: impl AsRef<Path>,
     options: WorkspaceLeaseOptions,
@@ -191,7 +187,6 @@ async fn acquire(
             }
         }
         let Some(delay) = delays.next() else {
-            // INFALLIBLE: Every unsuccessful acquisition records at least one error.
             let (_, cause) = most_frequent.expect("attempted lock acquisition");
             return Err(WorkspaceInUseError {
                 workspace_dir,
@@ -410,7 +405,6 @@ async fn run_heartbeat(
         if let Some(cause) = cause {
             ownership.mark_compromised();
             if let Some(on_compromised) = on_compromised {
-                // The callback must not unwind from a guard during task disposal.
                 if let Err(report) = contain_sync("workspace_lease.on_compromised", || {
                     on_compromised(WorkspaceLeaseCompromised { cause });
                 }) {
@@ -431,14 +425,12 @@ async fn run_heartbeat(
         Ok(Err(HeartbeatError::Compromised(error))) => {
             cause.set(Some(error));
             on_exit.run_now();
-            // Existing behavior for explicit lock loss without a shutdown owner.
             if exit_without_handler {
                 std::process::exit(1);
             }
             Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
         }
         Err(report) => {
-            // A handler may end the process, so the report is written first.
             report.log(&panic_logger("workspace-lease"), "Heartbeat panicked");
             on_exit.run_now();
             if exit_without_handler && ownership.is(Ownership::Compromised) {
@@ -474,8 +466,6 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
             () = time::sleep_until(next_update) => {}
         }
         test_fault::maybe_panic("workspace_lease.heartbeat");
-        // Updates the observed directory, even if dropping the lease removes
-        // its path while the filesystem operation is in flight.
         let current = async {
             let directory = open_lock_directory(&path).await?;
             let mtime = directory.metadata().await?.modified().map(epoch_millis)?;
@@ -770,7 +760,6 @@ mod tests {
             )
             .await
             .unwrap();
-            // Lets the heartbeat start and wait for its first update.
             time::sleep(Duration::from_millis(20)).await;
             lease
         });
@@ -804,7 +793,6 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                // A file inside the lock directory makes its removal fail.
                 std::fs::write(
                     lease
                         .workspace_dir

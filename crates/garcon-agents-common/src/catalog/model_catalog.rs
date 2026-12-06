@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/catalog/model-catalog.ts`.
-
 use std::collections::HashSet;
 use std::rc::Rc;
 

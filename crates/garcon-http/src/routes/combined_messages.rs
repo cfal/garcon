@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/combined-messages.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::http_error::json_error;

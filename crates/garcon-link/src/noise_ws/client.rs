@@ -1,5 +1,3 @@
-//! Ports `@cfal/noise-ws/src/client.ts`: the dialing adapter.
-
 use std::rc::Rc;
 
 use garcon_base::executor_connection_url::{
@@ -20,7 +18,6 @@ use super::options::{NoiseLimits, NoiseOptions};
 use super::tls::{ClientTls, TlsSetup};
 use super::websocket::{Side, WebSocketTransport, frame_limit};
 
-/// `Pick<Bun.TLSOptions, 'ca'>`: an authority bundle in place of the bundled roots.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoiseTlsOptions {
     pub ca: Option<Vec<u8>>,
@@ -35,7 +32,6 @@ pub struct NoiseClientOptions {
     pub on_error: Option<ErrorHandler>,
     pub on_close: Option<CloseHandler>,
     pub tls: Option<NoiseTlsOptions>,
-    /// Opt-in for an unverified outer TLS layer. Noise authentication remains mandatory.
     pub allow_unverified_tls: bool,
     pub signal: Option<CancellationToken>,
 }
@@ -87,7 +83,6 @@ pub fn connect_noise_web_socket(
         connection.fail(NoiseErrorCode::Closed);
         return Ok(connection);
     }
-    // `addEventListener('abort')`, removed at the connection's finish.
     if let Some(signal) = signal.clone() {
         let listening = Rc::clone(&connection);
         spawn_local(async move {
@@ -105,7 +100,6 @@ pub fn connect_noise_web_socket(
         let connection = Rc::clone(&connection);
         async move {
             let stream = tokio::select! {
-                // `socket.terminate()` on a socket that is still connecting.
                 _ = connection.closed() => return,
                 stream = dial(&url, move || tls.connector()) => match stream {
                     Err(()) => {
@@ -124,12 +118,10 @@ pub fn connect_noise_web_socket(
 
 type DialStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// The `error` event: every failure to open the socket, whatever its reason.
 async fn dial(
     address: &Url,
     make_connector: impl FnOnce() -> Result<Connector, TlsSetup> + Send + 'static,
 ) -> Result<DialStream, ()> {
-    // A cold TLS config walks the system trust directories.
     let connector = if address.scheme() == "wss" {
         Some(
             spawn_blocking(make_connector)
@@ -140,8 +132,6 @@ async fn dial(
     } else {
         None
     };
-    // Nagle's algorithm stays off, as it is on the sockets the front door took
-    // over from Bun (ADR-009): a small frame must not wait for an acknowledgement.
     connect_async_tls_with_config(address.as_str(), Some(frame_limit()), true, connector)
         .await
         .map(|(stream, _response)| stream)

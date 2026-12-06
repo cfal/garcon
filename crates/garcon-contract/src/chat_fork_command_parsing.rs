@@ -1,5 +1,3 @@
-//! Ports `contract/chat-fork-command-parsing.ts`.
-
 use serde_json::{Map, Value};
 
 use crate::{

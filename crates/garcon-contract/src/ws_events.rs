@@ -1,5 +1,3 @@
-//! Ports `contract/ws-events.ts`.
-
 #[cfg(test)]
 mod tests;
 
@@ -588,7 +586,6 @@ impl TranscriptSearchStatusMessage {
     }
 
     fn from_wire(value: &Value) -> Option<Self> {
-        // The original wraps the validated object without rebuilding its keys.
         Some(Self {
             status: is_transcript_search_status_v1(value)?,
             original: Some(Opaque::from(value.clone())),

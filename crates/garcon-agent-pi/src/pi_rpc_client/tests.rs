@@ -45,7 +45,6 @@ async fn arms_the_response_timeout_as_the_write_settles() {
             tokio::pin!(writer);
             assert!(futures::poll!(&mut writer).is_pending());
 
-            // Advances the clock before the timeout task first polls.
             advance(Duration::from_secs(1)).await;
             let failure = timeout(Duration::from_millis(250), receiver).await;
             assert_eq!(

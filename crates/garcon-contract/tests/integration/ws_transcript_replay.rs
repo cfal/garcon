@@ -1,5 +1,3 @@
-//! Ports the replay response cases from `contract/__tests__/ws-transcript-replay.test.js`.
-
 use garcon_contract::ws_events::{ServerWsMessage, parse_server_ws_message};
 use serde_json::{Value, json};
 

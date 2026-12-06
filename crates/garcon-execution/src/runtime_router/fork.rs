@@ -1,5 +1,3 @@
-//! Forks and discards native sessions only on the captured executor instance.
-
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -152,7 +150,6 @@ impl ScopedForkSessions {
                     endpoint: config.endpoint,
                     signal: signal.clone(),
                     source: source_reference,
-                    // A point without native identity must not fork the tip.
                     provider_meta: request.point.map(|point| {
                         point
                             .provider_meta

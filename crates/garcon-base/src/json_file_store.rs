@@ -238,7 +238,6 @@ async fn write_candidate(
     let _ = mode;
     let mut file = options.open(temporary_path).await?;
     file.write_all(payload).await?;
-    // Tokio's file sync waits for a buffered write but does not surface its error.
     file.flush().await?;
     file.sync_all().await?;
     drop(file);
@@ -313,7 +312,6 @@ pub mod testing {
         _scope: Subscription,
     }
 
-    /// Holds one matching rename until the test supplies its result.
     pub fn hold_rename(file: &Path, skip: usize) -> RenameGate {
         let (entered, reached) = oneshot::channel();
         let (release, released) = oneshot::channel();
@@ -365,7 +363,6 @@ pub mod testing {
         Ok(())
     }
 
-    /// Fails directory syncs at this path on the current test runtime until dropped.
     pub fn fail_directory_sync(directory: &Path) -> Subscription {
         let path = directory.to_owned();
         assert!(FAILED_SYNCS.with_borrow_mut(|paths| paths.insert(path.clone())));

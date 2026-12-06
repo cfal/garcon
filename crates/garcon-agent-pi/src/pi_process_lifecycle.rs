@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-process-lifecycle.ts`.
-
 use std::cell::Cell;
 use std::io;
 use std::process::ExitStatus;
@@ -111,7 +109,6 @@ pub async fn terminate_pi_process(process: &PiProcess) -> ExecutorResult<()> {
 }
 
 async fn wait_for_exit(mut exited: watch::Receiver<Option<i32>>, timeout_ms: u64) -> bool {
-    // Failure to observe exit also ends the wait, like a rejected exited promise.
     tokio::time::timeout(
         Duration::from_millis(timeout_ms),
         exited.wait_for(|code| code.is_some()),

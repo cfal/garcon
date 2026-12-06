@@ -254,7 +254,6 @@ impl AuthService {
         }
         let _changing = Changing(&self.changing);
         let value = read.await;
-        // Bun keeps the credential guard across even a synchronous rejection from the reader.
         microtask_hop().await;
         let value = value?;
         let (current_password, replacement) = match operation {

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chat-boards/store.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},

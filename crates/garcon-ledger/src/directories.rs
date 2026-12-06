@@ -59,7 +59,6 @@ pub(crate) fn private_directory_builder() -> fs::DirBuilder {
 fn realpath(path: &str) -> io::Result<String> {
     #[cfg(target_os = "linux")]
     if path.contains('\\') {
-        // Bun 1.4.3 rejects backslashes in realpath input on Linux.
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             format!("ENOENT: no such file or directory, lstat '{path}'"),
@@ -91,7 +90,6 @@ pub(crate) fn chmod(path: &str, mode: u32) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     {
-        // Node ignores the group and other bits on Windows.
         let mut permissions = fs::metadata(path)?.permissions();
         permissions.set_readonly(mode & 0o200 == 0);
         fs::set_permissions(path, permissions)

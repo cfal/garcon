@@ -283,7 +283,6 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 
                     .logger
                     .warn(&format!("Executor link failed: {} {failure:?}", entry.id));
             }
-            // An unidentified handshake cannot explain the loss of an established primary.
             let availability = entry.remote_availability();
             let unclassified_offline = failure.lane.is_none()
                 && availability == Some(ExecutorAvailability::Offline)

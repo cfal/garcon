@@ -1,6 +1,3 @@
-//! Ports the workflow, comment and relationship tests of
-//! `legacy/server/controller/tickets/__tests__/{service,comments,relationships}.test.js`.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -79,7 +76,6 @@ fn options(
     }
 }
 
-/// The original's `ticketFixture()`: one store, two declared chats and the local principal.
 struct Fixture {
     root: tempfile::TempDir,
     tickets: TicketService,
@@ -548,7 +544,6 @@ fn related_links_are_undirected_and_may_form_cycles_never_self_links() {
     let before = fixture.invalidations.borrow().len();
     fixture.link(&b.id, &a.id, "related", "link").unwrap();
     assert_eq!(fixture.invalidations.borrow().len(), before);
-    // A related link is stored once, from the lower number to the higher one, whichever side asked.
     let related = |id: &str| {
         let mut links: Vec<_> = fixture
             .tickets

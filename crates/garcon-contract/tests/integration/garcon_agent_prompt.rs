@@ -1,6 +1,3 @@
-//! Ports `contract/__tests__/garcon-agent-prompt.test.js`. Each title that the
-//! original renders per prompt family is one test per family here.
-
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::garcon_command_envelope::{GARCON_ENVELOPE_COMMANDS, GarconEnvelopeCommand};
 use garcon_contract::garcon_command_rejection::{

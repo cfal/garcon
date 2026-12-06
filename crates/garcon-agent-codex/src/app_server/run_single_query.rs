@@ -46,7 +46,6 @@ pub async fn run_single_query(
         timeout_ms: timeout_ms.as_ref(),
     };
     with_single_query_control(control, |signal| async move {
-        // Cancellation can drop the wait before the temporary files are removed.
         tokio::task::spawn_local(async move {
             run_query_in_directory(prompt, options, signal.token().clone()).await
         })
@@ -116,7 +115,6 @@ fn exec_args(
         "exec".into(),
         "--ephemeral".into(),
         "--skip-git-repo-check".into(),
-        // Background queries can receive archived transcript text and never need workspace writes.
         "--sandbox".into(),
         "read-only".into(),
         "--cd".into(),

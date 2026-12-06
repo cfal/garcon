@@ -1,7 +1,3 @@
-//! Response compression for controller routes. Ports the compression
-//! half of `legacy/server/controller/lib/http-compression.ts`; rules and their order
-//! match the original so recorded headers replay exactly.
-
 use std::io::{Read, Write};
 
 use bytes::Bytes;
@@ -19,8 +15,6 @@ use crate::file_response::{FileResponseBody, HttpResponseBody, buffered_body};
 const MIN_COMPRESSED_BYTES: usize = 1024;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// Preference order for equal-quality encodings; Brotli is intentionally
-/// unsupported, as in the original.
 const ENCODING_PREFERENCE: [Encoding; 3] = [Encoding::Gzip, Encoding::Zstd, Encoding::Deflate];
 
 const SKIP_MIME_TYPES: [&str; 10] = [
@@ -54,7 +48,6 @@ impl Encoding {
         }
     }
 
-    /// The encoding a `Content-Encoding` value names, if it is one of ours.
     pub fn from_token(token: &str) -> Option<Self> {
         ENCODING_PREFERENCE
             .into_iter()
@@ -69,7 +62,6 @@ impl Encoding {
                 encoder.write_all(input)?;
                 encoder.finish()
             }
-            // HTTP `deflate` is the zlib format, as Web CompressionStream emits.
             Encoding::Deflate => {
                 let mut encoder =
                     flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
@@ -92,15 +84,12 @@ impl Encoding {
     }
 }
 
-/// A response whose whole body is in memory, before range selection and compression.
 pub struct BufferedResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Bytes,
 }
 
-/// JavaScript `Number()` over the characters the original's regex admits,
-/// clamped the same way: unparseable qualities count as 1.
 fn parse_quality(text: &str) -> f64 {
     match text.parse::<f64>() {
         Ok(value) if value.is_finite() => value.clamp(0.0, 1.0),
@@ -120,8 +109,6 @@ fn quality_param(param: &str) -> Option<&str> {
 
 pub fn negotiate_encoding(accept_encoding: Option<&str>) -> Option<Encoding> {
     let header = accept_encoding.filter(|value| !value.is_empty())?;
-    // Qualities by preference index; a later mention of a token replaces an
-    // earlier one, as the original's map does.
     let mut explicit: [Option<f64>; ENCODING_PREFERENCE.len()] = [None; ENCODING_PREFERENCE.len()];
     let mut wildcard: Option<f64> = None;
     for part in header.split(',').map(trim).filter(|part| !part.is_empty()) {
@@ -140,7 +127,6 @@ pub fn negotiate_encoding(accept_encoding: Option<&str>) -> Option<Encoding> {
             explicit[index] = Some(quality);
         }
     }
-    // The highest quality wins; ties keep the earlier preference.
     let mut best: Option<(Encoding, f64)> = None;
     for (index, encoding) in ENCODING_PREFERENCE.into_iter().enumerate() {
         let Some(quality) = explicit[index]
@@ -196,7 +182,6 @@ fn declared_length(headers: &HeaderMap) -> Option<f64> {
     if value.is_empty() {
         return Some(0.0);
     }
-    // Number() also recognizes unsigned hexadecimal, octal, and binary.
     if let Some((radix, digits)) =
         [("0x", 16), ("0o", 8), ("0b", 2)]
             .into_iter()
@@ -230,7 +215,6 @@ fn should_skip(method: &Method, status: StatusCode, headers: &HeaderMap, enabled
 
 fn header_value(text: String) -> HeaderValue {
     let bytes: Vec<_> = text.chars().map(|byte| byte as u8).collect();
-    // INFALLIBLE: generated ASCII and validated Fetch ByteStrings are valid wire values.
     HeaderValue::from_bytes(&bytes).expect("generated HTTP header value")
 }
 
@@ -393,8 +377,6 @@ fn select_range(
     }
 }
 
-/// Applies range selection and compression on the controller's local runtime.
-/// A null body is distinct from a present body of zero bytes.
 pub async fn finish_response(
     method: &Method,
     request: &HeaderMap,
@@ -425,11 +407,8 @@ pub(crate) async fn finish_response_with_cache(
         match select_range(method, request, &mut response) {
             Some(false) => has_body = false,
             Some(true) if response.body.len() >= 256 => stream_framing(&mut response.headers),
-            // Bun's pass-through stream prevents its file response writer
-            // from applying a second, different range parser.
             None if response.status == StatusCode::OK => {
                 stream_framing(&mut response.headers);
-                // An exact-size body would make Hyper announce that size for HEAD.
                 has_body = method != Method::HEAD;
             }
             _ => {}
@@ -513,8 +492,6 @@ pub(crate) async fn finish_file_response(
     Ok(Response::from_parts(parts, body))
 }
 
-// Bun 1.4.3 coalesces selected ranges smaller than 256 bytes; larger slices
-// and the pass-through stream omit Content-Length on the wire.
 fn stream_framing(headers: &mut HeaderMap) {
     headers.remove(CONTENT_LENGTH);
     headers.insert(TRANSFER_ENCODING, HeaderValue::from_static("chunked"));

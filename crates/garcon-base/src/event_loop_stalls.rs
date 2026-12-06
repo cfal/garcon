@@ -1,9 +1,3 @@
-//! Ports `legacy/server/common/event-loop-stalls.ts`.
-//!
-//! Known difference: when a stall is reported with 12,400,000 bytes of JS
-//! heap in use, the original reports `heapUsedMb: 12`. The Rust monitor
-//! reports rounded resident process memory instead of JS heap usage.
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -22,7 +16,6 @@ use crate::{
 
 const SAMPLE_INTERVAL_MS: f64 = 100.0;
 pub const STALL_REPORT_THRESHOLD_MS: f64 = 250.0;
-// Finished activities kept so a stall can name work that ended while the loop was held.
 const RECENT_ACTIVITY_LIMIT: usize = 64;
 const REPORTED_ACTIVITY_LIMIT: usize = 8;
 
@@ -32,7 +25,6 @@ struct ReporterRegistration(Arc<SharedSlowStepReporter>);
 
 static SLOW_STEP_REPORTER: Mutex<Option<Arc<ReporterRegistration>>> = Mutex::new(None);
 
-/// Installs a process-wide fallback for runtimes without a thread-local reporter.
 pub fn report_shared_slow_steps(reporter: Arc<SharedSlowStepReporter>) -> SendSubscription {
     let registration = Arc::new(ReporterRegistration(reporter));
     let previous = SLOW_STEP_REPORTER
@@ -58,7 +50,6 @@ pub fn report_shared_slow_steps(reporter: Arc<SharedSlowStepReporter>) -> SendSu
     })
 }
 
-/// Reports an already identified slow step, without holding the registration lock around the callback.
 pub fn report_shared_slow_step(operation: &str, step_ms: f64) {
     let reporter = SLOW_STEP_REPORTER
         .lock()
@@ -75,15 +66,9 @@ pub struct EventLoopStallOptions {
     pub threshold_ms: Option<f64>,
 }
 
-/// A stall of the event loop, which delays every socket, heartbeat, and timer
-/// in the process, so peers can mistake a busy process for a dead one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventLoopStall {
-    /// Whole milliseconds.
     pub stall_ms: f64,
-    /// Tracked work that was running while the loop was held: activities
-    /// that finished during the stall, most recent first, then those still
-    /// running. The stall came from one of them or from untracked work.
     pub activities: Vec<String>,
     pub heap_used_mb: u64,
 }
@@ -101,8 +86,6 @@ struct Tracked {
     next_id: u64,
 }
 
-/// The work the process tracks, so that a stall report can name it. The
-/// original keeps this state at module level; one tracker per thread holds it.
 pub struct ActivityTracker {
     tracked: RefCell<Tracked>,
     now_ms: Box<dyn Fn() -> f64>,
@@ -114,8 +97,6 @@ impl Default for ActivityTracker {
     }
 }
 
-/// Runs a finish function when dropped, as a `finally` block does, also when
-/// the work panics.
 struct Finish(Option<Box<dyn Fn()>>);
 
 impl Finish {
@@ -140,17 +121,12 @@ impl ActivityTracker {
         }
     }
 
-    /// Records work that may hold the event loop, such as a route or a
-    /// queued task. The returned function marks it finished; calling it a
-    /// second time changes nothing.
     pub fn track_activity(self: &Rc<Self>, label: &str) -> impl Fn() + 'static {
         let id = self.tracked.borrow_mut().start(label);
         let tracker = Rc::clone(self);
         move || tracker.finish(id)
     }
 
-    /// Runs `work` as a tracked activity and marks it finished when it
-    /// completes or fails.
     pub async fn with_activity<T, F: Future<Output = T>>(
         self: &Rc<Self>,
         label: &str,
@@ -162,13 +138,10 @@ impl ActivityTracker {
         value
     }
 
-    /// Tracked work that was running from `window_start` on: activities that
-    /// finished since then, most recent first, then those still running.
     pub fn activities_during(&self, window_start: f64) -> Vec<String> {
         let tracked = self.tracked.borrow();
         let mut labels: Vec<String> = Vec::new();
         for activity in tracked.recent.iter().rev() {
-            // INFALLIBLE: a finished activity, which alone enters `recent`, has an end time.
             let ended_at = activity
                 .ended_at
                 .expect("a finished activity has an end time");
@@ -205,12 +178,6 @@ impl ActivityTracker {
         }
     }
 
-    /// Reports event-loop stalls through `on_stall`, sampling every
-    /// `interval_ms` and reporting a delay of `threshold_ms` or more. The
-    /// returned function stops the sampling.
-    ///
-    /// Must be called on the thread's local task queue (`LocalSet`), where the
-    /// sampler runs with the tracker and the callback.
     pub fn monitor_event_loop_stalls(
         self: &Rc<Self>,
         on_stall: impl Fn(EventLoopStall) + 'static,
@@ -229,7 +196,6 @@ impl ActivityTracker {
             stop.clone(),
             LoopPolicy::ContinueNextTick {
                 max_consecutive: 5,
-                // The sampler already waits for one interval at the start of every tick.
                 cooldown: Duration::ZERO,
             },
             move || {
@@ -238,7 +204,6 @@ impl ActivityTracker {
                 async move {
                     tokio::time::sleep(interval).await;
                     let now = (tracker.now_ms)();
-                    // The loop was held from at least the missed tick until now.
                     let window_start = expected.replace(now + interval_ms);
                     test_fault::maybe_panic("event_loop.stall_monitor");
                     let stall_ms = now - window_start;
@@ -273,9 +238,6 @@ impl Tracked {
     }
 }
 
-/// The memory the process uses, in whole megabytes. The original reads the
-/// JavaScript heap; the port has no heap of its own and reports the resident
-/// set size, which is zero where it cannot be read.
 fn heap_used_mb() -> u64 {
     let bytes = resident_bytes().unwrap_or(0);
     math_round(bytes as f64 / 1e6) as u64
@@ -284,7 +246,6 @@ fn heap_used_mb() -> u64 {
 #[cfg(target_os = "linux")]
 fn resident_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    // The second count is the resident pages.
     let resident_pages: u64 = statm.split(' ').nth(1)?.parse().ok()?;
     resident_pages.checked_mul(page_size())
 }
@@ -446,7 +407,6 @@ mod tests {
             .await;
     }
 
-    /// Holds the event loop, as the original's `block` does.
     fn block(duration: Duration) {
         let until = Instant::now() + duration;
         while Instant::now() < until {
@@ -509,7 +469,6 @@ mod tests {
                 block(Duration::from_millis(120));
                 tokio::time::sleep(Duration::from_millis(60)).await;
                 assert!(stalls.borrow().is_empty(), "{:?}", stalls.borrow());
-                // Stopping again is harmless.
                 stop();
             })
             .await;

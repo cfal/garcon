@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-auth.ts`.
-
 use garcon_interface::resources::ExecutorResult;
 
 use crate::{config::FactoryConfig, factory_paths::get_factory_auth_paths};

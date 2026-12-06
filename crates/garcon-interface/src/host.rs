@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/interface/src/contracts/host.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

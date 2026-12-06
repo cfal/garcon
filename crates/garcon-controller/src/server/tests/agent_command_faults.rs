@@ -441,7 +441,6 @@ async fn preserves_committed_failure(interrupt: bool) {
         .map(|detail| detail["phase"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(phases, ["preparing-context", "starting-agent", "failed"]);
-    // The synchronous terminal-commit fence in the native coordinator refuses to interrupt a settled run.
     assert!(!child.signal.is_cancelled());
     release.send(()).unwrap();
     fixture.execution().wait_for_dispatches().await.unwrap();
@@ -700,8 +699,6 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             let detail = garcon_contract::transcript_notice_details::parse_transcript_notice_detail(&outcomes[trailing].0).unwrap();
             fixture.notice(&replaced.view_id, "2030-01-01T00:03:00.000Z", Some(&detail));
             fixture.provider.native_at.set(Some("2030-01-01T00:02:00.000Z"));
-            // A started probe releases its attempt and publishes its notice after its
-            // microtask boundary, where the original's finally block runs.
             tokio::task::yield_now().await;
             activity.request_activation_check(CHAT);
             timeout(WAIT, fixture.provider.probed.notified()).await.unwrap();

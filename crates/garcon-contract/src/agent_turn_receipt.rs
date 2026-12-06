@@ -1,5 +1,3 @@
-//! Ports `contract/agent-turn-receipt.ts`.
-
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 

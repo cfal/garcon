@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/scanner.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -545,7 +543,6 @@ impl PullRequestReviewScanner {
             else {
                 break false;
             };
-            // A later publication can be unrelated. Recheck SQLite without reissuing the GH read.
             if self.deps.store.scan_validation_is_current(revision) {
                 break true;
             }
@@ -609,7 +606,6 @@ impl PullRequestReviewScanner {
         });
     }
 
-    /// Releases a repository claim when its task finishes, unwinds or is dropped.
     fn release_claim(
         self: &Rc<Self>,
         claims: fn(&mut State) -> &mut HashSet<String>,
@@ -697,7 +693,6 @@ impl PullRequestReviewScanner {
         if !self.running() || self.deps.store.db().is_sealed() {
             return Ok(());
         }
-        // The archive succeeded even if the pull reopened while it was in flight.
         self.write(move |store| {
             store.update_run(
                 &run,

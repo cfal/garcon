@@ -1,5 +1,3 @@
-//! Ports `contract/chat-filter-query.ts`.
-
 use std::{collections::HashSet, sync::LazyLock};
 
 use garcon_js::{clock::to_iso_string, date_parse::date_parse, trim};
@@ -116,7 +114,6 @@ impl Serialize for ChatFilterSpec {
             }
             Ok(())
         }
-        // The original adds optional keys when the first valid operator sets them.
         for field in self.optional_field_order.iter().copied().chain(
             OptionalFilterField::ALL
                 .into_iter()
@@ -519,8 +516,6 @@ pub fn add_tag_to_query(query: &str, tag: &str) -> String {
 pub fn remove_tag_from_query(query: &str, tag: &str) -> String {
     let escaped = regex::escape(tag);
     let pattern = format!(r"\btag:{escaped}\b");
-    // The original's non-u regex folds individual UTF-16 code units.
-    // INFALLIBLE: the tag is escaped and both boundaries are fixed.
     let pattern = regress::Regex::from_unicode(pattern.encode_utf16().map(u32::from), "i")
         .expect("escaped tag pattern");
     let query: Vec<_> = query.encode_utf16().collect();
@@ -533,7 +528,6 @@ pub fn remove_tag_from_query(query: &str, tag: &str) -> String {
     result.extend_from_slice(&query[end..]);
     let result = String::from_utf16_lossy(&result);
     static SPACES: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: ECMAScript WhiteSpace and LineTerminator code points.
         Regex::new(r"[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]{2,}").expect("whitespace pattern")
     });
     trim(&SPACES.replace_all(&result, " ")).to_owned()
@@ -558,11 +552,9 @@ fn parse_chat_id_group(raw: &str) -> Option<ChatFilterOrGroup> {
 
 fn parse_filter_timestamp(value: &str) -> Option<String> {
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: a fixed date pattern.
         Regex::new(r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z").expect("date pattern")
     });
     static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| {
-        // INFALLIBLE: a fixed timestamp pattern.
         Regex::new(r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})\z").expect("timestamp pattern")
     });
     if let Some(date) = DATE.captures(value) {

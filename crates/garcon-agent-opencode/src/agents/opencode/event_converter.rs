@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/event-converter.ts`.
-
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_contract::chat_types::{
     AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage,
@@ -28,7 +26,6 @@ pub fn convert_open_code_event_to_chat_messages(
     logger: &dyn AgentLogger,
     clock: &dyn Clock,
 ) -> Option<Vec<NativeSourced<ChatMessage>>> {
-    // INFALLIBLE: Wall-clock time fits a JavaScript Date.
     let now = garcon_js::to_iso_string(clock.now_ms()).expect("valid wall clock time");
     let info = event.property("info");
     let part = event.property("part");

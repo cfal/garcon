@@ -1,5 +1,3 @@
-//! JSON body and bearer token parsing shared by HTTP handlers.
-
 use garcon_js::json;
 use http::{HeaderMap, HeaderName, Request};
 use http_body::Body;
@@ -22,7 +20,6 @@ fn is_json_content_type(content_type: &str) -> bool {
     content_type.to_lowercase().contains("application/json")
 }
 
-/// Fetch Headers.get trims each byte-string value and joins duplicate lines.
 pub fn fetch_header_value(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
     let all = headers.get_all(name);
     let mut values = all.iter();
@@ -55,8 +52,6 @@ fn parse_text(text: &str) -> Result<Value, MalformedJsonError> {
     json::parse(text).map_err(|_| MalformedJsonError)
 }
 
-/// Parses an already decoded string body. Bun's string-backed Request.text
-/// preserves a leading BOM, while a network byte body strips it on decoding.
 pub fn parse_json_text_body(
     content_type: Option<&str>,
     text: &str,

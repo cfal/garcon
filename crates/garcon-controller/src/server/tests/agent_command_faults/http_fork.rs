@@ -521,7 +521,6 @@ async fn post_fork_disables_the_bun_idle_timeout_and_preserves_retryable_refusal
 #[tokio::test]
 async fn post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_the_target_turn() {
     const FORK_DELAY: Duration = Duration::from_millis(4_500);
-    // The fixture exercises the server's idle timeout, not host filesystem latency.
     const IO_HANG_GUARD: Duration = Duration::from_secs(30);
 
     with_forking(FORK_DELAY, async |f| {
@@ -609,8 +608,6 @@ async fn post_fork_run_copies_committed_source_rows_while_the_source_is_running(
     .await;
 }
 
-// The fixture provider publishes its session fact as soon as it starts, so a
-// reply built after its run ran would report the session.
 #[tokio::test]
 async fn post_fork_run_reply_is_built_before_its_run_publishes_the_session_fact() {
     with_forking(Duration::ZERO, async |f| {
@@ -634,7 +631,6 @@ async fn post_fork_run_reply_is_built_before_its_run_publishes_the_session_fact(
             accepted["chat"]["canReloadFromNativeHistory"], false,
             "{accepted}"
         );
-        // Reading the HTTP reply does not wait for the detached provider launch.
         timeout(WAIT, session)
             .await
             .expect("fork-run did not commit the target session")

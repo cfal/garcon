@@ -41,7 +41,6 @@ pub trait TranscriptClearRegistry {
 pub type PromoteClearedView<'a> = Box<dyn FnOnce(bool) -> LedgerResult<ClearChatResponse> + 'a>;
 
 pub trait TranscriptClearExecution: TranscriptMutationExecution {
-    /// Reads the current pending-input predicate and invokes promote while holding the queue lock.
     fn with_chat_execution_control<'a>(
         &'a self,
         chat_id: &'a str,
@@ -266,7 +265,6 @@ impl TranscriptClearService {
         {
             self.0.registry.clear_pending_preamble_boundary(chat_id)?;
         }
-        // Flush before deleting the sole durable proof that a boundary was consumed.
         self.0.registry.flush().await
     }
 

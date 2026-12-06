@@ -1,5 +1,3 @@
-//! Ports `native-activity.test.js`.
-
 use garcon_agents_common::native_session::path_native_session::PathNativeSessionCodec;
 use garcon_interface::native_history::{
     AgentNativeActivity, AgentNativeActivityProbe, AgentNativeActivityResult,
@@ -62,7 +60,6 @@ async fn tlv5_l09_01_l09_02_opencode_qualifies_the_bounded_tail_by_visible_creat
             const UTC: &str = "2024-07-03T09:46:40.000Z";
             for (created, text, expected) in [
                 (Some(json!(CREATED)), VISIBLE, Some(UTC)),
-                // TLV5-A10: a body rewrite at the same native identity/time is invisible to the probe.
                 (Some(json!(CREATED)), "synthetic same-time rewrite", Some(UTC)),
                 (Some(json!("2024-07-03T11:46:40+02:00")), VISIBLE, Some(UTC)),
                 (Some(json!("not an ISO date")), VISIBLE, None),

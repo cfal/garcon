@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/attachment-files.ts`.
-
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::{borrow::Cow, future::Future};
@@ -23,17 +21,14 @@ pub struct AttachmentFile<'a> {
 #[derive(Default)]
 pub struct MaterializedAttachmentFiles<'a> {
     pub files: Vec<AttachmentFile<'a>>,
-    /// The directory written into, absent when nothing was written.
     directory: Option<String>,
 }
 
 impl MaterializedAttachmentFiles<'_> {
-    /// Removes the files written, whatever has become of them.
     pub async fn cleanup(&self) {
         cleanup_directory(self.directory.as_deref()).await;
     }
 
-    /// Returns cleanup that outlives the attachment input. Dropping it does not remove anything.
     pub fn into_cleanup(self) -> impl Future<Output = ()> + 'static + use<> {
         let directory = self.directory;
         async move { cleanup_directory(directory.as_deref()).await }
@@ -48,9 +43,6 @@ async fn cleanup_directory(directory: Option<&str>) {
 
 const MAX_STEM_CHARS: usize = 64;
 
-/// Writes attachments into a private temporary directory on the executor so
-/// agents can open them with their own tools. File names keep the extension,
-/// which agents use to choose a reader for formats such as XLSX.
 pub async fn materialize_attachment_files<'a>(
     directory_prefix: &str,
     attachments: &[AttachmentInput<'a>],
@@ -93,10 +85,6 @@ async fn write_attachments<'a>(
     Ok(files)
 }
 
-/// Prefixes the index so two attachments with the same name stay distinct.
-/// Agents paste these paths into shell commands, so names keep only characters
-/// that are inert in every shell, whether quoted or not. The MIME type decides
-/// the extension when known; otherwise a plain original extension is kept.
 pub fn attachment_file_name(attachment: AttachmentInput<'_>, index: f64) -> String {
     let name = attachment
         .name
@@ -124,9 +112,6 @@ pub fn attachment_file_name(attachment: AttachmentInput<'_>, index: f64) -> Stri
     format!("{}-{stem}{extension}", number_to_string(index + 1.0))
 }
 
-/// Appends where the files were written to the command, with each original
-/// name as JSON-quoted text so the agent can refer to it without it ever
-/// appearing in a path.
 pub fn append_attachment_file_references<'a>(
     command: &'a str,
     files: &[AttachmentFile<'_>],
@@ -168,7 +153,6 @@ fn is_safe_extension(extension: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
-// `[^A-Za-z0-9._-]+`: each run of characters that are not inert becomes one underscore.
 fn replace_unsafe(stem: &str) -> Cow<'_, str> {
     if stem.bytes().all(is_inert) {
         return Cow::Borrowed(stem);
@@ -191,8 +175,6 @@ fn is_inert(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
 }
 
-// `path.extname` of a base name, which holds no path separator: the part from
-// the last dot, unless only dots precede it or nothing does.
 fn extension(base_name: &str) -> &str {
     let bytes = base_name.as_bytes();
     let mut start_dot: Option<usize> = None;
@@ -222,7 +204,6 @@ mod tests {
 
     const OCTET_STREAM: &str = "data:application/octet-stream;base64,Ynl0ZXM=";
 
-    // An attachment whose text the test owns.
     #[derive(Clone)]
     struct Owned {
         data: String,
@@ -294,9 +275,6 @@ mod tests {
             named(&long, "application/octet-stream"),
             format!("1-{}", "a".repeat(64))
         );
-        // The original's 200 ms describes an optimized build. An unoptimized one
-        // spends longer on the same linear passes, so its bound only has to
-        // fail a super-linear pass over the two megabytes.
         let bound = if cfg!(debug_assertions) { 5_000 } else { 200 };
         assert!(started.elapsed() < std::time::Duration::from_millis(bound));
         assert_eq!(

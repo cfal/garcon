@@ -21,7 +21,6 @@ use tokio::task::LocalSet;
 
 use super::*;
 
-// The directory of an executor without integrations.
 struct Directory {
     ready: Cell<bool>,
 }

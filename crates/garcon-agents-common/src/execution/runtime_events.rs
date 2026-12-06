@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/execution/runtime-events.ts`.
-
 use std::{any::Any, error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -158,7 +156,6 @@ pub fn runtime_operation(run_id: String, publish: AgentRuntimePublisher) -> Agen
     AgentRuntimeOperation { run_id, publish }
 }
 
-/// The original `AgentRuntimeEvent.type` of `event`.
 pub fn runtime_event_type(event: &AgentRuntimeEvent) -> &'static str {
     match event {
         AgentRuntimeEvent::Rows { .. } => "rows",
@@ -171,8 +168,6 @@ pub fn runtime_event_type(event: &AgentRuntimeEvent) -> &'static str {
     }
 }
 
-/// Publishes `event` through `publish`. A publisher that panics is contained,
-/// as the original contains a thrown exception, and the caller logs the report.
 pub fn publish_contained(
     publish: &AgentRuntimePublisher,
     event: AgentRuntimeEvent,
@@ -180,8 +175,6 @@ pub fn publish_contained(
     contain_sync("runtime_events.publish", || publish(event))
 }
 
-/// The failure a contained panic settles its unit of work with, as the
-/// original settles a thrown `Error`.
 pub fn panic_error(report: &PanicReport) -> Box<dyn Error> {
     Box::new(NamedError {
         name: "Error".to_owned(),

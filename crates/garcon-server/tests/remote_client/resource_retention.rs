@@ -1,5 +1,3 @@
-//! Native counterpart to integration-tests/tests/server/executor-resource-retention.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::rc::Rc;

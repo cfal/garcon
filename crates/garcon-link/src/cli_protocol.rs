@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/cli-protocol.ts`.
-
 use garcon_base::domain_error::DomainError;
 use garcon_contract::api_providers::is_api_provider_id;
 use garcon_contract::error_codes::ErrorCode;
@@ -395,8 +393,6 @@ pub fn parse_controller_cli_request(value: &Value) -> Result<ControllerCliReques
         return Err(cli_request_too_large(lane));
     }
     validate_operation(method, get, &query, body)?;
-    // The gateway validates this envelope before forwarding it over RPC.
-    // Keep the order of its validated fields as well as the opaque body.
     let wire_order = http
         .as_object()
         .ok_or_else(invalid)?
@@ -406,7 +402,6 @@ pub fn parse_controller_cli_request(value: &Value) -> Result<ControllerCliReques
             "executorId" => HttpRequestField::ExecutorId,
             "query" => HttpRequestField::Query,
             "body" => HttpRequestField::Body,
-            // INFALLIBLE: exact validated these keys.
             _ => unreachable!(),
         })
         .collect();

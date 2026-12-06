@@ -1045,8 +1045,6 @@ async fn returns_after_one_failed_recovery_attempt_and_retries_that_operation_in
             let (service, runtime) = service(dir.path()).await;
             let earlier = decide(&service).await;
             decide_in(&service, LATER).await;
-            // Fail the first publication for CHAT only, regardless of which recovery reaches
-            // producer reopening first.
             runtime.reopen_failure_chat.set(Some(CHAT));
             runtime.reopen_failures.set(1);
 

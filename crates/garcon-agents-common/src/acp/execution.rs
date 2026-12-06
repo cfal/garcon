@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/acp/execution.ts`.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -74,7 +72,6 @@ impl AgentRuntimeExecution for AcpExecution {
         if established.borrow().is_none() {
             activate(&started)?;
         }
-        // INFALLIBLE: successful activation stores the same established session it publishes.
         Ok(established
             .take()
             .expect("a successful ACP start established its session"))

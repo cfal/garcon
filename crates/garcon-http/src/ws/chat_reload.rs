@@ -1,5 +1,3 @@
-//! Browser-owned request identities for the ledger's manual Reload.
-
 use std::{
     cell::{OnceCell, RefCell},
     collections::{HashMap, hash_map::Entry},
@@ -69,7 +67,6 @@ impl ChatReloadHandler {
     }
 
     pub fn bind_event_wiring(&self, events: Rc<ServerEventWiring>) {
-        // INFALLIBLE: the composition root binds the socket's wiring once before serving.
         assert!(
             self.events.set(events).is_ok(),
             "reload event wiring already bound"
@@ -126,7 +123,6 @@ impl ChatReloadHandler {
                             }
                             .into())
                         });
-                // A committed replacement still precedes a failed readback's reply.
                 if let Ok(fanout) = fanout.await {
                     fanout.await;
                 }
@@ -183,7 +179,6 @@ impl ChatReloadHandler {
         reply: oneshot::Receiver<()>,
         capture: oneshot::Sender<futures::future::LocalBoxFuture<'static, ()>>,
     ) -> LedgerResult<TranscriptPage> {
-        // INFALLIBLE: the controller binds this handler before serving requests.
         let events = self
             .events
             .get()

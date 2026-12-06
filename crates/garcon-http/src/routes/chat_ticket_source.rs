@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/chat-ticket-source.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;

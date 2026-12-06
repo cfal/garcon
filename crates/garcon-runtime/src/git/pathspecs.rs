@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/pathspecs.ts`.
-
 use std::collections::HashSet;
 
 const MAX_PATHS_PER_GIT_COMMAND: usize = 256;

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/garbage-collector.ts`.
-
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_base::log::{Logger, create_logger};

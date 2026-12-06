@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/pull-request-reviews.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

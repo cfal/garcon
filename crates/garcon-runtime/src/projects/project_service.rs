@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/projects/project-service.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

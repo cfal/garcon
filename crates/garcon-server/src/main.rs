@@ -1,5 +1,3 @@
-//! The Garcon controller with an in-process Local executor, or a standalone worker.
-
 mod combined_server;
 
 use std::process::ExitCode;

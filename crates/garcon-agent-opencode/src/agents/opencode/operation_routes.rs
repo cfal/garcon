@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/operation-routes.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
@@ -32,7 +30,6 @@ pub struct OpenCodeOperationRoute {
     pub request_abort_controller: AbortSignal,
 }
 
-/// An operation route, compared by identity as the original compares its route objects.
 pub type Route = Rc<OpenCodeOperationRoute>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,8 +256,6 @@ impl OpenCodeOperationRoutes {
         self.bind_task_child(route, &child_session_id)
     }
 
-    // Affiliates nested tasks only through a parent already bound by task-part metadata.
-    // https://github.com/anomalyco/opencode/blob/2b72179c663cadcb54f54d9f19221b3fb3d11fb6/packages/opencode/src/tool/task.ts#L158-L195
     pub fn bind_task_descendant_session(&self, event: &SseEvent) -> Option<Route> {
         let created = task_child_creation(event)?;
         let route = self.resolve_task_child(&created.parent_session_id)?;
@@ -372,7 +367,6 @@ impl OpenCodeOperationRoutes {
             return;
         }
         if route.supersedes_chat_source {
-            // Retiring changes the map, so the routes are visited from a snapshot.
             let superseded: Vec<Route> = self
                 .by_part
                 .borrow()
@@ -508,8 +502,6 @@ impl OpenCodeOperationRoutes {
     }
 }
 
-// A provider continuation the turn adopted: its message is bookkeeping the
-// turn has seen and may extend from.
 fn bind_continuation_identities(route: &Route, message_id: &str) {
     let mut turn = route.turn.borrow_mut();
     turn.observed_user_message_ids.insert(message_id.to_owned());
@@ -555,7 +547,6 @@ fn task_child_creation(event: &SseEvent) -> Option<TaskChildCreation> {
     let parent_session_id = parent_session_id
         .as_str()
         .filter(|parent| !parent.is_empty())?;
-    // The child's ID is read as the event's own session ID, which is a string.
     let same = child_session_id.as_str() == Some(session_id);
     (same && parent_session_id != session_id).then(|| TaskChildCreation {
         child_session_id: session_id.to_owned(),

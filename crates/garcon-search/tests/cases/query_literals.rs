@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/search/__tests__/query-literals.test.ts`.
-
 use garcon_contract::chat_filter_query::parse_chat_search;
 use garcon_contract::chat_search::{
     CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS, ChatSearchClauseV1, ChatSearchQueryV1,
@@ -136,7 +134,6 @@ fn chats(result: &SearchIndexResult) -> Vec<&str> {
         .collect()
 }
 
-/// The search row of a user message, as the index stores it.
 fn user(body: &str) -> String {
     project_search_message(&ChatMessage::User(UserMessage {
         timestamp: String::new(),
@@ -149,7 +146,6 @@ fn user(body: &str) -> String {
     .body
 }
 
-/// The tokens a browser parses out of a query.
 fn browser(query: &str) -> Vec<String> {
     parse_chat_search(query).text_tokens
 }

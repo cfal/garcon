@@ -4,7 +4,6 @@ use garcon_js::collation::Collation;
 use regress::Regex;
 
 static CLI_VERSION: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The fixed ECMAScript expression is valid.
     Regex::with_flags(
         r"(?:^|[\s(])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=[\s)]|$)",
         "m",
@@ -13,7 +12,6 @@ static CLI_VERSION: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static VERSION_PARTS: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The fixed ECMAScript expression is valid.
     Regex::new(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$").expect("version parts pattern")
 });
 

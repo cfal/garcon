@@ -1,8 +1,3 @@
-//! Defines what ExecutorManager needs from the remote client.
-//! The manager owns the configured link, readiness of the installed
-//! integration registry, and reverse-call authority. The client owns
-//! session installation, inventory, and reconnect/bulk state.
-
 use std::rc::Rc;
 
 use garcon_base::{log::Logger, subscription::Subscription};
@@ -27,8 +22,6 @@ pub type ReportRemoteSetupError = Rc<dyn Fn(&str)>;
 pub struct CreateRemoteExecutor {
     pub executor_id: String,
     pub link: Rc<WebSocketLink>,
-    /// Installs the manager's reverse handler on each authenticated primary
-    /// or bulk endpoint before it accepts calls.
     pub bind_reverse_requests: BindReverseRequests,
     pub report_setup_error: ReportRemoteSetupError,
     pub previous_inventory: Option<RemoteExecutorInventory>,

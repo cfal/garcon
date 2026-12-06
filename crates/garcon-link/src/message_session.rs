@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/message-session.ts`.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::error::Error;
@@ -31,7 +29,6 @@ pub trait SessionSocket {
     fn can_send(&self, _bytes: usize) -> bool {
         true
     }
-    /// Waits for capacity, returning false on retirement. Manual test sockets may omit this.
     fn wait_writable(&self) -> Option<LocalBoxFuture<'_, bool>> {
         None
     }
@@ -774,7 +771,6 @@ mod tests {
             .await;
     }
 
-    /// Writable from its third capacity check on, as a socket that was blocked comes back.
     #[derive(Default)]
     struct ReturningSocket {
         checks: Cell<usize>,
@@ -820,7 +816,6 @@ mod tests {
                 assert_eq!(session.queued_frames(), 2);
                 assert_eq!(session.queued_bytes(), 11);
                 assert!(socket.sent.borrow().is_empty());
-                // Only the retry makes the third check, and it comes after its delay.
                 tokio::time::advance(Duration::from_millis(9)).await;
                 tokio::task::yield_now().await;
                 assert!(
@@ -938,8 +933,6 @@ mod tests {
     async fn large_queues_keep_their_capped_share_for_small_offers_and_sends() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                // Queue limit and a backlog under the uncapped share. An offer gets a quarter of
-                // the queue up to 4 MiB; a terminal send gets half up to 2 MiB.
                 for (limit, backlog, terminal) in [
                     (64 * 1024, 9_000, false),
                     (8 * 1024 * 1024, 1_200_000, false),
@@ -952,7 +945,6 @@ mod tests {
                     let _connection = peer.attach(socket.clone()).unwrap();
                     peer.send("x".repeat(backlog)).unwrap();
                     assert_eq!(peer.queued_frames(), 1);
-                    // The backlog is still queued when the socket turns writable, before the retry.
                     socket.writable.set(true);
                     if terminal {
                         assert!(peer.try_send("t".into()), "{limit}");
@@ -1014,8 +1006,6 @@ mod tests {
             .await;
     }
 
-    /// Reports a lost connection while `send` still returns `Ok`, as the session socket
-    /// frames do when the encrypted socket rejects the write.
     struct LosingSocket {
         connection: RefCell<Option<Rc<MessageSessionAttachment>>>,
     }
@@ -1033,7 +1023,6 @@ mod tests {
     async fn offers_report_failure_when_the_connection_is_lost_during_their_write() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                // A budget-keeping primary session with no socket attached yet.
                 let fresh = |budget: &Rc<MessageQueueBudget>| {
                     MessageSession::new(MessageSessionOptions {
                         deliver: Rc::new(|_| Ok(())),
@@ -1073,7 +1062,6 @@ mod tests {
     async fn bulk_controls_stop_exactly_at_their_frame_and_session_limits() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                // A control frame of a chosen serialized size.
                 let control_of = |bytes: usize| {
                     let empty = BulkConnectionControl::new(BulkControlType::Prepare, String::new());
                     let overhead = serde_json::to_vec(&empty).unwrap().len();
@@ -1083,7 +1071,6 @@ mod tests {
                     )
                 };
 
-                // The frame limit itself passes; one byte more is refused before any reservation.
                 let budget = Rc::new(MessageQueueBudget::new(MessageQueueLimits {
                     bytes: BULK_CONTROL_BYTES * 4,
                     control_bytes: BULK_CONTROL_BYTES * 2,
@@ -1103,7 +1090,6 @@ mod tests {
                 );
                 assert!(primary.connected());
 
-                // Queued bytes and the control may fill the session exactly.
                 for (queued, frames, control_bytes, accepted) in
                     [(40, 1, 60, true), (40, 1, 61, false), (20, 2, 40, false)]
                 {

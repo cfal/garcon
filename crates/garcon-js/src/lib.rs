@@ -1,8 +1,3 @@
-//! JavaScript semantics the ported code relies on (docs/rust/RULES.md).
-//!
-//! Number formatting, UTF-16 string measures, Node path functions, JSON
-//! values, timers, and the clock. Depends on no other workspace crate.
-
 pub mod clock;
 pub mod collation;
 pub mod date_parse;

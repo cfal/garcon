@@ -62,8 +62,6 @@ fn recorded_error(error: ConfigError) -> CaseError {
 fn recorded_configuration_cases_match() {
     const FIXTURE_PROCESS: &str = "GARCON_TEST_CONFIG_FIXTURE_PROCESS";
     if std::env::var_os(FIXTURE_PROCESS).is_none() {
-        // The fixture runs at a fixed cwd, but its live HOME must not match
-        // the injected process home that the config parser should use.
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -343,7 +341,6 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         help_text(ServerBinary::ControllerOnly),
         format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
     );
-    // Native has no discovery URL override, and the bind option no longer names Bun.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let original = Command::new("bun")
         .args(["legacy/server/main.ts", "--help"])

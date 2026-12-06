@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/saved-searches.ts`.
-
 use std::rc::Rc;
 
 use garcon_base::{

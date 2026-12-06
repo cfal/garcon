@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/runtime-types.ts`.
-
 use std::rc::Rc;
 
 use garcon_contract::agent_execution::AgentAttachment;

@@ -1,5 +1,3 @@
-//! Ports the typed decision cases the `ask-user-question-response` recording could not encode.
-
 use garcon_contract::{
     ask_user_question_response::{
         ASK_USER_QUESTION_TEXT_MAX_BYTES, AskUserQuestionAnswerPayload,

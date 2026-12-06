@@ -1,5 +1,3 @@
-//! Ports the Git service boundary in legacy/server/runtime/git/runtime.ts.
-
 use std::cell::{Cell, RefCell};
 use std::io::{self, ErrorKind};
 use std::rc::Rc;
@@ -169,7 +167,6 @@ impl Admission {
     ) -> ExecutorResult<R> {
         let state = self.runtime.clone();
         let (sender, receiver) = oneshot::channel();
-        // A lost reply cannot release a lock or capacity while subprocesses are active.
         spawn_local(async move {
             let result = work.await;
             drop(self);
@@ -265,7 +262,6 @@ impl GitRuntime {
     {
         let input = wire_value(&request)?;
         validate_git_request(method, &input)?;
-        // The validator requires a string projectPath before dispatch.
         let requested_path = input["projectPath"].as_str().unwrap_or_default().to_owned();
         #[cfg(feature = "test-support")]
         let prefetch =

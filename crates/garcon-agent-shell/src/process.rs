@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/shell/src/process.ts`.
-
 use std::path::Path;
 
 use garcon_contract::{chat_types::CommandOutputChannel, command_output::CommandWorkingDirectory};
@@ -119,10 +117,6 @@ mod unix {
         }
         let mut child = spawn_in_own_session(&mut command)
             .map_err(|error| spawn_failure(options.executable, error))?;
-        // Only an unwind kills the session; every settled return disarms this after the
-        // post-exit escalation below. It stays armed past the leader's reap because
-        // descendants keep the group alive through the output drain, the working-directory
-        // read and the TERM grace, the same exposure that escalation accepts to reach them.
         let kill_on_unwind = child.id().map(ChildKillGuard::new_process_group);
         let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
         let output = RefCell::new(options.output);
@@ -145,7 +139,6 @@ mod unix {
             }),
             Err(error) => Err(error),
         };
-        // Descendants retain their termination grace even if the shell exits first.
         if let Some(deadline) = escalation.deadline.filter(|_| !escalation.sent) {
             sleep_until(deadline).await;
             signal_session(pid, TerminationSignal::Sigkill);

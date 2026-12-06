@@ -1,6 +1,3 @@
-//! Native serving of the SPA's static assets: the `/_app/*`, `/icons/*`, and
-//! `/service-worker.js` routes of `legacy/server/controller/routes/static.ts`.
-
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -17,8 +14,6 @@ use crate::compression::BufferedResponse;
 use crate::file_response::FileResponseBody;
 use crate::http_route_types::RouteBody;
 
-/// Content types Bun assigns to file responses, for the extensions a web build
-/// contains. Bun adds `Content-Disposition` to some unlisted types.
 const CONTENT_TYPES: [(&str, &str); 21] = [
     ("avif", "image/avif"),
     ("css", "text/css;charset=utf-8"),
@@ -55,7 +50,6 @@ fn content_type_for(pathname: &str) -> Option<&'static str> {
         .map(|(_, content_type)| *content_type)
 }
 
-/// Mirrors `cacheHeaders`, including its case-sensitive extension match.
 pub(crate) fn cache_control(pathname: &str) -> Option<&'static str> {
     const NO_STORE: &str = "no-cache, no-store, must-revalidate";
     const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -90,7 +84,6 @@ pub(crate) fn cache_control(pathname: &str) -> Option<&'static str> {
         .then_some(REVALIDATE)
 }
 
-/// The original's `jsonError('Not found', 404)`.
 pub fn not_found() -> BufferedResponse {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -106,11 +99,6 @@ pub fn not_found() -> BufferedResponse {
     }
 }
 
-/// Mirrors `resolveStaticFilePath`: the file must be inside the build both
-/// lexically and after resolving symlinks.
-///
-/// The three lookups run in one blocking task rather than three round trips
-/// to the blocking pool.
 async fn resolve(build_dir: &Path, pathname: &str) -> Option<(PathBuf, std::fs::Metadata)> {
     let build_dir = build_dir.to_path_buf();
     let pathname = pathname.strip_prefix('/').unwrap_or(pathname).to_owned();
@@ -173,7 +161,6 @@ pub(crate) async fn read_text(build_dir: &Path, pathname: &str) -> Option<String
 #[error("Web shell is not runtime-mountable; run bun run build")]
 pub struct UnmountableShell;
 
-/// Renders the SPA shell at a base path normalized by controller config.
 pub async fn serve_shell(
     build_dir: &Path,
     base_path: &str,
@@ -212,7 +199,6 @@ pub async fn serve_manifest(
     ))
 }
 
-/// Serves a path selected by the controller's static route table.
 pub(crate) async fn serve_path(
     build_dir: &Path,
     pathname: &str,

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/websocket-link.ts`.
-
 use garcon_base::{
     executor_connection_url::{
         ExecutorSocketUrlError, ExecutorSocketUrlOptions, parse_executor_socket_url,
@@ -72,10 +70,8 @@ const STABLE_SESSION_MS: u64 = 10_000;
 const MAX_SOCKETS: usize = 4;
 
 static LINK_VERSION: LazyLock<String> = LazyLock::new(|| {
-    // INFALLIBLE: the release manifest is part of the build.
     let manifest =
         parse(include_str!("../../../package.json")).expect("the release manifest is JSON");
-    // INFALLIBLE: the workspace package always declares its version.
     let version = manifest["version"]
         .as_str()
         .expect("the release manifest has a version");
@@ -457,7 +453,6 @@ impl WebSocketLink {
         admitted
     }
 
-    /// Hands off a Hyper upgrade to this link's Noise server.
     pub fn upgrade_http<B>(
         self: &Rc<Self>,
         request: Request<B>,
@@ -761,13 +756,10 @@ impl WebSocketLink {
         Ok(address.into())
     }
 
-    /// The dedicated listener could not recover; its process owner must shut down.
     pub async fn wait_for_listener_failure(&self) {
         self.listener_failed.cancelled().await;
     }
 
-    /// Test support: whether the accept task has stopped, so the listening socket is closed.
-    /// `None` until the link listened and was disposed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn listener_stopped(&self) -> Option<bool> {
         self.state.borrow().listener_stopped
@@ -781,7 +773,6 @@ impl WebSocketLink {
         if let Some(listener) = listener {
             listener.noise.close();
             listener.stop.cancel();
-            // The task is borrowed, not handed over, so its state can be reported afterwards.
             let mut task = listener.task;
             let _ = timeout(Duration::from_millis(LISTENER_STOP_SETTLE_MS), &mut task).await;
             #[cfg(any(test, feature = "test-support"))]
@@ -888,7 +879,6 @@ impl WebSocketLink {
         let weak = Rc::downgrade(self);
         let target_lane = target.as_ref().map(|target| target.lane);
         NoiseOptions {
-            // INFALLIBLE: construction validates the key's canonical base64url encoding.
             psk: URL_SAFE_NO_PAD
                 .decode(&self.options.secret)
                 .expect("the validated shared key decodes"),
@@ -1042,9 +1032,7 @@ impl WebSocketLink {
             session_id,
             primary_session_id: target.primary_session_id.clone(),
         };
-        // INFALLIBLE: LinkHello consists only of JSON scalars and a fixed type tag.
         let raw = serde_json::to_string(&parsed).expect("the local hello serializes");
-        // INFALLIBLE: the encoder produced JSON.
         let raw = Opaque::parse(&raw).expect("the local hello parses");
         Hello { parsed, raw }
     }
@@ -1281,7 +1269,6 @@ impl WebSocketLink {
             [peer.raw.as_value(), hello.raw.as_value()]
         };
         let value = json!(["garcon-executor", purpose.as_str(), ordered]);
-        // INFALLIBLE: HMAC accepts a key of any length.
         let mut mac =
             Hmac::new_from_slice(self.options.secret.as_bytes()).expect("HMAC accepts the key");
         mac.update(stringify(&value).as_bytes());
@@ -1475,8 +1462,6 @@ impl WebSocketLink {
                 let Some((link, connection)) = link.upgrade().zip(weak.upgrade()) else {
                     break;
                 };
-                // Wake latency must not pull expiry forward by an entire heartbeat interval.
-                // If an interval was missed, check the actual silence on resume.
                 let now = Instant::now();
                 let check_at = if now - scheduled >= every {
                     now
@@ -1707,7 +1692,6 @@ fn heartbeat(connection: &Connection, kind: &str) -> Result<(), SessionError> {
 fn hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        // INFALLIBLE: formatting into String cannot fail.
         write!(hex, "{byte:02x}").expect("writing to a String is infallible");
     }
     hex
@@ -1907,7 +1891,6 @@ fn upgrade_http<B>(
         *head.version_mut() = request.version();
         *head.headers_mut() = request.headers().clone();
         if upgrade_headers(&request) {
-            // Tungstenite checks only the first field value.
             head.headers_mut().insert(
                 hyper::header::CONNECTION,
                 hyper::header::HeaderValue::from_static("Upgrade"),
@@ -1924,7 +1907,6 @@ fn upgrade_http<B>(
                     pending.open(TokioIo::new(socket)).await;
                 }
             });
-            // INFALLIBLE: admission succeeded only when the WebSocket response was built.
             response.expect("an admitted upgrade has an HTTP response")
         }
         Err(UpgradeFailure::ServiceUnavailable) => empty_response(StatusCode::SERVICE_UNAVAILABLE),

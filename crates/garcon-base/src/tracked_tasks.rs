@@ -1,5 +1,3 @@
-//! Tasks that shutdown drains, and may cancel.
-
 use std::future::Future;
 
 use tokio::task::JoinHandle;
@@ -7,8 +5,6 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::event_loop::spawn_started;
 
-/// Tasks that `wait` drains at shutdown. Cancellation drops a running task
-/// without polling it again, so it can neither publish nor admit work afterwards.
 #[derive(Clone, Default)]
 pub struct TrackedTasks {
     tracker: TaskTracker,
@@ -16,7 +12,6 @@ pub struct TrackedTasks {
 }
 
 impl TrackedTasks {
-    /// Runs a Send task on the current runtime with the same cancellation and drain as local tasks.
     pub fn spawn<F: Future + Send + 'static>(&self, task: F) -> JoinHandle<Option<F::Output>>
     where
         F::Output: Send + 'static,
@@ -25,8 +20,6 @@ impl TrackedTasks {
             .spawn(until_cancelled(self.cancel.clone(), task))
     }
 
-    /// Runs `task` on the current `LocalSet`. The handle answers `None` when
-    /// cancellation ended the task first.
     pub fn spawn_local<F: Future + 'static>(&self, task: F) -> JoinHandle<Option<F::Output>>
     where
         F::Output: 'static,
@@ -35,10 +28,6 @@ impl TrackedTasks {
             .spawn_local(until_cancelled(self.cancel.clone(), task))
     }
 
-    /// Registers before the inline poll; cancellation can skip the task's prefix.
-    /// See [`crate::event_loop::microtask_hop`] for the reasons to retain a site,
-    /// and [`spawn_started`] for inline-poll caveats. Prefer explicit synchronous
-    /// admission and [`Self::spawn_local`], which also tracks before the first poll.
     pub fn spawn_started<F: Future + 'static>(&self, task: F) -> JoinHandle<Option<F::Output>>
     where
         F::Output: 'static,
@@ -49,7 +38,6 @@ impl TrackedTasks {
         )
     }
 
-    /// Lets `wait` return once no task is running.
     pub fn close(&self) {
         self.tracker.close();
     }
@@ -58,7 +46,6 @@ impl TrackedTasks {
         self.tracker.is_closed()
     }
 
-    /// Whether no task is running.
     pub fn is_empty(&self) -> bool {
         self.tracker.is_empty()
     }
@@ -67,7 +54,6 @@ impl TrackedTasks {
         self.tracker.wait().await;
     }
 
-    /// Ends every task that is still running.
     pub fn cancel(&self) {
         self.cancel.cancel();
     }
@@ -170,8 +156,6 @@ mod tests {
                         let _ = hold.await;
                         42
                     });
-                    // The current-thread runtime cannot resume this future until
-                    // the spawned task's poll has returned, with the hold still pending.
                     parked
                         .send(timeout(WAIT, started).await.unwrap().unwrap())
                         .unwrap();
@@ -181,7 +165,6 @@ mod tests {
             assert_eq!(suspended.recv_timeout(WAIT).unwrap(), runner.thread().id());
             tasks.close();
             tasks.cancel();
-            // A task bypassing the cancellation wrapper can now return Some(42).
             let _ = release.send(());
             tokio::runtime::Builder::new_current_thread()
                 .enable_time()
@@ -283,7 +266,6 @@ mod tests {
                     let tasks = TrackedTasks::default();
                     let lock = tokio::sync::Mutex::new(());
                     let locked = Rc::new(Cell::new(false));
-                    // Each uncontended lock costs one unit of the polling task's budget.
                     for _ in 0..128 {
                         let mut guard = pin!(lock.lock());
                         assert!(futures::poll!(&mut guard).is_ready());

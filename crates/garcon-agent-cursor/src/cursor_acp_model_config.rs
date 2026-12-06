@@ -1,5 +1,3 @@
-//! Ports `agents/cursor/cursor-acp-model-config.ts`.
-
 use garcon_agents_common::acp::{client::AcpClient, policy::AcpSessionConfigurationContext};
 use garcon_base::errors::NamedError;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};

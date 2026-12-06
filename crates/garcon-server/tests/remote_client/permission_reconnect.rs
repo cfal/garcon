@@ -1,5 +1,3 @@
-//! Native counterpart to integration-tests/tests/server/executor-permission-reconnect.test.ts.
-
 use crate::{
     remote_fault_test,
     support::remote_faults::{self, turns},
@@ -146,7 +144,6 @@ impl RuntimePermissionResponse for Decision {
     }
 }
 
-// Mirrors legacy/server/remote/__tests__/resource-lifecycle.test.ts.
 remote_fault_test! {
 async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
@@ -680,11 +677,9 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
             old.close(None);
             mark("waiting for both primary disconnect callbacks");
             tokio::join!(reconnecting.notified(), worker_closed.notified());
-            // Both disconnect callbacks queued their timers on this LocalSet.
             tokio::task::spawn_local(async {}).await.unwrap();
 
             let just_before = disconnected_at + Duration::from_secs(3 * 60 * 60 - 1);
-            // Wait for the time driver and queued timer callbacks before inspecting state.
             tokio::join!(
                 sleep_until(just_before - Duration::from_millis(1)),
                 advance(just_before - Instant::now()),

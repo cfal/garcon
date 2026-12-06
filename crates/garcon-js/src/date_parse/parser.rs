@@ -1,29 +1,3 @@
-// Copyright 2013 the V8 project authors. All rights reserved.
-// Copyright (C) 2005, 2006, 2007, 2008, 2009 Apple Inc. All rights reserved.
-//
-// Redistribution and use in source and binary forms, with or without
-// modification, are permitted provided that the following conditions
-// are met:
-// 1.  Redistributions of source code must retain the above copyright
-//     notice, this list of conditions and the following disclaimer.
-// 2.  Redistributions in binary form must reproduce the above copyright
-//     notice, this list of conditions and the following disclaimer in the
-//     documentation and/or other materials provided with the distribution.
-//
-// THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ''AS IS'' AND ANY
-// EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-// WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-// DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS BE LIABLE FOR ANY
-// DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-// (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-// LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-// ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-//! Adapts the ISO and legacy token grammar from Bun 1.4.3's WebKit
-//! JSDateMath-v8.cpp (0c06faadf65bf8e8c8ad3a5a8aca83e1e9ed653f).
-
 use std::borrow::Cow;
 
 use super::DAY_MS;
@@ -237,7 +211,6 @@ impl Offset {
         if self.sign == 0 {
             return Some(None);
         }
-        // Bun computes this in unsigned 32-bit arithmetic before its range check.
         let seconds = (self.hour as u32)
             .wrapping_mul(3600)
             .wrapping_add(self.minute.unwrap_or(0) as u32 * 60);
@@ -254,8 +227,6 @@ fn milliseconds(value: i32, digits: usize) -> i32 {
     }
 }
 
-/// Reads the ISO prefix. Returns false to continue with the legacy parser at
-/// the current token, or None if a time after 'T' is malformed.
 fn iso_prefix(
     scan: &mut Scanner<'_>,
     day: &mut Components<3>,
@@ -263,7 +234,6 @@ fn iso_prefix(
     offset: &mut Offset,
 ) -> Option<bool> {
     let year = if let Some(sign) = scan.peek.sign() {
-        // A sign in an incomplete ISO prefix is ignored by the legacy parser.
         scan.advance();
         let Some(year) = scan.fixed(6, 0..=999_999) else {
             return Some(false);
@@ -366,7 +336,6 @@ fn legacy(
                 } else if scan.take(Token::Symbol(b'.')) && expecting_time {
                     time.push(value)?;
                     let (value, digits) = scan.number()?;
-                    // The original ignores AddFinal's result for this branch.
                     let _ = time.finish(milliseconds(value, digits));
                 } else if offset.sign != 0 && offset.minute.is_none() && value <= 59 {
                     offset.minute = Some(value);
@@ -452,8 +421,6 @@ fn fold_whitespace(text: &str) -> Cow<'_, str> {
     )
 }
 
-/// Returns the milliseconds treating the components as UTC, and the parsed
-/// offset (None means use the process's local zone).
 pub(super) fn parse(text: &str) -> Option<(i64, Option<i64>)> {
     let text = fold_whitespace(text);
     let mut scan = Scanner::new(&text);

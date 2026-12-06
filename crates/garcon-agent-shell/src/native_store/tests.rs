@@ -1,5 +1,3 @@
-//! Ports the native-store tests of `legacy/server-agents/shell/src/__tests__/integration.test.ts`.
-
 use std::rc::Rc;
 
 use crate::native_store::ShellNativeStore;
@@ -118,7 +116,6 @@ fn literal_input(timestamp: &str, content: &str, format: InputFormat) -> ChatMes
     })
 }
 
-/// The original reads the rows the port reconciled and prints the same bytes.
 #[tokio::test]
 async fn original_reads_the_same_reconciled_database() {
     let directory = tempfile::tempdir().unwrap();

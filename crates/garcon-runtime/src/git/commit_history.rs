@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/commit-history.ts`.
-
 use std::cell::RefCell;
 
 use garcon_contract::git::{

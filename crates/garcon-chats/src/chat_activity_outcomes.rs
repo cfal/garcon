@@ -1,5 +1,3 @@
-//! Process-only run results, fenced against view and run replacement.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use garcon_contract::{chat_activity::ChatRunOutcome, chat_id::ChatId};
@@ -125,7 +123,6 @@ impl ChatActivityOutcomes {
         }) {
             return None;
         }
-        // Terminal authority is recorded before display publication can be delayed.
         runs.insert(
             chat_id.clone(),
             ActivityRun {

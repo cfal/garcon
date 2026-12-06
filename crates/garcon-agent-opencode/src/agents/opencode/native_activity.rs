@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/native-activity.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

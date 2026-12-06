@@ -1,5 +1,3 @@
-//! Native counterparts to legacy/server/remote/transport/__tests__/rpc-admission.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use garcon_base::executor_disconnect::as_agent_call_error;

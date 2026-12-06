@@ -1,6 +1,3 @@
-//! Ports `test/adapters.test.ts`: the adapters on a listener that also serves
-//! other routes.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -105,7 +102,6 @@ fn pending_and_total_connection_limits_recover_after_timeout_and_close() {
         })
         .await;
         let url = fixture.url("ws", "/");
-        // A raw client: it connects and never speaks.
         let (mut raw, _) = connect_async(url.as_str())
             .await
             .expect("the raw socket opens");
@@ -134,7 +130,6 @@ fn bun_accepted_but_backpressured_writes_are_never_retried_and_drain_without_cor
             Rc::new(create_noise_server(NoiseServerOptions::default()).expect("a server builds"));
         let payload = Rc::new(vec![73_u8; 16 * 1024 * 1024]);
         let server_socket: Rc<RefCell<Option<Rc<NoiseConnection>>>> = Rc::default();
-        // What the sends answered: accepted, with bytes still queued.
         let accepted = Rc::new(Cell::new(None));
         let on_open: OpenHandler = {
             let payload = Rc::clone(&payload);
@@ -188,8 +183,6 @@ fn bun_accepted_but_backpressured_writes_are_never_retried_and_drain_without_cor
     });
 }
 
-/// A relay without the secret: it forwards bytes and keeps what the client
-/// sent, flipping a byte of it once `tamper` is set.
 async fn relay(backend: u16, captures: Rc<RefCell<Vec<Vec<u8>>>>, tamper: Rc<Cell<bool>>) -> u16 {
     let listener = TcpListener::bind(("0.0.0.0", 0))
         .await

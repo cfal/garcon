@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/chat-preambles.ts`.
-
 #[cfg(test)]
 mod tests;
 

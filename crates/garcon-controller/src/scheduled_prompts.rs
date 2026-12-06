@@ -1,5 +1,3 @@
-//! Ports the scheduled-prompt composition of `legacy/server/controller/server.ts`.
-
 use garcon_base::reference_retention::RetainReferences;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
@@ -122,7 +120,6 @@ impl ScheduledPrompts {
         self.scheduler.stop();
     }
 
-    /// Awaits the writes and callbacks that `stop` found in flight.
     pub async fn drain(&self) {
         self.scheduler.drain().await;
     }
@@ -131,7 +128,6 @@ impl ScheduledPrompts {
         self.store.persistence()
     }
 
-    /// Runs schedule work the way a route does.
     #[cfg(test)]
     pub(crate) fn spawn_tracked<T: 'static>(
         &self,

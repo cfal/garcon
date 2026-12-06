@@ -59,7 +59,6 @@ impl Entry {
         entry: &TranscriptExportEntry,
         projected: Option<&ChatMessage>,
     ) -> Result<Self, TaskFailure> {
-        // Export fields follow the message's wire order, including nested opaque data.
         let wire = |result: Result<Value, serde_json::Error>| {
             result.map_err(|error| TaskFailure::from_error(&error))
         };

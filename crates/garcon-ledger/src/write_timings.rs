@@ -102,7 +102,6 @@ impl<'a> LedgerWriteTimings<'a> {
             wall_ms: Number,
             phases: &'a IndexMap<WritePhase, PhaseTiming>,
         }
-        // A diagnostic failure cannot replace the storage result.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             if let Ok(payload) = serde_json::to_string(&SlowWrite {
                 operation: self.operation,

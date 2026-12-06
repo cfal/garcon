@@ -377,8 +377,6 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             assert!(!stopping.is_finished());
             fixture.coordinator.check_chat_idle(CHAT).await.unwrap();
 
-            // Stop waits for the terminal to enqueue. Hold that task, which owns
-            // its projection, behind the fanout barrier until Stop finalizes.
             let (release_browser, hold_browser) = oneshot::channel::<()>();
             drop(
                 fixture

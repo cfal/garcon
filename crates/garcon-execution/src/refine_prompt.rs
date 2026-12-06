@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/prompt-refinement/refine-prompt.ts`.
-
 use std::{borrow::Cow, error::Error};
 
 use garcon_base::{

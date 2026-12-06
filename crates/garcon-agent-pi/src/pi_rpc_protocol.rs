@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-rpc-protocol.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -175,8 +173,6 @@ fn pi_token_count(value: &Value) -> Option<Number> {
     (number.is_finite() && number >= 0.0).then_some(Number(number))
 }
 
-// Mirrors Pi's upward-first clamp for levels unsupported by the resolved model.
-// https://github.com/earendil-works/pi/blob/d981de1229ef899957bbe968bc8dcda02a21f477/packages/ai/src/models.ts#L913-L945
 pub fn resolve_pi_thinking_level(model: &Value, requested: PiThinkingLevel) -> PiThinkingLevel {
     use PiThinkingLevel as Level;
 
@@ -212,7 +208,6 @@ pub fn classify_pi_steer_rejection(error: &PiRpcCommandError) -> AgentSteerResul
     if message.contains("extension command") || message.contains("cannot be queued") {
         return rejected_pi_steer(Reason::InvalidInput, "Pi rejected the steering input");
     }
-    // Pi can enqueue while idle, so this message does not prove target-turn delivery.
     if ["not streaming", "not running", "no active turn"]
         .into_iter()
         .any(|text| message.contains(text))

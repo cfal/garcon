@@ -125,7 +125,6 @@ impl Fixture {
     }
 
     fn install(&self, after: &str) -> String {
-        // A later install must not expose an empty version file to a running probe.
         let next = quoted(&self.version.with_extension("next"));
         let version = quoted(&self.version);
         format!(
@@ -133,7 +132,6 @@ impl Fixture {
         )
     }
 
-    // Installs the npm of `fixtures/vanishing-npm.sh`, shared with the oracle.
     fn vanishing_npm(&self) {
         let npm = self.at("tools/npm");
         write_executable(&npm, include_bytes!("../fixtures/vanishing-npm.sh"), 0o755).unwrap();
@@ -306,12 +304,10 @@ async fn run_snapshot_publication_yields_after_inspection() {
             let read = self.reads.get();
             self.reads.set(read + 1);
             match read {
-                // The inspection stamps checked_at before returning its snapshot.
                 0 => {
                     let observer_ran = self.observer_ran.clone();
                     tokio::task::spawn_local(async move { observer_ran.set(true) });
                 }
-                // Publication stamps the started_at time.
                 1 => self
                     .observed_at_publication
                     .set(Some(self.observer_ran.get())),
@@ -920,8 +916,6 @@ async fn successful_update_does_not_read_the_clock_again_after_settlement() {
                 State::Running
             );
             assert_eq!(settled(&service).await.run.state, State::Succeeded);
-            // Initial inspection, start, one installer output line, finish,
-            // and the inspection that fetches the settled status.
             assert_eq!(clock.reads.get(), 5);
         })
         .await;
@@ -1227,7 +1221,6 @@ async fn reports_the_snapshot_taken_before_a_run_while_the_installer_runs() {
         .await;
 }
 
-// Queues a status read when the run-start log is written, the last call before the installer starts.
 struct RunStartObserver {
     service: RefCell<Option<CliUpdateService>>,
     messages: Rc<RefCell<Vec<Option<String>>>>,
@@ -1356,7 +1349,6 @@ async fn reports_an_installer_that_cannot_be_started_as_the_original_reports_it(
                 "{}",
                 String::from_utf8_lossy(&oracle.stderr)
             );
-            // The oracle's own run leaves its log and its marker behind.
             fs::remove_file(fixture.at("npm.log")).unwrap();
             fs::remove_file(fixture.at("vanish")).unwrap();
 
@@ -1499,7 +1491,6 @@ async fn a_panicking_run_finishes_failed_and_the_next_update_starts() {
         .await;
 }
 
-/// A logger that panics the first time it logs `CLI update finished.`.
 #[derive(Default)]
 struct PanicsOnFinished {
     panicked: Cell<bool>,
@@ -1627,8 +1618,6 @@ async fn an_invalid_clock_when_the_run_finishes_fails_the_run_and_the_next_updat
                 State::Running
             );
             clock.set(i64::MAX);
-            // The run snapshot answers status without the clock until the run
-            // settles; then the inspection's own timestamp fails.
             timeout(Duration::from_secs(10), async {
                 while service
                     .status(status_request())

@@ -47,7 +47,6 @@ impl AuthenticateHttpRequest for HttpAuthentication {
                     )));
                 }
                 Err(error) => {
-                    // INFALLIBLE: the auth store reports a fixed status and a string-only envelope.
                     let response =
                         json_error_from_unknown(ErrorInput::Error(&error), None, None, None)
                             .expect("fixed auth store error response");
@@ -86,7 +85,6 @@ fn host_text(value: &HeaderValue) -> Option<&str> {
     })
 }
 
-/// Constructs the handler URL only after route selection and authentication.
 pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
     let uri = request.uri();
     if let Some(scheme) = uri.scheme_str() {
@@ -310,7 +308,6 @@ mod tests {
         let mut first =
             Box::pin(router.handle(request(r#""first""#), ([127, 0, 0, 1], 4100).into()));
         let first_poll = futures::poll!(&mut first);
-        // The second connection becomes readable after A's first dispatch poll.
         let second = router
             .handle(request(r#""second""#), ([127, 0, 0, 1], 4101).into())
             .await;

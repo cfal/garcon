@@ -31,10 +31,8 @@ const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_PROBE_EXIT_GRACE: Duration = Duration::from_secs(1);
 const MAX_VERSION_OUTPUT_BYTES: usize = 16 * 1024;
 
-static VERSION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The static expression is valid ECMAScript syntax.
-    Regex::new(r"(\d+)\.(\d+)\.(\d+)").expect("Claude CLI version expression")
-});
+static VERSION_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\d+)\.(\d+)\.(\d+)").expect("Claude CLI version expression"));
 
 pub fn parse_claude_cli_version(output: &str) -> Option<CliVersion> {
     let version = VERSION_PATTERN.find(output)?;
@@ -215,7 +213,6 @@ impl ClaudeCliVersionProbe {
         let tasks = self.tasks.clone();
         let version = async move {
             let settled = contain_future("claude.version.probe", async {
-                // Clears this attempt's entry unless it succeeds, including on unwind or drop.
                 let remove_failed = defer(|| {
                     if let Some(cache) = cache.upgrade()
                         && let Ok(mut cache) = cache.try_borrow_mut()

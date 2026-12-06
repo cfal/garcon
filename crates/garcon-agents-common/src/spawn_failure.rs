@@ -1,21 +1,3 @@
-//! The failure `Bun.spawn` reports for an executable it cannot find.
-//!
-//! No TypeScript file is ported here. The original starts every provider CLI
-//! through Bun, so the text of a failed launch is Bun's and reaches users
-//! through auth labels, discovery errors, and run failures. The behavior is
-//! the one Bun 1.4.3 showed on Linux as an unprivileged user;
-//! `tests/spawn_failure_oracle.rs` replays the same launches against this
-//! module.
-//!
-//! - A name without a separator is searched on PATH as `which` searches it,
-//!   before the working directory is entered. A failed search is `ENOENT`
-//!   with `Executable not found in $PATH: "name"`, whatever also stopped the
-//!   launch: the name is missing, a candidate is not an executable file, or
-//!   no process can enter the working directory.
-//! - A name with a separator is not searched. Missing and non-executable paths
-//!   report `ENOENT` and `EACCES` respectively, with the failing `posix_spawn`.
-//! - Any other launch failure keeps the operating system's text.
-
 use std::{ffi::OsStr, io};
 
 use crate::which::which_in;
@@ -28,15 +10,11 @@ struct LaunchDiagnostic {
     error: io::Error,
 }
 
-/// The failure to report for a process that could not be started with
-/// `binary`: the one Bun reports for an executable it cannot find or run, or
-/// `error` unchanged. A translated error keeps the original OS error as its source.
 pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let path = std::env::var_os("PATH");
     spawn_failure_in(binary, path.as_deref(), error)
 }
 
-/// Classifies a launch failure against the PATH supplied to the child.
 pub fn spawn_failure_in(
     binary: impl AsRef<OsStr>,
     path: Option<&OsStr>,

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/notifications/telegram.ts`.
-
 use std::{cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
@@ -118,8 +116,7 @@ pub struct TelegramNotifier {
 
 #[cfg(test)]
 thread_local! {
-    /// The transport of the next notifier, so a controller test can hold Telegram's replies.
-    pub(crate) static NEXT_TRANSPORT: RefCell<Option<Rc<dyn Transport>>> =
+        pub(crate) static NEXT_TRANSPORT: RefCell<Option<Rc<dyn Transport>>> =
         const { RefCell::new(None) };
 }
 
@@ -356,8 +353,6 @@ impl TelegramNotifier {
     }
 }
 
-// The Telegram routes read the notifier through this trait, because the HTTP
-// crate sits below the controller.
 #[async_trait(?Send)]
 impl TelegramDelivery for TelegramNotifier {
     fn is_configured(&self) -> bool {
@@ -454,7 +449,6 @@ fn display_name(info: &Value) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-// Matches /^\/start(?:@\w+)?(?:\s+(.+))?$/i after the original trims the message.
 fn start_payload_from_text(value: &Value) -> Result<Option<&str>> {
     if !is_truthy(value) {
         return Ok(None);

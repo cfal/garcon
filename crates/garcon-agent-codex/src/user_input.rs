@@ -191,7 +191,6 @@ pub fn codex_user_input_response(
                     .selected_option_ids
                     .iter()
                     .map(|id| {
-                        // INFALLIBLE: Validation already resolved every selected option.
                         question
                             .options
                             .iter()

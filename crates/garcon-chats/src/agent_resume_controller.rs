@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-resume-controller.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -46,7 +44,6 @@ pub struct AgentResumeFailure {
 
 #[async_trait(?Send)]
 pub trait AgentResumeCommands {
-    /// The source and target chat mutation locks are held by the caller.
     async fn submit_agent_command_resume_locked(
         &self,
         input: AgentResumeRequest<'_>,

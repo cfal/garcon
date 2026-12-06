@@ -1,5 +1,3 @@
-//! Replays the unit cases recorded from `legacy/server-agents/common/src/lib/jsonl.ts`.
-
 use garcon_agents_common::jsonl::{JsonlLineResult, parse_first_jsonl_value};
 use garcon_cases::{CaseError, replay, text};
 use serde::Serialize;
@@ -9,7 +7,6 @@ fn undeliverable(error: impl std::fmt::Display) -> CaseError {
     CaseError::undeliverable(error.to_string())
 }
 
-// A value as it crosses the JSON boundary, where object keys follow JavaScript's order.
 fn wire(value: impl Serialize) -> Result<Value, CaseError> {
     let bytes = serde_json::to_vec(&value).map_err(undeliverable)?;
     garcon_js::json::from_slice(&bytes).map_err(undeliverable)

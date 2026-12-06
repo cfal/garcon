@@ -1,10 +1,3 @@
-//! Ports `operation-routes.test.js`.
-//!
-//! `preserves the metadata-inheritance collision warning` is not ported: it
-//! reaches the collision warning of a continuation through accessors that
-//! return a different ID on each read, which a JSON value cannot express.
-//! With plain values the named lookup answers before the continuation binds.
-
 use std::rc::Rc;
 
 use crate::support::{RecordingLogger, publish_direct, recording_logger};
@@ -129,8 +122,6 @@ fn assistant_event(
     )
 }
 
-// A part with the given fields over the defaults; `null` stands for the
-// `undefined` the original's spreads write over a default.
 fn part_event(event_id: &str, part: Value, overrides: &[(&str, Value)]) -> SseEvent {
     let mut part = part;
     let fields = part.as_object_mut().expect("a part object");
@@ -205,7 +196,6 @@ fn running_session(turn: OpenCodeTurnContext) -> OpenCodeSession {
     })
 }
 
-// Whether the lookup answered with exactly that route object.
 fn same(resolved: Option<Route>, route: &Route) -> bool {
     resolved.is_some_and(|resolved| Rc::ptr_eq(&resolved, route))
 }

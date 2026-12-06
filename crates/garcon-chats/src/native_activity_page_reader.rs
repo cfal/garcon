@@ -1,5 +1,3 @@
-//! Schedules an advisory native-history probe after a successful activation read.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

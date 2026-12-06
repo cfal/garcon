@@ -240,7 +240,6 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         return;
     };
 
-    // Observes creation even if the cancelled operation has already cleaned up.
     // SAFETY: inotify_init1 takes only flags.
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     assert!(fd >= 0, "{}", io::Error::last_os_error());
@@ -306,7 +305,6 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
             0o755,
         )
         .unwrap();
-        // The child gets its own CLI override without mutating this process's environment.
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

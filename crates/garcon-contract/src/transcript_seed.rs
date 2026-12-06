@@ -1,6 +1,3 @@
-//! Ports `contract/transcript-seed.ts`.
-//!
-
 mod projection;
 mod sanitize;
 mod summary;

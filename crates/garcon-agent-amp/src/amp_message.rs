@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/amp-message.ts`.
-
 use std::collections::HashSet;
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;

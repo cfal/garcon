@@ -1,5 +1,3 @@
-//! Ports the endpoint router and fingerprint from `legacy/server-agents/common/src/direct/router.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

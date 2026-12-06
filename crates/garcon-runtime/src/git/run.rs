@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/run.ts`.
-
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -147,7 +145,6 @@ fn git_spawn_error(
     options: &GitCommandOptions,
     error: io::Error,
 ) -> Box<dyn std::error::Error> {
-    // Bun resolves the executable before attempting to enter the working directory.
     if !git_on_command_path(cwd, options) {
         return NamedError {
             name: "Error".into(),
@@ -377,7 +374,6 @@ async fn output_attempt(
                 }
                 Ok::<_, io::Error>(())
             };
-            // The deadline remains live while a cancelled process is still exiting.
             let settled = async {
                 tokio::select! {
                     result = &mut capture => result,
@@ -458,8 +454,6 @@ fn run_git_process(
 ) -> impl Future<Output = ExecutorResult<GitCommandResult>> {
     let deadline = Instant::now()
         + budget_duration(options.options.timeout_ms.unwrap_or(GIT_DEFAULT_TIMEOUT_MS));
-    // Bun dispatches the first subprocess before yielding. In particular, a
-    // caller abandoning its reply in the same turn must still see the dispatch.
     let first = start_git_attempt(&cwd, &args, &options, deadline, input.is_some());
     async move {
         let mut next = first;
@@ -514,7 +508,6 @@ fn run_git_process(
                 make_git_process_error(&args, result, Some(timed_out), Some(aborted)).into(),
             );
         }
-        // INFALLIBLE: every iteration returns or advances until the finite retry bound.
         unreachable!()
     }
 }
@@ -668,7 +661,6 @@ pub fn read_git_blob_prefix(
             result = capture => return result,
         };
 
-        // Dropping capture closes stdout even if a descendant still holds its write end.
         let exit_code = timeout(GIT_BLOB_REAP_BUDGET, async {
             if let Some(pid) = pid {
                 let _ = terminate_git_process(pid).await;

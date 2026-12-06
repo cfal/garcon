@@ -1,5 +1,3 @@
-//! Ports `agents/cursor/run-single-query.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::{

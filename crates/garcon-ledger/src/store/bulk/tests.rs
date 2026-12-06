@@ -50,8 +50,6 @@ async fn staging_and_seed_commit_failures_preserve_visibility_with_or_without_a_
                             TransactionOperation::Begin => Authorization::Allow,
                             TransactionOperation::Rollback if fail_rollback => Authorization::Deny,
                             TransactionOperation::Rollback => Authorization::Allow,
-                            // The TRANSACTION action has only BEGIN, ROLLBACK, and COMMIT;
-                            // rusqlite does not expose COMMIT as a named operation.
                             _ => {
                                 commits += 1;
                                 if commits == fail_at {

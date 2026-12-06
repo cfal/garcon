@@ -1,5 +1,3 @@
-//! Mirrors legacy/server/remote/transport/__tests__/rpc-continuity.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::Cell, rc::Rc};

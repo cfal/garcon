@@ -145,9 +145,6 @@ fn configure_connection(
     synchronous: LedgerSynchronous,
     timings: &mut OpenTimings<'_>,
 ) -> LedgerResult<()> {
-    // Setting the timeout before the journal mode lets setup wait for a
-    // connection that holds the database exclusively; the original sets it
-    // last and fails at once.
     timings
         .measure("busyTimeout", || {
             db.execute_batch("PRAGMA busy_timeout = 5000")
@@ -287,7 +284,6 @@ fn measure_open<T>(
             phases_ms: &'a IndexMap<&'static str, f64>,
             succeeded: bool,
         }
-        // A diagnostic failure cannot replace the storage result.
         let _ = catch_unwind(AssertUnwindSafe(|| {
             if let Ok(payload) = serde_json::to_string(&SlowOpen {
                 wall_ms,

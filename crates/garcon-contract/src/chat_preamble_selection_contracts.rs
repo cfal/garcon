@@ -1,5 +1,3 @@
-//! Ports `contract/chat-preamble-selection-contracts.ts`.
-
 use std::{collections::HashSet, sync::LazyLock};
 
 use garcon_js::{OptionalNullable, array_index, is_safe_integer, json::as_number, trim};
@@ -98,7 +96,6 @@ impl Serialize for PreambleSelectionPreviewRequest {
             "PreambleSelectionPreviewRequest",
             3 + usize::from(has_executor) + usize::from(explicit),
         )?;
-        // The original orders executorId differently in its two branches.
         if has_executor && !explicit {
             record.serialize_field("executorId", &self.executor_id)?;
         }
@@ -534,7 +531,6 @@ fn strict_record<'a>(
 }
 
 static TRANSCRIPT_VIEW_ID: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the UUID shape is a valid regular expression.
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
         .expect("transcript view ID pattern")
 });

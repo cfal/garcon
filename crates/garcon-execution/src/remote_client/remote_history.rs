@@ -161,7 +161,6 @@ impl Reader {
             );
             self.in_flight.push_back(Box::pin(call));
         }
-        // INFALLIBLE: the loop filled the queue before requesting its head.
         let reply = self
             .in_flight
             .pop_front()
@@ -186,8 +185,6 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         if let Some(reference) = self.reference.take() {
-            // Calling starts dispatch synchronously; a dropped stream cannot
-            // await the response, and a replacement lane cannot use this ref.
             drop(close(&self.rpc, &self.integration_id, reference));
         }
     }

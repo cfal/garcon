@@ -1,5 +1,3 @@
-//! Ports contract/queue-state.ts.
-
 use std::sync::LazyLock;
 
 use garcon_js::trim;
@@ -166,12 +164,10 @@ fn parse_recently_dispatched(value: &Value) -> Option<RecentlyDispatchedQueueEnt
 }
 
 static CANONICAL_ISO: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the literal pattern is valid.
     Regex::new(r"^([0-9]{4}|[+-][0-9]{6})-([0-9]{2})-([0-9]{2})T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$")
         .expect("canonical ISO pattern compiles")
 });
 
-// The round-trip check admits only real calendar days in ISO's exact UTC spelling.
 pub(crate) fn canonical_iso_timestamp(value: &Value) -> Option<&str> {
     let text = value.as_str()?;
     let captures = CANONICAL_ISO.captures(text)?;
@@ -201,7 +197,6 @@ pub(crate) fn canonical_iso_timestamp(value: &Value) -> Option<&str> {
     in_range.then_some(text)
 }
 
-/// Returns None for invalid or missing input, and Some(None) for an explicit null.
 pub fn parse_queue_pause(value: Option<&Value>) -> Option<Option<QueuePause>> {
     let value = value?;
     if value.is_null() {

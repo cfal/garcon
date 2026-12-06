@@ -110,7 +110,6 @@ async fn serve_case(selection: Selection, replies: Vec<Reply>) -> ExecutorResult
 }
 
 async fn discover_at_zero_timeout(model_discovery: ModelDiscoveryKind) -> ExecutorResult<Value> {
-    // A listener that does not respond makes the deadline independent of HTTP latency.
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let result = discover_api_provider_models(
         ApiProviderDiscoveryRequest {

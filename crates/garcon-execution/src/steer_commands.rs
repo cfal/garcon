@@ -1,5 +1,3 @@
-//! Captures and delivers inline steering and steering from the queue.
-
 mod queued_entry;
 pub use queued_entry::{DeliveredQueueEntrySteer, QueueEntrySteerResponse, QueuedQueueEntrySteer};
 
@@ -232,7 +230,6 @@ impl SteerCommands {
                             || submit(input),
                             None,
                         ));
-                    // Registers the mutation lock waiter before releasing preparation order.
                     let first =
                         poll_fn(|context| Poll::Ready(response.as_mut().poll(context))).await;
                     Ok::<_, Box<dyn std::error::Error>>((first, response))

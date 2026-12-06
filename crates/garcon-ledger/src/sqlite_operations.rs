@@ -16,7 +16,6 @@ pub type LedgerResult<T> = Result<T, Box<dyn Error>>;
 
 pub fn bind_ordinal(ordinal: u64) -> rusqlite::types::Value {
     use rusqlite::types::Value;
-    // Bun 1.4.3 switches its numeric binding from INTEGER to REAL at 2^51.
     if ordinal < (1 << 51) {
         Value::Integer(ordinal as i64)
     } else {

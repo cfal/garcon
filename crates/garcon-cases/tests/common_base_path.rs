@@ -1,9 +1,3 @@
-//! The demonstration of ADR-020's unit level: `contract/base-path.ts` ported
-//! here and replayed against its recording in `cases/common/base-path`, which
-//! `bun parity/cli.ts unit record contract/base-path.ts --tests
-//! contract/__tests__/base-path.test.js --out crates/garcon-cases/tests/cases/common/base-path`
-//! writes.
-
 use std::fs;
 
 use serde_json::{Value, json};
@@ -13,13 +7,11 @@ use garcon_cases::{CaseError, replay, text};
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/base-path");
 const INVALID_BASE_PATH: &str = "Invalid base path: use an absolute path of unescaped letters, digits, dots, hyphens, underscores, or tildes, without empty or dot segments";
 
-// Ports `parseBasePath`.
 fn parse_base_path(value: &str) -> Result<String, CaseError> {
     if value.is_empty() || value == "/" {
         return Ok(String::new());
     }
     let normalized = value.strip_suffix('/').unwrap_or(value);
-    // `.length` counts UTF-16 code units.
     if normalized.encode_utf16().count() > 1024
         || !normalized.starts_with('/')
         || !normalized
@@ -34,7 +26,6 @@ fn parse_base_path(value: &str) -> Result<String, CaseError> {
     Ok(normalized.to_owned())
 }
 
-// Ports `stripBasePath`.
 fn strip_base_path(pathname: &str, base_path: &str) -> Option<String> {
     if base_path.is_empty() {
         return pathname.starts_with('/').then(|| pathname.to_owned());
@@ -42,15 +33,11 @@ fn strip_base_path(pathname: &str, base_path: &str) -> Option<String> {
     if pathname == base_path {
         return Some("/".to_owned());
     }
-    // The slice starts at the mount's length, so the separator stays.
     pathname
         .starts_with(&format!("{base_path}/"))
         .then(|| pathname[base_path.len()..].to_owned())
 }
 
-// Calls the port for a recorded case. Each argument is a string, which the
-// reader `text` gives as it was recorded; one that is not a string, which the
-// original has no recorded behavior for, is not handled.
 fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     let argument = |index: usize| {
         text(function, args.get(index))
@@ -160,7 +147,6 @@ fn strips_only_complete_mount_segments_preserving_query_independent_encoded_rout
     );
 }
 
-// A copy of the recording, for the failure paths of `replay` below.
 fn recording_copy() -> (tempfile::TempDir, std::path::PathBuf) {
     let copy = tempfile::tempdir().expect("a temporary directory");
     let directory = copy.path().join("base-path");
@@ -189,7 +175,6 @@ fn an_edited_case_file_fails() {
 #[should_panic(expected = "FAIL stripBasePath#1 at $.result (value): expected \"/\", got \"//\"")]
 fn a_result_that_differs_fails_on_that_field() {
     let (_copy, directory) = recording_copy();
-    // A planted bug: a path equal to its mount keeps one character too many.
     replay(&directory, |function, args| {
         let value = dispatch(function, args)?;
         Ok(if args.first() == args.get(1) {

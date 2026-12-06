@@ -1,5 +1,3 @@
-//! Native counterpart to legacy/server/remote/__tests__/auth-rpc.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::Cell, rc::Rc};

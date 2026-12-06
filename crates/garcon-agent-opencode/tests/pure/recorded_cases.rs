@@ -1,6 +1,3 @@
-//! Replays against the port the cases the recorder took from the original
-//! for each pure module. One recording per module, under `tests/cases/<name>`.
-
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -72,8 +69,6 @@ use serde_json::{Map, Value, json};
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases");
 
-// The argument at `index` as JSON, and `null` where the original received
-// `undefined` or nothing: for the functions the original typed `unknown`.
 fn value(function: &str, args: &[Value], index: usize) -> Result<Value, CaseError> {
     unknown(function, args.get(index))
 }
@@ -82,7 +77,6 @@ fn unknown(function: &str, argument: Option<&Value>) -> Result<Value, CaseError>
     garcon_cases::unknown(function, argument).map(Cow::into_owned)
 }
 
-// A string argument, and the empty string for any other value.
 fn text_arg(function: &str, args: &[Value], index: usize) -> Result<String, CaseError> {
     required(function, args.get(index)).map(|argument| text(&argument).to_owned())
 }
@@ -91,7 +85,6 @@ fn required<'a>(function: &str, argument: Option<&'a Value>) -> Result<Cow<'a, V
     round_tripped(function, argument)?.ok_or_else(|| CaseError::unhandled(function))
 }
 
-// The argument at `index` as the object it must be.
 fn object(function: &str, args: &[Value], index: usize) -> Result<Map<String, Value>, CaseError> {
     required(function, args.get(index))?
         .as_object()
@@ -103,7 +96,6 @@ fn plain_error(_function: &str, error: impl std::fmt::Display) -> CaseError {
     CaseError::new("Error", error.to_string())
 }
 
-// The one error `new Date(value).toISOString()` raises.
 fn invalid_date(error: impl std::fmt::Display) -> CaseError {
     CaseError::new("RangeError", error.to_string())
 }
@@ -286,8 +278,6 @@ fn prompt_response_cases_match() {
     );
 }
 
-// The runtime facts a recorded state names, read by truthiness as the
-// original reads them; a fact the state leaves out is a missing method.
 struct RecordedRuntime<'a>(&'a Value);
 
 impl OpenCodeAuthRuntime for RecordedRuntime<'_> {
@@ -328,8 +318,6 @@ fn opencode_auth_cases_match() {
     );
 }
 
-// A recorded environment: a variable the state leaves as `undefined` is
-// absent, `null` stays `null`, and a string is its value.
 fn environment(state: &Map<String, Value>) -> ServerEnvironment {
     state
         .iter()
@@ -344,8 +332,6 @@ fn environment(state: &Map<String, Value>) -> ServerEnvironment {
         .collect()
 }
 
-// The environment as the recorder writes it: a property the original left
-// `undefined` is a marker, and one it set to `null` is `null`.
 fn environment_value(environment: &ServerEnvironment) -> Value {
     let mut state = Map::new();
     for (key, value) in environment {

@@ -142,7 +142,6 @@ pub(super) fn random_hex() -> io::Result<String> {
     Ok(result)
 }
 
-/// Distinguishes a definite failure from a write that could already be durable.
 #[derive(Debug)]
 pub struct AuthWriteFailure {
     pub renamed: bool,
@@ -264,7 +263,6 @@ impl AuthAccountStore {
     }
 
     pub async fn snapshot(&self) -> Result<Rc<AuthSnapshot>, DomainError> {
-        // A pending publication can fence the snapshot on the next microtask.
         if self.write_in_flight.get() {
             microtask_hop().await;
         }

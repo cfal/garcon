@@ -588,7 +588,6 @@ impl ChatRegistry {
         self: &Rc<Self>,
     ) -> impl Future<Output = Result<(), RegistryError>> + use<> {
         self.stop_save_scheduling();
-        // Pending writes keep their drain window, but an idle registry seals immediately.
         if self.writes.is_empty() {
             self.cancel_save_waits();
         }

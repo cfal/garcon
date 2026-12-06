@@ -1,5 +1,3 @@
-//! Mirrors cli-title-mutation.test.js and executor-cli-mutation.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{

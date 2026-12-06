@@ -32,7 +32,6 @@ mod tests {
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/review-selection"),
             |function, args| {
                 let mut input = unknown(function, args.first())?.into_owned();
-                // Typed integer fields have no distinct negative zero.
                 for path in [
                     "/settings/debounceMinutes",
                     "/settings/maxAttemptsPerCommit",

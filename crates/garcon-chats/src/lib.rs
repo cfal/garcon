@@ -1,5 +1,3 @@
-//! Chat authority for the controller.
-
 pub mod agent_child_turn_replies;
 pub mod agent_command_composition;
 pub mod agent_command_rejections;

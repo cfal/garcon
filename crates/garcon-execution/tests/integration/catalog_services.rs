@@ -305,7 +305,6 @@ impl AgentUsageHistory for Failed {
     }
 }
 
-/// Ends when its own signal fires, as a read that observes cancellation does.
 #[derive(Default)]
 struct Aborts(Cell<Option<oneshot::Sender<AbortSignal>>>);
 
@@ -324,7 +323,6 @@ impl AgentUsageHistory for Aborts {
     }
 }
 
-/// Never settles, whatever its signal does.
 struct IgnoresSignal;
 
 #[async_trait(?Send)]
@@ -533,7 +531,6 @@ async fn propagates_caller_cancellation_and_executor_unavailability() {
         .await;
 }
 
-/// Answers every read with the refusal it was built with.
 struct Refusal(Box<dyn Fn() -> ExecutionOperationResult<AgentCliUpdateStatus>>);
 
 #[async_trait(?Send)]

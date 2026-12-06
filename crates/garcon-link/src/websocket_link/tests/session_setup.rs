@@ -1,5 +1,3 @@
-//! Native counterpart to integration-tests/tests/server/executor-session-setup.test.ts.
-
 use std::{
     cell::{Cell, RefCell},
     io,

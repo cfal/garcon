@@ -499,7 +499,6 @@ async fn provider_storage_unavailability_omits_only_endpoint_options() {
             ..Default::default()
         },
     ));
-    // A ready provider must still suspend before delegated start can claim the chat lock.
     assert!(futures::poll!(&mut read).is_pending());
     let entry = read.await.unwrap().unwrap();
     assert_eq!(

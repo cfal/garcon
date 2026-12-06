@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/acp/runtime-session.ts`.
-
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 

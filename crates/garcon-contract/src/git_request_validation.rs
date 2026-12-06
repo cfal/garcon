@@ -1,5 +1,3 @@
-//! Ports `contract/git-request-validation.ts`.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -27,7 +25,6 @@ fn text(value: &Value) -> bool {
         .is_some_and(|text| utf16::len(text) <= 64 * 1024 && !text.contains('\0'))
 }
 
-/// The largest integer a JavaScript `number` holds exactly.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 fn integer(value: &Value, max: f64) -> bool {
@@ -36,8 +33,6 @@ fn integer(value: &Value, max: f64) -> bool {
         .is_some_and(|number| is_safe_integer(number) && number >= 0.0 && number <= max)
 }
 
-/// A path, one or more of them. A selection with too many is refused with an
-/// error of its own.
 fn paths(value: &Value) -> Result<bool, GitServiceError> {
     let Some(items) = value.as_array() else {
         return Ok(false);
@@ -71,10 +66,8 @@ fn revision(value: &Value) -> bool {
     })
 }
 
-static HASH_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
-    Regex::new(r"^[a-f0-9]{40,64}$").expect("the hash pattern compiles")
-});
+static HASH_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-f0-9]{40,64}$").expect("the hash pattern compiles"));
 
 fn hash(value: &Value) -> bool {
     value
@@ -91,7 +84,6 @@ fn revision_expectation(value: &Value) -> bool {
     })
 }
 
-/// Whether `value` names a review document an executor holds.
 pub fn is_git_document_ref(value: &Value) -> bool {
     value.as_object().is_some_and(|input| {
         input.get("executorId").is_some_and(path)
@@ -101,12 +93,9 @@ pub fn is_git_document_ref(value: &Value) -> bool {
     })
 }
 
-static PATCH_DIGEST_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
-    Regex::new(r"^[a-f0-9]{64}$").expect("the patch digest pattern compiles")
-});
+static PATCH_DIGEST_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-f0-9]{64}$").expect("the patch digest pattern compiles"));
 
-/// What a staged selection must repeat of the document it was made on.
 fn proof(value: &Map<String, Value>) -> bool {
     value.get("document").is_some_and(is_git_document_ref)
         && value.get("bodyFingerprint").is_some_and(path)
@@ -116,7 +105,6 @@ fn proof(value: &Map<String, Value>) -> bool {
             .is_some_and(|digest| PATCH_DIGEST_PATTERN.is_match(digest))
 }
 
-/// The fields each Git call accepts beside the project path.
 pub fn git_request_fields(method: GitMethod) -> &'static [&'static str] {
     match method {
         GitMethod::GetStatus
@@ -185,7 +173,6 @@ pub fn git_request_fields(method: GitMethod) -> &'static [&'static str] {
     }
 }
 
-/// The Git call `value` names.
 pub fn is_git_method(value: &Value) -> Option<GitMethod> {
     let name = value.as_str()?;
     crate::git::GIT_METHODS
@@ -194,7 +181,6 @@ pub fn is_git_method(value: &Value) -> Option<GitMethod> {
         .find(|method| method.as_str() == name)
 }
 
-/// The fields each GitHub call accepts.
 pub fn gh_request_fields(method: GhMethod) -> &'static [&'static str] {
     match method {
         GhMethod::GetStatus => &[],
@@ -215,7 +201,6 @@ pub fn gh_request_fields(method: GhMethod) -> &'static [&'static str] {
     }
 }
 
-/// The GitHub call `value` names.
 pub fn is_gh_method(value: &Value) -> Option<GhMethod> {
     let name = value.as_str()?;
     crate::gh::GH_METHODS
@@ -232,12 +217,9 @@ fn bounded(value: &Value, max: usize) -> bool {
 }
 
 static HEAD_REF_OID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
     Regex::new(r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$").expect("the head ref pattern compiles")
 });
 
-/// Checks that `request` is a request the GitHub call `method` accepts, and
-/// fails with `GIT_INVALID_INPUT` when it is not.
 pub fn validate_gh_request(method: GhMethod, request: &Value) -> Result<(), GitServiceError> {
     let keys = gh_request_fields(method);
     let has = |key: &str| keys.contains(&key);
@@ -278,9 +260,6 @@ pub fn validate_gh_request(method: GhMethod, request: &Value) -> Result<(), GitS
     Ok(())
 }
 
-/// Checks that `request` is a request the Git call `method` accepts. It fails
-/// with `GIT_INVALID_INPUT`, or with `GIT_REQUEST_TOO_LARGE` for a request or
-/// a selection beyond its limit.
 pub fn validate_git_request(method: GitMethod, request: &Value) -> Result<(), GitServiceError> {
     let fail = || {
         GitServiceError::new(
@@ -301,7 +280,6 @@ pub fn validate_git_request(method: GitMethod, request: &Value) -> Result<(), Gi
     {
         return Err(fail());
     }
-    // The byte length of the request as the original serializes it.
     if garcon_js::json::stringify(request).len() > GIT_MAX_REQUEST_BYTES {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
@@ -350,7 +328,6 @@ pub fn validate_git_request(method: GitMethod, request: &Value) -> Result<(), Gi
     if input.contains_key("file") && !field("file").is_some_and(path) {
         return Err(fail());
     }
-    // The message is refused unless it is text and not empty.
     let message = |key: &str| !field(key).is_some_and(text) || is(key, "");
     match method {
         GitMethod::Commit => {
@@ -715,14 +692,12 @@ mod tests {
                 "message": "synthetic",
             })
         };
-        // A selection at the path ceiling still passes.
         assert!(validate_git_request(GitMethod::Commit, &commit(100_000)).is_ok());
         assert!(validate_git_request(GitMethod::Commit, &commit(12_000)).is_ok());
         let too_many = validate_git_request(GitMethod::Commit, &commit(100_001))
             .expect_err("too many paths")
             .to_string();
         assert_eq!(too_many, "Git selection exceeds the 100000 path limit.");
-        // A selection under the ceiling whose request is too large.
         let large = json!({
             "projectPath": project_path,
             "files": vec!["x".repeat(3000); 2000],

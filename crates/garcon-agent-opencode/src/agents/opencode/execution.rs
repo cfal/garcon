@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/execution.ts`.
-
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
@@ -85,7 +83,6 @@ impl AgentRuntimeExecution for OpenCodeExecution {
                 let session = AgentEstablishedSession {
                     agent_session_id: id.to_owned(),
                     native_session: encode_session(&native_sessions, id),
-                    // INFALLIBLE: Runtime admission rejects a missing session ID.
                     native_seed_receipt: receipt_for_carried_context(
                         carried_context.as_ref(),
                         id,
@@ -107,7 +104,6 @@ impl AgentRuntimeExecution for OpenCodeExecution {
             })
             .await?;
         activate(&id);
-        // INFALLIBLE: Activation assigned the session before publishing it.
         Ok(established.take().expect("admitted session was activated"))
     }
 

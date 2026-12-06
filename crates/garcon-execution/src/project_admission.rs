@@ -1,5 +1,3 @@
-//! Rechecks the registered executor, path and owner after the project read.
-
 use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;

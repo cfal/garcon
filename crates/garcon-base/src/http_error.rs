@@ -1,5 +1,3 @@
-//! Shared HTTP error status, body, and redaction policy.
-
 use bytes::Bytes;
 use garcon_contract::http_error::HttpErrorResponse;
 use garcon_interface::errors::{
@@ -64,7 +62,6 @@ pub fn json_error(
             };
         return Err(JsonErrorResponseError::InvalidStatus(status));
     }
-    // INFALLIBLE: the checked statuses are in http's valid range.
     let status = StatusCode::from_u16(status as u16).expect("checked response status");
     Ok(json_response(status, &payload)?)
 }

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/cursor/src/config.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::{

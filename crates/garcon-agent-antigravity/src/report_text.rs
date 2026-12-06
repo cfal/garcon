@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/report-text.ts`.
-
 use std::rc::Rc;
 
 use garcon_contract::tool_result_content::tool_result_text_part;

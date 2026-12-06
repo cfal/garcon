@@ -720,7 +720,6 @@ async fn loads_already_read_metadata_when_permission_repair_fails() {
                     .open(&f.path)
                     .await
                     .unwrap();
-                // Both handles are open. Removing the name makes chmod fail after the read reaches EOF.
                 tokio::fs::remove_file(&f.path).await.unwrap();
                 let payload = serde_json::to_vec(&json!({"version": 1, "chats": {
                     LOCAL: persisted(LOCAL, COLD_FIRST, "Synthetic cached tail", OWNER)

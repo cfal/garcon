@@ -1,9 +1,3 @@
-//! Quiesce stops new workspace mutation admission without stopping the listener.
-//! A drain deadline cancels queued lock acquisition, not persistence that owns
-//! the lock. The lease is released only after the listener stops and every
-//! admitted controller write has settled, including background writers. Local
-//! runtime disposal owns settlement of provider writes under the same lease.
-
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
@@ -41,7 +35,6 @@ impl<T> Drop for RunningListener<T> {
     }
 }
 
-/// Owns each resource as soon as it opens, before the next startup step can fail.
 #[derive(Default)]
 pub(super) struct ControllerResources {
     pub activities: Rc<ActivityTracker>,
@@ -77,7 +70,6 @@ pub(super) struct ControllerResources {
 
 impl Drop for ControllerResources {
     fn drop(&mut self) {
-        // Exceptional teardown fences retained handles; it cannot drain tasks asynchronously.
         self.shutting_down.set(true);
         if let Some(chats) = &self.chats {
             chats.http_workspace_writes.close();
@@ -102,7 +94,6 @@ impl ControllerResources {
         let timeout = SHUTDOWN_TIMEOUT;
         #[cfg(test)]
         let timeout = if listener.is_some() {
-            // Ordinary fixture teardown does not measure filesystem latency.
             self.shutdown_timeout
                 .unwrap_or(super::TEST_SHUTDOWN_TIMEOUT)
         } else {
@@ -184,8 +175,6 @@ impl ControllerResources {
             executors.drain(),
             [executors.persistence()]
         ));
-        // The original quiesces executors, drains background work, then disposes
-        // executors and flushes stores (legacy/server/controller/server.ts:903,930-957).
         drain!("executor change cleanup", async {
             if let Some(chats) = &self.chats {
                 chats.execution.runtime.manager.drain_mutations().await;

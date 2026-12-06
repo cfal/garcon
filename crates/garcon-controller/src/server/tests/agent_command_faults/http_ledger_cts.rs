@@ -132,7 +132,6 @@ async fn tlv5_chat_row_04_the_mounted_append_waits_for_reload_and_refuses_its_ol
 
             let next_view = {
                 let mut append = pin!(append_row(&f, &f.view));
-                // The mounted route reads an already-buffered body and then waits at the held mutation lock.
                 assert!(append.as_mut().now_or_never().is_none());
                 assert_eq!(f.store.current_rows(CHAT).unwrap(), before);
                 release.send(()).unwrap();

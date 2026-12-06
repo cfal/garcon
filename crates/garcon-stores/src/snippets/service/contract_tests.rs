@@ -35,7 +35,6 @@ fn preserves_template_and_default_argument_whitespace_without_normalization() {
         let value = json!({"shortName":short_name,"template":"text","defaultArguments":""});
         assert!(normalize_snippet_definition_input(&value).is_none());
     }
-    // Only own JSON fields cross the boundary.
     assert!(
         normalize_snippet_definition_input(&json!({"template":"text","defaultArguments":""}))
             .is_none()

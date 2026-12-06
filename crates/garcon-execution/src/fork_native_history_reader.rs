@@ -1,5 +1,3 @@
-//! Reads the new native session's history from the instance that forked it.
-
 use garcon_chats::{
     carryover::segments::carry_over_revision, registry_contracts::ChatRegistryEntry,
 };

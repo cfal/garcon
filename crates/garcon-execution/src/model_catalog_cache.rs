@@ -1,5 +1,3 @@
-//! Caches model responses per executor instance without retaining stale in-flight work.
-
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -85,7 +83,6 @@ fn stable_catalog_json(mut value: Value) -> String {
         match item {
             Value::Array(items) => pending.extend(items),
             Value::Object(map) => {
-                // Assignment on the original's plain object does not create an own __proto__ key.
                 if let Some(discarded) = map.swap_remove("__proto__") {
                     garcon_js::json::drop_value(discarded);
                 }
@@ -120,8 +117,6 @@ pub async fn build_catalog_response(
     })
 }
 
-/// Concurrent callers see the same concrete failure, rather than separate
-/// errors reconstructed from its message.
 #[derive(Debug, Clone)]
 pub struct CatalogSnapshotError(Rc<Box<dyn Error>>);
 
@@ -188,7 +183,6 @@ impl ModelCatalogResponseCache {
             .wait_for(Option::is_some)
             .await
             .map_err(|closed| CatalogSnapshotError(Rc::new(Box::new(closed))))?;
-        // INFALLIBLE: wait_for returns only after the snapshot result is set.
         value.as_ref().expect("catalog load finished").clone()
     }
 
@@ -231,7 +225,6 @@ impl ModelCatalogResponseCache {
                 build_catalog_response(catalog.as_ref(), &executor_id, None, clock.as_ref()).await
             }
         });
-        // A shared catalog load survives the last caller dropping its wait.
         let first = load.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         let owner = self.clone();
         tokio::task::spawn_local(async move {

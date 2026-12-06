@@ -1,16 +1,9 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/permission-tool-converter.ts`.
-
 use garcon_contract::chat_message_coercion::as_record;
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_js::json::{Opaque, is_truthy};
 use serde_json::{Map, Value};
 
 use super::tool_use_converter::strip_name_separators;
-
-// Converts OpenCode permission.asked event payloads into canonical
-// ToolUseMessage subclasses. Unlike tool-use events, permission events
-// carry minimal structured input, so generic permission requests preserve
-// the provider permission context instead of pretending a concrete tool ran.
 
 fn canonical_name_for_permission(raw_name: &str) -> String {
     match strip_name_separators(raw_name).as_str() {
@@ -48,8 +41,6 @@ fn canonical_name_for_permission(raw_name: &str) -> String {
     }
 }
 
-// OpenCode permission events carry a permission key and metadata rather than
-// full tool input, so ambient approvals map to RequestPermissionsToolUseMessage.
 pub fn convert_opencode_permission_tool(
     ts: &str,
     tool_id: &str,
@@ -57,7 +48,6 @@ pub fn convert_opencode_permission_tool(
 ) -> ToolUseChatMessage {
     let provider_permission = as_record(permission);
     let tool = provider_permission.get("tool").unwrap_or(&Value::Null);
-    // An array is an object to `typeof`, and `asObject` then gives an empty one.
     let provider_tool = (tool.is_object() || tool.is_array()).then(|| as_record(tool));
     let raw_name = match provider_permission
         .get("permission")

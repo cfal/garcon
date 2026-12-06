@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/openai-compatible-responses-protocol.ts`.
-
 use std::error::Error;
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};

@@ -1,5 +1,3 @@
-//! Identifies a launch for both receipts and execution events.
-
 use serde::Serialize;
 
 use crate::{

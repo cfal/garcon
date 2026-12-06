@@ -69,7 +69,6 @@ async fn recovers_a_stale_lease_after_the_owning_process_is_killed() {
             child.kill().await.unwrap();
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             assert!(lock.is_dir());
-            // Ages the abandoned directory without waiting for a wall-clock timeout.
             std::fs::File::open(&lock)
                 .unwrap()
                 .set_modified(std::time::UNIX_EPOCH)

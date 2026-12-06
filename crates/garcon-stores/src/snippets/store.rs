@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/snippets/store.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,

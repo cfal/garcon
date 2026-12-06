@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/interface/src/contracts/terminals.ts`.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 

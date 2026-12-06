@@ -1,5 +1,3 @@
-//! Authorizes provider access for the executor established by the caller.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::{DomainError, as_domain_error};

@@ -1,5 +1,3 @@
-//! Ports `contract/pull-request-reviews.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{is_safe_integer, json::as_number, number_to_string, trim, trim_end, utf16};
@@ -155,7 +153,6 @@ pub struct PullRequestReviewRepositoryInput {
     pub settings: PullRequestReviewSettings,
 }
 
-// The repository endpoint accepts only the new-chat variant and retains its wire tag.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PullRequestReviewNewChatTarget {
@@ -357,7 +354,6 @@ pub fn pull_request_review_prompt_fits(template: &str, project_path: &str) -> bo
 }
 
 static REVIEWED_COMMIT_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the reviewed commit line is a valid regular expression.
     Regex::new(
         r"(?i-u)^[ \t>*_-]*Reviewed commit:[ \t*_]*`?([0-9a-f]{40}(?:[0-9a-f]{24})?)`?[ \t.*_]*$",
     )

@@ -1,6 +1,3 @@
-//! Projects chat summaries and list entries without opening a transcript or
-//! inspecting execution ownership.
-
 mod wire;
 
 use std::{collections::HashSet, rc::Rc};

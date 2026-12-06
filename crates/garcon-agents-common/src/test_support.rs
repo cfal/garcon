@@ -69,7 +69,6 @@ pub fn assert_timer_gap(label: &str, gap: Duration, machine_lateness: Duration, 
         !gap.is_zero(),
         "{label}: sampled no timer gap during the load"
     );
-    // An idle thread witnesses scheduler delays the event loop did not cause.
     let charged = gap.saturating_sub(machine_lateness.saturating_mul(2));
     eprintln!(
         "{label}: maximum timer gap {gap:?}; machine lateness {machine_lateness:?}; charged gap {charged:?}"

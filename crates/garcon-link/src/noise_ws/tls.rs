@@ -1,7 +1,3 @@
-//! TLS for the adapters, the Rust form of the TLS Bun provides itself: rustls
-//! with default trust, with an explicit authority bundle in its place, or
-//! as an unverified outer layer.
-
 use std::sync::Arc;
 
 use garcon_base::log::{Logger, create_logger};
@@ -14,7 +10,6 @@ use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 use rustls_pki_types::pem::PemObject;
 use tokio_tungstenite::Connector;
 
-/// How a `wss:` dial verifies the outer TLS layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientTls {
     Verified,
@@ -22,7 +17,6 @@ pub enum ClientTls {
     Authorities(Vec<u8>),
 }
 
-/// A trust bundle that does not hold one usable certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TlsSetup;
 
@@ -58,7 +52,6 @@ impl ClientTls {
 }
 
 fn explicit_roots(pem: &[u8]) -> Result<RootCertStore, TlsSetup> {
-    // An explicit `ca` replaces all default trust sources.
     let certificates = CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| TlsSetup)?;
@@ -70,8 +63,6 @@ fn explicit_roots(pem: &[u8]) -> Result<RootCertStore, TlsSetup> {
     Ok(roots)
 }
 
-/// `rejectUnauthorized: false`: any certificate chain and host is accepted.
-/// Noise authentication stays mandatory on top.
 #[derive(Debug)]
 struct Unverified {
     algorithms: WebPkiSupportedAlgorithms,

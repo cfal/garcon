@@ -1,5 +1,3 @@
-//! Ports contract/chat-execution-control.ts.
-
 use garcon_js::{trim, utf16};
 use serde::Serialize;
 use serde_json::Value;

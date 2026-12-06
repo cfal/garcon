@@ -105,7 +105,6 @@ impl TranscriptLedgerStore {
         Ok(rows)
     }
 
-    /// Rows `replay_rows` has returned, so a test can bound what a consumer read.
     #[cfg(feature = "test-support")]
     pub fn replayed_rows(&self) -> u64 {
         self.replayed_rows.get()
@@ -239,7 +238,6 @@ impl TranscriptLedgerStore {
                 assert_current(entry, &watermark.view_id)?;
                 read_page(&entry.db, &watermark.view_id, after, watermark.ordinal)
             })?;
-            // A page can be non-exhausted only after gathering at least one row.
             let next = page.rows.last().map_or(after, ordinal);
             Ok(Some((page.rows, Some((next, page.exhausted)))))
         })

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/shell/src/__tests__/catalog.test.ts`.
-
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::os::unix::fs::symlink;
@@ -13,7 +11,6 @@ use garcon_interface::{
     services::{AgentCatalog, AgentCatalogRequest},
 };
 
-/// Answers `PATH` with the directory of the test's shells and nothing else.
 struct SearchPath(String);
 
 impl AgentEnvironmentReader for SearchPath {

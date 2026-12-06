@@ -24,7 +24,6 @@ async fn credential_adapter_refuses_a_dropped_runtime() {
                 .await
                 .unwrap();
             let credentials = configuration.local_credentials();
-            // No controller or listener owns this runtime besides the test.
             let runtime: Rc<dyn ExecutionRuntimeApi> = Rc::new(DisposeProbe::default());
             let weak = Rc::downgrade(&runtime);
             credentials.bind(&runtime);

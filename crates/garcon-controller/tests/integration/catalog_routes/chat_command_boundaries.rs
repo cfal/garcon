@@ -108,7 +108,6 @@ async fn post_run_rejects_blank_content_and_keeps_adoption_details_private() {
         let mut missing = run();
         missing["chatId"] = json!(UNKNOWN_CHAT);
         let (status, body) = request(address, "POST", RUN, missing).await;
-        // The real adopter checks the registry before command selection runs.
         assert_eq!(status, 500, "{body}");
         assert_eq!(
             body,

@@ -1,6 +1,3 @@
-//! Routes executor producer notifications to the transcript lease captured at bind time.
-//! The ledger owns the lease; reconnect does not reopen it or retarget it to another worker.
-
 use std::{
     cell::Cell,
     cell::RefCell,
@@ -69,7 +66,6 @@ impl ProducerLeaseState for ProducerLease {
 impl TranscriptProducerLease for ProducerLease {
     fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>) {
         let listener = RefCell::new(Some(listener));
-        // INFALLIBLE: only this one-shot callback runs here and it returns Ok.
         let subscription = ProducerLease::on_closed(
             &self,
             Rc::new(move || {
@@ -96,7 +92,6 @@ impl TranscriptProducerLease for ProducerLease {
     }
 }
 
-/// Scope is read on every registration attempt and can fail on an offline executor.
 pub struct ProducerBindingTarget {
     pub agent_id: String,
     pub producers: Rc<dyn AgentProducers>,
@@ -180,7 +175,6 @@ impl Error for SharedRegistrationError {
 
 impl SharedRegistrationError {
     fn into_boxed(self) -> Box<dyn Error> {
-        // Joiners must see the same concrete executor errors as the first caller.
         let error = self.0.as_ref().as_ref();
         if let Some(error) = error.downcast_ref::<ExecutorSessionLostError>() {
             Box::new(error.clone())
@@ -333,7 +327,6 @@ impl ProducerBindings {
             )
             .await
         });
-        // Registration begins inline and survives every requester dropping its wait.
         let first = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
         let owner = self.clone();
         let current = registration.clone();
@@ -618,7 +611,6 @@ impl RemoteProducerConsumer for BindingConsumer {
             },
         );
         drop(credit);
-        // Launch reconciliation must not overtake this frame's inline effects.
         receipt.settle(settlement);
         match work {
             Ok(Err(error)) => owner.events.on_error(error.as_ref()),
@@ -679,7 +671,6 @@ async fn wait_for_registration(
     mut registration: Registration,
 ) -> ExecutorResult<AgentProducerBinding> {
     let value = registration.wait_for(Option::is_some).await?;
-    // INFALLIBLE: wait_for returns only after the result has been published.
     value
         .as_ref()
         .expect("registration resolved")

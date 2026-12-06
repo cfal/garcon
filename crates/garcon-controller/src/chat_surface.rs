@@ -1,5 +1,3 @@
-//! Controller composition for the ledger-backed chat read surface.
-
 mod agent_commands;
 mod artifacts;
 mod carryover;
@@ -111,7 +109,6 @@ impl ChatReadStorage {
         })
     }
 
-    // Startup builds this once, before the agent registry.
     pub(crate) fn transcript_adoption(
         &self,
         directory: Rc<AgentDirectory>,
@@ -165,7 +162,6 @@ pub(crate) struct TranscriptStorage {
 }
 
 impl TranscriptStorage {
-    // The registry and settings have loaded before the ledger root can be cleaned.
     async fn open(
         workspace: &Path,
         registry: &ChatRegistry,

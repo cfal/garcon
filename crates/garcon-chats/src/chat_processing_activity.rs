@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/chat-processing-activity.ts`.
-
 use std::{collections::HashSet, rc::Rc};
 
 use garcon_contract::chat_types::{ChatProcessingEntry, ChatProcessingPhase};
@@ -23,8 +21,6 @@ pub struct ChatProcessingActivity {
 }
 
 impl ChatProcessingActivity {
-    /// Transcript ownership can outlive visible processing; only active turns
-    /// and their reservations are included here.
     pub fn phase(&self, chat_id: &str) -> Option<ChatProcessingPhase> {
         use ChatProcessingPhase::{Reconnecting, Running, Stopping};
 

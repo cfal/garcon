@@ -320,7 +320,6 @@ async fn typescript_and_rust_share_file_identity_metadata_and_order() {
     if rustix::process::geteuid().is_root()
         && std::env::var_os("GARCON_FILES_WITHOUT_DAC").is_none()
     {
-        // Running as root would bypass the fixture's permission checks.
         let output = Command::new("setpriv")
             .args(["--bounding-set=-dac_override,-dac_read_search", "--"])
             .arg(std::env::current_exe().unwrap())

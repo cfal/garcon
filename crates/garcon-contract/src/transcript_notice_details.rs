@@ -1,5 +1,3 @@
-//! Ports `contract/transcript-notice-details.ts`.
-
 use std::collections::HashSet;
 
 use serde::{Serialize, Serializer, ser::SerializeStruct};

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/message-converter.ts`.
-
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_contract::{
     chat_message_coercion::ChatImage,

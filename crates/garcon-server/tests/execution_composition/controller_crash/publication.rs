@@ -81,8 +81,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
         committed.then_some(ordinal)
     );
 
-    // The synchronous gate blocks today's serving thread. These are transport
-    // offers, not admissions; contenders can run only after release today.
     let second = offer_post(&controller, ROWS, &row(SECOND)).await;
     held.finish("Synthetic completion offered while row N is held");
     let stop = offer_post(
@@ -106,7 +104,6 @@ async fn check_publication(phase: &'static str, committed: bool) {
             events.push(event);
         }
     }
-    // Retire the one-shot listener before releasing N so later commits do not stop at it.
     fs::remove_file(&gate.socket).await.unwrap();
     drop(listener);
     drop(blocked);

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/openai-compatible-chat-runtime.ts`.
-
 use std::time::Duration;
 
 use async_trait::async_trait;

@@ -160,7 +160,6 @@ async fn dropping_the_observer_unsubscribes_from_both_stores() {
     );
     let callback = broadcast.callback.clone();
     drop(broadcast);
-    // Keeping the callback alive distinguishes unsubscription from a failed weak upgrade.
     settings.set_ui_settings(&Default::default()).await.unwrap();
     telegram
         .set_bot_token(

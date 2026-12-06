@@ -1,5 +1,3 @@
-//! Management result shapes and preparation before executor-local discovery.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
@@ -289,7 +287,6 @@ impl ApiProviderService {
             )
             .into());
         };
-        // A truthy non-string ID does not equal a persisted string ID in the original.
         let (_, stored) = self.access.require(
             executor,
             provider.as_str().unwrap_or(""),

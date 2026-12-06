@@ -170,7 +170,6 @@ fn markdown_destination_end(value: &str, start: usize, token_end: usize) -> Opti
         return Some(token_end);
     };
 
-    // A glued suffix before a second close may be payload, not prose.
     let suffix = value.get(end..)?.strip_prefix(')');
     if let Some(suffix) = suffix {
         let boundary = suffix.find(|c| js_space(c) || "()[]<>\"'".contains(c));
@@ -181,8 +180,6 @@ fn markdown_destination_end(value: &str, start: usize, token_end: usize) -> Opti
     Some(end)
 }
 
-// Only the end position of markdown-it's parseLinkDestination is used; entity
-// decoding and punctuation unescaping do not affect the redaction boundary.
 fn link_destination_end(value: &str, start: usize, max: usize) -> Option<usize> {
     let bytes = value.as_bytes();
     let angled = bytes[start] == b'<';

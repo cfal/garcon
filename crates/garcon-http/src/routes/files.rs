@@ -1,5 +1,3 @@
-//! Browser file operations on the selected executor.
-
 mod media_type;
 #[cfg(test)]
 mod tests;

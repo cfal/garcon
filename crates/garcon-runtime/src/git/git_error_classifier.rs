@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/git-error-classifier.ts`.
-
 use garcon_base::errors::{ErrorInput, error_message};
 use serde::Serialize;
 

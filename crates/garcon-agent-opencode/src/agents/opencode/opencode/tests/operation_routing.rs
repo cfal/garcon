@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/__tests__/operation-routing.test.js`.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, VecDeque},
@@ -41,7 +39,6 @@ mod session_status;
 const UNROUTED: &str = "Ignoring an OpenCode event without an operation identity";
 const DROPPING_COMPACTION_PART: &str = "Dropping an OpenCode compaction part";
 
-/// `PERMISSION_OCCURRENCE_UUID`: a version 4 UUID.
 fn is_uuid_v4(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36
@@ -53,8 +50,6 @@ fn is_uuid_v4(value: &str) -> bool {
         })
 }
 
-/// `toMatchObject` and `expect.objectContaining`: arrays match in length and
-/// each element, objects on the expected keys.
 fn matches(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(actual), Value::Object(expected)) => {
@@ -82,8 +77,6 @@ fn assert_matches(actual: &Value, expected: &Value) {
     );
 }
 
-/// The original's `diagnosticLogger`: every entry of every level, with its
-/// fields as JSON.
 #[derive(Default)]
 struct Diagnostics(RefCell<Vec<(&'static str, String, Value)>>);
 
@@ -122,7 +115,6 @@ impl Diagnostics {
             .push((level, message.to_owned(), fields.unwrap_or(Value::Null)));
     }
 
-    /// The entries of `level` as message and fields.
     fn of(&self, level: &str) -> Vec<(String, Value)> {
         self.0
             .borrow()
@@ -140,14 +132,12 @@ impl Diagnostics {
         self.of("warn")
     }
 
-    /// Whether a warning logged `message` for the event `event_id`.
     fn warned(&self, message: &str, event_id: &str) -> bool {
         self.warnings()
             .iter()
             .any(|(logged, fields)| logged == message && fields["eventId"] == event_id)
     }
 
-    /// The original's `compactionWarningCodes`.
     fn compaction_warning_codes(&self) -> Vec<String> {
         self.warnings()
             .iter()
@@ -156,7 +146,6 @@ impl Diagnostics {
             .collect()
     }
 
-    /// Whether any level logged `message`.
     fn any_level(&self, message: &str) -> bool {
         self.0
             .borrow()
@@ -171,20 +160,17 @@ impl Diagnostics {
             .count()
     }
 
-    /// `JSON.stringify` of the entries of `level`.
     fn json(&self, level: &str) -> String {
         serde_json::to_string(&self.of(level)).unwrap()
     }
 }
 
-/// The original's `operation(runId, events, steerable)`.
 #[derive(Default)]
 struct Operation {
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
     steerable: Rc<Cell<usize>>,
 }
 
-/// What an operation's single terminal event says.
 #[derive(Debug, PartialEq)]
 enum Terminal {
     Finished {
@@ -197,7 +183,6 @@ enum Terminal {
     },
 }
 
-/// A published permission request with the handle that answers it.
 struct Requested {
     run_id: String,
     lifecycle: AgentProviderPermissionLifecycle,
@@ -298,13 +283,11 @@ impl Operation {
             .collect()
     }
 
-    /// `JSON.stringify(events)`.
     fn json(&self) -> String {
         let events = self.events.borrow();
         serde_json::to_string(&events.iter().map(event_json).collect::<Vec<_>>()).unwrap()
     }
 
-    /// Every published row as JSON, in publication order.
     fn rows(&self) -> Vec<Value> {
         self.events
             .borrow()
@@ -318,7 +301,6 @@ impl Operation {
             .collect()
     }
 
-    /// The contents of the published assistant messages.
     fn contents(&self) -> Vec<String> {
         self.rows()
             .iter()
@@ -326,7 +308,6 @@ impl Operation {
             .collect()
     }
 
-    /// The published permission requests with their answering handles.
     fn permissions(&self) -> Vec<Requested> {
         self.events
             .borrow()
@@ -346,7 +327,6 @@ impl Operation {
             .collect()
     }
 
-    /// The operation's single terminal event.
     fn terminal(&self) -> Option<Terminal> {
         let terminals = self
             .events
@@ -414,7 +394,6 @@ fn deny() -> PermissionDecisionPayload {
     }
 }
 
-/// A decision carrying the original's question `response`.
 fn question(response: Value) -> PermissionDecisionPayload {
     PermissionDecisionPayload {
         allow: true,
@@ -425,7 +404,6 @@ fn question(response: Value) -> PermissionDecisionPayload {
     }
 }
 
-/// The original's `missingOpenCodeRequestResult`.
 fn missing_request() -> OpenCodeSdkResult {
     OpenCodeSdkResult::failure(
         json!({"name": "NotFoundError", "data": {"message": "Question request not found"}}),
@@ -433,7 +411,6 @@ fn missing_request() -> OpenCodeSdkResult {
     )
 }
 
-/// A prompt request the original's `setImmediate` is about to settle.
 struct Completion {
     prompt: usize,
     result: ExecutorResult<OpenCodeSdkResult>,
@@ -450,12 +427,9 @@ enum CompactionPart {
     Continuation,
 }
 
-/// The original's `createEventStream`: a prompt request settles once the
-/// assistant that answers its user message completes.
 struct Stream {
     events: mpsc::UnboundedSender<Value>,
     prompts: Vec<Option<PendingPrompt>>,
-    // The part id, session and bound messages of each prompt request.
     by_part: HashMap<String, usize>,
     by_session: HashMap<String, usize>,
     by_message: HashMap<String, usize>,
@@ -476,7 +450,6 @@ impl Stream {
         }
     }
 
-    /// `promptPart`: the part id of the prompt request a turn submitted.
     fn part_id(&self, call_index: usize) -> &str {
         &self.prompts[call_index]
             .as_ref()
@@ -528,7 +501,6 @@ impl Stream {
         }
     }
 
-    /// The original's `resolvePrompt`.
     fn resolve_prompt(&mut self, info: &Value, parts: Vec<Value>) {
         if let Some(&prompt) = info["parentID"]
             .as_str()
@@ -544,7 +516,6 @@ impl Stream {
         }
     }
 
-    /// The original's `failPrompt`.
     fn fail_prompt(&mut self, message_id: &str, message: &str) {
         let prompt = *self
             .by_message
@@ -558,8 +529,6 @@ impl Stream {
         });
     }
 
-    /// The retired route aborts its session's prompt request, as the signal
-    /// listener does.
     async fn abort_prompt(&mut self, session_id: &str) {
         let prompt = *self
             .by_session
@@ -574,7 +543,6 @@ impl Stream {
             .await;
     }
 
-    /// Runs the queued `setImmediate` callbacks.
     async fn settle(&mut self) {
         while let Some(Completion { prompt, result }) = self.completions.pop_front() {
             if let Some(pending) = self.prompts[prompt].take() {
@@ -584,7 +552,6 @@ impl Stream {
     }
 }
 
-/// The original's `createRuntime` over one provider process.
 struct Fixture {
     runtime: Rc<OpenCodeRuntime>,
     instance: InstanceFixture,
@@ -592,7 +559,6 @@ struct Fixture {
     diagnostics: Rc<Diagnostics>,
 }
 
-/// The parameters of the `occurrence`-th call of `operation`.
 fn parameters(
     client: &Client,
     operation: OpenCodeRequest,
@@ -636,7 +602,6 @@ fn event_number(number: u64) -> String {
 }
 
 impl Fixture {
-    /// The original's `runtime.startSession(...)`, holding the turn's prompt.
     async fn start(
         &mut self,
         operation: &Operation,
@@ -658,7 +623,6 @@ impl Fixture {
         result
     }
 
-    /// The original's `runtime.runTurn(...)`, holding the turn's prompt.
     async fn resume(
         &mut self,
         operation: &Operation,
@@ -680,7 +644,6 @@ impl Fixture {
         turn
     }
 
-    /// `promptPart`: the part id of the `callIndex`-th prompt submission.
     fn part_id(&self, call_index: usize) -> &str {
         self.stream.part_id(call_index)
     }
@@ -689,7 +652,6 @@ impl Fixture {
         &self.instance.client
     }
 
-    /// Observes the turn's prompt request, as `eventStream.prompt` records it.
     async fn register(&mut self, reply: HeldReply) {
         let occurrence = self.stream.prompts.len();
         wait_for(|| called(&[&*self.instance.client], OpenCodeRequest::SessionPrompt) > occurrence)
@@ -706,7 +668,6 @@ impl Fixture {
         self.push_event(event, true).await;
     }
 
-    /// `eventStream.push(event, { completePrompt: false })`.
     async fn push_without_completing(&mut self, event: Value) {
         self.push_event(event, false).await;
     }
@@ -717,12 +678,10 @@ impl Fixture {
         flush_events(&self.runtime, &self.stream.events).await;
     }
 
-    /// Lets the `setImmediate` callbacks of the pushed events run.
     async fn settle(&mut self) {
         self.stream.settle().await;
     }
 
-    /// The original's `pushPrompt`.
     async fn push_prompt(
         &mut self,
         event_id: &str,
@@ -741,7 +700,6 @@ impl Fixture {
         .await;
     }
 
-    /// The original's `pushAssistant`.
     async fn push_assistant(
         &mut self,
         number: u64,
@@ -780,7 +738,6 @@ impl Fixture {
         )
     }
 
-    /// The original's `pushTerminal`.
     async fn push_terminal(
         &mut self,
         event_id: &str,
@@ -792,7 +749,6 @@ impl Fixture {
         self.push(terminal).await;
     }
 
-    /// `pushTerminal(..., { completePrompt: false })`.
     async fn push_terminal_without_completing(
         &mut self,
         event_id: &str,
@@ -804,7 +760,6 @@ impl Fixture {
         self.push_without_completing(terminal).await;
     }
 
-    /// The original's `pushCompactionPart`; `None` leaves an identity out.
     async fn push_compaction_part(
         &mut self,
         event_id: &str,
@@ -835,7 +790,6 @@ impl Fixture {
         .await;
     }
 
-    /// The original's `pushCompletedCompactionSummary`.
     async fn push_completed_compaction_summary(
         &mut self,
         event_id: &str,
@@ -854,7 +808,6 @@ impl Fixture {
         .await;
     }
 
-    /// The original's `pushTaskChild`.
     async fn push_task_child(
         &mut self,
         child_session_id: &str,
@@ -1187,7 +1140,6 @@ async fn logs_and_drops_a_question_without_an_operation_identity() {
         .await;
 }
 
-/// Starts a turn in `mode`, records its prompt and lets its assistant speak.
 async fn questioning(
     fixture: &mut Fixture,
     events: &Operation,
@@ -1207,7 +1159,6 @@ async fn questioning(
         .await;
 }
 
-/// The original's closing steps: the assistant completes and the run ends.
 async fn finish(fixture: &mut Fixture, events: &Operation) {
     fixture
         .push_terminal("event-terminal", "assistant-a", "user-a", "session-1")
@@ -1885,8 +1836,6 @@ async fn drops_old_session_scoped_terminal_events_after_a_successor_binds() {
                         "error": {"name": "ProviderError", "data": {"message": "old failure"}}}),
                 ))
                 .await;
-            // A stale idle status is consumed at the session scope; only retry
-            // statuses surface anything, so it publishes nothing for either operation.
             fixture
                 .push(event(
                     "session.status",
@@ -2101,7 +2050,6 @@ async fn does_not_cross_route_equal_provider_message_identities_from_different_s
         .await;
 }
 
-/// The original's first steps of the compaction cases: records the prompt.
 async fn prompted(fixture: &mut Fixture, events: &Operation) {
     fixture
         .start(events, "run-a", "first", "chat-1", PermissionMode::Default)
@@ -2113,7 +2061,6 @@ async fn prompted(fixture: &mut Fixture, events: &Operation) {
         .await;
 }
 
-/// Pushes `session.compacted` and waits until the runtime has logged it.
 async fn compacted_barrier(fixture: &mut Fixture) {
     fixture
         .push(event(

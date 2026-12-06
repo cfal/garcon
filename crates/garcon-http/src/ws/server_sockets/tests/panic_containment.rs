@@ -111,7 +111,6 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
         )
         .await;
         let fault = serde_json::json!({"type": "ws-fault", "error": "WebSocket operation failed"});
-        // The small buffer queues each reply, so reading it drains the socket.
         let (mut first, first_driver) = open(&fixture, 8);
         let (mut second, second_driver) = open(&fixture, 64 * 1024);
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -131,7 +130,6 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
         .await
         .expect("the panicking client stays connected");
 
-        // A panic in the session loop itself ends only that socket.
         let armed = test_fault::arm_once("ws.primary.session");
         first.write_all(&client_frame(1, b"fault")).await.unwrap();
         let mut rest = Vec::new();
@@ -150,7 +148,6 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
         .await
         .expect("a released slot admits the next client");
 
-        // A panic after the session loop and before its release still releases it.
         let armed = test_fault::arm_once("ws.primary.session_end");
         drop(third);
         assert!(third_driver.await.unwrap_err().is_panic());

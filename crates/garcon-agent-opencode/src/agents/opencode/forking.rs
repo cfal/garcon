@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/forking.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -200,8 +198,6 @@ impl OpenCodeNativeForking {
     }
 }
 
-// Native fork excludes the boundary message itself, so a point fork asks
-// OpenCode to stop just before the first message after the anchor.
 async fn exclusive_boundary(messages: &[Value], entry_id: &str) -> ExecutorResult<Option<String>> {
     if messages.is_empty() {
         return Err(fork_failure(

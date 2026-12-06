@@ -654,7 +654,6 @@ async fn stop_kills_and_reaps_a_browser_login_that_ignores_term() {
             let term_grace = Duration::from_millis(DEFAULT_TIMINGS.term_ms);
             let finished = timeout(term_grace + Duration::from_secs(4), stop).await;
             if finished.is_err() {
-                // The test owns this child even when the escalation regression is planted.
                 let _ = signal_process(pid, TerminationSignal::Sigkill);
                 let _ = timeout(Duration::from_secs(2), controller.stop().into_future()).await;
             }

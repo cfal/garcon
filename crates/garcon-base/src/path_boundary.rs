@@ -73,7 +73,6 @@ pub async fn realpath(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt;
-        // Bun 1.4.3 rejects backslashes in realpath input, but not in its output.
         if path.as_os_str().as_bytes().contains(&b'\\') {
             return Err(io::Error::from_raw_os_error(libc::ENOENT));
         }

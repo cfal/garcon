@@ -1,6 +1,3 @@
-//! Owned frames for the in-process search workers. Enum payloads replace the
-//! original's object-shape checks; value and byte budgets still apply.
-
 use std::{io, path::PathBuf};
 
 use garcon_contract::chat_search::{
@@ -455,7 +452,6 @@ fn valid_search_result(result: &SearchIndexResult, identity: WorkerIdentity) -> 
         return false;
     }
 
-    // Lifecycle epochs are integers on the channel; the byte limit includes the original UUID envelope.
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct WireSize<'a> {

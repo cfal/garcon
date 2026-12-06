@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/runtime-types.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::execution::{

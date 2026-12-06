@@ -1,5 +1,3 @@
-//! Ports `history-loader-long.test.js`.
-
 use std::{
     cell::Cell,
     future::{Future, poll_fn},

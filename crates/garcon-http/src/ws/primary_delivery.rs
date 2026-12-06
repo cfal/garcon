@@ -1,5 +1,3 @@
-//! Browser peer ownership and the post-send limit of `primary-delivery.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -131,7 +129,6 @@ impl PrimarySocketDelivery {
             }
             false
         });
-        // Retire the entire set before any socket begins its close handshake.
         for (peer, close) in &retired {
             peer.transport.close(*close);
         }

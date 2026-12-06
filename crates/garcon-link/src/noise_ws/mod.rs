@@ -1,14 +1,3 @@
-//! Ports `@cfal/noise-ws`: authenticated, encrypted WebSockets over a fixed
-//! Noise protocol, on either side of a controller and executor link.
-//!
-//! Both endpoints must share a randomly generated 32-byte key. The key is never
-//! sent. Application messages are encrypted over both `ws:` and `wss:`,
-//! independently of TLS. The dialer is always the Noise initiator.
-//!
-//! Sockets are driven by tasks local to the single-threaded runtime (ADR-017):
-//! call [`connect_noise_web_socket`] and [`PendingNoiseConnection::open`], and
-//! construct a connection, inside a `tokio::task::LocalSet`.
-
 mod cipher;
 mod client;
 mod connection;

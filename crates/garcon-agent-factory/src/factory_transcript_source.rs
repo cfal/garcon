@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-transcript-source.ts`.
-
 use std::rc::Rc;
 
 use garcon_contract::chat_types::ChatMessage;

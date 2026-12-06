@@ -1,5 +1,3 @@
-//! Ports `agents/antigravity/antigravity-auth.ts`.
-
 use std::{
     cell::RefCell, collections::HashMap, ffi::OsString, process::Stdio, rc::Rc, time::Duration,
 };

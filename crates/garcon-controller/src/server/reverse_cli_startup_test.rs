@@ -126,7 +126,6 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                     Err(error)
                         if error.to_string() == "Controller CLI connection is unavailable" =>
                     {
-                        // The worker may connect before the controller installs its inventory.
                         tokio::task::yield_now().await;
                     }
                     Err(error) => panic!("CLI unavailable during listener bind: {error}"),

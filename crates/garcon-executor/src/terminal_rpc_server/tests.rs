@@ -28,7 +28,6 @@ impl SessionSocket for Socket {
     }
 }
 
-/// Delegates to the runtime and holds each attach open once the runtime owns its peer.
 struct HeldAttach(Rc<dyn ExecutionTerminalService>);
 
 #[async_trait::async_trait(?Send)]
@@ -158,8 +157,6 @@ async fn an_attach_dropped_by_an_outer_boundary_after_a_sibling_panic_releases_i
                     attachment_id: Some("attachment".into()),
                 },
             );
-            // The join holds the pending attach in a field, so the boundary drops it only after
-            // it has caught the sibling's panic.
             let sibling = async { panic!("synthetic sibling failure") };
             let joined =
                 contain_future("test.sibling", futures::future::join(attach, sibling)).await;
@@ -235,8 +232,6 @@ async fn an_attach_that_panics_releases_its_attachment_timer_and_subscription() 
                     .attachment_status
             };
 
-            // The expiring authority gives the failed attachment a timer that would detach
-            // its successor under the same id.
             let expiring = TerminalAuthority {
                 expires_at_ms: Some(SystemClock.now_ms() as u64 + 200),
                 ..authority.clone()

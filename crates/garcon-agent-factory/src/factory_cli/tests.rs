@@ -457,7 +457,6 @@ async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_di
             assert!(turn.process.borrow().is_none());
             assert!(weak_activation.upgrade().is_some());
             drop((old, turn, process, callback));
-            // The stdout reader retains the turn until it drains.
             while weak_turn.strong_count() != 0 {
                 sleep(Duration::from_millis(1)).await;
             }
@@ -485,7 +484,6 @@ async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_di
 
 #[test]
 fn submits_attachment_removal_before_turn_completion_returns() {
-    // One blocking thread runs the removal and the probe in submission order.
     tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
         .enable_all()

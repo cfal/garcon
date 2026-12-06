@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/plan-schedule-result.ts`.
-
 use std::borrow::Cow;
 
 use garcon_contract::tool_result_content::{plain_tool_result_text_part, tool_result_text_part};

@@ -1,10 +1,6 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/opencode-auth.ts`.
-
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_js::number_to_string;
 
-// The runtime facts the status reads. Each method of the original's
-// `OpenCodeAuthRuntime` is optional there, so an absent one is `None` here.
 pub trait OpenCodeAuthRuntime {
     fn is_available(&self) -> Option<bool>;
     fn is_temporarily_unavailable(&self) -> Option<bool>;
@@ -13,7 +9,6 @@ pub trait OpenCodeAuthRuntime {
 }
 
 pub fn get_open_code_auth_status(runtime: Option<&dyn OpenCodeAuthRuntime>) -> AgentAuthStatus {
-    // A missing runtime or method is not available, as `!opencode?.isAvailable?.()` reads it.
     let Some(runtime) = runtime.filter(|runtime| runtime.is_available() == Some(true)) else {
         return AgentAuthStatus {
             authenticated: false,

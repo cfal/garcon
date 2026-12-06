@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/porcelain-status.ts`.
-
 use garcon_contract::git::GitChangeKind;
 use garcon_js::utf16;
 use serde::Serialize;
@@ -43,7 +41,6 @@ fn status_column(token: &str, offset: usize) -> char {
 fn porcelain_path(token: &str) -> String {
     let tail = utf16::slice(token, 3, None);
     if utf16::char_code_at(token, 3).is_some_and(|unit| (0xDC00..=0xDFFF).contains(&unit)) {
-        // The slice starts between two UTF-16 units of one character.
         format!("\u{FFFD}{tail}")
     } else {
         tail.into()

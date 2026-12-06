@@ -1,5 +1,3 @@
-//! The native Cursor agent integration.
-
 mod cli_process;
 pub mod config;
 pub mod cursor_acp_event_converter;

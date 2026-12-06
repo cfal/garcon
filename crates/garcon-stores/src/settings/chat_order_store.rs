@@ -117,9 +117,6 @@ impl SettingsStore {
             .any(|id| id == chat_id)
     }
 
-    /// Moves a chat into or out of the archived group. Unlike the toggle, a
-    /// chat already in the requested group stays where it is. An admitted
-    /// write outlives the request that asked for it.
     pub async fn set_archived(
         self: &Rc<Self>,
         chat_id: String,
@@ -128,7 +125,6 @@ impl SettingsStore {
     ) -> Result<ChatOrderStateMutationResult, Box<dyn Error>> {
         self.mutate_detached(move |settings| {
             let chat_id = chat_id.as_str();
-            // Read inside the serialized mutation, so the answer belongs to the write it guards.
             if !is_known_chat(chat_id) {
                 return Ok(Mutation::Unchanged(session_not_found()));
             }
@@ -321,7 +317,6 @@ impl SettingsStore {
     }
 }
 
-/// Ports `FailedChatReorder`: a chat order mutation the store refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedChatReorder {
     pub error: String,
@@ -329,8 +324,6 @@ pub struct FailedChatReorder {
     pub status: u16,
 }
 
-/// Ports `ChatOrderStateMutationResult`: the order state a caller asked for
-/// once it is saved, or the refusal to answer with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatOrderStateMutationResult {
     Saved(SetChatOrderStateResponse),
@@ -355,7 +348,6 @@ fn order_snapshot(settings: &ProjectSettings) -> OrderSnapshot {
     ]
 }
 
-// A chat that is in no order list belongs to the normal list.
 fn resolve_or_reconcile_group(
     settings: &mut ProjectSettings,
     chat_id: &str,
@@ -424,7 +416,6 @@ fn reconcile_order(
         dedup(archived.iter().map(String::as_str)),
     ];
     let known: HashSet<&str> = registered.iter().map(String::as_str).collect();
-    // Within-list deduplication alone does not cause a startup write.
     let mut dirty = false;
     for (list, name) in lists.iter_mut().zip(LIST_NAMES) {
         let removed = remove_matching(list, |id| !known.contains(id));

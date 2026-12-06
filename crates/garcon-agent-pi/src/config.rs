@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/config.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::environment::{

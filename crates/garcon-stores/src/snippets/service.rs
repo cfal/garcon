@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/snippets/service.ts`.
-
 use std::{future::Future, pin::Pin, rc::Rc};
 
 use garcon_contract::{
@@ -218,7 +216,6 @@ impl SnippetService {
                     expanded,
                 )
             }
-            // INFALLIBLE: a missing entry returns before resolving the context.
             (None, None) => unreachable!("snippet or preamble exists"),
         };
         Ok(ExpandSnippetResponse {

@@ -71,7 +71,6 @@ impl Serialize for CliScheduleDefinition {
             .get_mut("target")
             .and_then(Value::as_object_mut)
             .ok_or_else(|| serde::ser::Error::custom("invalid schedule target"))?;
-        // The shared normalizer omits Local; the gateway requires it explicitly.
         target.insert("executorId".into(), Value::String("local".into()));
         json::Opaque::from(value).serialize(serializer)
     }

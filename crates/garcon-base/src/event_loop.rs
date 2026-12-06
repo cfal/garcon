@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/event-loop.ts`.
-
 use std::{
     cell::RefCell,
     convert::Infallible,
@@ -26,24 +24,6 @@ thread_local! {
     static SLOW_STEP_REPORTER: RefCell<Option<Rc<SlowStepReporter>>> = const { RefCell::new(None) };
 }
 
-/// Self-wakes once, normally on the LocalSet, without requiring a driver poll.
-/// Outside a local task the wake goes to the outer runtime. I/O, timers, and
-/// other-thread wakes can overtake even one hop; a chain is not atomic.
-///
-/// Classify existing hops and [`spawn_started`] calls before changing them:
-/// - ADR-033 (`docs/rust/DECISIONS.md`): a held test protects required publication
-///   order, a truthful reply, or a data invariant, not a particular poll.
-/// - Shutdown ownership: admission via `Persistence::enter` or task tracking
-///   must be visible before the caller yields and last until settlement.
-///   Tracking is not itself an admission fence.
-/// - Port-era timing: a test pins the poll order without requiring that edge.
-///   Preserve any real invariant with a held test before removing the timing.
-///
-/// Find call sites with `rg -n 'microtask_hop|spawn_started' rust`; inspect their
-/// holding tests and look for `Persistence::enter`, `track_future`, or tracker
-/// tokens in the prefix. A failing scheduler-order test alone is not a contract.
-/// For new code, express ordering through real dependencies and do admission
-/// synchronously before [`crate::tracked_tasks::TrackedTasks::spawn_local`].
 pub async fn microtask_hop() {
     let mut hopped = false;
     poll_fn(|cx| {
@@ -57,32 +37,23 @@ pub async fn microtask_hop() {
     .await;
 }
 
-/// Polls once inline before spawning on the current LocalSet; see [`microtask_hop`]
-/// for how to classify a site. This does not register shutdown ownership itself.
-/// The prefix spends no caller cooperative budget; `yield_now` here does not poll I/O.
-/// A prefix panic unwinds into the caller. Do not hold a `RefCell` borrow across the call.
 pub fn spawn_started<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + 'static,
     F::Output: 'static,
 {
     let mut future = Box::pin(future);
-    // An exhausted caller budget would stop the prefix at its first coop-aware resource.
     let poll = {
         let mut start = tokio::task::unconstrained(future.as_mut());
         Pin::new(&mut start).poll(&mut Context::from_waker(Waker::noop()))
     };
     match poll {
         Poll::Ready(value) => spawn_local(async move { value }),
-        // The spawned task is always polled once, even if the inline poll already woke it.
         Poll::Pending => spawn_local(future),
     }
 }
 
-/// Gives the current-thread runtime's timer and I/O driver a turn.
 pub async fn yield_to_event_loop() {
-    // Tokio 1.54 wakes deferred tasks after polling the driver. A separate task
-    // cannot be repolled early by unrelated wakes of the caller or its LocalSet.
     let _ = tokio::spawn(tokio::task::yield_now()).await;
 }
 
@@ -101,7 +72,6 @@ pub fn report_slow_steps(reporter: Rc<SlowStepReporter>) -> impl Fn() {
     }
 }
 
-/// Bounds consecutive passes of one named operation with a shared time budget.
 pub struct EventLoopSteps {
     operation: String,
     now_ms: Box<dyn Fn() -> f64>,
@@ -111,7 +81,6 @@ pub struct EventLoopSteps {
 }
 
 impl EventLoopSteps {
-    /// Creates steps on a Tokio runtime with timers enabled.
     pub fn new(operation: impl Into<String>) -> Self {
         Self::with_clock(operation, performance_now_ms)
     }
@@ -182,7 +151,6 @@ impl EventLoopSteps {
     }
 }
 
-// An elapsed deadline does not fire until the timer driver has run.
 fn holding_probe() -> Pin<Box<Sleep>> {
     let mut timer = Box::pin(sleep(TIMER_TURN));
     let mut register = tokio::task::unconstrained(timer.as_mut());
@@ -347,7 +315,6 @@ mod tests {
                 tokio::task::spawn_local(async {
                     let lock = tokio::sync::Mutex::new(());
                     let locked = Rc::new(Cell::new(false));
-                    // Each uncontended lock costs one unit of the polling task's budget.
                     for _ in 0..128 {
                         let mut guard = pin!(lock.lock());
                         assert!(futures::poll!(&mut guard).is_ready());

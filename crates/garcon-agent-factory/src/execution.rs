@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/execution.ts`.
-
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;

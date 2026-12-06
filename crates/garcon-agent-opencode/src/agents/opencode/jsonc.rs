@@ -1,33 +1,3 @@
-//! The scanner and the error-reporting parse of `jsonc-parser` 3.3.1, which
-//! `mergeOpenCodeConfigContent` reads inherited configuration with. It is
-//! ported from the package's `lib/esm/impl/scanner.js` and `parser.js` instead
-//! of taken from the Rust `jsonc-parser` crate, because the first
-//! diagnostic's offset, counted in UTF-16 code units, and its symbolic name
-//! are contract text. Only what `parse` uses is kept: token lines and the
-//! text of comment tokens are not.
-//!
-//! MIT License
-//!
-//! Copyright (c) Microsoft
-//!
-//! Permission is hereby granted, free of charge, to any person obtaining a copy
-//! of this software and associated documentation files (the "Software"), to deal
-//! in the Software without restriction, including without limitation the rights
-//! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-//! copies of the Software, and to permit persons to whom the Software is
-//! furnished to do so, subject to the following conditions:
-//!
-//! The above copyright notice and this permission notice shall be included in
-//! all copies or substantial portions of the Software.
-//!
-//! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-//! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-//! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-//! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-//! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-//! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-//! SOFTWARE.
-
 use garcon_js::string_to_number;
 use serde_json::{Map, Value};
 
@@ -52,7 +22,6 @@ pub enum ParseErrorCode {
 }
 
 impl ParseErrorCode {
-    /// `printParseErrorCode`: the name the package prints for the code.
     pub fn name(self) -> &'static str {
         match self {
             Self::InvalidSymbol => "InvalidSymbol",
@@ -75,8 +44,6 @@ impl ParseErrorCode {
     }
 }
 
-/// One diagnostic of `parse`: its code and where its token starts and ends,
-/// in UTF-16 code units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseError {
     pub code: ParseErrorCode,
@@ -91,9 +58,6 @@ pub struct ParseOptions {
     pub allow_empty_content: bool,
 }
 
-/// Parses text with comments as fault tolerant as the package's `parse` and
-/// reports every diagnostic in the order it found them. `None` is the
-/// `undefined` the package returns for content that holds no value.
 pub fn parse(text: &str, options: ParseOptions) -> (Option<Value>, Vec<ParseError>) {
     let units: Vec<u16> = text.encode_utf16().collect();
     Parser {
@@ -219,9 +183,6 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // The UTF-16 code unit at `pos`. Past the end the package reads `NaN`
-    // from `charCodeAt`; zero stands in for it, because every comparison the
-    // scanner makes answers the same for the two.
     fn code(&self, pos: usize) -> u32 {
         self.text.get(pos).map_or(0, |unit| u32::from(*unit))
     }
@@ -355,7 +316,6 @@ impl<'a> Scanner<'a> {
                     self.scan_error = ScanError::UnexpectedEndOfString;
                     break;
                 }
-                // The package marks the string as faulty and goes on reading it.
                 self.scan_error = ScanError::InvalidCharacter;
             }
             self.pos += 1;
@@ -363,7 +323,6 @@ impl<'a> Scanner<'a> {
         result
     }
 
-    // Scans the next token of any kind, trivia included.
     fn scan(&mut self) -> Token {
         self.value.clear();
         self.scan_error = ScanError::None;
@@ -461,10 +420,8 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    // A line comment, a block comment, or a lone slash.
     fn scan_comment(&mut self) -> Token {
         let len = self.text.len();
-        // The package measures a comment's text from one unit before its slash.
         let start = self.pos.saturating_sub(1);
         if self.code(self.pos + 1) == SLASH {
             self.pos += 2;
@@ -508,23 +465,17 @@ impl<'a> Scanner<'a> {
 
 enum Container {
     Array(Vec<Value>),
-    // `property` is the name the package's `parse` holds until the property's
-    // value arrives.
     Object {
         members: Map<String, Value>,
         property: Option<String>,
     },
 }
 
-// The package's `visit` with the listener of its `parse`, which builds the
-// value and collects every diagnostic.
 struct Parser<'a> {
     scanner: Scanner<'a>,
     options: ParseOptions,
     errors: Vec<ParseError>,
-    // The arrays and objects still being filled, the innermost last.
     containers: Vec<Container>,
-    // The root list of the package's `parse`; its first value is the result.
     root: Vec<Value>,
 }
 
@@ -540,15 +491,12 @@ impl Parser<'_> {
         } else if self.scanner.token != Token::Eof {
             self.handle_error(ParseErrorCode::EndOfFileExpected, &[], &[]);
         }
-        // The package links an array or object to its parent as soon as it
-        // begins, so one left open by faulty input is still part of the result.
         while !self.containers.is_empty() {
             self.close_container();
         }
         (self.root.into_iter().next(), self.errors)
     }
 
-    // Reports each scanner error, skips trivia, and returns the next token.
     fn scan_next(&mut self) -> Token {
         loop {
             let token = self.scanner.scan();
@@ -578,9 +526,6 @@ impl Parser<'_> {
         }
     }
 
-    // Records the error for the current token, then optionally skips tokens
-    // until one of `skip_until` is current, or until just after one of
-    // `skip_until_after`.
     fn handle_error(
         &mut self,
         code: ParseErrorCode,
@@ -611,7 +556,6 @@ impl Parser<'_> {
         match self.containers.last_mut() {
             Some(Container::Array(items)) => items.push(value),
             Some(Container::Object { members, property }) => {
-                // A property without a name yet has nowhere to hold the value.
                 if let Some(property) = property {
                     members.insert(property.clone(), value);
                 }
@@ -769,7 +713,6 @@ impl Parser<'_> {
         true
     }
 
-    // Gives the innermost finished array or object to its parent, or to the root.
     fn close_container(&mut self) {
         match self.containers.pop() {
             Some(Container::Array(items)) => self.on_value(Value::Array(items)),

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/shell/src/source.ts`.
-
 use garcon_contract::chat_types::CommandOutputFormat;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::trim;
@@ -77,7 +75,6 @@ pub fn shell_invocation(
     } else {
         "builtin cd"
     };
-    // Bash interactive startup requires a terminal even with job control disabled.
     let (startup, mut flags) = if family == ShellFamily::Bash {
         (
             "shopt -s expand_aliases; if [ -f ~/.bashrc ]; then . ~/.bashrc; fi; ",
@@ -86,7 +83,6 @@ pub fn shell_invocation(
     } else {
         ("", vec!["-i".to_owned(), "-c".to_owned()])
     };
-    // Dash otherwise returns to interactive stdin after a sourced syntax error.
     let noninteractive = if family == ShellFamily::Sh {
         "(set +i) 2>/dev/null && set +i; "
     } else {

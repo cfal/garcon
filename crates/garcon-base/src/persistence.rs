@@ -1,5 +1,3 @@
-//! Shutdown cancels admission to persistence, never an active lock owner.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_contract::error_codes::ErrorCode;
@@ -71,7 +69,6 @@ impl Persistence {
         .await
     }
 
-    /// Cancels only the lock wait. The preflight admits persistence separately.
     pub async fn run_preflight<T, F: Future<Output = T>>(
         &self,
         lock: &KeyedLock,

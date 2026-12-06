@@ -1,5 +1,3 @@
-//! Resolves project paths on the executor that owns the target.
-
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;

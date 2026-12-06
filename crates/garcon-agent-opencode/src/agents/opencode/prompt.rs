@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/prompt.ts`.
-
 use garcon_js::json::is_truthy;
 use serde_json::{Map, Value};
 
@@ -9,7 +7,6 @@ pub struct OpenCodeModel {
     pub model_id: String,
 }
 
-/// Splits `provider/model`; `None` when either side is empty.
 pub fn parse_open_code_model(model: Option<&str>) -> Option<OpenCodeModel> {
     let model = model?;
     let separator = model.find('/')?;
@@ -24,12 +21,6 @@ pub fn parse_open_code_model(model: Option<&str>) -> Option<OpenCodeModel> {
 
 pub const GARCON_OPERATION_PART_METADATA_KEY: &str = "garcon_operation_part_id";
 
-// OpenCode compares monotonic user and assistant IDs when deciding whether a turn is complete.
-// Letting OpenCode assign both IDs preserves that ordering. Image attachments ride as file
-// parts with data URLs, the same shape OpenCode's own app submits; the provider assigns their
-// part IDs, so the operation identity stays on the text prompt part alone.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/session/prompt.ts#L1111-L1116
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/app/src/components/prompt-input/build-request-parts.ts#L197-L203
 pub fn build_prompt_body(
     command: &str,
     model: Option<&str>,

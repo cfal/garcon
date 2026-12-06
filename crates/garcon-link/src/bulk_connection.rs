@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/bulk-connection.ts`.
-
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

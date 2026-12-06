@@ -1,5 +1,3 @@
-//! Monotonic client-issued chat identifiers.
-
 use std::cell::RefCell;
 
 use garcon_js::{Clock, SystemClock, performance_now_ms, performance_time_origin_ms};

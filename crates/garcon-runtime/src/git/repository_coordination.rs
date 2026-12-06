@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/repository-coordination.ts`.
-
 use std::future::Future;
 use std::rc::Rc;
 

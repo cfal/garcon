@@ -1,11 +1,8 @@
-//! Ports `legacy/server-agents/common/src/direct/strip-think-blocks.ts`.
-
 use std::sync::LazyLock;
 
 use regress::Regex;
 
 static THINK_TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this constant is the original's tested JavaScript expression.
     Regex::with_flags(r"<(/?)think\b[^>]*>", "i").expect("valid reasoning block expression")
 });
 
@@ -18,7 +15,6 @@ pub fn strip_think_blocks(text: &str) -> String {
             if depth > 0 {
                 depth -= 1;
             } else {
-                // An orphan close ends reasoning whose opening tag was not returned.
                 visible.clear();
             }
             if depth == 0 {

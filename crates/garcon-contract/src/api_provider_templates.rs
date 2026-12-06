@@ -1,5 +1,3 @@
-//! Ports contract/api-provider-templates.ts.
-
 use std::sync::LazyLock;
 
 use garcon_js::collation::Collation;

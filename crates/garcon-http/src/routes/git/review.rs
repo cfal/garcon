@@ -578,7 +578,6 @@ mod tests {
         assert_eq!(header[0].0, "total");
         assert_eq!(header[1].0, "git");
         let rounded_together = |logged: &Value, header: f64| {
-            // These are the same duration quantized independently to 1 ms and 0.1 ms.
             assert!(
                 (logged.as_f64().unwrap() - header).abs() <= 0.550_001,
                 "{timing}: {record}"

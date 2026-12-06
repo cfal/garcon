@@ -1,5 +1,3 @@
-//! Re-runs one test of the current test binary in a child process.
-
 use std::{
     fs::{self, File},
     process::Output,
@@ -8,25 +6,14 @@ use std::{
 
 use tokio::{process::Command, time::timeout};
 
-/// Bounds the whole child, from process start to exit. Starting a test binary
-/// can take many seconds on Windows, and the child's own waits come on top, so
-/// this is longer than any wait a test makes inside the child.
 pub const CHILD_TEST_BUDGET: Duration = Duration::from_secs(60);
 
-/// Bounds killing and reaping a child that failed, before its output is read.
 const REAP_BUDGET: Duration = Duration::from_secs(5);
 
-/// Runs `command`, a re-execution of this test binary, and returns its output.
-///
-/// The child writes to files rather than pipes, so one that exceeds the budget
-/// is killed and reported with everything it printed. The budget is a real
-/// timer: under paused time it would expire while the child runs.
 pub async fn run_child_test(command: Command) -> Output {
     run_child_test_within(command, CHILD_TEST_BUDGET).await
 }
 
-/// Runs an exact-name child test that must pass. A missing filter match exits
-/// successfully in libtest, but does not count as a passing test.
 pub async fn run_passing_child_test(command: Command) -> Output {
     let output = run_child_test(command).await;
     assert_one_passing_test(&output);
@@ -58,7 +45,6 @@ pub fn file_size_limited_test_dir() -> Option<std::path::PathBuf> {
     std::env::var_os(FILE_SIZE_LIMIT_TEST_DIR).map(Into::into)
 }
 
-/// Runs one Linux test with file growth forbidden but open, sync and rename available.
 #[cfg(target_os = "linux")]
 pub async fn run_file_size_limited_test(name: &str, directory: &std::path::Path) {
     let mut child = Command::new("/bin/sh");
@@ -72,7 +58,6 @@ pub async fn run_file_size_limited_test(name: &str, directory: &std::path::Path)
         .args(["--exact", name, "--nocapture"])
         .env(FILE_SIZE_LIMIT_TEST_DIR, directory)
         .kill_on_drop(true);
-    // Regular-file captures would hit the child's limit too.
     let output = timeout(CHILD_TEST_BUDGET, child.output())
         .await
         .expect("the file-size-limited child finishes")
@@ -100,7 +85,6 @@ async fn run_child_test_within(mut command: Command, budget: Duration) -> Output
             started.elapsed()
         )),
     };
-    // A child that still holds its output files must be gone before they are read.
     let reaped = match failure {
         Ok(_) => String::new(),
         Err(_) => match timeout(REAP_BUDGET, child.kill()).await {
@@ -153,7 +137,6 @@ mod tests {
             }
             Ok("stall") => {
                 eprintln!("synthetic progress before the stall");
-                // The parent sees this connection close only when the process ends.
                 let _held = std::net::TcpStream::connect(std::env::var(ADDRESS).unwrap()).unwrap();
                 std::thread::sleep(Duration::from_secs(30));
             }
@@ -170,7 +153,6 @@ mod tests {
 
     #[tokio::test]
     async fn kills_a_child_over_its_budget_and_reports_what_it_printed() {
-        // A cold first start of this binary, slow on Windows, counts against the full budget here.
         assert!(run_child_test(child("exit")).await.status.success());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut stalled = child("stall");

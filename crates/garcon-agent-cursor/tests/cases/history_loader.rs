@@ -76,7 +76,6 @@ async fn keeps_real_path_diagnostics_even_if_cancelled() {
         fs::create_dir(parent).unwrap();
         fs::write(&db, []).unwrap();
         fs::set_permissions(parent, fs::Permissions::from_mode(0o600)).unwrap();
-        // A privileged test runner can still traverse directories without search permission.
         if let Err(blocked) = fs::symlink_metadata(&db) {
             assert_eq!(blocked.kind(), std::io::ErrorKind::PermissionDenied);
             let error = load_error(home, signal).await;
@@ -587,7 +586,6 @@ async fn rejects_an_invalid_preferred_store_before_using_the_fallback_and_retrie
     .unwrap();
 }
 
-/// A store holding one user prompt and one reply, as Cursor leaves one.
 #[cfg(unix)]
 fn filled_store(path: &str, prompt: &str, reply: &str) -> rusqlite::Connection {
     let db = store(path);
@@ -604,7 +602,6 @@ fn filled_store(path: &str, prompt: &str, reply: &str) -> rusqlite::Connection {
     db
 }
 
-/// The `type` and `content` of what an importer returns for a request.
 #[cfg(unix)]
 async fn texts(
     importer: &dyn AgentHistoryImport,
@@ -635,8 +632,6 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
             cursor_stream_json_store_db_path(SESSION, &request.chat.project_path, Some(home))
                 .unwrap();
 
-        // True absence: no candidate exists for the session. The legacy facet
-        // imports it as empty and the native facet reports it by name.
         assert!(texts(&*legacy, request.clone()).await.unwrap().is_empty());
         let missing = rows(&*native, request.clone()).await.unwrap_err();
         assert_eq!(missing.to_string(), "Cursor transcript database not found");
@@ -645,8 +640,6 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
             "CursorTranscriptNotFoundError"
         );
 
-        // Two plausible candidates: the preferred store answers, and nothing
-        // of the other one is merged in.
         let prompt = |prompt: &str| {
             [
                 json!({ "type": "user-message", "content": prompt }),
@@ -668,8 +661,6 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
         let imported = texts(&*native, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Preferred prompt"));
 
-        // A preferred candidate that is present but is not the session's store
-        // fails both facets alike; the valid fallback is never used.
         let refuses_alike = || async {
             let legacy = rows(&*legacy, request.clone())
                 .await
@@ -711,7 +702,6 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
             "Cursor transcript message has an invalid content part"
         );
 
-        // The same request retries once the preferred candidate is repaired in place.
         std::fs::remove_file(&preferred).unwrap();
         drop(filled_store(
             &preferred,
@@ -721,7 +711,6 @@ async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_o
         let imported = texts(&*legacy, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Repaired prompt"));
 
-        // Without a preferred candidate the other one is the source.
         std::fs::remove_file(&preferred).unwrap();
         let imported = texts(&*legacy, request.clone()).await.unwrap();
         assert_eq!(imported, prompt("Fallback prompt"));

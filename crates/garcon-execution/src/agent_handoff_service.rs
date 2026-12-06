@@ -1,5 +1,3 @@
-//! Prepares a handoff, then rolls its durable decision forward in order.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -193,7 +191,6 @@ impl AgentHandoffService {
         }
     }
 
-    /// After shutdown cancels recovery, waits for retry timers and active steps.
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;

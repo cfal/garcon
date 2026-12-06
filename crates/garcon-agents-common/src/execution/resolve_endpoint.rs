@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/execution/resolve-endpoint.ts`.
-
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_contract::agent_execution::AgentEndpointSelection;
 use garcon_interface::{
@@ -13,7 +11,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::admission::{assert_execution_open, check_signal};
 
-// The credential must not enter diagnostics through a derived Debug implementation.
 pub struct ResolvedAgentEndpoint {
     pub selection: AgentEndpointSelection,
     pub credential: Option<String>,
@@ -41,7 +38,6 @@ pub async fn resolve_agent_endpoint_with_abort_signal(
     .await
 }
 
-/// Preserves the owning turn's cancellation reason across the credential read.
 pub async fn resolve_agent_endpoint_with_admission(
     api_providers: &dyn AgentApiProviderReader,
     selection: Option<AgentEndpointSelection>,

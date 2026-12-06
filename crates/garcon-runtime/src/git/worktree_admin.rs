@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/worktree-admin.ts`.
-
 use std::fs::Metadata;
 use std::io::{self, ErrorKind};
 use std::sync::LazyLock;
@@ -19,7 +17,6 @@ const MAX_SYMREF_DEPTH: usize = 8;
 const ASCII_SPACE: &[char] = &[' ', '\t', '\n', '\u{000B}', '\u{000C}', '\r'];
 
 fn compile(pattern: &str, flags: Flags) -> Regex {
-    // INFALLIBLE: the static expressions are valid ECMAScript patterns.
     Regex::with_flags(pattern, flags).expect("valid worktree metadata expression")
 }
 

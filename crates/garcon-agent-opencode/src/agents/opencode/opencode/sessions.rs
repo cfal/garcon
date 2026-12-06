@@ -124,7 +124,6 @@ impl OpenCodeRuntime {
     pub(super) fn drain_pending_session_deletions(self: &Rc<Self>) {
         for (id, scope) in self.pending_session_deletions.take() {
             let runtime = self.clone();
-            // Protected work is spawned by the coordinator even when its result is unused.
             drop(
                 self.endpoint
                     .run_protected_native_cleanup(move || async move {
@@ -366,8 +365,6 @@ impl OpenCodeRuntime {
         self.pending_session_aborts
             .borrow_mut()
             .insert(session.clone(), pending.clone());
-        // Armed before the spawn, so an abort task dropped or unwinding before
-        // it settles still lets a later stop request abort the session.
         let release = defer({
             let runtime = self.clone();
             let session = session.clone();
@@ -378,8 +375,6 @@ impl OpenCodeRuntime {
                     .shift_remove(&session);
             }
         });
-        // An abort that never settles must not leave the turn deferring its
-        // terminal or refusing steering: recover as the original's catch does.
         let recover = defer({
             let runtime = self.clone();
             let session = session.clone();
@@ -421,7 +416,6 @@ impl OpenCodeRuntime {
         pending.boxed_local()
     }
 
-    /// Lets a turn whose abort task ended without settling finish again.
     fn recover_unsettled_abort(
         &self,
         id: &str,
@@ -453,7 +447,6 @@ impl OpenCodeRuntime {
             let current_session = runtime.is_current_session(id, session);
             if !current_session || data.status != SessionStatus::Running {
                 data.aborting = Some(false);
-                // Stream loss can end a turn while its provider is still running.
                 if !current_session || runtime.instance.borrow().is_none() {
                     data.provider_work_requires_quiescence = false;
                 }
@@ -489,7 +482,6 @@ impl OpenCodeRuntime {
                 ("agentSessionId", json!(id)),
                 ("error", json!(failure.to_string())),
             ]);
-            // The release must not sit behind a logger that can unwind.
             log_contained(runtime.logger.as_ref(), message, || {
                 runtime.logger.warn(message, Some(&fields));
             });

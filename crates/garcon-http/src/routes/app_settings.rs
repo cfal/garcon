@@ -1,5 +1,3 @@
-//! The controller's app settings routes in `legacy/server/controller/routes/workspace.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -24,7 +22,6 @@ mod patch;
 #[cfg(test)]
 mod tests;
 
-// The browser's normalized DTO drops unknown UI fields and generation provenance.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsSnapshot {

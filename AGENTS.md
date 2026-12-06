@@ -38,19 +38,17 @@ This is the operating model for how engineers design, implement, review, and evo
 - Chat busy-ness has exactly two public questions: `ownsExecution` for exclusive access to a chat's transcript or view, and the processing projection for whether the user should see a turn running. Consume one of them. Do not compose `ExecutionOwnership` fields, provider running state, and reservation state into a new predicate: four features once did exactly that with four different non-nested subsets, and the fork and reload guards ended up contradicting each other. Adding or widening a predicate means updating the `ExecutionOwnership` module documentation and `legacy/server/controller/chat-execution/__tests__/execution-api-contract.test.js` in the same change. In review, treat a new boolean on `ExecutionOwnership`, a new predicate on the coordinator's public facets, or an `isChatRunning || ...` composition outside the coordinator as recreating this debt.
 - Use the official Claude Agent SDK as the primary reference when changing the Claude integration. It is not a complete source of truth because Garcon adds lifecycle requirements such as provider-neutral queue ownership, but its protocol, process, control, and cleanup behavior should guide the implementation.
 - When a provider's stream behavior is ambiguous, check whether the reference implementation already fought the same battle before inventing local semantics. The Python Agent SDK's inline comments and issue references document CLI protocol rationale (turn versus run boundaries, task lifecycle frames versus `background_tasks_changed` snapshots), and its CHANGELOG maps each release to the bundled CLI version whose behavior it describes - compare that against the CLI version Garcon runs.
-- Clone references into /tmp pinned to a commit, and cite file plus line as permalinks at that commit in comments and design docs, so the citation survives upstream drift:
+- Clone references into /tmp pinned to a commit, and cite file plus line as permalinks at that commit in design docs, so the citation survives upstream drift:
   - https://github.com/anthropics/claude-agent-sdk-python - the readable mirror of the closed-source TypeScript SDK; its comments state where they mirror the TypeScript implementation, so treat it as authoritative for both.
   - https://github.com/openai/codex - codex-rs holds core, rollout, and app-server behavior; verify fake-server and scripted-model assumptions against the pinned clone, not memory.
   - [https://github.com/anomalyco/opencode](https://github.com/anomalyco/opencode) - SDK contained inside
 
 ## Comment Style
 
-- Always be concise
-- Use third-person declarative form, eg. "Executes the provided command."
-- Include comments that would be helpful for future changes and where the rationale isn't clear from the code.
-- DO NOT use separator lines or emojis, eg === or ---
-- DO NOT enumerate steps, eg "N.", "Step N." or "Part N" - simply mention what is happening
-- DO NOT include comments that are already clear from the code
+- DO NOT add comments, including doc comments (`///`, `//!`, `/** */`), unless the user explicitly asks for them. Put rationale in the commit message, the PR description, or a design doc instead.
+- Keep the code self-explanatory through naming and structure.
+- Do not delete existing comments that a lint or tool requires. `// SAFETY:` comments stay because clippy denies `undocumented_unsafe_blocks`, and `/// # Safety` sections stay on `unsafe fn` because `missing_safety_doc` is denied through `-D warnings`; add them only when writing new `unsafe` code.
+- When the user does ask for a comment, keep it concise, in third-person declarative form (eg. "Executes the provided command."), with no separator lines, emojis, or enumerated steps.
 
 ## WebSocket and API Contract Discipline
 
@@ -137,7 +135,6 @@ Every CLI command and CLI-facing API change must account for both the controller
 - Avoid boolean-flag overload APIs; prefer specific methods.
 - Avoid duplicated business logic across components.
 - Avoid "magic strings" crossing module boundaries without types/constants.
-- Keep comments high-signal: explain why, not what.
 - Remove dead paths quickly.
 
 ## Quality Gate

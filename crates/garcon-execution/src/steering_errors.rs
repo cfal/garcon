@@ -1,5 +1,3 @@
-//! Ports the controller's steering error constructors.
-
 use std::error::Error;
 
 use garcon_base::{

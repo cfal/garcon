@@ -819,7 +819,6 @@ async fn utility_client_events_registration_lives_with_the_cached_client_and_end
             let held = Rc::strong_count(&logger);
             utility.get_thread_list_cache(false).await.unwrap();
             assert_eq!(Rc::strong_count(&logger), held + 1);
-            // Another holder keeps the client alive, so only its shutdown can release the wiring.
             let alive = created.borrow().clone().unwrap();
             utility.shutdown().await;
             assert_eq!(Rc::strong_count(&logger), held);

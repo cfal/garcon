@@ -677,7 +677,6 @@ fn main() -> ExitCode {
             result = &mut run => result,
         }
     });
-    // An interrupted process may still have a blocking operating-system stdin read.
     runtime.shutdown_background();
     result
 }

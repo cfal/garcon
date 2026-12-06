@@ -471,8 +471,6 @@ async fn keeps_a_surviving_target_named_rather_than_orphaning_it() {
 #[tokio::test]
 async fn deletes_the_prepared_ledger_when_seeding_fails_before_registering() {
     with_source(false, async |f| {
-        // The original title says "deletes", but its assertion preserves a ledger
-        // that this attempt did not create.
         let existing = f
             .store
             .initialize_current_view(

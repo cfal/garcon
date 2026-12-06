@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/rpc.ts`.
-
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -279,8 +277,6 @@ fn decode_failure(value: &Value) -> Result<SessionError, SessionError> {
 }
 
 pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
-    // The public services expose owned errors. Preserve the classes consumers
-    // inspect rather than replacing transport failures with their display text.
     if let Some(error) = error.downcast_ref::<ExecutorSessionLostError>() {
         return error.clone().into();
     }
@@ -297,7 +293,6 @@ pub fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
         return error.clone().into();
     }
     if let Some(error) = as_domain_error(error.as_ref()) {
-        // The link's domain errors carry no cause; RPC does not transmit one.
         return DomainError {
             kind: error.kind.clone(),
             ..DomainError::new(
@@ -921,7 +916,6 @@ impl ExecutorRpc {
         await_reply(self.start_call(integration_id, method, request, None, options))
     }
 
-    /// Sends a launch without normalizing escapes in its prompt.
     pub fn call_launch(
         self: &Rc<Self>,
         integration_id: &str,
@@ -957,7 +951,6 @@ impl ExecutorRpc {
         self.handle(wrap(handler));
     }
 
-    /// Sends a reverse CLI request without normalizing away its body escapes.
     pub fn call_controller_cli_raw(
         self: &Rc<Self>,
         raw_request: Box<RawValue>,
@@ -1434,8 +1427,6 @@ impl ExecutorRpc {
         bytes: usize,
     ) -> Result<(), SessionError> {
         let call = self.state.borrow().pending.get(id).cloned();
-        // The original's abort listener settles a call as its signal aborts, so a reply that was
-        // already waiting on the socket never wins over a cancellation that came first.
         let call = match call {
             Some(call)
                 if call
@@ -1475,7 +1466,6 @@ impl ExecutorRpc {
         Ok(())
     }
 
-    /// Hands a reply that no longer has a waiting call to its retained late-result handler.
     fn receive_late_reply(self: &Rc<Self>, id: &str, kind: &str, frame: &Value) {
         let late = self.state.borrow_mut().late_results.shift_remove(id);
         if let Some(late) = late {
@@ -1614,8 +1604,6 @@ impl ExecutorRpc {
                 if !rpc.is_current(&frame.id, &call) {
                     return;
                 }
-                // A task that ends without replying, by a panic after its handler or by being
-                // dropped, settles the call as unknown.
                 if !replied.get() {
                     let reply = frame_reply(&frame.id, Err(unconfirmed_handler()));
                     let _ = contain_sync("rpc.incoming_reply", || {
@@ -1666,8 +1654,6 @@ impl ExecutorRpc {
     }
 
     fn is_current(&self, id: &str, call: &Rc<IncomingCall>) -> bool {
-        // Retirement empties the incoming map in the borrow that sets `retired`, and nothing is
-        // added afterwards, so an entry found here belongs to a live session.
         self.state
             .borrow()
             .incoming
@@ -1684,11 +1670,8 @@ impl ExecutorRpc {
     ) {
         let handler = self.state.borrow().handler.clone();
         let rpc = Rc::clone(self);
-        // INFALLIBLE: a reply and its fallback contain only JSON data.
         let placeholder =
             undeliverable_reply(&frame.id).expect("the unknown-outcome reply serializes");
-        // A task that ends before its reply is journaled, by a panic or by being dropped before
-        // its first poll, leaves the call's outcome explicitly unknown.
         let settle = defer({
             let (journal, call, placeholder) =
                 (Rc::clone(&journal), Rc::clone(&call), placeholder.clone());
@@ -2638,7 +2621,6 @@ mod tests {
                         ))
                         .unwrap();
                 }
-                // Both handler tasks are spawned but not yet polled.
                 assert_eq!(worker.incoming_admission.size(), 2);
                 assert_eq!(worker.state.borrow().incoming.len(), 1);
                 assert_eq!(journal.running(), 1);
@@ -2651,7 +2633,6 @@ mod tests {
         assert!(worker.state.borrow().incoming.is_empty());
         assert_eq!(journal.running(), 0);
         assert!(journal.has("call-2"));
-        // The session call was answered as unknown rather than left without a reply.
         assert!(
             sent.0
                 .borrow()
@@ -3019,7 +3000,6 @@ mod tests {
                         ..RpcCallOptions::default()
                     },
                 );
-                // A call that never reaches its handler must fail here, not hang.
                 tokio::time::timeout(Duration::from_secs(2), running)
                     .await
                     .expect("the call reaches its handler")

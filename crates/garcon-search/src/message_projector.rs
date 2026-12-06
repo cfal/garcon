@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/search/message-projector.ts`.
-
 mod extraction;
 mod values;
 
@@ -87,7 +85,6 @@ fn maybe(value: &Option<String>) -> &str {
 }
 
 fn enum_text(value: impl Serialize) -> String {
-    // INFALLIBLE: the caller supplies a unit enum with string wire names.
     let encoded = serde_json::to_string(&value).expect("a tool enum serializes as text");
     encoded.trim_matches('"').to_owned()
 }

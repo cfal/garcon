@@ -57,8 +57,6 @@ impl OpenCodeRuntime {
                         timeout_ms: timeout_ms.and_then(garcon_js::json::as_number),
                         signal,
                     };
-                    // The shared control can stop waiting before the provider
-                    // unwinds. Keep native session deletion alive in that case.
                     let work = spawn_local(async move { runtime.run_single_query(query).await });
                     async move { work.await? }
                 },

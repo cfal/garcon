@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/response-media-type.ts`.
-
 pub fn is_json_response(content_type: Option<&str>) -> bool {
     content_type
         .and_then(|header| header.split(';').next())

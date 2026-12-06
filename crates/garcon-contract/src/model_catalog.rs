@@ -1,5 +1,3 @@
-//! Ports contract/model-catalog.ts.
-
 use serde::{Deserialize, Serialize};
 
 use crate::agents::AgentCatalog;

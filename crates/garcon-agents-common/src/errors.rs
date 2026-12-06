@@ -1,13 +1,9 @@
-//! Ports `legacy/server-agents/common/src/lib/errors.ts`. The directory is not a
-//! module of this crate, because `lib` names the crate root.
-
 use std::borrow::Cow;
 
 use garcon_base::errors::{ErrorInput, js_string};
 
 pub use garcon_base::errors::has_node_error_code;
 
-/// Returns the message of an `Error`; any other thrown value prints as `String(value)` does.
 pub fn error_message(error: ErrorInput<'_>) -> Cow<'_, str> {
     js_string(error)
 }

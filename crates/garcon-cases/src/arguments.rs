@@ -1,28 +1,3 @@
-//! Reading a recorded argument for a dispatcher (docs/rust/RULES.md, "Tests").
-//!
-//! A recording holds the values the original received, including what JSON
-//! cannot hold: `undefined`, negative zero, NaN. The original's parsers of
-//! untrusted input take a JavaScript value, so a port takes a
-//! `serde_json::Value`. An argument therefore reaches a dispatcher as the JSON
-//! that `JSON.stringify` writes for the recorded value, with the one exception
-//! the rules make: negative zero stays negative zero, which a port reads as
-//! `-0.0`.
-//!
-//! - A property whose value was `undefined` is absent, and `undefined` inside
-//!   an array is `null`.
-//! - A number has its exact recorded value. A function that takes a JavaScript
-//!   number reads it with [`javascript_number`], which keeps NaN and the
-//!   infinities.
-//! - Lone UTF-16 surrogates reach a JSON reader as U+FFFD, the same boundary
-//!   conversion as the server's JSON parser.
-//! - NaN and an infinity have no JSON form, so no port that takes JSON can
-//!   receive them. A JSON reader fails such a case and names the two ways out.
-//!   The recorder makes those traps only for an argument that is a number and
-//!   is not declared with `--json`.
-//! - Any other marker, such as a Date, a Map, or a Set, is a value JSON cannot
-//!   round-trip to. A reader reports such an argument as not handled, and the
-//!   dispatcher decodes it with [`crate::markers`].
-
 use std::borrow::Cow;
 
 use serde_json::{Map, Value, json};
@@ -30,12 +5,6 @@ use serde_json::{Map, Value, json};
 use crate::CaseError;
 use crate::markers;
 
-/// An argument as the JSON it round-trips to, or `None` where the original
-/// received `undefined` or no argument.
-///
-/// A port that takes a JSON value gets negative zero as `-0.0`. An argument
-/// that holds NaN or an infinity, anywhere, fails the case: JSON cannot carry
-/// it, and anything put in its place could let a port pass by luck.
 pub fn round_tripped<'a>(
     function: &str,
     argument: Option<&'a Value>,
@@ -53,12 +22,9 @@ pub fn round_tripped<'a>(
     }
 }
 
-// What a recorded value is for a port that takes JSON.
 enum Json<'a> {
     Value(Cow<'a, Value>),
-    // A marker JSON cannot carry, which the dispatcher decodes itself.
     Marker,
-    // NaN or an infinity, by the name the recording gives it.
     Number(String),
 }
 
@@ -72,8 +38,6 @@ fn json_of(value: &Value) -> Json<'_> {
                 }
                 _ => Json::Marker,
             },
-            // A plain object with a `$` property of its own, which the
-            // recording wraps to tell it from a marker.
             "object" => object_json(&value["value"]),
             "object-entries" => object_entries_json(&value["value"]),
             "utf16" => markers::utf16_projection(value)
@@ -130,9 +94,6 @@ fn object_entries_json(value: &Value) -> Json<'_> {
     Json::Value(Cow::Owned(Value::Object(kept)))
 }
 
-// An object as JSON, without the properties whose value was `undefined`. The
-// object itself is not tested for being a marker: inside an `object` wrapper
-// its `$` key is data.
 fn object_json(value: &Value) -> Json<'_> {
     let Some(entries) = value.as_object() else {
         return Json::Marker;
@@ -152,16 +113,12 @@ fn object_json(value: &Value) -> Json<'_> {
     Json::Value(Cow::Owned(Value::Object(kept)))
 }
 
-// The failure for an argument that holds NaN or an infinity. The two ways out
-// are the reader for numbers and the recorder's `--json`.
 fn undeliverable(function: &str, number: &str) -> CaseError {
     CaseError::undeliverable(format!(
         "`{function}` received {number}, which JSON cannot carry. Read the argument with `javascript_number` if the port takes a number there, or record the module again with `--json {function}:<argument index>`, which keeps the recorder from making that trap."
     ))
 }
 
-/// An argument the original typed `unknown`, where `undefined` and `null`
-/// read alike: `null` where it received either, or no argument.
 pub fn unknown<'a>(
     function: &str,
     argument: Option<&'a Value>,
@@ -169,26 +126,18 @@ pub fn unknown<'a>(
     Ok(round_tripped(function, argument)?.unwrap_or(Cow::Borrowed(&Value::Null)))
 }
 
-/// An argument that is a string, or `None` where the original received
-/// `undefined`, `null`, or no argument.
 pub fn text<'a>(function: &str, argument: Option<&'a Value>) -> Result<Option<&'a str>, CaseError> {
     match round_tripped(function, argument)? {
         None => Ok(None),
-        // `null` is not a string either; the dispatcher says what it means.
         Some(Cow::Borrowed(Value::Null)) => Ok(None),
-        // A string has nothing to strip and is borrowed.
         Some(Cow::Borrowed(value)) => value
             .as_str()
             .map(Some)
             .ok_or_else(|| CaseError::unhandled(function)),
-        // What had to be rebuilt is an array or an object.
         Some(Cow::Owned(_)) => Err(CaseError::unhandled(function)),
     }
 }
 
-/// An argument as the exact JavaScript number the original received, also
-/// where the recording holds it as a marker because JSON cannot: negative
-/// zero, NaN, and the infinities.
 pub fn javascript_number(function: &str, argument: Option<&Value>) -> Result<f64, CaseError> {
     let Some(value) = argument else {
         return Err(CaseError::unhandled(function));
@@ -205,8 +154,6 @@ pub fn javascript_number(function: &str, argument: Option<&Value>) -> Result<f64
     value.as_f64().ok_or_else(|| CaseError::unhandled(function))
 }
 
-/// An argument as the `bigint` the original received, which the recording
-/// holds as its decimal digits.
 pub fn bigint(function: &str, argument: Option<&Value>) -> Result<u64, CaseError> {
     let decimal = match argument {
         Some(value) if markers::kind(value) == Some("bigint") => value["value"].as_str(),
@@ -237,7 +184,6 @@ mod tests {
     fn an_undefined_argument_is_absent() {
         assert_eq!(round_tripped("f", None), Ok(None));
         assert_eq!(round_tripped("f", Some(&markers::undefined())), Ok(None));
-        // `null` is a value, apart from `undefined`.
         assert_eq!(
             round_tripped("f", Some(&Value::Null)),
             Ok(Some(Cow::Borrowed(&Value::Null)))
@@ -259,7 +205,6 @@ mod tests {
                 true
             ]))))
         );
-        // Nothing to strip borrows the recorded value.
         let plain = json!({ "a": [1, null, "s"] });
         assert_eq!(
             round_tripped("f", Some(&plain)),
@@ -267,7 +212,6 @@ mod tests {
         );
     }
 
-    // How every JSON reader fails an argument that holds NaN or an infinity.
     fn not_delivered(number: &str) -> CaseError {
         CaseError::undeliverable(format!(
             "`f` received {number}, which JSON cannot carry. Read the argument with `javascript_number` if the port takes a number there, or record the module again with `--json f:<argument index>`, which keeps the recorder from making that trap."
@@ -281,7 +225,6 @@ mod tests {
             .expect("a value")
             .expect("a value");
         assert!(is_negative_zero(&json));
-        // The same inside an object and an array.
         let nested = json!({ "a": [number("-0"), markers::undefined()] });
         let json = round_tripped("f", Some(&nested))
             .expect("a value")
@@ -292,7 +235,6 @@ mod tests {
 
     #[test]
     fn nan_and_the_infinities_fail_the_case_and_reach_no_port_as_something_else() {
-        // JSON cannot carry them, so no value put in their place is the one the original received.
         for recorded in ["NaN", "Infinity", "-Infinity"] {
             assert_eq!(
                 round_tripped("f", Some(&number(recorded))),
@@ -306,20 +248,17 @@ mod tests {
                 text("f", Some(&number(recorded))),
                 Err(not_delivered(recorded))
             );
-            // Wherever they sit in the argument.
             let nested = json!({ "a": [1, { "b": number(recorded) }] });
             assert_eq!(
                 round_tripped("f", Some(&nested)),
                 Err(not_delivered(recorded))
             );
-            // The reader for numbers is the way out when the port takes one there.
             assert!(javascript_number("f", Some(&number(recorded))).is_ok());
         }
     }
 
     #[test]
     fn an_object_with_a_dollar_property_is_its_json() {
-        // The recording wraps it, so that it is not mistaken for a marker.
         let recorded =
             json!({ "$": "object", "value": { "$": "date", "when": markers::undefined() } });
         assert_eq!(

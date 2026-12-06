@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/chats/artificial-native-path.ts`.
-
 use serde::Serialize;
 use serde_json::Value;
 

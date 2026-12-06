@@ -219,7 +219,6 @@ fn create_integration(
         let evidence = evidence.clone();
         async move |request| evidence.load(request).await
     });
-    // INFALLIBLE: The shared activity probe's default tail size is valid.
     let native_activity = create_codex_native_activity_probe(native_sessions.clone())
         .expect("Codex default activity tail");
     let usage_history = create_transcript_usage_history(TranscriptUsageScannerOptions {
@@ -584,7 +583,6 @@ impl AgentSingleQuery for CodexSingleQuery {
                 let configuration = execution
                     .endpoint_configuration(request.endpoint.as_ref(), signal.token())
                     .await?;
-                // Keeps directory cleanup alive when the caller's wait is cancelled.
                 tokio::task::spawn_local(async move {
                     with_single_query_directory(&signal, |directory| async {
                         let env = build_codex_host_environment(&execution.config)?;

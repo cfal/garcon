@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/execution/control-adapters.ts`.
-
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use async_trait::async_trait;

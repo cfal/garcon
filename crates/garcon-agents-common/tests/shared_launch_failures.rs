@@ -1,7 +1,3 @@
-//! The text the original reports when a shared leaf cannot start its process,
-//! which `tests/oracles/shared-launch-failures.ts` computes: the launch of a
-//! browser-code sign-in and the connect of the ACP transport.
-
 #![cfg(unix)]
 
 use garcon_cases::fixtures::write_executable;
@@ -26,7 +22,6 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{process::Command, task::LocalSet};
 
-// The name is nowhere on the PATH of a test machine.
 const MISSING_NAME: &str = "garcon-shared-missing-5a0c3e";
 const CHILD_PATH_FIXTURE: &str = "GARCON_SHARED_LAUNCH_CHILD_PATH_FIXTURE";
 
@@ -268,7 +263,6 @@ async fn replay_child_path(root: &Path) {
                     "{leaf}"
                 );
             } else {
-                // Only the PATH miss is translated; a resolved candidate keeps its OS failure.
                 assert_eq!(code, Some("EACCES"), "{leaf}: {error}");
                 let error = error.downcast::<io::Error>().unwrap();
                 assert_eq!(error.raw_os_error(), Some(libc::EACCES), "{leaf}: {error}");

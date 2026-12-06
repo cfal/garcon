@@ -1,16 +1,7 @@
-//! Ports `contract/error-codes.ts`.
-//!
-//! The single registry of every structured error code that can cross a server
-//! boundary. `DomainError` is constructed with one of these, and the
-//! wire-facing `CommandErrorCode` and `ClientRequestErrorCode` vocabularies
-//! are narrowing subsets of it. Adding a server error code means adding it
-//! here first.
-
 use std::fmt;
 
 use serde_json::Value;
 
-/// One of the registered error codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ErrorCode(&'static str);
 
@@ -26,7 +17,6 @@ impl ErrorCode {
     pub const AUTH_BUSY: ErrorCode = ErrorCode("AUTH_BUSY");
     pub const AUTH_SAVE_FAILED: ErrorCode = ErrorCode("AUTH_SAVE_FAILED");
     pub const AUTH_STORAGE_UNAVAILABLE: ErrorCode = ErrorCode("AUTH_STORAGE_UNAVAILABLE");
-    // Generic
     pub const VALIDATION_FAILED: ErrorCode = ErrorCode("VALIDATION_FAILED");
     pub const INTERNAL_ERROR: ErrorCode = ErrorCode("INTERNAL_ERROR");
     pub const SESSION_NOT_FOUND: ErrorCode = ErrorCode("SESSION_NOT_FOUND");
@@ -41,7 +31,6 @@ impl ErrorCode {
     pub const TURN_RESULT_EXPIRED: ErrorCode = ErrorCode("TURN_RESULT_EXPIRED");
     pub const SERVER_SHUTTING_DOWN: ErrorCode = ErrorCode("SERVER_SHUTTING_DOWN");
     pub const REQUEST_CANCELLED: ErrorCode = ErrorCode("REQUEST_CANCELLED");
-    // Executor CLI bridge
     pub const CLI_CONTROLLER_UNAVAILABLE: ErrorCode = ErrorCode("CLI_CONTROLLER_UNAVAILABLE");
     pub const CLI_CONTROLLER_CHANGED: ErrorCode = ErrorCode("CLI_CONTROLLER_CHANGED");
     pub const CLI_ACCESS_DENIED: ErrorCode = ErrorCode("CLI_ACCESS_DENIED");
@@ -49,7 +38,6 @@ impl ErrorCode {
     pub const CLI_REQUEST_TOO_LARGE: ErrorCode = ErrorCode("CLI_REQUEST_TOO_LARGE");
     pub const CLI_RESULT_TOO_LARGE: ErrorCode = ErrorCode("CLI_RESULT_TOO_LARGE");
     pub const CLI_OUTCOME_UNKNOWN: ErrorCode = ErrorCode("CLI_OUTCOME_UNKNOWN");
-    // Queue mutations
     pub const QUEUE_ENTRY_NOT_FOUND: ErrorCode = ErrorCode("QUEUE_ENTRY_NOT_FOUND");
     pub const QUEUE_ENTRY_ALREADY_SENT: ErrorCode = ErrorCode("QUEUE_ENTRY_ALREADY_SENT");
     pub const QUEUE_ENTRY_IN_FLIGHT: ErrorCode = ErrorCode("QUEUE_ENTRY_IN_FLIGHT");
@@ -58,7 +46,6 @@ impl ErrorCode {
     pub const QUEUE_PAUSE_CHANGED: ErrorCode = ErrorCode("QUEUE_PAUSE_CHANGED");
     pub const CONTROL_INPUT_QUEUE_FULL: ErrorCode = ErrorCode("CONTROL_INPUT_QUEUE_FULL");
     pub const QUEUE_ATTACHMENTS_FULL: ErrorCode = ErrorCode("QUEUE_ATTACHMENTS_FULL");
-    // Strict steering
     pub const STEER_NOT_DELIVERED: ErrorCode = ErrorCode("STEER_NOT_DELIVERED");
     pub const STEER_OUTCOME_UNKNOWN: ErrorCode = ErrorCode("STEER_OUTCOME_UNKNOWN");
     pub const STEER_PROVIDER_REJECTED: ErrorCode = ErrorCode("STEER_PROVIDER_REJECTED");
@@ -74,7 +61,6 @@ impl ErrorCode {
         ErrorCode("PERMISSION_DECISION_NOT_DELIVERED");
     pub const PERMISSION_DECISION_OUTCOME_UNKNOWN: ErrorCode =
         ErrorCode("PERMISSION_DECISION_OUTCOME_UNKNOWN");
-    // Agents and project paths
     pub const UNSUPPORTED_AGENT: ErrorCode = ErrorCode("UNSUPPORTED_AGENT");
     pub const EXECUTOR_NOT_FOUND: ErrorCode = ErrorCode("EXECUTOR_NOT_FOUND");
     pub const EXECUTOR_BUSY: ErrorCode = ErrorCode("EXECUTOR_BUSY");
@@ -135,14 +121,12 @@ impl ErrorCode {
     pub const FOLDER_ALREADY_EXISTS: ErrorCode = ErrorCode("FOLDER_ALREADY_EXISTS");
     pub const SAVED_SEARCH_ALREADY_EXISTS: ErrorCode = ErrorCode("SAVED_SEARCH_ALREADY_EXISTS");
     pub const SEARCH_RESULT_STALE: ErrorCode = ErrorCode("SEARCH_RESULT_STALE");
-    // Client-request transport
     pub const MISSING_CHAT_ID: ErrorCode = ErrorCode("MISSING_CHAT_ID");
     pub const REQUEST_VALIDATION_FAILED: ErrorCode = ErrorCode("REQUEST_VALIDATION_FAILED");
     pub const CHAT_RUNNING: ErrorCode = ErrorCode("CHAT_RUNNING");
     pub const NATIVE_PATH_UNRESOLVED: ErrorCode = ErrorCode("NATIVE_PATH_UNRESOLVED");
     pub const HISTORY_LOAD_FAILED: ErrorCode = ErrorCode("HISTORY_LOAD_FAILED");
     pub const REQUEST_TIMEOUT: ErrorCode = ErrorCode("REQUEST_TIMEOUT");
-    // Feature-specific (not part of the command/client-request subsets)
     pub const TITLE_GENERATION_EMPTY: ErrorCode = ErrorCode("TITLE_GENERATION_EMPTY");
     pub const TITLE_GENERATION_FAILED: ErrorCode = ErrorCode("TITLE_GENERATION_FAILED");
     pub const TITLE_GENERATION_UNAVAILABLE: ErrorCode = ErrorCode("TITLE_GENERATION_UNAVAILABLE");
@@ -236,7 +220,6 @@ impl ErrorCode {
         ErrorCode("PREAMBLE_SELECTION_NOTICE_FAILED");
     pub const PREAMBLE_SELECTION_SAVE_UNKNOWN: ErrorCode =
         ErrorCode("PREAMBLE_SELECTION_SAVE_UNKNOWN");
-    // Workspace tickets
     pub const TICKET_VALIDATION_FAILED: ErrorCode = ErrorCode("TICKET_VALIDATION_FAILED");
     pub const TICKET_UNAUTHORIZED: ErrorCode = ErrorCode("TICKET_UNAUTHORIZED");
     pub const TICKET_FORBIDDEN: ErrorCode = ErrorCode("TICKET_FORBIDDEN");
@@ -282,7 +265,6 @@ impl fmt::Display for ErrorCode {
     }
 }
 
-/// Every registered code, in registry order.
 pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::AUTH_VALIDATION_FAILED,
     ErrorCode::AUTH_CURRENT_PASSWORD_INVALID,
@@ -295,7 +277,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::AUTH_BUSY,
     ErrorCode::AUTH_SAVE_FAILED,
     ErrorCode::AUTH_STORAGE_UNAVAILABLE,
-    // Generic
     ErrorCode::VALIDATION_FAILED,
     ErrorCode::INTERNAL_ERROR,
     ErrorCode::SESSION_NOT_FOUND,
@@ -310,7 +291,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::TURN_RESULT_EXPIRED,
     ErrorCode::SERVER_SHUTTING_DOWN,
     ErrorCode::REQUEST_CANCELLED,
-    // Executor CLI bridge
     ErrorCode::CLI_CONTROLLER_UNAVAILABLE,
     ErrorCode::CLI_CONTROLLER_CHANGED,
     ErrorCode::CLI_ACCESS_DENIED,
@@ -318,7 +298,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::CLI_REQUEST_TOO_LARGE,
     ErrorCode::CLI_RESULT_TOO_LARGE,
     ErrorCode::CLI_OUTCOME_UNKNOWN,
-    // Queue mutations
     ErrorCode::QUEUE_ENTRY_NOT_FOUND,
     ErrorCode::QUEUE_ENTRY_ALREADY_SENT,
     ErrorCode::QUEUE_ENTRY_IN_FLIGHT,
@@ -327,7 +306,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::QUEUE_PAUSE_CHANGED,
     ErrorCode::CONTROL_INPUT_QUEUE_FULL,
     ErrorCode::QUEUE_ATTACHMENTS_FULL,
-    // Strict steering
     ErrorCode::STEER_NOT_DELIVERED,
     ErrorCode::STEER_OUTCOME_UNKNOWN,
     ErrorCode::STEER_PROVIDER_REJECTED,
@@ -340,7 +318,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::PERMISSION_NOT_ACTIONABLE,
     ErrorCode::PERMISSION_DECISION_NOT_DELIVERED,
     ErrorCode::PERMISSION_DECISION_OUTCOME_UNKNOWN,
-    // Agents and project paths
     ErrorCode::UNSUPPORTED_AGENT,
     ErrorCode::EXECUTOR_NOT_FOUND,
     ErrorCode::EXECUTOR_BUSY,
@@ -393,14 +370,12 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::FOLDER_ALREADY_EXISTS,
     ErrorCode::SAVED_SEARCH_ALREADY_EXISTS,
     ErrorCode::SEARCH_RESULT_STALE,
-    // Client-request transport
     ErrorCode::MISSING_CHAT_ID,
     ErrorCode::REQUEST_VALIDATION_FAILED,
     ErrorCode::CHAT_RUNNING,
     ErrorCode::NATIVE_PATH_UNRESOLVED,
     ErrorCode::HISTORY_LOAD_FAILED,
     ErrorCode::REQUEST_TIMEOUT,
-    // Feature-specific (not part of the command/client-request subsets)
     ErrorCode::TITLE_GENERATION_EMPTY,
     ErrorCode::TITLE_GENERATION_FAILED,
     ErrorCode::TITLE_GENERATION_UNAVAILABLE,
@@ -469,7 +444,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
     ErrorCode::PREAMBLE_SELECTION_NOTICE_FAILED,
     ErrorCode::PREAMBLE_SELECTION_SAVE_UNKNOWN,
-    // Workspace tickets
     ErrorCode::TICKET_VALIDATION_FAILED,
     ErrorCode::TICKET_UNAUTHORIZED,
     ErrorCode::TICKET_FORBIDDEN,
@@ -499,7 +473,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE,
 ];
 
-/// Whether `value` is a registered error code.
 pub fn is_error_code(value: &Value) -> Option<ErrorCode> {
     let text = value.as_str()?;
     ERROR_CODES

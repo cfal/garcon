@@ -1,10 +1,3 @@
-//! Wires process-local ownership, admission, and queue delivery through ports.
-//! The server's LocalSet owns execution work. Assembly supplies committed
-//! terminals through the subscription port and queues per-chat lifecycle
-//! events after transcript publication.
-//! Chat commands use [`ChatExecutionCommands`], read-only consumers use
-//! [`ChatExecutionQueries`], and shutdown calls the coordinator directly.
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -217,7 +210,6 @@ impl<T: Clone> TrackedTask<T> {
         self.waiters.set(self.waiters.get() + 1);
         let waiting = Waiting(&self.waiters);
         let mut receiver = self.done.subscribe();
-        // INFALLIBLE: the waiter retains the sender and waits only for a completed result.
         let result = receiver
             .wait_for(Option::is_some)
             .await
@@ -261,7 +253,6 @@ impl<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> TrackedTaskGuard<T, F> {
 impl<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> Drop for TrackedTaskGuard<T, F> {
     fn drop(&mut self) {
         if !self.settled {
-            // Waiters keep a sender alive even after the map entry is gone.
             self.tracked
                 .done
                 .send_replace(Some(Err(Rc::new(contained_panic_error().into()))));
@@ -339,8 +330,6 @@ impl ChatExecutionQueries for ExecutionReadState {
     }
 }
 
-/// Exposes the real query facet before the dispatch ports exist. No command
-/// facet, admission hooks, or queue drivers exist until `bind` consumes it.
 pub struct ChatExecutionStartup(Rc<ExecutionReadState>);
 
 impl ChatExecutionStartup {
@@ -550,7 +539,6 @@ impl ChatExecutionCoordinator {
     }
 
     fn owned(&self) -> Rc<Self> {
-        // INFALLIBLE: only the Rc constructor creates a coordinator.
         self.self_ref.upgrade().expect("coordinator is owned by Rc")
     }
 
@@ -705,14 +693,11 @@ impl ChatExecutionCoordinator {
         }))
     }
 
-    // Dropping an HTTP waiter must not cancel an admission, dispatch, or Stop.
     async fn owned_operation<T: 'static>(
         &self,
         operation: LocalExecutionFuture<'static, T>,
     ) -> ExecutionOperationResult<T> {
         let mut operation = Box::pin(contain_future("execution.owned_operation", operation));
-        // Promise work starts before it is handed off. Register FIFO lock
-        // waiters and run synchronous admission before the next task runs.
         if let Poll::Ready(result) = poll_once(operation.as_mut()) {
             return self.execution_result(result);
         }
@@ -907,7 +892,6 @@ impl ChatExecutionCoordinator {
         }
         let control = self.read_chat_execution_control(chat_id).await?;
         if self.is_drain_suppressed(chat_id) {
-            // The Stop waiter rearms this drain when it lifts suppression.
             if self.ownership.has_drain_request(chat_id)
                 && self
                     .ownership
@@ -1123,9 +1107,6 @@ impl ChatExecutionCoordinator {
             .register(chat_id, content, options)
             .await?;
         if inserted {
-            // The original's promise-based admission lets the commit observers
-            // see the input before dispatch begins. A wait in the failure path
-            // would also hold the reservation while observing a run terminal.
             self.options
                 .host
                 .wait_for_transcript_commit_dispatch(chat_id)
@@ -1145,7 +1126,6 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<DirectTurnReservation> {
         self.assert_unowned(chat_id)?;
         let reservation = self.ownership.reserve_direct(chat_id, turn)?;
-        // The caller never receives a reservation whose notification panicked.
         let abandon = defer({
             let reservation = reservation.clone();
             move || self.abandon_direct(&reservation)
@@ -1161,7 +1141,6 @@ impl ChatExecutionCoordinator {
             ))
         });
         test_fault::maybe_panic("execution.direct.reserve.settle");
-        // An ordinary notification error also leaves the caller without a reservation.
         if matches!(notified, Ok(Ok(()))) {
             abandon.disarm();
         }
@@ -1331,7 +1310,6 @@ impl ChatExecutionCoordinator {
         let chat_id = chat_id.to_owned();
         let completed = Rc::new(Cell::new(false));
         let exited = Rc::new(Cell::new(false));
-        // Armed before the task exists: a task dropped before its first poll still ends the drain.
         let exit = defer({
             let owner = owner.clone();
             let chat_id = chat_id.clone();
@@ -1344,7 +1322,6 @@ impl ChatExecutionCoordinator {
                 owner.ownership.end_drain(&chat_id);
                 owner.ownership.exit_manual_stop(&chat_id, false);
                 owner.ownership.notify_owners_changed();
-                // The task's own exit invalidates processing once; a dropped task cannot.
                 if !exited.get() {
                     owner.refresh_processing_after_panic(&chat_id);
                 }
@@ -1452,8 +1429,6 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<()> {
         let client_message_id = options.client_message_id.clone();
         let returned = Cell::new(false);
-        // An ordinary error that returns before settlement also releases the reservation; the
-        // run's own path already discarded its input once it settled.
         let abandon = defer(|| {
             if !returned.get() || self.ownership.is_direct_current(reservation) {
                 let chat = &reservation.chat_id;
@@ -1505,7 +1480,6 @@ impl ChatExecutionCoordinator {
             attempt.replace_reserved_turn(identity)?;
         }
         attempt.mark_launching();
-        // A dispatch panic settles like a dispatch failure so the turn publishes its outcome.
         let dispatched = contain_future("execution.direct.dispatch", async {
             check_admission(reservation)?;
             if let Some(dispatch) = dispatch {
@@ -1536,8 +1510,6 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
-                // A committed terminal owns the outcome before settlement. Unlike
-                // Bun's direct catch, this fallback applies its ledger and queue fence.
                 let publish = if reservation.execution_admission.signal().is_cancelled()
                     || attempt.has_terminal_commit()
                 {
@@ -1574,8 +1546,6 @@ impl ChatExecutionCoordinator {
                 turn_id: Some(turn_id.clone()),
             },
         )?;
-        // The callback borrows the caller's state. The guard releases a reservation
-        // if that caller stops waiting before the hidden run can be scheduled.
         let mut guard = PendingControlReservation {
             owner: self.owned(),
             reservation: Some(reservation.clone()),
@@ -1757,7 +1727,6 @@ impl ChatExecutionCoordinator {
         let pause_completed = Cell::new(false);
         let release = || {
             self.ownership.clear_abort_suppression(chat_id);
-            // A pause that never completed keeps no manual-stop hold, as a rejected pause does.
             let drain_still_active =
                 pause_completed.get() && drain_was_active && self.ownership.is_draining(chat_id);
             self.ownership.exit_manual_stop(chat_id, drain_still_active);
@@ -1771,7 +1740,6 @@ impl ChatExecutionCoordinator {
             self.controls.pause(chat_id).await
         })
         .await;
-        // A panicking pause releases its suppression like a rejected pause.
         let outcome = match self.execution_result(paused) {
             Ok(_) => {
                 pause_completed.set(true);
@@ -1812,7 +1780,6 @@ impl ChatExecutionCoordinator {
         self.settle_detached("queue: processing recovery failed", refresh);
     }
 
-    /// Logs a detached cleanup's outcome without unwinding into the cleanup that follows.
     fn settle_detached(
         &self,
         context: &str,
@@ -1858,7 +1825,6 @@ impl ChatExecutionCoordinator {
         self.invalidate_processing(chat)
     }
 
-    /// Retires a panicked drain's attempt unless its provider or committed terminal still settles it.
     fn retire_abandoned_attempt(&self, chat: &str) {
         let retired = contain_sync("execution.drain.abandon", || {
             if let Some(attempt) = self.ownership.attempt(chat)
@@ -1873,7 +1839,6 @@ impl ChatExecutionCoordinator {
         self.settle_detached("queue: abandoned drain cleanup failed", retired);
     }
 
-    /// Releases a reservation whose holder panicked, unless Stop or a successor already replaced it.
     fn abandon_direct(&self, reservation: &DirectTurnReservation) {
         let released = contain_sync("execution.direct.abandon", || {
             if !self.ownership.is_direct_current(reservation) {
@@ -1920,7 +1885,6 @@ impl ChatExecutionCoordinator {
         })))
     }
 
-    /// Runs when the last holder drops a snapshot it never released, such as a panicked mutation.
     fn release_abandoned_snapshot(&self, reservation: &TranscriptSnapshotReservation) {
         let released = contain_sync("execution.snapshot.release", || {
             if self.ownership.release_matching_snapshot(reservation)? {
@@ -1944,7 +1908,6 @@ impl Drop for PendingControlReservation {
     fn drop(&mut self) {
         if let Some(reservation) = self.reservation.take() {
             let owner = self.owner.clone();
-            // Armed before the spawn: an unpolled task still releases the reservation.
             let abandon = defer({
                 let owner = owner.clone();
                 let reservation = reservation.clone();
@@ -2031,7 +1994,6 @@ impl InterruptAgentTurnHost for ChatExecutionCoordinator {
     async fn abort_session(&self, chat: &str) -> ExecutionOperationResult<bool> {
         let acknowledged = self.turn_runner.abort_session(chat).await?;
         if self.shutting_down.get() {
-            // Shutdown starts aborts inline, but Bun awaits before retiring the attempt.
             microtask_hop().await;
         }
         Ok(acknowledged)
@@ -2567,8 +2529,6 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
                 .request_stop(&chat, ChatStopIntent::InterruptAndSend)
                 .wait()
                 .await;
-            // Unlike its neighbours this exit needs no guard: owned_operation owns the future once
-            // polled, and every outcome but an internal panic reaches this drain request.
             owner.request_drain(&chat, "interrupt")?;
             result
         }))
@@ -2579,8 +2539,6 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         self.ownership.enter_deletion_suppression(chat);
         let owner = self.owned();
         let chat = chat.to_owned();
-        // Until retirement decides who holds the suppression, a panic or a dropped task rolls it
-        // back; a satisfied Stop hands it to the deletion.
         let rollback = defer({
             let owner = owner.clone();
             let chat = chat.clone();

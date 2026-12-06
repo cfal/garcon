@@ -1,7 +1,3 @@
-//! Drives accepted commands through the coordinator and queue-control ports.
-//! Queued input is only recorded here as queue control; the drainer owns the
-//! synchronous durable admission before it dispatches the turn.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
@@ -494,8 +490,6 @@ impl AcceptedInputHandler {
             }
         };
         let chat = &input.command.chat_id;
-        // Until the failure path releases the reservation or run_direct takes it, a panic or a
-        // dropped task releases it.
         let abandon = defer({
             let coordinator = self.coordinator.clone();
             let reservation = reservation.clone();
@@ -981,15 +975,12 @@ impl AcceptedInputHandler {
                 return Err(error);
             }
         };
-        // Until the reservation reaches the caller or the failure path releases it, a panic or a
-        // dropped task discards the prepared input and releases the reservation.
         let abandon = defer({
             let coordinator = self.coordinator.clone();
             let reservation = reservation.clone();
             let message = input.options.client_message_id.clone();
             move || abandon_prepared_direct(coordinator, reservation, message)
         });
-        // A preparation panic takes the failure path, which releases the reservation and input.
         let result = contain_future("execution.direct.prepare", async {
             self.coordinator.checkpoint(&reservation)?;
             let admission = UserInputAdmissionOptions::from_run_options(
@@ -999,8 +990,6 @@ impl AcceptedInputHandler {
             let duplicate =
                 self.coordinator
                     .has_matching_input(chat, &input.content, &admission)?;
-            // The coordinator first-polls admission inline, but the matching
-            // check's settled promise resumes after the caller's prefix.
             microtask_hop().await;
             self.coordinator.checkpoint(&reservation)?;
             if duplicate {
@@ -1178,9 +1167,6 @@ fn abandon_direct_reservation(
 ) {
     let _ = contain_sync("execution.direct.abandon", || {
         let logger = create_logger("accepted-input");
-        // The release starts inline; the LocalSet owns whatever it awaits. If the LocalSet is
-        // dropped first, the process is exiting and the reservation, which is in-memory
-        // ownership, ends with it.
         spawn_started_contained(
             "execution.direct.release",
             Rc::new(logger.clone()),
@@ -1396,6 +1382,5 @@ fn queue_steer_domain_error_code(code: ErrorCode) -> CommandErrorCode {
         | ErrorCode::SERVER_SHUTTING_DOWN => code,
         _ => ErrorCode::INTERNAL_ERROR,
     };
-    // INFALLIBLE: each arm maps to a registered CommandErrorCode.
     CommandErrorCode::try_from(code).expect("queue steer command error code")
 }

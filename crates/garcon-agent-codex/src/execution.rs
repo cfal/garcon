@@ -288,7 +288,6 @@ impl AgentSessionConfigurationUpdates for CodexExecution {
             source_endpoint_id.as_deref(),
             endpoint_id(next.endpoint.as_ref()),
         )?;
-        // Speed is a next-operation preference, not a live thread update.
         if next.model == previous.model
             && next.permission_mode == previous.permission_mode
             && next.thinking_mode == previous.thinking_mode

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/questions.ts`.
-
 use std::{cell::RefCell, error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -70,19 +68,15 @@ pub fn extract_open_code_question_request(event: &SseEvent) -> Option<OpenCodeQu
     })
 }
 
-// The decision's response as the record the original validates and reads.
 fn response_json(response: &PermissionDecisionResponse) -> Value {
     match response {
         PermissionDecisionResponse::Provider(opaque) => opaque.as_value().clone(),
-        // INFALLIBLE: a struct of strings and vectors always serializes.
         PermissionDecisionResponse::Structured(response) => {
             serde_json::to_value(response).expect("a question response serializes")
         }
     }
 }
 
-// A response is returned when it has the shape of a skipped or an answered
-// question response; anything else is `None`.
 fn parse_question_response(response: Option<&Value>) -> Option<&Value> {
     let response = response?;
     let object = response.as_object()?;
@@ -131,17 +125,14 @@ pub fn map_open_code_question_decision(
             "OpenCode question decision is missing an answered response",
         ));
     };
-    // INFALLIBLE: an answered response was validated to hold an array of answers.
     let answers = response["answers"].as_array().expect("validated answers");
     let mut answers_by_question: IndexMap<String, Vec<String>> = IndexMap::new();
     for answer in answers {
-        // INFALLIBLE: every answer was validated to be a record with a string question ID.
         let answer = answer.as_object().expect("validated answer");
         let question_id = answer
             .get("questionId")
             .and_then(Value::as_str)
             .expect("validated question ID");
-        // A later question with the same ID replaces an earlier one, as in the original's Map.
         let Some(question) = questions
             .iter()
             .rev()
@@ -152,7 +143,6 @@ pub fn map_open_code_question_decision(
                 "OpenCode question decision contains an unknown question ID",
             ));
         };
-        // INFALLIBLE: every answer was validated to hold an array of option IDs.
         let option_ids = answer
             .get("selectedOptionIds")
             .and_then(Value::as_array)
@@ -163,7 +153,6 @@ pub fn map_open_code_question_decision(
                 option_id
                     .as_str()
                     .and_then(|option_id| {
-                        // A later option with the same ID labels as the original's Map keeps.
                         question
                             .options
                             .iter()
@@ -254,7 +243,6 @@ impl RuntimePermissionResponse for RuntimeResponse {
 
 impl OpenCodeQuestionControllerOptions {
     pub(crate) fn timestamp(&self) -> String {
-        // INFALLIBLE: Wall-clock time fits a JavaScript Date.
         garcon_js::to_iso_string(self.clock.now_ms()).expect("valid wall clock time")
     }
 

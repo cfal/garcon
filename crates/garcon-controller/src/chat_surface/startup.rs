@@ -211,7 +211,6 @@ pub(crate) async fn start_chat_surface(
     {
         Ok(artifacts) => Rc::new(artifacts),
         Err(error) => {
-            // The manager takes over Local disposal only after this stage.
             if let Some(local) = local
                 && let Err(dispose) = local.dispose().await
             {
@@ -1123,7 +1122,6 @@ impl StartedChatSurface {
         self.reload.drain().await;
         self.ownership.drain().await;
         self.carryover.drain().await;
-        // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
         self.parents.drain().await;
         self.execution.chat_tags.drain().await;
         self.ledger.drain_commit_notifications().await;

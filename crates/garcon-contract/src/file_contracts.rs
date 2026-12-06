@@ -1,5 +1,3 @@
-//! Ports `contract/file-contracts.ts`.
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -31,7 +29,6 @@ pub const MAX_FILE_REVISION_LENGTH: usize = 128;
 pub const MAX_FILE_VIEW_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_FILE_SAVE_BYTES: usize = 4 * 1024 * 1024;
 
-/// Whether a file has a revision, or is missing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum FileRevisionResponse {
@@ -71,10 +68,8 @@ pub struct SaveTextResponse {
     pub revision: FileRevision,
 }
 
-// Longest single path segment the common filesystems accept.
 pub const MAX_DIRECTORY_NAME_BYTES: usize = 255;
 
-/// Why a name cannot identify one new directory inside its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DirectoryNameProblem {
@@ -90,7 +85,6 @@ pub struct CreateDirectoryRequest {
     pub name: String,
 }
 
-/// One directory as browsing lists it and as creation returns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryEntry {
@@ -106,7 +100,6 @@ pub enum FileTreeEntryType {
     Directory,
 }
 
-/// One entry of a browsed directory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTreeEntry {
@@ -156,18 +149,15 @@ fn is_non_empty_string(value: &Value) -> bool {
 }
 
 static FILE_REVISION_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original holds the same pattern as a regular expression literal.
     Regex::new(r"^v1:[A-Za-z0-9_-]+$").expect("the file revision pattern compiles")
 });
 
-/// Whether `value` is a file revision.
 pub fn is_file_revision(value: &Value) -> bool {
     value.as_str().is_some_and(|text| {
         utf16::len(text) <= MAX_FILE_REVISION_LENGTH && FILE_REVISION_PATTERN.is_match(text)
     })
 }
 
-/// Reads whether a file has a revision.
 pub fn parse_file_revision_response(value: &Value) -> Option<FileRevisionResponse> {
     let input = value.as_object()?;
     match input.get("status").and_then(Value::as_str) {
@@ -185,7 +175,6 @@ pub fn parse_file_revision_response(value: &Value) -> Option<FileRevisionRespons
     }
 }
 
-/// Reads a file's text as the executor returns it.
 pub fn parse_read_text_response(value: &Value) -> Option<ReadTextResponse> {
     let input = value.as_object()?;
     let content = input.get("content")?.as_str()?;
@@ -201,7 +190,6 @@ pub fn parse_read_text_response(value: &Value) -> Option<ReadTextResponse> {
     })
 }
 
-/// Reads a request to save a file's text.
 pub fn parse_save_text_request(value: &Value) -> Option<SaveTextRequest> {
     let input = value.as_object()?;
     let content = input.get("content")?.as_str()?;
@@ -224,8 +212,6 @@ pub fn parse_save_text_request(value: &Value) -> Option<SaveTextRequest> {
     })
 }
 
-/// Reports why `name` cannot identify one new directory inside its parent.
-/// Separators and dot segments would address another directory.
 pub fn directory_name_problem(name: &str) -> Option<DirectoryNameProblem> {
     if name.is_empty() {
         return Some(DirectoryNameProblem::Empty);
@@ -233,7 +219,6 @@ pub fn directory_name_problem(name: &str) -> Option<DirectoryNameProblem> {
     if name == "." || name == ".." {
         return Some(DirectoryNameProblem::Reserved);
     }
-    // `TextEncoder` measures a string in UTF-8 bytes, which is `str::len`.
     if name
         .chars()
         .any(|character| matches!(character, '\u{0000}'..='\u{001f}' | '\u{007f}' | '/' | '\\'))
@@ -243,7 +228,6 @@ pub fn directory_name_problem(name: &str) -> Option<DirectoryNameProblem> {
     (name.len() > MAX_DIRECTORY_NAME_BYTES).then_some(DirectoryNameProblem::TooLong)
 }
 
-/// Reads a request to create a directory.
 pub fn parse_create_directory_request(value: &Value) -> Option<CreateDirectoryRequest> {
     let name = value.as_object()?.get("name")?.as_str()?;
     Some(CreateDirectoryRequest {
@@ -251,7 +235,6 @@ pub fn parse_create_directory_request(value: &Value) -> Option<CreateDirectoryRe
     })
 }
 
-/// Reads one directory as browsing lists it and as creation returns it.
 pub fn parse_directory_entry(value: &Value) -> Option<DirectoryEntry> {
     let input = value.as_object()?;
     let name = input.get("name")?;
@@ -269,7 +252,6 @@ pub fn parse_directory_entry(value: &Value) -> Option<DirectoryEntry> {
     })
 }
 
-/// Reads the reply to a request to save a file's text.
 pub fn parse_save_text_response(value: &Value) -> Option<SaveTextResponse> {
     let input = value.as_object()?;
     if input.get("success") != Some(&Value::Bool(true)) {
@@ -418,14 +400,12 @@ pub fn parse_file_tree_response(value: &Value) -> Option<FileTreeResponse> {
     })
 }
 
-/// Reads the identity of a file.
 pub fn parse_file_identity_response(value: &Value) -> Option<FileIdentityResponse> {
     let input = value.as_object()?;
     let identity = input.get("identity")?.as_object()?;
     if input.get("success") != Some(&Value::Bool(true)) {
         return None;
     }
-    // An absent executor ID reads like `null` here and names the Local executor.
     let executor_id = parse_executor_id(identity.get("executorId").unwrap_or(&Value::Null))?;
     let canonical_file_root_path = identity.get("canonicalFileRootPath")?;
     let normalized_relative_path = identity.get("normalizedRelativePath")?;
@@ -556,7 +536,6 @@ mod tests {
             ("project".to_owned(), None),
             (".hidden".to_owned(), None),
             ("with space".to_owned(), None),
-            // 127 two-byte characters and one one-byte character: 255 bytes.
             (format!("{}x", "é".repeat(127)), None),
             (" padded ".to_owned(), None),
             (String::new(), Some(DirectoryNameProblem::Empty)),

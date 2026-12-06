@@ -330,7 +330,6 @@ fn bun_read(root: &Path, mode: &str) -> String {
     String::from_utf8(output.stdout).unwrap().trim_end().into()
 }
 
-// TLV5-PAGE.08, TLV5-PAGE.09 and TLV5-REPLAY.04 use raw, not visible, coverage.
 #[tokio::test]
 async fn public_page_and_replay_match_bun_on_ledgers_from_both_writers() {
     let original = tempfile::tempdir().unwrap();

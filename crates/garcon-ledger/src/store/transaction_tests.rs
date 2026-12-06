@@ -101,7 +101,6 @@ async fn check_full_database_rollback() {
     );
     store
         .read("limited", |entry| {
-            // SQLite counts the first completed insert even though it rolled back.
             assert_eq!(entry.db.total_changes() - before, 1);
             assert!(entry.db.is_autocommit());
             entry

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/runtime-types.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::execution::{

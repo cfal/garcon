@@ -1,11 +1,3 @@
-//! `spawn_failure` against Bun 1.4.3, the runtime of the original, on the
-//! launches `tests/oracles/spawn_failure.ts` makes: the oracle prints what
-//! Bun reported for each case. The bare names need the PATH of the oracle's
-//! layout, and a process cannot change the PATH `which` and `spawn` read for
-//! another test, so this test starts a copy of itself on that PATH to make
-//! the same launches. The layouts are POSIX, so this test exists only on
-//! Unix.
-
 #![cfg(unix)]
 
 use std::{
@@ -92,7 +84,6 @@ fn launch_failures_match_bun() {
         String::from_utf8_lossy(&replay.stderr)
     );
     let stdout = String::from_utf8_lossy(&replay.stdout);
-    // The harness prints the test's name before the test's first output.
     let line = stdout
         .lines()
         .find_map(|line| line.split_once(REPLAY_OUTCOMES))

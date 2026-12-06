@@ -1,5 +1,3 @@
-//! Ports the scheduled existing-chat path of `legacy/server/controller/commands/queue-commands.ts`.
-
 mod registered;
 #[cfg(test)]
 mod tests;

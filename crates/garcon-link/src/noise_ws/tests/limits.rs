@@ -1,5 +1,3 @@
-//! Ports `test/limits.test.ts`.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -283,7 +281,6 @@ fn rejects_handshake_mutation_truncation_extension_and_reflection() {
     }
 }
 
-/// `queueMicrotask(() => peer.receive(frame))` from inside a filter.
 fn spawn_reflection(peer: Rc<NoiseConnection>, frame: Vec<u8>) {
     tokio::task::spawn_local(async move {
         peer.receive(NoiseFrame::Binary(&frame));

@@ -36,7 +36,6 @@ pub async fn configure_claude_session_model(
     if let Some(process) = process
         && current.auto_compact_window != desired.auto_compact_window
     {
-        // Automatic policy is captured by the CLI at startup, not restored by clearing a live flag.
         if let (Some(_), Some(window)) = (current.auto_compact_window, desired.auto_compact_window)
         {
             if try_update_context_window(
@@ -135,7 +134,6 @@ async fn try_update_context_window(
         );
         return Ok(true);
     }
-    // Settings and CLI errors may contain credentials; only the failed operation is logged.
     options.logger.warn(
         "Claude context-window update failed; resuming with startup settings",
         Some(&details(

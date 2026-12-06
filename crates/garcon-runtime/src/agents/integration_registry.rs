@@ -195,7 +195,6 @@ impl IntegrationRegistry {
                     }
                 })
                 .await;
-                // Concurrent callers share even a shutdown that failed without suspending.
                 microtask_hop().await;
                 test_fault::maybe_panic("integration_registry.settle");
                 result
@@ -217,8 +216,6 @@ fn share_lifecycle_error(error: Rc<dyn Error>) -> Box<dyn Error> {
 }
 
 fn reserve_lifecycle(slot: &mut Option<LifecycleTask>) -> (LifecycleTask, LifecycleStart) {
-    // Share only the handle; provider code is contained before it is polled inline.
-    // Publish ownership before polling it outside the registry borrow.
     let (launch, handle) = oneshot::channel::<JoinHandle<ExecutorResult<()>>>();
     let task = async move {
         handle

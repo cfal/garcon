@@ -1,5 +1,3 @@
-//! Replays bindings that need the Fetch, crypto, or terminal APIs of Bun.
-
 use std::error::Error;
 
 use bytes::Bytes;

@@ -1,5 +1,3 @@
-//! Browser queue commands. Scheduled delivery also needs the session command path.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -90,7 +88,6 @@ impl QueueCommands {
             .await
     }
 
-    /// The caller holds the chat mutation lock and has checked the transcript view.
     pub async fn create_locked(
         &self,
         input: QueueEntryCreateCommandRequest,

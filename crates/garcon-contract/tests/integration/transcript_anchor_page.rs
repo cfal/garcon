@@ -1,6 +1,3 @@
-//! Ports `contract/__tests__/transcript-anchor-page.test.js`. The original builds
-//! its requests and pages as plain JSON; so does the port.
-
 use garcon_contract::chat_view::TranscriptPage;
 use garcon_contract::transcript_anchor_page::{
     TranscriptAnchorPage, TranscriptAnchorRequest, TranscriptAnchorResponse,
@@ -49,7 +46,6 @@ fn page_value() -> Value {
     })
 }
 
-/// Adds or replaces the fields of a JSON object.
 fn with(base: &Value, fields: &[(&str, Value)]) -> Value {
     let mut object = base.as_object().cloned().unwrap();
     for (key, value) in fields {
@@ -73,7 +69,6 @@ fn parse(
     parse_transcript_anchor_response(request, page).map_err(|error| error.to_string())
 }
 
-/// Parses the page and checks that it reads back as the same JSON.
 fn parses(request: &TranscriptAnchorRequest, page: &Value) -> TranscriptAnchorResponse {
     let response = parse(request, page).unwrap_or_else(|error| panic!("{page}: {error}"));
     assert_eq!(serde_json::to_value(&response).unwrap(), *page);
@@ -119,7 +114,6 @@ fn accepts_fresh_view_qualified_cursors_and_zero_budget_continuations() {
 
 #[test]
 fn rejects_malformed_requests() {
-    // Infinity and NaN reach the port as null, the only form JSON gives them.
     let budgets: Vec<Value> = [-1, 0, 201]
         .into_iter()
         .map(|n| json!(n))

@@ -777,7 +777,6 @@ fn recorded_http_exchanges(
 ) -> Vec<(String, RecordedRequest, GoldenResponse)> {
     let scenario: RecordedScenario = garcon_js::json::from_str(source).unwrap();
     let golden: Golden = garcon_js::json::from_str(raw).unwrap();
-    // Golden cases inherit the kind of their named step, except the reserved final snapshot.
     let mut non_http = HashSet::from(["disk-snapshot".to_owned()]);
     let requests = scenario
         .steps

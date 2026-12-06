@@ -1,5 +1,3 @@
-//! Ports `agents/cursor/tool-use-converter.ts`.
-
 use garcon_agents_common::{
     acp::event_converter::as_object,
     shared::normalize_util::{normalize_todo_items, normalize_tool_input},

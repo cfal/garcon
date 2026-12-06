@@ -1,5 +1,3 @@
-//! Ports `contract/transcript-projection.ts`.
-
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ptr;

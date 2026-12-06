@@ -352,7 +352,6 @@ impl AcceptedInputCoordinator for HandlerFake {
                 (result, _) => result,
             }
         });
-        // Calling the JavaScript async fake runs its prefix before tracking.
         match future
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))

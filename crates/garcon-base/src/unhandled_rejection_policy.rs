@@ -1,8 +1,3 @@
-//! Reports failures from explicitly detached work without stopping the server.
-//!
-//! Rust does not emit Bun's process-wide unhandledRejection event. Detached
-//! work supplies its result to this observer instead.
-
 use std::cell::Cell;
 use std::rc::Rc;
 

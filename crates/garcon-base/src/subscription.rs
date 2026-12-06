@@ -1,5 +1,3 @@
-//! Owns a listener registration until explicit teardown or drop.
-
 use std::cell::Cell;
 use std::sync::{Mutex, PoisonError};
 
@@ -15,17 +13,12 @@ impl Subscription {
         }
     }
 
-    /// Adapts interfaces that still expose an unsubscribe closure.
     pub fn into_unsubscribe(self) -> Box<dyn Fn()> {
         let subscription = Cell::new(Some(self));
         Box::new(move || drop(subscription.take()))
     }
 }
 
-/// Owns a registration whose teardown can move to another thread.
-/// Teardown removes future dispatches; it does not wait for an invocation that
-/// another thread already fetched. A losing concurrent call to the function
-/// returned by [`Self::into_unsubscribe`] does not wait for the winning teardown.
 #[must_use = "dropping the guard unsubscribes immediately"]
 pub struct SendSubscription {
     _unsubscribe: Unsubscribe<Box<dyn FnOnce() + Send>>,

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/lifecycle/integration-lifecycle.ts`.
-
 use std::cell::Cell;
 
 use async_trait::async_trait;

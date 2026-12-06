@@ -45,7 +45,6 @@ pub struct QueuedSteerDelivery {
     options: QueuedSteerDeliveryOptions,
     passes: RefCell<IndexMap<String, Rc<Cell<bool>>>>,
     chats_with_steers: RefCell<IndexSet<String>>,
-    // A turn that refused an unrecorded steer would refuse it again after release republishes the queue.
     refusing_turn_ids: RefCell<IndexMap<String, String>>,
     new_id: Box<dyn Fn() -> String>,
     logger: ScopedLogger,
@@ -168,7 +167,6 @@ impl QueuedSteerDelivery {
         {
             return Ok(false);
         }
-        // Direct queue entries without a submission are left for the drain.
         let Some(submission) = &head.submission else {
             return Ok(false);
         };
@@ -199,7 +197,6 @@ impl QueuedSteerDelivery {
             )
             .await
         else {
-            // A pause or edit while resolving context is visible on the next read.
             return Ok(true);
         };
         let admitted = Cell::new(false);

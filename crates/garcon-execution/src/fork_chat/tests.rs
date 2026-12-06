@@ -153,7 +153,6 @@ impl ForkSessions for Sessions {
             .borrow_mut()
             .push(json!({"readHistory": input.fork.session.agent_session_id}));
         if self.crash_artifact.is_some() {
-            // The native artifact exists, but core has not created the target ledger or registry entry.
             std::process::exit(FORK_CRASH_EXIT);
         }
         if let Some(prompts) = self.native_user_prompts.take() {

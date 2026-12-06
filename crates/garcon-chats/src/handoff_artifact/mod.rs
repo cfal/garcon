@@ -1,5 +1,3 @@
-//! Bounded handoff rendering from a pinned stored transcript.
-
 pub mod model;
 pub mod projection;
 pub mod xml;
@@ -200,8 +198,6 @@ impl HandoffArtifactService {
                         document_code_units: rendered.document_code_units,
                         document: rendered.document,
                     };
-                    // The response clock is read after fitting, as in the original.
-                    // The snapshot slot also bounds the off-core response encoding.
                     Ok(
                         tokio::task::spawn_blocking(move || garcon_js::json::to_vec(&response))
                             .await??,

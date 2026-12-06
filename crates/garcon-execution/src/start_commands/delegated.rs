@@ -344,7 +344,6 @@ async fn settle_launch(
 ) -> ExecutionOperationResult<()> {
     let result = launch.await;
     if let Err(error) = &result {
-        // The original queues the already-committed terminal's listeners before startSession rejects.
         ledger.capture_after_commit_dispatch(chat, || ()).await;
         progress.fail(error.as_ref());
     }

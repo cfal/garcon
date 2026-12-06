@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/failure-reason.ts`.
-
 use std::error::Error;
 
 use garcon_js::{trim, utf16};

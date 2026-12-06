@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/client/executor-client.ts`.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
@@ -272,8 +270,6 @@ impl RemoteExecutorClient {
             connection.retain_subscription(subscription);
         }
         let client = self.clone();
-        // Each installing candidate owns its work; a superseded candidate may
-        // close only its own transport and cannot publish availability.
         tokio::task::spawn_local(async move {
             let stage = Cell::new("describe");
             if let Err(error) = client.install(&connection, &stage).await {
@@ -367,7 +363,6 @@ impl RemoteExecutorClient {
             Ok(())
         }));
         stage.set("resume-bindings");
-        // Reconciliation is sent first; producer replay can fill the queue.
         let (reconciled, ()) = tokio::try_join!(biased;
             async { Ok::<_, SessionError>(rpc.reconcile_parked().await) },
             async {

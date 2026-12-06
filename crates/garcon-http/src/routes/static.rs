@@ -62,7 +62,6 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
             let mut file =
                 serve_path(&options.web_build_dir, url.path(), buffer.then_some(&cache)).await;
             if head {
-                // Bun adds this implicit header only when sending the file body.
                 file.headers_mut().remove(CONTENT_DISPOSITION);
             }
             Ok(file)

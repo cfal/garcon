@@ -1,5 +1,3 @@
-//! Git command contracts from `legacy/server/runtime/git/types.ts`.
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 

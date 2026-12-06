@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/endpoint-coordinator.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

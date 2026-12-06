@@ -20,7 +20,6 @@ use serde_json::{Map, Value, json};
 #[test]
 #[cfg_attr(windows, ignore = "The recordings use POSIX paths and HOME selection")]
 fn cli_arguments_match_the_original() {
-    // The recorded empty HOME falls back to the process home in both implementations.
     const HOME: &str = "/synthetic/home";
     if std::env::var("HOME").as_deref() != Ok(HOME) {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

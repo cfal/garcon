@@ -156,7 +156,6 @@ fn chunk(text: &str) -> Value {
     json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } })
 }
 
-/// Answers the open prompt shortly, as the query is still reading its output.
 fn on_prompt_ending_after(
     agent: &FakeAntigravityAgent,
     emit: impl Fn(&FakeAntigravityAgent, &str) + 'static,

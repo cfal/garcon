@@ -254,7 +254,6 @@ fn prepare_projection(
             if matches!(message, ChatMessage::User(_)) || turns.is_empty() {
                 turns.push(vec![message]);
             } else {
-                // INFALLIBLE: the empty case pushes a new turn above.
                 turns
                     .last_mut()
                     .expect("a projected turn exists")

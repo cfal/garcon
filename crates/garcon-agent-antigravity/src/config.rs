@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/antigravity/src/config.ts`.
-
 use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, rc::Rc};
 
 #[cfg(unix)]

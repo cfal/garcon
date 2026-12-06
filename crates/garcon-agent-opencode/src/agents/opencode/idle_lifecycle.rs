@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/idle-lifecycle.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -112,9 +110,6 @@ impl OpenCodeIdleLifecycle {
         })));
     }
 
-    /// Claims the in-progress check and runs it on its own task. The release
-    /// is armed before the spawn, so a check dropped before its first poll, or
-    /// one that unwinds after it settles, does not leave later ticks skipping.
     fn spawn_retirement_check(self: Rc<Self>) {
         if self.retirement_check.replace(true) {
             return;
@@ -168,7 +163,6 @@ impl OpenCodeIdleLifecycle {
                 move || async move {
                     let retired =
                         contain_sync("opencode.idle_retirement", || lifecycle.retire_if_idle());
-                    // The next tick checks again from the runtime's current state.
                     Ok(retired.unwrap_or_else(|report| {
                         report.log_agent(
                             lifecycle.options.logger.as_ref(),

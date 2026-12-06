@@ -307,7 +307,6 @@ async fn reverse_credentials_require_the_current_primary_endpoint() {
         let (bulk, bulk_handler) = endpoints.recv().await.unwrap();
         assert_eq!(bulk.transport.lane, RpcLane::Bulk);
         assert_eq!(bulk.transport.primary_session_id, primary.transport.id);
-        // Exercise the authority guard itself, not RPC lane routing or socket closure.
         let resolve = |handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
             id: "synthetic".into(),
             seq: 1,

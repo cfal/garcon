@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/conflicts.ts`.
-
 #[cfg(test)]
 mod tests;
 
@@ -381,7 +379,6 @@ async fn assert_no_conflict_markers(
     handle: &mut File,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<()> {
-    // The longest UTF-8 boundary plus marker is ten bytes; carry all but one.
     const MAX_TAIL: usize = 9;
     let mut buffer = vec![0; READ_CHUNK_BYTES + MAX_TAIL];
     buffer[0] = b'\n';

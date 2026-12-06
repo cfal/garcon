@@ -160,7 +160,6 @@ impl ExtractionBudget {
     }
 
     fn scalar(&mut self, value: impl FnOnce() -> String, depth: usize) -> String {
-        // JS recurses a second time after converting the scalar to text.
         if self.consume_node(depth) {
             self.text(&value(), depth)
         } else {
@@ -366,7 +365,6 @@ pub(super) fn collapse_whitespace(text: &str) -> String {
 }
 
 fn text_prefix(text: &str, units: usize) -> Cow<'_, str> {
-    // Three UTF-8 bytes per UTF-16 unit cover the prefix and its boundary.
     let scan = text.floor_char_boundary(text.len().min(3 * units + 4));
     let bounded = &text[..scan];
     let head = utf16::truncate(bounded, units);

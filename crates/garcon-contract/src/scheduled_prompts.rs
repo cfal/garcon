@@ -1,5 +1,3 @@
-//! Ports `contract/scheduled-prompts.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{
@@ -105,7 +103,6 @@ pub struct NewChatScheduledPromptTarget {
     pub model_protocol: Option<ApiProtocol>,
     pub permission_mode: PermissionMode,
     pub thinking_mode: ThinkingMode,
-    // The original validates the settings map, then returns the supplied JSON unchanged.
     pub agent_settings_by_id: Opaque,
     pub tags: Vec<String>,
     pub preamble_choice: PreambleSelectionChoice,
@@ -148,8 +145,6 @@ pub struct ScheduledPrompt {
     pub raw_prompt: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-    // The original builds a definition's prompt with its name after the
-    // target, and the store keeps that key order until it loads the file again.
     #[serde(skip)]
     pub from_definition: bool,
 }
@@ -391,10 +386,8 @@ pub fn scheduled_prompt_fits_rendered_limit(
     }
 }
 
-static SINGLE_LINE_CONTROL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the regex contains supported Unicode general categories.
-    Regex::new(r"[\p{Cc}\p{Zl}\p{Zp}]").expect("single-line control pattern")
-});
+static SINGLE_LINE_CONTROL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Zl}\p{Zp}]").expect("single-line control pattern"));
 
 pub fn normalize_scheduled_prompt_name(value: Option<&Value>) -> OptionalNullable<String> {
     let Some(value) = value else {
@@ -623,7 +616,6 @@ fn nullable_end(value: &Value, start: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let end = minute_aligned_iso(value)?;
-    // Canonical ISO dates are ASCII and the original compares their literal order.
     (end >= start).then(|| Some(end.to_owned()))
 }
 

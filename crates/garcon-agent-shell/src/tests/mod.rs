@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/shell/src/__tests__/integration.test.ts`.
-
 #[cfg(unix)]
 mod store_parity;
 pub(crate) mod support;
@@ -60,7 +58,6 @@ use tokio_util::sync::CancellationToken;
 
 const CHAT_ID: &str = "1783725900000000";
 
-/// Another reference to the same host.
 fn clone_host(host: &AgentHost) -> AgentHost {
     AgentHost {
         agent_id: host.agent_id.clone(),
@@ -152,7 +149,6 @@ impl Fixture {
         }
     }
 
-    /// The names of the events published so far, in publication order.
     fn kinds(&self) -> Vec<&'static str> {
         self.events
             .borrow()
@@ -184,8 +180,6 @@ impl Fixture {
         })
     }
 
-    /// Waits for the terminal event of a run and returns its outcome and the
-    /// directory the command reported.
     async fn terminal(&self, run_id: &str) -> (AgentRunOutcome, Option<CommandWorkingDirectory>) {
         wait_for(|| self.ended(run_id).is_some()).await;
         self.events
@@ -202,8 +196,6 @@ impl Fixture {
             .unwrap()
     }
 
-    /// The published session and its native reference: the first one, or the
-    /// one a run was started on.
     fn session(&self, run_id: Option<&str>) -> (String, Option<AgentNativeSessionRef>) {
         let mut first = None;
         let mut latest = None;
@@ -250,7 +242,6 @@ impl Fixture {
         }
     }
 
-    /// A continuation of the fixture request on the published session.
     fn resume(&self, run_id: &str, prompt: &str) -> AgentResumeRequestV5 {
         let chat = self.chat();
         AgentResumeRequestV5 {
@@ -271,7 +262,6 @@ impl Fixture {
         self.history_of(None).await
     }
 
-    /// The native history of a chat that was started by a run.
     async fn history_of(&self, run_id: Option<&str>) -> ExecutorResult<Vec<ChatMessage>> {
         let importer = self.integration.native_history_import.as_ref().unwrap();
         let rows: Vec<AgentImportedTranscriptRow> = importer
@@ -287,7 +277,6 @@ impl Fixture {
         Ok(rows.into_iter().map(|row| row.message).collect())
     }
 
-    /// The messages the bound producer received.
     fn live(&self) -> Vec<ChatMessage> {
         self.events
             .borrow()
@@ -328,7 +317,6 @@ impl Fixture {
         panic!("The command did not finish");
     }
 
-    /// The path of the native log of the published session.
     async fn session_path(&self) -> String {
         store(&self.agent_host)
             .path(&self.session(None).0)
@@ -337,9 +325,6 @@ impl Fixture {
     }
 }
 
-/// Runs a test body with the fixture it is given, then stops the integration
-/// and removes its root, as the original's `afterEach` does. The body returns
-/// the fixture.
 async fn with_fixture<F, Fut>(body: F)
 where
     F: FnOnce(Fixture) -> Fut,
@@ -376,7 +361,6 @@ fn is_finished(outcome: &AgentRunOutcome) -> bool {
     matches!(outcome, AgentRunOutcome::Finished { .. })
 }
 
-/// The message of a terminal failure.
 fn failure_message(outcome: &AgentRunOutcome) -> &str {
     match outcome {
         AgentRunOutcome::Failed {
@@ -386,7 +370,6 @@ fn failure_message(outcome: &AgentRunOutcome) -> &str {
     }
 }
 
-/// The metadata the native input of a literal mode carries.
 fn literal_metadata(format: InputFormat, client_message_id: Option<&str>) -> ChatMessageMetadata {
     let mut metadata = ChatMessageMetadata::default();
     metadata.content_mode = Some(ChatContentMode::Literal);
@@ -425,8 +408,6 @@ fn reported(path: impl Into<String>) -> Option<CommandWorkingDirectory> {
     Some(CommandWorkingDirectory::Reported { path: path.into() })
 }
 
-/// Rejects the inserts that match a condition with a failing trigger, as the
-/// original's tests install on the running command's native log.
 fn reject_inserts(path: &str, condition: &str, message: &str) {
     rusqlite::Connection::open(path)
         .unwrap()
@@ -438,7 +419,6 @@ fn reject_inserts(path: &str, condition: &str, message: &str) {
         .unwrap();
 }
 
-/// Rejects the records a native log receives from its first insert on.
 fn reject_records(condition: &'static str, message: &'static str) -> impl Drop {
     store_testing::set_hooks(
         Some(Rc::new(move |log: &NativeLog| {
@@ -962,7 +942,6 @@ shell_test!(
 shell_test!(
     rejects_malformed_unicode_from_json_before_starting_a_process_or_native_log,
     |f| {
-        // `JSON.parse('"printf \\ud800"')`: the lone surrogate reaches the port as its replacement.
         let error = f
             .integration
             .execution
@@ -1241,8 +1220,6 @@ shell_test!(
             .unwrap();
         f.wait_for_file("ready").await;
         let request = f.resume("run-2", "printf replacement");
-        // The original calls `abort` without awaiting it, so the cancellation is
-        // requested before the resume is admitted.
         let stopping = f.integration.execution.abort(handle, None);
         tokio::pin!(stopping);
         assert!(stopping.as_mut().now_or_never().is_none());
@@ -1595,7 +1572,6 @@ async fn a_panicking_run_fails_the_run_and_settles_the_chat() {
                 "shell_execution.run panicked: test fault at shell_execution.output"
             );
 
-            // Every row publication now panics in the second listener only.
             let _listener_fault = test_fault::arm_times("shell_test.listener", usize::MAX);
             f.integration
                 .execution
@@ -1630,7 +1606,6 @@ async fn a_panic_before_terminal_delivery_still_settles_the_invocation() {
                 )
                 .await
                 .unwrap();
-            // Stop waits for every active invocation to settle.
             tokio::time::timeout(Duration::from_secs(10), f.integration.lifecycle.stop())
                 .await
                 .expect("the unwound task left its invocation unsettled")
@@ -1650,7 +1625,6 @@ async fn a_launch_task_dropped_before_its_first_poll_still_releases_and_settles(
         .run_until(fixture.integration.lifecycle.start())
         .await
         .unwrap();
-    // The launch task is spawned after every await in start, so it has not been polled.
     let launching = LocalSet::new();
     launching
         .run_until(fixture.integration.execution.start(
@@ -1666,7 +1640,6 @@ async fn a_launch_task_dropped_before_its_first_poll_still_releases_and_settles(
     assert!(fixture.ended("run-1").is_none());
     local
         .run_until(async {
-            // Stop waits for every active invocation to settle.
             tokio::time::timeout(
                 Duration::from_secs(10),
                 fixture.integration.lifecycle.stop(),
@@ -1678,7 +1651,6 @@ async fn a_launch_task_dropped_before_its_first_poll_still_releases_and_settles(
         .await;
 }
 
-/// Waits five milliseconds at a time until the condition holds.
 async fn wait_for(mut condition: impl FnMut() -> bool) {
     for _ in 0..2_000 {
         if condition() {

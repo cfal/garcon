@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/acp/reconnect-policy.ts`.
-
 use garcon_interface::resources::ExecutorResult;
 use serde_json::{Map, Value};
 
@@ -13,7 +11,6 @@ pub struct AcpAdvertisedCapabilities {
     pub session_resume: bool,
 }
 
-/// Reconnects only to the original conversation, even if its ID is no longer recognized.
 pub async fn reconnect_acp_session(
     client: &AcpClient,
     target: &AcpLoadSessionParams<'_>,

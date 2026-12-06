@@ -19,8 +19,6 @@ use garcon_stores::settings::SettingsStore;
 
 use crate::execution::ExecutionHandles;
 
-/// Takes the execution's title generator: on-demand titles and chat start
-/// share its recent-icon store and settings listener.
 pub(super) fn create_generation_routes(
     settings: Rc<SettingsStore>,
     chats: Rc<ChatRegistry>,
@@ -39,9 +37,6 @@ pub(super) fn create_generation_routes(
     ])?)
 }
 
-/// Git generation reads thinking modes through the one-shot query service's
-/// directory, so it builds that service from the shared handles instead of
-/// taking the title generator's.
 pub(super) fn create_git_generation_routes(
     execution: &ExecutionHandles,
     settings: Rc<SettingsStore>,

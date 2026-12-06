@@ -1,5 +1,3 @@
-//! Ports `contract/__tests__/chat-view-paging.test.js`.
-
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::chat_view::{
     ChatHistoryResponse, ChatMessagesRequest, InvalidHistoryPage, TranscriptMessage,

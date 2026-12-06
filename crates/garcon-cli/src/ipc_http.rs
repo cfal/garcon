@@ -44,7 +44,6 @@ pub(crate) async fn send(
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     let driver = AbortOnDropHandle::new(tokio::spawn(connection));
     let head = sender.send_request(request).await?;
-    // Match Fetch's redirect errors even when the response has no Location.
     if matches!(head.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
         return Err("The request was redirected.".into());
     }

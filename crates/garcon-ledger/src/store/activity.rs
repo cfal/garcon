@@ -19,7 +19,7 @@ use crate::{
 
 use super::{TranscriptLedgerStore, assert_current};
 
-const MAX_ACTIVITY_READS: usize = 9; // One running, eight queued.
+const MAX_ACTIVITY_READS: usize = 9;
 
 pub(super) struct ActivityReads {
     active: RefCell<Vec<(String, CancellationToken)>>,
@@ -224,7 +224,6 @@ enum ReadOutcomeError {
 
 impl ReadOutcomeError {
     fn into_worker_error(self) -> NamedError {
-        // TaskWorker transfers only the message and code, not the error class.
         let (message, code) = match self {
             Self::Sqlite(error) => {
                 let error = SqliteError::new(error);
@@ -317,7 +316,6 @@ fn read_ledger_run_outcome(
 }
 
 fn read_deep_activity_field(raw: &str, field: &str) -> Result<Option<String>, ReadOutcomeError> {
-    // RawValue validates nested JSON iteratively without building a recursive Value.
     type Object = std::collections::HashMap<String, Box<RawValue>>;
     let root: Box<RawValue> = from_str(raw).map_err(|_| ReadOutcomeError::Undecodable)?;
     if !root.get().starts_with('{') {

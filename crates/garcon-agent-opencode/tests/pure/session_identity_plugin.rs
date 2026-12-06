@@ -1,10 +1,3 @@
-//! Ports `session-identity-plugin.test.js` and
-//! `autocompaction-architecture.test.js`.
-//!
-//! The two tests that run the plugin's `shell.env` hook are not ported: the
-//! plugin stays JavaScript because OpenCode loads it, and the original's test
-//! keeps running it. The port embeds that file byte for byte.
-
 use garcon_agent_opencode::agents::opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
 };
@@ -202,7 +195,6 @@ fn resolves_the_plugin_through_an_absolute_file_url() {
         std::fs::read_to_string(&plugin_path).expect("the plugin file"),
         GARCON_SESSION_IDENTITY_PLUGIN
     );
-    // A second request answers with the file this process already wrote.
     assert_eq!(
         resolve_session_identity_plugin_url().expect("the plugin URL"),
         plugin_url
@@ -278,11 +270,9 @@ fn keeps_compaction_enabled_without_the_retired_operation_identity_plugin() {
     assert!(!server_instance.contains("operation-identity-plugin"));
     assert!(!server_instance.contains("operation_identity_plugin"));
     assert!(!server_instance.contains("\"--pure\""));
-    // The plugin the compiled original extracts at startup is embedded instead.
     assert!(GARCON_SESSION_IDENTITY_PLUGIN.contains("'shell.env'"));
 }
 
-// Reads the path of a `file:` URL the port wrote.
 fn percent_decode(path: &str) -> String {
     let bytes = path.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());

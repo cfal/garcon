@@ -878,8 +878,6 @@ async fn an_abandoned_admission_is_aborted_before_its_launch_reports_the_rejecti
                 .await
                 .unwrap();
             release.send(()).unwrap();
-            // The original calls the orphan's abort without awaiting it, so the abort is
-            // entered as soon as the abandoned admission returns its handle.
             let settled = futures::poll!(&mut old);
             assert_eq!(
                 &*owner.execution.aborted.borrow(),

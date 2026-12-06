@@ -386,7 +386,6 @@ async fn failed_start_compensation_runs_after_terminal_rows_before_terminal_acti
             assert!(fixture.events.borrow().is_empty());
 
             release.send(()).unwrap();
-            // Drive browser work first, without polling the Start continuation.
             idle(&fixture).await;
             assert!(!fixture.wiring.deps.registry.has_chat(CHAT));
             compensation.await.unwrap();
@@ -480,8 +479,6 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                     },
                 ));
                 let outcome = futures::poll!(&mut dispatch);
-                // The dispatch already committed its terminal, but neither
-                // the held input nor that terminal has reached the socket.
                 assert!(fixture.events.borrow().is_empty());
                 release.send(()).unwrap();
                 match outcome {
@@ -929,7 +926,6 @@ async fn forgets_activity_for_failed_starts_that_never_registered_a_chat() {
                     )
                     .unwrap();
                 let metadata = &fixture.wiring.deps.metadata;
-                // An abandoned reservation must not fence a subsequent view's first activity.
                 assert!(
                     metadata
                         .capture_failure_attempt(&chat_id(missing).unwrap(), Some("later-turn"))

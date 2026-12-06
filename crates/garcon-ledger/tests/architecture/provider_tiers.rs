@@ -244,7 +244,6 @@ fn tlv5_l12_04_provider_evidence_matches_the_required_non_live_tiers() {
         let links = || provider_evidence_links(evidence).map(|(_, path)| path);
         match tier {
             "scripted" => {
-                // A row can cite lower-tier checks as well, but they cannot justify its tier.
                 assert!(
                     pinned.is_some() && links().any(&mut cited_fixture),
                     "{id}/{provider} claims scripted evidence without a registered pinned fixture"

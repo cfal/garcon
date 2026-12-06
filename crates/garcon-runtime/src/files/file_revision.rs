@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/files/file-revision.ts`.
-
 use std::io;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};

@@ -1,5 +1,3 @@
-//! Test-only entry point for workspace-writes-shutdown.test.ts.
-
 use std::{env, error::Error, path::Path, process::ExitCode, time::Duration};
 
 use garcon_base::{

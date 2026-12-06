@@ -31,7 +31,6 @@ use crate::file_response::{HttpResponseBody, buffered_body};
 use crate::http_request::valid_host;
 use crate::http_route::{into_http, route_error};
 
-// Bun counts the entire request head, including the request line and CRLFs.
 const MAX_REQUEST_HEAD_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_HEADERS: usize = 198;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -40,11 +39,9 @@ pub type HttpRequest = Request<RequestBody>;
 pub type HttpResponse = Response<HttpResponseBody>;
 
 thread_local! {
-    // The original logs a route's thrown error through its route module's logger.
     static ROUTE_LOGGER: ScopedLogger = create_logger("lib:http-route");
 }
 
-/// Logs a contained route panic once, as Bun's error handler logs a thrown route error.
 pub(crate) fn log_route_panic(report: &PanicReport) {
     ROUTE_LOGGER.with(|logger| report.log(logger, "Unhandled route error"));
 }
@@ -71,8 +68,6 @@ enum RequestBodySource {
     Failed(Option<Box<dyn Error + Send + Sync>>),
 }
 
-/// An available request body. A string-backed Bun Request resolves its text
-/// in a later microtask, so a handler still suspends at its first read.
 struct DeferredBody {
     body: Full<Bytes>,
     arrived: Cell<bool>,
@@ -143,7 +138,6 @@ impl RequestBody {
         }
     }
 
-    /// Disables the idle timeout until this request's handler returns.
     pub fn disable_idle_timeout(&self) {
         if let RequestBodySource::Incoming { idle, .. } = &self.source {
             idle.deadline_millis.store(0, Ordering::Relaxed);
@@ -250,8 +244,6 @@ impl Listener {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => break,
-                // A connection reports its own contained panic and the process
-                // hook reports any other, so a join result needs no second line.
                 Some(_finished) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = self.tcp.accept() => {
                     let Ok((socket, peer)) = accepted else {
@@ -274,15 +266,12 @@ impl Listener {
 }
 
 fn rounded_idle_timeout(seconds: u8) -> Duration {
-    // Bun sweeps idle sockets in four-second intervals after dispatch.
     Duration::from_secs(u64::from(seconds).div_ceil(4) * 4)
 }
 
 struct ConnectionIdle {
     timeout: Duration,
     start: Instant,
-    // Hyper requires the transport of an upgraded connection to be Send.
-    // Only this socket timer, not any controller state, crosses that boundary.
     deadline_millis: AtomicU64,
 }
 
@@ -411,7 +400,6 @@ async fn serve_connection<F, ResponseFuture>(
     drive_connection(connection, &idle).await;
 }
 
-/// Uses the same bounded request body and I/O idle handling without enabling upgrades.
 pub(crate) async fn serve_private_cli<F, ResponseFuture>(
     socket: impl AsyncRead + AsyncWrite + Unpin,
     body_limit: usize,
@@ -521,7 +509,6 @@ where
             cancellation,
         },
     );
-    // Bun's error handler answers a thrown route error on the same connection.
     let response = match contain_future("http.request", async move { handler(request).await }).await
     {
         Ok(response) => response,
@@ -533,9 +520,6 @@ where
     if exceeded.get() {
         empty_and_close(StatusCode::PAYLOAD_TOO_LARGE)
     } else {
-        // Dropping an unread Hyper body can close the socket while the client
-        // is uploading and reset the response. Discard it without delaying the
-        // response or asking a client waiting on 100 Continue to start sending.
         if !expects_continue
             && !body.borrow().is_end_stream()
             && let Ok(body) = Rc::try_unwrap(body)
@@ -560,9 +544,6 @@ fn empty_and_close(status: StatusCode) -> HttpResponse {
 
 #[cfg(test)]
 pub(crate) mod panic_child {
-    //! Runs a planted-panic test again in a child process with the production
-    //! panic hook, so the parent can count what reached stderr.
-
     use std::future::Future;
     use std::process::Command;
 
@@ -571,7 +552,6 @@ pub(crate) mod panic_child {
 
     const CHILD: &str = "GARCON_HTTP_PANIC_CHILD";
 
-    /// Returns the child's stderr in the parent, and `None` in the child, which then runs the scenario.
     pub(crate) fn stderr_of(test: &str) -> Option<String> {
         if std::env::var_os(CHILD).is_some() {
             install_panic_hook();
@@ -592,7 +572,6 @@ pub(crate) mod panic_child {
         Some(stderr)
     }
 
-    /// The start of a panic report's log line: its message, then its `error` field.
     pub(crate) fn report(message: &str, summary: &str) -> String {
         format!("{message} {{\"error\":\"{summary}\",")
     }
@@ -788,8 +767,6 @@ mod tests {
                     .write_all(format!("41\r\n{}\r\n", "x".repeat(65)).as_bytes())
                     .await
                     .unwrap();
-                // The peer never finishes the chunked upload; the byte limit,
-                // not an idle timeout, terminates the discard.
                 let mut tail = Vec::new();
                 tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut tail))
                     .await
@@ -857,7 +834,6 @@ mod tests {
         let batch = [0; 4096];
         let bufs = [IoSlice::new(&batch), IoSlice::new(&batch)];
         poll_fn(|cx| {
-            // The peer stops reading; a full send buffer must return Pending.
             for _ in 0..64 {
                 idle.deadline_millis.store(deadline, Ordering::Relaxed);
                 match Pin::new(&mut stream).poll_write_vectored(cx, &bufs) {
@@ -997,7 +973,6 @@ mod tests {
                             assert!(response.ends_with("\r\n\r\n"), "{response}");
                             let headers = response.to_ascii_lowercase();
                             assert!(headers.contains("\r\nconnection: close\r\n"), "{response}");
-                            // Hyper's empty parser error uses explicit zero-length framing.
                             assert!(headers.contains("\r\ncontent-length: 0\r\n"), "{response}");
                         }
                     }

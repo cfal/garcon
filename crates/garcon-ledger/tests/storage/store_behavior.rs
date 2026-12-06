@@ -155,7 +155,6 @@ fn preamble_expansion_and_combination_keep_their_original_fence_cause_names() {
     assert_eq!(names, ["TemplateExpansionTooLongError", "RangeError"]);
 }
 
-// TLV5-L02.01-STORE-UNIT-01
 #[test]
 fn commits_atomic_batches_with_dense_view_local_ordinals() {
     let temp = tempfile::tempdir().unwrap();
@@ -209,7 +208,6 @@ fn commits_atomic_batches_with_dense_view_local_ordinals() {
     assert_eq!(checkpoint.log_frames, checkpoint.checkpointed_frames);
 }
 
-// TLV5-L11.05-STORE-UNIT-02
 #[test]
 fn preserves_a_write_fence_across_lru_eviction() {
     let temp = tempfile::tempdir().unwrap();
@@ -251,7 +249,6 @@ fn preserves_a_write_fence_across_lru_eviction() {
     assert!(store.checkpoint_for_handoff("ledger").is_err());
 }
 
-// TLV5-L04.04-CORE-UNIT-01
 #[test]
 fn deduplicates_a_committed_submission_without_redispatching_it() {
     let temp = tempfile::tempdir().unwrap();

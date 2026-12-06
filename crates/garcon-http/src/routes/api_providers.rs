@@ -1,5 +1,3 @@
-//! Provider profile and assignment management, independent of executor readiness.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{

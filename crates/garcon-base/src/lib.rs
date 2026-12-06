@@ -1,7 +1,3 @@
-//! Backend primitives shared by the controller and the worker.
-//!
-//! Ports `legacy/server/common/`, one module per TypeScript file.
-
 pub mod abortable_wait;
 pub mod bounded_text_stream;
 pub mod chat_board_error;

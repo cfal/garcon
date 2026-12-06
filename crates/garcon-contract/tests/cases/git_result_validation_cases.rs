@@ -1,5 +1,3 @@
-//! Cases recorded from contract/git-result-validation.ts.
-
 use garcon_cases::{CaseError, markers, unknown};
 use garcon_contract::gh::GhMethod;
 use garcon_contract::git::GitMethod;

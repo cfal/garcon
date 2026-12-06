@@ -77,7 +77,6 @@ impl KeyedLock {
         Ok(work().await)
     }
 
-    /// Returns the signal owner's original reason rather than a default AbortError.
     pub async fn run_exclusive_with_abort_reason<T, F, Fut, E>(
         &self,
         key: &str,
@@ -310,8 +309,6 @@ mod tests {
                 )
             });
             registered.recv_timeout(WAIT).unwrap();
-            // The set waits on a before it can take b. An intersecting set can
-            // finish on another thread while a is still held here.
             scope
                 .spawn(|| {
                     let runtime = Builder::new_current_thread().enable_time().build().unwrap();

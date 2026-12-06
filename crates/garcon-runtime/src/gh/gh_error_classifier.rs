@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/gh/gh-error-classifier.ts`.
-
 use garcon_base::errors::{ErrorInput, error_message};
 use serde::Serialize;
 

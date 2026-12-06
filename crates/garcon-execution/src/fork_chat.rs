@@ -1,5 +1,3 @@
-//! Seeds the new ledger from the selected conversation or the forked native history.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,

@@ -1,7 +1,3 @@
-//! Ports `@cfal/noise-ws/src/server.ts`: admission and the sockets of a
-//! listener, not the HTTP listener itself. The listener upgrades a connection
-//! and hands the upgraded stream to the connection it admitted.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -21,8 +17,6 @@ pub struct NoiseServerOptions {
     pub max_pending_handshakes: Option<usize>,
 }
 
-/// Why `upgrade` did not admit a connection. The first two are the HTTP
-/// answer the listener gives.
 #[derive(Debug, thiserror::Error)]
 pub enum UpgradeFailure {
     #[error("The Noise server is closed or its admission is full")]
@@ -36,7 +30,6 @@ pub enum UpgradeFailure {
 pub struct NoiseServer {
     max_connections: usize,
     max_pending: usize,
-    // In insertion order, as the original's `Set`. Each connection removes itself when it finishes.
     connections: Rc<RefCell<Vec<Rc<NoiseConnection>>>>,
     disposed: Cell<bool>,
 }
@@ -59,14 +52,10 @@ pub fn create_noise_server(options: NoiseServerOptions) -> Result<NoiseServer, T
 }
 
 impl NoiseServer {
-    /// Pending and established connections.
     pub fn size(&self) -> usize {
         self.connections.borrow().len()
     }
 
-    /// Admits a connection for an upgrade request. `server` is the listener's
-    /// native upgrade, which receives the connection to open later; a refused
-    /// upgrade (`false`) releases the connection.
     pub fn upgrade(
         &self,
         connection_options: NoiseOptions,
@@ -88,12 +77,10 @@ impl NoiseServer {
                 connection: Some(connection),
             });
         }
-        // Failed upgrades release their admission and copied credentials.
         connection.fail(NoiseErrorCode::TransportError);
         Err(UpgradeFailure::BadRequest)
     }
 
-    /// Closes its connections and refuses future upgrades.
     pub fn close(&self) {
         self.disposed.set(true);
         let connections = self.connections.borrow().clone();
@@ -115,13 +102,11 @@ impl NoiseServer {
     }
 }
 
-/// A connection `upgrade` admitted, waiting for the stream of its WebSocket.
 pub struct PendingNoiseConnection {
     connection: Option<Rc<NoiseConnection>>,
 }
 
 impl PendingNoiseConnection {
-    /// `websocket.open`: attaches the upgraded stream and starts its driver.
     pub async fn open<S>(mut self, stream: S)
     where
         S: AsyncRead + AsyncWrite + Unpin + 'static,
@@ -137,7 +122,6 @@ impl PendingNoiseConnection {
 }
 
 impl Drop for PendingNoiseConnection {
-    /// An admitted connection whose upgrade does not complete has failed it.
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
             connection.fail(NoiseErrorCode::TransportError);

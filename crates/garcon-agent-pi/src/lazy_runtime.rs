@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/lazy-runtime.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -233,7 +231,6 @@ impl LazyPiRuntime {
     async fn get_runtime(&self) -> ExecutorResult<Rc<dyn PiRuntime>> {
         let runtime = self.state.runtime.borrow().clone();
         if let Some(runtime) = runtime {
-            // Keep the cached promise's cancellation window before dispatch.
             microtask_hop().await;
             return Ok(runtime);
         }
@@ -243,7 +240,6 @@ impl LazyPiRuntime {
             let loading = load();
             async move {
                 let loaded = loading.await;
-                // The original publishes the runtime in the loader's promise reaction.
                 microtask_hop().await;
                 let runtime = loaded?;
                 state.runtime.replace(Some(runtime.clone()));

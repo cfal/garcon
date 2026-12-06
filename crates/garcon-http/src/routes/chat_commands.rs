@@ -1,5 +1,3 @@
-//! Ports the controller's chat command and Clear HTTP boundaries.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
@@ -346,7 +344,6 @@ pub fn create_chat_run_routes(
         let commands = commands.clone();
         let handoffs = handoffs.clone();
         async move {
-            // Routing stripped the mount prefix, but Location is relative to the browser request.
             url.set_path(request.uri().path());
             let (parts, mut body) = request.into_parts();
             let (value, raw_command) =

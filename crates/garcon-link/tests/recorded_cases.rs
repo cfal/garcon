@@ -71,7 +71,7 @@ fn recorded_connection_url_cases_match() {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/transport/connection-url"
         ),
-        1, // The random createExecutorSecret result.
+        1,
         |function, args| match function {
             "createExecutorSecret" => Ok(json!(create_executor_secret().unwrap())),
             "parseConnectionUrl" => {
@@ -119,7 +119,7 @@ fn recorded_connection_url_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
-    assert_eq!(stats.with_wildcards, 1); // The random createExecutorSecret result.
+    assert_eq!(stats.with_wildcards, 1);
 }
 
 #[test]

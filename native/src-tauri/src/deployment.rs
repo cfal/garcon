@@ -27,7 +27,6 @@ impl Deployment {
                 "Use a server URL without credentials, query parameters, or a fragment.".into(),
             );
         }
-        // Encoded separators and dot segments make reverse-proxy mount boundaries ambiguous.
         if url.path().contains('%') || url.path().contains("//") {
             return Err("Use an unescaped server mount path without repeated slashes.".into());
         }

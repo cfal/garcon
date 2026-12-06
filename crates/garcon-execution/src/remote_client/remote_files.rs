@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/client/remote-files.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

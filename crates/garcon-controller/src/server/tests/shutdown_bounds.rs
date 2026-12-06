@@ -21,7 +21,6 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
                 .clone();
             let lock = support.chat_mutation_lock.clone();
             let (entered, held) = oneshot::channel();
-            // Holds the chat lock for the rest of the test, so the admitted write never settles.
             let holder = tokio::task::spawn_local(async move {
                 lock.run_exclusive(
                     &format!("chat:{CHAT}"),
@@ -45,14 +44,12 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
                     Ok(())
                 },
             );
-            // Polls the reply once, which admits the write, then drops it as a disconnected requester does.
             tokio::select! {
                 biased;
                 _ = reply => unreachable!("the chat lock is held"),
                 () = std::future::ready(()) => {}
             }
 
-            // Records every resource the shutdown closes, in order.
             let closed = controller.resources.closed.clone();
             let error = timeout(Duration::from_secs(30), controller.shutdown())
                 .await

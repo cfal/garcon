@@ -1,5 +1,3 @@
-//! Ports `agents/antigravity/antigravity-acp-policy.ts`.
-
 use std::rc::Rc;
 
 use garcon_agents_common::{
@@ -116,8 +114,6 @@ fn available_model_ids(models: Option<&Value>) -> Vec<&str> {
         .collect()
 }
 
-// A non-empty list restricts the session to the models it names; an empty or missing
-// one offers any model.
 fn is_unlisted(models: Option<&Value>, model: &str) -> bool {
     available_models(models)
         .and_then(Value::as_array)
@@ -171,11 +167,6 @@ pub(crate) async fn apply_model(
     Ok(Some(with_current_model(models, model)))
 }
 
-/// Selects the model family through the `model` config option and the thinking level
-/// through `thought_level`, clamped to the levels agy offers for that family. Sessions
-/// that do not advertise the family fall back to `session/set_model` with the native ID.
-/// Each confirmed write is recorded at once, so a later failure cannot leave the
-/// session recorded on the previous model. Returns the options after the writes.
 pub(crate) async fn apply_model_selection(
     client: &AcpClient,
     session_id: &str,
@@ -345,7 +336,6 @@ struct AntigravitySteering;
 
 impl AcpSteeringProtocol for AntigravitySteering {
     fn likely_superseded(&self, result: &AcpSessionPromptResult) -> bool {
-        // agy also sends a bare end_turn for natural completions without usage.
         result.get("stopReason").and_then(Value::as_str) == Some("end_turn")
             && result.get("usage").is_none_or(Value::is_null)
     }

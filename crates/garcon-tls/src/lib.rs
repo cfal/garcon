@@ -1,5 +1,3 @@
-//! Bun-compatible default client trust shared by HTTPS and WSS.
-
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +26,6 @@ fn default_roots(warn: impl FnOnce(&str)) -> RootCertStore {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
-    // Bun adds OpenSSL's default paths even without NODE_USE_SYSTEM_CA.
     let file = env::var_os("SSL_CERT_FILE").unwrap_or_else(|| "/etc/ssl/cert.pem".into());
     let _ = add_pem_file(&mut roots, Path::new(&file));
     let directories = env::var_os("SSL_CERT_DIR").unwrap_or_else(|| "/etc/ssl/certs".into());

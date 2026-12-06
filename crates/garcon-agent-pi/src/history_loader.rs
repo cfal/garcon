@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/history-loader.ts`.
-
 use futures::TryStreamExt;
 use garcon_agents_common::shared::history_loader_utils::{
     JsonlLineReadOptions, read_jsonl_line_entries,
@@ -44,7 +42,6 @@ async fn load_pi_chat_messages_in(
 
     let projection = project_pi_history(&entries, steps).await?;
     let mut messages = Vec::new();
-    // Context edits retain their target's source identity, not the editing entry's identity.
     steps
         .try_for_each(projection, |projected| {
             let id = projected.source_entry["id"]
@@ -169,8 +166,6 @@ mod tests {
         let session_path = directory.path().join("session.jsonl");
         std::fs::write(&session_path, synthetic_session(compacted)).unwrap();
 
-        // Charges one millisecond of step budget per clock read, so a step counts
-        // its work instead of timing scheduler or allocator pauses.
         let clock = Rc::new(Cell::new(0.0));
         let parked = Rc::new(RefCell::new(None::<Waker>));
         let now = {
@@ -185,8 +180,6 @@ mod tests {
                 now
             }
         };
-        // Observes the charged work once per event-loop turn: it parks, the next
-        // clock read wakes it, and it runs when the loader lets the event loop turn.
         let turn = Rc::new(Cell::new(0.0));
         let longest_step = Rc::new(Cell::new(0.0_f64));
         let probe = tokio::task::spawn_local(std::future::poll_fn({

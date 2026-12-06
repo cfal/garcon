@@ -1,5 +1,3 @@
-//! Executor-local GitHub CLI operations, before transport validation.
-
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::gh::*;

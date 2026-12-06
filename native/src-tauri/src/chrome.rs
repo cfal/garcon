@@ -59,7 +59,6 @@ pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::*;
-        // Mapping synchronously lets GTK accept focus before presentation.
         let native = window.gtk_window()?;
         native.show_all();
         native.present();

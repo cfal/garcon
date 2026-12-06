@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/chat-row-service.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
@@ -99,10 +97,8 @@ impl ChatRowService {
                         ..
                     } = result.row.data
                     else {
-                        // INFALLIBLE: append_chat_row returns only the inserted or matching CLI notice.
                         unreachable!("non-CLI result of append_chat_row");
                     };
-                    // INFALLIBLE: the ledger validates and normalizes the notice presentation.
                     let presentation = is_cli_presentation(detail.presentation.as_value())
                         .expect("validated CLI row presentation");
                     Ok(AddChatRowResponse {

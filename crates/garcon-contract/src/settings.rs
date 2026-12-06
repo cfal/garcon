@@ -1,5 +1,3 @@
-//! Ports contract/settings.ts.
-
 use garcon_js::{OptionalNullable, trim, utf16};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -265,7 +263,6 @@ pub struct EffectiveGenerationSettingsResponse<P = RemoteUiEffectiveSettings> {
     pub effective: P,
 }
 
-// The wire projection retains the selector's provenance and extensions.
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveGenerationProjection {
@@ -581,7 +578,6 @@ pub fn generation_selection_executor_error(value: &Value) -> Option<&'static str
 fn normalize_generation_selection(raw: &Map<String, Value>) -> GenerationSelectionUiSettings {
     GenerationSelectionUiSettings {
         executor_id: optional_nullable(raw.get("executorId"), |value| {
-            // An invalid explicit target stays unavailable instead of becoming Local.
             (!value.is_null()).then(|| value.as_str().unwrap_or("").to_owned())
         }),
         agent_id: agent_id(field(raw, "agentId")),
@@ -1037,7 +1033,6 @@ pub fn normalize_remote_settings_snapshot(
     let version = non_negative_int(field(raw, "version"));
     let features = normalize_remote_feature_settings(field(raw, "features"));
     let ui = normalize_remote_ui_settings(field(raw, "ui"));
-    // Invalid effective targets throw even if another field makes the snapshot incomplete.
     let ui_effective = normalize_remote_ui_effective_settings(field(raw, "uiEffective"))?;
     let paths = normalize_remote_path_settings(field(raw, "paths"));
     let pinned_chat_ids = string_array(field(raw, "pinnedChatIds"));

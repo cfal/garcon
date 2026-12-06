@@ -1,5 +1,3 @@
-//! Ports `contract/ticket-records.ts`.
-
 use serde_json::Value;
 
 use crate::{ticket_validation::*, tickets::*};

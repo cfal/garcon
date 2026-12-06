@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/review-document-registry.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -214,7 +212,6 @@ pub struct GitReviewDocumentLease {
 }
 
 fn serialized(value: &impl Serialize) -> String {
-    // INFALLIBLE: the source and summary types contain no external serializer and no cyclic values.
     serde_json::to_string(value).expect("serializable review metadata")
 }
 

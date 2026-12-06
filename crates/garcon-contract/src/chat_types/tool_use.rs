@@ -33,8 +33,7 @@ macro_rules! emit_field {
 
 macro_rules! tool_messages {
     ($($variant:ident($tag:literal) { $($key:literal => $field:ident: $type:ty [$presence:ident],)* })*) => {
-        /// Canonical tool use carried by chat rows and permission requests.
-        #[derive(Debug, Clone, PartialEq)]
+                #[derive(Debug, Clone, PartialEq)]
         pub enum ToolUseChatMessage {
             $($variant { timestamp: String, tool_id: String, $($field: $type),* }),*
         }
@@ -495,7 +494,6 @@ fn parse_namespace(value: Option<&Value>) -> OptionalNullable<String> {
     }
 }
 
-/// Parses the tool-use variants, including the one persisted Cursor alias.
 pub fn parse_tool_use_message(value: &Value) -> Option<ToolUseChatMessage> {
     let data = value.as_object()?;
     let get = |key| data.get(key).unwrap_or(&Value::Null);

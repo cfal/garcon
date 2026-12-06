@@ -1,5 +1,3 @@
-//! Ports `contract/ticket-responses.ts`.
-
 use garcon_js::utf16;
 use serde_json::Value;
 

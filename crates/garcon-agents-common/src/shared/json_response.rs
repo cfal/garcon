@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/json-response.ts`.
-
 use std::borrow::Cow;
 
 use garcon_base::errors::{ErrorInput, js_string};

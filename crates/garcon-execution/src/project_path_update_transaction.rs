@@ -1,5 +1,3 @@
-//! Keeps provider relocation reversible until the controller commits its new path.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_base::{
@@ -53,7 +51,6 @@ pub async fn run_project_path_update_transaction<T>(
         }
     };
 
-    // A publication failure after persistence must leave both native copies intact.
     publish(&updated)?;
     if let Some(preparation) = preparation
         && let Err(error) = preparation.commit().await

@@ -1,6 +1,3 @@
-//! Registry-backed transcript admission. The queued path runs synchronously
-//! under the drainer's selection lock; only direct admission adopts a view.
-
 use std::{collections::HashSet, error::Error, rc::Rc};
 
 use async_trait::async_trait;
@@ -220,7 +217,6 @@ impl RegisteredInputTranscript {
         let boundary = pending.filter(|_| !already_consumed);
         let view = input_view(options, current_view)?;
         let detail = input_detail(message, options);
-        // Identical submissions do not re-resolve a newer catalog.
         if pending.is_some()
             && self
                 .service

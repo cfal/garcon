@@ -1,5 +1,3 @@
-//! Ports `contract/run-or-steer.ts`.
-
 use serde::{Deserialize, Serialize};
 
 pub const RUN_OR_STEER_MAX_ATTEMPTS: usize = 3;

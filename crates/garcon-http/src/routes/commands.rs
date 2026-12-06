@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/commands.ts`.
-
 use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;

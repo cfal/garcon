@@ -275,7 +275,6 @@ impl TranscriptLedgerStore {
             let encoded = encode_drafts(&prepared.drafts)?;
             let first_ordinal = entry.next_ordinal;
             let committed_rows = materialize_rows(request.view_id, &encoded, first_ordinal)?;
-            // INFALLIBLE: preparing preambles always produces a final input draft.
             let input = committed_rows.last().expect("prepared input row").clone();
             let prompt = run_transaction(&entry.db, || {
                 insert_encoded_rows(&entry.db, request.view_id, &encoded, first_ordinal)?;
@@ -679,7 +678,6 @@ impl ConnectionCache {
             self.open_failures.insert(chat_id.into(), failure.clone());
             return Err(failure.fenced(chat_id));
         }
-        // INFALLIBLE: ensure_connection inserts or touches this entry with a positive cache size.
         Ok(self
             .entries
             .get_mut(chat_id)
@@ -810,7 +808,6 @@ fn append_notice(
     #[cfg(not(feature = "test-support"))]
     append()?;
     entry.next_ordinal += 1;
-    // INFALLIBLE: the notice append paths each pass one draft.
     Ok(rows.pop().expect("materialized notice"))
 }
 
@@ -1067,7 +1064,6 @@ mod close_tests {
                 .contains_key("evicted")
         );
 
-        // The pending statement proves that shutdown actually retries the old connection.
         let retry = store.close().unwrap_err();
         assert_eq!(
             retry

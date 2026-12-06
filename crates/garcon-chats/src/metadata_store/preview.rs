@@ -13,7 +13,6 @@ pub(super) fn last_preview(text: &str) -> String {
 }
 
 fn bounded_preview(text: &str, maximum: usize) -> String {
-    // A preview need not scan the rest of a transcript-sized message body.
     let bound = text.floor_char_boundary((maximum + 1) * 4);
     let prefix = utf16::truncate(&text[..bound], maximum);
     if prefix.len() == text.len() {

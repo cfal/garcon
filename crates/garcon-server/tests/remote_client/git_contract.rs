@@ -1,5 +1,3 @@
-//! Native counterparts to git-rpc.test.ts, gh-rpc.test.ts and git-dispatch-deadline.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::RefCell, rc::Rc, time::Duration};

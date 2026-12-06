@@ -1,5 +1,3 @@
-//! Ports `test/websocket.test.ts`.
-
 use std::cell::Cell;
 use std::rc::Rc;
 

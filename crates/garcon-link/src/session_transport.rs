@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/session-transport.ts`.
-
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::future::{Future, pending};

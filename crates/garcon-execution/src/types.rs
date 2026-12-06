@@ -1,8 +1,3 @@
-//! State-facing and operation-facing contracts from the controller types.ts.
-//!
-//! The coordinator module owns its options and event subscriptions. The
-//! composition root supplies the concrete owners and runs native-fork cleanup.
-
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
@@ -633,7 +628,6 @@ impl PartialEq for TranscriptSnapshotReservation {
 
 impl Eq for TranscriptSnapshotReservation {}
 
-/// Logs a contained panic once and answers its caller with a generic internal error.
 pub(crate) fn contained_result<T>(
     logger: &dyn Logger,
     context: &str,
@@ -654,7 +648,6 @@ pub(crate) fn contained_panic_error() -> DomainError {
     )
 }
 
-/// Releases a snapshot its last holder drops without releasing it.
 pub(crate) type SnapshotReleaseGuard = ScopeGuard<Box<dyn FnOnce()>>;
 
 #[async_trait(?Send)]

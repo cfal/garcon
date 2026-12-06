@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/lifecycle/process-exit-fence.ts`.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
@@ -24,10 +22,7 @@ pub struct TerminationTimings {
 }
 
 pub trait TerminatingProcess {
-    /// Settles once the process has exited, and fails when its exit can no
-    /// longer be observed.
     fn exited(&self) -> LocalBoxFuture<'static, Result<(), ()>>;
-    /// Sends the signal to the process.
     fn kill(&self, signal: TerminationSignal) -> io::Result<()>;
 }
 
@@ -58,7 +53,6 @@ pub const DEFAULT_TIMINGS: TerminationTimings = TerminationTimings {
     kill_ms: 5_000,
 };
 
-// One termination attempt. Its outcome is `None` until the attempt settles.
 struct Attempt {
     outcome: watch::Sender<Option<bool>>,
     observed: watch::Sender<Option<bool>>,
@@ -66,8 +60,6 @@ struct Attempt {
 
 type Pending = Rc<RefCell<HashMap<String, Vec<Rc<Attempt>>>>>;
 
-/// A timed-out kill remains an admission fence until the direct child's exit
-/// is observed.
 pub struct ProcessExitFence {
     timings: TerminationTimings,
     pending: Pending,
@@ -99,10 +91,6 @@ impl ProcessExitFence {
         Ok(())
     }
 
-    /// Sends `SIGTERM` and resolves once the exit is observed. `SIGKILL`
-    /// follows after the term grace, and the attempt resolves `false` when
-    /// the kill grace passes without an exit; the fence then holds until the
-    /// exit is observed anyway.
     pub fn terminate<F>(
         &self,
         key: &str,
@@ -121,9 +109,6 @@ impl ProcessExitFence {
             .or_default()
             .push(attempt.clone());
 
-        // The reaction on `exited` outlives the attempt: when the exit is
-        // observed, it reports the exit, clears the fence, and only then
-        // settles what the attempt waits for.
         let lost_observation = settle_abandoned(&attempt.observed);
         let exit = contain_sync("process_exit_fence.observe", || {
             test_fault::maybe_panic("process_exit_fence.observe");
@@ -157,7 +142,6 @@ impl ProcessExitFence {
                 }
             }
 
-            // Exit is confirmed even if the owner's notification fails.
             let _confirmed = defer(|| {
                 let mut map = map.borrow_mut();
                 if let Some(pending) = map.get_mut(&key) {
@@ -177,7 +161,6 @@ impl ProcessExitFence {
             }
         });
 
-        // Exit observation, not signal delivery, releases admission.
         let abandoned_termination = settle_abandoned(&attempt.outcome);
         let termination = terminate_gracefully(
             Duration::from_millis(self.timings.term_ms),
@@ -257,9 +240,6 @@ impl ProcessExitFence {
         }
     }
 
-    /// Waits for every observable exit, even past the termination deadline.
-    /// A permanently lost observation stays fenced and is reported after the
-    /// other children settle.
     pub async fn drain(&self) -> Result<(), UnconfirmedProcessExit> {
         loop {
             let mut failed = Vec::new();
@@ -289,7 +269,6 @@ impl ProcessExitFence {
                     .await
                     .is_ok_and(|exit| *exit == Some(false))
                 {
-                    // A failed observer must not leave a later signal behind shutdown.
                     let _ = attempt.outcome.subscribe().wait_for(Option::is_some).await;
                 }
             }))
@@ -336,7 +315,6 @@ mod tests {
     use tokio::task::LocalSet;
     use tokio_util::sync::CancellationToken;
 
-    /// Whether `error` is the reason a signal aborted with when nothing gave it one.
     fn aborted(error: &(dyn std::error::Error + 'static)) -> bool {
         error
             .downcast_ref::<NamedError>()
@@ -364,7 +342,6 @@ mod tests {
         }
     }
 
-    /// A real child process, with one task observing its exit as the transports do.
     struct Shell {
         pid: u32,
         exit: watch::Receiver<Option<Result<(), ()>>>,
@@ -419,7 +396,6 @@ mod tests {
         }
     }
 
-    /// A process whose exit and signals a test controls.
     struct Scripted {
         exit: watch::Sender<Option<Result<(), ()>>>,
         signals: RefCell<Vec<TerminationSignal>>,
@@ -554,7 +530,6 @@ mod tests {
                 let error = fence.wait("session", None).await.unwrap_err();
                 assert!(error.is::<PreviousProcessNotExited>());
 
-                // The exit observed later clears the fence without another wait.
                 process.exit.send_replace(Some(Ok(())));
                 tokio::task::yield_now().await;
                 fence.assert_clear("session").unwrap();
@@ -684,7 +659,6 @@ mod tests {
                     let healthy = Scripted::new();
                     let _fault = test_fault::arm_once(site);
                     let lost_attempt = fence.terminate("lost", lost.clone(), || {});
-                    // Only the lost observer can reach the post-await site until this settles.
                     lost.exit.send_replace(Some(Ok(())));
                     assert!(!lost_attempt.await);
                     let next = fence.terminate("healthy", healthy.clone(), || {});

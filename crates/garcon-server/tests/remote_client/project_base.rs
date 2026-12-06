@@ -1,5 +1,3 @@
-//! Native counterparts to legacy/server/remote/__tests__/executor-project-base.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::rc::Rc;

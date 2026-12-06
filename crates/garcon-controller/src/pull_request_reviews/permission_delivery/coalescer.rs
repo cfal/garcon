@@ -86,7 +86,6 @@ impl PermissionUpdates {
         }
     }
 
-    // The next slot owns the latest deadline even if it leaves the DB state unchanged.
     pub(super) fn settle_head(&mut self) -> Option<Update> {
         let next = self.next.take();
         self.driving = next.is_some();

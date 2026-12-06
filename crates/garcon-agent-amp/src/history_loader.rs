@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/history-loader.ts`.
-
 use std::collections::HashSet;
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
@@ -280,8 +278,6 @@ mod tests {
             .run_until(async {
                 let thread = synthetic_thread_export();
 
-                // Charges one millisecond of step budget per clock read, so a step counts
-                // its work instead of timing scheduler or allocator pauses.
                 let clock = Rc::new(Cell::new(0.0));
                 let parked = Rc::new(RefCell::new(None::<Waker>));
                 let now = {
@@ -296,8 +292,6 @@ mod tests {
                         now
                     }
                 };
-                // Observes the charged work once per event-loop turn: it parks, the next
-                // clock read wakes it, and it runs when the loader lets the event loop turn.
                 let turn = Rc::new(Cell::new(0.0));
                 let longest_gap = Rc::new(Cell::new(0.0_f64));
                 let probe = tokio::task::spawn_local(std::future::poll_fn({
@@ -324,7 +318,6 @@ mod tests {
                 .await
                 .unwrap();
                 probe.abort();
-                // A final synchronous stretch ends before the probe runs again.
                 let longest_gap = longest_gap.get().max(clock.get() - turn.get());
                 let message = |index: usize| {
                     serde_json::to_value(&messages[index].value).unwrap()["content"].clone()

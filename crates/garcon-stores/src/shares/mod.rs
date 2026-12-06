@@ -1,5 +1,3 @@
-//! Durable share index and immutable snapshot artifacts.
-
 mod snapshot;
 mod store;
 

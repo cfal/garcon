@@ -1,5 +1,3 @@
-//! Ports the chat session-name route of `legacy/server/controller/routes/workspace.ts`.
-
 use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;

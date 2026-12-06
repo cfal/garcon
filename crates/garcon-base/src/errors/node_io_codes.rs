@@ -1,5 +1,3 @@
-//! Node system error codes for Rust I/O errors.
-
 use std::io::{Error, ErrorKind};
 
 pub(super) fn node_io_code(error: &Error) -> Option<&'static str> {
@@ -79,8 +77,6 @@ fn raw_node_code(raw: i32) -> Option<&'static str> {
         WSAENOTCONN, WSAEOPNOTSUPP, WSAETIMEDOUT, WSAEWOULDBLOCK,
     };
 
-    // Bun 1.4.3's init_win32_error maps GetLastError codes before exposing .code.
-    // https://github.com/oven-sh/bun/blob/bun-v1.4.3/src/errno/windows_errno.rs#L642
     let raw = raw as u32;
     let win32 = if (raw >> 16) == 0x8007 {
         raw & 0xffff

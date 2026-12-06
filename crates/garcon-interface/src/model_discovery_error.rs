@@ -1,13 +1,7 @@
-//! Carries stale catalog entries to a caller on the same executor process.
-
 use std::{error::Error, fmt};
 
 use garcon_contract::agents::AgentModelOption;
 
-/// A strict catalog read failed. These models are not a successful discovery.
-///
-/// The executor link treats this as an ordinary provider failure and sends only
-/// its message, as it does with the original integration's private error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelDiscoveryUnavailableError {
     pub message: String,

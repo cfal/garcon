@@ -395,7 +395,6 @@ async fn abort_while_waiting_for_an_interrupted_writer_matches_the_original_rece
                         native_path: None,
                     }));
                     assert!(futures::poll!(&mut resume).is_pending());
-                    // The detached resume checks admission once before entering the retained-source wait.
                     tokio::time::timeout(
                         Duration::from_secs(6),
                         admission.second_signal_read.notified(),
@@ -566,7 +565,6 @@ async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bo
                 }
             });
             assert!(futures::poll!(&mut admitted).is_pending());
-            // Do not let the LocalSet poll a spawned task before the competing admission.
             assert!(
                 runtime.is_running("thread"),
                 "{run_id} must claim the writer inline"

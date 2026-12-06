@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/limits.ts`.
-
 pub const EXECUTOR_RECONNECT_GRACE_MS: u64 = 3 * 60 * 60 * 1000;
 pub const PRODUCER_RELAY_RETENTION_TARGET_BYTES: usize = 32 * 1024 * 1024;
 

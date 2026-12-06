@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-model-id.ts`.
-
 pub fn is_factory_custom_model(model: &str) -> bool {
     model.starts_with("custom:")
 }

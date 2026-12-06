@@ -1,5 +1,3 @@
-//! Replays the unit cases recorded from `legacy/server-agents/common/src/shared/normalize-util.ts`.
-
 use garcon_agents_common::shared::normalize_util::{
     normalize_todo_items, normalize_tool_input, normalize_tool_result_content,
 };
@@ -12,7 +10,6 @@ fn undeliverable(error: impl std::fmt::Display) -> CaseError {
     CaseError::undeliverable(error.to_string())
 }
 
-// A value as it crosses the JSON boundary, where object keys follow JavaScript's order.
 fn wire(value: impl Serialize) -> Result<Value, CaseError> {
     let bytes = serde_json::to_vec(&value).map_err(undeliverable)?;
     garcon_js::json::from_slice(&bytes).map_err(undeliverable)

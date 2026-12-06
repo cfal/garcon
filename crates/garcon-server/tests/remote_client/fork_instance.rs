@@ -1,5 +1,3 @@
-//! Native counterparts to legacy/server/remote/__tests__/fork-instance.test.ts.
-
 use crate::{remote_fault_test, support::remote_faults};
 
 use std::{cell::Cell, rc::Rc};

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/opencode.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -405,7 +403,6 @@ impl OpenCodeRuntime {
         .shared();
         self.shutdown.replace(Some(shutdown.clone()));
         let runtime = self.clone();
-        // Teardown continues even if the caller stops waiting.
         spawn_local(async move {
             runtime
                 .endpoint
@@ -423,8 +420,6 @@ impl OpenCodeRuntime {
                 .wait_for_cleanup(runtime.options.shutdown_startup_grace_ms)
                 .await;
             runtime.close_instance();
-            // Native child teardown outlives endpoint retirement and can begin
-            // before readiness. The worker can drop its LocalSet after stop.
             runtime.processes.wait().await;
             let _ = send.send(());
         });
@@ -613,7 +608,6 @@ impl OpenCodeRuntime {
             ),
             OpenCodeServerTermination::Error(failure) => failure.to_string(),
         };
-        // No logger may stand between a dead process and its retirement.
         self.fail_running_turns(
             shared_error(
                 "Error",
@@ -677,7 +671,6 @@ impl OpenCodeRuntime {
             .as_ref()
             .and_then(|instance| instance.server.as_ref())
             .and_then(|server| server.termination.clone());
-        // The termination watcher owns the failure when both sources are ready.
         if termination.and_then(FutureExt::now_or_never).is_none() {
             self.fail_running_turns(failure, RetiredSource::EventStream);
         }
@@ -694,7 +687,6 @@ impl OpenCodeRuntime {
                 data.provider_work_requires_quiescence =
                     matches!(source, RetiredSource::EventStream);
                 data.status = SessionStatus::Completed;
-                // A completed turn no longer has an abort to wait for.
                 data.aborting = data.aborting.map(|_| false);
                 data.last_activity_at = self.now();
                 data.turn.clone()
@@ -734,8 +726,6 @@ impl OpenCodeRuntime {
         .boxed_local()
         .shared();
         self.startup.replace(Some(startup.clone()));
-        // Armed before the spawn, so a startup task dropped or unwinding before
-        // it settles still frees the slot for a later attempt.
         let release = defer({
             let runtime = self.clone();
             move || {
@@ -756,8 +746,6 @@ impl OpenCodeRuntime {
                     );
                 }
             }
-            // Releases the slot for a later attempt. The original keeps a promise that
-            // was rejected before its first await; see parity/known-differences.md.
             release.run_now();
             let _ = send.send(result.map_err(garcon_base::errors::share_error));
         });

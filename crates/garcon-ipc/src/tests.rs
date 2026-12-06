@@ -224,7 +224,7 @@ async fn never_returns_an_http_stream_for_a_bad_magic_version_or_truncated_prefa
             stream.write_all(preface).await.unwrap();
             if truncated {
                 #[cfg(windows)]
-                return; // Closing the pipe is the EOF; it cannot be half-closed.
+                return;
                 #[cfg(unix)]
                 stream.shutdown().await.unwrap();
             }

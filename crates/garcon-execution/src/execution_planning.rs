@@ -1,5 +1,3 @@
-//! Projects the executor's validated credential reference into its launch selection.
-
 use garcon_contract::agent_execution::{
     AgentCredentialReference, AgentCredentialReferenceKind, AgentEndpointSelection,
 };

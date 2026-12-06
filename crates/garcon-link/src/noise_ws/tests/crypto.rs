@@ -1,5 +1,3 @@
-//! Ports `test/crypto.test.ts`.
-
 use hkdf::Hkdf;
 use sha2::{Digest, Sha256};
 

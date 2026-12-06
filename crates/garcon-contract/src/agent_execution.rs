@@ -1,5 +1,3 @@
-//! Ports contract/agent-execution.ts.
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 

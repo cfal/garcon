@@ -56,7 +56,6 @@ async fn wait_for_materialized_thread_with(
     })?;
     let started = Instant::now();
     let poll_interval = options.poll_interval.max(Duration::from_millis(1));
-    // The CLI can create the rollout just after acknowledging turn/start.
     let mut early_retries = [2, 5, 10, 25, 50, 100]
         .into_iter()
         .map(Duration::from_millis);

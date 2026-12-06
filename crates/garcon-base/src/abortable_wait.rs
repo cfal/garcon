@@ -1,5 +1,3 @@
-//! Cancellation ends the wait, never the admitted work.
-
 use std::future::Future;
 
 use tokio::task::{JoinError, JoinHandle};

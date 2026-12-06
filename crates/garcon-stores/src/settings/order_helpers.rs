@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/order-helpers.ts`.
-
 use std::collections::HashSet;
 
 use garcon_js::trim;

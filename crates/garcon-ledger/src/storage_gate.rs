@@ -1,5 +1,3 @@
-//! Opt-in timing receipts shared by the controller storage decision gate.
-
 use std::{
     cell::RefCell,
     collections::HashMap,

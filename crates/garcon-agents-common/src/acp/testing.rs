@@ -1,7 +1,3 @@
-//! An ACP process without a process, for the tests of the ACP modules: pipes
-//! the test writes into, a stdin the test answers, and an exit the test
-//! reports.
-
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
@@ -22,10 +18,8 @@ use crate::acp::transport::{
 
 type Settled<T> = Shared<LocalBoxFuture<'static, Result<T, Rc<io::Error>>>>;
 
-/// What a sink reports for a write the test confirms later.
 pub type Report = Result<Option<usize>, Rc<io::Error>>;
 
-/// A promise the test resolves: `Promise.withResolvers`.
 pub struct Deferred<T> {
     sender: RefCell<Option<oneshot::Sender<T>>>,
     future: Settled<T>,
@@ -63,7 +57,6 @@ impl<T: Clone + 'static> Deferred<T> {
 }
 
 impl Deferred<Report> {
-    /// The pending report a sink gives for a write the test confirms later.
     pub fn report(&self) -> StdinReport {
         let report = self.future.clone();
         StdinReport::Pending(Box::pin(async move {
@@ -75,7 +68,6 @@ impl Deferred<Report> {
     }
 }
 
-/// One readable pipe the test writes into.
 #[derive(Default)]
 struct FakePipe {
     chunks: VecDeque<Vec<u8>>,
@@ -110,7 +102,6 @@ impl AsyncRead for FakePipeReader {
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut pipe = self.0.borrow_mut();
-        // A stream the test failed rejects every read; what it held is lost.
         if let Some(message) = &pipe.failure {
             return Poll::Ready(Err(io::Error::other(message.clone())));
         }
@@ -130,7 +121,6 @@ impl AsyncRead for FakePipeReader {
     }
 }
 
-/// The process's stdin as the test shapes it.
 #[derive(Default)]
 struct FakeStdin {
     written: Vec<String>,
@@ -149,14 +139,12 @@ impl AcpStdin for FakeStdin {
             return Ok(report);
         }
         Ok(match self.write_handler.as_mut() {
-            // `mock(() => undefined)`: no count and no promise.
             None => StdinReport::Accepted(None),
             Some(handler) => StdinReport::Accepted(Some(handler(&frame))),
         })
     }
 
     fn flush(&mut self) -> io::Result<StdinReport> {
-        // `stdin.flush?.()`: absent is `undefined`.
         Ok(match self.flush.as_mut() {
             None => StdinReport::Accepted(None),
             Some(flush) => flush(),
@@ -173,10 +161,8 @@ struct FakeShared {
     kills: RefCell<Vec<AcpSignal>>,
 }
 
-/// The process, for the transport.
 pub struct FakeAcpProcess(Rc<FakeShared>);
 
-/// The same process, for the test.
 #[derive(Clone)]
 pub struct FakeAcpControl(Rc<FakeShared>);
 
@@ -218,7 +204,6 @@ impl AcpProcess for FakeAcpProcess {
 
     fn kill(&mut self, signal: AcpSignal) {
         self.0.kills.borrow_mut().push(signal);
-        // A killed process ends by the signal, at once or after its gate.
         let after = self.0.exit_after_kill.borrow().clone();
         match after {
             None => self.0.exited.resolve(143),
@@ -234,28 +219,22 @@ impl AcpProcess for FakeAcpProcess {
 }
 
 impl FakeAcpControl {
-    /// Answers each frame's text as the transport writes it; the handler
-    /// returns the bytes it reports taking.
     pub fn on_write(&self, handler: impl FnMut(&str) -> usize + 'static) {
         self.0.stdin.borrow_mut().write_handler = Some(Box::new(handler));
     }
 
-    /// Makes the next write report this instead: `mockReturnValueOnce`.
     pub fn report_next_write(&self, report: StdinReport) {
         self.0.stdin.borrow_mut().next_write = Some(report);
     }
 
-    /// `stdin.flush`: absent, it reports nothing.
     pub fn on_flush(&self, flush: impl FnMut() -> StdinReport + 'static) {
         self.0.stdin.borrow_mut().flush = Some(Box::new(flush));
     }
 
-    /// Every frame the transport wrote to the process's stdin, in order.
     pub fn written(&self) -> Vec<String> {
         self.0.stdin.borrow().written.clone()
     }
 
-    /// `JSON.stringify(message)` and a newline, as the tests feed a stream.
     pub fn write_stdout_line(&self, message: &Value) {
         let mut line = stringify(message).into_bytes();
         line.push(b'\n');
@@ -284,7 +263,6 @@ impl FakeAcpControl {
         pipe.wake();
     }
 
-    /// Observes the drop of the attached stdout reader without closing its pipe.
     pub fn when_stdout_reader_drops(
         &self,
     ) -> impl Future<Output = Result<(), Rc<io::Error>>> + use<> {
@@ -300,12 +278,10 @@ impl FakeAcpControl {
         pipe.wake();
     }
 
-    /// Ends the newest process as a crash would.
     pub fn exit(&self, code: i32) {
         self.0.exited.resolve(code);
     }
 
-    /// After a kill, the process exits once `gate` settles.
     pub fn exit_after_kill(&self, gate: &Deferred<()>) {
         *self.0.exit_after_kill.borrow_mut() = Some(gate.shared());
     }

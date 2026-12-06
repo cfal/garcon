@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/tool-result-converter.ts`.
-
 use std::borrow::Cow;
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
@@ -55,7 +53,6 @@ fn grep_path_line(line: &str) -> Option<&str> {
         .then_some(path)
 }
 
-// `/^Found\s+(\d+)\s+matches/i` checks only a prefix of the header.
 fn grep_header_count(first_line: &str) -> Option<f64> {
     let prefix = first_line.get(..5)?;
     if !prefix.eq_ignore_ascii_case("Found") {

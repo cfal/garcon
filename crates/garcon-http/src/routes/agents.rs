@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/agents.ts`.
-
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_base::{

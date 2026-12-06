@@ -1,5 +1,3 @@
-//! Ports `contract/git.ts`.
-
 use garcon_js::{Number, OptionalNullable};
 use indexmap::IndexMap;
 use serde::{
@@ -12,7 +10,6 @@ pub use crate::git_refs::{
     GIT_REF_RESULT_LIMITS, GitRefKind, GitRefOption, GitRefSort, GitRefsResponse,
 };
 
-/// The limits of a rendered diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GitDiffLimits {
     pub max_batch_files: usize,
@@ -30,7 +27,6 @@ pub const GIT_DIFF_LIMITS: GitDiffLimits = GitDiffLimits {
     max_line_bytes: 20_000,
 };
 
-/// The limits of a review document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitReviewDocumentLimits {
@@ -258,9 +254,6 @@ pub struct TreeNodeFields {
     pub deletions: Option<Number>,
 }
 
-/// A Bun 1.4.3 workbench probe with staged-first and unstaged-first directories
-/// gives opposite facet orders around changeKind. Directory field order
-/// follows first assignment while visiting descendants, not a fixed schema.
 #[derive(Clone)]
 pub struct TreeNode {
     fields: TreeNodeFields,
@@ -587,7 +580,6 @@ impl Serialize for GitCommitResult {
         let mut result = serializer.serialize_struct("GitCommitResult", 4)?;
         result.serialize_field("success", &self.success)?;
         result.serialize_field("output", &self.output)?;
-        // The selected-file branch appends its scope after spreading the commit result.
         match self.commit_scope {
             GitCommitScope::SelectedFiles => {
                 result.serialize_field("indexSynchronized", &self.index_synchronized)?;

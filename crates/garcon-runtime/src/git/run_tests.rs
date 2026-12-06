@@ -97,8 +97,6 @@ async fn with_controlled_time<F: Future>(test: F) -> F::Output {
         let (stop, release) = std::sync::mpsc::channel::<()>();
         let (ready, started) = oneshot::channel();
         let (expired, watchdog) = oneshot::channel();
-        // An active blocking task inhibits Tokio's paused-clock auto-advance
-        // while the real subprocess is scheduled and its pipes are read.
         let guard = spawn_blocking(move || {
             let _ = ready.send(());
             let _ = release.recv_timeout(Duration::from_secs(10));
@@ -216,8 +214,6 @@ async fn readonly_git_disables_optional_locks_without_changing_default_environme
     .await;
 }
 
-// The original's Bun.spawn refuses executable text without a shebang, as musl does; glibc's
-// execvp retries it through sh. Recorded in parity/known-differences.md.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_shebang_less_git_on_path_runs_on_glibc_and_is_refused_on_musl() {
@@ -519,7 +515,6 @@ async fn cancellation_does_not_release_the_operation_before_its_process_group_se
         use rustix::io::Errno;
         use rustix::process::{Pid, test_kill_process};
 
-        // The TERM trap cannot complete before the runner escalates to KILL.
         let git = FakeGit::new(
             r#"trap 'while [ ! -f trap-release ]; do sleep 1; done; echo settled > finished; exit 143' TERM
 printf '%s\n' "$$" > started.tmp
@@ -529,7 +524,6 @@ while :; do sleep 1; done"#,
         let caller = &AbortSignal::new();
         let git = &git;
         let result = with_git_operation(git.cwd(), Some(caller), None, true, |signal| async move {
-            // The operation abandons the command's reply, not its ownership of the process.
             drop(run_git(git.cwd(), args("add"), git.options()));
             git.await_marker("started").await;
             caller.token().cancel();

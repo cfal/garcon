@@ -1,5 +1,3 @@
-//! Ports `contract/snippets.ts`.
-
 use std::{cmp::Ordering, collections::HashSet, fmt, sync::LazyLock};
 
 use garcon_js::{
@@ -26,7 +24,6 @@ pub const SNIPPET_PROJECT_PATH_TOKEN: &str = "{{project_path}}";
 pub const SNIPPET_CHAT_ID_TOKEN: &str = CHAT_ID_TEMPLATE_TOKEN;
 
 pub static SNIPPET_SHORT_NAME_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: this constant is a valid regex.
     Regex::new(r"^[a-z0-9][a-z0-9_-]{0,63}$").expect("snippet short name pattern")
 });
 

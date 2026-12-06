@@ -1,5 +1,3 @@
-//! Ports contract/ws-auth.ts.
-
 use garcon_js::trim;
 
 pub const GARCON_WS_PROTOCOL: &str = "garcon-v1";

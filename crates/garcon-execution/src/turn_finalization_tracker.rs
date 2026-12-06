@@ -1,5 +1,3 @@
-//! Ports retained queued-turn finalization outcomes and their multi-waiter handles.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use indexmap::IndexMap;
@@ -35,7 +33,6 @@ pub struct QueuedTurnFinalization {
 impl QueuedTurnFinalization {
     pub async fn wait(&self) -> QueuedTurnFinalizationOutcome {
         let mut receiver = self.record.subscribe();
-        // INFALLIBLE: the handle owns the sender, and wait_for only returns a settled record.
         receiver
             .wait_for(Option::is_some)
             .await

@@ -1,5 +1,3 @@
-//! Replays the original's single-query control cases.
-
 use std::error::Error;
 use std::time::Duration;
 
@@ -23,7 +21,6 @@ fn typed<T: DeserializeOwned>(function: &str, value: Option<&Value>) -> Result<T
     serde_json::from_value(value.into_owned()).map_err(undeliverable)
 }
 
-// A value as it crosses the JSON boundary, where object keys follow JavaScript's order.
 fn wire(value: impl Serialize) -> Result<Value, CaseError> {
     let bytes = serde_json::to_vec(&value).map_err(undeliverable)?;
     garcon_js::json::from_slice(&bytes).map_err(undeliverable)

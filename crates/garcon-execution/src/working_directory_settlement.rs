@@ -1,5 +1,3 @@
-//! Settles a literal turn's reported directory under the shared chat mutation lock.
-
 use std::{error::Error, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
@@ -178,7 +176,6 @@ impl WorkingDirectorySettlementPort for WorkingDirectorySettler {
                     )
                 }
             };
-            // An uncertain save can publish its candidate path without changing the owner or view.
             if let Some((_, view_id)) = owned_binding()? {
                 self.ports.append_failure_notice(
                     chat_id,

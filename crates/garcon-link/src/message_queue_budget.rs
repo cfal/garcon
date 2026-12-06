@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/message-queue-budget.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -399,7 +397,6 @@ mod tests {
                     budget.reserve_control(20).unwrap(),
                 ];
                 assert_eq!((budget.queued_bytes(), budget.queued_messages()), (40, 2));
-                // Each control reserve alone has room; only both together admit a control.
                 assert!(!budget.can_admit_control(1), "control bytes are full");
                 assert!(!budget.can_admit_control(0), "control messages are full");
                 controls[0].release();
@@ -407,16 +404,12 @@ mod tests {
                 assert!(!budget.can_admit_control(21));
                 let replacement = budget.reserve_control(20).unwrap();
                 assert!(!budget.can_admit_control(0), "control messages are full");
-                // Controls queue as messages, so a full control reserve leaves ordinary traffic
-                // without a slot until the limit's last two messages are free for it.
                 assert!(!budget.can_admit(RpcLane::Primary, 10));
                 assert!(!budget.can_admit(RpcLane::Bulk, 10));
                 controls[1].release();
                 replacement.release();
                 assert_eq!(budget.snapshot(), MessageQueueSnapshot::default());
 
-                // Ordinary traffic stops two messages short of the limit, where the reserve
-                // for controls starts, whether or not a control is queued.
                 let first = budget.reserve(RpcLane::Primary, 10).unwrap();
                 let second = budget.reserve(RpcLane::Bulk, 10).unwrap();
                 assert!(!budget.can_admit(RpcLane::Primary, 10));
@@ -430,7 +423,6 @@ mod tests {
                     (20, 2),
                     "{full}"
                 );
-                // The controls' reserve is still theirs beside a full ordinary queue.
                 let control = budget.reserve_control(20).unwrap();
                 assert!(budget.can_admit_control(20));
                 control.release();

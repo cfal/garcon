@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/errors.ts`.
-
 use std::error::Error;
 
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};

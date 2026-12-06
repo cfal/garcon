@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/review-document-service.ts`.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -68,7 +66,6 @@ pub mod testing {
 }
 
 fn encoded_member_bytes(path: &str, value: &impl Serialize) -> serde_json::Result<usize> {
-    // The encoded key and value exclude braces and reserve a colon and a comma.
     Ok(serde_json::to_vec(path)?.len() + serde_json::to_vec(value)?.len() + 2)
 }
 
@@ -108,7 +105,6 @@ impl GitReviewDocumentOperations {
         options: &GitReviewDocumentFileBodiesOptions,
         context: &GitReviewDiffBatchContext<'_>,
     ) -> ExecutorResult<Response> {
-        // The FIFO lock only serializes prefetches. The future stays in the caller's Git operation scope.
         let _prefetch = if options.purpose == GitReviewBodyPurpose::Prefetch {
             #[cfg(any(test, feature = "test-support"))]
             testing::phase(testing::PrefetchPhase::Queued).await;

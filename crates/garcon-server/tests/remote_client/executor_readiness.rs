@@ -1,5 +1,3 @@
-//! Native counterpart to legacy/server/controller/executors/__tests__/executor-readiness.test.ts.
-
 use crate::{
     remote_fault_test,
     support::remote_faults::{AGENT, in_both_directions_from_dial},

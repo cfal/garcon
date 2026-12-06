@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/__tests__/session-activation.test.js`.
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -18,7 +16,6 @@ use super::{
 
 type Order = Rc<RefCell<Vec<&'static str>>>;
 
-/// An execution admission that records when it starts and may refuse.
 struct StartAdmission {
     signal: CancellationToken,
     order: Order,
@@ -40,8 +37,6 @@ impl AgentExecutionAdmission for StartAdmission {
     }
 }
 
-/// The original's `createRuntime` and `startRequest`: a start whose prompt is
-/// never answered. The returned sender answers session creation.
 struct Starting {
     instance: InstanceFixture,
     runtime: Rc<OpenCodeRuntime>,
@@ -273,7 +268,6 @@ async fn fences_session_activation_when_shutdown_crosses_session_creation() {
             let client: &Client = &instance.client;
 
             let shutdown = runtime.shutdown();
-            // The instance is retired before the creation reply arrives.
             wait_for(|| runtime.get_client_if_initialized().is_none()).await;
             created.send(json!({"id": "session-1"})).unwrap();
             assert_eq!(

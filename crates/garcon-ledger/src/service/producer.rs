@@ -332,7 +332,6 @@ impl TranscriptLedgerService {
                     return Ok(());
                 }
                 let run = self.active_run_id(chat_id);
-                // A command can append and register its outcome synchronously.
                 notify_rows(rows.clone());
                 settled(disposition);
                 return dispatch_garcon_commands(
@@ -543,7 +542,6 @@ impl TranscriptLedgerService {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
         });
-        // Prior commits reach their fanout before storage-failure lifecycle state.
         self.notifications.dispatch_later(async move {
             for control in &controls {
                 for listener in retired.iter_live() {
@@ -589,7 +587,6 @@ fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
                         .map_or_else(String::new, |message| message.content),
                 };
             }
-            // INFALLIBLE: the message was just assembled as an assistant message.
             let ChatMessage::Assistant(message) = message else {
                 unreachable!()
             };

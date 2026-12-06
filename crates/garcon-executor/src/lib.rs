@@ -1,10 +1,3 @@
-//! The executor: the only public entry to runtime services and integrations.
-//!
-//! The controller receives a started executor's service handle from the
-//! binary that composes them and never depends on this crate
-//! (ADR-022). Ports `legacy/server/remote/worker.ts`, `legacy/server/remote/worker-cli.ts`,
-//! and `legacy/server/remote/server/`.
-
 pub mod cli;
 mod cli_gateway;
 mod default_agent_integrations;

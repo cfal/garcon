@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/acp/runtime-types.ts`.
-
 use std::collections::BTreeMap;
 use std::rc::Rc;
 

@@ -1,5 +1,3 @@
-//! Replays the original's GitHub CLI mappers, classifier, and diff parser.
-
 use garcon_base::errors::{ErrorInput, NamedError};
 use garcon_cases::{
     CaseError, ReplayOptions, ResultOrderException, javascript_number, markers, replay,

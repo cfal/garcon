@@ -1,5 +1,3 @@
-//! Client-side publication, resumption, and launch settlement for the worker relay.
-
 #[cfg(any(test, feature = "test-support"))]
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 
@@ -123,7 +121,6 @@ impl Binding {
     }
 
     fn can_acknowledge(&self) -> bool {
-        // A sealed owner can still settle its admitted prefix before lease close.
         self.ingress.get() != BindingIngress::Failed && !self.lifetime.is_cancelled()
     }
 
@@ -461,7 +458,6 @@ impl RemoteProducers {
         };
         let id = self.integration_id.clone();
         let sessions = self.sessions.clone();
-        // A Stop belongs to the worker that could have admitted this launch.
         spawn_started(async move {
             let _ = sessions
                 .send(RpcLane::Primary, options.clone(), |session| {
@@ -469,7 +465,6 @@ impl RemoteProducers {
                     let id = &id;
                     let request = request.clone();
                     async move {
-                        // The original acquires inline but awaits the acquired session before sending.
                         microtask_hop().await;
                         session
                             .backing

@@ -106,8 +106,6 @@ fn scalar_text(value: &Value) -> String {
     }
 }
 
-// Mirrors CLI-raised errors[] and API-failed success frames in the SDK.
-// https://github.com/anthropics/claude-agent-sdk-python/blob/a8b1e285/src/claude_agent_sdk/_internal/query.py#L55-L80
 pub fn claude_result_failure_message(message: &Value) -> String {
     let errors: Vec<_> = message["errors"]
         .as_array()
@@ -329,8 +327,6 @@ impl ClaudeTurnState {
         if self.has_accepted_result() {
             return ClaudeResultCorrelation::Continuation;
         }
-        // A merged result's singular UUID may name only its last input.
-        // https://github.com/anthropics/claude-agent-sdk-python/blob/3184360393a92ca8a6ec7bbbdee571afd1ce1c56/src/claude_agent_sdk/types.py#L1805-L1824
         let singular = &message["user_message_uuid"];
         let inputs = message["user_message_uuids"]
             .as_array()
@@ -358,7 +354,6 @@ impl ClaudeTurnState {
         let continuation = self.has_accepted_result();
         self.accepted_result_count += 1;
         self.last_result_assistant_content_version = self.assistant_content_version;
-        // The empty snapshot precedes its notification; a continuation result proves consumption.
         if continuation && self.background_continuation_pending && self.background_task_count == 0 {
             self.background_continuation_pending = false;
         }
@@ -417,8 +412,6 @@ impl ClaudeTurnState {
     }
 }
 
-// Subagent content belongs to a separate native JSONL.
-// https://github.com/anthropics/claude-agent-sdk-python/blob/a39c96edf8cc414e640620ff3360f17475db0bd9/src/claude_agent_sdk/_internal/sessions.py#L1328-L1344
 pub fn is_claude_subagent_content(message: &Value) -> bool {
     matches!(message["type"].as_str(), Some("assistant" | "user"))
         && text(&message["parent_tool_use_id"]).is_some()

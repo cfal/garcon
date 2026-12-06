@@ -1,5 +1,3 @@
-//! Share snapshot and transcript transforms, run by the transcript rendering worker.
-
 pub mod page;
 mod transcript;
 
@@ -89,7 +87,6 @@ pub(super) fn upgrade_share(
             let Some(snapshot) = decode_legacy_share_snapshot(token, &data) else {
                 return Ok(None);
             };
-            // INFALLIBLE: decoding succeeded using the same index normalizer.
             let mut entry = garcon_stores::shares::normalize_share_index_entry(token, &data)
                 .expect("decoded snapshot has metadata");
             entry.share_token = snapshot.share_token;

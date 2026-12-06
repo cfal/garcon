@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/prompt-response.ts`.
-
 use std::error::Error;
 
 use garcon_interface::producer::AgentFinalResponse;
@@ -8,7 +6,6 @@ use serde_json::{Map, Value};
 use super::sse_events::{SseEvent, is_compaction_assistant};
 use crate::errors::error;
 
-/// The final answer of a turn, when its prompt response carried text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnFinalResponse {
     pub message_id: String,

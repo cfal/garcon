@@ -1,5 +1,3 @@
-//! Replays the unit cases recorded from `legacy/server-agents/common/src/shared/transcript-timestamp.ts`.
-
 use garcon_agents_common::shared::transcript_timestamp::deterministic_transcript_timestamp;
 use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, javascript_number, markers, replay};
@@ -16,7 +14,6 @@ fn recorded_transcript_timestamp_matches() {
             if function != "deterministicTranscriptTimestamp" {
                 return Err(CaseError::unhandled(function));
             }
-            // A position the original reads with `??`, where `null` and `undefined` read alike.
             let position = |argument: Option<&Value>| -> Result<Option<f64>, CaseError> {
                 match argument {
                     None => Ok(None),

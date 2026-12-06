@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/acp/runtime-helpers.ts`.
-
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::future::{Future, poll_fn};
@@ -112,7 +110,6 @@ fn option_id_from(option: &Map<String, Value>) -> Option<&str> {
     first_present(option, &["optionId", "option_id", "id"]).and_then(as_string)
 }
 
-/// Cancels rather than selecting an option whose meaning is unknown.
 pub fn permission_choice_outcome(
     options: &[&Map<String, Value>],
     choice: AcpPermissionChoice,
@@ -154,7 +151,6 @@ pub fn humanize_error(error: &(dyn Error + 'static)) -> String {
     }
 }
 
-/// Describes a permission request the agent's converter did not recognize.
 pub fn fallback_permission_tool_use(
     tool_call: &Map<String, Value>,
     occurrence_id: &str,
@@ -203,7 +199,6 @@ pub fn fallback_permission_tool_use(
     }
 }
 
-/// Runs the callback only if settlement has not occurred before the deadline.
 pub fn unless_settled(
     settled: impl Future<Output = ()> + 'static,
     ms: f64,
@@ -219,9 +214,6 @@ pub fn unless_settled(
     })
 }
 
-/// Awaits a call as the original awaits the promise it returns: the call's own
-/// synchronous part runs on its first poll, and a call already settled still
-/// continues from a microtask.
 pub(super) async fn await_microtask<F: Future>(work: F) -> F::Output {
     tokio::pin!(work);
     let mut first_poll = true;

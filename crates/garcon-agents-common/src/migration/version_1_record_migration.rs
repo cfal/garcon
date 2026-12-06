@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/migration/version-1-record-migration.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

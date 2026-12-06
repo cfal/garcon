@@ -1,7 +1,3 @@
-//! Compares the helpers with Bun, the runtime the original runs on. The
-//! inputs are fixed edge cases plus a deterministic pseudo-random sample, so
-//! every run checks the same cases without a recorded file.
-
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -11,7 +7,6 @@ use garcon_js::{
     Number, encode_uri_component, math_round, number_to_string, parse_int, string_to_number, utf16,
 };
 
-/// A deterministic xorshift64* generator, so a failing run can be repeated.
 struct Rng(u64);
 
 impl Rng {
@@ -59,7 +54,6 @@ fn ask(request: Value) -> Value {
     garcon_js::json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap()
 }
 
-/// Reports every mismatch up to a limit, so one run shows all of them.
 struct Mismatches {
     shown: usize,
     total: usize,
@@ -238,8 +232,6 @@ fn outcome(item: &Value) -> Result<&str, (&str, &str)> {
     }
 }
 
-/// Values the number formatter must get right: boundaries of the notation
-/// forms, the extremes of the type, and decimal fractions with long digits.
 fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
     let mut values: Vec<f64> = vec![
         0.0,
@@ -292,7 +284,6 @@ fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
         values.push(f64::from_bits(rng.next()));
     }
     for _ in 0..count / 3 {
-        // A decimal fraction with up to 25 significant digits.
         let digits = 1 + rng.below(25);
         let mut text: String = (0..digits)
             .map(|_| char::from(b'0' + rng.below(10) as u8))
@@ -306,7 +297,6 @@ fn sample_doubles(rng: &mut Rng, count: usize) -> Vec<f64> {
         values.push(text.parse().unwrap());
     }
     for _ in 0..count / 3 {
-        // A power of ten with a short mantissa.
         let mantissa = 1.0 + rng.below(100_000) as f64 / 100_000.0;
         let exponent = rng.below(620) as i32 - 310;
         values.push(mantissa * 10f64.powi(exponent));
@@ -356,8 +346,9 @@ fn rounding_matches_bun() {
         let rounded = math_round(*value);
         let same = rounded == expected
             || rounded.is_nan() && expected.is_nan()
-            // Zero carries its sign.
-            || rounded == 0.0 && expected == 0.0 && rounded.is_sign_negative() == expected.is_sign_negative();
+            || rounded == 0.0
+                && expected == 0.0
+                && rounded.is_sign_negative() == expected.is_sign_negative();
         if !same {
             mismatches.add(
                 format!("round {value:?}"),
@@ -400,7 +391,6 @@ fn parse_int_reads_what_bun_reads() {
         cases.push((text, *rng.pick(&radices)));
     }
     for _ in 0..10_000 {
-        // Long digit runs, which need rounding to a double.
         let length = 1 + rng.below(330);
         let radix = *rng.pick(&[2, 8, 10, 16, 36]);
         let digits: &[char] = match radix {
@@ -441,7 +431,6 @@ fn parse_int_reads_what_bun_reads() {
     mismatches.finish("parse_int", cases.len());
 }
 
-/// Path strings over the characters that drive the lexical rules.
 fn sample_paths(rng: &mut Rng, count: usize) -> Vec<String> {
     let tokens: Vec<&str> = vec![
         "/",
@@ -655,7 +644,6 @@ fn win32_paths_match_bun() {
     mismatches.finish("path.win32", paths.len());
 }
 
-/// A JSON number text in one of the forms a producer may write.
 fn random_number_text(rng: &mut Rng) -> String {
     let digits = 1 + rng.below(24);
     let mut number: String = (0..digits)
@@ -718,7 +706,6 @@ fn json_round_trips_as_bun_round_trips_it() {
             .collect::<Vec<_>>();
         texts.push(format!("[{}]", numbers.join(",")));
     }
-    // Numbers at and beyond the limits of the notations JavaScript chooses.
     for number in [
         "1.0",
         "1E2",
@@ -761,8 +748,6 @@ fn json_round_trips_as_bun_round_trips_it() {
         "\"\\u2028\\t\\u001f\\\"\\\\\\/é😀\"".to_owned(),
         "[1,2.5,true,false,null,\"s\",{\"z\":{},\"a\":[]}]".to_owned(),
     ]);
-    // Every sample is within the `f64` range: a number beyond it is a known
-    // difference, where the original reads an infinity and prints `null`.
     let reply = ask(json!({ "jsonRoundTrip": texts }));
     let mut mismatches = Mismatches::new();
     let mut checked = 0;
@@ -771,8 +756,6 @@ fn json_round_trips_as_bun_round_trips_it() {
         let ours = from_str::<Opaque>(text).map(|opaque| serde_json::to_string(&opaque).unwrap());
         let matches = match (&ours, outcome(item)) {
             (Ok(actual), Ok(expected)) => actual == expected,
-            // The JSON helper returns serde diagnostics. The server translates
-            // them to its own errors rather than publishing Bun syntax text.
             (Err(error), Err(("SyntaxError", _))) => error.is_syntax() || error.is_eof(),
             _ => false,
         };
@@ -783,8 +766,6 @@ fn json_round_trips_as_bun_round_trips_it() {
     mismatches.finish("JSON.parse then JSON.stringify", checked);
 }
 
-/// Replays the recorded `String(x)` of the original for every bit pattern in
-/// `tests/fixtures/number-to-string.jsonl`.
 #[test]
 fn replays_the_recorded_number_output_of_the_original() {
     let fixture = include_str!("fixtures/number-to-string.jsonl");
@@ -1083,8 +1064,6 @@ fn number_classes_match_bun() {
     mismatches.finish("Number.isInteger, isSafeInteger, isFinite", values.len());
 }
 
-/// A JSON number text without a leading zero, in one of the forms a producer
-/// may write.
 fn random_json_number(rng: &mut Rng) -> String {
     let digits = 1 + rng.below(24);
     let mut number: String = std::iter::once(char::from(b'1' + rng.below(9) as u8))
@@ -1156,7 +1135,6 @@ fn conditions_read_json_values_as_bun_reads_them() {
     assert_eq!(texts.len(), expected.len());
     let mut mismatches = Mismatches::new();
     for (text, expected) in texts.iter().zip(expected) {
-        // INFALLIBLE: every text is a JSON document.
         let value = js_json::parse(text).unwrap();
         if js_json::is_truthy(&value) != expected["value"].as_bool().unwrap() {
             mismatches.add(text, js_json::is_truthy(&value), expected);

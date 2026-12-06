@@ -36,8 +36,6 @@ pub(super) fn locator(role: RuntimeKind) -> &'static str {
 }
 
 pub(super) async fn address(root: &Path, role: RuntimeKind) -> Result<Address, Error> {
-    // The supplied storage root is trusted; resolve aliases without following a
-    // symlink at the protected IPC directory or leaf.
     let root = match tokio::fs::canonicalize(root).await {
         Ok(root) => root,
         Err(error) if error.kind() == io::ErrorKind::NotFound => root.to_path_buf(),
@@ -180,12 +178,8 @@ pub(super) async fn listen(address: &Address) -> Result<Listener, Error> {
         Err(error) => return Err(error.into()),
     }
     let directory = private_directory(&address.directory)?;
-    // The private directory inode stays in place across starts. Locking its
-    // fd leaves no separate lock node for a crash or a contender to replace.
     flock(&directory, FlockOperation::NonBlockingLockExclusive).map_err(os)?;
     if let Some(old) = socket_at(&directory)? {
-        // Refusal alone is not ownership: both the storage lease and the
-        // pathname lock must be held, and the refused node must still match.
         match timeout(OPEN_LIMIT, ClientStream::connect(&address.path))
             .await
             .map_err(open_timeout)?

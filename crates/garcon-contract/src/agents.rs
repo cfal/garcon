@@ -1,5 +1,3 @@
-//! Ports `contract/agents.ts`.
-
 use garcon_js::Number;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +18,6 @@ pub const DEFAULT_AGENT_ID: &str = "claude";
 
 pub type AgentId = String;
 
-/// A model an agent runs, as the clients list it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelOption {
@@ -42,14 +39,12 @@ pub struct AgentModelOption {
     pub protocol: Option<ApiProtocol>,
 }
 
-/// What a catalog entry describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentCatalogEntryKind {
     Agent,
 }
 
-/// Whether an agent runs a whole conversation or one prompt at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentExecutionPolicy {
@@ -57,14 +52,12 @@ pub enum AgentExecutionPolicy {
     Literal,
 }
 
-/// The model an agent is placed in when several are listed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentGeneration {
     pub priority: Number,
     pub model: String,
 }
 
-/// What the clients see of an agent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCatalogEntry {
@@ -93,13 +86,11 @@ pub struct AgentCatalogEntry {
     pub settings: Vec<AgentSettingDescriptor>,
     pub default_settings: AgentSettingsEnvelope,
     pub requires_strict_model_discovery: bool,
-    /// `None` is `null`: the agent is not placed in a generation.
     pub generation: Option<AgentGeneration>,
     pub default_model: String,
     pub models: Vec<AgentModelOption>,
 }
 
-/// The agents and the API providers the clients can choose from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCatalog {
@@ -107,14 +98,10 @@ pub struct AgentCatalog {
     pub api_providers: Vec<ApiProviderCatalogEntry>,
 }
 
-/// Whether `value` is the ID of an agent: two to sixty-four lower-case
-/// letters, digits, underscores, or hyphens, the first of them a letter.
 pub fn is_agent_id(value: &Value) -> bool {
     crate::safe_id::is_safe_id(value)
 }
 
-/// Whether `value` already says how a chat executes the agent: its execution
-/// policy, its selection label, and the input format of each of its models.
 pub fn has_agent_execution_metadata(value: &Value) -> bool {
     let Some(metadata) = value.as_object() else {
         return false;
@@ -159,7 +146,6 @@ mod tests {
         ] {
             assert!(is_agent_id(&json!(valid)), "{valid}");
         }
-        // Sixty-four characters is the longest ID.
         assert!(is_agent_id(&json!(format!("a{}", "b".repeat(63)))));
         assert!(!is_agent_id(&json!(format!("a{}", "b".repeat(64)))));
         for invalid in [
@@ -195,7 +181,6 @@ mod tests {
     #[test]
     fn recognizes_execution_metadata() {
         assert!(has_agent_execution_metadata(&metadata()));
-        // Other fields do not matter, and an empty map of formats is a map.
         let literal = json!({
             "executionPolicy": "literal",
             "selectionLabel": "Shell",
@@ -232,7 +217,6 @@ mod tests {
             missing.as_object_mut().unwrap().shift_remove(field);
             assert!(!has_agent_execution_metadata(&missing), "without {field}");
         }
-        // A selection label is checked for being non-empty, not for being trimmed.
         assert!(has_agent_execution_metadata(&json!({
             "executionPolicy": "literal",
             "selectionLabel": " ",
@@ -279,9 +263,6 @@ mod tests {
             serde_json::to_string(&entry).unwrap()
         );
 
-        // An optional description and file types are written when they are
-        // set, and a generation is written with its priority as JavaScript
-        // writes it.
         let described = json!({
             "id": "shell",
             "label": "Shell",

@@ -159,7 +159,6 @@ impl TranscriptLedgerStore {
         retention.disarm();
     }
 
-    /// Publishes the staged view in one transaction and retires the old rows on the controller's `LocalSet`.
     pub fn replace_current_view(
         self: &Rc<Self>,
         chat_id: &str,

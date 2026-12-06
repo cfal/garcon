@@ -1,5 +1,3 @@
-//! Retains both sides of a reference write until persistence and publication finish.
-
 use std::rc::Rc;
 
 use garcon_base::{
@@ -26,8 +24,6 @@ impl ExecutorReferenceWrites {
         }
     }
 
-    /// Checks new references before retaining any of them. Existing references
-    /// must remain retained even when their executor is no longer writable.
     pub fn retain(
         &self,
         next: &[String],
@@ -44,7 +40,6 @@ impl ExecutorReferenceWrites {
         Ok(self.writers.retain(executors))
     }
 
-    /// Moves the release handle into the write task, not its cancellable waiter.
     pub fn retention_callback(self: &Rc<Self>) -> RetainReferences {
         let writes = self.clone();
         Rc::new(move |next, current| writes.retain(next, current))

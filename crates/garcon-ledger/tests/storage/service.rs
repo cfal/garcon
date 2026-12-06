@@ -283,7 +283,6 @@ fn bun_fixture(root: &Path, mode: &str) -> Value {
     garcon_js::json::from_slice(&output.stdout).unwrap()
 }
 
-// TLV5-CHAT-ROW.02: notify only for a fresh commit and qualify the view replacement.
 #[tokio::test]
 async fn notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry() {
     let original = tempfile::tempdir().unwrap();

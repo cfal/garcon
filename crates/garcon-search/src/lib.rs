@@ -1,5 +1,3 @@
-//! The derived transcript search index.
-
 pub mod indexer;
 pub mod message_projector;
 pub mod query;

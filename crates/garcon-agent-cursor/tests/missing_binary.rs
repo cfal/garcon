@@ -1,9 +1,3 @@
-//! A Cursor CLI that cannot be started is reported as the original reports it.
-//! `tests/oracles/discovery-wire.ts` computes the auth status, the models, and
-//! the warnings the original logs. A PATH entry without the execute bit needs
-//! the PATH of a running process, which no test can change for another, so
-//! this test starts a copy of itself on that PATH to make the same launches.
-
 #![cfg(unix)]
 
 use std::{cell::RefCell, ffi::OsStr, os::unix::fs::PermissionsExt, path::Path, rc::Rc};
@@ -21,9 +15,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{fs, process::Command, task::LocalSet};
 
-// The name is nowhere on the PATH of a test machine.
 const MISSING_NAME: &str = "garcon-cursor-missing-3b8d51";
-// Marks the copy of this test that runs on the PATH holding the candidate.
 const UNLAUNCHABLE: &str = "GARCON_CURSOR_UNLAUNCHABLE";
 const REPORT: &str = "GARCON_CURSOR_UNLAUNCHABLE_OUTCOME ";
 const TEST: &str = "a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it";
@@ -52,9 +44,7 @@ impl AgentLogger for Warnings {
     }
 }
 
-// The original's report for `binary`, searched on `path` when it is given.
 async fn original(binary: &str, path: Option<&Path>) -> Value {
-    // A command is searched on the PATH it is given, so Bun runs by its path.
     let bun = garcon_agents_common::which::which(std::ffi::OsStr::new("bun")).unwrap();
     let mut command = Command::new(bun);
     command
@@ -104,8 +94,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             assert_eq!(missing["auth"]["detail"], not_found);
             assert_eq!(missing["warnings"], json!([not_found]));
 
-            // Bun searches PATH for an executable, so a candidate without the
-            // execute bit is a CLI it cannot find.
             let candidate = directory.path().join("cursor-agent");
             fs::write(&candidate, "#!/bin/sh\n").await.unwrap();
             fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o644))

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/diff-file-list.ts`.
-
 use garcon_contract::git::DiffStats;
 use garcon_js::{Number, array_index, parse_int};
 use indexmap::{IndexMap, IndexSet};

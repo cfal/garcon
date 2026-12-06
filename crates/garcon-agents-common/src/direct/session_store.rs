@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/direct/session-store.ts`.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -376,7 +374,6 @@ impl DirectSessionStore {
             }
             let (offset, ignored_tail, separator) = {
                 let states = store.0.append_states.borrow();
-                // INFALLIBLE: this lock owns the session, and a cache miss was populated above.
                 let state = states
                     .get(&id)
                     .expect("append state exists under the session lock");
@@ -398,7 +395,6 @@ impl DirectSessionStore {
             file.sync_all().await?;
             let identity = stat_handle(&file).await?.identity;
             let mut states = store.0.append_states.borrow_mut();
-            // INFALLIBLE: the same session lock was held across the write and stat.
             let state = states
                 .get_mut(&id)
                 .expect("append state exists under the session lock");
@@ -459,7 +455,6 @@ impl DirectSessionStore {
                 .run_exclusive(&id, || work(store.clone(), id.clone()), None)
                 .await?
         });
-        // The operation retains its place and lock even if the waiting future is dropped.
         match futures::poll!(&mut task) {
             Poll::Ready(result) => result,
             Poll::Pending => tokio::task::spawn_local(task).await?,
@@ -861,7 +856,6 @@ fn parse_json_line(bytes: &[u8], line_number: usize) -> ExecutorResult<ParsedLin
     }
     let value = json::parse(line)
         .map_err(|_| type_error(format!("Direct session record {line_number} is malformed")))?;
-    // A damaged file must not be normalized and then accepted as the next append base.
     let raw = json::contains_unpaired_surrogate_escape(bytes).then_some(line);
     Ok(ParsedLine { value, raw })
 }

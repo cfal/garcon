@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-command-composition.ts`.
-
 use std::{cell::OnceCell, rc::Rc};
 
 use garcon_base::{
@@ -48,7 +46,6 @@ use crate::{
     store::ChatRegistry,
 };
 
-/// The ticket controller owns project resolution and its ticket-store transaction.
 pub trait AgentTicketCommands {
     fn request(&self, source: AgentCommandSource, command: GarconTicketCommand)
     -> LedgerResult<()>;

@@ -1,5 +1,3 @@
-//! Ports the scheduled start entry point of `legacy/server/controller/commands/start-commands.ts`.
-
 use std::rc::Rc;
 
 use garcon_contract::{
@@ -21,7 +19,6 @@ pub async fn submit_scheduled_start(
 }
 
 fn scheduled_start_input(input: ScheduledChatStartInput) -> ChatStartInput {
-    // The scheduled path carries no settings envelope until the owner check.
     let agent_settings = input
         .agent_settings_by_id
         .as_value()

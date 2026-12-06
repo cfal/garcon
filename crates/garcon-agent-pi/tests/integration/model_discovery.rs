@@ -445,8 +445,6 @@ async fn a_missing_pi_executable_fails_discovery_once_and_is_checked_again_on_th
         .await;
 }
 
-// A CLI that keeps a descendant alive until its own file is removed, so a test
-// can check that stopping the CLI also stops the descendant.
 fn cli_with_child(redirect: &str, command: &str) -> String {
     format!(
         "#!/bin/sh\nwhile [ -f \"$0\" ]; do sleep 0.1; done {redirect} &\nprintf '%s' \"$!\" > \"$0.ready\"\n{command}\n"
@@ -466,7 +464,6 @@ async fn assert_descendant_stopped(binary: &Path) {
         .output()
         .await
         .unwrap();
-    // The system may not have reaped an orphan that has already terminated.
     let status = String::from_utf8_lossy(&status.stdout);
     assert!(
         status.trim().is_empty() || status.trim().starts_with('Z'),
@@ -497,7 +494,6 @@ async fn a_discovery_timeout_stops_a_hanging_cli_and_its_descendant() {
             .await
             .expect("the discovery timeout did not end the read")
             .unwrap_err();
-            // A cancellation token carries no reason, so the port reports the cancellation.
             assert_eq!(error_metadata(result.as_ref()).name, "AbortError");
             assert_descendant_stopped(&binary).await;
         })

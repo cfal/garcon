@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/server/history-rpc-server.ts`.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::pin::pin;
@@ -310,11 +308,9 @@ impl Reader {
             let finished = finished.clone().drop_guard();
             async move {
                 let _finished = finished;
-                // The task owns the provider so a stream may borrow it across page requests.
                 let source = history.load(request, None).then(|result| {
                     let stop = stop.clone();
                     async move {
-                        // A page can consume multiple immediately ready provider batches.
                         tokio::task::yield_now().await;
                         if stop.is_cancelled() {
                             return Err(stale());
@@ -330,7 +326,6 @@ impl Reader {
                         reply = pages_requested.recv() => reply,
                     };
                     let Some(reply) = reply else { break };
-                    // A close aborts the source but waits for an already submitted read to settle.
                     let page = pages.next().await;
                     let result = if stop.is_cancelled() {
                         Err(stale())

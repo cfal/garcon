@@ -1,5 +1,3 @@
-//! Initializes the two catalog stores in the original startup order.
-
 use garcon_base::reference_retention::RetainReferences;
 use std::rc::Rc;
 

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/idle-session-purger.ts`.
-
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -45,7 +43,6 @@ impl IdleSessionPurger {
         self.timer.replace(Some(spawn_local(async move {
             loop {
                 timer.tick().await;
-                // A failed sweep is retried on the next tick.
                 if let Err(report) = contain_sync("idle_session_purger.purge", || {
                     test_fault::maybe_panic("idle_session_purger.purge");
                     purge();

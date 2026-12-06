@@ -1,5 +1,3 @@
-//! Ports `contract/share-types.ts`.
-
 use garcon_js::json::Opaque;
 use serde::{Deserialize, Serialize};
 

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/shell/src/catalog.ts`.
-
 use std::{ffi::OsStr, path::PathBuf, rc::Rc};
 
 use async_trait::async_trait;

@@ -1,5 +1,3 @@
-//! Processing heartbeat and reconnect control snapshots from `ws/chat.ts`.
-
 use std::{
     convert::Infallible,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -78,7 +76,6 @@ impl ChatSessionStateHandler {
 #[async_trait(?Send)]
 impl ChatSessionState for ChatSessionStateHandler {
     fn processing_snapshot(&self) -> ChatProcessingSnapshotResult {
-        // A projection that panics is contained, as the original contains a thrown exception.
         match catch_unwind(AssertUnwindSafe(|| self.processing.snapshot())) {
             Ok(chats) => ChatProcessingSnapshotResult::Snapshot { chats },
             Err(panic) => {

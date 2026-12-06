@@ -1,18 +1,12 @@
-//! The clock the ported code reads, injected so tests control it, and the
-//! formats JavaScript writes time in.
-
 use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The wall clock the original reads with `Date.now()` and `new Date()`.
 pub trait Clock {
-    /// `Date.now()`: milliseconds since the Unix epoch.
     fn now_ms(&self) -> i64;
 }
 
-/// The system wall clock.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemClock;
 
@@ -27,7 +21,6 @@ impl Clock for SystemClock {
     }
 }
 
-/// A clock that reads one value until a test moves it.
 #[derive(Debug, Default)]
 pub struct ManualClock(Cell<i64>);
 
@@ -36,12 +29,10 @@ impl ManualClock {
         ManualClock(Cell::new(now_ms))
     }
 
-    /// Moves the clock to `now_ms`.
     pub fn set(&self, now_ms: i64) {
         self.0.set(now_ms);
     }
 
-    /// Moves the clock forward by `milliseconds`.
     pub fn advance(&self, milliseconds: i64) {
         self.0.set(self.0.get() + milliseconds);
     }
@@ -65,8 +56,6 @@ impl<T: Clock + ?Sized> Clock for Rc<T> {
     }
 }
 
-/// `new Date(epochMs).toISOString()` was called on a time outside the range a
-/// `Date` holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidTimeValue;
 
@@ -78,10 +67,7 @@ impl fmt::Display for InvalidTimeValue {
 
 impl std::error::Error for InvalidTimeValue {}
 
-/// `Date.prototype.toISOString()`: `YYYY-MM-DDTHH:mm:ss.sssZ` with exactly
-/// three fractional digits.
 pub fn to_iso_string(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
-    // A Date holds ±8.64e15 milliseconds.
     if epoch_ms.unsigned_abs() > 8_640_000_000_000_000 {
         return Err(InvalidTimeValue);
     }
@@ -97,7 +83,6 @@ pub fn to_iso_string(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
     if (0..=9999).contains(&year) {
         text.push_str(&format!("{year:04}"));
     } else {
-        // Years beyond four digits carry a sign and six digits.
         let sign = if year < 0 { '-' } else { '+' };
         text.push_str(&format!("{sign}{:06}", year.unsigned_abs()));
     }
@@ -107,9 +92,7 @@ pub fn to_iso_string(epoch_ms: i64) -> Result<String, InvalidTimeValue> {
     Ok(text)
 }
 
-/// Splits a day count since the Unix epoch into a proleptic Gregorian date.
 pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    // Howard Hinnant's `civil_from_days`.
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let day_of_era = z - era * 146_097;
@@ -128,12 +111,9 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 thread_local! {
-    /// Where `performance.now()` starts on this thread.
-    static TIME_ORIGIN: Cell<Option<(tokio::time::Instant, SystemTime)>> = const { Cell::new(None) };
+        static TIME_ORIGIN: Cell<Option<(tokio::time::Instant, SystemTime)>> = const { Cell::new(None) };
 }
 
-/// `performance.now()`: milliseconds on the monotonic clock the tokio timers
-/// of the calling thread use, so a paused test clock moves it too.
 pub fn performance_now_ms() -> f64 {
     let now = tokio::time::Instant::now();
     TIME_ORIGIN.with(|origin| {
@@ -146,8 +126,6 @@ pub fn performance_now_ms() -> f64 {
     })
 }
 
-/// `performance.timeOrigin`: the wall clock, in milliseconds since the Unix
-/// epoch, at the moment `performance.now()` was zero.
 pub fn performance_time_origin_ms() -> f64 {
     let now = tokio::time::Instant::now();
     TIME_ORIGIN.with(|origin| {

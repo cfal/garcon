@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/shared/history-loader-utils.ts`.
-
 use std::io;
 
 use futures::{
@@ -30,9 +28,6 @@ pub struct JsonlLineReadOptions {
     pub signal: Option<CancellationToken>,
 }
 
-/// Reads the lines of a JSONL file one at a time, in 64 KiB chunks, with the
-/// byte offset and number of each. A line is decoded once it is whole, so a
-/// record longer than a chunk survives it.
 pub fn read_jsonl_line_entries(
     file_path: &str,
     options: JsonlLineReadOptions,
@@ -59,14 +54,12 @@ pub fn read_jsonl_line_entries(
     .boxed_local()
 }
 
-// Where the scan stands in a file.
 struct Scan {
     file: tokio::fs::File,
     options: JsonlLineReadOptions,
     position: u64,
     line_start_byte_offset: u64,
     line_number: u64,
-    // The start of the line being assembled, from the chunks read before this one.
     pending: Vec<u8>,
     chunk: Vec<u8>,
     segment_start: usize,
@@ -83,7 +76,6 @@ async fn next_entry(mut scan: Scan) -> ExecutorResult<Option<(JsonlLineEntry, Sc
         if let Some(entry) = scan.completed_line()? {
             return Ok(Some((entry, scan)));
         }
-        // What is left of the chunk holds no line break: it starts the next line.
         let rest = &scan.chunk[scan.segment_start..];
         let length = scan.pending.len() + rest.len();
         scan.assert_line_length(length as u64)?;
@@ -103,7 +95,6 @@ async fn next_entry(mut scan: Scan) -> ExecutorResult<Option<(JsonlLineEntry, Sc
             .options
             .max_read_bytes
             .map_or(u64::MAX, |limit| limit.saturating_sub(scan.position));
-        // At the limit a one-byte read distinguishes EOF from a truncated record.
         let read_length = if remaining == 0 {
             1
         } else {
@@ -129,7 +120,6 @@ async fn next_entry(mut scan: Scan) -> ExecutorResult<Option<(JsonlLineEntry, Sc
         scan.chunk = scan.buffer[..bytes_read].to_vec();
         scan.segment_start = 0;
     }
-    // The last record may have lost its newline.
     if !scan.pending.is_empty() && !scan.options.complete_lines_only {
         let line = String::from_utf8_lossy(&scan.pending).into_owned();
         if !trim(&line).is_empty() || scan.options.include_empty_lines {
@@ -147,7 +137,6 @@ async fn next_entry(mut scan: Scan) -> ExecutorResult<Option<(JsonlLineEntry, Sc
 }
 
 impl Scan {
-    // The next complete line of the chunk, when it holds one.
     fn completed_line(&mut self) -> ExecutorResult<Option<JsonlLineEntry>> {
         while let Some(newline) = memchr::memchr(b'\n', &self.chunk[self.segment_start..]) {
             let index = self.segment_start + newline;
@@ -292,7 +281,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_record_survives_the_chunk_boundary() {
-        // The two bytes of `é` straddle the 64 KiB boundary, and the second record is longer than a chunk.
         let long = format!("{}\n", "x".repeat(READ_BUFFER_BYTES as usize * 2));
         let mut text = "a".repeat(READ_BUFFER_BYTES as usize - 1);
         text.push('é');

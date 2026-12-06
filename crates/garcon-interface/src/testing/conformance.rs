@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/interface/src/testing/conformance.ts`.
-
 use std::collections::HashSet;
 
 use garcon_contract::agent_integration::AgentSettingsEnvelope;
@@ -122,7 +120,6 @@ fn same_settings(left: &AgentSettingsEnvelope, right: &AgentSettingsEnvelope) ->
 fn same_json(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => {
-            // isDeepStrictEqual distinguishes positive and negative zero.
             left.as_f64().map(f64::to_bits) == right.as_f64().map(f64::to_bits)
         }
         (Value::Array(left), Value::Array(right)) => {

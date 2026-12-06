@@ -1,5 +1,3 @@
-//! Ports `legacy/server/runtime/git/push-branch.ts`.
-
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexSet;
 

@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-models.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     ffi::OsStr,
@@ -65,8 +63,6 @@ fn is_table_header(line: &str) -> bool {
             .eq(TABLE_COLUMNS)
 }
 
-// The metadata command works before a model is selected and reports config errors even on exit 0.
-// https://github.com/earendil-works/pi/blob/b4afdddf44e059c67ccf5097e5317d913521b470/packages/coding-agent/src/cli/list-models.ts#L29-L115
 pub fn parse_pi_model_listing(
     stdout: &str,
     stderr: &str,
@@ -83,8 +79,6 @@ pub fn parse_pi_model_listing(
         && trim_end(provider_help).ends_with("providers.md")
         && trim_end(model_help).ends_with("models.md")
     {
-        // Pi can repeat the login guidance as a startup warning.
-        // https://github.com/earendil-works/pi/blob/faac585884ae2c013a6b1400f3e9e77f10b34bac/packages/coding-agent/src/main.ts#L927-L973
         let diagnostics = stderr.replace("\r\n", "\n");
         let diagnostics = trim(&diagnostics);
         if !diagnostics.is_empty()
@@ -181,7 +175,6 @@ pub async fn get_pi_available_models(
     };
     stop_discovery_process(&mut child, pid, &stopped).await?;
     if output_limit_reached.get() {
-        // Bun's maxBuffer kills the process and reports its exit, not a pipe error.
         check_signal(Some(signal))?;
         return Err(discovery_exit_error(exit_code(child.wait().await?)));
     }

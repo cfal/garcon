@@ -1,5 +1,3 @@
-//! Ports `agents/antigravity/run-single-query.ts`.
-
 use std::rc::Rc;
 
 use async_trait::async_trait;

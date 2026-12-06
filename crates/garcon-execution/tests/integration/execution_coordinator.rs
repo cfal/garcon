@@ -726,7 +726,6 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
     let first = identity("first");
     match scenario {
         "provider" => {
-            // Exercise both trait facets with provider-only ownership.
             values.push(json!(ChatExecutionCommands::owns_execution(
                 execution.as_ref(),
                 CHAT
@@ -960,7 +959,6 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             values.push(json!(execution.abort_for_shutdown(CHAT).await?));
         }
         "deletion" => {
-            // Queue deletion, not the token's drop, ends this snapshot.
             let _snapshot = execution.reserve_transcript_snapshot(CHAT)?;
             execution
                 .create_chat_queue_entry(CHAT, "queued".into(), None)
@@ -1808,7 +1806,6 @@ async fn queued_pre_run_failure_cannot_follow_stop_or_a_committed_terminal() {
                                         .any(|event| event[0] == "stopped" && event[3] == run)
                                 );
                             } else {
-                                // The ledger marks the terminal before lifecycle retires the attempt.
                                 execution.mark_run_terminal_committed(CHAT, &run);
                             }
                             ports.commit_dispatch_released.notify_one();
@@ -3225,7 +3222,6 @@ async fn an_explicitly_released_snapshot_resumes_a_pending_drain_once() {
                 .await
                 .unwrap();
             execution.trigger_drain(CHAT).await.unwrap();
-            // A holder's ordinary error path still releases explicitly, as the original's finally does.
             let (released, settled) = within(async {
                 tokio::join!(
                     commands.release_transcript_snapshot(&snapshot),

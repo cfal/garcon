@@ -13,8 +13,6 @@ use super::{LOGGER, TranscriptLedgerStore, is_chat_directory_name, validate_chat
 const TRASH_DIRECTORY: &str = ".trash";
 
 impl TranscriptLedgerStore {
-    /// Runs at startup before chat mutations are admitted. `None` means the
-    /// registry did not load from disk, not that it loaded an empty chat list.
     pub async fn remove_unregistered_chat_directories(
         &self,
         registered_chat_ids: Option<&HashSet<String>>,
@@ -62,14 +60,12 @@ impl TranscriptLedgerStore {
             Ok(removed)
         }
         .await;
-        // One blocking sweep also picks up directories left by an interrupted deletion.
         let pending = self.trash_removals.token();
         let sweep = tokio::task::spawn_blocking(move || {
             let _pending = pending;
             sweep_trash(&root.join(TRASH_DIRECTORY));
         });
         if result.is_err() {
-            // The caller cannot retain the store when startup fails here.
             let _ = sweep.await;
         }
         result
@@ -145,7 +141,6 @@ fn remove_deleted(path: &Path) {
 
 #[cfg(test)]
 pub(super) fn probe_removal_warning(root: &Path) {
-    // The filesystem rejects this component before permissions can affect the outcome.
     remove_deleted(&root.join(format!("synthetic-private-target-{}", "x".repeat(512))));
 }
 

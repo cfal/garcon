@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/routes/chat-parent.ts`.
-
 use std::rc::Rc;
 
 use garcon_chats::chat_parent_mutation_service::ChatParentMutationService;

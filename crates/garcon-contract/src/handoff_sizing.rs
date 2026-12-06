@@ -1,5 +1,3 @@
-//! Ports contract/handoff-sizing.ts.
-
 use garcon_js::is_safe_integer;
 use serde_json::Value;
 

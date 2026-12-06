@@ -1,9 +1,3 @@
-//! Ports `contract/agent-integration.ts`.
-//!
-//! Known difference: parsing `{"__proto__":{"ownerId":"__proto__","schemaVersion":1,"values":{}}}`
-//! as settings by ID replaces the original object's prototype and writes
-//! `{}` to JSON. The Rust map retains the key.
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,13 +7,11 @@ use garcon_js::{Number, array_index, is_safe_integer, json::Opaque};
 use crate::api_providers::ApiProtocol;
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 
-/// What an integration declares about itself.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDescriptor {
     pub id: String,
     pub label: String,
-    /// The name of the integration's icon, or `None` when it has none.
     pub icon: Option<String>,
     pub supported_permission_modes: Vec<PermissionMode>,
     pub supported_thinking_modes: Vec<ThinkingMode>,
@@ -30,7 +22,6 @@ pub struct AgentDescriptor {
     pub configuration: Vec<AgentConfigurationDescriptor>,
 }
 
-/// A setting an integration reads from where it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigurationDescriptor {
@@ -39,14 +30,12 @@ pub struct AgentConfigurationDescriptor {
     pub description: String,
 }
 
-/// Where an integration reads a setting from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AgentConfigurationSource {
     #[serde(rename = "environment")]
     Environment,
 }
 
-/// The settings a chat holds for one agent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSettingsEnvelope {
@@ -55,7 +44,6 @@ pub struct AgentSettingsEnvelope {
     pub values: Opaque,
 }
 
-/// The label keys a setting can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSettingLabelKey {
@@ -80,7 +68,6 @@ pub const AGENT_SETTING_LABEL_KEYS: &[AgentSettingLabelKey] = &[
     AgentSettingLabelKey::Speed,
 ];
 
-/// The label keys an option can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentSettingOptionLabelKey {
@@ -105,7 +92,6 @@ pub const AGENT_SETTING_OPTION_LABEL_KEYS: &[AgentSettingOptionLabelKey] = &[
     AgentSettingOptionLabelKey::Disabled,
 ];
 
-/// The description keys an option can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSettingOptionDescriptionKey {
@@ -130,7 +116,6 @@ pub const AGENT_SETTING_OPTION_DESCRIPTION_KEYS: &[AgentSettingOptionDescription
     AgentSettingOptionDescriptionKey::ThinkingDisabled,
 ];
 
-/// One value an enum setting can take.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentOption {
@@ -144,7 +129,6 @@ pub struct AgentOption {
     pub description_key: Option<AgentSettingOptionDescriptionKey>,
 }
 
-/// A setting an integration exposes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSettingDescriptor {
@@ -156,7 +140,6 @@ pub struct AgentSettingDescriptor {
     pub kind: AgentSettingKind,
 }
 
-/// What a setting holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -179,7 +162,6 @@ pub enum AgentSettingKind {
     },
 }
 
-/// Whether `value` is the label key of a setting.
 pub fn is_agent_setting_label_key(value: &Value) -> Option<AgentSettingLabelKey> {
     let text = value.as_str()?;
     AGENT_SETTING_LABEL_KEYS
@@ -188,7 +170,6 @@ pub fn is_agent_setting_label_key(value: &Value) -> Option<AgentSettingLabelKey>
         .find(|key| key.as_str() == text)
 }
 
-/// Whether `value` is the label key of an option.
 pub fn is_agent_setting_option_label_key(value: &Value) -> Option<AgentSettingOptionLabelKey> {
     let text = value.as_str()?;
     AGENT_SETTING_OPTION_LABEL_KEYS
@@ -197,7 +178,6 @@ pub fn is_agent_setting_option_label_key(value: &Value) -> Option<AgentSettingOp
         .find(|key| key.as_str() == text)
 }
 
-/// Whether `value` is the description key of an option.
 pub fn is_agent_setting_option_description_key(
     value: &Value,
 ) -> Option<AgentSettingOptionDescriptionKey> {
@@ -208,7 +188,6 @@ pub fn is_agent_setting_option_description_key(
         .find(|key| key.as_str() == text)
 }
 
-/// What an executor reports about an integration and its settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCatalogDescriptor {
@@ -216,16 +195,12 @@ pub struct AgentCatalogDescriptor {
     pub settings: Vec<AgentSettingDescriptor>,
 }
 
-// A JSON number the original checks with `Number.isSafeInteger`, which a
-// JSON `1.0` passes.
 fn safe_integer(value: &Value) -> Option<i64> {
     garcon_js::json::as_number(value)
         .filter(|number| is_safe_integer(*number))
         .map(|number| number as i64)
 }
 
-/// Reads the settings a chat holds for one agent, or `None` when they are
-/// not shaped as the original expects.
 pub fn parse_agent_settings_envelope(value: &Value) -> Option<AgentSettingsEnvelope> {
     let envelope = value.as_object()?;
     let owner_id = envelope
@@ -234,7 +209,6 @@ pub fn parse_agent_settings_envelope(value: &Value) -> Option<AgentSettingsEnvel
         .filter(|owner_id| !owner_id.is_empty())?;
     let schema_version =
         safe_integer(envelope.get("schemaVersion")?).filter(|version| *version >= 1)?;
-    // `values` must hold JSON only, which a parsed value always does.
     let values = envelope.get("values")?;
     values.as_object()?;
     Some(AgentSettingsEnvelope {
@@ -244,9 +218,6 @@ pub fn parse_agent_settings_envelope(value: &Value) -> Option<AgentSettingsEnvel
     })
 }
 
-/// Reads the settings each agent of a chat holds, by agent ID, or `None`
-/// when one is not shaped as the original expects or belongs to another
-/// owner than its key says.
 pub fn parse_agent_settings_by_id(
     value: &Value,
 ) -> Option<IndexMap<String, AgentSettingsEnvelope>> {
@@ -288,15 +259,12 @@ mod tests {
                 values: Opaque::from_value(json!({ "a": [1, "x"] })),
             })
         );
-        // A JSON `1.0` is the safe integer 1, as the original reads it.
         assert_eq!(
             parse_agent_settings_envelope(
                 &json!({ "ownerId": "c", "schemaVersion": 1.0, "values": {} })
             ),
             Some(envelope("c", 1))
         );
-        // The schema version is read first, so a broken one is reported
-        // before the values are looked at.
         for (value, because) in [
             (json!(null), "no record"),
             (json!([]), "no record"),
@@ -354,15 +322,12 @@ mod tests {
                 "{because}: {value}"
             );
         }
-        // Other fields are left alone.
         assert_eq!(
             parse_agent_settings_envelope(
                 &json!({ "ownerId": "c", "schemaVersion": 1, "values": {}, "extra": true })
             ),
             Some(envelope("c", 1))
         );
-        // A value that is not JSON cannot arrive here, so `values` is only
-        // checked to be an object.
         let values = json!({ "n": 1.5, "deep": [null, true, { "s": "x" }] });
         let parsed = parse_agent_settings_envelope(&json!({
             "ownerId": "c",
@@ -427,14 +392,12 @@ mod tests {
             ]
         );
         assert_eq!(parse_agent_settings_by_id(&json!({})).unwrap().len(), 0);
-        // An owner that is not the agent's own key rejects the whole record.
         assert_eq!(
             parse_agent_settings_by_id(
                 &json!({ "claude": { "ownerId": "codex", "schemaVersion": 1, "values": {} } })
             ),
             None
         );
-        // One broken envelope rejects the whole record, whichever comes first.
         assert_eq!(
             parse_agent_settings_by_id(&json!({
                 "claude": { "ownerId": "claude", "schemaVersion": 1, "values": {} },
@@ -506,7 +469,6 @@ mod tests {
                 "{value}"
             );
         }
-        // Each list holds only its own keys.
         assert!(is_agent_setting_label_key(&json!("automatic")).is_none());
         assert!(is_agent_setting_option_label_key(&json!("thinking")).is_none());
         assert!(is_agent_setting_option_description_key(&json!("enabled")).is_none());
@@ -547,8 +509,6 @@ mod tests {
             "{:?}",
             catalog.settings[1]
         );
-        // A number is written as JavaScript writes it, and an absent optional
-        // property stays absent.
         assert_eq!(
             serde_json::to_string(&catalog).unwrap(),
             [
@@ -564,8 +524,6 @@ mod tests {
             ]
             .concat()
         );
-        // A descriptor of no known kind, or a setting source other than the
-        // environment, is not read.
         assert!(
             serde_json::from_value::<AgentSettingDescriptor>(
                 json!({ "key": "k", "label": "l", "type": "color" })

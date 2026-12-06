@@ -431,7 +431,6 @@ async fn a_panic_after_a_retirement_check_settles_does_not_stop_later_ticks() {
             let mut endpoint = ScriptedEndpoint::new();
             let idle = IdleRuntime::start(&[&endpoint], None, 5000);
             refresh_model(&idle.runtime, &mut endpoint, "model-a").await;
-            // Held through both ticks: it fires once, after the first check settles.
             let _fault = test_fault::arm_once("opencode.idle_retirement.settled");
             idle.check_at(10_000).await;
             assert_eq!(endpoint.instance.closed.get(), 0);

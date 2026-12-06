@@ -1,9 +1,6 @@
-//! Ports `contract/chat-modes.ts`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The permission mode a chat runs an agent in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
@@ -36,7 +33,6 @@ pub const PERMISSION_MODE_VALUES: &[PermissionMode] = &[
 
 pub const DEFAULT_PERMISSION_MODE: PermissionMode = PermissionMode::Default;
 
-/// How much an agent thinks before it answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThinkingMode {
@@ -75,8 +71,6 @@ pub const THINKING_MODE_VALUES: &[ThinkingMode] = &[
 
 pub const DEFAULT_THINKING_MODE: ThinkingMode = ThinkingMode::None;
 
-// Pre-effort-label values persisted by older chats and settings. Accepted on
-// normalization so stored data keeps working.
 fn legacy_thinking_mode_alias(value: &str) -> Option<ThinkingMode> {
     Some(match value {
         "think" => ThinkingMode::Low,
@@ -87,7 +81,6 @@ fn legacy_thinking_mode_alias(value: &str) -> Option<ThinkingMode> {
     })
 }
 
-/// How the Claude agent decides whether to think.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClaudeThinkingMode {
@@ -102,7 +95,6 @@ pub const CLAUDE_THINKING_MODE_VALUES: &[ClaudeThinkingMode] = &[
     ClaudeThinkingMode::Off,
 ];
 
-/// Whether `value` names a permission mode.
 pub fn is_permission_mode(value: &Value) -> Option<PermissionMode> {
     let text = value.as_str()?;
     PERMISSION_MODE_VALUES
@@ -111,7 +103,6 @@ pub fn is_permission_mode(value: &Value) -> Option<PermissionMode> {
         .find(|mode| mode.as_str() == text)
 }
 
-/// Whether `value` names a thinking mode.
 pub fn is_thinking_mode(value: &Value) -> Option<ThinkingMode> {
     let text = value.as_str()?;
     THINKING_MODE_VALUES
@@ -120,22 +111,17 @@ pub fn is_thinking_mode(value: &Value) -> Option<ThinkingMode> {
         .find(|mode| mode.as_str() == text)
 }
 
-/// The permission mode `value` names, or `fallback` when it names none.
 pub fn normalize_permission_mode(value: &Value, fallback: PermissionMode) -> PermissionMode {
     is_permission_mode(value).unwrap_or(fallback)
 }
 
-/// The thinking mode `value` names, also through a legacy alias, or `None`
-/// for anything else.
 pub fn coerce_thinking_mode(value: &Value) -> Option<ThinkingMode> {
     if let Some(mode) = is_thinking_mode(value) {
         return Some(mode);
     }
-    // A name every object has is not a legacy alias.
     value.as_str().and_then(legacy_thinking_mode_alias)
 }
 
-/// The thinking mode `value` names, or `fallback` when it names none.
 pub fn normalize_thinking_mode(value: &Value, fallback: ThinkingMode) -> ThinkingMode {
     coerce_thinking_mode(value).unwrap_or(fallback)
 }
@@ -285,7 +271,6 @@ mod tests {
             assert!(is_thinking_mode(&value).is_none(), "{value}");
             assert!(coerce_thinking_mode(&value).is_none(), "{value}");
         }
-        // The comparison is exact: a padded name is no name.
         assert_eq!(
             normalize_permission_mode(&json!(" plan "), PermissionMode::Default),
             PermissionMode::Default

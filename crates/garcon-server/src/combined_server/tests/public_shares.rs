@@ -67,7 +67,6 @@ async fn live(
         let root = tempfile::tempdir().unwrap();
         let mut config = config(root.path());
         config.auth_disabled = true;
-        // The original representation assertions run below the compression wrapper.
         config.http_compression_enabled = false;
         config.trust_proxy_enabled = trust_proxy;
         config.public_url = Some("https://example.invalid/".into());

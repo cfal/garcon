@@ -1,5 +1,3 @@
-//! Browser socket admission, auth publication fences, and the session loop.
-
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::poll_fn;
@@ -36,7 +34,6 @@ use super::{
     BroadcastTopic, CHAT_TOPIC, chat_session_state::BrowserChatServices, primary::PrimaryHandler,
 };
 
-// Bun applies the shared listener's Noise ceiling first, then the browser limit.
 const SHARED_MESSAGE_FLOOR: usize = 65_535;
 const SHARED_WRITE_BUDGET_FLOOR: usize = 32 * 1024 * 1024;
 const MESSAGE_TOO_LARGE: BrowserClose = BrowserClose {
@@ -65,8 +62,6 @@ impl BrowserSocketLimits {
         idle: Number,
         backpressure: Number,
     ) -> Result<Self, &'static str> {
-        // Bun.serve takes JSC's signed 52-bit integers, then narrows the
-        // shared listener options to u32, u16 and u32, respectively.
         fn bun_integer(value: f64) -> bool {
             value.fract() == 0.0 && (0.0..(1_u64 << 51) as f64).contains(&value)
         }
@@ -146,7 +141,6 @@ pub struct BrowserSockets {
     tasks: TaskTracker,
     unsubscribe: RefCell<Option<Subscription>>,
     logger: ScopedLogger,
-    // The original reports a failed message through the server's logger.
     server_logger: Rc<ScopedLogger>,
 }
 
@@ -366,8 +360,6 @@ impl BrowserSockets {
                     }
                     test_fault::maybe_panic("ws.primary.session");
                     self.dispatch_message(peer, frame.into_payload());
-                    // Bun checkpoints after each message callback, even within a read.
-                    // One local hop lets queued work run, but cannot drain arbitrary chains.
                     microtask_hop().await;
                 }
                 _ => {}
@@ -388,7 +380,6 @@ impl BrowserSockets {
                 peer.send(operation_failure());
             }
         });
-        // Runs through ready awaits without blocking the socket on unsettled work.
         let pending = {
             let mut start = tokio::task::unconstrained(handler.as_mut());
             Pin::new(&mut start)
@@ -400,7 +391,6 @@ impl BrowserSockets {
         }
     }
 
-    /// Closes browser peers immediately; joins their tasks when awaited.
     pub fn shutdown(&self) -> impl Future<Output = ()> + '_ {
         self.options.shutting_down.set(true);
         self.delivery.close();
@@ -414,9 +404,6 @@ impl BrowserSockets {
     }
 }
 
-/// Releases a browser session's peer and client slot, then runs its close
-/// cleanup, however the session ends: a panic or a dropped task releases them
-/// with an abnormal close.
 struct BrowserSessionGuard<'a> {
     sockets: &'a BrowserSockets,
     id: Uuid,
@@ -439,8 +426,6 @@ impl Drop for BrowserSessionGuard<'_> {
         };
         self.sockets.delivery.remove(self.id);
         let close = BrowserCloseDiagnostic::ended(None, 1006);
-        // The handler contains its own cleanup; a failure here can only come
-        // from its logging, which must not escape a drop.
         let _ = contain_sync("ws.primary.closed", || {
             self.sockets.primary.closed(&peer, close);
         });
@@ -449,7 +434,6 @@ impl Drop for BrowserSessionGuard<'_> {
 
 fn operation_failure() -> Bytes {
     let fault = SessionWsMessage::WsFault(WsFaultMessage::new("WebSocket operation failed".into()));
-    // INFALLIBLE: a fault is a fixed JSON object with a string field.
     Bytes::from(json::to_vec(&fault).expect("serializable WebSocket fault"))
 }
 
@@ -1021,7 +1005,6 @@ mod tests {
                 .await
                 .expect("compressed primary frame");
         assert_eq!(opcode, 0xc1);
-        // RFC 7692 omits the empty block at the end of a compressed message.
         payload.extend_from_slice(&[0, 0, 0xff, 0xff]);
         let mut decoded = Vec::with_capacity(expected.len() + 1);
         flate2::Decompress::new(false)
@@ -1099,8 +1082,6 @@ mod tests {
 
     #[tokio::test]
     async fn shared_listener_preserves_large_noise_messages_and_separates_primary_delivery() {
-        // Ends a hung run. A 16 MiB Noise round trip in an unoptimized build
-        // beside every other test took longer than the 15 s first given here.
         const HANG_GUARD: Duration = Duration::from_secs(120);
         use tokio::io::AsyncWriteExt;
 
@@ -1173,9 +1154,6 @@ mod tests {
                 worker_session.send(payload.clone()).unwrap();
                 let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
                 assert_ne!(fixture.sockets.publish(CHAT_TOPIC, &broadcast), 0);
-                // The broadcast is on the wire before this task yields again, so
-                // neither end of the Noise message may finish first. Both are polled
-                // ahead of it, so a lost race fails instead of winning a coin flip.
                 let returned = tokio::time::timeout(HANG_GUARD, receive.recv());
                 tokio::pin!(returned);
                 let frame = tokio::select! {
@@ -1352,7 +1330,6 @@ mod tests {
             .await;
     }
 
-    /// A socket whose writes wait until the test opens them.
     struct GatedSocket {
         socket: tokio::io::DuplexStream,
         open: Rc<Cell<bool>>,
@@ -1468,7 +1445,6 @@ mod tests {
                 });
                 let (mut reader, mut writer) = tokio::io::split(client);
 
-                // Chat is open before the socket loop can dispatch a message.
                 let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
                 let subscribed = tokio::time::timeout(Duration::from_secs(3), async {
                     while fixture.sockets.publish(CHAT_TOPIC, &broadcast) == 0 {
@@ -1486,7 +1462,6 @@ mod tests {
                 );
 
                 tokio::time::timeout(Duration::from_secs(3), async {
-                    // The socket's first message opens a terminal.
                     let attach = format!(
                         r#"{{"type":"terminal-attach","terminalId":"{terminal}","attachmentId":"browser","attachmentEpoch":"epoch","clientId":"browser","afterSequence":0,"intent":"restore"}}"#
                     );
@@ -1500,7 +1475,6 @@ mod tests {
                         garcon_js::json::parse(&String::from_utf8(attached).unwrap()).unwrap();
                     assert_eq!(attached["type"], "terminal-attached");
 
-                    // Output the socket cannot take yet waits for its drain.
                     open.set(false);
                     for data in ["blocked", "queued"] {
                         let input = format!(
@@ -1663,7 +1637,6 @@ mod tests {
                 buf: &mut tokio::io::ReadBuf<'_>,
             ) -> Poll<std::io::Result<()>> {
                 if let Some(poller) = self.poller.take() {
-                    // Only the outer runtime, not a local hop, can release the other socket.
                     tokio::spawn(async move { poller.send(()).unwrap() });
                 }
                 if let Some(bytes) = self.chunks.next() {
@@ -2172,7 +2145,6 @@ mod tests {
                         .unwrap();
                         assert_eq!(server_frame(&mut client).await, expected);
                     } else {
-                        // Isolates message admission from the proactive retirement callback.
                         drop(fixture.sockets.unsubscribe.borrow_mut().take());
                         let headers = format!("{HANDSHAKE}Authorization: Bearer {token}\r\n");
                         let (mut stream, head) =

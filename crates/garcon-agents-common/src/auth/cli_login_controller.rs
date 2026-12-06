@@ -317,7 +317,6 @@ impl CliLoginController {
         }
         .await;
         if written.is_err() {
-            // A partial write cannot safely be retried against the same process.
             self.0
                 .finish(&session, Err(SESSION_FAILED_ERROR.to_owned()));
             let _ = session.kill();
@@ -329,7 +328,6 @@ impl CliLoginController {
         })
     }
 
-    /// Signals the active login immediately, then waits for observable exits.
     pub fn stop(&self) -> impl IntoFuture<Output = Result<(), UnconfirmedProcessExit>> + '_ {
         self.0.processes.close();
         if let Some(active) = self.0.active.take() {
@@ -563,7 +561,6 @@ impl Inner {
             {
                 Ok(exit_code) => {
                     let _ = drained.await;
-                    // Initial URL delivery and pipe end precede the exit callback.
                     let _ = initial_processed.await;
                     if let Some(inner) = weak.upgrade() {
                         inner.finish_from_exit(&exit_session, exit_code);
@@ -703,16 +700,11 @@ impl garcon_base::errors::DiagnosticError for CliLoginSessionError {
     }
 }
 
-static ANSI: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The static expression is valid ECMAScript syntax.
-    Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI sequence")
-});
-static LOGIN_URL: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The static expression is valid ECMAScript syntax.
-    Regex::new(r"https://\S+").expect("HTTPS address")
-});
+static ANSI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI sequence"));
+static LOGIN_URL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"https://\S+").expect("HTTPS address"));
 static DEVICE_CODE: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: The static expression is valid ECMAScript syntax.
     Regex::with_flags(r"^\s+([A-Z0-9]+-[A-Z0-9]+)\s*$", "m").expect("device authorization code")
 });
 
@@ -850,7 +842,6 @@ fn spawn_login_process(
             child.pid.take();
             observed.send_replace(Some(result.as_ref().map(|_| ()).map_err(|_| ())));
             if result.is_err() {
-                // The login observer reports the failure after the pending signal attempt.
                 let _ = fence.drain().await;
             }
             let status = result?;

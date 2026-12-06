@@ -1,5 +1,3 @@
-//! Ports `contract/runtime-shell.ts`.
-
 use crate::base_path::{InvalidBasePath, parse_base_path};
 
 pub const RUNTIME_BASE_PATH_TOKEN: &str = "__GARCON_RUNTIME_BASE_PATH__";

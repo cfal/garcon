@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/cli-updates/cli-update-service.ts`.
-
 use std::rc::Rc;
 
 use futures::future::join_all;

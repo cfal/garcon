@@ -1,5 +1,3 @@
-//! Native counterpart to legacy/server/remote/__tests__/integration-conformance.test.ts.
-
 use std::{path::Path, rc::Rc};
 
 use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};

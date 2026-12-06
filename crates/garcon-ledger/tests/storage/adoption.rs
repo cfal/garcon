@@ -428,7 +428,6 @@ async fn native(root: &Path, read: bool) -> String {
     serde_json::to_string(&json!({ "view": view, "stored": stored, "session": session })).unwrap()
 }
 
-// TLV5-ADOPT.03, TLV5-ADOPT.09, TLV5-CHAT-ID-DISCOVERY.03
 #[tokio::test]
 async fn tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_runtimes() {
     let original = tempfile::tempdir().unwrap();
@@ -439,7 +438,6 @@ async fn tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_run
     assert_eq!(bun(port.path(), "read"), expected);
 }
 
-// TLV5-ADOPT.01, TLV5-ADOPT.02, TLV5-ADOPT.04, TLV5-ADOPT.10
 #[tokio::test]
 async fn tlv5_adopt_02_04_10_a_failed_source_is_retryable_and_quarantine_skips_the_prefix() {
     let root = tempfile::tempdir().unwrap();
@@ -633,7 +631,6 @@ async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check
         if f.registry.lookups.get() < 3 {
             return Poll::Pending;
         }
-        // The final ownership check has returned and the first bounded seed batch is durable.
         assert_eq!(f.registry.lookups.get(), 3);
         let db = rusqlite::Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
         let staged: i64 = db.query_row("SELECT count(*) FROM transcript_rows r INNER JOIN transcript_views v USING(view_id) WHERE v.status = 'staging'", [], |row| row.get(0)).unwrap();

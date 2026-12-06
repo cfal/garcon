@@ -1,5 +1,3 @@
-//! Ports the package's `test/` directory.
-
 mod adapters;
 mod connection;
 mod crypto;

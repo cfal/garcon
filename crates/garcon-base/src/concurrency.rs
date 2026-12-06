@@ -1,5 +1,3 @@
-//! Bounded admission that waits for admitted work to settle after failure.
-
 use std::future::Future;
 
 use futures::{StreamExt, stream::FuturesUnordered};
@@ -52,7 +50,6 @@ where
     if let Some(error) = failure {
         return Err(ConcurrencyError::Work(error));
     }
-    // INFALLIBLE: no worker failed, so each result slot was filled.
     Ok(results
         .into_iter()
         .map(|result| result.expect("settled worker"))

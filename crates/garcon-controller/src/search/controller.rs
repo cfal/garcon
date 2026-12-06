@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/search/controller.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},

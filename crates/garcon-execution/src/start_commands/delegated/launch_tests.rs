@@ -87,7 +87,6 @@ async fn delegated_failure_notice_waits_for_the_terminal_behind_starting_progres
                 Err(DomainError::new(code, DIAGNOSTIC, 422, false).into())
             }));
 
-            // Re-poll the rejected launch while both commit dispatches are held.
             assert!(futures::poll!(settlement.as_mut()).is_pending());
             assert_eq!(dispatched.get(), 0);
             let result = match futures::poll!(settlement.as_mut()) {

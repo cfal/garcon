@@ -87,7 +87,6 @@ async fn deleting_a_chat_without_a_ledger_directory_is_idempotent() {
 async fn deletion_reports_a_rename_failure_without_losing_the_ledger() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
-    // The ledger name fits, but the trash suffix makes the rename target exceed NAME_MAX.
     let chat = "a".repeat(255);
     initialize(&store, &chat, VIEW, &[terminal(RunOutcome::Finished)]);
 

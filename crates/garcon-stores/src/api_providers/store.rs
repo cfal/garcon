@@ -1,5 +1,3 @@
-//! Private provider records in the controller's configuration directory.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
@@ -44,7 +42,6 @@ pub struct StoredApiProvider {
     pub endpoints: Vec<StoredApiProviderEndpoint>,
     pub created_at: String,
     pub updated_at: String,
-    // The on-disk constructors put endpoints in different positions.
     created_here: bool,
 }
 

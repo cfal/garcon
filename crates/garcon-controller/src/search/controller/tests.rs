@@ -459,8 +459,6 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
         .await;
 }
 
-// What one append costs through the real workers: the ledger rows the controller
-// replays and the rows the derived index gains.
 #[derive(Debug, PartialEq, Eq)]
 struct AppendWork {
     rows_read: u64,
@@ -469,8 +467,6 @@ struct AppendWork {
     indexed_through: u64,
 }
 
-// The original's counters for the same prefixes and appends, from its real
-// controller, service and workers.
 fn original_append_work(prefixes: [u64; 2], appended: usize, rounds: usize) -> Value {
     let output = Command::new("bun")
         .arg("crates/garcon-controller/tests/oracles/search-append-work.ts")

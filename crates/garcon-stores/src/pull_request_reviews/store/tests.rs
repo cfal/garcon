@@ -112,7 +112,6 @@ fn keeps_closed_unresolved_posts_and_bounds_history_to_insertion_order() {
         run.id = format!("history-{index:03}");
         store.insert_run(&run).unwrap();
     }
-    // A failed scan keeps the last list and does not mark pull requests closed.
     let failed = PullRequestReviewScan {
         status: PullRequestReviewScanStatus::Failed,
         scanned_at: Some(AT.to_owned()),

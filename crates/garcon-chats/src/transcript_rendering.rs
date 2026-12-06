@@ -1,6 +1,3 @@
-//! Typed controller client for whole-transcript rendering. The controller
-//! moves stored rows into the worker and receives the encoded response bytes.
-
 use std::path::PathBuf;
 
 use garcon_base::task_worker::{TaskFailure, TaskWorker, TaskWorkerResult};

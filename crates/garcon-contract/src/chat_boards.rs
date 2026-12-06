@@ -1,5 +1,3 @@
-//! Ports `contract/chat-boards.ts`.
-
 use std::sync::LazyLock;
 
 use garcon_js::{is_safe_integer, trim};
@@ -139,7 +137,6 @@ pub const CHAT_BOARD_ERROR_CODES: ChatBoardErrorCodes = ChatBoardErrorCodes {
 };
 
 static UUID_V4_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the original uses the same literal regex.
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("the board UUID pattern compiles")
 });

@@ -70,7 +70,6 @@ pub(super) async fn abort_execution_on_shutdown(
     timeout: Duration,
     logger: &Rc<dyn Logger>,
 ) -> ExecutorResult<()> {
-    // The ledger's running snapshot does not require a Local integration roster.
     let chats: IndexSet<_> = reserved
         .into_iter()
         .chain(runtime.registry.get_running_chat_ids_snapshot())

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/__tests__/pull-request-reviews.test.ts`.
-
 use std::{
     fmt::Debug,
     path::Path,
@@ -809,13 +807,10 @@ async fn permission_timeout_stop(failure: StopAnswer) {
         start(&fixture.reviews).await;
         let run = start_review(&fixture, &repository.id, FIRST, "chat-1").await;
 
-        // Freeze only the timer exercise. SQLite replies must not let Tokio
-        // auto-advance, and the wall guard must not include open or shutdown.
         tokio::time::pause();
         let (done, pending) = std::sync::mpsc::channel();
         let mut clock_hold =
             tokio::task::spawn_blocking(move || pending.recv_timeout(Duration::from_secs(5)));
-        // Tokio rounds timer deadlines up to a millisecond from runtime start.
         let partial_tick = tick_origin.elapsed().subsec_nanos() % 1_000_000;
         if partial_tick != 0 {
             tokio::time::advance(Duration::from_nanos(u64::from(1_000_000 - partial_tick))).await;

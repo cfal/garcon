@@ -1,5 +1,3 @@
-//! Keeps mixed Rust and TypeScript executors on the same protocol until the lift.
-
 use garcon_link::limits::PRODUCER_RELAY_RETENTION_TARGET_BYTES;
 use garcon_link::rpc_protocol::EXECUTOR_PROTOCOL_REVISION;
 

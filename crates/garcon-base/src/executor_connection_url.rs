@@ -1,5 +1,3 @@
-//! Ports `legacy/server/remote/transport/connection-url.ts`.
-
 use std::io;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -47,7 +45,6 @@ pub fn parse_connection_url(value: &str) -> Result<ConnectionUrl, DomainError> {
         return Err(invalid_credential());
     }
     let Value::String(secret) = secret else {
-        // INFALLIBLE: the credential was constructed as a string.
         unreachable!();
     };
     url.set_fragment(None);

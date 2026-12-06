@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/history-loader.ts`.
-
 use std::io;
 
 use futures::TryStreamExt;
@@ -80,7 +78,6 @@ async fn read_factory_session_discovery_index(
     Ok(parsed)
 }
 
-// Scans the same files as Bun's glob: hidden entries and symlinks are not walked.
 async fn find_file_with_suffix(
     root: &str,
     suffix: &str,
@@ -547,8 +544,6 @@ mod tests {
                 let session_path = directory.path().join("session.jsonl");
                 std::fs::write(&session_path, synthetic_session()).unwrap();
 
-                // Charges one millisecond of step budget per clock read, so a step counts
-                // its work instead of timing scheduler or allocator pauses.
                 let clock = Rc::new(Cell::new(0.0));
                 let parked = Rc::new(RefCell::new(None::<Waker>));
                 let now = {
@@ -563,8 +558,6 @@ mod tests {
                         now
                     }
                 };
-                // Observes the charged work once per event-loop turn: it parks, the next
-                // clock read wakes it, and it runs when the loader lets the event loop turn.
                 let turn = Rc::new(Cell::new(0.0));
                 let longest_gap = Rc::new(Cell::new(0.0_f64));
                 let probe = tokio::task::spawn_local(std::future::poll_fn({
@@ -592,7 +585,6 @@ mod tests {
                 .await
                 .unwrap();
                 probe.abort();
-                // A final synchronous stretch ends before the probe runs again.
                 let longest_gap = longest_gap.get().max(clock.get() - turn.get());
                 let message = |index: usize| {
                     serde_json::to_value(&messages[index].value).unwrap()["content"].clone()
