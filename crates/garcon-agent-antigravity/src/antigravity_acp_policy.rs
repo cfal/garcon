@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::{
     config::{AntigravityConfig, child_environment, integration_error},
     model_effort::{
-        ModelTarget, closest_offered_effort, model_target, native_model_id, split_model_effort,
+        ModelTarget, closest_offered_effort, model_target, native_level, split_model_effort,
     },
 };
 
@@ -78,33 +78,21 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
             context.agent_default_model_id.as_deref(),
         )
     });
-    let apply_state = context.apply_state.clone();
-    let record_options = move |options: &Value| {
-        apply_state(AcpSessionStatePatch {
-            config_options: Some(options.clone()),
-            ..Default::default()
-        })
-    };
-    let selection = apply_model_selection(
+    let selected = apply_model_selection(
         &context.client,
         &context.session_id,
         context.models.as_ref(),
         context.config_options.as_ref(),
         model,
         context.request.thinking_mode,
-        &record_options,
+        context.apply_state.as_ref(),
     )
     .await?;
-    let config_options = selection.config_options.or(context.config_options);
-    (context.apply_state)(AcpSessionStatePatch {
-        models: selection.models,
-        config_options: config_options.clone(),
-    });
     let mode = antigravity_mode_for_permission_mode(context.request.permission_mode);
     let config_options = apply_mode(
         &context.client,
         &context.session_id,
-        config_options.as_ref(),
+        selected.or(context.config_options).as_ref(),
         mode,
     )
     .await?;
@@ -115,21 +103,36 @@ async fn configure_session(context: AcpSessionConfigurationContext<'_>) -> Execu
     Ok(())
 }
 
-fn offered_model<'a>(models: Option<&Value>, model: Option<&'a str>) -> Option<&'a str> {
-    let model = model.filter(|model| !model.is_empty())?;
-    if let Some(available) = models.and_then(|models| models.get("availableModels")) {
-        let available = available.as_array()?;
-        if !available.is_empty() && !contains_model(available, model) {
-            return None;
-        }
-    }
-    Some(model)
+fn available_model_ids(models: Option<&Value>) -> Vec<&str> {
+    models
+        .and_then(|models| models.get("availableModels"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("modelId").and_then(Value::as_str))
+        .collect()
 }
 
-fn contains_model(available: &[Value], model: &str) -> bool {
-    available
-        .iter()
-        .any(|entry| entry.get("modelId").and_then(Value::as_str) == Some(model))
+fn offered_model<'a>(models: Option<&Value>, model: Option<&'a str>) -> Option<&'a str> {
+    let model = model.filter(|model| !model.is_empty())?;
+    // A malformed list offers nothing; an empty or missing one offers any model.
+    if models
+        .and_then(|models| models.get("availableModels"))
+        .is_some_and(|available| !available.is_array())
+    {
+        return None;
+    }
+    let available = available_model_ids(models);
+    (available.is_empty() || available.contains(&model)).then_some(model)
+}
+
+fn with_current_model(models: Option<&Value>, model: &str) -> Value {
+    let mut updated = models
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    updated.insert("currentModelId".into(), Value::from(model));
+    updated.into()
 }
 
 pub(crate) async fn apply_model(
@@ -148,35 +151,22 @@ pub(crate) async fn apply_model(
     {
         return Ok(None);
     }
-    if let Some(available) = models
-        .and_then(|models| models.get("availableModels"))
-        .and_then(Value::as_array)
-        && !available.is_empty()
-        && !contains_model(available, model)
-    {
+    let available = available_model_ids(models);
+    if !available.is_empty() && !available.contains(&model) {
         return Err(integration_error(
             Code::PROVIDER_FAILURE,
             format!("Antigravity model {model} is not available for this account."),
         ));
     }
     client.set_session_model(session_id, model).await?;
-    let mut updated = models
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    updated.insert("currentModelId".into(), Value::from(model));
-    Ok(Some(updated.into()))
-}
-
-#[derive(Default)]
-pub(crate) struct ModelSelection {
-    pub models: Option<Value>,
-    pub config_options: Option<Value>,
+    Ok(Some(with_current_model(models, model)))
 }
 
 /// Selects the model family through the `model` config option and the thinking level
 /// through `thought_level`, clamped to the levels agy offers for that family. Sessions
 /// that do not advertise the family fall back to `session/set_model` with the native ID.
+/// Each confirmed write is recorded at once, so a later failure cannot leave the
+/// session recorded on the previous model. Returns the options after the writes.
 pub(crate) async fn apply_model_selection(
     client: &AcpClient,
     session_id: &str,
@@ -184,88 +174,79 @@ pub(crate) async fn apply_model_selection(
     config_options: Option<&Value>,
     model: Option<&str>,
     thinking_mode: ThinkingMode,
-    record_options: &dyn Fn(&Value),
-) -> ExecutorResult<ModelSelection> {
-    let current_model_id = models
-        .and_then(|models| models.get("currentModelId"))
-        .and_then(Value::as_str);
+    record: &dyn Fn(AcpSessionStatePatch),
+) -> ExecutorResult<Option<Value>> {
     let current_family = config_options
         .and_then(|options| find_config_option(options, MODEL_OPTION))
         .and_then(config_option_value)
-        .or_else(|| current_model_id.map(|id| split_model_effort(id).0));
+        .or_else(|| {
+            models
+                .and_then(|models| models.get("currentModelId"))
+                .and_then(Value::as_str)
+                .map(|id| split_model_effort(id).0)
+        });
     let model = model.filter(|model| !model.is_empty()).or_else(|| {
         (thinking_mode != ThinkingMode::None)
             .then_some(current_family)
             .flatten()
     });
     let Some(model) = model else {
-        return Ok(ModelSelection::default());
+        return Ok(None);
     };
     let target = model_target(model, thinking_mode);
-    if let Some(options) = config_options
-        && find_config_option(options, MODEL_OPTION)
+    let Some(options) = config_options.filter(|options| {
+        find_config_option(options, MODEL_OPTION)
             .is_some_and(|option| config_option_choices(option).contains(&target.family))
-    {
-        let options =
-            apply_family_and_effort(client, session_id, options, target, record_options).await?;
-        let applied = native_model_id(
-            find_config_option(&options, MODEL_OPTION)
-                .and_then(config_option_value)
-                .unwrap_or(target.family),
-            find_config_option(&options, THOUGHT_LEVEL_OPTION).and_then(config_option_value),
-        );
-        let mut updated = models
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        updated.insert("currentModelId".into(), Value::from(applied));
-        return Ok(ModelSelection {
-            models: Some(updated.into()),
-            config_options: Some(options),
-        });
-    }
-    let listed: Vec<&str> = models
-        .and_then(|models| models.get("availableModels"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.get("modelId").and_then(Value::as_str))
-        .collect();
-    let model_id = target.listed_model_id(&listed);
-    let models = apply_model(client, session_id, models, Some(&model_id)).await?;
-    Ok(ModelSelection {
-        models,
-        config_options: None,
-    })
-}
-
-async fn apply_family_and_effort(
-    client: &AcpClient,
-    session_id: &str,
-    options: &Value,
-    target: ModelTarget<'_>,
-    record_options: &dyn Fn(&Value),
-) -> ExecutorResult<Value> {
+    }) else {
+        let model_id = target.listed_model_id(&available_model_ids(models));
+        if let Some(models) = apply_model(client, session_id, models, Some(&model_id)).await? {
+            record(AcpSessionStatePatch {
+                models: Some(models),
+                ..Default::default()
+            });
+        }
+        return Ok(None);
+    };
     let mut options = options.clone();
     if find_config_option(&options, MODEL_OPTION).and_then(config_option_value)
         != Some(target.family)
     {
         options = set_confirmed_option(client, session_id, MODEL_OPTION, target.family).await?;
-        // A failed level write must not leave the session recorded on the previous family.
-        record_options(&options);
+        record_selection(record, models, &options, target.family);
     }
-    let Some(thought_level) = find_config_option(&options, THOUGHT_LEVEL_OPTION) else {
-        return Ok(options);
-    };
-    let offered = config_option_choices(thought_level);
-    let Some(level) = closest_offered_effort(target.requested_effort(), &offered) else {
-        return Ok(options);
-    };
-    if config_option_value(thought_level) == Some(level) {
-        return Ok(options);
+    let thought_level = find_config_option(&options, THOUGHT_LEVEL_OPTION);
+    let offered = thought_level
+        .map(config_option_choices)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(native_level);
+    if let Some(level) = closest_offered_effort(target.requested_effort(), offered)
+        && thought_level.and_then(config_option_value) != Some(level.as_str())
+    {
+        options =
+            set_confirmed_option(client, session_id, THOUGHT_LEVEL_OPTION, level.as_str()).await?;
+        record_selection(record, models, &options, target.family);
     }
-    let level = level.to_owned();
-    set_confirmed_option(client, session_id, THOUGHT_LEVEL_OPTION, &level).await
+    Ok(Some(options))
+}
+
+fn record_selection(
+    record: &dyn Fn(AcpSessionStatePatch),
+    models: Option<&Value>,
+    options: &Value,
+    family: &str,
+) {
+    let level = find_config_option(options, THOUGHT_LEVEL_OPTION)
+        .and_then(config_option_value)
+        .and_then(native_level);
+    let applied = ModelTarget {
+        family,
+        effort: level,
+    };
+    record(AcpSessionStatePatch {
+        models: Some(with_current_model(models, &applied.native_model_id())),
+        config_options: Some(options.clone()),
+    });
 }
 
 async fn set_confirmed_option(

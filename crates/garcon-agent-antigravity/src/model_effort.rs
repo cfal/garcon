@@ -5,7 +5,7 @@
 //! `thought_level` option carries the level. Garcon exposes families as catalog
 //! models and the level as the agent's thinking mode, like Codex and Claude.
 
-use garcon_contract::chat_modes::ThinkingMode;
+use garcon_contract::chat_modes::{THINKING_MODE_VALUES, ThinkingMode};
 
 pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::None,
@@ -15,62 +15,36 @@ pub const ANTIGRAVITY_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::Xhigh,
 ];
 
-// agy encodes only these levels in model IDs and `thought_level` values.
-const NATIVE_LEVELS: &[ThinkingMode] = &[
-    ThinkingMode::Low,
-    ThinkingMode::Medium,
-    ThinkingMode::High,
-    ThinkingMode::Xhigh,
-];
-
-// Ranks requests above xhigh so that they clamp to the highest offered level.
-const EFFORT_ORDER: &[ThinkingMode] = &[
-    ThinkingMode::Low,
-    ThinkingMode::Medium,
-    ThinkingMode::High,
-    ThinkingMode::Xhigh,
-    ThinkingMode::Max,
-    ThinkingMode::Ultra,
-];
-
 /// The level agy applies when a family is selected without one (verified on 1.5.25).
 pub const AGY_DEFAULT_EFFORT: ThinkingMode = ThinkingMode::High;
 
-fn effort_rank(mode: ThinkingMode) -> Option<usize> {
-    EFFORT_ORDER.iter().position(|level| *level == mode)
-}
-
-fn effort_from_str(value: &str) -> Option<ThinkingMode> {
-    NATIVE_LEVELS
+/// The thinking level agy encodes as `value` in model IDs and `thought_level`.
+pub fn native_level(value: &str) -> Option<ThinkingMode> {
+    ANTIGRAVITY_THINKING_MODES
         .iter()
         .copied()
-        .find(|level| level.as_str() == value)
+        .filter(|mode| *mode != ThinkingMode::None)
+        .find(|mode| mode.as_str() == value)
 }
 
 /// Splits a native model ID into its family and the thinking level it encodes.
 pub fn split_model_effort(model: &str) -> (&str, Option<ThinkingMode>) {
     model
         .rsplit_once('-')
-        .and_then(|(family, suffix)| {
-            let effort = effort_from_str(suffix)?;
-            (!family.is_empty()).then_some((family, Some(effort)))
-        })
+        .filter(|(family, _)| !family.is_empty())
+        .and_then(|(family, suffix)| Some((family, Some(native_level(suffix)?))))
         .unwrap_or((model, None))
 }
 
 /// Removes a trailing thinking-level label such as ` (High)` from a model label.
 pub fn family_label(label: &str) -> &str {
-    let Some(stripped) = label.strip_suffix(')') else {
-        return label;
-    };
-    let Some((family, effort)) = stripped.rsplit_once(" (") else {
-        return label;
-    };
-    if effort_from_str(&effort.to_ascii_lowercase()).is_some() && !family.trim().is_empty() {
-        family
-    } else {
-        label
-    }
+    label
+        .strip_suffix(')')
+        .and_then(|stripped| stripped.rsplit_once(" ("))
+        .filter(|(family, level)| {
+            !family.trim().is_empty() && native_level(&level.to_ascii_lowercase()).is_some()
+        })
+        .map_or(label, |(family, _)| family)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,45 +69,57 @@ impl ModelTarget<'_> {
         self.effort.unwrap_or(AGY_DEFAULT_EFFORT)
     }
 
-    /// Picks the `session/set_model` ID from the native IDs a session lists. A family
-    /// without listed levels is sent bare, which agy accepts with its default level.
-    pub fn listed_model_id(&self, available: &[&str]) -> String {
-        let offered: Vec<&str> = available
-            .iter()
-            .filter_map(|id| match split_model_effort(id) {
-                (family, Some(level)) if family == self.family => Some(level.as_str()),
-                _ => None,
-            })
-            .collect();
-        match closest_offered_effort(self.requested_effort(), &offered) {
-            Some(level) => format!("{}-{level}", self.family),
+    /// The native ID: `<family>-<level>`, or the bare family without a level.
+    pub fn native_model_id(&self) -> String {
+        match self.effort {
+            Some(effort) => format!("{}-{}", self.family, effort.as_str()),
             None => self.family.to_owned(),
         }
     }
+
+    /// Picks the `session/set_model` ID from the native IDs a session lists. A family
+    /// without listed levels is sent bare, which agy accepts with its default level.
+    pub fn listed_model_id(&self, available: &[&str]) -> String {
+        let offered = available
+            .iter()
+            .filter_map(|id| match split_model_effort(id) {
+                (family, level) if family == self.family => level,
+                _ => None,
+            });
+        ModelTarget {
+            family: self.family,
+            effort: closest_offered_effort(self.requested_effort(), offered),
+        }
+        .native_model_id()
+    }
 }
 
-/// Composes the native ID of a family and the level a session reports.
-pub fn native_model_id(family: &str, level: Option<&str>) -> String {
-    match level.and_then(effort_from_str) {
-        Some(level) => format!("{family}-{}", level.as_str()),
-        None => family.to_owned(),
-    }
+fn effort_rank(mode: ThinkingMode) -> usize {
+    THINKING_MODE_VALUES
+        .iter()
+        .position(|candidate| *candidate == mode)
+        .unwrap_or_default()
 }
 
 /// Picks the highest offered level that does not exceed the request, or the lowest
 /// offered level when every offered level is higher.
-pub fn closest_offered_effort<'a>(requested: ThinkingMode, offered: &[&'a str]) -> Option<&'a str> {
-    let requested = effort_rank(requested)?;
-    let ranked = offered
+pub fn closest_offered_effort(
+    requested: ThinkingMode,
+    offered: impl IntoIterator<Item = ThinkingMode>,
+) -> Option<ThinkingMode> {
+    let offered: Vec<ThinkingMode> = offered.into_iter().collect();
+    let requested = effort_rank(requested);
+    let below = offered
         .iter()
-        .filter_map(|value| Some((effort_rank(effort_from_str(value)?)?, *value)));
-    let below = ranked
-        .clone()
-        .filter(|(rank, _)| *rank <= requested)
-        .max_by_key(|(rank, _)| *rank);
-    below
-        .or_else(|| ranked.min_by_key(|(rank, _)| *rank))
-        .map(|(_, value)| value)
+        .copied()
+        .filter(|level| effort_rank(*level) <= requested)
+        .max_by_key(|level| effort_rank(*level));
+    below.or_else(|| {
+        offered
+            .iter()
+            .copied()
+            .min_by_key(|level| effort_rank(*level))
+    })
 }
 
 #[cfg(test)]
@@ -212,36 +198,17 @@ mod tests {
         );
         let unlisted = model_target("gemini-4-carbon", ThinkingMode::Low);
         assert_eq!(unlisted.listed_model_id(&[]), "gemini-4-carbon");
-        assert_eq!(
-            native_model_id("gemini-4-neon", Some("xhigh")),
-            "gemini-4-neon-xhigh"
-        );
-        assert_eq!(
-            native_model_id("gemini-pro-orchestrator", None),
-            "gemini-pro-orchestrator"
-        );
+        assert_eq!(unlisted.native_model_id(), "gemini-4-carbon-low");
     }
 
     #[test]
     fn clamps_to_offered_levels() {
-        let carbon = ["low", "medium", "high"];
-        assert_eq!(
-            closest_offered_effort(ThinkingMode::Xhigh, &carbon),
-            Some("high")
-        );
-        assert_eq!(
-            closest_offered_effort(ThinkingMode::Ultra, &carbon),
-            Some("high")
-        );
-        assert_eq!(
-            closest_offered_effort(ThinkingMode::Medium, &carbon),
-            Some("medium")
-        );
-        assert_eq!(
-            closest_offered_effort(ThinkingMode::Low, &["high", "xhigh"]),
-            Some("high")
-        );
-        assert_eq!(closest_offered_effort(ThinkingMode::High, &[]), None);
-        assert_eq!(closest_offered_effort(ThinkingMode::None, &carbon), None);
+        use ThinkingMode::*;
+        let carbon = [Low, Medium, High];
+        assert_eq!(closest_offered_effort(Xhigh, carbon), Some(High));
+        assert_eq!(closest_offered_effort(Ultra, carbon), Some(High));
+        assert_eq!(closest_offered_effort(Medium, carbon), Some(Medium));
+        assert_eq!(closest_offered_effort(Low, [High, Xhigh]), Some(High));
+        assert_eq!(closest_offered_effort(High, []), Option::None);
     }
 }

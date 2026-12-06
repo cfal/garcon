@@ -87,7 +87,7 @@ pub async fn run_antigravity_single_query(
                                     "ACP session response did not include a string sessionId",
                                 )
                             })?;
-                        let selection = apply_model_selection(
+                        let selected = apply_model_selection(
                             &client,
                             id,
                             created.get("models"),
@@ -97,9 +97,8 @@ pub async fn run_antigravity_single_query(
                             &|_| {},
                         )
                         .await?;
-                        let config_options = selection
-                            .config_options
-                            .or_else(|| created.get("configOptions").cloned());
+                        let config_options =
+                            selected.or_else(|| created.get("configOptions").cloned());
                         apply_mode(&client, id, config_options.as_ref(), "plan").await?;
                         Ok(())
                     })
