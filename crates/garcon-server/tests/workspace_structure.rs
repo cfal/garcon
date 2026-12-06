@@ -1094,7 +1094,8 @@ fn production_code_does_not_ask_whether_the_thread_is_panicking() {
 }
 
 /// The single-role binaries of ADR-023.
-const THIN_MAINS: [&str; 2] = [
+const THIN_MAINS: [&str; 3] = [
+    "garcon-cli/src/main.rs",
     "garcon-executor/src/main.rs",
     "garcon-controller/src/main.rs",
 ];
