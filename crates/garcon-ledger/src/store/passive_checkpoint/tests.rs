@@ -602,7 +602,7 @@ async fn gate_delete_reaches_physical_close_despite_reader_pinned_checkpoint() {
 
     LocalSet::new()
         .run_until(async {
-            let _recorder = Recorder::shared();
+            let recorder = Recorder::shared();
             let root = tempfile::tempdir().unwrap();
             let store = managed(root.path());
             let (key, pin, view) = warm(&store, "a").await;
@@ -621,6 +621,10 @@ async fn gate_delete_reaches_physical_close_despite_reader_pinned_checkpoint() {
             close.release();
             timeout(WAIT, delete).await.unwrap().unwrap();
             assert!(!root.path().join("a").exists());
+            let receipts = recorder.take_io();
+            assert_eq!(receipts.len(), 1);
+            assert_eq!(receipts[0].kind, IoKind::PhysicalClose);
+            assert!(receipts[0].success);
             store.close_managed_for_shutdown().await.unwrap();
         })
         .await;
