@@ -80,6 +80,7 @@ struct Invocation {
     session_id: String,
     started_at: String,
     cancellation: CancellationToken,
+    initial_input_committed: CancellationToken,
     settled: CancellationToken,
     handle: AgentExecutionHandle,
 }
@@ -213,6 +214,7 @@ impl ShellExecution {
         }
         self.0.assert_available(chat)?;
         let session_id = session()?;
+        let fresh_session = !request.resume;
         let handle =
             create_agent_resource_ref(self.0.scope.clone(), AgentExecutionKind::Execution, || {
                 (self.0.new_id)()
@@ -227,6 +229,7 @@ impl ShellExecution {
             cancellation: signal
                 .as_ref()
                 .map_or_else(CancellationToken::new, CancellationToken::child_token),
+            initial_input_committed: CancellationToken::new(),
             settled: CancellationToken::new(),
         });
         self.0.handles.bind(&handle, invocation.clone())?;
@@ -260,6 +263,10 @@ impl ShellExecution {
                 let _ = state.handles.delete(&invocation.handle);
             }
         });
+        let (committed, settled) = (
+            invocation.initial_input_committed.clone(),
+            invocation.settled.clone(),
+        );
         tokio::task::spawn_local(async move {
             // A panicking run fails like a thrown error.
             let terminal = match contain_future(
@@ -292,6 +299,13 @@ impl ShellExecution {
             state.emit(&invocation.binding, provider(terminal));
             settle.run_now();
         });
+        // A fresh launch reply follows the durable native input and its session notification.
+        if fresh_session {
+            tokio::select! {
+                () = committed.cancelled() => {},
+                () = settled.cancelled() => {},
+            }
+        }
         Ok(handle)
     }
 
@@ -421,10 +435,12 @@ impl State {
             native_session: Some(self.store.reference(&invocation.session_id)?),
             native_seed_receipt: None,
         };
-        Ok(self.emit(
+        let published = self.emit(
             &invocation.binding,
             provider(AgentProducerEvent::Session { session }),
-        ))
+        );
+        invocation.initial_input_committed.cancel();
+        Ok(published)
     }
 
     fn publish_started(&self, invocation: &Invocation, request: &Request) {
