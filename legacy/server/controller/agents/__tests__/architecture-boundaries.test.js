@@ -103,7 +103,7 @@ describe('agent architecture boundaries', () => {
     const firstAwait = source.indexOf('await ', shutdownStart);
     const handoffStop = source.indexOf('handoffs.shutdown()', shutdownStart);
     const executionAbort = source.indexOf('abortRunningSessionsWithTimeout({', shutdownStart);
-    const ledgerClose = source.indexOf('transcriptLedger.close()', shutdownStart);
+    const ledgerClose = source.indexOf('transcriptLedger.closeForShutdown()', shutdownStart);
 
     expect(shutdownStart).toBeGreaterThanOrEqual(0);
     expect(shutdownLatch).toBeGreaterThan(shutdownStart);
