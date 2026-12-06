@@ -168,6 +168,8 @@ async fn delayed_deletion_settles_only_the_removed_chats_command_receipts() {
             .await;
             assert_eq!(status, 200, "{deleted}");
             assert!(!surface.registry().has_chat(CHAT));
+            surface.ownership.wait_for_provider_cleanup().await;
+            assert!(!surface.ownership.has_pending(CHAT));
             assert!(futures::poll!(&mut old_receipt).is_pending());
 
             let (new_entered, new_launch) = oneshot::channel();
