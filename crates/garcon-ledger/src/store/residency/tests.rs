@@ -170,7 +170,13 @@ async fn one_writer_survives_idle_pressure_and_preserves_the_full_mirror_after_r
                     entry
                         .db
                         .query_row("PRAGMA busy_timeout", [], |row| row.get::<_, i64>(0))?,
-                    5000
+                    0
+                );
+                assert_eq!(
+                    entry
+                        .db
+                        .query_row("PRAGMA wal_autocheckpoint", [], |row| row.get::<_, i64>(0))?,
+                    0
                 );
                 Ok(())
             })

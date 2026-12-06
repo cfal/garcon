@@ -150,7 +150,7 @@ pub fn read_resend_candidates(
 ) -> LedgerResult<Vec<LedgerRow>> {
     let (rows, scanned) = candidates(entry, view_id, through_ordinal, None)?;
     if let Some(cache) = scanned {
-        *entry.resend.borrow_mut() = cache;
+        *entry.memory.resend.borrow_mut() = cache;
     }
     Ok(rows)
 }
@@ -183,7 +183,12 @@ fn candidates(
     let select = |rows: &[LedgerRow]| rows.iter().filter(|row| include(row)).cloned().collect();
     let tip = entry.next_ordinal - 1;
     let cached_through = through.map_or(tip, |ordinal| ordinal.min(tip));
-    if let Some(rows) = entry.resend.borrow().candidates(view, cached_through) {
+    if let Some(rows) = entry
+        .memory
+        .resend
+        .borrow()
+        .candidates(view, cached_through)
+    {
         return Ok((select(rows), None));
     }
     let mut scanned = scan(&entry.db, view, through)?;

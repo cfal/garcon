@@ -12,6 +12,7 @@ use super::{
 
 const CELL: &str = "warm_writer";
 const APPEND_ID: &str = "held-warm-append-a";
+const FENCED_APPEND_ID: &str = "warm-append-after-unlock";
 
 pub(super) async fn capture(gate: &Gate<'_>, healthy_view: &str, capture: &mut LifecycleCapture) {
     run(gate, healthy_view, |trial| capture.save_trial(trial)).await;
@@ -25,7 +26,6 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
         CELL,
         &[],
         async |trial| {
-            assert!(!trial.force_inline, "the stock writer already runs inline");
             let chat = format!(
                 "{:016}",
                 2_111_111_111_119_000u64 + u64::from(trial.held) * 20 + trial.number as u64,
@@ -37,6 +37,9 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
             let settings = gate
                 .store
                 .with_storage_gate_connection(&chat, |db| {
+                    if trial.force_inline {
+                        db.execute_batch("PRAGMA busy_timeout = 5000")?;
+                    }
                     let integer = |sql| db.query_row(sql, [], |row| row.get(0));
                     Ok(WriterSettings {
                         journal_mode: db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?,
@@ -48,8 +51,11 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
                 .unwrap();
             assert_eq!(settings.journal_mode, "wal");
             assert_eq!(settings.synchronous, 1);
-            assert_eq!(settings.busy_timeout_ms, 5_000);
-            assert_eq!(settings.auto_checkpoint_pages, 1_000);
+            assert_eq!(
+                settings.busy_timeout_ms,
+                if trial.force_inline { 5_000 } else { 0 }
+            );
+            assert_eq!(settings.auto_checkpoint_pages, 0);
 
             let path = gate.database(&chat);
             let locked = if trial.held {
@@ -75,6 +81,7 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
             let (enter, entered) = mpsc::sync_channel(1);
             gate.recorder.arm(path.clone(), IoKind::WarmWriter, enter);
             let held_view = view.clone();
+            let (unlocked, after_unlock) = oneshot::channel();
             CellTrial {
                 entered: Box::pin(async move {
                     let at = entered
@@ -88,32 +95,67 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
                                 assert_prefix(&db, held_view.as_str());
                                 db.execute_batch("ROLLBACK").unwrap();
                                 db.close().unwrap();
+                                unlocked.send(Instant::now()).unwrap();
                             }
                         }),
                     }
                 }),
                 run: Box::pin(async move {
-                    let ordinal = gate.client.append(&chat, view.as_str(), APPEND_ID).await;
-                    assert_eq!(ordinal, 2);
-                    assert_eq!(gate.store.high_watermark(&chat).unwrap().ordinal, ordinal);
-                    drop(pin);
+                    let fail_fast = trial.held && !trial.force_inline;
+                    let (ordinal, refused_and_read_at) = if fail_fast {
+                        assert_write_fenced(gate, &chat, view.as_str(), APPEND_ID).await;
+                        assert_eq!(gate.store.high_watermark(&chat).unwrap().ordinal, 1);
+                        gate.store
+                            .with_storage_gate_connection(&chat, |db| {
+                                assert_prefix(db, view.as_str());
+                                Ok(())
+                            })
+                            .unwrap();
+                        (1, Some(Instant::now()))
+                    } else {
+                        let ordinal = gate.client.append(&chat, view.as_str(), APPEND_ID).await;
+                        assert_eq!(ordinal, 2);
+                        assert_eq!(gate.store.high_watermark(&chat).unwrap().ordinal, ordinal);
+                        (ordinal, None)
+                    };
+                    let physically_unlocked = if trial.held {
+                        Some(
+                            after_unlock
+                                .await
+                                .expect("the competing writer did not close"),
+                        )
+                    } else {
+                        None
+                    };
+                    if fail_fast {
+                        assert_write_fenced(gate, &chat, view.as_str(), FENCED_APPEND_ID).await;
+                    }
                     let verified = tokio::task::spawn_blocking(move || {
                         let db =
                             Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                                 .unwrap();
-                        verify_rows(&db, view.as_str(), &[(ordinal, APPEND_ID.into())]);
+                        if fail_fast {
+                            assert_prefix(&db, view.as_str());
+                        } else {
+                            verify_rows(&db, view.as_str(), &[(ordinal, APPEND_ID.into())]);
+                        }
                         db.close().unwrap();
                         Instant::now()
                     })
                     .await
                     .unwrap();
+                    drop(pin);
                     CellEvidence::WarmWriter {
                         settings,
-                        competing_writer: acquired.map(|acquired| WarmWriterEvidence {
-                            acquired,
-                            verified,
-                            committed_ordinal: ordinal,
-                        }),
+                        competing_writer: acquired.zip(physically_unlocked).map(
+                            |(acquired, unlocked)| WarmWriterEvidence {
+                                acquired,
+                                unlocked,
+                                verified,
+                                committed_ordinal: ordinal,
+                                refused_and_read_at,
+                            },
+                        ),
                     }
                 }),
             }
@@ -123,20 +165,27 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
     .await;
 }
 
+async fn assert_write_fenced(gate: &Gate<'_>, chat: &str, view: &str, id: &str) {
+    let (status, reply) = gate.client.append_reply(chat, view, id).await;
+    assert_eq!(status, 422, "{reply}");
+    assert_eq!(reply["errorCode"], "TRANSCRIPT_UNAVAILABLE");
+    assert_eq!(reply["retryable"], false);
+}
+
 fn assert_prefix(db: &Connection, view: &str) {
-    let seen: i64 = db
+    let seen: (i64, Option<i64>, Option<i64>) = db
         .query_row(
-            "SELECT count(*) FROM transcript_rows WHERE view_id = ?",
+            "SELECT count(*), min(ordinal), max(ordinal) FROM transcript_rows WHERE view_id = ?",
             [view],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(seen, 1, "the competing transaction saw the new WAL frame");
+    assert_eq!(seen, (1, Some(1), Some(1)), "the durable prefix changed");
 }
 
 #[tokio::test]
-#[ignore = "opt-in stock warm writer qualification"]
-async fn stock_warm_writer_blocks_serving_then_recovers() {
+#[ignore = "opt-in warm writer serving qualification with the shared recorder"]
+async fn warm_writer_fails_fast_and_preserves_serving_unless_busy_wait_restored() {
     use super::physical_lifecycle::{serving_gate, start_managed_controller};
 
     LocalSet::new()
@@ -146,6 +195,7 @@ async fn stock_warm_writer_blocks_serving_then_recovers() {
             let controller = start_managed_controller(root.path(), 10).await;
             let gate = serving_gate(&controller, root.path()).await;
             let view = gate.seed(HEALTHY_CHAT).await;
+            let control = std::env::var("GARCON_GATE_LIFECYCLE_INLINE_CONTROL").ok();
             let mut trials = Vec::new();
             run(&gate, view.as_str(), |trial| trials.push(trial)).await;
             controller.shutdown().await.unwrap();
@@ -160,11 +210,17 @@ async fn stock_warm_writer_blocks_serving_then_recovers() {
             );
             for trial in trials {
                 let held = trial["held"].as_bool().unwrap();
+                let forced = held && control.as_deref() == Some(CELL);
                 let sqlite = &trial["sqlite"];
                 assert_eq!(sqlite["kind"], CELL);
                 assert_eq!(sqlite["enteredOnLoop"], true);
-                assert_eq!(sqlite["forcedInline"], false);
-                assert_eq!(sqlite["success"], true);
+                assert_eq!(sqlite["forcedInline"], forced);
+                assert_eq!(sqlite["success"], !held || forced);
+                assert_eq!(
+                    trial["writerSettings"]["busyTimeoutMs"],
+                    if forced { 5000 } else { 0 }
+                );
+                assert_eq!(trial["writerSettings"]["autoCheckpointPages"], 0);
                 let entered = trial["enteredUs"].as_u64().unwrap();
                 let released = trial["releasedUs"].as_u64().unwrap();
                 let completed = sqlite["completedUs"].as_u64().unwrap();
@@ -172,9 +228,19 @@ async fn stock_warm_writer_blocks_serving_then_recovers() {
                     let lock = &trial["warmWriterLock"];
                     assert_eq!(lock["mode"], "begin_immediate");
                     assert!(lock["acquiredUs"].as_u64().unwrap() <= entered);
-                    assert!(completed >= released);
-                    assert!(lock["verifiedUs"].as_u64().unwrap() >= completed);
-                    assert_eq!(lock["committedOrdinal"], 2);
+                    let unlocked = trial["unlockCompletedUs"].as_u64().unwrap();
+                    assert!(lock["verifiedUs"].as_u64().unwrap() >= unlocked.max(completed));
+                    if forced {
+                        assert!(completed >= released);
+                        assert_eq!(lock["status"], 200);
+                        assert_eq!(lock["committedOrdinal"], 2);
+                    } else {
+                        assert!(completed < released);
+                        assert_eq!(lock["status"], 422);
+                        assert_eq!(lock["errorCode"], "TRANSCRIPT_UNAVAILABLE");
+                        assert_eq!(lock["priorRowsReadable"], true);
+                        assert_eq!(lock["committedOrdinal"], 1);
+                    }
                 } else {
                     assert!(trial["warmWriterLock"].is_null());
                     assert!(
@@ -187,22 +253,22 @@ async fn stock_warm_writer_blocks_serving_then_recovers() {
                     let counts = &trial["counts"][family];
                     assert_eq!(counts["refusals"], 0, "{family}: {counts}");
                     assert_eq!(counts["timeouts"], 0, "{family}: {counts}");
-                    assert_eq!(counts["beforeRelease"], if held { 0 } else { 24 });
-                    assert_eq!(counts["afterRelease"], if held { 24 } else { 0 });
+                    assert_eq!(counts["beforeRelease"], if forced { 0 } else { 24 });
+                    assert_eq!(counts["afterRelease"], if forced { 24 } else { 0 });
                     let samples = trial["probes"][family].as_array().unwrap();
                     assert_eq!(samples.len(), 24);
-                    if !held {
+                    if !forced {
                         for sample in samples {
                             worst = worst.max(sample["progressLatencyUs"].as_u64().unwrap());
                         }
                     }
                 }
-                if !held {
-                    assert!(worst < 25_000, "unlocked probe took {worst} us");
+                if !forced {
+                    assert!(worst < 25_000, "serving probe took {worst} us");
                 }
                 eprintln!(
-                    "held={held} trial={} counts={} unlocked_max_us={worst}",
-                    trial["trial"], trial["counts"]
+                    "held={held} forced={forced} trial={} lock={} counts={} serving_max_us={worst}",
+                    trial["trial"], trial["warmWriterLock"], trial["counts"]
                 );
             }
         })

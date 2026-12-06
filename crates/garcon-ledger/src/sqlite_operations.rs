@@ -76,6 +76,25 @@ pub(crate) fn run_timed_transaction<T>(
     run_transaction_with_timings(db, work, Some(timings))
 }
 
+pub(crate) fn with_warm_writer_io<T>(
+    entry: &crate::connection_entry::ConnectionEntry,
+    work: impl FnOnce() -> LedgerResult<T>,
+) -> LedgerResult<T> {
+    #[cfg(not(feature = "test-support"))]
+    let _ = entry;
+    #[cfg(feature = "test-support")]
+    if entry.memory.checkpoint_key.is_some() {
+        let receipt =
+            crate::storage_gate::enter_io(crate::storage_gate::IoKind::WarmWriter, &entry.db);
+        let result = work();
+        if let Some(receipt) = receipt {
+            receipt.finish(result.is_ok());
+        }
+        return result;
+    }
+    work()
+}
+
 fn run_transaction_with_timings<T>(
     db: &Connection,
     work: impl FnOnce() -> LedgerResult<T>,

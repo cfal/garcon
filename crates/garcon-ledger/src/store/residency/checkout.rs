@@ -621,6 +621,7 @@ impl TranscriptLedgerStore {
         slot.checkout = None;
         if outcome.is_ok() {
             let chat_id = ticket.key.chat_id.as_ref();
+            self.forget_checkpoint_warning(chat_id);
             cache.open_failures.shift_remove(chat_id);
             fences.delete(chat_id);
             self.staging.abandon(chat_id);

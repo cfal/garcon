@@ -6,6 +6,7 @@ use rusqlite::OptionalExtension;
 use crate::{
     blocking_store::OpenFailure,
     connection_entry::ConnectionEntry,
+    connection_setup::{OFF_LOOP_BUSY_TIMEOUT, restore_checked_out_writer},
     contracts::LedgerCheckpoint,
     errors::LedgerError,
     failure_fences::{ReadFence, StagedWriteError},
@@ -52,6 +53,7 @@ impl TranscriptLedgerStore {
         let (store, key) = (self.clone(), key.clone());
         self.lifecycle_tasks()
             .spawn_local(async move {
+                let _passive = store.retire_passive_checkpoints(key.chat_id()).await;
                 let _readers = store.retire_activity_readers(key.chat_id()).await;
                 let (ticket, entry) = store.take_reserved_writer(ticket).await?;
                 // The residency contract never takes a FULL ticket without a writer.
@@ -65,10 +67,26 @@ impl TranscriptLedgerStore {
                     is_inline_io_armed(InlineIoKind::FullCheckpoint, std::path::Path::new(path))
                 });
                 let checkpoint = move || {
-                    let read = contain_sync("ledger.handoff.full", || {
-                        run_query(|| read_head(&entry)).map_err(OpenFailure::capture)
-                    });
-                    (entry, read)
+                    let read = match contain_sync("ledger.handoff.full", || {
+                        run_query(|| {
+                            entry.db.busy_timeout(OFF_LOOP_BUSY_TIMEOUT)?;
+                            read_head(&entry)
+                        })
+                        .map_err(OpenFailure::capture)
+                    }) {
+                        Ok(result) => result,
+                        Err(report) => {
+                            report.log(&*LOGGER, "Ledger handoff checkpoint panicked");
+                            Err(OpenFailure::capture(
+                                LedgerError::Ledger(
+                                    "Transcript handoff checkpoint panicked".into(),
+                                )
+                                .into(),
+                            ))
+                        }
+                    };
+                    let restored = restore_checked_out_writer(&entry.db);
+                    (entry, restored.and(read))
                 };
                 #[cfg(feature = "test-support")]
                 let returned = if inline {
@@ -86,20 +104,12 @@ impl TranscriptLedgerStore {
                     }
                 };
                 match read {
-                    Ok(Ok((frames, head))) => {
+                    Ok((frames, head)) => {
                         let result =
                             checkpoint_at_expected_head(key.chat_id(), expected, frames, head);
                         store.finish_return(ticket, entry, result)
                     }
-                    Ok(Err(cause)) => {
-                        store.finish_fenced_return(ticket, entry, Err(checkpoint_fault(cause)))
-                    }
-                    Err(report) => {
-                        report.log(&*LOGGER, "Ledger handoff checkpoint panicked");
-                        let cause = OpenFailure::capture(
-                            LedgerError::Ledger("Transcript handoff checkpoint panicked".into())
-                                .into(),
-                        );
+                    Err(cause) => {
                         store.finish_fenced_return(ticket, entry, Err(checkpoint_fault(cause)))
                     }
                 }

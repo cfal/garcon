@@ -109,11 +109,7 @@ impl Client {
     }
 
     pub(super) async fn append_attempt(&self, chat: &str, view: &str, id: &str) -> Option<u64> {
-        let content = row_content(id);
-        let (status, reply) = self.exchange("POST", "chats/rows", json!({
-                "chatId": chat, "transcriptViewId": view, "clientRequestId": id, "clientMessageId": id,
-            "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "content": content,
-        })).await;
+        let (status, reply) = self.append_reply(chat, view, id).await;
         if status == 503 && reply["errorCode"] == "TRANSCRIPT_WORK_BUSY" {
             assert_eq!(reply["retryable"], true);
             return None;
@@ -124,6 +120,13 @@ impl Client {
         assert_eq!(reply["transcriptViewId"], view);
         assert_eq!(reply["clientMessageId"], id);
         Some(reply["ordinal"].as_u64().unwrap())
+    }
+
+    pub(super) async fn append_reply(&self, chat: &str, view: &str, id: &str) -> (u16, Value) {
+        self.exchange("POST", "chats/rows", json!({
+            "chatId": chat, "transcriptViewId": view, "clientRequestId": id, "clientMessageId": id,
+            "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "content": row_content(id),
+        })).await
     }
 }
 

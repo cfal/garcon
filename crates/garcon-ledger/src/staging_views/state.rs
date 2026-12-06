@@ -180,6 +180,7 @@ impl StagingViews {
                     bind_ordinal(content_start_ordinal)
                 ])
                 .map_err(as_error)?;
+            TranscriptLedgerStore::record_checkpoint_commit(entry, || 0);
             Ok(())
         })?;
         self.retain(chat_id, view_id);

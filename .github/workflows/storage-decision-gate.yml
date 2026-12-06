@@ -27,7 +27,7 @@ on:
         description: Set to all for the complete ledger lifecycle capture (also enable capture and score-serving)
         type: string
       lifecycle-inline-control:
-        description: Exact name of one integrated ledger lifecycle hold to restore inline (optional)
+        description: One integrated lifecycle hold to restore inline, or warm_writer to restore the SQLite busy wait (optional)
         type: string
       inline-control:
         description: Restore only the selected operation to the loop (negative control)
@@ -363,7 +363,7 @@ jobs:
           test "$CAPTURE_RESULT" = success
           flags=()
           if [[ "$LIFECYCLE_STOPS" == all ]]; then
-            flags+=(--ledger-lifecycle)
+            flags+=(--ledger-lifecycle --option-a)
           elif [[ -n "$LIFECYCLE_STOPS" ]]; then
             flags+=(--ledger-lifecycle-stops "$LIFECYCLE_STOPS")
           fi
@@ -371,7 +371,7 @@ jobs:
             flags+=(--inline-control "$LIFECYCLE_INLINE_CONTROL")
           elif [[ "$INLINE_CONTROL" != none ]]; then
             flags+=(--inline-control "$INLINE_CONTROL")
-          else
+          elif [[ "$LIFECYCLE_STOPS" != all ]]; then
             flags+=(--lifecycle)
           fi
           bun scripts/storage-serving-gate.ts "${flags[@]}" \

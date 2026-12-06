@@ -4,9 +4,9 @@ use garcon_base::{event_loop::yield_to_event_loop, log::Logger, panic_containmen
 
 use crate::{
     blocking_store::OpenFailure,
-    connection_setup::rehydrate_connection,
+    connection_setup::{rehydrate_connection, restore_checked_out_writer},
     failure_fences::{ReadFence, StagedWriteError, staged_write_error},
-    sqlite_operations::run_transaction,
+    sqlite_operations::{run_transaction, with_warm_writer_io},
     staging_views::{Batch, delete_staging_batch},
 };
 
@@ -27,6 +27,8 @@ struct Stage {
     source: Option<TranscriptViewId>,
     generation: u64,
 }
+
+type BatchOutcome<T> = LedgerResult<(T, Option<usize>)>;
 
 impl Drop for ManagedStagedView {
     fn drop(&mut self) {
@@ -170,7 +172,7 @@ impl Stage {
         &self,
         signal: Option<TranscriptReadSignal<'_>>,
         check: &impl Fn() -> LedgerResult<()>,
-        sql: impl FnOnce(&rusqlite::Connection, &TranscriptViewId) -> LedgerResult<T> + Send + 'static,
+        sql: impl FnOnce(&rusqlite::Connection, &TranscriptViewId) -> BatchOutcome<T> + Send + 'static,
     ) -> LedgerResult<Option<T>> {
         let store = &self.store;
         let ticket = loop {
@@ -233,16 +235,37 @@ impl Stage {
                     })
                 }
             };
-            (entry, result)
+            let restored =
+                restore_checked_out_writer(&entry.db).map_err(|cause| StagedWriteError::Storage {
+                    cause,
+                    read: ReadFence::SameCause,
+                });
+            (entry, restored.and(result))
         });
         store
             .lifecycle_tasks()
             .spawn_local({
                 let store = store.clone();
+                let key = self.key.clone();
                 async move {
                     match job.await {
-                        Ok((entry, result)) => {
-                            store.finish_fenced_return(ticket, entry, result).map(Some)
+                        Ok((mut entry, result)) => {
+                            let mut due = None;
+                            let result = result.map(|(value, committed_bytes)| {
+                                if let Some(bytes) = committed_bytes {
+                                    TranscriptLedgerStore::record_checkpoint_commit(
+                                        &mut entry,
+                                        || bytes,
+                                    );
+                                    if store.require_staging_authority(&key).is_ok() {
+                                        due = store.take_due_checkpoint(&mut entry);
+                                    }
+                                }
+                                value
+                            });
+                            let value = store.finish_fenced_return(ticket, entry, result)?;
+                            store.schedule_passive_checkpoint(due);
+                            Ok(Some(value))
                         }
                         Err(error) => store.finish_return_lost(ticket, error).map(|()| None),
                     }
@@ -355,12 +378,15 @@ impl TranscriptLedgerStore {
         let mut promoted = stage.view.clone();
         promoted.status = TranscriptViewStatus::Current;
         self.write(key.chat_id(), |entry| {
-            run_transaction(&entry.db, || {
-                promote_staging_view(&entry.db, &promoted.view_id)
+            with_warm_writer_io(entry, || {
+                run_transaction(&entry.db, || {
+                    promote_staging_view(&entry.db, &promoted.view_id)
+                })
             })?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = input.rows.len() as u64 + 1;
-            *entry.resend.get_mut() = Default::default();
+            *entry.memory.resend.get_mut() = Default::default();
+            Self::record_checkpoint_commit(entry, || 0);
             Ok(())
         })?;
         receipt.disarm();

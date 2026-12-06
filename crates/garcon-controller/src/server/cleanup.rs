@@ -7,7 +7,10 @@
 
 use std::{cell::Cell, error::Error, future::Future, rc::Rc, time::Duration};
 
-use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
+use garcon_base::{
+    event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription,
+    timer_resolution::HighResolutionTimerGuard,
+};
 use garcon_http::{cli_listener::CloseError, routes::auth::AuthRoutes, ws::ExecutorSockets};
 use garcon_ledger::service::TranscriptLedgerService;
 use garcon_stores::{
@@ -76,6 +79,7 @@ pub(super) struct ControllerResources {
     pub _last_drop_probe: Option<Subscription>,
     #[cfg(test)]
     pub before_listener_bind: Option<ObserveStores>,
+    pub(super) timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -97,6 +101,8 @@ struct LedgerCustody {
     lease: Rc<ControllerLease>,
     lifecycle: &'static str,
     drained: bool,
+    // A cancelled startup or a dropped controller can leave retirement running.
+    _timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
 }
 
 impl Drop for LedgerCustody {
@@ -109,7 +115,11 @@ impl Drop for LedgerCustody {
 }
 
 impl LedgerRetirement {
-    pub(super) fn new(ledger: Rc<TranscriptLedgerService>, lease: Rc<ControllerLease>) -> Self {
+    pub(super) fn new(
+        ledger: Rc<TranscriptLedgerService>,
+        lease: Rc<ControllerLease>,
+        timer_resolution: Option<Rc<HighResolutionTimerGuard>>,
+    ) -> Self {
         let lifecycle = if ledger.has_managed_lifecycle() {
             "Managed"
         } else {
@@ -120,6 +130,7 @@ impl LedgerRetirement {
             lease,
             lifecycle,
             drained: false,
+            _timer_resolution: timer_resolution,
         };
         let (request, start) = oneshot::channel();
         let task = tokio::task::spawn_local(async move {
@@ -192,7 +203,7 @@ impl Drop for ControllerResources {
 
 impl ControllerResources {
     pub(super) async fn close_owned(
-        self,
+        mut self,
         listener: Option<RunningListener>,
         cli_listener: Option<RunningListener<Result<(), CloseError>>>,
         lease: Rc<ControllerLease>,
@@ -200,6 +211,7 @@ impl ControllerResources {
     ) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         tokio::task::spawn_local(async move {
+            let _timer_resolution = self.timer_resolution.take();
             let result = self.close(listener, cli_listener, logger.as_ref()).await;
             if result
                 .as_ref()

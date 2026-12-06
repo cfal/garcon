@@ -7,7 +7,7 @@ use crate::{
     connection_setup::{to_view, view_record},
     contracts::{LedgerRowDraft, TranscriptView, TranscriptViewId, TranscriptViewStatus},
     errors::LedgerError,
-    sqlite_operations::{LedgerResult, next_ordinal, run_timed_transaction},
+    sqlite_operations::{LedgerResult, next_ordinal, run_timed_transaction, with_warm_writer_io},
     staging_views::promote_staging_view,
     write_timings::measure_ledger_write,
 };
@@ -110,7 +110,7 @@ impl TranscriptLedgerStore {
                 };
                 entry.current = Some(view.clone());
                 entry.next_ordinal = input.rows.len() as u64 + 1;
-                *entry.resend.get_mut() = Default::default();
+                *entry.memory.resend.get_mut() = Default::default();
                 Ok(Some(view))
             })
         }
@@ -211,7 +211,7 @@ impl TranscriptLedgerStore {
                 ViewContext { chat_id, view_id: staging_view_id },
                 tracker.as_ref(),
                 |timings, _| {
-                    run_timed_transaction(&entry.db, || {
+                    with_warm_writer_io(entry, || run_timed_transaction(&entry.db, || {
                         let demoted = entry.db.prepare_cached(
                             "UPDATE transcript_views SET status = 'staging' WHERE status = 'current' AND view_id = ?"
                         )?.execute(params![expected_current_view_id.as_str()])?;
@@ -219,14 +219,15 @@ impl TranscriptLedgerStore {
                             return Err(LedgerError::Schema("Transcript current view demotion failed".into()).into());
                         }
                         promote_staging_view(&entry.db, staging_view_id)
-                    }, timings)
+                    }, timings))
                 },
             )?;
             staging.status = "current".into();
             let promoted = to_view(&staging)?;
             entry.current = Some(promoted.clone());
             entry.next_ordinal = staging_next_ordinal;
-            *entry.resend.get_mut() = Default::default();
+            *entry.memory.resend.get_mut() = Default::default();
+            Self::record_checkpoint_commit(entry, || 0);
             Ok(promoted)
         })
     }
