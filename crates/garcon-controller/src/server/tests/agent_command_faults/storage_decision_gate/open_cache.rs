@@ -575,8 +575,8 @@ async fn checkout_trials(gate: &Gate<'_>, healthy: &TranscriptViewId, save: impl
                             for (name, expected) in [
                                 ("synchronous", 1),
                                 ("foreign_keys", 1),
-                                ("busy_timeout", 5000),
-                                ("wal_autocheckpoint", 1000),
+                                ("busy_timeout", 0),
+                                ("wal_autocheckpoint", 0),
                             ] {
                                 assert_eq!(
                                     db.pragma_query_value(None, name, |row| row.get::<_, i64>(0))?,

@@ -48,8 +48,10 @@ pub(in super::super) struct WriterSettings {
 
 pub(in super::super) struct WarmWriterEvidence {
     pub acquired: Instant,
+    pub unlocked: Instant,
     pub verified: Instant,
     pub committed_ordinal: u64,
+    pub refused_and_read_at: Option<Instant>,
 }
 
 pub(in super::super) struct TailPageEvidence {
@@ -504,8 +506,41 @@ impl ResultSet {
                 } = evidence
                 {
                     report["writerSettings"] = json!(settings);
-                    report["warmWriterLock"] = json!(competing_writer.map(|lock| json!({"mode": "begin_immediate",
-                        "acquiredUs": at(lock.acquired), "verifiedUs": at(lock.verified), "committedOrdinal": lock.committed_ordinal})));
+                    if let Some(lock) = competing_writer {
+                        assert!(self.released <= lock.unlocked && lock.unlocked <= self.unlocked);
+                        assert!(lock.verified >= lock.unlocked);
+                        report["unlockCompletedUs"] = json!(at(lock.unlocked));
+                        let mut witness = json!({"mode": "begin_immediate", "acquiredUs": at(lock.acquired),
+                            "verifiedUs": at(lock.verified), "committedOrdinal": lock.committed_ordinal, "status": 200});
+                        if let Some(refused_and_read_at) = lock.refused_and_read_at {
+                            assert!(
+                                refused_and_read_at < self.released,
+                                "A did not refuse the write and read the prior row before release"
+                            );
+                            witness["status"] = json!(422);
+                            witness["errorCode"] = json!("TRANSCRIPT_UNAVAILABLE");
+                            witness["priorRowsReadable"] = json!(true);
+                        }
+                        report["warmWriterLock"] = witness;
+                    } else {
+                        report["warmWriterLock"] = Value::Null;
+                    }
+                    let sqlite = &report["sqlite"];
+                    assert_eq!(sqlite["kind"], "warm_writer");
+                    assert_eq!(sqlite["enteredOnLoop"], true);
+                    assert_eq!(sqlite["success"], !trial.held || trial.force_inline);
+                    let completed = sqlite["completedUs"].as_u64().unwrap();
+                    if trial.force_inline {
+                        assert!(
+                            completed >= released,
+                            "the inverse warm writer completed before release"
+                        );
+                    } else {
+                        assert!(
+                            completed < released,
+                            "the warm writer did not complete before release"
+                        );
+                    }
                 }
             }
         }

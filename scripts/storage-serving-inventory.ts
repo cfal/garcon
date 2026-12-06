@@ -50,6 +50,13 @@ export function ledgerLifecycleInventory(integrated: unknown = [...lifecycleStop
 
 export type LedgerLifecycleInventory = ReturnType<typeof ledgerLifecycleInventory>;
 
+export function verifyOptionAWarmWriterReport(report: Record<string, unknown>, inventory?: LedgerLifecycleInventory) {
+  const optionA = report.optionAWarmWriter === true;
+  assert(!optionA || (inventory && inventory.integrated.length === lifecycleStops.size && inventory.expectedInline.length === 0),
+    'Option A requires the complete ledger lifecycle inventory');
+  return optionA;
+}
+
 export function lifecycleVariants(kind: string, inventory?: LedgerLifecycleInventory) {
   return inventory && !inventory.expectedInline.includes(kind) && Object.hasOwn(requiredVariants, kind) ? requiredVariants[kind] : undefined;
 }
@@ -83,6 +90,31 @@ export function readServingHold(trial: Record<string, unknown>, kind: string, in
     return record(trial.boundedScan, `${path}/boundedScan`);
   }
   return record(trial.sqlite, `${path}/sqlite`);
+}
+
+export function verifyOptionAWarmWriter(trial: Record<string, unknown>, hold: Record<string, unknown>, held: boolean,
+  selectedInline: boolean, entry: number, release: number, path: string) {
+  const writer = record(trial.writerSettings, `${path}/writerSettings`);
+  assert(writer.journalMode === 'wal' && writer.synchronous === 1 && writer.autoCheckpointPages === 0 &&
+    writer.busyTimeoutMs === (selectedInline ? 5000 : 0), `${path}: wrong Option A writer settings`);
+  const completed = hold.completedUs;
+  const refused = held && !selectedInline;
+  assert(hold.kind === 'warm_writer' && hold.enteredUs === entry && hold.enteredOnLoop === true &&
+    hold.forcedInline === selectedInline && hold.success === !refused && numeric(completed) && completed >= entry &&
+    (selectedInline ? completed >= release : completed < release), `${path}: wrong Option A warm writer completion`);
+  if (!held) {
+    assert.equal(trial.warmWriterLock, null, `${path}: unexpected competing writer in unlocked trial`);
+    return completed;
+  }
+  const lock = record(trial.warmWriterLock, `${path}/warmWriterLock`);
+  const unlocked = trial.unlockCompletedUs;
+  assert(lock.mode === 'begin_immediate' && numeric(lock.acquiredUs) && lock.acquiredUs <= entry &&
+    numeric(unlocked) && unlocked >= release && numeric(lock.verifiedUs) && lock.verifiedUs >= Math.max(unlocked, completed),
+    `${path}: competing writer did not acquire and release the lock before durable verification`);
+  assert(refused
+    ? lock.committedOrdinal === 1 && lock.status === 422 && lock.errorCode === 'TRANSCRIPT_UNAVAILABLE' && lock.priorRowsReadable === true
+    : lock.committedOrdinal === 2 && lock.status === 200, `${path}: wrong Option A competing writer outcome`);
+  return lock.verifiedUs;
 }
 
 export function verifyBoundedScan(raw: Record<string, unknown>, entry: number, release: number, held: boolean, path: string) {
@@ -130,6 +162,7 @@ export function verifyStorageReportInventory(input: unknown, inventory?: LedgerL
   const report = record(input, 'storage report');
   assert(report.schemaVersion === 1 && report.complete === true, 'incomplete or unsupported storage report');
   assert.equal(report.ledgerLifecycleGate === true, inventory !== undefined, 'wrong serving inventory for the measurement pin');
+  const optionA = verifyOptionAWarmWriterReport(report, inventory);
   const shutdown = inventory && verifyShutdownLease(report.shutdownLease, inventory.shutdown);
   const kinds = inventory?.kinds ?? (report.extendedServingGate === true ? extendedKinds : baselineKinds);
   const metadata = record(report.metadata, 'metadata');
@@ -144,8 +177,14 @@ export function verifyStorageReportInventory(input: unknown, inventory?: LedgerL
     const label = `${trial.kind}/${trial.held}/${trial.trial}`;
     const { enteredUs, releasedUs } = trial;
     const hold = readServingHold(trial, String(trial.kind), inventory, label);
-    assert(numeric(enteredUs) && numeric(releasedUs) && enteredUs < releasedUs && hold.success === true,
+    assert(numeric(enteredUs) && numeric(releasedUs) && enteredUs < releasedUs,
       `${label}: required storage barrier not witnessed`);
+    if (optionA && trial.kind === 'warm_writer') {
+      const held = trial.held === true;
+      verifyOptionAWarmWriter(trial, hold, held, held && report.inlineControl === 'warm_writer', enteredUs, releasedUs, label);
+    } else {
+      assert(hold.success === true, `${label}: required storage barrier not witnessed`);
+    }
     const probes = record(trial.probes, `${label}/probes`);
     for (const family of families) {
       const samples = probes[family];
