@@ -11,7 +11,7 @@ test('hidden tool call types toggle from one dropdown inside the settings dialog
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     await settings.getByRole('tab', { name: 'Behavior', exact: true }).click();
-    const hideAll = settings.getByRole('switch', { name: 'Hide all tool calls', exact: true });
+    const hideAll = settings.getByRole('switch', { name: 'Hide all tool call types', exact: true });
     const trigger = settings.getByRole('button', { name: /^Choose hidden tool calls:/ });
     const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
     await mkdir(artifacts, { recursive: true });
@@ -43,7 +43,7 @@ test('hidden tool call types toggle from one dropdown inside the settings dialog
       expect(await settings.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 
       await hideAll.click();
-      await browserExpect(trigger).toHaveText(/All hidden/);
+      await browserExpect(trigger).toHaveText(/All types hidden/);
       await hideAll.click();
       await browserExpect(trigger).toHaveText(/None hidden/);
     }

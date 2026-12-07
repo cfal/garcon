@@ -32,6 +32,13 @@ describe('settings search', () => {
 			section: 'Appearance',
 		});
 	});
+	it('finds individual hidden tool call types under Behavior', () => {
+		expect(searchSettings(settingsSearchEntries(), 'web searches')).toContainEqual({
+			tab: 'behavior',
+			label: 'Hide tool calls: Web searches and fetches',
+			section: 'Behavior',
+		});
+	});
 	it('omits the retired quick commit tray setting', () => {
 		expect(searchSettings(settingsSearchEntries(), 'quick commit tray')).toEqual([]);
 	});

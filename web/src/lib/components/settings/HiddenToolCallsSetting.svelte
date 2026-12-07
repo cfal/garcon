@@ -12,30 +12,28 @@
 	import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
 	import { getLocalSettings } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
+	import { hideableToolGroupLabel } from './hidden-tool-group-labels.js';
 
 	const ls = getLocalSettings();
-	const descriptionId = $props.id();
+	const id = $props.id();
+	const descriptionId = `${id}-description`;
+	const summaryId = `${id}-summary`;
 	let trigger = $state<HTMLElement | null>(null);
-	const groupLabels = {
-		bash: m.settings_chat_hidden_tool_bash,
-		exec: m.settings_chat_hidden_tool_exec,
-		'file-reads': m.settings_chat_hidden_tool_file_reads,
-		'file-changes': m.settings_chat_hidden_tool_file_changes,
-		web: m.settings_chat_hidden_tool_web,
-		tasks: m.settings_chat_hidden_tool_tasks,
-		provider: m.settings_chat_hidden_tool_provider,
-	} as const;
 	const allToolTypes = HIDEABLE_TOOL_GROUPS.flatMap((group) => group.toolTypes);
 
-	const hiddenGroupCount = $derived(
-		HIDEABLE_TOOL_GROUPS.filter((group) => ls.areToolTypesHidden(group.toolTypes)).length,
+	const hiddenGroupIds = $derived(
+		new Set(
+			HIDEABLE_TOOL_GROUPS.filter((group) => ls.areToolTypesHidden(group.toolTypes)).map(
+				(group) => group.id,
+			),
+		),
 	);
-	const allHidden = $derived(hiddenGroupCount === HIDEABLE_TOOL_GROUPS.length);
+	const allHidden = $derived(hiddenGroupIds.size === HIDEABLE_TOOL_GROUPS.length);
 	const summary = $derived.by(() => {
-		if (hiddenGroupCount === 0) return m.settings_chat_hidden_tools_summary_none();
+		if (hiddenGroupIds.size === 0) return m.settings_chat_hidden_tools_summary_none();
 		if (allHidden) return m.settings_chat_hidden_tools_summary_all();
 		return m.settings_chat_hidden_tools_summary_some({
-			hidden: hiddenGroupCount,
+			hidden: hiddenGroupIds.size,
 			total: HIDEABLE_TOOL_GROUPS.length,
 		});
 	});
@@ -55,7 +53,7 @@
 				class={buttonVariants({ variant: 'outline', size: 'sm', class: 'tabular-nums' })}
 			>
 				<span class="sr-only">{m.settings_chat_hidden_tools_choose()}:</span>
-				{summary}
+				<span id={summaryId}>{summary}</span>
 				<ChevronDownIcon class="size-3.5 text-muted-foreground" aria-hidden="true" />
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
@@ -66,20 +64,21 @@
 			>
 				{#each HIDEABLE_TOOL_GROUPS as group (group.id)}
 					<DropdownMenuCheckboxItem
-						checked={ls.areToolTypesHidden(group.toolTypes)}
+						checked={hiddenGroupIds.has(group.id)}
 						closeOnSelect={false}
 						onCheckedChange={(hidden) => ls.setToolTypesHidden(group.toolTypes, hidden)}
 					>
-						{groupLabels[group.id]()}
+						{hideableToolGroupLabel(group.id)}
 					</DropdownMenuCheckboxItem>
 				{/each}
 			</DropdownMenuContent>
 		</DropdownMenu>
+		<!-- The summary announces a partial selection, which an off switch cannot express. -->
 		<Switch
 			checked={allHidden}
 			onCheckedChange={(hidden) => ls.setToolTypesHidden(allToolTypes, hidden)}
 			aria-label={m.settings_chat_hidden_tools_all()}
-			aria-describedby={descriptionId}
+			aria-describedby={`${summaryId} ${descriptionId}`}
 		/>
 	</div>
 </div>

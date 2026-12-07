@@ -598,7 +598,7 @@ describe('Settings', () => {
 			expect(onLocalToggle).toHaveBeenCalledWith('reduceMotion');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			expect(screen.getByText('Hide tool calls')).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Hide all tool calls' })).toBeTruthy();
+			expect(screen.getByRole('switch', { name: 'Hide all tool call types' })).toBeTruthy();
 			expect(screen.getByRole('button', { name: /^Choose hidden tool calls:/ })).toBeTruthy();
 			expect(screen.queryByRole('switch', { name: 'Bash' })).toBeNull();
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
