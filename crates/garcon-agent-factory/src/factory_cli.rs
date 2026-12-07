@@ -294,7 +294,8 @@ async fn run_factory_exec(
     let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
     let child = spawn_command(&binary, path, CommandStdin::Piped, |command| {
         command.args(args).env_clear().envs(&env);
-    })?;
+    })
+    .await?;
     collect_output(child, Some(prompt), "Factory", "Factory exec").await
 }
 
@@ -708,7 +709,8 @@ impl FactoryCliRuntime {
                 .current_dir(&execution.project_path)
                 .env_clear()
                 .envs(&env);
-        })?;
+        })
+        .await?;
         let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         let mut stdin = child.stdin.take();
         let (child, readers) = CommandReaders::supervise(

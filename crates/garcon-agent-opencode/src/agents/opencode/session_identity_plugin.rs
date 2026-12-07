@@ -1,11 +1,13 @@
 //! Ports `legacy/server-agents/opencode/src/agents/opencode/session-identity-plugin.ts`
 //! and the pre-main module that prepares the plugin for a compiled build.
 
-use std::cell::RefCell;
 use std::error::Error;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use garcon_base::errors::NamedError;
+use tokio::{sync::Mutex, task::spawn_blocking};
 use uuid::Uuid;
 
 /// The plugin OpenCode loads, which gives each shell invocation its session
@@ -15,77 +17,104 @@ pub const GARCON_SESSION_IDENTITY_PLUGIN: &str = include_str!("garcon-session-id
 const PLUGIN_DIRECTORY_PREFIX: &str = "garcon-opencode-session-identity-";
 const PLUGIN_FILE_NAME: &str = "garcon-session-identity.mjs";
 
-thread_local! {
-    static PLUGIN_DIRECTORY: RefCell<Option<PluginDirectory>> = const { RefCell::new(None) };
-}
-
-struct PluginDirectory(PathBuf);
+struct PluginDirectory(Option<PathBuf>);
 
 impl Drop for PluginDirectory {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// `pathToFileURL(pluginPath).href` for the plugin OpenCode loads.
-///
-/// The original reads the checked-in plugin, or the copy its pre-main module
-/// wrote into a private temporary directory at process start, and fails when
-/// the file is missing. A compiled binary holds nothing beside its code, so
-/// this writes the embedded copy the first time the URL is asked for.
-pub fn resolve_session_identity_plugin_url() -> Result<String, Box<dyn Error>> {
-    let directory = PLUGIN_DIRECTORY.with(|directory| {
-        directory
-            .borrow()
-            .as_ref()
-            .map(|directory| directory.0.clone())
-    });
-    let directory = match directory {
-        Some(directory) => directory,
-        None => write_plugin()?,
-    };
-    let plugin_path = directory.join(PLUGIN_FILE_NAME);
-    if !plugin_path.is_file() {
-        return Err(missing_plugin(&plugin_path));
-    }
-    Ok(path_to_file_url(&plugin_path.to_string_lossy()))
-}
-
-fn missing_plugin(plugin_path: &Path) -> Box<dyn Error> {
-    crate::errors::error(
-        "Error",
-        format!(
-            "Garcon's bundled OpenCode session identity plugin is missing: {}",
-            plugin_path.display()
-        ),
-    )
-}
-
-// Writes the plugin into a new private directory of the temporary directory.
-fn write_plugin() -> Result<PathBuf, Box<dyn Error>> {
-    let directory = create_private_directory()?;
-    let result = (|| -> std::io::Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        if let Some(path) = self.0.take() {
+            // The last process can release custody as its executor stops.
+            let _ = std::thread::Builder::new().spawn(move || std::fs::remove_dir_all(path));
         }
-        let mut output = options.open(directory.join(PLUGIN_FILE_NAME))?;
-        output.write_all(GARCON_SESSION_IDENTITY_PLUGIN.as_bytes())
-    })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_dir_all(&directory);
-        return Err(error.into());
     }
-    PLUGIN_DIRECTORY.with(|stored| *stored.borrow_mut() = Some(PluginDirectory(directory.clone())));
-    Ok(directory)
+}
+
+#[cfg(test)]
+type WriteObserver = Arc<dyn Fn(&Path) + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub(super) struct SessionIdentityPlugin {
+    directory: Arc<Mutex<Option<PluginDirectory>>>,
+    #[cfg(test)]
+    pub(super) before_write: Option<WriteObserver>,
+    #[cfg(test)]
+    pub(super) attempted_spawn: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+type BlockingResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+impl SessionIdentityPlugin {
+    pub(super) async fn resolve(&self) -> Result<String, Box<dyn Error>> {
+        let mut directory = self.directory.clone().lock_owned().await;
+        #[cfg(test)]
+        let before_write = self.before_write.clone();
+        // The blocking job holds the lock through installation even if its waiter leaves.
+        spawn_blocking(move || -> BlockingResult<String> {
+            let plugin_path = match directory.as_ref().and_then(|entry| entry.0.as_ref()) {
+                Some(directory) => directory.join(PLUGIN_FILE_NAME),
+                None => {
+                    let root = create_private_directory()?;
+                    let plugin_path = root.join(PLUGIN_FILE_NAME);
+                    #[cfg(test)]
+                    if let Some(before_write) = before_write {
+                        before_write(&plugin_path);
+                    }
+                    if let Err(error) = write_plugin(&plugin_path) {
+                        let _ = std::fs::remove_dir_all(root);
+                        return Err(error.into());
+                    }
+                    *directory = Some(PluginDirectory(Some(root)));
+                    plugin_path
+                }
+            };
+            if !plugin_path.is_file() {
+                return Err(plugin_error(format!(
+                    "Garcon's bundled OpenCode session identity plugin is missing: {}",
+                    plugin_path.display()
+                )));
+            }
+            Ok(path_to_file_url(&plugin_path.to_string_lossy()))
+        })
+        .await?
+        .map_err(|error| error as Box<dyn Error>)
+    }
+
+    pub(super) async fn close(&self) {
+        let directory = self.directory.lock().await.take();
+        if let Some(mut directory) = directory {
+            let _ = spawn_blocking(move || {
+                if let Some(path) = directory.0.take() {
+                    let _ = std::fs::remove_dir_all(path);
+                }
+            })
+            .await;
+        }
+    }
+}
+
+fn plugin_error(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {
+    NamedError {
+        name: "Error".into(),
+        message: message.into(),
+        code: None,
+    }
+    .into()
+}
+
+fn write_plugin(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut output = options.open(path)?;
+    output.write_all(GARCON_SESSION_IDENTITY_PLUGIN.as_bytes())
 }
 
 // A directory that exists for this process alone, as `mkdtemp` makes one.
 #[cfg(unix)]
-fn create_private_directory() -> Result<PathBuf, Box<dyn Error>> {
+fn create_private_directory() -> BlockingResult<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
 
     for _ in 0..3 {
@@ -99,14 +128,13 @@ fn create_private_directory() -> Result<PathBuf, Box<dyn Error>> {
             Err(error) => return Err(error.into()),
         }
     }
-    Err(crate::errors::error(
-        "Error",
+    Err(plugin_error(
         "Could not create a private directory for the OpenCode session identity plugin",
     ))
 }
 
 #[cfg(windows)]
-fn create_private_directory() -> Result<PathBuf, Box<dyn Error>> {
+fn create_private_directory() -> BlockingResult<PathBuf> {
     let directory = temporary_directory().join(format!(
         "{PLUGIN_DIRECTORY_PREFIX}{}",
         Uuid::new_v4().simple()
@@ -208,7 +236,100 @@ fn windows_path_to_file_url(cwd: &str, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::windows_path_to_file_url;
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn resolves_the_plugin_through_an_absolute_file_url() {
+        let writes = Arc::new(AtomicUsize::new(0));
+        let plugin = SessionIdentityPlugin {
+            before_write: Some(Arc::new({
+                let writes = writes.clone();
+                move |_| {
+                    writes.fetch_add(1, Ordering::Relaxed);
+                }
+            })),
+            ..Default::default()
+        };
+        let (first, second) = tokio::join!(plugin.resolve(), plugin.resolve());
+        let url = first.unwrap();
+        assert!(url.starts_with("file://"));
+        assert_eq!(second.unwrap(), url);
+        assert_eq!(writes.load(Ordering::Relaxed), 1);
+        let entry = plugin.directory.lock().await;
+        let dir = entry.as_ref().unwrap().0.as_ref().unwrap().clone();
+        drop(entry);
+        let path = dir.join(PLUGIN_FILE_NAME);
+        assert_eq!(url, path_to_file_url(&path.to_string_lossy()));
+        assert_eq!(
+            tokio::fs::read_to_string(&path).await.unwrap(),
+            GARCON_SESSION_IDENTITY_PLUGIN
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                tokio::fs::metadata(&dir)
+                    .await
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                tokio::fs::metadata(&path)
+                    .await
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert_eq!(
+            plugin.resolve().await.unwrap_err().to_string(),
+            format!(
+                "Garcon's bundled OpenCode session identity plugin is missing: {}",
+                path.display()
+            ),
+        );
+        assert_eq!(writes.load(Ordering::Relaxed), 1);
+        plugin.close().await;
+        assert!(!dir.exists());
+    }
+
+    #[tokio::test]
+    async fn removes_the_private_plugin_directory_when_the_last_owner_exits() {
+        let plugin = SessionIdentityPlugin::default();
+        plugin.resolve().await.unwrap();
+        let dir = plugin
+            .directory
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .0
+            .as_ref()
+            .unwrap()
+            .clone();
+        let child_owner = plugin.clone();
+        drop(plugin);
+        assert!(dir.join(PLUGIN_FILE_NAME).is_file());
+        drop(child_owner);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while tokio::fs::try_exists(&dir).await.unwrap() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
 
     #[test]
     fn windows_unc_plugin_url_uses_the_server_as_its_host() {

@@ -257,7 +257,7 @@ mod tests {
                 let logger = Rc::new(Logger);
                 let endpoint =
                     OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
-                        assert_available: Rc::new(|| Ok(())),
+                        assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
                         ensure_unlocked: Rc::new(|| {
                             Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
                         }),
@@ -332,7 +332,7 @@ mod tests {
     async fn a_retirement_check_dropped_before_its_first_poll_releases_the_check() {
         let logger = Rc::new(Logger);
         let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
-            assert_available: Rc::new(|| Ok(())),
+            assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
             ensure_unlocked: Rc::new(|| {
                 Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
             }),

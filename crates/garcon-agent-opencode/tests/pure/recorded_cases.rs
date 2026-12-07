@@ -374,7 +374,7 @@ fn server_instance_cases_match() {
                 let base_env = environment(&object(function, args, 0)?);
                 build_open_code_server_env(
                     Some(&base_env),
-                    string_argument(function, args.get(1))?,
+                    &text_arg(function, args, 1)?,
                     string_argument(function, args.get(2))?,
                 )
                 .map(|built| environment_value(&built))

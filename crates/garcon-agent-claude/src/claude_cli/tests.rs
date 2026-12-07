@@ -211,7 +211,6 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
 fn options(cwd: &Path) -> ClaudeSessionOptions {
     ClaudeSessionOptions {
         agent_session_id: "synthetic-session".into(),
-        session_id: "synthetic-session".into(),
         chat_id: "synthetic-chat".into(),
         project_path: cwd.to_str().unwrap().into(),
         model: "synthetic-model".into(),
@@ -468,9 +467,6 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
             let error = runtime.prepare_claude_project_path_update(ClaudeProjectPathUpdate {
                 chat_id: "synthetic-chat".into(),
                 agent_session_id: Some(id.into()),
-                previous_project_path: directory.path().to_string_lossy().into_owned(),
-                next_project_path: "synthetic-destination".into(),
-                native_path: None,
             }).await.unwrap_err();
             let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
             assert_eq!(error.code, AgentIntegrationErrorCode::SESSION_BUSY);
@@ -497,7 +493,6 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                         Rc::new(move |event| publish.send(event).unwrap()),
                     ),
                     agent_session_id: id.into(),
-                    native_path: None,
                 })
                 .await
                 .unwrap();

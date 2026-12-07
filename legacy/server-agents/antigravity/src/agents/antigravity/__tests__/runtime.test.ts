@@ -1896,7 +1896,7 @@ describe('Antigravity ACP runtime', () => {
       agent.endPrompt();
       await waitFor(() => runEnded(events).length > 0);
 
-      expect(steered).toEqual({ kind: 'rejected', reason: 'provider-rejected', message: AGY_STEER_REFUSAL });
+      expect(steered).toEqual({ kind: 'rejected', reason: 'turn-not-steerable', message: AGY_STEER_REFUSAL });
       expect(runningAfterRefusal).toBe(true);
       expect(runEnded(events)).toEqual([expect.objectContaining({ outcome: 'finished' })]);
     } finally { runtime.shutdown(); }
@@ -2100,7 +2100,7 @@ describe('Antigravity ACP wire ordering', () => {
       turn.update('First.');
       turn.agent.replyToPrompt(0, bare);
     });
-    expect(await refused).toMatchObject({ kind: 'rejected', reason: 'provider-rejected' });
+    expect(await refused).toMatchObject({ kind: 'rejected', reason: 'turn-not-steerable' });
     expect(await queued).toEqual({ kind: 'accepted' });
     turn.agent.batchOutput(() => {
       turn.update('Second.');

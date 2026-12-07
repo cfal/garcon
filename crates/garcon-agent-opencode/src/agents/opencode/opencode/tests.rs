@@ -934,7 +934,7 @@ async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
                 })),
                 ..Default::default()
             });
-            assert!(runtime.is_available());
+            assert!(runtime.is_available().await);
 
             let failure = runtime.get_client().await.err().unwrap();
             assert_eq!(

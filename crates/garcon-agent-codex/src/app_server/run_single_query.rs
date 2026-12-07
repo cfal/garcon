@@ -5,7 +5,7 @@ use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
 };
-use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
@@ -177,7 +177,7 @@ async fn run_codex_exec(
     let executable = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
     check_aborted(signal)?;
     let path = env.get("PATH").map(OsStr::new);
-    let mut child = spawn_with_child_path(&executable.command, path, |command| {
+    let mut child = match spawn_with_child_path(&executable.command, path, |command| {
         command
             .args(&args)
             .env_clear()
@@ -186,11 +186,17 @@ async fn run_codex_exec(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(cfg!(not(unix)));
-    })
-    .map_err(|error| {
-        let diagnostic_path = path.or_else(|| env.get("Path").map(OsStr::new));
-        spawn_failure_in(&executable.command, diagnostic_path, error)
-    })?;
+    }) {
+        Ok(child) => child,
+        Err(error) => {
+            let diagnostic_path = path.or_else(|| env.get("Path").map(OsStr::new));
+            return Err(
+                spawn_failure_in_async(&executable.command, diagnostic_path, error)
+                    .await
+                    .into(),
+            );
+        }
+    };
     let mut stdin = child.stdin.take();
     let write = async {
         let _ = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Codex").await;

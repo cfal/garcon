@@ -2,10 +2,10 @@
 
 pub mod amp_auth;
 pub mod amp_cli;
-pub mod amp_message;
+mod amp_message;
 pub mod amp_stream_input;
 pub mod config;
-pub mod execution;
+mod execution;
 pub mod history_loader;
 pub mod runtime_types;
 pub mod tool_use_converter;

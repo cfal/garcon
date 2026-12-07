@@ -27,6 +27,34 @@ async fn db(path: &Path) -> ReviewDb {
     db
 }
 
+#[tokio::test]
+async fn only_the_open_given_fault_options_is_refused() {
+    LocalSet::new()
+        .run_until(async {
+            let faulted = tempfile::tempdir().unwrap();
+            let healthy = tempfile::tempdir().unwrap();
+            let options = super::super::store::ReviewStoreTestOptions {
+                after_database_open: Some(Box::new(|| Err("Synthetic open failure".into()))),
+                ..Default::default()
+            };
+            let (refused, opened) = timeout(BOUND, async {
+                tokio::join!(
+                    ReviewDb::open_with_options(faulted.path(), 1_900_000_000_000, |_| {}, options),
+                    ReviewDb::open(healthy.path(), 1_900_000_000_000, |_| {}),
+                )
+            })
+            .await
+            .unwrap();
+            let (refused, failed_ready) = refused.unwrap();
+            let (opened, ready) = opened.unwrap();
+            assert!(failed_ready.is_none());
+            assert_eq!(ready.unwrap().revision, 0);
+            refused.close().await;
+            opened.close().await;
+        })
+        .await;
+}
+
 fn assert_unavailable(error: Box<dyn Error>) {
     let error = as_domain_error(error.as_ref()).unwrap();
     assert_eq!(

@@ -607,7 +607,6 @@ impl AgentSingleQuery for ClaudeSingleQuery {
                         garcon_contract::chat_modes::is_permission_mode(value.as_value())
                     }),
                     thinking_mode: Some(request.thinking_mode),
-                    claude_thinking_mode: None,
                     env_overrides: os_environment(environment),
                     timeout_ms: runtime
                         .values

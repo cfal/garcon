@@ -668,7 +668,6 @@ pub fn resume_request(
     ClaudeResumeRequest {
         execution: execution_request(operation),
         agent_session_id: agent_session_id.into(),
-        native_path: None,
     }
 }
 
