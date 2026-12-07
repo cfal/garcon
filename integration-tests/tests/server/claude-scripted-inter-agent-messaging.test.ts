@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { decodeStoredLedgerRow, readLedgerSnapshot } from '../../support/ledger-fixture.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -153,27 +153,19 @@ describe('scripted Claude inter-agent messaging', () => {
         )).toEqual([]);
         expect(JSON.stringify(reloadedSource.messages)).not.toContain('<garcon-send-message');
 
-        const store = new TranscriptLedgerStore(
-          path.join(fixture.dirs.workspace, 'transcript-ledgers'),
+        const sourceLedger = readLedgerSnapshot(fixture.dirs.workspace, sourceChatId);
+        expect(reloadedSource.transcriptViewId).toBe(sourceLedger.viewId);
+        expect(sourceLedger.rows.map(decodeStoredLedgerRow)).toContainEqual(
+          expect.objectContaining({
+            kind: 'notice',
+            detail: {
+              type: 'inter-agent-send-request',
+              recipients: [targetChatId],
+              hideSender: false,
+              body,
+            },
+          }),
         );
-        try {
-          const sourceView = store.currentView(sourceChatId);
-          if (!sourceView) throw new Error('Reloaded source has no current transcript view.');
-          expect(reloadedSource.transcriptViewId).toBe(sourceView.viewId);
-          expect(store.rowsAfter(sourceChatId, sourceView.viewId, 0)).toContainEqual(
-            expect.objectContaining({
-              kind: 'notice',
-              detail: {
-                type: 'inter-agent-send-request',
-                recipients: [targetChatId],
-                hideSender: false,
-                body,
-              },
-            }),
-          );
-        } finally {
-          store.close();
-        }
 
         await reloadUntilNativeContains(fixture, targetChatId, 'Target received the message.');
         const reloadedTarget = await fixture.client.getMessages(targetChatId);

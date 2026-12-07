@@ -7,8 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import { ToolResultMessage } from '../../../contract/chat-types.js';
 import type { JsonValue } from '../../../contract/json.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
-import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { withIntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -107,17 +106,16 @@ test('restart recovers failed activity even when bounded text previews are unava
     held.releaseStreamError('Synthetic cold failure');
     await fixture.client.waitForTurnTerminal(chatId, started.turnId);
     await fixture.restartGarcon({ beforeStart: async () => {
-      const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
-      const ledger = new TranscriptLedgerService(store);
+      const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
       try {
         const view = store.currentView(chatId);
         if (!view) throw new Error('Missing synthetic ledger view');
         store.append(chatId, view.viewId, Array.from({ length: 32 }, () => ({
           kind: 'notice', at: '2026-01-01T00:00:00Z', message: 'Synthetic notice', detail: {},
         })));
-        expect(ledger.existingPreview(chatId)).toBeNull();
+        expect(store.tailRows(chatId, view.viewId, 32).map(row => row.kind)).toEqual(Array(32).fill('notice'));
       } finally {
-        ledger.close();
+        store.close();
       }
       await rm(join(fixture.dirs.workspace, 'chat-metadata.json'));
     } });
@@ -158,7 +156,7 @@ test('restart activity recovery accepts deeply nested valid transcript JSON', as
     });
     await fixture.client.waitForTurnTerminal(chatId, started.turnId);
     await fixture.restartGarcon({ beforeStart: async () => {
-      const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+      const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
       try {
         const view = store.currentView(chatId);
         if (!view) throw new Error('Missing synthetic ledger view');

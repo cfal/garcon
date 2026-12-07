@@ -1,8 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { AssistantMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '../../contract/chat-types.js';
-import type { LedgerRowDraft } from '../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture, type LedgerRowDraft } from './ledger-fixture.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 
@@ -46,7 +45,7 @@ export async function seedCombinedAnchorHistory(
   let schemaVersion = 0;
   await fixture.restartGarcon({ beforeStart: async () => {
     const root = join(fixture.dirs.workspace, 'transcript-ledgers');
-    const store = new TranscriptLedgerStore(root);
+    const store = new LedgerFixture(root);
     try {
       const view = store.currentView(chatId);
       if (!view || view.viewId !== initial.transcriptViewId) throw new Error('Synthetic view changed');

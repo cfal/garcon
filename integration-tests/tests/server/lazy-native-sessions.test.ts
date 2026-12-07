@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -44,9 +44,9 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
 
       const startupLogs = fixture.garcon.logs.join('\n');
       expect(startupLogs).not.toMatch(/native session reconciliation|unresolved native session|searching projects|adoption source failed/i);
-      const ledgers = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+      const ledgers = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
       try {
-        expect(ledgers.existingCurrentView(legacyChat)).toBeNull();
+        expect(ledgers.currentView(legacyChat)).toBeNull();
       } finally {
         ledgers.close();
       }

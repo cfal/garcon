@@ -94,6 +94,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'antigravity-rejected-start-probe',
   ].map(name => [name, 'Support-library or injected controller unit contract, not executor dispatch.'])),
   'files-cancellation': 'Owns an HTTP server and a three-way service adapter matrix.',
+  'ledger-fixture': 'Checks SQLite fixtures and native read/write interoperability on Local only.',
   'server-suite-inventory': 'Checks lane selection itself.',
   'ws-protocol-order-verifier': 'Checks the live client order verifier with synthetic socket frames.',
 });
