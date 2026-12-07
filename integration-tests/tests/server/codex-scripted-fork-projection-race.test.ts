@@ -3,10 +3,10 @@ import { expect, test } from 'bun:test';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
 import type { ThreadForkResponse } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/protocol.js';
 import { shellQuote } from '../../../legacy/cli/shell-quote.js';
-import { assistantContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
@@ -15,7 +15,10 @@ import { CODEX_BINARY } from '../../support/pinned-agent-binaries.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
 const FORWARDER = fileURLToPath(new URL('../../support/scripted-codex-fork-forwarder.ts', import.meta.url));
+const SEED_PROMPT = 'seed the synthetic conversation';
 const SETTLED_REPLY = 'synthetic settled reply';
+const PENDING_PROMPT = 'append the next reply';
+const COMMAND = 'printf synthetic';
 const PENDING_REPLY = 'synthetic pending rollout reply';
 const AT_LOCK_TIMEOUT_MS = 4_000;
 
@@ -23,6 +26,11 @@ interface ForkFrame {
   id: string | number;
   method: 'thread/fork';
   params: Record<string, unknown>;
+}
+
+interface ProjectionRace {
+  forks: ThreadForkResponse[];
+  sourcePrefix: Buffer<ArrayBuffer>;
 }
 
 async function observe<T>(name: string, sample: () => Promise<T | undefined>): Promise<T> {
@@ -42,12 +50,13 @@ async function raceProjectors(
   threadId: string,
   rollout: string,
   releaseReply: () => void,
-): Promise<ThreadForkResponse[]> {
+): Promise<ProjectionRace> {
   const db = new Database(databasePath);
   const checkpoint = db.query<{ offset: number }, [string]>(
     'SELECT next_rollout_byte_offset AS offset FROM thread_history_projection_state WHERE thread_id = ?',
   );
   let start: number;
+  let sourcePrefix: Buffer<ArrayBuffer>;
   let outcomes: Promise<PromiseSettledResult<ThreadForkResponse>[]> | undefined;
   try {
     const traceOffsets = await Promise.all(readers.map(async ({ trace }) => (await stat(trace)).size));
@@ -57,11 +66,11 @@ async function raceProjectors(
       if (initialOffset === undefined) throw new Error('Expected a checkpoint for the settled turn.');
       start = initialOffset;
       releaseReply();
-      const appended = await observe('new canonical rollout suffix', async () => {
+      sourcePrefix = await observe('new canonical rollout suffix', async () => {
         const bytes = await readFile(rollout);
-        return bytes.subarray(start).includes(PENDING_REPLY) ? bytes.length : undefined;
+        const prefix = bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1);
+        return prefix.subarray(start).includes(PENDING_REPLY) ? prefix : undefined;
       });
-      expect(appended).toBeGreaterThan(start);
       expect(checkpoint.get(threadId)?.offset).toBe(start);
 
       outcomes = Promise.allSettled(
@@ -78,11 +87,12 @@ async function raceProjectors(
       db.exec('ROLLBACK');
     }
     const results = await outcomes;
-    expect(checkpoint.get(threadId)?.offset).toBeGreaterThan(start);
-    return results.map(result => {
+    expect(checkpoint.get(threadId)?.offset).toBeGreaterThanOrEqual(sourcePrefix.length);
+    const forks = results.map(result => {
       if (result.status === 'rejected') throw result.reason;
       return result.value;
     });
+    return { forks, sourcePrefix };
   } finally {
     db.close();
     await outcomes;
@@ -96,7 +106,7 @@ for (const point of [false, true]) {
     const env = await startScriptedCodexTestEnvironment();
     const serverEnvironment = { ...env.serverEnvironment };
     env.model.scriptTurn([codexAssistantMessage(SETTLED_REPLY)]);
-    env.model.scriptTurn([codexExecCommandCall('synthetic_tool', 'printf synthetic')]);
+    env.model.scriptTurn([codexExecCommandCall('synthetic_tool', COMMAND)]);
     const held = env.model.scriptHeldTurn([codexAssistantMessage(PENDING_REPLY)]);
     let codexHome = '';
     let relaySocket = '';
@@ -106,7 +116,7 @@ for (const point of [false, true]) {
         const cursor = fixture.client.markEvents();
         const seed = await fixture.client.startChat(liveCodexStartRequest({
           chatId: sourceChatId, projectPath: fixture.dirs.project,
-          command: 'seed the synthetic conversation', permissionMode: 'bypassPermissions',
+          command: SEED_PROMPT, permissionMode: 'bypassPermissions',
         }));
         expect((await fixture.client.waitForTurnTerminal(sourceChatId, seed.turnId, { afterIndex: cursor })).type)
           .toBe('agent-run-finished');
@@ -115,7 +125,6 @@ for (const point of [false, true]) {
         });
         const rollout = nativeSession?.value.path;
         if (!threadId || typeof rollout !== 'string') throw new Error('Expected a persisted rollout.');
-        const sourcePrefix = await readFile(rollout);
         const page = await fixture.client.getMessages(sourceChatId);
         const anchor = page.messages.find(row => row.message.type === 'assistant-message');
         if (!anchor) throw new Error('Expected a settled assistant row for the point fork.');
@@ -135,7 +144,7 @@ for (const point of [false, true]) {
           };
         });
         let relay: Bun.Server<undefined> | undefined;
-        let providerForks: Promise<ThreadForkResponse[]> | undefined;
+        let race: Promise<ProjectionRace> | undefined;
         try {
           await Promise.all(readers.map(({ client }) => client.listThreadTurns({
             threadId, itemsView: 'notLoaded', sortDirection: 'asc',
@@ -145,7 +154,7 @@ for (const point of [false, true]) {
           const databasePath = join(codexHome, file);
           const runCursor = fixture.client.markEvents();
           const running = await fixture.client.runChat(liveCodexRunRequest({
-            chatId: sourceChatId, command: 'append the next reply', permissionMode: 'bypassPermissions',
+            chatId: sourceChatId, command: PENDING_PROMPT, permissionMode: 'bypassPermissions',
           }));
           await held.requested;
           let races = 0;
@@ -153,14 +162,15 @@ for (const point of [false, true]) {
             unix: relaySocket,
             error: error => new Response(String(error), { status: 500 }),
             async fetch(request) {
+              this.timeout(request, 30);
               const frame = await request.json() as ForkFrame;
               if (++races !== 1 || frame.method !== 'thread/fork' || frame.params.threadId !== threadId
                 || (typeof frame.params.lastTurnId === 'string') !== point) {
                 throw new Error('Unexpected Codex fork request.');
               }
-              providerForks = raceProjectors(frame, readers, databasePath, threadId, rollout, held.release);
-              const [result] = await providerForks;
-              return Response.json({ id: frame.id, result });
+              race = raceProjectors(frame, readers, databasePath, threadId, rollout, held.release);
+              const { forks } = await race;
+              return Response.json({ id: frame.id, result: forks[0] });
             },
           });
           const chatId = fixture.newChatId();
@@ -170,30 +180,42 @@ for (const point of [false, true]) {
               : { allowHandoffFork: true }),
           });
           expect(races).toBe(1);
-          if (!providerForks) throw new Error('Garcon did not request a provider fork.');
-          const forks = await providerForks;
+          if (!race) throw new Error('Garcon did not request a provider fork.');
+          const { forks, sourcePrefix } = await race;
           const child = await waitForPersistedNativeSession({
             chatId, directories: fixture.dirs, agentId: 'codex',
           });
           expect(child.agentSessionId).toBe(forks[0]!.thread.id);
+          expect(child.nativeSession?.value.path).toBe(forks[0]!.thread.path);
           expect(new Set([threadId, ...forks.map(fork => fork.thread.id)]).size).toBe(3);
+          const paths = forks.map(fork => fork.thread.path);
+          expect(paths.every(Boolean)).toBe(true);
+          expect(new Set([rollout, ...paths]).size).toBe(3);
 
-          const sourceAnswers = [SETTLED_REPLY, PENDING_REPLY];
-          const expected = point ? [SETTLED_REPLY] : sourceAnswers;
-          expect(assistantContents((await fixture.client.getMessages(chatId)).messages)).toEqual(expected);
+          const sourceContent = [
+            ['user', SEED_PROMPT], ['assistant', SETTLED_REPLY],
+            ['user', PENDING_PROMPT], ['command', COMMAND], ['result', 'synthetic'], ['assistant', PENDING_REPLY],
+          ];
+          const expected = point ? sourceContent.slice(0, 2) : sourceContent;
+          expect(chatContent((await fixture.client.getMessages(chatId)).messages)).toEqual(expected);
           for (const [index, { thread }] of forks.entries()) {
             expect(thread.forkedFromId).toBe(threadId);
-            await expectNativeAnswers(readers[index]!.client, thread.id, expected);
+            await expectNativeContent(readers[index]!.client, thread.id, expected);
           }
           expect((await fixture.client.waitForTurnTerminal(sourceChatId, running.turnId, { afterIndex: runCursor })).type)
             .toBe('agent-run-finished');
-          await expectNativeAnswers(readers[0]!.client, threadId, sourceAnswers);
+          await expectNativeContent(readers[0]!.client, threadId, sourceContent);
+          const source = await waitForPersistedNativeSession({
+            chatId: sourceChatId, directories: fixture.dirs, agentId: 'codex',
+          });
+          expect(source.agentSessionId).toBe(threadId);
+          expect(source.nativeSession?.value.path).toBe(rollout);
           expect((await readFile(rollout)).subarray(0, sourcePrefix.length)).toEqual(sourcePrefix);
           env.model.assertSettled();
         } finally {
           held.release();
           await relay?.stop(true);
-          await providerForks?.catch(() => undefined);
+          await race?.catch(() => undefined);
           await Promise.all(readers.map(({ client }) => client.shutdown()));
         }
       }, {
@@ -221,9 +243,36 @@ exec ${shellQuote(CODEX_BINARY)} "$@"
   }, 60_000);
 }
 
-async function expectNativeAnswers(client: CodexAppServerClient, threadId: string, expected: string[]): Promise<void> {
+function chatContent(messages: readonly TranscriptMessage[]): unknown[][] {
+  return messages.flatMap(({ message }) => {
+    switch (message.type) {
+      case 'user-message': return [['user', message.content]];
+      case 'assistant-message': return [['assistant', message.content]];
+      case 'bash-tool-use': return [['command', message.command]];
+      case 'tool-result': return [['result', message.content.raw]];
+      default: return [];
+    }
+  });
+}
+
+async function expectNativeContent(client: CodexAppServerClient, threadId: string, expected: string[][]): Promise<void> {
+  const turns = await client.listThreadTurns({ threadId, limit: 10, sortDirection: 'asc', itemsView: 'notLoaded' });
+  expect(turns.nextCursor).toBeNull();
+  expect(turns.data).toHaveLength(expected.filter(([kind]) => kind === 'user').length);
   const page = await client.listThreadItems({ threadId, limit: 100, sortDirection: 'asc' });
   expect(page.nextCursor).toBeNull();
+  expect([...new Set(page.data.map(({ turnId }) => turnId))]).toEqual(turns.data.map(({ id }) => id));
   expect(new Set(page.data.map(({ turnId, item }) => `${turnId}:${item.id}`)).size).toBe(page.data.length);
-  expect(page.data.flatMap(({ item }) => item.type === 'agentMessage' ? [item.text] : [])).toEqual(expected);
+  const content = page.data.flatMap(({ item }) => {
+    switch (item.type) {
+      case 'userMessage': return [['user', item.content.map(input => input.type === 'text' ? input.text : input).join('')]];
+      case 'agentMessage': return [['assistant', item.text]];
+      case 'commandExecution':
+        expect(item.command).toContain(COMMAND);
+        expect(item.exitCode).toBe(0);
+        return [['command', COMMAND], ['result', item.aggregatedOutput]];
+      default: return [];
+    }
+  });
+  expect(content).toEqual(expected);
 }
