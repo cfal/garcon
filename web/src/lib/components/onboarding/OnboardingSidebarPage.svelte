@@ -33,7 +33,7 @@
 	<label
 		class="flex min-h-11 cursor-pointer items-center justify-between gap-4 text-sm font-medium"
 	>
-		{m.sidebar_actions_dock_sidebar_right()}
+		{m.settings_dock_sidebar_right()}
 		<input
 			type="checkbox"
 			class="size-4"

@@ -1,20 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ChatListAutohideState } from '../chat-list-autohide-state.svelte.js';
-
-function createState(initiallyActive = true) {
-	let active = initiallyActive;
-	const autohide = new ChatListAutohideState({
-		get active() {
-			return active;
-		},
-	});
-	return {
-		autohide,
-		setActive(value: boolean) {
-			active = value;
-		},
-	};
-}
+import { createAutohideHarness as createState } from './chat-list-autohide-harness.svelte.js';
 
 describe('ChatListAutohideState', () => {
 	afterEach(() => {
@@ -32,9 +17,20 @@ describe('ChatListAutohideState', () => {
 		expect(harness.autohide.revealed).toBe(false);
 		expect(harness.autohide.collapsed).toBe(false);
 
-		harness.autohide.collapse();
 		harness.setActive(true);
 		expect(harness.autohide.collapsed).toBe(true);
+	});
+
+	it('starts each activation collapsed after a reveal in the previous one', () => {
+		const harness = createState();
+		harness.autohide.reveal();
+
+		harness.setActive(false);
+		harness.setActive(true);
+
+		expect(harness.autohide.collapsed).toBe(true);
+		harness.autohide.reveal();
+		expect(harness.autohide.revealed).toBe(true);
 	});
 
 	it('keeps the sidebar revealed while its controls are focused', () => {

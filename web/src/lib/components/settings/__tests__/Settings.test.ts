@@ -397,6 +397,72 @@ describe('Settings', () => {
 		}
 	});
 
+	it.each([true, false])(
+		'places chat sidebar auto-hide and docking under Appearance with hover %s',
+		async (canHover) => {
+			vi.stubGlobal(
+				'matchMedia',
+				vi.fn(
+					(media: string) =>
+						({
+							media,
+							matches: canHover,
+							addEventListener: () => undefined,
+							removeEventListener: () => undefined,
+						}) satisfies Pick<
+							MediaQueryList,
+							'media' | 'matches' | 'addEventListener' | 'removeEventListener'
+						>,
+				),
+			);
+			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
+			const appShell = createAppShellStore();
+			appShell.openSettings('behavior');
+			const onLocalSet = vi.fn();
+			const onLocalToggle = vi.fn();
+			const rendered = render(SettingsTestHost, {
+				appShell,
+				remoteSettings: new RemoteSettingsStore(),
+				onLocalSet,
+				onLocalToggle,
+			});
+			try {
+				const search = screen.getByRole('searchbox', { name: 'Search settings' });
+				await fireEvent.input(search, { target: { value: 'chat sidebar' } });
+				expect(
+					screen.getByRole('button', { name: 'Dock chat sidebar on the right Appearance' }),
+				).toBeTruthy();
+				await fireEvent.click(
+					screen.getByRole('button', { name: 'Auto-hide chat sidebar Appearance' }),
+				);
+				const autohide = screen.getByRole('switch', { name: 'Auto-hide chat sidebar' });
+				const dock = screen.getByRole('switch', { name: 'Dock chat sidebar on the right' });
+				expect(autohide.getAttribute('aria-checked')).toBe('false');
+				expect(dock.getAttribute('aria-checked')).toBe('false');
+
+				await fireEvent.click(autohide);
+				expect(autohide.hasAttribute('disabled')).toBe(!canHover);
+				expect(screen.queryByText('Requires a pointer that can hover.') !== null).toBe(!canHover);
+				if (canHover) {
+					expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('chatListAutohide');
+					expect(autohide.getAttribute('aria-checked')).toBe('true');
+				} else {
+					expect(onLocalToggle).not.toHaveBeenCalled();
+				}
+
+				await fireEvent.click(dock);
+				expect(onLocalSet).toHaveBeenLastCalledWith('chatListDock', 'right');
+				expect(dock.getAttribute('aria-checked')).toBe('true');
+				await fireEvent.click(dock);
+				expect(onLocalSet).toHaveBeenLastCalledWith('chatListDock', 'left');
+				expect(dock.getAttribute('aria-checked')).toBe('false');
+			} finally {
+				rendered.unmount();
+				vi.unstubAllGlobals();
+			}
+		},
+	);
+
 	it('combines app and server settings while preserving their controls', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		const appShell = createAppShellStore();

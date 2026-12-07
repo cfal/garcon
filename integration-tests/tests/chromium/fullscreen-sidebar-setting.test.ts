@@ -48,11 +48,9 @@ async function expectFullscreenBounds(
 }
 
 async function toggleSidebarOption(page: Page, name: string): Promise<void> {
-  await page
-    .locator('[data-workspace-chat-list]')
-    .getByRole('button', { name: 'More actions', exact: true })
-    .click();
-  await page.getByRole('menuitemcheckbox', { name, exact: true }).click();
+  const settings = await openAppearanceSettings(page);
+  await settings.getByRole('switch', { name, exact: true }).click();
+  await settings.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
 test('fullscreen sidebar setting persists, resizes on either dock, and yields to auto-hide', async () => {
@@ -109,7 +107,7 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
           .isVisible(),
       ).toBe(false);
 
-      await toggleSidebarOption(page, 'Dock sidebar on the right');
+      await toggleSidebarOption(page, 'Dock chat sidebar on the right');
       await expectFullscreenBounds(page, 'visible');
       const sidebar = page.locator('[data-workspace-chat-list]');
       const sidebarBounds = await sidebar.boundingBox();
@@ -154,7 +152,7 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       await expectFullscreenBounds(page, 'visible');
       await fullscreen.click();
 
-      await toggleSidebarOption(page, 'Autohide sidebar');
+      await toggleSidebarOption(page, 'Auto-hide chat sidebar');
       await openAppearanceSettings(page);
       expect(await coverage.isDisabled()).toBe(true);
       expect(await coverage.getAttribute('aria-checked')).toBe('false');
@@ -166,7 +164,7 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       await page
         .getByRole('button', { name: 'Show chat sidebar', exact: true })
         .press('Enter');
-      await toggleSidebarOption(page, 'Autohide sidebar');
+      await toggleSidebarOption(page, 'Auto-hide chat sidebar');
       await openAppearanceSettings(page);
       expect(await coverage.isEnabled()).toBe(true);
       expect(await coverage.getAttribute('aria-checked')).toBe('false');
