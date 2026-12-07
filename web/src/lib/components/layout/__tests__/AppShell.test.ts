@@ -1159,4 +1159,68 @@ describe('AppShell responsive workspace binding', () => {
 			expect(workspace.focusedMobileSingletons).toContain(kind);
 		},
 	);
+
+	it.each(['pageshow', 'visibilitychange', 'orientationchange', 'visualViewport'] as const)(
+		'switches from unfolded landscape to mobile front panel on %s',
+		async (trigger) => {
+			setViewportWidth(951, false);
+			vi.stubGlobal('innerHeight', 620);
+			const viewport = Object.assign(new EventTarget(), {
+				width: 951,
+				height: 620,
+				offsetTop: 0,
+				offsetLeft: 0,
+				scale: 1,
+			}) as VisualViewport;
+			vi.stubGlobal('visualViewport', viewport);
+			const workspace = installContext();
+			render(AppShell);
+			await waitFor(() => expect(workspace.exitCalls).toBe(1));
+			expect(screen.queryByTestId('bottom-tab-bar-stub')).toBeNull();
+
+			if (trigger !== 'visualViewport') setViewportWidth(382, false);
+			vi.stubGlobal('innerHeight', 618);
+			Object.assign(viewport, { width: 382, height: 618 });
+			if (trigger === 'visibilitychange') {
+				vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+				document.dispatchEvent(new Event('visibilitychange'));
+			} else if (trigger === 'visualViewport') {
+				viewport.dispatchEvent(new Event('resize'));
+			} else {
+				window.dispatchEvent(new Event(trigger));
+			}
+
+			await waitFor(() => expect(workspace.enterCalls).toBe(1));
+			await waitFor(() => expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy());
+		},
+	);
+
+	it('keeps BottomTabBar mounted and clears shell transform when folding from inner portrait to front panel', async () => {
+		setViewportWidth(669, false);
+		vi.stubGlobal('innerHeight', 902);
+		hoverMediaQuery.setMatches(false);
+		const viewport = Object.assign(new EventTarget(), {
+			width: 669,
+			height: 902,
+			offsetTop: 0,
+			offsetLeft: 0,
+			scale: 1,
+		}) as VisualViewport;
+		vi.stubGlobal('visualViewport', viewport);
+		const workspace = installContext();
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await waitFor(() => expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy());
+
+		setViewportWidth(382, false);
+		vi.stubGlobal('innerHeight', 618);
+		Object.assign(viewport, { width: 382, height: 618, offsetTop: 0 });
+		viewport.dispatchEvent(new Event('resize'));
+
+		await waitFor(() =>
+			expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(''),
+		);
+		expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
+		expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy();
+	});
 });

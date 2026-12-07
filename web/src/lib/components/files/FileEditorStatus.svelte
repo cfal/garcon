@@ -54,7 +54,7 @@
 	{#if compact && expanded && status}
 		<div
 			id={detailsId}
-			class="fixed inset-x-3 bottom-3 z-50 grid gap-3 rounded-lg border border-border bg-popover p-4 text-base text-foreground shadow-2xl"
+			class="absolute inset-x-3 bottom-full z-50 mb-2 grid gap-3 rounded-lg border border-border bg-popover p-4 text-base text-foreground shadow-2xl"
 			role="group"
 			aria-label={m.editor_status_full()}
 		>
