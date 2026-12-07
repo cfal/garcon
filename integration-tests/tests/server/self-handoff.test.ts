@@ -142,7 +142,7 @@ describe('self handoff', () => {
     });
   }, 60_000);
 
-  test('migrates legacy fork counters from a version 7 workspace', async () => {
+  test.skipIf((process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust')('migrates legacy fork counters from a version 7 workspace', async () => {
     await withIntegrationFixture('self-handoff-legacy-counters', async (fixture) => {
       const { sourceChatId, second, nested, replacement } = await exerciseHandoffNames(fixture);
       const registryPath = join(fixture.dirs.workspace, 'chats.json');

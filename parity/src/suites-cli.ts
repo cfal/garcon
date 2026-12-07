@@ -55,6 +55,7 @@ export function suiteEnvironment(repoRoot: string, lane: Lane, [controller, work
   env.GARCON_TEST_EXECUTION_BACKEND = laneBackends[lane];
   env.GARCON_TEST_CONTROLLER = controller;
   env.GARCON_TEST_WORKER = worker;
+  env.GARCON_TEST_CLI = cli;
   if (controller === 'rust') env.GARCON_TEST_RUST_CONTROLLER_BINARY = binary(inherited.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server');
   if (worker === 'rust') {
     if (inherited.GARCON_TEST_RUST_COMBINED_BINARY) {
