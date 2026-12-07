@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "revision": 2,
+  "snippets": [
+    {
+      "id": "original-2",
+      "shortName": "example2",
+      "template": "Synthetic {{arguments}}",
+      "defaultArguments": "argument-2",
+      "createdAt": "2026-11-28T10:20:30.000Z",
+      "updatedAt": "2026-11-28T10:20:30.000Z"
+    },
+    {
+      "id": "original-10",
+      "shortName": "example10",
+      "template": "Synthetic {{arguments}}",
+      "defaultArguments": "argument-10",
+      "createdAt": "2026-11-28T10:20:30.000Z",
+      "updatedAt": "2026-11-28T10:20:30.000Z"
+    }
+  ]
+}

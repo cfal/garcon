@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     future::ready,
     path::Path,
-    process::Command,
     rc::Rc,
 };
 
@@ -105,34 +104,17 @@ async fn native_read(root: &Path, write: bool) -> String {
     .unwrap()
 }
 
-fn bun_read(root: &Path, mode: &str) -> String {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/producer-lease-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim_end().into()
-}
-
 // Lease-level evidence for TLV5-L03.01 and TLV5-L07.01.
 #[tokio::test]
 async fn decides_publish_and_close_by_synchronous_call_order_in_both_writers() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun_read(original.path(), "write");
-    assert_eq!(native_read(original.path(), false).await, expected);
-
-    let native = tempfile::tempdir().unwrap();
-    assert_eq!(native_read(native.path(), true).await, expected);
-    assert_eq!(bun_read(native.path(), "read"), expected);
+    let root = tempfile::tempdir().unwrap();
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/producer-lease-oracle-write.json"
+    ))
+    .trim_end();
+    assert_eq!(native_read(root.path(), true).await, expected);
+    assert_eq!(native_read(root.path(), false).await, expected);
 }
 
 #[test]

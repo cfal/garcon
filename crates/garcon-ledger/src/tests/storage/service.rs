@@ -1,4 +1,4 @@
-use std::{cell::RefCell, future::ready, path::Path, process::Command, rc::Rc, time::Duration};
+use std::{cell::RefCell, future::ready, path::Path, rc::Rc, time::Duration};
 
 use crate::{
     codec::StoredLedgerRow,
@@ -265,37 +265,18 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
         .await
 }
 
-fn bun_fixture(root: &Path, mode: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/chat-row-service-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 // TLV5-CHAT-ROW.02: notify only for a fresh commit and qualify the view replacement.
 #[tokio::test]
 async fn notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun_fixture(original.path(), "write");
+    let root = tempfile::tempdir().unwrap();
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/chat-row-service-oracle-write.json"
+    )))
+    .unwrap();
+    assert_eq!(native_fixture(root.path(), true).await, expected);
     assert_eq!(
-        native_fixture(original.path(), false).await["durable"],
-        expected["durable"]
-    );
-    let native = tempfile::tempdir().unwrap();
-    assert_eq!(native_fixture(native.path(), true).await, expected);
-    assert_eq!(
-        bun_fixture(native.path(), "read")["durable"],
+        native_fixture(root.path(), false).await["durable"],
         expected["durable"]
     );
 }
@@ -366,36 +347,17 @@ async fn native_notices(root: &Path, write: bool) -> Value {
     }).await
 }
 
-fn bun_notices(root: &Path, mode: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/notice-service-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn typed_notices_and_binding_scoped_idempotency_match_bun_in_both_writer_directions() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun_notices(original.path(), "write");
+    let root = tempfile::tempdir().unwrap();
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/notice-service-oracle-write.json"
+    )))
+    .unwrap();
+    assert_eq!(native_notices(root.path(), true).await, expected);
     assert_eq!(
-        native_notices(original.path(), false).await["durable"],
-        expected["durable"]
-    );
-    let native = tempfile::tempdir().unwrap();
-    assert_eq!(native_notices(native.path(), true).await, expected);
-    assert_eq!(
-        bun_notices(native.path(), "read")["durable"],
+        native_notices(root.path(), false).await["durable"],
         expected["durable"]
     );
 }

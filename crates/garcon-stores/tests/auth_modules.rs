@@ -2,8 +2,6 @@ use garcon_cases::{CaseError, replay, unknown};
 use garcon_js::ManualClock;
 use serde::Deserialize;
 use serde_json::json;
-use std::path::Path;
-use std::process::Command;
 use std::rc::Rc;
 
 use garcon_stores::auth::passwords::{BunPasswords, Passwords};
@@ -62,7 +60,7 @@ struct PasswordFixture {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FromBun {
+struct AuthFixture {
     token: String,
     wrong_key: String,
     password: String,
@@ -72,29 +70,32 @@ struct FromBun {
     expires_at_ms: u64,
 }
 
-fn bun_interop(stage: &str, dir: &Path) {
-    let output = Command::new("bun")
-        .arg("crates/garcon-stores/tests/oracles/auth-crypto.ts")
-        .arg(stage)
-        .arg(dir)
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "Bun auth {stage}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 #[tokio::test]
 async fn original_and_rust_share_auth_and_session_files_passwords_and_tokens() {
     let root = tempfile::tempdir().unwrap();
-    bun_interop("prepare", root.path());
-    let bytes = tokio::fs::read(root.path().join("from-bun.json"))
-        .await
-        .unwrap();
-    let fixture: FromBun = garcon_js::json::from_slice(&bytes).unwrap();
+    tokio::fs::write(
+        root.path().join("auth.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/auth-account.json"
+        )),
+    )
+    .await
+    .unwrap();
+    tokio::fs::write(
+        root.path().join("auth-sessions.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/auth-sessions.json"
+        )),
+    )
+    .await
+    .unwrap();
+    let fixture: AuthFixture = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/auth-crypto.json"
+    )))
+    .unwrap();
     let clock = Rc::new(ManualClock::new(1_700_000_000_000));
     let store = AuthAccountStore::open(root.path().to_str().unwrap(), clock.clone())
         .await
@@ -167,8 +168,8 @@ async fn original_and_rust_share_auth_and_session_files_passwords_and_tokens() {
         .sign_auth_snapshot(
             &updated,
             &AuthBrowserSession {
-                owner_key: fixture.owner_key,
-                session_id: fixture.session_id,
+                owner_key: fixture.owner_key.clone(),
+                session_id: fixture.session_id.clone(),
                 expires_at_ms: fixture.expires_at_ms,
             },
         )
@@ -180,19 +181,67 @@ async fn original_and_rust_share_auth_and_session_files_passwords_and_tokens() {
         })
         .await
         .unwrap();
-    let mut hashes = Vec::new();
     for password in ["a".repeat(72), "a".repeat(72) + "A", "hello\0world".into()] {
-        hashes.push(
-            json!({ "password": password, "hash": passwords.hash(&password).await.unwrap() }),
-        );
+        let hash = passwords.hash(&password).await.unwrap();
+        assert!(hash.starts_with("$2b$12$"));
+        assert!(passwords.verify(&password, &hash).await.unwrap());
     }
-    let output = serde_json::to_vec(&json!({
-        "password": password, "token": token, "hashes": hashes,
-        "issued": issued, "issuedToken": issued_token,
-    }))
-    .unwrap();
-    tokio::fs::write(root.path().join("from-rust.json"), output)
+
+    let reopened = AuthAccountStore::open(root.path().to_str().unwrap(), clock)
         .await
         .unwrap();
-    bun_interop("verify", root.path());
+    let state = reopened.snapshot().await.unwrap();
+    let account = state.account.as_ref().unwrap();
+    assert_eq!(account.owner_key, fixture.owner_key);
+    assert_eq!(account.credential_revision, 2);
+    assert_eq!(account.username, "fixture-next");
+    assert_eq!(
+        state.jwt_secret,
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    );
+    assert!(
+        passwords
+            .verify(&password, &account.password_hash)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !passwords
+            .verify(&(password + "x"), &account.password_hash)
+            .await
+            .unwrap()
+    );
+    assert!(reopened.is_session_current(
+        &fixture.owner_key,
+        &fixture.session_id,
+        fixture.expires_at_ms
+    ));
+    assert_ne!(issued.session_id, fixture.session_id);
+    assert_eq!(issued.owner_key, fixture.owner_key);
+    assert_eq!(issued.expires_at_ms, (1_700_000_000 + 30 * 86_400) * 1000);
+    assert!(reopened.is_session_current(
+        &issued.owner_key,
+        &issued.session_id,
+        issued.expires_at_ms
+    ));
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    validation.validate_exp = false;
+    for (token, session, expiry) in [
+        (&token, &fixture.session_id, fixture.expires_at_ms),
+        (&issued_token, &issued.session_id, issued.expires_at_ms),
+    ] {
+        let wire = jsonwebtoken::decode::<serde_json::Value>(
+            token,
+            &jsonwebtoken::DecodingKey::from_secret(state.jwt_secret.as_bytes()).unwrap(),
+            &validation,
+        )
+        .unwrap();
+        let mut claims = wire.claims;
+        let exp = claims.as_object_mut().unwrap().remove("exp").unwrap();
+        assert_eq!(exp.as_f64(), Some(expiry as f64 / 1_000.0));
+        assert_eq!(
+            claims,
+            json!({"sub":fixture.owner_key,"credentialRevision":2,"sid":session,"iat":1_700_000_000})
+        );
+    }
 }

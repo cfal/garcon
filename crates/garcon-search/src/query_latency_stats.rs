@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/search/query-latency-stats.ts`.
-
 use std::collections::VecDeque;
 
 use garcon_contract::chat_search::TranscriptSearchQueryStatsV1;

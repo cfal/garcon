@@ -1,0 +1,67 @@
+{
+  "features": {
+    "transcriptSearch": {
+      "enabled": false
+    },
+    "agentCommands": {
+      "enabled": true,
+      "chatIdDiscovery": true,
+      "sendMessage": true,
+      "startAgent": true,
+      "resumeAgent": true,
+      "schedule": true,
+      "tickets": true
+    }
+  },
+  "ui": {},
+  "paths": {
+    "recentProjectPaths": []
+  },
+  "chatNames": {},
+  "remoteSettingsVersion": 0,
+  "pinnedChatIds": [],
+  "normalChatIds": [],
+  "archivedChatIds": [],
+  "recentAgentSettings": [],
+  "executionDefaults": {
+    "global": {
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "agentSettingsById": {}
+    },
+    "byAgent": {}
+  },
+  "chatFolders": [],
+  "savedChatSearches": [
+    {
+      "id": "a",
+      "title": null,
+      "query": "tag:first",
+      "showAsSidebarPill": true,
+      "showInSidebarMenu": false,
+      "showInSearchDialog": false,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "updatedAt": "2026-11-28T00:00:00.000Z"
+    },
+    {
+      "id": "b",
+      "title": null,
+      "query": "tag:second",
+      "showAsSidebarPill": true,
+      "showInSidebarMenu": false,
+      "showInSearchDialog": false,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "updatedAt": "2026-11-28T00:00:00.000Z"
+    },
+    {
+      "id": "c",
+      "title": null,
+      "query": "tag:third",
+      "showAsSidebarPill": true,
+      "showInSidebarMenu": false,
+      "showInSearchDialog": false,
+      "createdAt": "2026-11-28T00:00:00.000Z",
+      "updatedAt": "2026-11-28T00:00:00.000Z"
+    }
+  ]
+}

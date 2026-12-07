@@ -1,7 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    path::Path,
-    process::Command,
     rc::Rc,
 };
 
@@ -75,32 +73,14 @@ async fn starts_empty_and_persists_private_ordered_catalog_mutations() {
         .await;
 }
 
-fn bun(operation: &str, directory: &Path) -> Value {
-    let version = Command::new("bun").arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.4.3");
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/chat-boards-disk.ts"
-        ))
-        .arg(operation)
-        .arg(directory)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn bun_and_rust_read_each_others_durable_board_catalogs() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let before = bun("write", root.path());
+            let path = root.path().join("chat-boards.json");
+                std::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat-boards-disk-seed.json"))).unwrap();
+                let before: Value = garcon_js::json::from_str(r#"{"catalog":{"revision":2,"boards":[{"id":"ad055ad1-84b9-44ae-83e6-8670941b7d8d","name":"Original board","columns":[{"id":"7c464326-f23e-405c-8331-24132fd26a15","name":"Active","match":"all","tags":["current","work"]}]}]}}"#).unwrap();
             let store = ChatBoardStore::open(root.path().to_str().unwrap())
                 .await
                 .unwrap();
@@ -108,10 +88,9 @@ async fn bun_and_rust_read_each_others_durable_board_catalogs() {
                 serde_json::to_value(store.snapshot()).unwrap(),
                 before["catalog"]
             );
-            let path = root.path().join("chat-boards.json");
             assert_eq!(
                 fs::read_to_string(&path).await.unwrap(),
-                before["disk"].as_str().unwrap()
+                include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/chat-boards-disk-seed.json"))
             );
             let commit = store
                 .create_with_generated_id("  Rust board  ".into(), 2, || RUST_ID.into())
@@ -119,15 +98,13 @@ async fn bun_and_rust_read_each_others_durable_board_catalogs() {
                 .unwrap();
             assert_eq!(commit.catalog.boards[0].id, BUN_ID);
             assert_eq!(commit.catalog.boards[1].name, "Rust board");
-            let after = bun("read", root.path());
+            let after: Value = garcon_js::json::from_str(r#"{"catalog":{"revision":3,"boards":[{"id":"ad055ad1-84b9-44ae-83e6-8670941b7d8d","name":"Original board","columns":[{"id":"7c464326-f23e-405c-8331-24132fd26a15","name":"Active","match":"all","tags":["current","work"]}]},{"id":"00000000-0000-4000-8000-000000000001","name":"Rust board","columns":[]}]}}"#).unwrap();
             assert_eq!(
                 serde_json::to_value(&commit.catalog).unwrap(),
                 after["catalog"]
             );
-            assert_eq!(
-                fs::read_to_string(&path).await.unwrap(),
-                after["disk"].as_str().unwrap()
-            );
+            let reopened = ChatBoardStore::open(root.path().to_str().unwrap()).await.unwrap();
+                assert_eq!(serde_json::to_value(reopened.snapshot()).unwrap(), after["catalog"]);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

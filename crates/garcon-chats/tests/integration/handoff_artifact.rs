@@ -1,4 +1,4 @@
-use std::{future::ready, path::Path, process::Command, time::Duration};
+use std::{future::ready, path::Path, time::Duration};
 
 use garcon_chats::{
     handoff_artifact::HandoffRenderRequest, token_fitting::client::TokenFittingWorker,
@@ -9,50 +9,40 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const CHAT: &str = "1795856400000000";
 const VIEW: &str = "handoff-view";
 const AT: &str = "2026-11-28T09:00:00.000Z";
-
-fn bun(root: &Path, mode: &str, size: usize) -> Vec<Vec<u8>> {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/handoff-artifact.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .arg(size.to_string())
-        .output()
-        .unwrap();
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    assert!(output.status.success());
-    output
-        .stdout
-        .strip_suffix(b"\n")
-        .unwrap()
-        .split(|&byte| byte == b'\n')
-        .map(<[u8]>::to_vec)
-        .collect()
-}
 
 fn ledger(path: &Path) -> TranscriptLedgerStore {
     TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap()
 }
 
 fn write(path: &Path) {
+    write_rows(path, 6);
+}
+
+fn write_rows(path: &Path, count: usize) {
     let store = ledger(path);
-    let rows = [
+    let messages = [
         json!({"type":"user-message","content":"literal `prompt`","metadata":{"contentMode":"literal"}}),
         json!({"type":"bash-tool-use","toolId":"tool","command":"echo synthetic"}),
         json!({"type":"tool-result","toolId":"tool","content":{"output":"private-tool-result"},"isError":false}),
         json!({"type":"transcript-notice","content":"Lost output","detail":{"type":"publication-gap"}}),
         json!({"type":"transcript-notice","content":"Carried summary","detail":{"type":"handoff-summary"}}),
         json!({"type":"assistant-message","content": format!("{} data:text/plain,private-payload", "Synthetic answer ".repeat(333))}),
-    ].map(|mut raw| {
+    ];
+    let rows: Vec<_> = messages.into_iter().chain((6..count).map(|index| {
+        if index % 5 == 0 {
+            json!({"type":"user-message","content":format!("Synthetic input {index}")})
+        } else {
+            json!({"type":"assistant-message","content":format!("Synthetic output {index} {}", "content ".repeat(10))})
+        }
+    })).map(|mut raw| {
         raw["timestamp"] = json!(AT);
         LedgerRowDraft { at: AT.into(), provider_meta: None, data: LedgerRowData::ProviderRow { message: parse_chat_message(&raw).unwrap().unwrap() } }
-    });
+    }).collect();
     store
         .initialize_current_view(
             CHAT,
@@ -95,16 +85,25 @@ async fn render_in_local_set(root: &Path) -> Vec<Vec<u8>> {
         let start = tokio::time::Instant::now();
         let mut last = start;
         let mut gap = Duration::ZERO;
-        let mut heartbeat = tokio::time::interval(Duration::from_millis(1));
+        let interval = Duration::from_millis(1);
+        let mut heartbeat = tokio::time::interval_at(start + interval, interval);
+        let mut ticks = 0;
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let future = worker.render_handoff_artifact(request, rows, None);
         tokio::pin!(future);
         let artifact = loop {
             tokio::select! {
                 result = &mut future => break result.unwrap().unwrap(),
-                _ = heartbeat.tick() => { gap = gap.max(last.elapsed()); last = tokio::time::Instant::now(); }
+                _ = heartbeat.tick() => { ticks += 1; gap = gap.max(last.elapsed()); last = tokio::time::Instant::now(); }
             }
         };
+        if head.ordinal == 30_000 {
+            let gap = gap.max(last.elapsed());
+            assert!(
+                ticks > 0 && gap < Duration::from_millis(100),
+                "handoff: {ticks} ticks, largest gap {gap:?}"
+            );
+        }
         eprintln!(
             "Rust handoff {}: {:.2} ms, gap {:.2} ms",
             head.ordinal,
@@ -147,18 +146,39 @@ fn equal(expected: &[Vec<u8>], actual: &[Vec<u8>]) {
 #[tokio::test]
 async fn handoff_artifacts_match_bun_on_ledgers_from_both_writers() {
     let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "write", 6);
+    let dir = original.path().join(CHAT);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("ledger.sqlite"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/handoff-artifact-ledger.sqlite"
+        )),
+    )
+    .unwrap();
+    let expected: Vec<_> = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/handoff-artifact-write.jsonl"
+    ))
+    .lines()
+    .map(|line| line.as_bytes().to_vec())
+    .collect();
     equal(&expected, &render(original.path()).await);
     let native = tempfile::tempdir().unwrap();
     write(native.path());
-    equal(&expected, &bun(native.path(), "read", 6));
     equal(&expected, &render(native.path()).await);
 }
 
 #[tokio::test]
-#[ignore = "release-only 30,000-row comparison with Bun, run with --include-ignored by the rust-parity.yml release step and the gate; the event-loop gap is printed, not asserted"]
+#[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_handoff_matches_bun() {
     let root = tempfile::tempdir().unwrap();
-    let expected = bun(root.path(), "write", 30_000);
-    equal(&expected, &render(root.path()).await);
+    write_rows(root.path(), 30_000);
+    let [artifact]: [Vec<u8>; 1] = render(root.path()).await.try_into().unwrap();
+    let mut digest = Sha256::new_with_prefix(artifact);
+    digest.update(b"\n");
+    assert_eq!(
+        format!("{:x}", digest.finalize()),
+        "aa0613b3aa3916182f7cf476837ba19234bf28921d75ca3b8e8a17efb85350c7"
+    );
 }

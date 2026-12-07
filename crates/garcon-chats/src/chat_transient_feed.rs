@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/chat-transient-feed.ts`.
-
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},

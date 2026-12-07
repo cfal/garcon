@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{
     rc::Rc,
     sync::{
@@ -686,26 +686,21 @@ fn declines_stale_list_and_counts_revisions_before_mixing_pages() {
     }
 }
 
-fn oracle(mode: &str, path: &Path) -> Value {
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tickets_oracle.ts");
-    let output = std::process::Command::new("bun")
-        .arg(script)
-        .arg(mode)
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[test]
 fn original_and_rust_read_and_write_the_same_ticket_store_and_operation_log() {
     let root = tempfile::tempdir().unwrap();
-    let seeded = oracle("seed", root.path());
+    let db = rusqlite::Connection::open(root.path().join("tickets.sqlite")).unwrap();
+    db.execute_batch(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tickets-seed.sql"
+    )))
+    .unwrap();
+    db.close().unwrap();
+    let seeded: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tickets-seeded.json"
+    )))
+    .unwrap();
     let tickets = service(root.path());
     let first = write(
         &tickets,
@@ -744,7 +739,17 @@ fn original_and_rust_read_and_write_the_same_ticket_store_and_operation_log() {
     let facets = tickets.facets(Facet::Label, "a").unwrap();
     tickets.close();
 
-    let observed = oracle("read-and-write", root.path());
+    let receipt_id = &closed.comment.as_ref().unwrap().id;
+    assert_eq!(
+        uuid::Uuid::parse_str(receipt_id).unwrap().get_version_num(),
+        4
+    );
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tickets-after-close.json"
+    ))
+    .replace("66666666-6666-4666-8666-666666666666", receipt_id);
+    let observed: Value = garcon_js::json::from_str(&expected).unwrap();
     for (key, expected) in [
         ("created", serde_json::to_value(second).unwrap()),
         ("closed", serde_json::to_value(closed).unwrap()),

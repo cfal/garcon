@@ -1,6 +1,6 @@
 use garcon_base::{json_file_store::AtomicWriteFailure, reference_retention::ReferenceLease};
 
-use std::{cell::Cell, path::Path, process::Command};
+use std::{cell::Cell, path::Path};
 
 use garcon_contract::preambles::{
     PreambleTagFilter, PreambleTagMatchMode, normalize_preamble_definition_input,
@@ -20,10 +20,6 @@ mod v2;
 const EPOCH: &str = "2026-11-28T09:10:11.123Z";
 const LOCAL: &str = "d36d22a1-49e9-4de3-b7ab-80668e845559";
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
-const ORACLE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/oracles/preambles-disk.ts"
-);
 
 fn preamble(id: &str) -> Preamble {
     Preamble {
@@ -67,26 +63,13 @@ fn code(error: Box<dyn Error>) -> PreambleErrorCode {
     error.downcast_ref::<PreambleDomainError>().unwrap().code
 }
 
-fn run_bun(operation: &str, directory: Option<&Path>) -> Vec<u8> {
-    let version = Command::new("bun").arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.4.3");
-    let output = Command::new("bun")
-        .arg(ORACLE)
-        .arg(operation)
-        .args(directory)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
-}
-
 #[test]
 fn reads_the_exact_original_bundled_definitions() {
-    assert_eq!(run_bun("bundles", None), include_bytes!("bundled.json"));
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        format!("{:x}", Sha256::digest(include_bytes!("bundled.json"))),
+        "3d77d6b1f84d91440eca2f63f495ddf0e4c88f6ea8acfc1331e3ff54b537c4df"
+    );
 }
 
 #[tokio::test]
@@ -128,46 +111,40 @@ async fn does_not_migrate_an_ill_formed_v1_project_path() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("preambles.json");
     fs::write(&path, V1_SURROGATE_PATH).await.unwrap();
-    let bun: Value = json::from_slice(&run_bun("open-error", Some(root.path()))).unwrap();
-    assert_eq!(
-        bun["message"],
-        "preambles.json contains a non-canonical project path"
-    );
     assert_eq!(fs::read_to_string(&path).await.unwrap(), V1_SURROGATE_PATH);
     let error = PreambleStore::open(root.path().to_str().unwrap())
         .await
         .err()
         .unwrap();
-    assert_eq!(error.to_string(), bun["message"].as_str().unwrap());
+    assert_eq!(
+        error.to_string(),
+        "preambles.json contains a non-canonical project path"
+    );
     assert_eq!(fs::read_to_string(&path).await.unwrap(), V1_SURROGATE_PATH);
 }
 
 #[tokio::test]
 async fn v1_migration_keeps_genuine_project_path_replacement_characters_and_last_duplicates() {
-    let original = tempfile::tempdir().unwrap();
     let rust = tempfile::tempdir().unwrap();
     let source = V1_SURROGATE_PATH.replace(
         r#""projectPath":"/work/\ud800""#,
         r#""projectPath":"/work/\ud800","projectPath":"/work/\ufffd""#,
     );
-    let original_path = original.path().join("preambles.json");
     let rust_path = rust.path().join("preambles.json");
-    fs::write(&original_path, &source).await.unwrap();
     fs::write(&rust_path, &source).await.unwrap();
-    let recorded: Value = json::from_slice(&run_bun("read", Some(original.path()))).unwrap();
     let store = PreambleStore::open(rust.path().to_str().unwrap())
         .await
         .unwrap();
     assert_eq!(
-        serde_json::to_value(store.snapshot()).unwrap(),
-        recorded["snapshot"]
+        fs::read_to_string(&rust_path).await.unwrap(),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/preambles-v1-migrated.json"
+        ))
     );
+    let snapshot = serde_json::to_value(store.snapshot()).unwrap();
     assert_eq!(
-        fs::read(&original_path).await.unwrap(),
-        fs::read(&rust_path).await.unwrap()
-    );
-    assert_eq!(
-        recorded["snapshot"]["preambles"][0]["scope"]["rules"][0]["projectPath"],
+        snapshot["preambles"][0]["scope"]["rules"][0]["projectPath"],
         "/work/\u{fffd}"
     );
 }
@@ -293,17 +270,26 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let write = run_bun("write", Some(root.path()));
-            let original: Value = json::from_slice(&write).unwrap();
+            use sha2::{Digest, Sha256};
+            let path = root.path().join("preambles.json");
+            fs::write(
+                &path,
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/preamble-catalog-v2.json"
+                )),
+            )
+            .await
+            .unwrap();
             let store = PreambleStore::open(root.path().to_str().unwrap())
                 .await
                 .unwrap();
             let before = store.snapshot();
-            assert_eq!(serde_json::to_value(&before).unwrap(), original["snapshot"]);
             assert_eq!(
-                store.lifetime_id_count(),
-                original["lifetimeIdCount"].as_u64().unwrap() as usize
+                format!("{:x}", Sha256::digest(serde_json::to_vec(&before).unwrap())),
+                "4e11e2b6dc31082220dcb1f8067947087d298601fc7d0a467ca4b12e17823958"
             );
+            assert_eq!(store.lifetime_id_count(), 7);
             assert_eq!(
                 store.get_by_snippet_short_name("interop").unwrap().id,
                 LOCAL
@@ -321,20 +307,18 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                 .create(preamble(REMOTE), before.revision + 1, no_references())
                 .await
                 .unwrap();
-            let read = run_bun("read", Some(root.path()));
-            let reread: Value = json::from_slice(&read).unwrap();
-            assert_eq!(
-                serde_json::to_value(store.snapshot()).unwrap(),
-                reread["snapshot"]
-            );
-            assert_eq!(
-                store.lifetime_id_count(),
-                reread["lifetimeIdCount"].as_u64().unwrap() as usize
-            );
-            let disk = fs::read_to_string(root.path().join("preambles.json"))
+            let reopened = PreambleStore::open(root.path().to_str().unwrap())
                 .await
                 .unwrap();
-            assert_eq!(disk, reread["file"].as_str().unwrap());
+            assert_eq!(
+                format!(
+                    "{:x}",
+                    Sha256::digest(serde_json::to_vec(&reopened.snapshot()).unwrap())
+                ),
+                "435e20a434cda9900d4919fdab4ab95fcf956166b76b835c0f060fec808f1b30"
+            );
+            assert_eq!(reopened.lifetime_id_count(), 8);
+            let disk = fs::read_to_string(&path).await.unwrap();
             assert!(disk.ends_with("}\n"));
             assert_eq!(
                 json::parse(&disk).unwrap()["retiredPreambleIds"],

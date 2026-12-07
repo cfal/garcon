@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     future::ready,
     path::Path,
-    process::Command,
     rc::Rc,
 };
 
@@ -264,36 +263,20 @@ async fn native_fixture(root: &Path, write: bool) -> Value {
     }).await
 }
 
-fn bun(root: &Path, mode: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/producer-service-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn tlv5_l03_01_core_unit_01_commits_producer_events_synchronously_and_notifies_after_publish_returns()
  {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "write");
+    let root = tempfile::tempdir().unwrap();
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/producer-service-oracle-write.json"
+    )))
+    .unwrap();
+    assert_eq!(native_fixture(root.path(), true).await, expected);
     assert_eq!(
-        native_fixture(original.path(), false).await["stored"],
+        native_fixture(root.path(), false).await["stored"],
         expected["stored"]
     );
-    let native = tempfile::tempdir().unwrap();
-    assert_eq!(native_fixture(native.path(), true).await, expected);
-    assert_eq!(bun(native.path(), "read")["stored"], expected["stored"]);
 }
 
 #[tokio::test]

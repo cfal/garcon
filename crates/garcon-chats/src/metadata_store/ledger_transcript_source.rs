@@ -148,7 +148,6 @@ fn preview_message_text(message: &ChatMessage) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
 
     use garcon_contract::chat_id::parse_chat_id;
     use garcon_interface::producer::AgentEstablishedSession;
@@ -333,22 +332,13 @@ mod tests {
                 }
             })
         });
-        let bun = Command::new("bun")
-            .arg(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/oracles/ledger-metadata-preview.ts"),
-            )
-            .arg(root.path().join("original"))
-            .output()
-            .unwrap();
-        assert!(
-            bun.status.success(),
-            "{}",
-            String::from_utf8_lossy(&bun.stderr)
-        );
         assert_eq!(
             serde_json::to_string(&wire).unwrap(),
-            String::from_utf8(bun.stdout).unwrap().trim_end()
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/ledger-metadata-preview.json"
+            ))
+            .trim_end()
         );
     }
 

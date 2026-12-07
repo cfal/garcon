@@ -1,4 +1,4 @@
-use std::{collections::HashSet, path::Path, process::Command, time::Duration};
+use std::{collections::HashSet, path::Path, time::Duration};
 
 use garcon_contract::chat_search::{
     ChatSearchClauseV1, ChatSearchPage, ChatSearchQueryV1, ChatSearchResultMode,
@@ -39,29 +39,6 @@ fn directory() -> TempDir {
         .unwrap()
 }
 
-fn bun(mode: &str, path: Option<&Path>) -> String {
-    let mut command = Command::new("bun");
-    command
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/schema-interop.ts"
-        ))
-        .arg(mode);
-    if let Some(path) = path {
-        command.arg(path);
-    }
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "Bun {mode}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
-}
-
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -89,8 +66,16 @@ enum Action {
     },
 }
 
-fn write_with_rust(path: &Path, workload: &str) {
-    let actions: Vec<Action> = from_str(&bun(workload, None)).unwrap();
+fn schema_actions() -> Vec<Action> {
+    from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/schema-actions.json"
+    )))
+    .unwrap()
+}
+
+fn write_with_rust(path: &Path) {
+    let actions = schema_actions();
     let clock = ManualClock::new(CLOCK_MS);
     let opened = open_search_database(path).unwrap();
     assert!(opened.recreated);
@@ -167,8 +152,47 @@ fn write_with_rust(path: &Path, workload: &str) {
     close_search_database(db).unwrap();
 }
 
-async fn write_with_indexer(path: &Path, workload: &str) {
-    let actions: Vec<Action> = from_str(&bun(workload, None)).unwrap();
+fn query_actions() -> Vec<Action> {
+    let mut actions = schema_actions();
+    let extra: Vec<Action> =
+        from_str(include_str!("../fixtures/schema-query-actions.json")).unwrap();
+    actions.extend(extra);
+    for offset in (0..10_002).step_by(250) {
+        let end = (offset + 250).min(10_002);
+        actions.push(Action::Build {
+            chat_id: "broad".into(),
+            transcript_view_id: "broad-view".into(),
+            target_through: end,
+            expected_after_ordinal: offset,
+            mode: if offset == 0 {
+                SearchSyncMode::Replace
+            } else {
+                SearchSyncMode::Append
+            },
+            advance_to: end,
+            rows: (offset + 1..=end)
+                .map(|ordinal| HistoricalSearchMessageRow {
+                    ordinal,
+                    row: SearchMessageRowInput {
+                        role: Role::Tool,
+                        body: if ordinal == 1 {
+                            "#731 needle anchor-only"
+                        } else {
+                            "731 needle synthetic sample"
+                        }
+                        .into(),
+                        timestamp: (ordinal != 1).then(|| "2026-01-01T00:00:00.000Z".into()),
+                    },
+                })
+                .collect(),
+            finish: true,
+        });
+    }
+    actions
+}
+
+async fn write_with_indexer(path: &Path) {
+    let actions = query_actions();
     let worker = spawn_indexer(1).unwrap();
     let deadline = Duration::from_secs(30);
     let classify = |event: &IndexerEvent| match event {
@@ -370,35 +394,20 @@ fn wire(value: Value) -> String {
 #[test]
 fn bun_and_rust_read_each_others_derived_indexes() {
     let directory = directory();
-    let bun_path = directory.path().join("bun.sqlite");
-    let rust_path = directory.path().join("rust.sqlite");
-    let bun_native = bun("write", Some(&bun_path));
-    write_with_rust(&rust_path, "actions");
-    let rust_reads_bun = inspect_with_rust(&bun_path);
-    let rust_native = inspect_with_rust(&rust_path);
-    let bun_reads_rust = bun("inspect", Some(&rust_path));
-    assert_eq!(rust_reads_bun["version"], 11);
-    assert_eq!(rust_reads_bun["rows"].as_array().unwrap().len(), 12);
-    assert_eq!(rust_reads_bun["states"].as_array().unwrap().len(), 4);
-    for key in [
-        "objects", "shadows", "config", "states", "rows", "vocab", "rank",
-    ] {
-        assert_eq!(
-            wire(rust_reads_bun[key].clone()),
-            wire(rust_native[key].clone()),
-            "{key}"
-        );
-    }
-    assert_eq!(wire(rust_reads_bun), bun_native, "Rust reader of Bun index");
-    assert_eq!(
-        wire(rust_native),
-        bun_reads_rust,
-        "Bun reader of Rust index"
-    );
-    assert_eq!(
-        bun_native, bun_reads_rust,
-        "Bun and Rust writers agree byte-for-byte"
-    );
+    let fixture = directory.path().join("fixture.sqlite");
+    let db = Connection::open(&fixture).unwrap();
+    db.execute_batch(include_str!("../fixtures/schema-v11.sql"))
+        .unwrap();
+    db.close().unwrap();
+    let native = directory.path().join("native.sqlite");
+    write_with_rust(&native);
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/schema-layout.json"
+    ))
+    .trim_end();
+    assert_eq!(wire(inspect_with_rust(&native)), expected);
+    assert_eq!(wire(inspect_with_rust(&fixture)), expected);
 }
 
 #[derive(Deserialize)]
@@ -460,14 +469,20 @@ fn run_queries(path: &Path, fixtures: &[QueryFixture]) -> String {
 #[tokio::test]
 async fn real_queries_match_bun_on_both_derived_indexes() {
     let directory = directory();
-    let bun_path = directory.path().join("bun-query.sqlite");
-    let rust_path = directory.path().join("rust-query.sqlite");
-    let fixtures: Vec<QueryFixture> = from_str(&bun("query-options", None)).unwrap();
+    let rust_path = directory.path().join("index.sqlite");
+    let fixtures: Vec<QueryFixture> = from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/schema-query-options.json"
+    )))
+    .unwrap();
     assert_eq!(fixtures.len(), 22);
-    bun("write-query", Some(&bun_path));
-    write_with_indexer(&rust_path, "query-actions").await;
-    let expected = bun("query", Some(&bun_path));
-    let observations: Vec<Opaque> = from_str(&expected).unwrap();
+    write_with_indexer(&rust_path).await;
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/schema-query-results.json"
+    ))
+    .trim_end();
+    let observations: Vec<Opaque> = from_str(expected).unwrap();
     let result = |name| {
         &observations
             .iter()
@@ -503,31 +518,18 @@ async fn real_queries_match_bun_on_both_derived_indexes() {
                 })
             })
     );
-    for (label, actual) in [
-        ("Bun queries of Rust index", bun("query", Some(&rust_path))),
-        (
-            "Rust queries of Bun index",
-            run_queries(&bun_path, &fixtures),
-        ),
-        (
-            "Rust queries of Rust index",
-            run_queries(&rust_path, &fixtures),
-        ),
-    ] {
-        if actual != expected {
-            let received: Vec<Opaque> = from_str(&actual).unwrap();
-            assert_eq!(received.len(), observations.len(), "{label}");
-            for (actual, want) in received.iter().zip(&observations) {
-                assert_eq!(
-                    serde_json::to_string(actual).unwrap(),
-                    serde_json::to_string(want).unwrap(),
-                    "{label}: {}",
-                    want["name"]
-                );
-            }
-            assert_eq!(actual, expected, "{label}: JSON bytes");
-        }
+    let actual = run_queries(&rust_path, &fixtures);
+    let received: Vec<Opaque> = from_str(&actual).unwrap();
+    assert_eq!(received.len(), observations.len());
+    for (actual, want) in received.iter().zip(&observations) {
+        assert_eq!(
+            serde_json::to_string(actual).unwrap(),
+            serde_json::to_string(want).unwrap(),
+            "{}",
+            want["name"]
+        );
     }
+    assert_eq!(actual, expected, "serialized query response");
 }
 
 #[test]

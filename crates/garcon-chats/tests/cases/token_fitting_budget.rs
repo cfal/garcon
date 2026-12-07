@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use garcon_chats::token_fitting::budget::{
     COMPACTION_QUERY_ATTEMPTS, TokenDocumentBudget, estimate_handoff_tokens,
     estimate_handoff_tokens_utf16, fit_estimated_token_document, reduced_compaction_entry_budget,
@@ -7,19 +5,11 @@ use garcon_chats::token_fitting::budget::{
 
 #[test]
 fn token_estimates_match_bun_on_utf16_and_rust_strings() {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/tokenx-oracle.ts"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let cases: Vec<(Vec<u16>, usize)> = garcon_js::json::from_slice(&output.stdout).unwrap();
+    let cases: Vec<(Vec<u16>, usize)> = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/tokenx-oracle.json"
+    )))
+    .unwrap();
     let mut failures = 0;
     for (units, expected) in &cases {
         let exact = estimate_handoff_tokens_utf16(units);

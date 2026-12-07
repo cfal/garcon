@@ -1,17 +1,15 @@
-use std::{error::Error, process::Command};
+use std::error::Error;
 
 use garcon_base::{domain_error::DomainError, errors::DiagnosticError};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::errors::{
     AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
 };
-use garcon_js::json::from_slice;
 use garcon_ledger::{
     errors::{LedgerError, SafeFenceDiagnostic, TranscriptSinkClosedError, safe_fence_diagnostic},
     sqlite_operations::SqliteError,
 };
 use rusqlite::{Connection, ffi};
-use serde_json::{Value, json};
 
 #[test]
 fn a_fence_preserves_the_concrete_cause_name_separately_from_its_code() {
@@ -125,30 +123,27 @@ fn extended_sqlite_error_names_match_bun_on_real_failures() {
         let errno = error.sqlite_error().unwrap().extended_code;
         let cause = SqliteError::new(error);
         let metadata = cause.diagnostic_metadata();
-        let output = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/sqlite_error_oracle.ts"
-            ))
-            .arg(root.path().join(format!("{operation}-bun.sqlite")))
-            .arg(operation)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let original: Value = from_slice(&output.stdout).unwrap();
-        assert_eq!(
-            json!({
-                "name": metadata.name,
-                "code": metadata.code,
-                "errno": errno,
-                "message": cause.to_string(),
-            }),
-            original,
-            "{operation}"
-        );
+        let (code, expected_errno, message) = match operation {
+            "moved" => (
+                "SQLITE_READONLY_DBMOVED",
+                1032,
+                "attempt to write a readonly database",
+            ),
+            "datatype" => (
+                "SQLITE_CONSTRAINT_DATATYPE",
+                3091,
+                "cannot store TEXT value in INTEGER column entries.n",
+            ),
+            "foreign-key" => (
+                "SQLITE_CONSTRAINT_FOREIGNKEY",
+                787,
+                "FOREIGN KEY constraint failed",
+            ),
+            _ => unreachable!(),
+        };
+        assert_eq!(metadata.name, "SQLiteError");
+        assert_eq!(metadata.code, Some(code));
+        assert_eq!(errno, expected_errno);
+        assert_eq!(cause.to_string(), message);
     }
 }

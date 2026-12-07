@@ -1,0 +1,30 @@
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlLW93bmVyIiwiY3JlZGVudGlhbFJldmlzaW9uIjoxLCJzaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiZXhwIjo0MTAyNDQ0ODAwLjEyNSwiaWF0IjoxNzAwMDAwMDAwLCJhdWQiOiJ1bnVzZWQifQ.7qgoLizfR6RCtJl66B2Qq6bHnTT7blYdN4v1hPblw8g",
+  "wrongKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlLW93bmVyIiwiY3JlZGVudGlhbFJldmlzaW9uIjoxLCJzaWQiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwiZXhwIjo0MTAyNDQ0ODAwLjEyNSwiaWF0IjoxNzAwMDAwMDAwLCJhdWQiOiJ1bnVzZWQifQ.PhEKYRdUCNa2VqK80ht4khKuUapJX4a-6TLcEH8sAIE",
+  "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaA",
+  "hashes": [
+    {
+      "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hash": "$2b$04$dlLBzSmQYZh2H5zEG30qn.H.wPA88hudkoeGRmSulKPWyQuPrT5cS"
+    },
+    {
+      "password": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaA",
+      "hash": "$2b$04$P7bruX0rJAu0fE0f62j/uOpi0RqeF8XDzuYWgOAzmJqFEDB4xezba"
+    },
+    {
+      "password": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "hash": "$2b$04$WPcloVOwHbziTyAbDORAyuflsNS8TjLhMtGRcnld2PPENYGqyAJYm"
+    },
+    {
+      "password": "hello\u0000world",
+      "hash": "$2b$04$9aF4wcOvFEXAq36ILu8z5uqPxHneSdZHddxkz9m/VPW.i8PHfuzRW"
+    },
+    {
+      "password": "argon2 fixture",
+      "hash": "$argon2id$v=19$m=8192,t=1,p=1$yzLksYhh3j75As3BmByaLqoD0Qx87EHjso77JhDmdmA$ASw1F7DcqSk1ihn5HlOKsNKYy8ejoBALe66Y+WsQmMk"
+    }
+  ],
+  "ownerKey": "fixture-owner",
+  "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expiresAtMs": 4102444800125
+}

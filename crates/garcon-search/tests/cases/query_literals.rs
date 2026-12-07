@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/search/__tests__/query-literals.test.ts`.
-
 use garcon_contract::chat_filter_query::parse_chat_search;
 use garcon_contract::chat_search::{
     CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS, ChatSearchClauseV1, ChatSearchQueryV1,

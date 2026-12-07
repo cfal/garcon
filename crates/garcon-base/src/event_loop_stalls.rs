@@ -1,4 +1,3 @@
-//! Ports `legacy/server/common/event-loop-stalls.ts`.
 //!
 //! Known difference: when a stall is reported with 12,400,000 bytes of JS
 //! heap in use, the original reports `heapUsedMb: 12`. The Rust monitor

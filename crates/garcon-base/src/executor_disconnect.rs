@@ -1,5 +1,3 @@
-//! Ports `legacy/server/common/executor-disconnect.ts`.
-
 use std::error::Error;
 use std::fmt;
 use std::ops::Deref;
