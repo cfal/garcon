@@ -69,7 +69,7 @@ describe('FileDialogHost', () => {
 			await screen.findByRole('button', { name: m.file_session_maximize_dialog() }),
 		);
 
-		expect(dialog.classList.contains('w-screen')).toBe(true);
+		expect(dialog.classList.contains('w-[var(--app-width,100%)]')).toBe(true);
 		expect(dialog.classList.contains('sm:max-w-none')).toBe(true);
 		expect(dialog.classList.contains('sm:max-w-lg')).toBe(false);
 		rendered.unmount();

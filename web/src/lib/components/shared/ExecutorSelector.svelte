@@ -161,7 +161,7 @@
 			onCloseAutoFocus={(event) => {
 				if (hidden) event.preventDefault();
 			}}
-			class="max-w-[calc(100vw-1rem)]"
+			class="max-w-[calc(var(--app-width,100vw)-1rem)]"
 		>
 			{@render choices()}
 		</DropdownMenuContent>

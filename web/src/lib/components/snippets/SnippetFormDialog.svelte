@@ -129,7 +129,7 @@
 
 <Dialog.Root {open} requestClose={closeForm}>
 	<Dialog.Content
-		class="top-[var(--app-viewport-center-y)] flex h-[var(--app-height)] max-h-[var(--app-height)] w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:w-screen sm:max-w-none sm:pointer-fine:top-[50%] sm:pointer-fine:h-[min(42rem,calc(var(--app-height)-2rem))] sm:pointer-fine:max-h-[42rem] sm:pointer-fine:w-[calc(100vw-2rem)] sm:pointer-fine:max-w-2xl sm:pointer-fine:rounded-lg sm:pointer-fine:border"
+		class="top-[var(--app-viewport-center-y)] flex h-[var(--app-height)] max-h-[var(--app-height)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:w-[var(--app-width,100%)] sm:max-w-none sm:pointer-fine:top-[50%] sm:pointer-fine:h-[min(42rem,calc(var(--app-height)-2rem))] sm:pointer-fine:max-h-[42rem] sm:pointer-fine:w-[calc(var(--app-width,100%)-2rem)] sm:pointer-fine:max-w-2xl sm:pointer-fine:rounded-lg sm:pointer-fine:border"
 	>
 		<Dialog.Header class="shrink-0 border-b border-border px-5 py-4 pr-12 sm:pl-6 sm:pr-12">
 			<Dialog.Title>

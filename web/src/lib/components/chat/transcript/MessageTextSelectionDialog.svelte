@@ -47,7 +47,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
-	<Dialog.Content class="max-h-[85vh] overflow-hidden sm:max-w-2xl">
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.85)] overflow-hidden sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>{m.chat_message_select_text_dialog_title()}</Dialog.Title>
 			<Dialog.Description class="sr-only">

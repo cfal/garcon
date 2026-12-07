@@ -57,7 +57,7 @@
 		</Button>
 	</Popover.Trigger>
 
-	<Popover.Content class="w-72 max-w-[calc(100vw-16px)] p-0" align="end" sideOffset={8}>
+	<Popover.Content class="w-72 max-w-[calc(var(--app-width,100vw)-16px)] p-0" align="end" sideOffset={8}>
 		<div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
 			<div class="text-sm font-medium text-foreground">{m.git_diff_font_size()}</div>
 			<Select.Root

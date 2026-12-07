@@ -121,7 +121,7 @@
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
 	<Dialog.Content
-		class="top-[var(--app-viewport-center-y)] flex h-[min(42rem,calc(var(--app-height)-1rem))] w-[calc(100vw-1rem)] max-w-lg flex-col gap-0 overflow-hidden p-0"
+		class="top-[var(--app-viewport-center-y)] flex h-[min(42rem,calc(var(--app-height)-1rem))] w-[calc(var(--app-width,100%)-1rem)] max-w-lg flex-col gap-0 overflow-hidden p-0"
 		showCloseButton={true}
 		onCloseAutoFocus={(event) => palette.handlePaletteCloseAutoFocus(event)}
 	>
