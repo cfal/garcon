@@ -771,8 +771,8 @@ export class IntegrationFixture {
       controllerMarker,
       workerMarker,
       inProcess: this.#backend.backend === 'in-process',
-      controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust',
-      workerRust: (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust',
+      controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust',
+      workerRust: (process.env.GARCON_TEST_WORKER ?? 'rust') === 'rust',
       controllerCrashTicks: this.#controllerCrashTicks,
       workerCrashTicks: this.#workerCrashTicks,
     });

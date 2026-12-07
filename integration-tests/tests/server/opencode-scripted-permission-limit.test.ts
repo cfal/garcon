@@ -16,8 +16,8 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-const native = process.env.GARCON_TEST_CONTROLLER === 'rust'
-  && (executionBackend() === 'in-process' || process.env.GARCON_TEST_WORKER === 'rust');
+const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust'
+  && (executionBackend() === 'in-process' || (process.env.GARCON_TEST_WORKER ?? 'rust') === 'rust');
 const NOTICE_TITLE = 'Pending permission limit reached';
 const NOTICE_CONTENT = 'A permission or question request was automatically denied because this chat already has 16 pending requests. Resolve any remaining pending requests or continue once the turn settles.';
 const WAIT = { timeoutMs: LIVE_TURN_TIMEOUT_MS };

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { DISTRIBUTION_SERVER_SUITES } from '../../integration-tests/support/server-suite-inventory.ts';
+import { DISTRIBUTION_SERVER_SUITES, RUST_EXCLUDED_SERVER_SUITES } from '../../integration-tests/support/server-suite-inventory.ts';
 
 const root = resolve(import.meta.dir, '../..');
 const scripts = directory => JSON.parse(readFileSync(resolve(root, directory, 'package.json'), 'utf8')).scripts;
@@ -82,14 +82,17 @@ test('inventory patterns match the executable discovery commands', () => {
   expect(windowsSmoke.jobs['windows-smoke'].steps.some(({ run }) =>
     run?.split('\n').includes(`bun test ${pattern('windows teardown probe')}`))).toBe(true);
   const cwd = resolve(root, 'integration-tests');
-  const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
-    cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process' },
-  });
-  expect(runner.exitCode).toBe(0);
-  expect(runner.stdout.toString().trim().split('\n')).toEqual(
-    [...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })]
-      .filter(file => owners(`integration-tests/${file}`).includes('integration server')).sort(),
-  );
+  for (const controller of ['original', 'rust']) {
+    const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
+      cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process', GARCON_TEST_CONTROLLER: controller },
+    });
+    expect(runner.exitCode).toBe(0);
+    expect(runner.stdout.toString().trim().split('\n')).toEqual(
+      [...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })]
+        .filter(file => owners(`integration-tests/${file}`).includes('integration server')
+          && (controller === 'original' || !Object.hasOwn(RUST_EXCLUDED_SERVER_SUITES, file))).sort(),
+    );
+  }
 
   const config = ts.createSourceFile('vitest.config.ts', readFileSync(resolve(root, 'web/vitest.config.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
   const patterns = [];

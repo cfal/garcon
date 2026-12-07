@@ -122,6 +122,7 @@ import {
 } from './startup-preferences-observer.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
+import { WsProtocolOrderVerifier } from './ws-protocol-order-verifier.js';
 import type { ClientTrace } from '../../parity/src/trace-sink.js';
 import type { Json } from '../../parity/src/wildcard.js';
 
@@ -367,7 +368,7 @@ export class GarconTestClient {
   readonly #exchanges: HttpExchange[] = [];
   readonly #eventRecords: EventRecord[] = [];
   readonly #waiters = new Set<EventWaiter>();
-  readonly #receiveTasks = new Set<Promise<void>>();
+  #receiveTail = Promise.resolve();
   #socket: GarconWebSocket | null = null;
   #closingSocket: GarconWebSocket | null = null;
   #socketGeneration = 0;
@@ -456,6 +457,7 @@ export class GarconTestClient {
     this.#trace?.reconnect(afterControllerRestart);
     if (beforeConnect) await beforeConnect(this);
     const socket = this.#createWebSocket(wsUrl, webSocketProtocolsForAuth(this.#authToken));
+    const order = new WsProtocolOrderVerifier(process.env.GARCON_TEST_CONTROLLER === 'original' ? 'original' : 'rust');
     this.#socket = socket;
     this.#closingSocket = null;
     this.#socketGeneration++;
@@ -466,7 +468,8 @@ export class GarconTestClient {
     socket.addEventListener('error', () => opened.reject(new Error(`WebSocket failed to connect: ${wsUrl}`)));
     socket.addEventListener('message', (event) => {
       if (this.#socket !== socket) return;
-      this.#scheduleReceive(socket, (event as MessageEvent).data);
+      const data = (event as MessageEvent).data as string | ArrayBuffer | Blob;
+      this.#receiveTail = this.#receiveTail.then(() => this.#receiveMessage(socket, order, data));
     });
     await withTimeout(opened.promise, 10_000, () => `Timed out connecting WebSocket: ${wsUrl}`);
   }
@@ -512,8 +515,8 @@ export class GarconTestClient {
       const error = new Error('Garcon test client closed');
       for (const waiter of this.#waiters) waiter.reject(error);
       this.#waiters.clear();
+      this.assertProtocolHealthy();
     }
-    this.assertProtocolHealthy();
   }
 
   assertProtocolHealthy(): void {
@@ -1421,18 +1424,15 @@ export class GarconTestClient {
     this.#socket.send(JSON.stringify(message));
   }
 
-  #scheduleReceive(socket: GarconWebSocket, data: string | ArrayBuffer | Blob): void {
-    const task = this.#receiveMessage(socket, data).finally(() => this.#receiveTasks.delete(task));
-    this.#receiveTasks.add(task);
-  }
-
   async #waitForReceives(): Promise<void> {
-    while (this.#receiveTasks.size > 0) {
-      await Promise.all([...this.#receiveTasks]);
-    }
+    let tail: Promise<void>;
+    do {
+      tail = this.#receiveTail;
+      await tail;
+    } while (tail !== this.#receiveTail);
   }
 
-  async #receiveMessage(socket: GarconWebSocket, data: string | ArrayBuffer | Blob): Promise<void> {
+  async #receiveMessage(socket: GarconWebSocket, order: WsProtocolOrderVerifier, data: string | ArrayBuffer | Blob): Promise<void> {
     try {
       const text = typeof data === 'string'
         ? data
@@ -1449,6 +1449,7 @@ export class GarconTestClient {
       }
       const index = this.#eventRecords.length;
       this.#eventRecords.push({ raw, parsed, receivedAt: Date.now() });
+      order.receive(parsed);
       for (const waiter of this.#waiters) {
         if (index >= waiter.afterIndex && waiter.predicate(parsed)) waiter.resolve(parsed);
       }

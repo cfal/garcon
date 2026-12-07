@@ -21,7 +21,7 @@ import { INTEGRATION_OPENAI_API_KEY } from '../../support/openai-test-contract.j
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-const native = process.env.GARCON_TEST_CONTROLLER === 'rust';
+const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust';
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const nativeController = process.env.GARCON_TEST_RUST_STANDALONE_CONTROLLER_BINARY
   ?? join(repoRoot, 'target/release', process.platform === 'win32' ? 'garcon-controller.exe' : 'garcon-controller');

@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, watch } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
-import { withTimeout } from '../../support/deferred.js';
-import { BULK_BACKENDS, observePending, waitForBulk } from '../../support/executor-bulk-fixture.js';
+import { BULK_BACKENDS, controllerToWorkerDirection, observePending, waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
@@ -243,29 +242,26 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', (
           expect(connectionIds).toHaveLength(2);
           const bulk = proxy!.capture(connectionIds[1]!);
 
-          const ledgerRoot = join(fixture.dirs.workspace, 'transcript-ledgers');
-          const targetLedger = join(ledgerRoot, targetChatId);
+          const targetLedger = join(fixture.dirs.workspace, 'transcript-ledgers', targetChatId);
           expect(existsSync(targetLedger)).toBe(false);
-          const entered = Promise.withResolvers<void>();
-          const watcher = watch(ledgerRoot, (_event, name) => {
-            if (name === targetChatId) entered.resolve();
-          });
           const fork = { sourceChatId, chatId: targetChatId, clientRequestId: crypto.randomUUID() };
-          // Native forking uses primary; reading the fork's seed requires bulk.
+          const direction = controllerToWorkerDirection(backend);
+          // The history-open request follows the primary fork reply and is larger than keepalive traffic.
+          const requestBytes = bulk.received[direction] + 256;
           bulk.hold();
           const pending = observePending(fixture.client.forkChat(fork));
           try {
-            await withTimeout(Promise.race([
-              entered.promise,
+            await Promise.race([
+              bulk.waitForBytes(direction, requestBytes),
               pending.result.then(() => { throw new Error('Fork replied while bulk seed import was held.'); }),
-            ]), 30_000, () => 'Controller did not open the unregistered target ledger');
+            ]);
             expect(pending.settled).toBe(false);
-            expect(existsSync(targetLedger)).toBe(true);
+            // Rust does not open the target ledger before it has fetched native history.
+            expect(existsSync(targetLedger)).toBe(process.env.GARCON_TEST_CONTROLLER === 'original');
             expect(readOpenCodeSessionCount(native.databasePath)).toBe(nativeCount + 1);
             await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true, reusePort: true });
             expect(await rejectionOf(pending.result)).not.toBeInstanceOf(GarconApiError);
           } finally {
-            watcher.close();
             bulk.restore();
           }
 

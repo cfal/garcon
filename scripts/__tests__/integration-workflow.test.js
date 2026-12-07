@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
@@ -41,7 +41,7 @@ done
   });
 });
 
-test('protocol integration typechecks on exactly one required matrix leg without a new dependency', () => {
+test('protocol integration typechecks on exactly one required matrix leg after building Rust', () => {
   const protocol = workflow.jobs['server-integration-lane'];
   const matrix = protocol.strategy.matrix;
   expect(matrix.execution_backend.filter(backend => backend === 'in-process')).toHaveLength(1);
@@ -54,8 +54,139 @@ test('protocol integration typechecks on exactly one required matrix leg without
       run: 'bun run typecheck',
     },
   ]);
-  expect(protocol.needs).toBeUndefined();
-  expect(workflow.jobs['server-integration'].needs).toBe('server-integration-lane');
+  expect(protocol.needs).toBe('build-rust');
+  expect(workflow.jobs['server-integration']).toMatchObject({
+    name: 'Server protocol integration',
+    needs: 'server-integration-lane',
+    if: '${{ always() }}',
+  });
+  expect(protocol.env.GARCON_TEST_EXECUTION_BACKEND).toBe('${{ matrix.execution_backend }}');
+  expect(JSON.stringify(protocol)).not.toContain('GARCON_TEST_TRACE_DIR');
+  expect(JSON.stringify(protocol)).not.toContain('traces coverage');
+});
+
+test('server-backed PR jobs share a Rust build and verify launch receipts after their tests', () => {
+  expect(workflow.env).toMatchObject({ GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust' });
+  const build = workflow.jobs['build-rust'];
+  expect(build['runs-on']).toBe('ubuntu-latest');
+  expect(build.if).toBeUndefined();
+  expect(build.steps).toEqual(expect.arrayContaining([
+    expect.objectContaining({ uses: 'Swatinem/rust-cache@v2' }),
+    expect.objectContaining({ run: 'cargo build --locked --release -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli' }),
+    expect.objectContaining({ run: 'cargo build --locked --release -p garcon-cli --example ipc-restart-probe' }),
+  ]));
+  const upload = build.steps.find(step => step.uses === 'actions/upload-artifact@v4');
+  expect(upload.with.path.trim().split('\n')).toEqual([
+    'target/release/garcon-server', 'target/release/garcon-controller', 'target/release/garcon-executor',
+    'target/release/garcon-cli', 'target/release/examples/ipc-restart-probe',
+  ]);
+  expect(workflow.jobs['lightpanda-e2e']).toMatchObject({ name: 'Lightpanda E2E', if: '${{ !cancelled() }}' });
+  expect(workflow.jobs['transcript-search-scale-gate'].if).toBe('${{ !cancelled() }}');
+  for (const [name, testStep, guard] of [
+    ['server-integration-lane', 'Run server integration tests'],
+    ['claude-live', 'Run live Claude conformance tests', 'claude-config'],
+    ['codex-live', 'Run live Codex conformance tests', 'codex-key'],
+    ['opencode-live', 'Run live OpenCode conformance tests', 'opencode-key'],
+    ['lightpanda-e2e', 'Run Lightpanda E2E tests'],
+    ['chromium-e2e-shard', 'Run Chromium E2E'],
+    ['webkit-e2e', 'Run WebKit E2E'],
+    ['transcript-search-scale-gate', 'Run transcript search scale gate'],
+  ]) {
+    const job = workflow.jobs[name];
+    expect(job.needs, name).toBe('build-rust');
+    const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4');
+    const stage = job.steps.find(step => step.name === 'Stage Rust test binaries');
+    const run = job.steps.find(step => step.name === testStep);
+    const verify = job.steps.find(step => step.run === 'bash scripts/verify-native-test-launches.sh');
+    expect(download?.with).toEqual({ name: upload.with.name, path: 'target/release' });
+    expect(stage?.run, name).toBe('bash scripts/stage-rust-test-binaries.sh');
+    expect(job.steps.indexOf(stage)).toBeGreaterThan(job.steps.indexOf(download));
+    expect(job.steps.indexOf(run)).toBeGreaterThan(job.steps.indexOf(stage));
+    expect(job.steps.indexOf(verify)).toBeGreaterThan(job.steps.indexOf(run));
+    for (const step of [download, stage, verify]) {
+      expect(step.if).toBe(guard ? `steps.${guard}.outputs.available == 'true'` : undefined);
+    }
+  }
+});
+
+test('Rust artifact staging restores executable permissions and fails before exporting an incomplete build', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'garcon-stage-native-'));
+  try {
+    const output = join(directory, 'env');
+    const bin = join(directory, 'target/release');
+    const binaries = ['garcon-server', 'garcon-controller', 'garcon-executor', 'garcon-cli', 'examples/ipc-restart-probe'];
+    mkdirSync(join(bin, 'examples'), { recursive: true });
+    for (const binary of binaries.slice(0, -1)) writeFileSync(join(bin, binary), '', { mode: 0o644 });
+    writeFileSync(output, '');
+    const stage = () => Bun.spawnSync(['bash', 'scripts/stage-rust-test-binaries.sh'], {
+      cwd: root,
+      env: { ...process.env, GITHUB_WORKSPACE: directory, RUNNER_TEMP: directory, GITHUB_ENV: output },
+      stdout: 'pipe', stderr: 'pipe',
+    }).exitCode;
+    expect(stage()).toBe(1);
+    expect(readFileSync(output, 'utf8')).toBe('');
+    writeFileSync(join(bin, binaries.at(-1)), '', { mode: 0o644 });
+    expect(stage()).toBe(0);
+    for (const binary of binaries) expect(statSync(join(bin, binary)).mode & 0o100).toBe(0o100);
+    expect(readFileSync(output, 'utf8')).toBe([
+      `GARCON_TEST_RUST_CONTROLLER_BINARY=${bin}/garcon-server`,
+      `GARCON_TEST_RUST_EXECUTOR_BINARY=${bin}/garcon-executor`,
+      `GARCON_TEST_RUST_CLI_BINARY=${bin}/garcon-cli`,
+      `GARCON_TEST_RUST_CLI_PROBE=${bin}/examples/ipc-restart-probe`,
+      `GARCON_TEST_SUITE_LAUNCH_LOG=${directory}/native-launches.log`,
+      '',
+    ].join('\n'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('native launch receipt check rejects absent or mixed launches and requires workers on both remote lanes', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'garcon-native-launches-'));
+  try {
+    const log = join(directory, 'launches.log');
+    const verify = (backend, receipts) => {
+      if (receipts === undefined) rmSync(log, { force: true });
+      else writeFileSync(log, receipts);
+      return Bun.spawnSync(['bash', 'scripts/verify-native-test-launches.sh'], {
+        cwd: root, env: { ...process.env, GARCON_TEST_SUITE_LAUNCH_LOG: log, GARCON_TEST_EXECUTION_BACKEND: backend },
+        stdout: 'pipe', stderr: 'pipe',
+      }).exitCode;
+    };
+    for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials']) {
+      expect(verify(backend, undefined)).toBe(1);
+      expect(verify(backend, 'worker:rust\n')).toBe(1);
+      expect(verify(backend, 'controller:rust\nworker:rust\ncli:original\n')).toBe(1);
+      expect(verify(backend, 'controller:rust\n')).toBe(backend === 'in-process' ? 0 : 1);
+      expect(verify(backend, 'controller:rust\nworker:rust\ncli:rust\n')).toBe(0);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('scheduled exploration and endurance build and verify the native stack', () => {
+  for (const [file, job, command] of [
+    ['bombadil', 'explore', 'test:bombadil'],
+    ['search-endurance', 'endurance', 'test:search-endurance'],
+  ]) {
+    const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${file}.yml`), 'utf8'));
+    const lane = jobs[job];
+    expect(lane.env).toMatchObject({
+      GARCON_TEST_CONTROLLER: 'rust',
+      GARCON_TEST_WORKER: 'rust',
+      GARCON_TEST_RUST_CONTROLLER_BINARY: expect.stringMatching(/\/target\/release\/garcon-server$/),
+      GARCON_TEST_RUST_EXECUTOR_BINARY: expect.stringMatching(/\/target\/release\/garcon-executor$/),
+      GARCON_TEST_RUST_CLI_BINARY: expect.stringMatching(/\/target\/release\/garcon-cli$/),
+    });
+    const steps = lane.steps.map(step => step.run);
+    const build = steps.indexOf('cargo build --locked --release -p garcon-server -p garcon-executor -p garcon-cli');
+    const run = steps.indexOf(`bun run ${command}`);
+    const verify = steps.indexOf('bash scripts/verify-native-test-launches.sh');
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(run).toBeGreaterThan(build);
+    expect(verify).toBeGreaterThan(run);
+  }
 });
 
 test('Chromium matrix covers the entire inventory once with serial file isolation', () => {

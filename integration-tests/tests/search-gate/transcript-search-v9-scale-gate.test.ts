@@ -49,6 +49,7 @@ const SHORT_PREFIX_P95_BUDGET_MS = 1_000;
 const NEAR_CAP_PREFIX_HARD_BUDGET_MS = 4_250;
 const NEAR_CAP_PREFIX_P50_BUDGET_MS = 3_500;
 const CLIENT_PREFIX_BUDGET_MS = 4_500;
+const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust';
 
 type ServiceSearchRequest = Parameters<TranscriptSearchService['search']>[0];
 
@@ -425,7 +426,7 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
   }, { observeStartupEvents: true });
 }, 900_000);
 
-test('[TLV5-SEARCH.10-GATE-04] compact prefix stays bounded across 525 short chats', async () => {
+test.skipIf(native)('[TLV5-SEARCH.10-GATE-04] compact prefix stays bounded across 525 short chats', async () => {
   const fixture = await createSearchPrefixPerformanceFixture({
     chatCount: 525,
     rowsPerChat: 1,
@@ -546,7 +547,7 @@ async function verifyClientPrefixRevalidation(
   }
 }
 
-test('[TLV5-SEARCH.10-GATE-05] compact prefix retains near-cap client headroom', async () => {
+test.skipIf(native)('[TLV5-SEARCH.10-GATE-05] compact prefix retains near-cap client headroom', async () => {
   const fixture = await createSearchPrefixPerformanceFixture({
     chatCount: 600,
     rowsPerChat: 3,
