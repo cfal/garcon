@@ -3,12 +3,7 @@ import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessage } from '../../../contract/chat-types.js';
-import {
-  transcriptViewId,
-  type LedgerRow,
-  type LedgerSessionRow,
-} from '../../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture, type LedgerRow, type LedgerSessionRow } from '../../support/ledger-fixture.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import {
   GarconApiError,
@@ -168,7 +163,7 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             const binding = await readRegistrySessionBinding(fixture, planted.chatId);
             await fixture.restartGarcon({ beforeStart: async () => {
               await rm(join(fixture.dirs.workspace, 'chat-metadata.json'), { force: true });
-              const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+              const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
               try {
                 const view = store.currentView(planted.chatId);
                 const session = store.currentSession(planted.chatId)?.detail;
@@ -265,7 +260,7 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             const adopted = await fixture.client.getMessages(planted.chatId);
             expect(adopted.messages).toEqual([]);
             expect(readCurrentView(fixture, planted.chatId)).toMatchObject({
-              viewId: transcriptViewId(adopted.transcriptViewId),
+              viewId: adopted.transcriptViewId,
             });
             const adoptedRows = readRows(fixture, planted.chatId, adopted.transcriptViewId);
             expect(adoptedRows).toHaveLength(1);
@@ -545,7 +540,7 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             const adopted = await fixture.client.getMessages(planted.chatId);
             expect(adopted.messages).toEqual([]);
             expect(readCurrentView(fixture, planted.chatId)).toMatchObject({
-              viewId: transcriptViewId(adopted.transcriptViewId),
+              viewId: adopted.transcriptViewId,
             });
             expect(readRows(fixture, planted.chatId, adopted.transcriptViewId)).toEqual([]);
             activeDriver.assertSettled(fixture);
@@ -818,9 +813,9 @@ function readRows(
   chatId: string,
   viewId: string,
 ): readonly LedgerRow[] {
-  const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+  const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
   try {
-    return store.page(chatId, transcriptViewId(viewId), 500).rows;
+    return store.tailRows(chatId, viewId, 500);
   } finally {
     store.close();
   }
@@ -849,7 +844,7 @@ async function readRegistrySessionBinding(fixture: IntegrationFixture, chatId: s
 }
 
 function readCurrentView(fixture: IntegrationFixture, chatId: string) {
-  const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+  const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
   try {
     return store.currentView(chatId);
   } finally {

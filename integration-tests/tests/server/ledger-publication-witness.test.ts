@@ -3,9 +3,8 @@ import { AssistantMessage, TranscriptNoticeMessage, UserMessage } from '../../..
 import type { AgentChildOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
 import { AgentRunFinishedMessage, ChatMessagesMessage, ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
-import { decodeStoredLedgerRow, encodeLedgerDraft, type StoredLedgerRow } from '../../../legacy/server/controller/ledger/codec.js';
-import type { LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.js';
-import { ledgerRowsToTranscriptMessages } from '../../../legacy/server/controller/ledger/presentation.js';
+import { decodeStoredLedgerRow, encodeLedgerDraft, ledgerRowsToTranscriptMessages,
+  type LedgerRowDraft, type StoredLedgerRow } from '../../support/ledger-fixture.js';
 import { assertInterruptedChildEdge, assertSocketLedger, type PublicationTurn, type PublicationWrite } from '../../support/ledger-publication-witness.js';
 
 const chat = '1000000000000001';

@@ -1,28 +1,12 @@
-import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import type { AddChatRowRequest, AddChatRowResponse } from '../../contract/chat-row-contracts.js';
 import { parseAgentChildOutcome, type AgentChildOutcomeNoticeDetail } from '../../contract/garcon-agent-result.js';
 import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../contract/ws-protocol.js';
-import { decodeStoredLedgerRow, type StoredLedgerRow } from '../../legacy/server/controller/ledger/codec.js';
-import { isLedgerCliRowNoticeRow, type LedgerRow } from '../../legacy/server/controller/ledger/contracts.js';
-import { ledgerRowsToTranscriptMessages } from '../../legacy/server/controller/ledger/presentation.js';
+import { decodeStoredLedgerRow, isLedgerCliRowNoticeRow, ledgerRowsToTranscriptMessages,
+  readLedgerSnapshot as readPublicationLedger, type LedgerRow } from './ledger-fixture.js';
 
-export function readPublicationLedger(workspace: string, chatId: string) {
-  const db = new Database(join(workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'), { readonly: true });
-  try {
-    const view = db.query<{ id: string }, []>("SELECT view_id AS id FROM transcript_views WHERE status = 'current'").get();
-    assert(view, `Missing current SQLite view for ${chatId}`);
-    const rows = db.query<StoredLedgerRow, [string]>(`
-      SELECT view_id, ordinal, kind, at, client_message_id, payload_json
-      FROM transcript_rows WHERE view_id = ? ORDER BY ordinal
-    `).all(view.id);
-    return { viewId: view.id, lastOrdinal: rows.at(-1)?.ordinal ?? 0, rows };
-  } finally {
-    db.close();
-  }
-}
+export { readPublicationLedger };
 
 export interface PublicationTurn {
   turnId: string;

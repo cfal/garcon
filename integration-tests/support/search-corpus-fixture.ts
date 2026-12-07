@@ -1,8 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { AssistantMessage, UserMessage } from '../../contract/chat-types.js';
-import type { LedgerRowDraft } from '../../legacy/server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../legacy/server/controller/ledger/store.js';
+import { LedgerFixture, type LedgerRowDraft } from './ledger-fixture.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 import { mulberry32, syntheticBody } from './synthetic-text.js';
@@ -130,7 +129,7 @@ export async function bulkAppendCorpusRows(
   corpus: SeededSearchCorpus,
   tier: SearchCorpusTier,
 ): Promise<SeededCorpusTotals> {
-  const store = new TranscriptLedgerStore(join(workspaceDir, 'transcript-ledgers'));
+  const store = new LedgerFixture(join(workspaceDir, 'transcript-ledgers'));
   let rows = 0;
   let bodyBytes = 0;
   const appendRows = (
