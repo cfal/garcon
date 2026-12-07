@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/turn-prompts.ts`.
+//! Ports `server-agents/common/src/acp/turn-prompts.ts` (TypeScript reference).
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;

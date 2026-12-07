@@ -125,23 +125,22 @@ async fn matches_bun_on_real_metadata_and_reconciles_only_missing_rollouts() {
         "corrupt":resolve("incomplete", Ok("paginated")).await,
         "discoveryError":resolve("missing", Err("synthetic discovery failure")).await,
     });
-    let oracle = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/history-profile.ts"
-        ))
-        .arg(directory.path())
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
     assert_eq!(
         serde_json::to_string(&actual).unwrap(),
-        String::from_utf8(oracle.stdout).unwrap(),
+        include_str!("../fixtures/history-profile.json")
+            .trim_end()
+            .replace(
+                r#""<fixture-root>/paginated""#,
+                &serde_json::to_string(&path("paginated")).unwrap(),
+            )
+            .replace(
+                r#""<fixture-root>/legacy""#,
+                &serde_json::to_string(&path("legacy")).unwrap(),
+            )
+            .replace(
+                r#""<fixture-root>""#,
+                &serde_json::to_string(directory.path()).unwrap(),
+            ),
     );
 }
 

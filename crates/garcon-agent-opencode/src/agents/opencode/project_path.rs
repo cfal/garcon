@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/project-path.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/project-path.ts` (TypeScript reference).
 
 use std::{error::Error, rc::Rc};
 

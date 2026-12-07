@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-auth.ts`.
+//! Ports `server-agents/pi/src/agents/pi/pi-auth.ts` (TypeScript reference).
 
 use garcon_agents_common::execution::admission::check_signal;
 use garcon_base::errors::is_abort_error;

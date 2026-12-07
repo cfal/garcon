@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/lifecycle/process-exit-fence.ts`.
+//! Ports `server-agents/common/src/lifecycle/process-exit-fence.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -482,23 +482,6 @@ mod tests {
                 assert_eq!(exits.get(), 1);
                 fence.assert_clear("session").unwrap();
                 fence.wait("session", None).await.unwrap();
-
-                let output = Command::new("bun")
-                    .arg(concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/tests/oracles/process-exit-fence.ts"
-                    ))
-                    .arg(SCRIPT)
-                    .output()
-                    .await
-                    .unwrap();
-                assert!(
-                    output.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let outcome = serde_json::json!({ "exited": exited, "exitCallbacks": exits.get() });
-                assert_eq!(serde_json::to_vec(&outcome).unwrap(), output.stdout);
             })
             .await;
     }

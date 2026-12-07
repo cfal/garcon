@@ -9,7 +9,6 @@ use garcon_interface::producer::{
 };
 use garcon_js::ManualClock;
 use serde_json::Map;
-use tokio::process::Command;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::LocalSet;
 use tokio::time::timeout;
@@ -518,13 +517,7 @@ async fn accepts_an_empty_string_id_but_preserves_the_null_reply_type_error() {
 #[tokio::test]
 async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() {
     bounded(async {
-        let mut oracle = Command::new("bun");
-        oracle.arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/acp-agent-runtime-wire.ts"
-        )).kill_on_drop(true);
-        let oracle = oracle.output().await.unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
+        let expected: Value = garcon_js::json::parse(include_str!("../../../tests/fixtures/acp-agent-runtime-wire.json")).unwrap();
         let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
         let session = runtime.start_session(AcpStartRequest {
             execution: request("first", "first", &sender), on_session_activated: None,
@@ -554,7 +547,7 @@ async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() 
             "session": {"agentSessionId": session.agent_session_id, "nativePath": session.native_path},
             "replies": replies,
         });
-        assert_eq!(format!("{}\n", garcon_js::json::stringify(&actual)), String::from_utf8(oracle.stdout).unwrap());
+        assert_eq!(actual, expected);
         runtime.shutdown().await.unwrap();
     }).await;
 }

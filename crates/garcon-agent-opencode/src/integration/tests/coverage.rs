@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/__tests__/integration.test.js`.
+//! Ports `server-agents/opencode/src/__tests__/integration.test.js` (TypeScript reference).
 
 use std::{cell::Cell, error::Error, time::Duration};
 

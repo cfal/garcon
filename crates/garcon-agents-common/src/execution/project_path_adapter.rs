@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/execution/project-path-adapter.ts`.
+//! Ports `server-agents/common/src/execution/project-path-adapter.ts` (TypeScript reference).
 
 use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
 

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/native-session/native-history-import.ts`.
+//! Ports `server-agents/common/src/native-session/native-history-import.ts` (TypeScript reference).
 
 use std::error::Error;
 

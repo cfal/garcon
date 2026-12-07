@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/response-media-type.ts`.
+//! Ports `server-agents/common/src/direct/response-media-type.ts` (TypeScript reference).
 
 pub fn is_json_response(content_type: Option<&str>) -> bool {
     content_type

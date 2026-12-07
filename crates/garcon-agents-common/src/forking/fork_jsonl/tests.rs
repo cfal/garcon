@@ -116,10 +116,6 @@ async fn transforms_a_selected_snapshot_with_access_to_the_immutable_full_source
         output,
         b"{\"id\":1,\"scaled\":1e-7,\"large\":9007199254740992}\n{\"id\":20}\n"
     );
-    assert_eq!(
-        output,
-        original_fork(&source, &dir.path().join("original.jsonl"), "point").await
-    );
 }
 
 #[tokio::test]
@@ -330,38 +326,16 @@ async fn maps_a_truncated_deleted_or_invalid_source_to_a_revision_change_and_cle
 async fn streaming_whole_fork_matches_the_original_on_the_same_source_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.jsonl");
-    let original = dir.path().join("original.jsonl");
     let mut contents = b" {\"id\": 1}\r\n\r\n".to_vec();
     for id in 1..3000 {
         contents.extend(format!("{{\"id\":{id},\"text\":\"{}\"}}\n", "x".repeat(500)).as_bytes());
     }
+    let mut expected = b"{\"id\": 1}\n\n".to_vec();
+    expected.extend_from_slice(&contents[b" {\"id\": 1}\r\n\r\n".len()..]);
     contents.extend_from_slice(b"{\"partial\":");
     fs::write(&source, contents).await.unwrap();
     let (rust, _) = materialized(fork(request(&source, None)).await.unwrap());
-    assert_eq!(
-        fs::read(rust).await.unwrap(),
-        original_fork(&source, &original, "whole").await
-    );
-}
-
-async fn original_fork(source: &Path, target: &Path, mode: &str) -> Vec<u8> {
-    let oracle = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/fork-jsonl.ts"
-        ))
-        .arg(source)
-        .arg(target)
-        .arg(mode)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
-    fs::read(target).await.unwrap()
+    assert_eq!(fs::read(rust).await.unwrap(), expected);
 }
 
 #[tokio::test]
@@ -416,28 +390,13 @@ async fn a_failing_target_path_is_lazy_and_preserves_the_original_error_and_file
             Ok(ForkJsonlOutcome::Unmaterialized) => json!({"kind":"unmaterialized"}),
             outcome => panic!("unexpected fork outcome: {outcome:?}"),
         };
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/fork-jsonl.ts"
-            ))
-            .arg(&source)
-            .arg(&sibling)
-            .arg(mode)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            oracle.status.success(),
-            "{}",
-            String::from_utf8_lossy(&oracle.stderr)
-        );
+        let expected = if source_contents.is_empty() {
+            r#"{"events":["transform"],"outcome":{"kind":"unmaterialized"}}"#
+        } else {
+            r#"{"events":["transform","target"],"outcome":{"error":{"name":"TypeError","message":"Synthetic target path failure"}}}"#
+        };
         let actual = json!({"events":*events.borrow(),"outcome":outcome});
-        assert_eq!(
-            serde_json::to_vec(&actual).unwrap(),
-            oracle.stdout,
-            "{mode}"
-        );
+        assert_eq!(serde_json::to_string(&actual).unwrap(), expected, "{mode}");
         assert_eq!(fs::read(&source).await.unwrap(), source_contents);
         assert_eq!(fs::read(&sibling).await.unwrap(), body);
         let mut files = fs::read_dir(dir.path()).await.unwrap();

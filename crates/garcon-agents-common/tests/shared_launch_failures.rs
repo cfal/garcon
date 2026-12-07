@@ -1,11 +1,9 @@
-//! The text the original reports when a shared leaf cannot start its process,
-//! which `tests/oracles/shared-launch-failures.ts` computes: the launch of a
-//! browser-code sign-in and the connect of the ACP transport.
+//! Diagnostics from failed browser-code login and ACP transport launches.
 
 #![cfg(unix)]
 
 use garcon_cases::fixtures::write_executable;
-use std::{collections::BTreeMap, env, ffi::OsStr, fs, io, path::Path, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, env, fs, io, path::Path, rc::Rc, time::Duration};
 
 use garcon_agents_common::acp::{
     client::{AcpClient, AcpClientOptions},
@@ -15,9 +13,8 @@ use garcon_agents_common::acp::{
 use garcon_agents_common::auth::cli_login_controller::{
     CliLoginCommand, CliLoginController, CliLoginControllerOptions, CliLoginMode,
 };
-use garcon_agents_common::{
-    cli_update::bounded_command::{BoundedCommandOptions, run_bounded_command},
-    which::which,
+use garcon_agents_common::cli_update::bounded_command::{
+    BoundedCommandOptions, run_bounded_command,
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
@@ -46,26 +43,6 @@ fn failure<T>(result: ExecutorResult<T>) -> Value {
     }) })
 }
 
-async fn original(name: &str, path: &Path, directory: &Path) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/shared-launch-failures.ts"
-        ))
-        .arg(name)
-        .arg(path)
-        .arg(directory)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn a_leaf_that_cannot_start_its_process_reports_what_the_original_reports() {
     LocalSet::new()
@@ -73,7 +50,6 @@ async fn a_leaf_that_cannot_start_its_process_reports_what_the_original_reports(
             let directory = tempfile::tempdir().unwrap();
             let missing_path = directory.path().join("missing");
             let root = directory.path().to_str().unwrap();
-            let original = original(MISSING_NAME, &missing_path, directory.path()).await;
 
             let mut reports = Vec::new();
             for (kind, command) in [
@@ -112,18 +88,24 @@ async fn a_leaf_that_cannot_start_its_process_reports_what_the_original_reports(
                 }));
             }
 
-            assert_eq!(json!(reports), original);
-            let not_found = format!("Executable not found in $PATH: \"{MISSING_NAME}\"");
-            for leaf in ["login", "connect"] {
-                assert_eq!(original[0][leaf]["failure"]["message"], not_found);
-                assert_eq!(
-                    original[1][leaf]["failure"]["message"],
+            let expected = [
+                (
+                    "name",
+                    format!("Executable not found in $PATH: \"{MISSING_NAME}\""),
+                ),
+                (
+                    "path",
                     format!(
                         "ENOENT: no such file or directory, posix_spawn '{}'",
                         missing_path.display()
-                    )
-                );
-            }
+                    ),
+                ),
+            ]
+            .map(|(kind, message)| {
+                let error = json!({"failure": {"code": "ENOENT", "message": message}});
+                json!({"kind": kind, "login": error, "connect": error})
+            });
+            assert_eq!(reports, expected);
         })
         .await;
 }
@@ -153,36 +135,6 @@ async fn a_leaf_uses_the_child_path_to_classify_launch_failures() {
         ),
     ] {
         write_executable(&file, script, 0o755).unwrap();
-    }
-
-    let bun = which(OsStr::new("bun")).unwrap();
-    let output = Command::new(bun)
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/shared-launch-child-path.ts"
-        ))
-        .arg(root)
-        .env("PATH", &parent)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let original: [[Value; 3]; 2] = garcon_js::json::from_slice(&output.stdout).unwrap();
-    for error in &original[0] {
-        assert_eq!(
-            error,
-            &json!({
-                "code": "ENOENT",
-                "message": "Executable not found in $PATH: \"parent-only\""
-            })
-        );
-    }
-    for error in &original[1] {
-        assert_eq!(error["code"], "EACCES", "{error}");
     }
 
     let output = Command::new(env::current_exe().unwrap())

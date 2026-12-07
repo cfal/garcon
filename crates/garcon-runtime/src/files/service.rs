@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/files/service.ts`.
+//! Ports `server/runtime/files/service.ts` (TypeScript reference).
 
 use std::cell::Cell;
 use std::future::Future;

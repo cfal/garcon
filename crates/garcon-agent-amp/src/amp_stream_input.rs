@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/amp-stream-input.ts`.
+//! Ports `server-agents/amp/src/agents/amp/amp-stream-input.ts` (TypeScript reference).
 
 use garcon_agents_common::shared::attachments::parse_attachment_data_url;
 use garcon_contract::agent_execution::AgentAttachment;

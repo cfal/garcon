@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/tool-result-converter.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/tool-result-converter.ts` (TypeScript reference).
 
 use std::borrow::Cow;
 

@@ -1,5 +1,5 @@
 //! Ports the `OpenCodeSteeringController` titles of
-//! `legacy/server-agents/opencode/src/agents/opencode/__tests__/steering.test.js`.
+//! `server-agents/opencode/src/agents/opencode/__tests__/steering.test.js` (TypeScript reference).
 
 use std::error::Error;
 

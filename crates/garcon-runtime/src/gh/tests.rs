@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use garcon_cases::fixtures::write_executable;
@@ -17,7 +16,7 @@ use garcon_interface::git::ExecutionGhService;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
+use tokio::{process::Command, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::ChildEnvironment;
@@ -27,6 +26,15 @@ use crate::git::service_errors::gh_service_error;
 
 use super::gh_types::{GhCommandOptions, GhDomainError, GhProcessError};
 use super::run::{GhOutputLimitError, run_gh, run_gh_mutation};
+
+fn expected(case: &str) -> Value {
+    include_str!("../../tests/fixtures/gh-runtime.jsonl")
+        .lines()
+        .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
+        .find(|row| row["case"] == case)
+        .unwrap()["response"]
+        .clone()
+}
 
 fn real_executable(name: &str) -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap())
@@ -48,7 +56,6 @@ fn child_env(bin: &Path, home: &Path) -> ChildEnvironment {
 struct Fixture {
     repo: GitFixture,
     bin: tempfile::TempDir,
-    bun: PathBuf,
 }
 
 impl Fixture {
@@ -63,12 +70,12 @@ impl Fixture {
             &gh,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../legacy/server/remote/__tests__/fixtures/fake-gh.js"
+                "/tests/fixtures/fake-gh.js"
             )),
             0o755,
         )
         .unwrap();
-        Self { repo, bin, bun }
+        Self { repo, bin }
     }
 
     fn project(&self) -> &str {
@@ -116,41 +123,6 @@ impl Fixture {
         let mut calls: Vec<_> = text.lines().map(str::to_owned).collect();
         calls.sort();
         calls
-    }
-
-    async fn reference(&self, calls: &Value) -> String {
-        let mut child = Command::new(&self.bun)
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/gh-runtime.ts"
-            ))
-            .env_clear()
-            .envs(child_env(self.bin.path(), self.repo.path()).iter().cloned())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(
-                &serde_json::to_vec(&json!({
-                    "root": self.project(), "calls": calls,
-                }))
-                .unwrap(),
-            )
-            .await
-            .unwrap();
-        let output = child.wait_with_output().await.unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
     }
 
     fn list(&self) -> ListPullRequestsRequest {
@@ -254,21 +226,15 @@ async fn auth_list_detail_long_comment_marker_and_minimization_match_bun_bytes()
             project_path: fixture.project().into(), repository: repository(),
             actor: actor(), comment_id: created.result.id.clone(),
         };
-        let minimized = gh.minimize_pull_request_comment(minimize.clone(), None).await.unwrap();
+        let minimized = gh.minimize_pull_request_comment(minimize, None).await.unwrap();
         assert!(minimized.result.minimized);
         let after = gh.get_pull_request_review_target(fixture.target(1), None).await.unwrap();
         assert!(after.result.marked_comments[0].is_minimized);
-        let calls = fixture.calls();
-        std::fs::remove_file(fixture.repo.path().join("gh-calls.jsonl")).unwrap();
-        std::fs::remove_file(fixture.repo.path().join("gh-comments.json")).unwrap();
         let rust = [wire(&list), wire(&detail), wire(&status), wire(&created), wire(&target), wire(&minimized), wire(&after)].join(",");
-        let bun = fixture.reference(&json!([
-            ["listPullRequests", fixture.list()], ["getPullRequest", fixture.pull(1)], ["getStatus", {}],
-            ["createPullRequestComment", post], ["getPullRequestReviewTarget", fixture.target(1)],
-            ["minimizePullRequestComment", minimize], ["getPullRequestReviewTarget", fixture.target(1)],
-        ])).await;
-        assert_eq!(format!("[{rust}]"), bun);
-        assert_eq!(calls, fixture.calls(), "argv, including host, repo, and stdin switch");
+        assert_eq!(format!("[{rust}]"), expected("workflow").to_string());
+        let mut expected_calls: Vec<_> = include_str!("../../tests/fixtures/gh-runtime-argv.jsonl").lines().collect();
+        expected_calls.sort_unstable();
+        assert_eq!(fixture.calls(), expected_calls, "argv, including host, repo, and stdin switch");
     }).await;
 }
 
@@ -296,10 +262,20 @@ async fn paginates_nested_policy_connections_and_finds_markers_outside_the_first
         let reviewed = gh.get_pull_request_review_target(fixture.target(101), None).await.unwrap();
         assert_eq!(reviewed.result.marked_comments[0].comment.id, "comment-100");
         assert_eq!(reviewed.result.marked_comments[0].marker, marker);
-        assert_eq!(
-            format!("[{},{}]", wire(&listed), wire(&reviewed)),
-            fixture.reference(&json!([["listPullRequests", fixture.list()], ["getPullRequestReviewTarget", fixture.target(101)]])).await,
-        );
+        let mut expected_pages = expected("paginated");
+        let mut edge = expected_pages[0]["pulls"].as_array_mut().unwrap().pop().unwrap();
+        edge["labels"] = json!(labels);
+        let first = expected_pages[0]["pulls"][0].clone();
+        let mut pulls = (1..=100).map(|number| {
+            let mut row = first.clone();
+            row["number"] = json!(number);
+            row["title"] = json!(format!("Pull request {number}"));
+            row["url"] = json!(format!("https://git.example.invalid/synthetic/repository/pull/{number}"));
+            row
+        }).collect::<Vec<_>>();
+        pulls.push(edge);
+        expected_pages[0]["pulls"] = json!(pulls);
+        assert_eq!(format!("[{},{}]", wire(&listed), wire(&reviewed)), expected_pages.to_string());
         fixture.configure(json!({ "label": "synthetic", "incompleteConnection": true }));
         let list = gh.list_pull_requests(fixture.list(), None).await.unwrap_err();
         let target = gh.get_pull_request_review_target(fixture.target(1), None).await.unwrap_err();
@@ -308,7 +284,7 @@ async fn paginates_nested_policy_connections_and_finds_markers_outside_the_first
         }
         assert_eq!(
             format!("[{},{}]", error_wire(service_error(list.as_ref())), error_wire(service_error(target.as_ref()))),
-            fixture.reference(&json!([["listPullRequests", fixture.list()], ["getPullRequestReviewTarget", fixture.target(1)]])).await,
+            expected("incomplete").to_string(),
         );
     }).await;
 }
@@ -353,9 +329,12 @@ async fn fences_changed_repositories_accounts_and_pr_heads_before_posting() {
             gh.get_pull_request_review_target(fixture.target(1), None)
                 .await
                 .unwrap();
-            for change in [
-                json!({ "label": "other" }),
-                json!({ "label": "synthetic", "login": "other" }),
+            for (case, change) in [
+                ("repository-changed", json!({ "label": "other" })),
+                (
+                    "account-changed",
+                    json!({ "label": "synthetic", "login": "other" }),
+                ),
             ] {
                 fixture.configure(change);
                 let post = fixture.post(1, "review".into());
@@ -370,9 +349,7 @@ async fn fences_changed_repositories_accounts_and_pr_heads_before_posting() {
                 assert!(!fixture.exists("gh-comments.json"));
                 assert_eq!(
                     format!("[{}]", error_wire(service_error(error.as_ref()))),
-                    fixture
-                        .reference(&json!([["createPullRequestComment", post]]))
-                        .await,
+                    expected(case).to_string(),
                 );
             }
         })
@@ -404,10 +381,14 @@ async fn never_confirms_written_comments_after_a_transport_or_identity_failure()
             assert_eq!(fixture.comments()[0]["body"], body);
             let target = gh.get_pull_request_review_target(fixture.target(1), None).await.unwrap();
             assert_eq!(target.result.marked_comments.len(), 1);
-            std::fs::remove_file(fixture.repo.path().join("gh-comments.json")).unwrap();
+            let case = match key {
+                "commentFailureAfterWrite" => "transport",
+                "commentAuthor" => "wrong-author",
+                _ => "bad-identity",
+            };
             assert_eq!(
                 format!("[{},{}]", error_wire(service_error(error.as_ref())), wire(&target)),
-                fixture.reference(&json!([["createPullRequestComment", post], ["getPullRequestReviewTarget", fixture.target(1)]])).await,
+                expected(case).to_string(),
             );
         }
     }).await;
@@ -472,13 +453,7 @@ async fn boundary_missing_pull_and_optional_review_thread_failures_match_bun() {
                     error_wire(service_error(missing.as_ref())),
                     error_wire(service_error(conflict.as_ref()))
                 ),
-                fixture
-                    .reference(&json!([
-                        ["getPullRequest", fixture.pull(1)],
-                        ["getPullRequestReviewTarget", fixture.target(99)],
-                        ["getPullRequestReviewTarget", wrong],
-                    ]))
-                    .await,
+                expected("missing-pr").to_string(),
             );
             let outside = GitFixture::with_commit().await;
             let mut request = fixture.pull(1);
@@ -514,12 +489,7 @@ async fn rejects_wrong_types_in_fields_copied_from_gh() {
                     error_wire(service_error(list.as_ref())),
                     error_wire(service_error(detail.as_ref()))
                 ),
-                fixture
-                    .reference(&json!([
-                        ["listPullRequests", fixture.list()],
-                        ["getPullRequest", fixture.pull(1)]
-                    ]))
-                    .await,
+                expected("wrong-types").to_string(),
             );
         })
         .await;

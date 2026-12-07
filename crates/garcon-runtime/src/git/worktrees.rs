@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/worktrees.ts`.
+//! Ports `server/runtime/git/worktrees.ts` (TypeScript reference).
 
 use std::convert::Infallible;
 use std::io::ErrorKind;

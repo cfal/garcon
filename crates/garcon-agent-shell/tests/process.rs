@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/__tests__/process.test.ts`.
+//! Ports `server-agents/shell/src/__tests__/process.test.ts` (TypeScript reference).
 
 #![cfg(unix)]
 
@@ -23,7 +23,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
-use tokio::{fs, process::Command, time::timeout};
+use tokio::{fs, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 /// A captured run of one shell family.
@@ -761,7 +761,7 @@ async fn run_shell(
     Ok((result, stdout, stderr))
 }
 
-fn report(result: ShellProcessResult, stdout: String, stderr: String) -> serde_json::Value {
+fn report(result: ShellProcessResult, stdout: String) -> serde_json::Value {
     let cwd = match result.cwd {
         ShellWorkingDirectory::Outcome(value) => serde_json::json!(value),
         ShellWorkingDirectory::Invalid { reason } => {
@@ -770,7 +770,7 @@ fn report(result: ShellProcessResult, stdout: String, stderr: String) -> serde_j
     };
     serde_json::json!({
         "exitCode": result.exit_code, "signal": result.signal, "cwd": cwd,
-        "interrupted": result.interrupted, "complete": result.complete, "stdout": stdout, "stderr": stderr,
+        "interrupted": result.interrupted, "complete": result.complete, "stdout": stdout,
     })
 }
 
@@ -785,21 +785,6 @@ async fn captured_streams_and_cwd_match_bun_on_the_same_source() {
         .await
         .unwrap();
     let source = "cd 'space and\nnewline'\nprintf '\\342'; sleep 0.02; printf '\\202\\254\\033[31mred\\033[0m\\r\\b'\nprintf diagnostic >&2\nfalse";
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/process.ts"
-        ))
-        .arg(&root)
-        .arg(source)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
     let (result, stdout, stderr) = run_shell(
         &root,
         Path::new("/bin/sh"),
@@ -810,9 +795,18 @@ async fn captured_streams_and_cwd_match_bun_on_the_same_source() {
     .unwrap();
     assert_eq!(result.exit_code, Some(1));
     assert_eq!(stdout, "\u{20ac}\x1b[31mred\x1b[0m\r\x08");
+    let warning = stderr
+        .strip_suffix("diagnostic")
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(warning.contains("job control"), "{stderr}");
     assert_eq!(
-        serde_json::to_vec(&report(result, stdout, stderr)).unwrap(),
-        original.stdout
+        report(result, stdout),
+        serde_json::json!({
+            "exitCode": 1, "signal": null,
+            "cwd": {"kind": "reported", "path": root.join("space and\nnewline")},
+            "interrupted": false, "complete": true,
+            "stdout": "\u{20ac}\x1b[31mred\x1b[0m\r\x08",
+        })
     );
 }
 
@@ -821,33 +815,13 @@ async fn a_shell_that_cannot_be_started_is_reported_as_bun_reports_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).await.unwrap();
     let shell = root.join("missing-shell");
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/process.ts"
-        ))
-        .arg(&root)
-        .arg("true")
-        .arg(&shell)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
     let Err(failure) = run_shell(&root, &shell, "true", &CancellationToken::new()).await else {
         panic!("a shell that cannot be started must fail");
     };
-    assert_eq!(
-        serde_json::to_vec(&serde_json::json!({ "failure": {
-            "code": has_node_error_code(ErrorInput::Error(failure.as_ref()), "ENOENT").then_some("ENOENT"),
-            "message": failure.to_string(),
-        } }))
-        .unwrap(),
-        original.stdout
-    );
+    assert!(has_node_error_code(
+        ErrorInput::Error(failure.as_ref()),
+        "ENOENT"
+    ));
     assert_eq!(
         failure.to_string(),
         format!(

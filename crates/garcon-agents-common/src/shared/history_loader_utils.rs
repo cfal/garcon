@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/shared/history-loader-utils.ts`.
+//! Ports `server-agents/common/src/shared/history-loader-utils.ts` (TypeScript reference).
 
 use std::io;
 
@@ -316,20 +316,6 @@ mod tests {
     #[tokio::test]
     async fn returns_the_same_rows_and_terminal_error_bytes_as_bun() {
         let (_directory, path) = fixture(b"{\"a\":1}\n\n \n{\"b\":2}\r\n{\"c\":3}").await;
-        let output = tokio::process::Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/history-loader-utils.ts"
-            ))
-            .arg(&path)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
         let mut outcomes = Vec::new();
         for options in [
             JsonlLineReadOptions::default(),
@@ -356,7 +342,14 @@ mod tests {
             };
             outcomes.push(serde_json::json!({ "rows": rows, "error": error }));
         }
-        assert_eq!(serde_json::to_vec(&outcomes).unwrap(), output.stdout);
+        assert_eq!(
+            serde_json::to_string(&outcomes).unwrap(),
+            concat!(
+                r#"[{"rows":[{"line":"{\"a\":1}","byteOffset":0,"lineNumber":1},{"line":"{\"b\":2}\r","byteOffset":11,"lineNumber":4},{"line":"{\"c\":3}","byteOffset":20,"lineNumber":5}],"error":null},"#,
+                r#"{"rows":[{"line":"{\"a\":1}","byteOffset":0,"lineNumber":1},{"line":"","byteOffset":8,"lineNumber":2},{"line":" ","byteOffset":9,"lineNumber":3},{"line":"{\"b\":2}\r","byteOffset":11,"lineNumber":4}],"error":null},"#,
+                r#"{"rows":[{"line":"{\"a\":1}","byteOffset":0,"lineNumber":1}],"error":"JSONL scan exceeds 10 bytes"}]"#,
+            )
+        );
     }
 
     #[tokio::test]

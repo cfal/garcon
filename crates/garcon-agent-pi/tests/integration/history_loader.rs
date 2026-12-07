@@ -3,7 +3,7 @@ use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::native_message_source::{NativeSourced, get_native_message_revision_source};
 use serde_json::{Value, json};
 use std::path::Path;
-use tokio::{fs, process::Command};
+use tokio::fs;
 
 fn assistant(content: Value) -> Value {
     json!({"role":"assistant", "content":content, "stopReason":"stop", "timestamp":1767225602000_i64})
@@ -188,21 +188,6 @@ async fn applies_active_context_edits_without_losing_original_source_identities(
         .await
         .unwrap();
 
-    let oracle = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/history-loader.ts"
-        ))
-        .arg(&path)
-        .arg(&bad)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
     let rows = load_pi_chat_messages(path.to_str().unwrap()).await.unwrap();
     let invalid = load_pi_chat_messages(bad.to_str().unwrap())
         .await
@@ -214,5 +199,8 @@ async fn applies_active_context_edits_without_losing_original_source_identities(
         })).collect::<Vec<_>>() },
         { "error": invalid.to_string() },
     ]);
-    assert_eq!(serde_json::to_vec(&actual).unwrap(), oracle.stdout);
+    assert_eq!(
+        serde_json::to_string(&actual).unwrap(),
+        r#"[{"rows":[{"message":{"timestamp":"2026-01-01T00:00:01.000Z","content":"edited","type":"user-message"},"source":{"entryId":"user","withinSourceOrdinal":0}}]},{"error":"Pi transcript record 8 is invalid"}]"#
+    );
 }

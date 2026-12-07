@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-text.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-text.ts` (TypeScript reference).
 
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_js::trim;

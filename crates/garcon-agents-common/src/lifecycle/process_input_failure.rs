@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/lifecycle/process-input-failure.ts`.
+//! Ports `server-agents/common/src/lifecycle/process-input-failure.ts` (TypeScript reference).
 
 use std::{error::Error, future::Future, time::Duration};
 

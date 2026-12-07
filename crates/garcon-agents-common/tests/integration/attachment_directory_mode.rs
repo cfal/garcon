@@ -8,22 +8,6 @@ use garcon_agents_common::shared::attachments::AttachmentInput;
 
 #[tokio::test]
 async fn attachment_directory_is_private_as_in_bun() {
-    let original = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/attachment-directory-mode.ts"
-        ))
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
-    let original: u32 = garcon_js::json::from_slice(&original.stdout).unwrap();
-    assert_eq!(original, 0o700);
-
     let attachments = [AttachmentInput {
         data: "data:text/plain;base64,Ynl0ZXM=",
         name: Some("fixture.txt"),
@@ -41,8 +25,5 @@ async fn attachment_directory_is_private_as_in_bun() {
         & 0o777;
     materialized.cleanup().await;
 
-    assert_eq!(
-        actual, original,
-        "directory mode: {actual:04o}, expected {original:04o}"
-    );
+    assert_eq!(actual, 0o700, "directory mode: {actual:04o}");
 }

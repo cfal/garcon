@@ -196,25 +196,6 @@ async fn recovers_within_a_custom_config_home_inferred_from_the_stored_path() {
         "derivedPath",
         json!(actual),
     );
-    let original = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/native-path.ts"
-        ))
-        .args([
-            project.to_str().unwrap(),
-            default.to_str().unwrap(),
-            stored.to_str().unwrap(),
-        ])
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
-    );
-    assert_eq!(original.stdout, serde_json::to_vec(&resolved).unwrap());
 }
 
 #[tokio::test]

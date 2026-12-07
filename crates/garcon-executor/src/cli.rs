@@ -1,4 +1,4 @@
-//! Executor startup arguments. Ports `legacy/server/remote/worker-cli.ts`.
+//! Executor startup arguments. Ports `server/remote/worker-cli.ts` (TypeScript reference).
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};

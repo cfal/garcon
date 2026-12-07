@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/endpoint-coordinator.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/endpoint-coordinator.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},

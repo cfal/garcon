@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/tool-use-converter.ts`.
+//! Ports `server-agents/pi/src/agents/pi/tool-use-converter.ts` (TypeScript reference).
 
 use garcon_agents_common::shared::{
     normalize_util::normalize_tool_input,

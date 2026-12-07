@@ -158,45 +158,22 @@ mod tests {
             user_dir.to_string_lossy().into_owned(),
         )));
         let read = || read_claude_release_channel(&config, managed.to_str());
-        let original = || async {
-            let output = tokio::process::Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/cli-updates.ts"
-                ))
-                .arg(&user_dir)
-                .arg(&managed)
-                .output()
-                .await
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            String::from_utf8(output.stdout).unwrap()
-        };
 
         assert_eq!(read().await.unwrap(), "latest");
-        assert_eq!(read().await.unwrap(), original().await);
         fs::create_dir(&user_dir).await.unwrap();
         fs::write(&user, r#"{"autoUpdatesChannel":"stable"}"#)
             .await
             .unwrap();
         assert_eq!(read().await.unwrap(), "stable");
-        assert_eq!(read().await.unwrap(), original().await);
         fs::write(&managed, r#"{"autoUpdatesChannel":"latest"}"#)
             .await
             .unwrap();
         assert_eq!(read().await.unwrap(), "latest");
-        assert_eq!(read().await.unwrap(), original().await);
         fs::write(&managed, r#"{"autoUpdatesChannel":"nightly"}"#)
             .await
             .unwrap();
         assert_eq!(read().await.unwrap(), "stable");
-        assert_eq!(read().await.unwrap(), original().await);
         fs::write(&managed, b"{ invalid").await.unwrap();
         assert_eq!(read().await.unwrap(), "stable");
-        assert_eq!(read().await.unwrap(), original().await);
     }
 }

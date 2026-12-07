@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/openai-compatible-responses-runtime.ts`.
+//! Ports `server-agents/common/src/direct/openai-compatible-responses-runtime.ts` (TypeScript reference).
 
 use std::time::Duration;
 

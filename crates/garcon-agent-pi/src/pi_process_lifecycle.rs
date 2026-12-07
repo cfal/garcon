@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-process-lifecycle.ts`.
+//! Ports `server-agents/pi/src/agents/pi/pi-process-lifecycle.ts` (TypeScript reference).
 
 use std::cell::Cell;
 use std::io;

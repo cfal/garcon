@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/push-branch.ts`.
+//! Ports `server/runtime/git/push-branch.ts` (TypeScript reference).
 
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexSet;

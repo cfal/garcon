@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/direct-chat-runtime-base.ts`.
+//! Ports `server-agents/common/src/direct/direct-chat-runtime-base.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::future::Future;

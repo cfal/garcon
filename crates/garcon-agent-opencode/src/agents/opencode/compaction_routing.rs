@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/compaction-routing.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/compaction-routing.ts` (TypeScript reference).
 
 use std::error::Error;
 

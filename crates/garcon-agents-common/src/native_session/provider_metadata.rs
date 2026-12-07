@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/native-session/provider-metadata.ts`.
+//! Ports `server-agents/common/src/native-session/provider-metadata.ts` (TypeScript reference).
 
 use garcon_interface::native_message_source::{NativeSourced, get_native_message_revision_source};
 use garcon_js::json::Opaque;

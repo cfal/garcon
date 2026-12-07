@@ -1,4 +1,4 @@
-//! Ports legacy/server/runtime/git/diff-engine.ts.
+//! Builds workbench snapshots and applies selected Git changes.
 
 use std::convert::Infallible;
 use std::rc::Rc;

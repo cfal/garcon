@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/git-error-classifier.ts`.
+//! Ports `server/runtime/git/git-error-classifier.ts` (TypeScript reference).
 
 use garcon_base::errors::{ErrorInput, error_message};
 use serde::Serialize;

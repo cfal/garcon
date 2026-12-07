@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/protocol.ts`.
+//! Ports `server-agents/common/src/acp/protocol.ts` (TypeScript reference).
 //!
 //! The agent's answers are untrusted JSON, so the interfaces the original
 //! declares for them stay JSON: an object is a `Map<String, Value>`, and a

@@ -146,12 +146,6 @@ async fn failed_roots_rejects_only_that_read_and_preserves_the_cached_transcript
         assert_eq!(first, recovered);
         assert_eq!(parsed.get(), 1, "root failure must preserve the existing cache");
 
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/usage-history.ts"))
-            .arg(root.path())
-            .arg("roots-error")
-            .output().await.unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
         #[derive(serde::Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Comparison {
@@ -161,13 +155,13 @@ async fn failed_roots_rejects_only_that_read_and_preserves_the_cached_transcript
             roots_reads: usize,
             parsed_lines: usize,
         }
-        assert_eq!(serde_json::to_vec(&Comparison {
+        assert_eq!(serde_json::to_string(&Comparison {
             first,
             error: json!({"code":error.code.as_str(),"message":error.message,"retryable":error.retryable}),
             recovered,
             roots_reads: reads.get(),
             parsed_lines: parsed.get(),
-        }).unwrap(), oracle.stdout);
+        }).unwrap(), include_str!("../fixtures/usage-history-roots-error.json").trim_end());
     }).await
 }
 
@@ -208,11 +202,7 @@ async fn reports_the_same_wire_bytes_as_bun_across_zones_and_fork_copies() {
         assert_eq!(reports[0].counts.malformed_records, 1);
         assert_eq!(reports[0].buckets[0].totals.output_tokens, 20);
         assert_eq!(reports[1].buckets[0].day, "2026-10-04");
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/usage-history.ts"))
-            .arg(root.path()).output().await.unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
-        assert_eq!(serde_json::to_string(&reports).unwrap(), String::from_utf8(oracle.stdout).unwrap());
+        assert_eq!(serde_json::to_string(&reports).unwrap(), include_str!("../fixtures/usage-history-buckets.json").trim_end());
     }).await;
 }
 
