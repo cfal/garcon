@@ -127,9 +127,6 @@ export function liveLayoutSites(file: string, source: string): PathSite[] {
       // Outside fences, a slash in prose (such as "server/UI") is not a path.
       if (markdown && fence === undefined && line.slice(0, m.index).split('`').length % 2 !== 0) continue;
       const path = repoPath('.', m[0]);
-      // Coverage walks paths relative to the crates directory, not the checkout.
-      if (path === workspaceTarget && file.endsWith('/src/unit-coverage.ts')
-        && line.trim() === `.filter((path) => !path.startsWith('${workspaceTarget}/'))`) continue;
       if (!historical.get(file)?.has(path)) operands.push(path);
     }
     const cwd = workspaceCwd.exec(line)?.[1];
