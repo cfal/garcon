@@ -31,7 +31,7 @@ fn coordinator(
     logger: Rc<Logger>,
 ) -> Rc<OpenCodeEndpointCoordinator> {
     OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
-        assert_available: Rc::new(|| Ok(())),
+        assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
         ensure_unlocked,
         logger,
         on_activity: Rc::new(|| {}),

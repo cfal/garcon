@@ -16,7 +16,7 @@ use garcon_agents_common::lifecycle::process_control::exit_signal_name;
 use garcon_agents_common::lifecycle::{
     process_control::TerminationSignal, process_group::ProcessGroupChild as ServerChild,
 };
-use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_agents_common::spawn_failure::spawn_failure_in_async;
 use garcon_base::errors::SharedDiagnosticError as SharedError;
 #[cfg(unix)]
 use garcon_base::log::{Logger, create_logger};
@@ -266,11 +266,14 @@ async fn create_open_code_instance_at(
     let child = ServerChild::spawn(&mut command);
     #[cfg(not(unix))]
     let child = command.spawn();
-    let mut child = child.map_err(|error| {
-        let get = |key| environment.get(key).and_then(|value| value.as_deref());
-        let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
-        spawn_failure_in(executable, path, error)
-    })?;
+    let mut child = match child {
+        Ok(child) => child,
+        Err(error) => {
+            let get = |key| environment.get(key).and_then(|value| value.as_deref());
+            let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
+            return Err(spawn_failure_in_async(executable, path, error).await.into());
+        }
+    };
     #[cfg(unix)]
     let (mut stdout, mut stderr) = (child.take_stdout(), child.take_stderr());
     #[cfg(not(unix))]

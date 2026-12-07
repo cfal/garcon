@@ -305,7 +305,10 @@ struct Auth(Rc<OpenCodeRuntime>);
 #[async_trait(?Send)]
 impl AgentAuth for Auth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
-        AbortSignal::from_token(signal).throw_if_aborted()?;
+        let signal = AbortSignal::from_token(signal);
+        signal.throw_if_aborted()?;
+        self.0.is_available().await;
+        signal.throw_if_aborted()?;
         Ok(get_open_code_auth_status(Some(self.0.as_ref())))
     }
 

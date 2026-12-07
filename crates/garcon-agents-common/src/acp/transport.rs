@@ -305,7 +305,7 @@ struct Listeners {
 struct TransportInner {
     /// The transport's own handle, for the tasks it starts.
     me: OnceCell<Weak<TransportInner>>,
-    spawn: AcpSpawn,
+    spawn: Option<AcpSpawn>,
     request_timeout_ms: f64,
     max_line_bytes: usize,
     shutdown: OnceCell<AcpShutdown>,
@@ -328,7 +328,7 @@ impl AcpTransport {
     fn with_line_limit(options: AcpTransportOptions, max_line_bytes: usize) -> Self {
         let inner = Rc::new(TransportInner {
             me: OnceCell::new(),
-            spawn: options.spawn.unwrap_or_else(|| Rc::new(pipe::spawn)),
+            spawn: options.spawn,
             request_timeout_ms: options
                 .request_timeout_ms
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
@@ -369,7 +369,7 @@ impl AcpTransport {
 
     /// Starts the process and its readers; a connected transport ignores a
     /// second call.
-    pub fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<()> {
+    pub async fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<()> {
         if let Some(shutdown) = self.0.shutdown.get() {
             shutdown.assert_open()?;
         }
@@ -377,7 +377,10 @@ impl AcpTransport {
             return Ok(());
         }
         self.0.state.borrow_mut().exit_code = None;
-        let mut process = (self.0.spawn)(spec)?;
+        let mut process = match &self.0.spawn {
+            Some(spawn) => spawn(spec)?,
+            None => pipe::spawn(spec).await?,
+        };
         self.0.stdout_lines.replace(LineBuffer::new());
         self.0.stderr_lines.replace(LineBuffer::new());
         let stdout = process.take_stdout();

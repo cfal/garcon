@@ -13,6 +13,7 @@ use futures::{
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
 };
+use garcon_agents_common::which::which_async;
 use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_base::{
     event_loop::spawn_started,
@@ -27,7 +28,10 @@ use garcon_interface::{
 use garcon_js::{json::Opaque, number_to_string};
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
-use tokio::{sync::oneshot, task::spawn_local};
+use tokio::{
+    sync::{OnceCell, oneshot},
+    task::spawn_local,
+};
 use tokio_util::task::TaskTracker;
 
 use super::{
@@ -108,7 +112,7 @@ pub struct OpenCodeRuntime {
     processes: TaskTracker,
     unavailable_until: Cell<f64>,
     unavailable_reason: RefCell<String>,
-    available: Cell<Option<bool>>,
+    available: OnceCell<bool>,
 }
 
 fn weak_read<T: Default + 'static>(
@@ -146,7 +150,11 @@ impl OpenCodeRuntime {
             let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
                 assert_available: Rc::new({
                     let weak = weak.clone();
-                    move || weak.upgrade().ok_or_else(closed)?.assert_available()
+                    move || {
+                        let runtime = weak.upgrade();
+                        async move { runtime.ok_or_else(closed)?.assert_available().await }
+                            .boxed_local()
+                    }
                 }),
                 ensure_unlocked: Rc::new({
                     let weak = weak.clone();
@@ -246,7 +254,19 @@ impl OpenCodeRuntime {
                 logger: logger.clone(),
                 endpoint: endpoint.clone(),
                 clock: normalized.clock.clone(),
-                is_available: weak_read(weak, Self::is_available),
+                is_available: Rc::new({
+                    let weak = weak.clone();
+                    move || {
+                        let runtime = weak.upgrade();
+                        async move {
+                            match runtime {
+                                Some(runtime) => runtime.is_available().await,
+                                None => false,
+                            }
+                        }
+                        .boxed_local()
+                    }
+                }),
                 is_temporarily_unavailable: weak_read(weak, Self::is_temporarily_unavailable),
                 instance_generation: weak_read(weak, |runtime| runtime.generation.get()),
                 mark_available: Rc::new({
@@ -370,7 +390,7 @@ impl OpenCodeRuntime {
                 processes,
                 unavailable_until: Cell::new(0.0),
                 unavailable_reason: RefCell::default(),
-                available: Cell::new(None),
+                available: OnceCell::new(),
             }
         })
     }
@@ -431,15 +451,22 @@ impl OpenCodeRuntime {
         shutdown.boxed_local()
     }
 
-    pub fn is_available(&self) -> bool {
-        if let Some(available) = self.available.get() {
-            return available;
+    pub async fn is_available(&self) -> bool {
+        *self
+            .available
+            .get_or_init(|| async {
+                !self.options.requires_executable
+                    || (self.config.is_test_environment)()
+                    || self.find_executable().await
+            })
+            .await
+    }
+
+    async fn find_executable(&self) -> bool {
+        match &self.options.find_executable {
+            Some(find) => find(),
+            None => which_async("opencode").await.is_some(),
         }
-        let available = !self.options.requires_executable
-            || (self.config.is_test_environment)()
-            || (self.options.find_executable)();
-        self.available.set(Some(available));
-        available
     }
 
     fn now(&self) -> f64 {
@@ -460,11 +487,15 @@ impl OpenCodeRuntime {
         }
     }
 
-    fn assert_available(&self) -> ExecutorResult<()> {
+    async fn assert_available(&self) -> ExecutorResult<()> {
         if self.shutting_down.get() {
             return Err(closed());
         }
-        if !self.is_available() {
+        let available = self.is_available().await;
+        if self.shutting_down.get() {
+            return Err(closed());
+        }
+        if !available {
             return Err(error("Error", "opencode is not installed"));
         }
         if self.is_temporarily_unavailable() {
@@ -722,7 +753,7 @@ impl OpenCodeRuntime {
         if let Some(pending) = pending {
             return pending.await.map_err(Into::into);
         }
-        self.assert_available()?;
+        self.assert_available().await?;
         let signal = AbortSignal::new();
         self.startup_signal.replace(Some(signal.clone()));
         let (send, receive) = oneshot::channel();
@@ -768,10 +799,13 @@ impl OpenCodeRuntime {
         self: &Rc<Self>,
         signal: &AbortSignal,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-        if self.options.requires_executable
-            && !(self.config.is_test_environment)()
-            && !(self.options.find_executable)()
-        {
+        let available = !self.options.requires_executable
+            || (self.config.is_test_environment)()
+            || self.find_executable().await;
+        if self.shutting_down.get() || signal.aborted() {
+            return Err(signal.reason().map_or_else(closed, Into::into));
+        }
+        if !available {
             return Err(error("Error", "opencode executable not found in $PATH"));
         }
         let factory = self.options.create_instance.clone();
@@ -807,7 +841,7 @@ impl OpenCodeRuntime {
     }
 
     pub async fn get_client(self: &Rc<Self>) -> ExecutorResult<Rc<dyn OpenCodeClient>> {
-        self.assert_available()?;
+        self.assert_available().await?;
         Ok(self.ensure().await?.client.clone())
     }
 
@@ -1003,7 +1037,7 @@ impl Drop for RequestLease<'_> {
 
 impl OpenCodeAuthRuntime for OpenCodeRuntime {
     fn is_available(&self) -> Option<bool> {
-        Some(self.is_available())
+        self.available.get().copied()
     }
     fn is_temporarily_unavailable(&self) -> Option<bool> {
         Some(self.is_temporarily_unavailable())
