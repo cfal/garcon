@@ -42,7 +42,6 @@
 		SidebarSortMode,
 	} from '$lib/stores/local-settings.svelte';
 	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
-	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
@@ -64,9 +63,6 @@
 		sidebarGroupNestedProjectPaths?: boolean;
 		sidebarChatItemLayout?: ChatItemLayout;
 		sidebarShowProjectPath?: boolean;
-		chatListAutohide?: boolean;
-		chatListAutohideAvailable?: boolean;
-		chatListDock?: ChatListDock;
 		reduceMotion?: boolean;
 		collapseDelegatedChatsByDefault?: boolean;
 		sidebarSortMode?: SidebarSortMode;
@@ -96,9 +92,6 @@
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
 		sidebarShowProjectPath = false,
-		chatListAutohide = false,
-		chatListAutohideAvailable = false,
-		chatListDock = 'left',
 		reduceMotion = false,
 		collapseDelegatedChatsByDefault = false,
 		sidebarSortMode = 'manual',
@@ -201,33 +194,17 @@
 		get sidebarSearchResultSort() {
 			return sidebarSearchResultSort;
 		},
-		get chatListAutohide() {
-			return chatListAutohide;
-		},
-		get chatListDock() {
-			return chatListDock;
-		},
 		get reduceMotion() {
 			return reduceMotion;
 		},
-		set(
-			key:
-				| 'sidebarSortMode'
-				| 'sidebarSearchResultSort'
-				| 'chatListAutohide'
-				| 'chatListDock',
-			value: string | boolean,
-		) {
+		set(key: 'sidebarSortMode' | 'sidebarSearchResultSort', value: string) {
 			if (key === 'sidebarSortMode') {
 				sidebarSortMode = value as SidebarSortMode;
 				return;
 			}
 			if (key === 'sidebarSearchResultSort') {
 				sidebarSearchResultSort = value as ChatSearchSort;
-				return;
 			}
-			if (key === 'chatListAutohide') chatListAutohide = value as boolean;
-			if (key === 'chatListDock') chatListDock = value as ChatListDock;
 		},
 	} as never);
 
@@ -364,7 +341,6 @@
 	onForkChat={() => {}}
 	onShareChat={() => {}}
 	onManageTags={() => {}}
-	{chatListAutohideAvailable}
 	onShowScheduledPrompts={() => {}}
 	onShowPreambles={() => {}}
 	onShowSnippets={() => {}}

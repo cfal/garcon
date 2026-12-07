@@ -3,7 +3,6 @@
 	import { Button } from '$lib/components/ui/button';
 	import {
 		DropdownMenu,
-		DropdownMenuCheckboxItem,
 		DropdownMenuContent,
 		DropdownMenuGroup,
 		DropdownMenuGroupHeading,
@@ -23,8 +22,6 @@
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import SquareCheck from '@lucide/svelte/icons/square-check';
 	import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
-	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
-	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import type { SavedChatSearch } from '$lib/api/settings';
 	import NativeServerChooserItem from './NativeServerChooserItem.svelte';
@@ -36,9 +33,6 @@
 		visibleUnreadCount?: number;
 		onShowDisplay?: (returnFocus: () => void) => void;
 		sortMode?: SidebarSortMode;
-		chatListAutohide?: boolean;
-		chatListAutohideAvailable?: boolean;
-		dockOnRight?: boolean;
 		sidebarMenuSearches?: SavedChatSearch[];
 		hasAdjacentSearchContext?: boolean;
 		onOpenSearchDialog: () => void;
@@ -46,8 +40,6 @@
 		onMarkAllRead?: () => void;
 		onTileWorkingChats?: () => void;
 		onSetSortMode?: (mode: SidebarSortMode) => void;
-		onToggleChatListAutohide?: () => void;
-		onSetDockOnRight?: (enabled: boolean) => void;
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
@@ -62,9 +54,6 @@
 		visibleUnreadCount = 0,
 		onShowDisplay,
 		sortMode = 'recent',
-		chatListAutohide = false,
-		chatListAutohideAvailable = false,
-		dockOnRight = false,
 		sidebarMenuSearches = [],
 		hasAdjacentSearchContext = false,
 		onOpenSearchDialog,
@@ -72,8 +61,6 @@
 		onMarkAllRead,
 		onTileWorkingChats,
 		onSetSortMode,
-		onToggleChatListAutohide,
-		onSetDockOnRight,
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
@@ -199,22 +186,6 @@
 						</DropdownMenuRadioItem>
 					</DropdownMenuRadioGroup>
 				</DropdownMenuGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuCheckboxItem
-					checked={chatListAutohide}
-					disabled={!chatListAutohideAvailable}
-					onCheckedChange={() => onToggleChatListAutohide?.()}
-				>
-					<PanelLeftClose class="h-3.5 w-3.5" />
-					{m.sidebar_actions_autohide_sidebar()}
-				</DropdownMenuCheckboxItem>
-				<DropdownMenuCheckboxItem
-					checked={dockOnRight}
-					onCheckedChange={(enabled) => onSetDockOnRight?.(enabled)}
-				>
-					<PanelRight class="h-3.5 w-3.5" />
-					{m.sidebar_actions_dock_sidebar_right()}
-				</DropdownMenuCheckboxItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={onShowScheduledPrompts}>
 					<CalendarClock class="h-3.5 w-3.5" />
