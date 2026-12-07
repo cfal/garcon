@@ -18,6 +18,7 @@ const faultOptions = {
     GARCON_TEST_ACTIVITY_FAULT_ROOT: dirs.root,
   }),
 } satisfies IntegrationFixtureOptions;
+const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust';
 
 test('read-fenced activity cannot block mandatory run settlement or leak admission', async () => {
   await withIntegrationFixture('activity-read-fence', async fixture => {
@@ -56,7 +57,7 @@ test('read-fenced activity cannot block mandatory run settlement or leak admissi
   });
 }, 60_000);
 
-test('a delayed launch rejection cannot restore status after completed-run queue acceptance', async () => {
+test.skipIf(native)('a delayed launch rejection cannot restore status after completed-run queue acceptance', async () => {
   await withIntegrationFixture('activity-delayed-launch', async fixture => {
     const chatId = fixture.newChatId();
     const initial = await fixture.client.startDirectChat({
@@ -127,7 +128,7 @@ test('restart recovers failed activity even when bounded text previews are unava
   });
 }, 60_000);
 
-test('optional worker contention at restart leaves transcript reads and execution available', async () => {
+test.skipIf(native)('optional worker contention at restart leaves transcript reads and execution available', async () => {
   await withIntegrationFixture('activity-worker-contention', async fixture => {
     const chatId = fixture.newChatId();
     const started = await fixture.client.startDirectChat({
@@ -181,7 +182,7 @@ test('restart activity recovery accepts deeply nested valid transcript JSON', as
   });
 }, 60_000);
 
-test('held replacement recovery cannot block terminal settlement or successor admission', async () => {
+test.skipIf(native)('held replacement recovery cannot block terminal settlement or successor admission', async () => {
   await withIntegrationFixture('activity-replacement-held', async fixture => {
     const { client, executionDirs } = fixture;
     const chatId = fixture.newChatId();

@@ -14,5 +14,6 @@
   "tests/server/persisted-chat-support.test.ts": "Persisted chat test helpers.",
   "tests/server/pi-model-discovery.test.ts": "Pinned CLI model catalog fixture.",
   "tests/server/reload-helper.test.ts": "Transcript reload test helper.",
-  "tests/server/server-suite-inventory.test.ts": "Integration lane inventory."
+  "tests/server/server-suite-inventory.test.ts": "Integration lane inventory.",
+  "tests/server/ws-protocol-order-verifier.test.ts": "Synthetic WebSocket frames exercise the live order verifier."
 }

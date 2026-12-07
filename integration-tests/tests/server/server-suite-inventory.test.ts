@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import fixtureOnlySuites from '../../../parity/suite-fixture-only.json';
 import nativeCounterparts from '../../../parity/suite-native-counterparts.json';
-import { DISTRIBUTION_SERVER_SUITES, selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
+import { DISTRIBUTION_SERVER_SUITES, RUST_EXCLUDED_SERVER_SUITES, selectServerSuites, serverSuiteName, SERVER_TITLE_PLATFORM_LIMITS, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
 import { STARTUP_PREFERENCES_EXCEPTIONS } from '../../support/startup-preferences-inventory.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -18,11 +18,12 @@ test('startup preference exceptions are owned by traced server suites', async ()
   }
 });
 
-test('server lanes share one inventory and new suites default to runtime parity', () => {
-  const local = selectServerSuites(files, 'in-process');
-  const remote = selectServerSuites(files, 'remote-controller-dials');
-  expect(local).toEqual(files.filter(file => !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, serverSuiteName(file))).sort());
-  expect(selectServerSuites(files, 'remote-executor-dials')).toEqual(remote);
+test.each(['original', 'rust'])('%s lanes share an inventory and new suites run on all backends', (controller) => {
+  const local = selectServerSuites(files, 'in-process', controller);
+  const remote = selectServerSuites(files, 'remote-controller-dials', controller);
+  expect(local).toEqual(files.filter(file => !Object.hasOwn(DISTRIBUTION_SERVER_SUITES, serverSuiteName(file))
+    && (controller === 'original' || !Object.hasOwn(RUST_EXCLUDED_SERVER_SUITES, file))).sort());
+  expect(selectServerSuites(files, 'remote-executor-dials', controller)).toEqual(remote);
   expect(selectServerSuites(['tests/server/new-runtime.test.ts'], 'remote-controller-dials'))
     .toEqual(['tests/server/new-runtime.test.ts']);
   const names = new Set(files.map(serverSuiteName));
@@ -44,6 +45,23 @@ test('server lanes share one inventory and new suites default to runtime parity'
   for (const name of ['chat-lifecycle', 'delegated-start-progress', 'garcon-cli', 'garcon-cli-add-row', 'git-comparison', 'git-refs', 'git-worktrees', 'git-read-deadline',
     'shell-authoring', 'shell-continuity', 'shell-review-regressions']) {
     expect(remote).toContain(`tests/server/${name}.test.ts`);
+  }
+});
+
+test('every Rust-only exclusion has an existing native counterpart', async () => {
+  const rust = new Set(selectServerSuites(files, 'in-process', 'rust'));
+  const original = selectServerSuites(files, 'in-process', 'original');
+  expect(original.filter(file => !rust.has(file))).toEqual(Object.keys(RUST_EXCLUDED_SERVER_SUITES).sort());
+  expect(RUST_EXCLUDED_SERVER_SUITES).toMatchObject({
+    ...nativeCounterparts,
+    'tests/server/agent-settings-migration.test.ts': 'crates/garcon-controller/src/workspace_version.rs',
+    'tests/server/carryover-bootstrap-migration.test.ts': 'crates/garcon-controller/src/workspace_version.rs',
+    'tests/server/chat-canvases-durability.test.ts': 'crates/garcon-http/src/routes/chat_canvases/tests.rs',
+    'tests/server/provider-assignment-startup.test.ts': 'crates/garcon-controller/src/workspace_version.rs',
+  });
+  for (const counterpart of Object.values(RUST_EXCLUDED_SERVER_SUITES)) {
+    expect(counterpart).toMatch(/^crates\/.*\.rs$/);
+    expect((await stat(`${root}/../${counterpart}`)).isFile(), counterpart).toBe(true);
   }
 });
 
