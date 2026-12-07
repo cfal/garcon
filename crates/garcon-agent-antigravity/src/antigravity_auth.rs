@@ -86,9 +86,9 @@ impl AntigravityProbes {
         }
     }
 
-    fn models_key(&self) -> ExecutorResult<String> {
+    async fn models_key(&self) -> ExecutorResult<String> {
         Ok(serde_json::to_string(&(
-            self.config.binary()?,
+            self.config.binary_async().await?,
             self.config.auth_method()?,
             self.config.api_key()?,
         ))?)
@@ -136,7 +136,10 @@ impl AntigravityProbes {
         if let Some(shutdown) = &self.config.shutdown {
             shutdown.assert_open()?;
         }
-        let key = self.models_key()?;
+        let key = self.models_key().await?;
+        if let Some(shutdown) = &self.config.shutdown {
+            shutdown.assert_open()?;
+        }
         let listing = self.listings.borrow().get(&key).cloned();
         if let Some(listing) = listing {
             if !listing.recent() {
@@ -151,7 +154,7 @@ impl AntigravityProbes {
     }
 
     async fn run_models(&self, signal: &CancellationToken) -> ExecutorResult<AntigravityCliResult> {
-        let key = self.models_key()?;
+        let key = wait_unless_aborted(self.models_key(), Some(signal)).await?;
         let recent = self
             .listings
             .borrow()
@@ -169,7 +172,10 @@ impl AntigravityProbes {
     }
 
     async fn authenticate(&self, signal: &CancellationToken) -> ExecutorResult<bool> {
-        let key = serde_json::to_string(&(self.config.binary()?, self.config.auth_method()?))?;
+        let key = serde_json::to_string(&(
+            wait_unless_aborted(self.config.binary_async(), Some(signal)).await?,
+            self.config.auth_method()?,
+        ))?;
         let config = self.config.clone();
         let probe = shared_probe(&self.authentication, &key, || {
             Box::pin(async move { authenticate_once(&config).await })
@@ -199,7 +205,7 @@ async fn authenticate_once(config: &AntigravityConfig) -> ExecutorResult<bool> {
             authenticate_method_id: Some(config.auth_method()?.into()),
         },
     );
-    let binary = config.binary()?;
+    let binary = config.binary_async().await?;
     let spec = AcpSpawnSpec {
         command: binary.clone(),
         args: vec!["acp".into()],
@@ -236,7 +242,8 @@ pub(crate) async fn get_antigravity_auth_status(
     let config = &probes.config;
     let result: ExecutorResult<AgentAuthStatus> = async {
         let method = config.auth_method()?;
-        let binary = config.binary()?;
+        let binary = wait_unless_aborted(config.binary_async(), Some(signal)).await?;
+        check_signal(signal)?;
         if method == "gemini-api-key" {
             if config.api_key()?.is_none() {
                 return Ok(signed_out(false, "GEMINI_API_KEY is not set."));
@@ -333,7 +340,9 @@ async fn check_version(
     Ok(())
 }
 
-pub fn antigravity_login_command(config: &AntigravityConfig) -> ExecutorResult<CliLoginCommand> {
+pub async fn antigravity_login_command(
+    config: &AntigravityConfig,
+) -> ExecutorResult<CliLoginCommand> {
     if config.auth_method()? != "oauth-personal" {
         return Err(integration_error(
             Code::OPERATION_UNSUPPORTED,
@@ -341,7 +350,7 @@ pub fn antigravity_login_command(config: &AntigravityConfig) -> ExecutorResult<C
         ));
     }
     Ok(CliLoginCommand {
-        executable: config.binary()?.into(),
+        executable: config.binary_async().await?.into(),
         args: vec!["acp".into(), "--login".into()],
     })
 }

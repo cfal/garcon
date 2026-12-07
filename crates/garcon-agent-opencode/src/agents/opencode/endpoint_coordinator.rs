@@ -39,10 +39,11 @@ use crate::errors::error;
 use crate::logging::log_fields;
 
 type Settled = Shared<LocalBoxFuture<'static, ()>>;
+type AssertAvailable = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>>;
 type EnsureUnlocked = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
 
 pub struct OpenCodeEndpointCoordinatorOptions {
-    pub assert_available: Rc<dyn Fn() -> ExecutorResult<()>>,
+    pub assert_available: AssertAvailable,
     pub ensure_unlocked: EnsureUnlocked,
     pub logger: Rc<dyn AgentLogger>,
     pub on_activity: Rc<dyn Fn()>,
@@ -158,7 +159,8 @@ impl OpenCodeEndpointCoordinator {
             let admission_signal = admission_signal.clone();
             move || async move {
                 check_admission(admission_signal.as_ref())?;
-                (owner.options.assert_available)()?;
+                (owner.options.assert_available)().await?;
+                check_admission(admission_signal.as_ref())?;
                 let client = (owner.options.ensure_unlocked)().await?.client.clone();
                 check_admission(admission_signal.as_ref())?;
                 owner.request_started();

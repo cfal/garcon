@@ -18,6 +18,42 @@ fn global(title: &str, content: &str) -> Value {
     json!({"enabled":true,"title":title,"content":content,"scope":{"type":"global"}})
 }
 
+#[tokio::test]
+async fn preamble_update_validates_the_clock_before_revision_and_name() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::unique_ids().await;
+            let original = global("Original", "Original body");
+            let mut other = global("Other", "Other body");
+            other["snippetShortName"] = json!("taken");
+            let first = f.service.create(0, &original).await.unwrap();
+            let id = json!(first.preambles[0].id);
+            let before = f.service.create(1, &other).await.unwrap();
+            let mut conflict = original;
+            conflict["snippetShortName"] = json!("taken");
+            f.events.borrow_mut().clear();
+            f.clock.set(i64::MIN);
+            for revision in [before.revision - 1, before.revision] {
+                let error = f
+                    .service
+                    .update(revision, &id, &conflict)
+                    .await
+                    .unwrap_err();
+                assert!(error.is::<garcon_js::clock::InvalidTimeValue>(), "{error}");
+            }
+            f.clock.set(0);
+            for (revision, code) in [
+                (before.revision - 1, PreambleErrorCode::REVISION_CONFLICT),
+                (before.revision, PreambleErrorCode::SNIPPET_NAME_CONFLICT),
+            ] {
+                Fixture::error(f.service.update(revision, &id, &conflict).await, code, 409);
+            }
+            assert_eq!(f.service.store.snapshot(), before);
+            assert!(f.events.borrow().is_empty());
+        })
+        .await;
+}
+
 fn scoped(title: &str, content: &str, rules: Value) -> Value {
     let mut input = global(title, content);
     input["scope"] = json!({"type":"project-paths","rules":rules});
@@ -56,6 +92,7 @@ impl CatalogWriter for Writer {
 struct Fixture {
     root: tempfile::TempDir,
     service: Rc<PreambleService>,
+    clock: Rc<ManualClock>,
     writer: Rc<Writer>,
     events: Rc<RefCell<Vec<(PreamblesInvalidationReason, u64)>>>,
 }
@@ -77,12 +114,13 @@ impl Fixture {
             .unwrap();
         let snippets = SnippetStore::open(dir).await.unwrap();
         let events = Rc::new(RefCell::new(Vec::new()));
+        let clock = Rc::new(ManualClock::new(1_735_776_000_000));
         let service = Rc::new(PreambleService {
             store: store.clone(),
             short_names: Rc::new(SnippetShortNameCoordinator::new(snippets, store)),
             inspect_project,
             retain: Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))),
-            clock: Rc::new(ManualClock::new(1_735_776_000_000)),
+            clock: clock.clone(),
             new_id,
             on_invalidated: {
                 let events = events.clone();
@@ -100,6 +138,7 @@ impl Fixture {
         Self {
             root,
             service,
+            clock,
             writer,
             events,
         }

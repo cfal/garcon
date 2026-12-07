@@ -43,9 +43,50 @@ pub fn spawn_failure_in(
     error: io::Error,
 ) -> io::Error {
     let binary = binary.as_ref();
+    let explicit = is_explicit(binary);
+    let found = explicit || search_path(binary, path);
+    diagnose(binary, explicit, found, error)
+}
+
+/// Classifies a failed launch without probing PATH on the async runtime.
+pub async fn spawn_failure_async(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
+    let path = std::env::var_os("PATH");
+    spawn_failure_in_async(binary, path.as_deref(), error).await
+}
+
+/// Uses the child's PATH for off-loop launch diagnostics.
+pub async fn spawn_failure_in_async(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+    error: io::Error,
+) -> io::Error {
+    let binary = binary.as_ref();
+    let explicit = is_explicit(binary);
+    let found = if explicit {
+        true
+    } else {
+        let name = binary.to_owned();
+        let path = path.map(OsStr::to_owned);
+        match tokio::task::spawn_blocking(move || search_path(&name, path.as_deref())).await {
+            Ok(found) => found,
+            Err(_) => return error,
+        }
+    };
+    diagnose(binary, explicit, found, error)
+}
+
+fn is_explicit(binary: &OsStr) -> bool {
+    binary.as_encoded_bytes().contains(&b'/')
+        || cfg!(windows) && binary.as_encoded_bytes().contains(&b'\\')
+}
+
+fn search_path(binary: &OsStr, path: Option<&OsStr>) -> bool {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    which_in(binary, path, &cwd).is_some()
+}
+
+fn diagnose(binary: &OsStr, explicit: bool, found: bool, error: io::Error) -> io::Error {
     let name = binary.to_string_lossy();
-    let explicit = binary.as_encoded_bytes().contains(&b'/')
-        || cfg!(windows) && binary.as_encoded_bytes().contains(&b'\\');
     let (kind, message) = if explicit {
         let code_and_description = match error.kind() {
             io::ErrorKind::NotFound => "ENOENT: no such file or directory",
@@ -60,8 +101,7 @@ pub fn spawn_failure_in(
             format!("{code_and_description}, posix_spawn '{name}'"),
         )
     } else {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        if which_in(binary, path, &cwd).is_some() {
+        if found {
             return error;
         }
         (
@@ -135,5 +175,15 @@ mod tests {
         let error = spawn_failure("/bin/sh", io::Error::from(io::ErrorKind::PermissionDenied));
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(!has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+    }
+
+    #[tokio::test]
+    async fn async_diagnostics_preserve_the_sync_message_and_kind() {
+        let missing = "garcon-no-such-executable-6d21e7";
+        let expected = spawn_failure_in(missing, None, io::Error::other("synthetic failure"));
+        let actual =
+            spawn_failure_in_async(missing, None, io::Error::other("synthetic failure")).await;
+        assert_eq!(actual.kind(), expected.kind());
+        assert_eq!(actual.to_string(), expected.to_string());
     }
 }

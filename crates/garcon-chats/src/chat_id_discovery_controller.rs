@@ -59,10 +59,15 @@ struct Attempt {
     key: Option<LedgerKey>,
 }
 
+struct ControlRunFence {
+    view_id: TranscriptViewId,
+    run_id: Option<String>,
+}
+
 pub struct ChatIdDiscoveryController {
     options: ChatIdDiscoveryControllerOptions,
     attempts: RefCell<IndexMap<String, Rc<Attempt>>>,
-    control_run_ids: RefCell<IndexMap<String, String>>,
+    control_run_fences: RefCell<IndexMap<String, ControlRunFence>>,
 }
 
 impl ChatIdDiscoveryController {
@@ -70,16 +75,19 @@ impl ChatIdDiscoveryController {
         Rc::new(Self {
             options,
             attempts: RefCell::default(),
-            control_run_ids: RefCell::default(),
+            control_run_fences: RefCell::default(),
         })
     }
 
     pub fn request(self: &Rc<Self>, input: ChatIdDiscoveryRequest) {
         if self
-            .control_run_ids
+            .control_run_fences
             .borrow()
             .get(&input.chat_id)
-            .is_some_and(|run| !run.is_empty() && input.run_id.as_ref().is_none_or(|id| id == run))
+            .is_some_and(|fence| {
+                fence.view_id == input.view_id
+                    && (input.run_id.is_none() || fence.run_id == input.run_id)
+            })
             || self
                 .attempts
                 .borrow()
@@ -121,6 +129,7 @@ impl ChatIdDiscoveryController {
             Rc::new({
                 let controller = Rc::downgrade(self);
                 let chat_id = input.chat_id.clone();
+                let view_id = input.view_id.clone();
                 let current = Rc::downgrade(&attempt);
                 move |run_id| {
                     if let (Some(controller), Some(attempt)) =
@@ -133,10 +142,13 @@ impl ChatIdDiscoveryController {
                         )
                         .unwrap_or(false)
                     {
-                        controller
-                            .control_run_ids
-                            .borrow_mut()
-                            .insert(chat_id.clone(), run_id);
+                        controller.control_run_fences.borrow_mut().insert(
+                            chat_id.clone(),
+                            ControlRunFence {
+                                view_id: view_id.clone(),
+                                run_id: Some(run_id),
+                            },
+                        );
                     }
                 }
             }),
@@ -188,18 +200,26 @@ impl ChatIdDiscoveryController {
         });
     }
 
+    pub fn note_user_input(&self, chat_id: &str, view_id: &TranscriptViewId) {
+        if let Some(fence) = self.control_run_fences.borrow_mut().get_mut(chat_id)
+            && &fence.view_id == view_id
+        {
+            fence.run_id = None;
+        }
+    }
+
     pub fn discard(&self, chat_id: &str) {
         if let Some(attempt) = self.attempts.borrow_mut().shift_remove(chat_id) {
             attempt.cancellation.cancel();
         }
-        self.control_run_ids.borrow_mut().shift_remove(chat_id);
+        self.control_run_fences.borrow_mut().shift_remove(chat_id);
     }
 
     pub(crate) fn shutdown(&self) {
         for (_, attempt) in std::mem::take(&mut *self.attempts.borrow_mut()) {
             attempt.cancellation.cancel();
         }
-        self.control_run_ids.borrow_mut().clear();
+        self.control_run_fences.borrow_mut().clear();
     }
 
     fn delivery_failed(

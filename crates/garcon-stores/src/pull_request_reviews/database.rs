@@ -76,9 +76,27 @@ impl ReviewDb {
         now_ms: i64,
         publish: impl FnMut(ReviewCommit) + 'static,
     ) -> Result<(Self, Option<OpenedReviews>)> {
+        #[cfg(all(feature = "test-support", not(test)))]
+        let options = super::store::take_store_test_options();
+        #[cfg(test)]
+        let options = Default::default();
+        Self::open_with_options(
+            workspace,
+            now_ms,
+            publish,
+            #[cfg(any(test, feature = "test-support"))]
+            options,
+        )
+        .await
+    }
+
+    async fn open_with_options(
+        workspace: &Path,
+        now_ms: i64,
+        publish: impl FnMut(ReviewCommit) + 'static,
+        #[cfg(any(test, feature = "test-support"))] options: super::store::ReviewStoreTestOptions,
+    ) -> Result<(Self, Option<OpenedReviews>)> {
         let workspace = workspace.to_owned();
-        #[cfg(any(test, feature = "test-support"))]
-        let test_options = super::store::take_store_test_options();
         let (worker, ready) = Worker::open(
             "garcon-reviews-db",
             (28, 4),
@@ -86,7 +104,7 @@ impl ReviewDb {
                 let store = PullRequestReviewStore::open_database(
                     &workspace,
                     #[cfg(any(test, feature = "test-support"))]
-                    test_options,
+                    options,
                 )
                 .ok()?;
                 store

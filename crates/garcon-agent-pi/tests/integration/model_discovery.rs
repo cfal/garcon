@@ -11,7 +11,9 @@ use garcon_agent_pi::{
     },
 };
 use garcon_agents_common::test_support::assert_cli_probe_skipped;
-use garcon_base::errors::{ErrorInput, NamedError, diagnostic_error_code, error_metadata};
+use garcon_base::errors::{
+    ErrorInput, NamedError, SharedDiagnosticError, diagnostic_error_code, error_metadata,
+};
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
@@ -365,6 +367,14 @@ async fn treats_as_final_and_forgets_the_failure_on_restart() {
                         message: "Discovery timed out".to_owned(),
                         code: None,
                     }
+                    .into())
+                }),
+                Box::new(|| -> ExecutorResult<Vec<AgentModelOption>> {
+                    Err(SharedDiagnosticError::from_diagnostic(NamedError {
+                        name: "TimeoutError".into(),
+                        message: "Wrapped discovery timeout".into(),
+                        code: None,
+                    })
                     .into())
                 }),
                 Box::new(|| -> ExecutorResult<Vec<AgentModelOption>> {

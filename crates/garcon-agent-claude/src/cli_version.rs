@@ -113,6 +113,7 @@ async fn probe_claude_cli_version(
         },
         Stdio::null,
     )
+    .await
     .map_err(|error| error.to_string())?;
     let kill = process.kill.clone();
     let kill_on_abandon = defer(move || {

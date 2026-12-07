@@ -121,7 +121,7 @@ async fn defers_listing_eviction_after_an_immediate_cli_refusal() {
     bounded(async {
         let peer = Peer::new();
         let probes = peer.probes("oauth-personal");
-        let key = probes.models_key().unwrap();
+        let key = probes.models_key().await.unwrap();
         assert_eq!(
             probes.list_models().await.unwrap().stdout,
             "model-a\tModel\n"
@@ -184,7 +184,7 @@ async fn reuses_a_post_spawn_timeout_until_the_failure_cooldown_expires() {
         let probes = peer.probes("oauth-personal");
         peer.set("hold", "").await;
         let error = probes
-            .refresh_listing(&probes.models_key().unwrap(), Duration::from_secs(1))
+            .refresh_listing(&probes.models_key().await.unwrap(), Duration::from_secs(1))
             .await
             .unwrap_err();
         assert!(
@@ -420,6 +420,42 @@ async fn abort_probe(method: &str, headless: bool, call: &str) {
     );
 }
 
+#[test]
+fn aborts_status_while_the_binary_probe_is_queued_without_launching_version() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    LocalSet::new().block_on(&runtime, async {
+        let peer = Peer::new();
+        let probes = AntigravityProbes::new(peer.config("gemini-api-key", Some("synthetic-key")));
+        let (entered, busy) = tokio::sync::oneshot::channel();
+        let (release, held) = tokio::sync::oneshot::channel();
+        let blocking = tokio::task::spawn_blocking(move || {
+            entered.send(()).unwrap();
+            let _ = held.blocking_recv();
+        });
+        busy.await.unwrap();
+
+        let signal = CancellationToken::new();
+        let mut status = Box::pin(get_antigravity_auth_status(&probes, &signal, false, false));
+        assert!(futures::poll!(&mut status).is_pending());
+        signal.cancel();
+        let std::task::Poll::Ready(result) = futures::poll!(&mut status) else {
+            panic!("cancellation waited for the queued binary probe");
+        };
+        assert_eq!(
+            error_metadata(result.unwrap_err().as_ref()).name,
+            "AbortError"
+        );
+
+        release.send(()).unwrap();
+        blocking.await.unwrap();
+        assert!(peer.calls().await.is_empty());
+    });
+}
+
 #[tokio::test]
 async fn stops_waiting_on_the_shared_probe_when_the_caller_aborts() {
     bounded(abort_probe("oauth-personal", false, "models")).await;
@@ -488,14 +524,17 @@ async fn does_not_report_a_successful_sign_in_when_the_acp_peer_offers_no_in_ban
     .await;
 }
 
-#[test]
-fn does_not_launch_personal_sign_in_for_api_key_or_enterprise_authentication() {
+#[tokio::test]
+async fn does_not_launch_personal_sign_in_for_api_key_or_enterprise_authentication() {
     let peer = Peer::new();
-    let personal = antigravity_login_command(&peer.config("oauth-personal", None)).unwrap();
+    let personal = antigravity_login_command(&peer.config("oauth-personal", None))
+        .await
+        .unwrap();
     assert_eq!(personal.executable, peer.executable);
     assert_eq!(personal.args, ["acp", "--login"]);
     for method in ["gemini-api-key", "oauth-business", "agent-platform"] {
         let error = antigravity_login_command(&peer.config(method, None))
+            .await
             .err()
             .unwrap();
         assert_eq!(

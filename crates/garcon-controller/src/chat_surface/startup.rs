@@ -156,7 +156,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
     agent_commands: Rc<AgentCommandRuntime>,
-    agent_command_subscriptions: Option<[Subscription; 2]>,
+    agent_command_subscriptions: Option<[Subscription; 3]>,
     clear: Rc<TranscriptClearService>,
     reload: Rc<garcon_http::ws::ChatReloadHandler>,
     feeds: Rc<ChatTransientFeedStore>,

@@ -130,7 +130,8 @@ pub enum FlightResult {
     Installed,
     Missing,
     ProbeFailed(ProbeFailure),
-    Failed(OpenFailure),
+    /// The installer owns the recorded failure.
+    Failed,
     /// The store refused the outcome; any connection it opened has closed.
     Stale,
     /// The store refused the outcome and its connection could not be closed;
@@ -238,7 +239,6 @@ pub struct LedgerOpener {
 pub struct OpenFlight {
     ticket: OpenTicket,
     key: Rc<LedgerKey>,
-    mode: OpenMode,
     settled: Rc<Settled>,
 }
 
@@ -294,7 +294,6 @@ impl LedgerOpener {
         let flight = OpenFlight {
             ticket,
             key: Rc::new(key),
-            mode,
             settled: Rc::new(Settled::default()),
         };
         let request = OpenRequest {
@@ -503,7 +502,7 @@ impl LedgerOpener {
             OpenOutcome::Opened(_) => FlightResult::Installed,
             OpenOutcome::Missing => FlightResult::Missing,
             OpenOutcome::ProbeFailed(failure) => FlightResult::ProbeFailed(failure.clone()),
-            OpenOutcome::Failed(failure) => FlightResult::Failed(failure.clone()),
+            OpenOutcome::Failed(_) => FlightResult::Failed,
             OpenOutcome::Abandoned => FlightResult::Abandoned,
         };
         let result = match installer.complete(flight.ticket, &flight.key, outcome) {
@@ -556,14 +555,6 @@ impl fmt::Debug for LedgerOpener {
 impl OpenFlight {
     pub fn ticket(&self) -> OpenTicket {
         self.ticket
-    }
-
-    pub fn key(&self) -> &LedgerKey {
-        &self.key
-    }
-
-    pub fn mode(&self) -> OpenMode {
-        self.mode
     }
 
     pub fn is_settled(&self) -> bool {

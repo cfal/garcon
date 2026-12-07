@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{errors::NamedError, keyed_lock::LockAborted};
+use garcon_base::errors::is_abort_error;
 use garcon_contract::agents::AgentModelOption;
 use garcon_contract::models::SharedModelOption;
 use garcon_interface::host::AgentLogger;
@@ -62,12 +62,7 @@ impl AgentCatalog for ModelCatalog {
                 Ok(models) => models,
                 Err(error) => {
                     check_signal(Some(&signal))?;
-                    if strict
-                        || error.is::<LockAborted>()
-                        || error
-                            .downcast_ref::<NamedError>()
-                            .is_some_and(|error| error.name == "AbortError")
-                    {
+                    if strict || is_abort_error(error.as_ref()) {
                         return Err(error);
                     }
                     self.logger.warn(

@@ -173,7 +173,9 @@ Update the table when moving tests or changing what a title covers.
 ## Rules For Changes
 
 - Read [RULES.md](RULES.md) for error, serialization, async ownership and
-  verification rules. Follow the [ledger design](../transcript-ledger-v5-design.md)
+  verification rules, and [EVENT-LOOP.md](EVENT-LOOP.md) for what may run on
+  the controller and executor loops and which off-loop primitive owns the
+  rest. Follow the [ledger design](../transcript-ledger-v5-design.md)
   for changes to transcript authority, storage or publication.
 - Preserve browser and executor payloads, error behavior, durable ordering,
   and required per-chat publication. Account for both dial directions and
@@ -189,5 +191,8 @@ Update the table when moving tests or changing what a title covers.
   a worker for transcript-sized operations, and join admitted persistence
   before releasing workspace ownership.
 
-[DECISIONS.md](DECISIONS.md) is the historical ADR record.
+[DECISIONS.md](DECISIONS.md) is the historical ADR record and
+[EVENT-LOOP.md](EVENT-LOOP.md) the maintainer guide for the event loop and
+storage boundary of
+[ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage).
 See [TODO.md](TODO.md) for remaining work and decisions.

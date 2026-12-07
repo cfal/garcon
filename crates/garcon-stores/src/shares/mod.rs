@@ -5,8 +5,7 @@ mod store;
 
 use std::path::PathBuf;
 
-use garcon_base::task_worker::TaskWorkerResult;
-use garcon_ledger::codec::StoredLedgerRow;
+use garcon_base::task_worker::{TaskFailure, TaskWorkerResult};
 use tokio_util::sync::CancellationToken;
 
 pub use snapshot::*;
@@ -24,13 +23,23 @@ pub struct RenderedShareSnapshot {
     pub text: Vec<u8>,
 }
 
+/// Caller-owned snapshot rendering, dispatched by the rendering worker.
+pub type RenderShareRows = Box<
+    dyn FnOnce(
+            ShareSnapshotHeader,
+            u64,
+            &CancellationToken,
+        ) -> Result<RenderedShareSnapshot, TaskFailure>
+        + Send,
+>;
+
 #[async_trait::async_trait(?Send)]
 pub trait ShareRendering {
     async fn render_share_snapshot(
         &self,
         header: ShareSnapshotHeader,
         content_start_ordinal: u64,
-        rows: Vec<StoredLedgerRow>,
+        render: RenderShareRows,
         signal: Option<&CancellationToken>,
     ) -> TaskWorkerResult<RenderedShareSnapshot>;
 

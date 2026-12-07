@@ -82,7 +82,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         close: None,
     });
     let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
-        assert_available: Rc::new(|| Ok(())),
+        assert_available: Rc::new(|| Box::pin(std::future::ready(Ok(())))),
         ensure_unlocked: Rc::new(move || {
             let instance = instance.clone();
             async { Ok(instance) }.boxed_local()
@@ -97,7 +97,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         discovery_timeout_ms: Some(10.0),
         logger: Rc::new(Logger),
         endpoint,
-        is_available: Rc::new(|| true),
+        is_available: Rc::new(|| Box::pin(std::future::ready(true))),
         is_temporarily_unavailable: Rc::new({
             let cooldown = cooldown.clone();
             move || !cooldown.borrow().is_empty()

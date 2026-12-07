@@ -274,10 +274,6 @@ impl ClaudeTurnSteeringState {
         );
     }
 
-    pub fn clear_deferred_idle(&self) {
-        self.0.borrow_mut().clear_deferred_idle();
-    }
-
     pub fn record_protocol_failure(&self, message: String) {
         self.0.borrow_mut().settlement_failure = Some(message);
     }

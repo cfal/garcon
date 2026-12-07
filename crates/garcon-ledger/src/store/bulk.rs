@@ -134,6 +134,7 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         input: StageViewInput<'_>,
     ) -> LedgerResult<TranscriptView> {
+        self.require_unmanaged_lifecycle()?;
         validate_content_start_ordinal(input.content_start_ordinal, input.rows.len())?;
         let generation = self.staging.generation(chat_id);
         self.read(chat_id, |entry| require_current(entry).map(|_| ()))?;
@@ -167,6 +168,9 @@ impl TranscriptLedgerStore {
     }
 
     pub async fn discard_staging_view(&self, chat_id: &str, view_id: &TranscriptViewId) {
+        if self.require_unmanaged_lifecycle().is_err() {
+            return;
+        }
         let generation = self.staging.generation(chat_id);
         let retention = self.staging.release_on_drop(chat_id, view_id);
         self.staging
@@ -182,6 +186,7 @@ impl TranscriptLedgerStore {
         expected_current_view_id: &TranscriptViewId,
         staging_view_id: &TranscriptViewId,
     ) -> LedgerResult<TranscriptView> {
+        self.require_unmanaged_lifecycle()?;
         let current =
             self.promote_replacement(chat_id, expected_current_view_id, staging_view_id)?;
         self.staging.release(chat_id, staging_view_id);

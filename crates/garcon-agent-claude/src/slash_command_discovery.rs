@@ -249,7 +249,9 @@ async fn probe_claude_slash_commands(
         arguments,
         cwd: project_path.into(),
         environment,
-    }) {
+    })
+    .await
+    {
         Ok(process) => process,
         Err(error) => {
             log_probe_error(

@@ -4,7 +4,6 @@ use indexmap::IndexMap;
 #[derive(Clone)]
 pub struct ClaudeSessionOptions {
     pub agent_session_id: String,
-    pub session_id: String,
     pub chat_id: String,
     pub project_path: String,
     pub model: String,

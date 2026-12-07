@@ -211,7 +211,7 @@ async fn does_not_acknowledge_a_handoff_when_the_child_closes_stdin_before_confi
       }
     "#;
         let mut policy: AcpAgentPolicy = create_antigravity_acp_policy(config());
-        policy.command = Rc::new(|| Ok("bun".to_owned()));
+        policy.command = Rc::new(|| Box::pin(std::future::ready(Ok("bun".to_owned()))));
         policy.args = Some(vec!["-e".to_owned(), child.to_owned()]);
         let runtime = AcpAgentRuntime::new(
             policy,
