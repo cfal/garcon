@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { AssistantMessage, TranscriptNoticeMessage } from '../../../contract/chat-types.js';
 import {
-  AgentRunFailedMessage, AgentRunFinishedMessage, ChatActivityUpdatedMessage, ChatMessagesMessage, ChatProcessingUpdatedMessage,
-  ChatProjectPathUpdatedMessage, ChatSessionCreatedMessage, ChatSessionDeletedWsMessage, ChatSubscribedMessage,
+  AgentRunFailedMessage, AgentRunFinishedMessage, ChatActivityUpdatedMessage, ChatListRefreshRequestedMessage,
+  ChatMessagesMessage, ChatProcessingUpdatedMessage, ChatProjectPathUpdatedMessage, ChatSessionCreatedMessage,
+  ChatSessionDeletedWsMessage, ChatSubscribedMessage,
   ChatTitleUpdatedMessage, ChatTranscriptReplacedMessage, ChatTransientFeedMutationMessage,
 } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
@@ -64,8 +65,74 @@ test('accepts the start-compensation tail, unrelated live frames and recreation'
     new AgentRunFailedMessage('chat', 'synthetic error', 'failed'),
     rows(5, 5, 'failed', 'view', 'other-chat'),
     new ChatSessionCreatedMessage('chat'),
-    rows(1, 1, 'failed'),
+    rows(1, 1, 'failed', 'recreated'),
   );
+});
+
+test('accepts same-ID start before the provider session is published', () => {
+  receive(
+    rows(1, 1, 'turn'),
+    new AgentRunFinishedMessage('chat', 0, 'turn'),
+    new ChatSessionDeletedWsMessage('chat'),
+    new ChatProcessingUpdatedMessage('chat', 'running'),
+    new ChatActivityUpdatedMessage('chat', 'working'),
+    new ChatListRefreshRequestedMessage('chat-added', 'chat'),
+    rows(1, 1, 'turn', 'recreated'),
+    new ChatSessionCreatedMessage('chat'),
+  );
+});
+
+test('accepts same-ID recreation without a running turn or provider session', () => {
+  receive(
+    rows(1),
+    new ChatSessionDeletedWsMessage('chat'),
+    new ChatListRefreshRequestedMessage('chat-added', 'chat'),
+    new ChatActivityUpdatedMessage('chat', null),
+    rows(1, 1, undefined, 'recreated'),
+  );
+});
+
+test.each([
+  new ChatProcessingUpdatedMessage('chat', null),
+  new ChatListRefreshRequestedMessage('chat-added', null),
+  new ChatListRefreshRequestedMessage('agent-handoff', 'chat'),
+])('$type without recreation authority leaves the deletion fence intact', frame => {
+  const verifier = receive(new ChatSessionDeletedWsMessage('chat'), frame);
+  expect(() => verifier.receive(new ChatActivityUpdatedMessage('chat', null))).toThrow('deletion');
+});
+
+const oldViewMutation = new ChatTransientFeedMutationMessage('server', 'chat', 'view', 1, { kind: 'clear-run', runId: 'turn' });
+
+test.each([
+  rows(1),
+  oldViewMutation,
+  page(1, 1, 1),
+  new ChatTranscriptReplacedMessage('chat', 'earlier-view', 'view', 1),
+])('retires views learned from $type through same-ID recreation', frame => {
+  const verifier = receive(
+    frame,
+    new ChatSessionDeletedWsMessage('chat'),
+    new ChatProcessingUpdatedMessage('chat', 'running'),
+    rows(1, 1, undefined, 'recreated'),
+    page(1, 1, 1),
+  );
+  expect(() => verifier.receive(rows(1))).toThrow('retiredView');
+  expect(() => verifier.receive(oldViewMutation)).toThrow('retiredView');
+});
+
+test('replacement retires the previous view even without any earlier rows', () => {
+  const verifier = receive(new ChatTranscriptReplacedMessage('chat', 'view', 'replacement', 0), page(1, 1, 1));
+  expect(() => verifier.receive(rows(1))).toThrow('retiredView');
+  expect(() => verifier.receive(oldViewMutation)).toThrow('retiredView');
+});
+
+test('processing and list updates do not reset terminal tracking on an existing chat', () => {
+  const verifier = receive(
+    new AgentRunFinishedMessage('chat', 0, 'turn'),
+    new ChatProcessingUpdatedMessage('chat', 'running'),
+    new ChatListRefreshRequestedMessage('chat-added', 'chat'),
+  );
+  expect(() => verifier.receive(rows(2, 2, 'turn'))).toThrow('turnRows');
 });
 
 test.each([

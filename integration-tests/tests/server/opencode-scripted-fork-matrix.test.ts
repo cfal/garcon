@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
-import { BULK_BACKENDS, observePending, waitForBulk } from '../../support/executor-bulk-fixture.js';
+import { BULK_BACKENDS, controllerToWorkerDirection, observePending, waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
@@ -245,7 +245,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', (
           const targetLedger = join(fixture.dirs.workspace, 'transcript-ledgers', targetChatId);
           expect(existsSync(targetLedger)).toBe(false);
           const fork = { sourceChatId, chatId: targetChatId, clientRequestId: crypto.randomUUID() };
-          const direction = backend === 'remote-controller-dials' ? 'toTarget' : 'fromTarget';
+          const direction = controllerToWorkerDirection(backend);
           // The history-open request follows the primary fork reply and is larger than keepalive traffic.
           const requestBytes = bulk.received[direction] + 256;
           bulk.hold();

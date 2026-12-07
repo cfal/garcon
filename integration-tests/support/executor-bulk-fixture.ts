@@ -9,6 +9,10 @@ import { withIntegrationFixture, type IntegrationFixture } from './integration-f
 export const BULK_BACKENDS = ['remote-controller-dials', 'remote-executor-dials'] as const;
 export type BulkBackend = typeof BULK_BACKENDS[number];
 
+export function controllerToWorkerDirection(backend: BulkBackend): 'toTarget' | 'fromTarget' {
+  return backend === 'remote-controller-dials' ? 'toTarget' : 'fromTarget';
+}
+
 export async function waitForBulk(fixture: IntegrationFixture, availability: NonNullable<ExecutorSnapshot['bulk']>['availability'] = 'ready') {
   const { client } = fixture;
   const afterIndex = client.markEvents();

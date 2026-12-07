@@ -5,10 +5,18 @@ import type { PrimaryWsServerMessage } from '../../contract/ws-protocol.js';
 const independentNotices = new Set(['inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome', 'agent-resume-outcome']);
 const detachingErrors = new Set(['terminal-unavailable', 'terminal-backpressure', 'terminal-auth-expired']);
 
+function rememberView(viewsByChat: Map<string, Set<string>>, chatId: string, viewId: string): void {
+  const views = viewsByChat.get(chatId) ?? new Set<string>();
+  views.add(viewId);
+  viewsByChat.set(chatId, views);
+}
+
 export class WsProtocolOrderVerifier {
   readonly #frontiers = new Map<string, Map<string, number>>();
   readonly #endedTurns = new Map<string, Set<string>>();
   readonly #deleted = new Set<string>();
+  readonly #knownViews = new Map<string, Set<string>>();
+  readonly #retiredViews = new Map<string, Set<string>>();
   readonly #closed = new Set<string>();
   readonly #takenOver = new Set<string>();
   #authExpired = false;
@@ -18,17 +26,32 @@ export class WsProtocolOrderVerifier {
   receive(frame: PrimaryWsServerMessage): void {
     switch (frame.type) {
       case 'chat-session-deleted':
+        for (const viewId of this.#knownViews.get(frame.chatId) ?? []) {
+          rememberView(this.#retiredViews, frame.chatId, viewId);
+        }
+        this.#knownViews.delete(frame.chatId);
         this.#deleted.add(frame.chatId);
         this.#frontiers.delete(frame.chatId);
         break;
       case 'chat-session-created':
-        if (this.#deleted.delete(frame.chatId)) this.#endedTurns.delete(frame.chatId);
+        this.#recreateIfDeleted(frame.chatId);
+        break;
+      // Processing and list insertion can precede native session publication.
+      case 'chat-processing-updated':
+        if (frame.phase !== null) this.#recreateIfDeleted(frame.chatId);
+        break;
+      case 'chat-list-refresh-requested':
+        if (frame.reason === 'chat-added' && frame.chatId !== null) this.#recreateIfDeleted(frame.chatId);
         break;
       case 'chat-transcript-replaced':
+        rememberView(this.#retiredViews, frame.chatId, frame.previousTranscriptViewId);
+        this.#knownViews.get(frame.chatId)?.delete(frame.previousTranscriptViewId);
+        rememberView(this.#knownViews, frame.chatId, frame.transcriptViewId);
         this.#frontiers.delete(frame.chatId);
         this.#endedTurns.delete(frame.chatId);
         break;
       case 'chat-subscribed':
+        rememberView(this.#knownViews, frame.chatId, frame.transcriptViewId);
         if (!frame.hasMore && !this.#deleted.has(frame.chatId)) {
           const views = this.#frontiers.get(frame.chatId);
           const last = views?.get(frame.transcriptViewId);
@@ -54,9 +77,13 @@ export class WsProtocolOrderVerifier {
       case 'chat-title-updated':
       case 'chat-project-path-updated':
       case 'chat-activity-updated':
+        if ('transcriptViewId' in frame && this.#retiredViews.get(frame.chatId)?.has(frame.transcriptViewId)) {
+          this.#fail('retiredView', `${frame.type} targeted retired view ${frame.transcriptViewId} of chat ${frame.chatId}`);
+        }
         if (this.#deleted.has(frame.chatId)) {
           this.#fail('deletion', `${frame.type} followed deletion of chat ${frame.chatId}`);
         }
+        if ('transcriptViewId' in frame) rememberView(this.#knownViews, frame.chatId, frame.transcriptViewId);
         if (frame.type === 'chat-messages') this.#messages(frame);
         break;
       case 'terminal-attached':
@@ -71,6 +98,10 @@ export class WsProtocolOrderVerifier {
         this.#terminal(frame);
         break;
     }
+  }
+
+  #recreateIfDeleted(chatId: string): void {
+    if (this.#deleted.delete(chatId)) this.#endedTurns.delete(chatId);
   }
 
   #messages(frame: ChatMessagesMessage): void {
