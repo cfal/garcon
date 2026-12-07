@@ -10,33 +10,14 @@ use serde_json::{Value, json};
 use tokio::{fs, process::Command};
 use uuid::Uuid;
 
-async fn bun(operation: &str, path: &Path) -> String {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/json_file_store_oracle.ts"
-        ))
-        .arg(operation)
-        .arg(path)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn writes_and_reads_original_state_in_both_directions() {
+    const ORIGINAL: &[u8] = b"{\n  \"z\": 1e+21,\n  \"a\": [\n    1,\n    \"synthetic\"\n  ]\n}";
     let root = tempfile::tempdir().unwrap();
     let original = root.path().join("original.json");
     let rust = root.path().join("rust.json");
     let store = JsonFileStore::default();
-    bun("write", &original).await;
-    assert_private_file(&original).await.unwrap();
+    fs::write(&original, ORIGINAL).await.unwrap();
     let state = store
         .read_json_state_file(original.to_str().unwrap(), Opaque::default, Ok)
         .await
@@ -57,14 +38,18 @@ async fn writes_and_reads_original_state_in_both_directions() {
         )
         .await
         .unwrap();
-    let report: Value = garcon_js::json::from_str(&bun("read", &rust).await).unwrap();
-    let original_bytes = fs::read_to_string(&original).await.unwrap();
-    assert!(original_bytes.contains("1e+21"));
-    assert!(!original_bytes.ends_with('\n'));
-    assert_eq!(report["raw"], original_bytes);
-    assert_eq!(report["state"], report["parsed"]);
-    assert_eq!(report["mode"], 0o600);
-    assert_eq!(report["entries"], json!(["original.json", "rust.json"]));
+    assert_eq!(fs::read(&rust).await.unwrap(), ORIGINAL);
+    assert_private_file(&rust).await.unwrap();
+    assert_eq!(
+        fs::metadata(&rust).await.unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let mut entries = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    entries.sort();
+    assert_eq!(entries, ["original.json", "rust.json"]);
 }
 
 #[tokio::test]
@@ -128,21 +113,14 @@ async fn quarantines_malformed_state_without_losing_its_bytes_or_mode() {
         0o600
     );
     assert!(!path.exists());
-    assert_eq!(bun("read-quarantine", &path).await.trim_end(), quarantine);
-
-    fs::write(&path, bytes).await.unwrap();
-    let original_quarantine = bun("read-quarantine", &path).await;
-    let error = store
+    let error = JsonFileStore::default()
         .read_json_state_file(file_path, Opaque::default, Ok)
         .await
         .unwrap_err();
     let ReadJsonStateError::Corrupt(error) = error else {
         panic!("{error}")
     };
-    assert_eq!(
-        error.quarantine_path.as_deref(),
-        Some(original_quarantine.trim_end())
-    );
+    assert_eq!(error.quarantine_path.as_deref(), Some(quarantine.as_str()));
 }
 
 #[tokio::test]

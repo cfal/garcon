@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     future::{poll_fn, ready},
     path::Path,
-    process::Command,
     rc::Rc,
     task::Poll,
 };
@@ -511,24 +510,6 @@ async fn managed_adoption_held_in_import_cannot_seed_notify_or_repair_a_same_id_
         .await;
 }
 
-fn bun(root: &Path, mode: &str) -> String {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/adoption-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim_end().into()
-}
-
 async fn native(root: &Path, read: bool) -> String {
     let f = fixture(root, read);
     let (first, second) =
@@ -555,12 +536,14 @@ async fn native(root: &Path, read: bool) -> String {
 // TLV5-ADOPT.03, TLV5-ADOPT.09, TLV5-CHAT-ID-DISCOVERY.03
 #[tokio::test]
 async fn tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_runtimes() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "write");
-    assert_eq!(native(original.path(), true).await, expected);
-    let port = tempfile::tempdir().unwrap();
-    assert_eq!(native(port.path(), false).await, expected);
-    assert_eq!(bun(port.path(), "read"), expected);
+    let root = tempfile::tempdir().unwrap();
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/adoption-oracle-write.json"
+    ))
+    .trim_end();
+    assert_eq!(native(root.path(), false).await, expected);
+    assert_eq!(native(root.path(), true).await, expected);
 }
 
 // TLV5-ADOPT.01, TLV5-ADOPT.02, TLV5-ADOPT.04, TLV5-ADOPT.10

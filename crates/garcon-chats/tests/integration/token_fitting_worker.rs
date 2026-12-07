@@ -1,7 +1,6 @@
 use std::{
     future::Future,
     pin::Pin,
-    process::Command,
     sync::{Arc, mpsc},
     thread::{self, ThreadId},
 };
@@ -20,6 +19,7 @@ use garcon_chats::token_fitting::{
 use garcon_contract::{chat_types::parse_chat_messages, error_codes::ErrorCode};
 use garcon_js::json;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
@@ -199,30 +199,27 @@ async fn rejects_running_queued_and_later_tasks_once_closed() {
 async fn worker_assessment_prompt_and_projection_match_bun_bytes() {
     LocalSet::new()
         .run_until(async {
-            let output = Command::new("bun")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/token-fitting-worker.ts"
-                ))
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let probes: Vec<Value> = json::from_slice(&output.stdout).unwrap();
+            let probes: Vec<Value> = json::from_str(include_str!("../fixtures/token-fitting-worker.json")).unwrap();
             let worker = TokenFittingWorker::new();
-            for probe in probes {
-                let messages = Arc::new(parse_chat_messages(&probe["messages"]).unwrap());
+            for (probe, (turns, words)) in probes.into_iter().zip([(2, 10), (150, 80), (20, 320), (30, 20)]) {
+                let timestamp = "2026-01-01T00:00:00.000Z";
+                let mut input = vec![serde_json::json!({"type":"transcript-notice", "timestamp":timestamp, "content":"Synthetic output lost", "detail":{"type":"publication-gap"}})];
+                for index in 0..turns {
+                    input.extend([
+                        serde_json::json!({"type":"user-message", "timestamp":timestamp, "content":format!("Request {index}")}),
+                        serde_json::json!({"type":"bash-tool-use", "timestamp":timestamp, "toolId":format!("tool-{index}"), "command":format!("run --step {index}")}),
+                        serde_json::json!({"type":"assistant-message", "timestamp":timestamp, "content":format!("Result {index}: {}", "zebra     piano".repeat(words))}),
+                    ]);
+                }
+                let messages = Arc::new(parse_chat_messages(&Value::Array(input)).unwrap());
                 let destination = &probe["destination"];
                 let assessment = worker
                     .assess_carryover(Arc::clone(&messages), None)
                     .await
                     .unwrap();
                 assert_eq!(
-                    serde_json::to_vec(&assessment).unwrap(),
-                    serde_json::to_vec(&probe["assessment"]).unwrap()
+                    format!("{:x}", Sha256::digest(serde_json::to_vec(&assessment).unwrap())),
+                    probe["assessmentSha256"].as_str().unwrap()
                 );
                 let fitted = worker
                     .fit_compaction_prompt(
@@ -239,8 +236,8 @@ async fn worker_assessment_prompt_and_projection_match_bun_bytes() {
                     .await
                     .unwrap();
                 assert_eq!(
-                    serde_json::to_vec(&fitted).unwrap(),
-                    serde_json::to_vec(&probe["fitted"]).unwrap()
+                    format!("{:x}", Sha256::digest(serde_json::to_vec(&fitted).unwrap())),
+                    probe["fittedSha256"].as_str().unwrap()
                 );
                 let projection = worker
                     .project_compacted_carryover(
@@ -251,8 +248,8 @@ async fn worker_assessment_prompt_and_projection_match_bun_bytes() {
                     .await
                     .unwrap();
                 assert_eq!(
-                    serde_json::to_vec(&projection).unwrap(),
-                    serde_json::to_vec(&probe["projection"]).unwrap()
+                    format!("{:x}", Sha256::digest(serde_json::to_vec(&projection).unwrap())),
+                    probe["projectionSha256"].as_str().unwrap()
                 );
             }
             worker.close();

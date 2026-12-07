@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chat-canvas/store.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::persistence::{DetachedWrites, Persistence};

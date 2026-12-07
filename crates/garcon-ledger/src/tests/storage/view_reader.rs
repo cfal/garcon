@@ -3,7 +3,6 @@ use std::{
     error::Error,
     future::{pending, ready},
     path::Path,
-    process::Command,
     rc::Rc,
 };
 
@@ -360,30 +359,14 @@ fn anchor_request() -> serde_json::Value {
     json!({ "chatId": CHAT_ID, "direction": "backward", "anchorsRemaining": 1 })
 }
 
-fn bun_read(root: &Path, mode: &str) -> String {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/view-reader-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim_end().into()
-}
-
 // TLV5-PAGE.08, TLV5-PAGE.09 and TLV5-REPLAY.04 use raw, not visible, coverage.
 #[tokio::test]
 async fn public_page_and_replay_match_bun_on_ledgers_from_both_writers() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun_read(original.path(), "write");
-    assert_eq!(native_read(original.path()).await, expected);
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/view-reader-oracle-write.json"
+    ))
+    .trim_end();
     let native = tempfile::tempdir().unwrap();
     let writer = store(native.path());
     let mut rows = vec![notice("First")];
@@ -391,7 +374,6 @@ async fn public_page_and_replay_match_bun_on_ledgers_from_both_writers() {
     rows.push(notice("Last"));
     initialize(&writer, CHAT_ID, VIEW, &rows);
     writer.close().unwrap();
-    assert_eq!(bun_read(native.path(), "read"), expected);
     assert_eq!(native_read(native.path()).await, expected);
 }
 

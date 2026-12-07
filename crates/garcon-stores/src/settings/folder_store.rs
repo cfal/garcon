@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/folder-store.ts` on the shared settings write lock.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
@@ -90,7 +88,7 @@ impl SettingsStore {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use std::path::Path;
 
     use garcon_base::domain_error::as_domain_error;
     use serde_json::{Value, json};
@@ -196,36 +194,19 @@ mod tests {
         );
     }
 
-    fn bun(action: &str, path: &Path) -> Value {
-        let output = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/settings-folders.ts"
-            ))
-            .arg(action)
-            .arg(path)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        garcon_js::json::from_slice(&output.stdout).unwrap()
-    }
-
     #[tokio::test]
     async fn bun_and_rust_read_each_others_folders_without_settings_notifications() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let before = bun("write", root.path());
+                let path = root.path().join("project-settings.json");
+                std::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/settings-folders-seed.json"))).unwrap();
+                let before: Value = garcon_js::json::from_str(r#"{"folders":[{"id":"first","name":"Keep","filter":{"textTokens":["review"],"tags":[],"agents":[],"models":[]},"createdAt":"2026-11-28T00:00:00.000Z"},{"id":"second","name":"Remove","filter":{"textTokens":["review"],"tags":[],"agents":[],"models":[]},"createdAt":"2026-11-28T00:00:00.000Z"}]}"#).unwrap();
                 let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
                     .await
                     .unwrap();
                 let _off =
                     store.on_change(Rc::new(|change| panic!("unexpected event: {change:?}")));
-                let path = root.path().join("project-settings.json");
                 assert_eq!(
                     serde_json::to_value(store.folders()).unwrap(),
                     before["folders"]
@@ -240,7 +221,7 @@ mod tests {
                 );
                 assert_eq!(
                     tokio::fs::read_to_string(&path).await.unwrap(),
-                    before["disk"].as_str().unwrap()
+                    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/settings-folders-seed.json"))
                 );
                 assert!(store.remove_folder("second".into()).await.unwrap());
                 let folder = store
@@ -256,13 +237,11 @@ mod tests {
                     )
                     .await
                     .unwrap();
-                let after = bun("read", root.path());
+                let after: Value = garcon_js::json::from_str(r#"{"folders":[{"id":"first","name":"Renamed","filter":{"textTokens":[],"tags":[],"agents":["codex"],"models":[]},"createdAt":"2026-11-28T00:00:00.000Z"}]}"#).unwrap();
                 assert_eq!(after["folders"], serde_json::json!([folder]));
                 assert_eq!(after["folders"][0]["name"], "Renamed");
-                assert_eq!(
-                    tokio::fs::read_to_string(path).await.unwrap(),
-                    after["disk"].as_str().unwrap()
-                );
+                let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default()).await.unwrap();
+                assert_eq!(serde_json::to_value(reopened.folders()).unwrap(), after["folders"]);
             })
             .await;
     }

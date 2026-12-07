@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/chat-id-discovery-controller.ts`.
-
 use std::{
     cell::{Cell, RefCell},
     error::Error,

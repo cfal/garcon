@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/agent-schedule-controller.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;

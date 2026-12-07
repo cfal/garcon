@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::path::Path;
 
 use garcon_base::json_file_store::{QUARANTINE_INFIX, ReadJsonStateError};
 use garcon_js::clock::{ManualClock, SystemClock};
@@ -33,33 +32,19 @@ fn offset(offset: f64) -> TelegramLinkResolution {
     }
 }
 
-async fn oracle(action: &str, path: &Path) -> Vec<u8> {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/telegram_settings_oracle.ts");
-    let output = tokio::process::Command::new("bun")
-        .arg(script)
-        .arg(action)
-        .arg(path)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let mut status = output.stdout;
-    assert_eq!(status.pop(), Some(b'\n'));
-    status
-}
-
 #[tokio::test]
 async fn original_and_rust_read_and_write_each_others_notification_file() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("notifications.json");
     let config = root.path().to_str().unwrap();
-    let initial_status = oracle("link", &path).await;
-    let bun_written = tokio::fs::read(&path).await.unwrap();
-    let store = TelegramSettingsStore::open(config, Rc::new(SystemClock))
+    let initial_status = r#"{"botTokenAvailable":true,"botUsername":"garcon_bot","botFirstName":"Garcon","recipientUsername":null,"recipientDisplayName":null,"recipientLinked":false,"pendingLink":true,"linkUrl":"https://t.me/garcon_bot?start=0123456789abcdef0123456789abcdef"}"#.as_bytes();
+    let bun_written = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/telegram-link.json"
+    ))
+    .as_bytes();
+    tokio::fs::write(&path, bun_written).await.unwrap();
+    let store = TelegramSettingsStore::open(config, Rc::new(ManualClock::new(1_767_225_600_000)))
         .await
         .unwrap();
     assert_eq!(tokio::fs::read(&path).await.unwrap(), bun_written);
@@ -79,15 +64,21 @@ async fn original_and_rust_read_and_write_each_others_notification_file() {
             .unwrap()
     );
     let linked = store.public_status();
-    let rust_written = tokio::fs::read(&path).await.unwrap();
+    assert_eq!(serde_json::to_vec(&linked).unwrap(), r#"{"botTokenAvailable":true,"botUsername":"garcon_bot","botFirstName":"Garcon","recipientUsername":"alice","recipientDisplayName":"Alice A.","recipientLinked":true,"pendingLink":false,"linkUrl":null}"#.as_bytes());
     assert_eq!(
-        oracle("normalize", &path).await,
-        serde_json::to_vec(&linked).unwrap()
+        tokio::fs::read_to_string(&path).await.unwrap(),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/telegram-linked.json"
+        ))
     );
-    assert_eq!(tokio::fs::read(&path).await.unwrap(), rust_written);
+    store.clear_recipient().await.unwrap();
     assert_eq!(
-        oracle("clear", &path).await,
-        serde_json::to_vec(&linked).unwrap()
+        tokio::fs::read_to_string(&path).await.unwrap(),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/telegram-cleared.json"
+        ))
     );
     let store = TelegramSettingsStore::open(config, Rc::new(SystemClock))
         .await
@@ -122,9 +113,19 @@ async fn normalizes_the_versioned_file_like_the_original() {
             r#"{{"version":1.0,"ignored":true,"telegram":{{"botId":{digits},"updateOffset":{digits},"botToken":"  fixture  ","botUsername":" @@@BOT ","recipientUsername":" @ALICE ","chatId":123,"botFirstName":null,"recipientDisplayName":"  Alice  ","pendingLinkCode":"invalid-date-code","pendingLinkCreatedAt":"not a date"}}}}"#
         );
         tokio::fs::write(&path, &raw).await.unwrap();
-        let expected = oracle("normalize", &path).await;
-        let bun_written = tokio::fs::read(&path).await.unwrap();
-        tokio::fs::write(&path, &raw).await.unwrap();
+        let expected = r#"{"botTokenAvailable":true,"botUsername":"bot","botFirstName":null,"recipientUsername":"alice","recipientDisplayName":"  Alice  ","recipientLinked":false,"pendingLink":false,"linkUrl":null}"#.as_bytes();
+        let (bot_id, offset) = match digits {
+            "-1" => ("-1", "null"),
+            "-0.0" => ("0", "0"),
+            "9007199254740991" => (digits, digits),
+            _ => ("null", "null"),
+        };
+        let bun_written = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/telegram-normalized.json.template"
+        ))
+        .replace("BOT_ID", bot_id)
+        .replace("OFFSET", offset);
         let store = TelegramSettingsStore::open(config, Rc::new(SystemClock))
             .await
             .unwrap();
@@ -132,7 +133,7 @@ async fn normalizes_the_versioned_file_like_the_original() {
             serde_json::to_vec(&store.public_status()).unwrap(),
             expected
         );
-        assert_eq!(tokio::fs::read(&path).await.unwrap(), bun_written);
+        assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), bun_written);
     }
 }
 

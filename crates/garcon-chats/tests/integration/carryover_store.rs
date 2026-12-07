@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command, rc::Rc, time::Duration};
+use std::{fs, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::{
     domain_error::as_domain_error,
@@ -40,7 +40,12 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 #[tokio::test]
 async fn adoption_reads_the_captured_archive_and_preserves_errors_across_erasure() {
     let dir = tempdir().unwrap();
-    let original = bun("write", dir.path());
+    restore_fixture(dir.path());
+    let original: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/carryover-store-write.json"
+    )))
+    .unwrap();
     let store = CarryOverTranscriptStore::new(dir.path(), Default::default());
     let adapter: &dyn TranscriptFrozenHistory<Vec<CarryOverSegmentRef>> = &store;
     let refs = parse_carry_over_segment_refs(&original["refs"]).unwrap();
@@ -87,24 +92,17 @@ async fn adoption_reads_the_captured_archive_and_preserves_errors_across_erasure
     assert_eq!(as_domain_error(error.as_ref()).unwrap().status, 422);
 }
 
-fn bun(mode: &str, workspace: &Path) -> Value {
-    let output = Command::new("bun")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/carryover-store.ts"
-            ),
-            mode,
-        ])
-        .arg(workspace)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
+fn restore_fixture(root: &Path) {
+    std::fs::create_dir_all(
+        root.join("carryover-transcripts/segments/11111111-1111-4111-8111-111111111111"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(
+        root.join("carryover-transcripts/segments/11111111-1111-4111-8111-111111111111/pages"),
+    )
+    .unwrap();
+    std::fs::write(root.join("carryover-transcripts/segments/11111111-1111-4111-8111-111111111111/pages/000000.json.br"), include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/carryover-segment/carryover-transcripts/segments/11111111-1111-4111-8111-111111111111/pages/000000.json.br"))).unwrap();
+    std::fs::write(root.join("carryover-transcripts/segments/11111111-1111-4111-8111-111111111111/segment.json"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/carryover-segment/carryover-transcripts/segments/11111111-1111-4111-8111-111111111111/segment.json"))).unwrap();
 }
 
 fn user(content: &str) -> ChatMessage {
@@ -219,7 +217,12 @@ async fn failed_page_write_abandons_the_segment_at_the_page_boundary() {
 #[tokio::test]
 async fn archived_segments_round_trip_the_real_writers_and_cutoffs() {
     let bun_dir = tempdir().unwrap();
-    let original = bun("write", bun_dir.path());
+    restore_fixture(bun_dir.path());
+    let original: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/carryover-store-write.json"
+    )))
+    .unwrap();
     let original_store = CarryOverTranscriptStore::new(bun_dir.path(), Default::default());
     original_store.initialize().await.unwrap();
     let references = parse_carry_over_segment_refs(&original["refs"]).unwrap();
@@ -274,12 +277,22 @@ async fn archived_segments_round_trip_the_real_writers_and_cutoffs() {
     let staged = prepare(&rust_store, "synthetic-op", FIRST, messages).await;
     staged.commit().await.unwrap();
     staged.release_root();
-    let readback = bun("read", rust_dir.path());
-    assert_eq!(original["full"], readback["full"]);
-    assert_eq!(original["page"], readback["page"]);
+    let reopened = CarryOverTranscriptStore::new(rust_dir.path(), Default::default());
+    reopened.initialize().await.unwrap();
+    assert_eq!(
+        serde_json::to_value(reopened.load_all(&references, None).await.unwrap()).unwrap(),
+        original["full"]
+    );
+    let page = reopened.load_page(&references, 1, 2, None).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(page.messages).unwrap(),
+        original["page"]["messages"]
+    );
+    assert_eq!(page.revision, original["page"]["revision"]);
+    let readback = serde_json::to_value(&*reopened.read_index(FIRST).await.unwrap()).unwrap();
     assert_eq!(
         original["index"]["canonicalMessagesSha256"],
-        readback["index"]["canonicalMessagesSha256"]
+        readback["canonicalMessagesSha256"]
     );
 }
 

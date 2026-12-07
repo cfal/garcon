@@ -1,5 +1,3 @@
-//! Ports `legacy/server-agents/common/src/search/message-projector.ts`.
-
 mod extraction;
 mod values;
 

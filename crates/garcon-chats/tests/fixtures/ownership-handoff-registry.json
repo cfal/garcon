@@ -1,0 +1,43 @@
+{
+  "version": 6,
+  "sessions": {
+    "1783725900000200": {
+      "agentId": "codex",
+      "nativeSession": null,
+      "agentOwnershipEpoch": "source-epoch",
+      "agentSettingsById": {
+        "codex": {
+          "ownerId": "codex",
+          "schemaVersion": 1,
+          "values": {
+            "2": "two",
+            "10": "ten",
+            "b": 1,
+            "big": 9007199254740992,
+            "exp21": 1e+21,
+            "zero": 0
+          }
+        }
+      },
+      "projectPath": "/workspace/project",
+      "tags": [],
+      "agentSessionId": "fixture-session",
+      "model": "source-model",
+      "apiProviderId": null,
+      "modelEndpointId": null,
+      "modelProtocol": null,
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "carryOverSegments": [],
+      "nativeSeedReceipt": null,
+      "carryOverMigrationQuarantine": null,
+      "pendingPreambleBoundary": null,
+      "preambleSelection": {
+        "revision": 3,
+        "orderedPreambleIds": []
+      },
+      "parentChatId": null,
+      "lineage": null
+    }
+  }
+}

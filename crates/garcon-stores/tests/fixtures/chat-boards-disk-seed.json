@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "revision": 2,
+  "boards": [
+    {
+      "id": "ad055ad1-84b9-44ae-83e6-8670941b7d8d",
+      "name": "Original board",
+      "columns": [
+        {
+          "id": "7c464326-f23e-405c-8331-24132fd26a15",
+          "name": "Active",
+          "match": "all",
+          "tags": [
+            "current",
+            "work"
+          ]
+        }
+      ]
+    }
+  ]
+}

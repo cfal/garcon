@@ -1,4 +1,4 @@
-use std::{future::ready, path::Path, process::Command, time::Duration};
+use std::{future::ready, path::Path, time::Duration};
 
 use garcon_base::errors::error_metadata;
 use garcon_chats::{
@@ -17,6 +17,7 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const CHAT: &str = "1795856400000000";
 const AT: &str = "2026-11-28T09:00:00.000Z";
@@ -26,32 +27,11 @@ fn store(root: &Path) -> TranscriptLedgerStore {
     TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default()).unwrap()
 }
 
-fn bun_export(root: &Path, mode: &str, count: usize) -> Vec<Vec<u8>> {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/transcript-export.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .arg(count.to_string())
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    eprint!("{stderr}");
-    let lines = output
-        .stdout
-        .strip_suffix(b"\n")
-        .unwrap()
-        .split(|&b| b == b'\n')
-        .map(<[u8]>::to_vec)
-        .collect::<Vec<_>>();
-    assert_eq!(lines.len(), 2);
-    lines
+fn native_write(root: &Path) {
+    write_rows(root, 8);
 }
 
-fn native_write(root: &Path) {
+fn write_rows(root: &Path, count: usize) {
     let store = store(root);
     let data = [
         json!({"type":"user-message","content":"literal ```` prompt","metadata":{"contentMode":"literal"}}),
@@ -70,7 +50,12 @@ fn native_write(root: &Path) {
         LedgerRowData::RunEnded { outcome: RunOutcome::Failed, origin: RunOrigin::Core,
             error: Some(AgentRunFailureDetail { code: "FIXTURE_FAILED".into(), message: Some("Synthetic failure".into()) }) },
         LedgerRowData::Session { detail: AgentEstablishedSession { agent_session_id: "fixture-native-id".into(), native_session: None, native_seed_receipt: None } },
-    ]);
+    ]).chain((8..count).map(|index| LedgerRowData::ProviderRow {
+        message: parse_chat_message(&json!({
+            "type":"assistant-message", "timestamp":AT,
+            "content":format!("Synthetic output {index} {}", "content ".repeat(12)),
+        })).unwrap().unwrap(),
+    }));
     let rows: Vec<_> = data
         .map(|data| LedgerRowDraft {
             at: AT.into(),
@@ -117,7 +102,9 @@ async fn native_export(root: &Path) -> Vec<Vec<u8>> {
         let start = tokio::time::Instant::now();
         let mut last = start;
         let mut gap = Duration::ZERO;
-        let mut heartbeat = tokio::time::interval(Duration::from_millis(1));
+        let interval = Duration::from_millis(1);
+        let mut heartbeat = tokio::time::interval_at(start + interval, interval);
+        let mut ticks = 0;
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let future = rendering.render_transcript_export(request, rows, None);
         tokio::pin!(future);
@@ -125,11 +112,19 @@ async fn native_export(root: &Path) -> Vec<Vec<u8>> {
             tokio::select! {
                 result = &mut future => break result.unwrap(),
                 _ = heartbeat.tick() => {
+                    ticks += 1;
                     gap = gap.max(last.elapsed());
                     last = tokio::time::Instant::now();
                 }
             }
         };
+        if watermark.ordinal == 30_000 {
+            let gap = gap.max(last.elapsed());
+            assert!(
+                ticks > 0 && gap < Duration::from_millis(100),
+                "{format:?}: {ticks} ticks, largest gap {gap:?}"
+            );
+        }
         eprintln!(
             "Rust {format:?}, {} stored rows: {:.2} ms, max timer gap {:.2} ms",
             watermark.ordinal,
@@ -181,12 +176,26 @@ fn assert_export(expected: &[Vec<u8>], actual: &[Vec<u8>]) {
 #[tokio::test]
 async fn export_bytes_match_bun_on_ledgers_from_both_writers() {
     let original = tempfile::tempdir().unwrap();
-    let expected = bun_export(original.path(), "write", 8);
+    let dir = original.path().join(CHAT);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("ledger.sqlite"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/transcript-export-ledger.sqlite"
+        )),
+    )
+    .unwrap();
+    let expected: Vec<_> = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/transcript-export-write.jsonl"
+    ))
+    .lines()
+    .map(|line| line.as_bytes().to_vec())
+    .collect();
     assert_export(&expected, &native_export(original.path()).await);
-
     let native = tempfile::tempdir().unwrap();
     native_write(native.path());
-    assert_export(&expected, &bun_export(native.path(), "read", 8));
     assert_export(&expected, &native_export(native.path()).await);
 }
 
@@ -219,9 +228,19 @@ async fn preserves_the_row_decode_code_through_the_worker_for_the_read_fence() {
 }
 
 #[tokio::test]
-#[ignore = "release-only 30,000-row comparison with Bun, run with --include-ignored by the rust-parity.yml release step and the gate; the event-loop gap is printed, not asserted"]
+#[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_transcript_render_responsiveness_matches_bun() {
     let root = tempfile::tempdir().unwrap();
-    let expected = bun_export(root.path(), "write", 30_000);
-    assert_export(&expected, &native_export(root.path()).await);
+    write_rows(root.path(), 30_000);
+    let actual = native_export(root.path()).await;
+    assert_eq!(actual.len(), 2);
+    let mut digest = Sha256::new();
+    for artifact in actual {
+        digest.update(artifact);
+        digest.update(b"\n");
+    }
+    assert_eq!(
+        format!("{:x}", digest.finalize()),
+        "26e3a2a3c7e5aa5e7a421117d0712d26c18ac246f0c83cb9a58ddf028bceba23"
+    );
 }

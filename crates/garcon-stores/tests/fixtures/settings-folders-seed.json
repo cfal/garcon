@@ -1,0 +1,63 @@
+{
+  "features": {
+    "transcriptSearch": {
+      "enabled": false
+    },
+    "agentCommands": {
+      "enabled": true,
+      "chatIdDiscovery": true,
+      "sendMessage": true,
+      "startAgent": true,
+      "resumeAgent": true,
+      "schedule": true,
+      "tickets": true
+    }
+  },
+  "ui": {},
+  "paths": {
+    "recentProjectPaths": []
+  },
+  "chatNames": {},
+  "remoteSettingsVersion": 0,
+  "pinnedChatIds": [],
+  "normalChatIds": [],
+  "archivedChatIds": [],
+  "recentAgentSettings": [],
+  "executionDefaults": {
+    "global": {
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "agentSettingsById": {}
+    },
+    "byAgent": {}
+  },
+  "chatFolders": [
+    {
+      "id": "first",
+      "name": "Keep",
+      "filter": {
+        "textTokens": [
+          "review"
+        ],
+        "tags": [],
+        "agents": [],
+        "models": []
+      },
+      "createdAt": "2026-11-28T00:00:00.000Z"
+    },
+    {
+      "id": "second",
+      "name": "Remove",
+      "filter": {
+        "textTokens": [
+          "review"
+        ],
+        "tags": [],
+        "agents": [],
+        "models": []
+      },
+      "createdAt": "2026-11-28T00:00:00.000Z"
+    }
+  ],
+  "savedChatSearches": []
+}

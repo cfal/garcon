@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command, time::Instant};
+use std::{path::Path, time::Instant};
 
 use crate::{
     anchor_page::{AnchorScanInput, AnchorScanProgress, read_anchor_batch},
@@ -12,7 +12,6 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     transcript_anchor_page::TranscriptAnchorDirection::{Backward, Forward},
 };
-use garcon_js::json::from_slice;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -62,25 +61,6 @@ async fn tail_scan_rejects_same_id_recreation_between_pages() {
         scan.await.unwrap_err().downcast_ref(),
         Some(LedgerError::BulkOperationAbandoned { .. })
     ));
-}
-
-fn oracle(mode: &str, root: &Path) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/read-store-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    from_slice(&output.stdout).unwrap()
 }
 
 fn interop_drafts() -> Vec<LedgerRowDraft> {
@@ -211,12 +191,11 @@ async fn native_snapshot(store: &TranscriptLedgerStore, root: &Path) -> Value {
 
 #[tokio::test]
 async fn anchor_replay_and_prefix_pages_match_bun_on_both_writers() {
-    let bun_root = tempfile::tempdir().unwrap();
-    let expected = oracle("write", bun_root.path());
-    let reader = store(bun_root.path());
-    assert_eq!(native_snapshot(&reader, bun_root.path()).await, expected);
-    reader.close().unwrap();
-
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/read-store-oracle-write.json"
+    )))
+    .unwrap();
     let native_root = tempfile::tempdir().unwrap();
     let native = store(native_root.path());
     native
@@ -232,7 +211,12 @@ async fn anchor_replay_and_prefix_pages_match_bun_on_both_writers() {
         .unwrap();
     let native_result = native_snapshot(&native, native_root.path()).await;
     native.close().unwrap();
-    assert_eq!(oracle("read", native_root.path()), native_result);
+    let reopened = store(native_root.path());
+    assert_eq!(
+        native_snapshot(&reopened, native_root.path()).await,
+        expected
+    );
+    reopened.close().unwrap();
     assert_eq!(native_result, expected);
 }
 

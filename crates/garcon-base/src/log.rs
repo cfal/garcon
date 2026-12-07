@@ -1,5 +1,3 @@
-//! Ports `legacy/server/common/log.ts`.
-
 use std::{fmt, rc::Rc};
 
 use garcon_interface::host::AgentLogger;

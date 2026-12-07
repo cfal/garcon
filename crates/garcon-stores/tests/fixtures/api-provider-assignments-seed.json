@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "revision": 1,
+  "assignments": {
+    "local": [
+      "fixture_provider_000001"
+    ]
+  }
+}

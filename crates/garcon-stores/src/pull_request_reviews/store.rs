@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/pull-request-reviews/store.ts`.
-
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
 
 use garcon_base::{

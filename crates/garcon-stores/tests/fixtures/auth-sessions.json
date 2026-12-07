@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "sessions": [
+    {
+      "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "ownerKey": "fixture-owner",
+      "expiresAtMs": 4102444800125
+    }
+  ]
+}

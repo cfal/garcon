@@ -174,7 +174,17 @@ fn cts_provider_evidence<'a>(
             !limits.is_empty(),
             "missing provider scope: TLV5-{id}/{provider}"
         );
-        for (name, path) in provider_evidence_links(evidence) {
+        let mut native_links = provider_evidence_links(evidence)
+            .filter(|(_, path)| {
+                path.starts_with("../../garcon-agent-")
+                    || path.starts_with("../../../integration-tests/")
+            })
+            .peekable();
+        assert!(
+            native_links.peek().is_some(),
+            "missing native provider evidence: TLV5-{id}/{provider}"
+        );
+        for (name, path) in native_links {
             let source = fs::read_to_string(directory.join(path))
                 .unwrap_or_else(|error| panic!("missing provider test file {path}: {error}"));
             let exists = if path.ends_with(".rs") {

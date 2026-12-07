@@ -1,5 +1,3 @@
-//! Ports the derived FTS5 store in `legacy/server-agents/common/src/search/schema.ts`.
-
 mod database;
 mod sync;
 

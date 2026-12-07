@@ -2,7 +2,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     error::Error,
-    process::Command,
     rc::Rc,
     sync::Arc,
     task::Poll,
@@ -168,25 +167,16 @@ impl CarryOverCompactionAgents for Agents {
 #[tokio::test]
 async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
     tokio::task::LocalSet::new()
-        .run_until(check_bun_compaction_trace())
+        .run_until(check_compaction_trace())
         .await;
 }
 
-async fn check_bun_compaction_trace() {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/carryover-compaction.ts"
-        ))
-        .env("GARCON_LOG_LEVEL", "error")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let oracle: Vec<Value> = json::from_slice(&output.stdout).unwrap();
+async fn check_compaction_trace() {
+    let oracle: Vec<Value> = json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/carryover-compaction.json"
+    )))
+    .unwrap();
     for probe in oracle {
         let name = probe["name"].as_str().unwrap().to_owned();
         let calls: Calls = Rc::default();

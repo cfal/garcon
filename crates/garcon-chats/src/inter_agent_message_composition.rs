@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/inter-agent-message-composition.ts`.
-
 use std::{cell::OnceCell, rc::Rc};
 
 use garcon_base::{

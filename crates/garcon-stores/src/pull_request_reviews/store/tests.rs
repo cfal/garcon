@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use garcon_contract::pull_request_reviews::{
     PullRequestReviewPostStatus, PullRequestReviewScanStatus,
 };
@@ -10,22 +8,14 @@ use super::*;
 const AT: &str = "2026-01-01T00:00:00.000Z";
 const CLOSED: &str = "2026-02-01T00:00:00.000Z";
 
-fn oracle(operation: &str, root: &Path) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/pull_request_reviews_oracle.ts"
-        ))
-        .arg(operation)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
+fn seed(root: &Path) {
+    let db = Connection::open(root.join("pull-request-reviews.sqlite")).unwrap();
+    db.execute_batch(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/pull-request-reviews.sql"
+    )))
+    .unwrap();
+    db.close().unwrap();
 }
 
 fn snapshot(store: &PullRequestReviewStore) -> Value {
@@ -55,7 +45,12 @@ fn snapshot(store: &PullRequestReviewStore) -> Value {
 #[test]
 fn reopens_saved_repositories_and_review_text_without_schema_version_metadata() {
     let root = tempfile::tempdir().unwrap();
-    let expected = oracle("seed", root.path());
+    seed(root.path());
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/pull_request_reviews_oracle-seed.json"
+    )))
+    .unwrap();
     let store = PullRequestReviewStore::open(root.path()).unwrap();
     assert_eq!(
         garcon_js::json::stringify(&snapshot(&store)),
@@ -85,12 +80,17 @@ fn reopens_saved_repositories_and_review_text_without_schema_version_metadata() 
     let mut other = run;
     other.id = "run-2".to_owned();
     store.insert_run(&other).unwrap();
-    let expected = snapshot(&store);
     store.close();
+    let reopened = PullRequestReviewStore::open(root.path()).unwrap();
     assert_eq!(
-        garcon_js::json::stringify(&oracle("inspect", root.path())),
-        garcon_js::json::stringify(&expected)
+        garcon_js::json::stringify(&snapshot(&reopened)),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pull_request_reviews_oracle-inspect.json"
+        ))
+        .trim_end()
     );
+    reopened.close();
     let db = Connection::open(root.path().join("pull-request-reviews.sqlite")).unwrap();
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
@@ -102,7 +102,7 @@ fn reopens_saved_repositories_and_review_text_without_schema_version_metadata() 
 #[test]
 fn keeps_closed_unresolved_posts_and_bounds_history_to_insertion_order() {
     let root = tempfile::tempdir().unwrap();
-    let _ = oracle("seed", root.path());
+    seed(root.path());
     let store = PullRequestReviewStore::open(root.path()).unwrap();
     let mut original = store.get_run("run-1").unwrap().unwrap().run;
     original.state = PullRequestReviewRunState::Completed;
@@ -161,7 +161,7 @@ fn keeps_closed_unresolved_posts_and_bounds_history_to_insertion_order() {
 #[test]
 fn fences_broken_storage_but_not_domain_conflicts() {
     let root = tempfile::tempdir().unwrap();
-    let _ = oracle("seed", root.path());
+    seed(root.path());
     let store = PullRequestReviewStore::open(root.path()).unwrap();
     let mut same =
         StoredRepository::from_repository(store.get_repository("repository-1").unwrap().unwrap());

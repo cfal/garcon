@@ -164,24 +164,6 @@ async fn seed_assignments(root: &Path) {
         .unwrap();
 }
 
-async fn oracle(mode: &str, config: &Path, workspace: &Path) -> Value {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/api_provider_oracle.ts");
-    let output = tokio::process::Command::new("bun")
-        .arg(script)
-        .arg(mode)
-        .arg(config)
-        .arg(workspace)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 #[tokio::test]
 async fn original_and_rust_round_trip_both_provider_files() {
     LocalSet::new()
@@ -189,9 +171,14 @@ async fn original_and_rust_round_trip_both_provider_files() {
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config");
             let workspace = root.path().join("workspace");
-            let seeded = oracle("seed", &config, &workspace).await;
+            tokio::fs::create_dir(&config).await.unwrap();
+            tokio::fs::create_dir(&workspace).await.unwrap();
+            tokio::fs::write(config.join("api-providers.json"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-providers-seed.json"))).await.unwrap();
+            tokio::fs::write(workspace.join("api-provider-assignments.json"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-provider-assignments-seed.json"))).await.unwrap();
+            let seeded: Value = garcon_js::json::from_str(r#"{"id":"fixture_provider_000001","assignments":{"revision":1,"assignments":{"local":["fixture_provider_000001"]}}}"#).unwrap();
             let id = seeded["id"].as_str().unwrap();
-            let profiles = ApiProviderStore::open(config.to_str().unwrap(), Rc::new(SystemClock))
+            let clock = Rc::new(garcon_js::ManualClock::new(1_767_225_600_050));
+            let profiles = ApiProviderStore::open(config.to_str().unwrap(), clock.clone())
                 .await
                 .unwrap();
             let assignments = ApiProviderAssignmentStore::open(workspace.to_str().unwrap())
@@ -223,8 +210,23 @@ async fn original_and_rust_round_trip_both_provider_files() {
                 .unassign("local".into(), id.into(), None)
                 .await
                 .unwrap();
-            let reread = oracle("check-and-change", &config, &workspace).await;
-            assert_eq!(reread["bytesMatch"], true);
+            let profiles_file = config.join("api-providers.json");
+            let assignments_file = workspace.join("api-provider-assignments.json");
+            let prior_profiles = tokio::fs::read(&profiles_file).await.unwrap();
+            let prior_assignments = tokio::fs::read(&assignments_file).await.unwrap();
+            assignments.set_provider_executors(id.into(), vec![]).await.unwrap();
+            assert_eq!(tokio::fs::read(&profiles_file).await.unwrap(), prior_profiles);
+            assert_eq!(tokio::fs::read(&assignments_file).await.unwrap(), prior_assignments);
+            clock.set(1_767_225_600_100);
+            profiles.update_api_provider(id.into(), UpdateApiProviderInput {
+                label: Some("Bun renamed".into()),
+                endpoint: Some(super::store::UpdateApiProviderEndpointInput { clear_api_key: Some(true), ..Default::default() }),
+                ..Default::default()
+            }).await.unwrap();
+            assignments.assign("local".into(), id.into(), None).await.unwrap();
+            assert_eq!(tokio::fs::read_to_string(&profiles_file).await.unwrap(), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-providers-updated.json")));
+            assert_eq!(tokio::fs::read_to_string(&assignments_file).await.unwrap(), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-provider-assignments-updated.json")));
+            let reread: Value = garcon_js::json::from_str(r#"{"bytesMatch":true,"profiles":[{"id":"fixture_provider_000001","revision":3,"label":"Bun renamed","templateId":"openrouter","endpoints":[{"id":"fixture_provider_000001_openai","protocol":"openai-compatible","baseUrl":"https://provider.example.invalid/v1","apiKeyLabel":"","capabilities":{"chatCompletions":true,"responses":true},"defaultModel":"default","models":[{"value":"default","label":"default"},{"value":"other","label":"Other"}],"supportsImages":true,"modelDiscovery":"openrouter-models","hasApiKey":false}],"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.100Z"}],"assignments":{"revision":3,"assignments":{"local":["fixture_provider_000001"]}}}"#).unwrap();
             let profiles = ApiProviderStore::open(config.to_str().unwrap(), Rc::new(SystemClock))
                 .await
                 .unwrap();

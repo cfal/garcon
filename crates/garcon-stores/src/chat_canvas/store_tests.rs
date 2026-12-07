@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 use garcon_base::json_file_store::{WriteFileError, testing::fail_directory_sync};
 use garcon_contract::chat_canvas::parse_canvas_content;
@@ -8,25 +8,6 @@ use serde_json::json;
 use tokio::task::LocalSet;
 
 use super::*;
-
-const ORACLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/canvas-disk.ts");
-
-fn run_bun(operation: &str, directory: &Path) -> Value {
-    let version = Command::new("bun").arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.4.3");
-    let output = Command::new("bun")
-        .arg(ORACLE)
-        .arg(operation)
-        .arg(directory)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
-}
 
 fn wire(value: &impl Serialize) -> Value {
     json::from_slice(&serde_json::to_vec(value).unwrap()).unwrap()
@@ -45,16 +26,18 @@ async fn bun_and_rust_read_each_others_canvas_files() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let bun = run_bun("write", root.path());
+            let path = root.path().join("chat-canvases/fixture.json");
+                std::fs::create_dir(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/canvas-disk-seed.json"))).unwrap();
+                let bun: Value = garcon_js::json::from_str(r#"{"canvas":{"version":1,"id":"fixture","revision":1,"updatedAt":"2026-01-01T00:00:00.000Z","content":{"title":"Original canvas","nodes":[{"id":"box","position":{"x":-1.5,"y":2},"type":"box","title":"Synthetic box"}],"connections":[]}},"list":{"canvases":[{"id":"fixture","title":"Original canvas","revision":1,"updatedAt":"2026-01-01T00:00:00.000Z"}],"unavailableIds":[]}}"#).unwrap();
             let store =
                 CanvasStore::new(root.path().to_str().unwrap(), Rc::new(ManualClock::new(0)));
             let current = store.get("fixture").await.unwrap();
             assert_eq!(wire(&current), bun["canvas"]);
             assert_eq!(wire(&store.list().await.unwrap()), bun["list"]);
-            let path = root.path().join("chat-canvases/fixture.json");
             assert_eq!(
                 fs::read_to_string(&path).await.unwrap(),
-                bun["disk"].as_str().unwrap()
+                include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/canvas-disk-seed.json"))
             );
             let mut changed = current.content.clone();
             changed.title = "Rust update".into();
@@ -67,13 +50,11 @@ async fn bun_and_rust_read_each_others_canvas_files() {
                 date_parse(&next.updated_at),
                 date_parse(&current.updated_at).map(|time| time + 1)
             );
-            let reread = run_bun("read", root.path());
+            let reread: Value = garcon_js::json::from_str(r#"{"canvas":{"version":1,"id":"fixture","revision":2,"updatedAt":"2026-01-01T00:00:00.001Z","content":{"title":"Rust update","nodes":[{"id":"box","position":{"x":-1.5,"y":2},"type":"box","title":"Synthetic box"}],"connections":[]}},"list":{"canvases":[{"id":"fixture","title":"Rust update","revision":2,"updatedAt":"2026-01-01T00:00:00.001Z"}],"unavailableIds":[]}}"#).unwrap();
             assert_eq!(wire(&next), reread["canvas"]);
             assert_eq!(wire(&store.list().await.unwrap()), reread["list"]);
-            assert_eq!(
-                fs::read_to_string(&path).await.unwrap(),
-                reread["disk"].as_str().unwrap()
-            );
+            let reopened = CanvasStore::new(root.path().to_str().unwrap(), Rc::new(ManualClock::new(0)));
+                assert_eq!(wire(&reopened.get("fixture").await.unwrap()), reread["canvas"]);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

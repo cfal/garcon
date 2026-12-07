@@ -53,7 +53,6 @@ fn normalize_notice<'a>(input: TranscriptNoticeInput<'a>) -> LedgerResult<Normal
 }
 
 impl TranscriptLedgerService {
-    /// Ports `appendSelectionChangeNotice` in `legacy/server/controller/ledger/service.ts`.
     pub fn append_selection_change_notice(
         &self,
         chat_id: &str,

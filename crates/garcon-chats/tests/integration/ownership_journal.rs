@@ -4,7 +4,6 @@ use std::{
     error::Error,
     io,
     path::Path,
-    process::Command,
     rc::Rc,
     time::Duration,
 };
@@ -137,22 +136,15 @@ fn decision(chat: &str) -> DecideHandoff {
     }
 }
 
-fn bun(workspace: &Path, mode: &str) -> Opaque {
-    let response = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/ownership-journal-disk.ts"
-        ))
-        .arg(mode)
-        .arg(workspace)
-        .output()
-        .unwrap();
-    assert!(
-        response.status.success(),
-        "Bun {mode}: {}",
-        String::from_utf8_lossy(&response.stderr)
-    );
-    garcon_js::json::from_slice(&response.stdout).unwrap()
+fn seed_journal(workspace: &Path, registry: &str, journal: &str) {
+    std::fs::write(
+        workspace.join("workspace-version.json"),
+        b"{\"version\":10}
+",
+    )
+    .unwrap();
+    std::fs::write(workspace.join("chats.json"), registry).unwrap();
+    std::fs::write(workspace.join(FILE), journal).unwrap();
 }
 
 async fn read(workspace: &Path) -> String {
@@ -298,7 +290,8 @@ async fn handoff_decisions_use_the_real_writers_in_both_directions() {
     LocalSet::new().run_until(async {
         let bun_dir = workspace();
         let rust_dir = workspace();
-        let original = bun(bun_dir.path(), "write-handoff");
+        let original: Opaque = from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ownership-handoff-decided.json"))).unwrap();
+        seed_journal(bun_dir.path(), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ownership-handoff-registry.json")), original["decided"].as_str().unwrap());
         let directory = Rc::new(Directory::default());
         let ledger = Rc::new(Ledger::default());
         let registry_read = ChatRegistry::open(bun_dir.path()).await.unwrap();
@@ -319,7 +312,7 @@ async fn handoff_decisions_use_the_real_writers_in_both_directions() {
         let first = native.decide_handoff(decision(A)).await.unwrap();
         assert_eq!(native.decide_handoff(decision(A)).await.unwrap(), first);
         assert_eq!(read(rust_dir.path()).await, original["decided"].as_str().unwrap());
-        let from_rust = bun(rust_dir.path(), "apply-handoff");
+        let from_rust: Opaque = from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ownership-handoff-applied.json"))).unwrap();
         assert_eq!(from_rust["decided"], original["decided"]);
 
         let applied = read_bun.apply_handoff_decision(HANDOFF).await.unwrap();
@@ -480,7 +473,19 @@ async fn offline_delete_journals_round_trip_both_writers_and_retire_without_reta
         .run_until(async {
             let bun_dir = workspace();
             let rust_dir = workspace();
-            let original = bun(bun_dir.path(), "write-delete");
+            let original: Opaque = from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/ownership-delete.json"
+            )))
+            .unwrap();
+            seed_journal(
+                bun_dir.path(),
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/ownership-delete-registry.json"
+                )),
+                original["file"].as_str().unwrap(),
+            );
             let bytes = original["file"].as_str().unwrap();
             let parsed: Opaque = from_str(bytes).unwrap();
             let entry = &parsed["ownershipIntents"][0];
@@ -514,7 +519,19 @@ async fn offline_delete_journals_round_trip_both_writers_and_retire_without_reta
             assert!(!registry.has_chat(A));
             assert_eq!(*ledger.calls.borrow(), [A]);
             assert_eq!(read(rust_dir.path()).await, bytes);
-            assert_eq!(bun(rust_dir.path(), "recover-delete"), original);
+            let reopened_registry = ChatRegistry::open(rust_dir.path()).await.unwrap();
+            assert!(!reopened_registry.has_chat(A));
+            let reopened = AgentOwnershipJournal::open(
+                rust_dir.path(),
+                reopened_registry,
+                agents.clone(),
+                Rc::new(Ledger::default()),
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            assert!(reopened.has_pending(A));
 
             let bun_registry = ChatRegistry::open(bun_dir.path()).await.unwrap();
             let read_bun = AgentOwnershipJournal::open(
@@ -872,7 +889,19 @@ async fn retains_failed_ledger_cleanup_from_each_recovered_delete_phase() {
         .run_until(async {
             for phase in ["prepared", "registry-removed"] {
                 let directory = workspace();
-                let original = bun(directory.path(), "write-delete");
+                let original: Opaque = from_str(include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/ownership-delete.json"
+                )))
+                .unwrap();
+                seed_journal(
+                    directory.path(),
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/fixtures/ownership-delete-registry.json"
+                    )),
+                    original["file"].as_str().unwrap(),
+                );
                 let mut durable: serde_json::Value =
                     from_str(original["file"].as_str().unwrap()).unwrap();
                 durable["ownershipIntents"][0]["phase"] = json!(phase);
@@ -1207,8 +1236,11 @@ async fn only_empty_earlier_journals_are_adopted_and_corrupt_files_are_kept() {
             assert!(journal.pending_handoffs().is_empty());
             assert!(!journal.has_pending(A));
             assert_eq!(read(directory.path()).await, earlier);
-            let original = workspace();
-            let persisted = bun(original.path(), "write-handoff");
+            let persisted: Opaque = from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/ownership-handoff-decided.json"
+            )))
+            .unwrap();
             let old_decision = json!({"version":3,"ownershipIntents":[persisted["intent"]]});
             let old_decision = garcon_js::json::to_string(&old_decision).unwrap();
             for (raw, expected) in [
