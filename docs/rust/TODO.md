@@ -1,264 +1,100 @@
-# Rust server: decisions and remaining work
+# Rust Roadmap
 
-This is the single list of what has been decided, what shipped with the Rust
-server, and what remains. It includes follow-ups present at `359b55aa9f`.
-Design rationale stays in [`DECISIONS.md`](DECISIONS.md),
-the port map in [`MAP.md`](MAP.md), and behavior differences in
-[`parity/known-differences.md`](../../parity/known-differences.md); this file points
-to them instead of repeating them.
+[#1075](https://github.com/cfal/garcon/pull/1075) shipped the Rust server without a TypeScript fallback.
+[DECISIONS.md](DECISIONS.md) records that history and [ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity) sets the policy for the work below.
 
-Status values: `open`, `partial`, `done`, `deferred`.
+## Milestone 2: Legacy Deletion and Native Packaging
 
-## Direction
+- Decouple the 153 Rust test files identified as depending on the Bun
+  reference. Use synthetic inputs and independent expected results for pure
+  conversions; use native invariant tests or executable peers for process,
+  timing, IPC, and durability behavior. Keep shared wire tests and fake
+  providers that do not import the reference.
+- Decouple the 122 identified files in [integration-tests](../../integration-tests/):
+  move shared fixtures into its support layer, replace TypeScript preload
+  faults with native witnesses, and exercise Pi model discovery against
+  the native API with the pinned CLI.
+- Replace the two remaining web and contract test imports of legacy code
+  with synthetic wire fixtures, and make [the release canary](../../scripts/smoke-canary.ts)
+  seed and verify an isolated workspace without legacy imports.
+- Promote the [129 scenarios and their goldens](MAP.md#end-to-end-verification)
+  to native-canonical regression coverage. Preserve raw HTTP and WebSocket,
+  restart, and post-shutdown disk checks, including cases currently seeded
+  through the reference. Verify the retained baseline and a planted wire or
+  disk mismatch before removing roughly 163 MiB of differential `parity/`
+  data and tooling.
+- Rehearse a clean checkout without either retired directory. Replace
+  remaining package, Docker, CI, and test inventory dependencies. Remove
+  the legacy revision mirror without weakening executor wire review.
+  Verify native suites, packaging, and the v0.4.2 upgrade path on a
+  synthetic workspace, then delete `legacy/` and differential tooling.
+- Add `crates/garcon-xtask` and `cargo xtask dist` for Bun-free Rust
+  packaging of binaries and prebuilt web assets. Bun remains for the web
+  build, shared TypeScript contracts, and integration tooling.
 
-The Rust port merged in #1075 without a TypeScript fallback. The original
-still runs through the explicit `:original` scripts as the replay reference.
-The Cargo workspace is at the root with `crates/`, the reference is in
-`legacy/`, and verification data is in `parity/`. The shared TypeScript
-package is in `contract/`. The remaining work is reliability, maintainability,
-size and the platform and verification gaps below. Product decisions still open are
-listed in [the ownership map](MAP.md#decisions-waiting-on-the-user).
+## Security, Correctness and CLI Polish
 
-## Before merge
+- Redact handoff compaction prompts and warning cause chains without losing
+  safe diagnostic context (OBS.01/TEST.09). Cover both the public failure
+  response and the logs.
+- Make Linux glibc refuse shebang-less executable text with `ENOEXEC` like
+  static musl; test that neither build falls back to a shell.
+- Reset the SPA resend opt-out on a confirmed same-view server restart,
+  without treating a transient disconnect as a restart.
+- Correct the bundled control preamble's CLI path and document `--no-tls`
+  under `executor create` as well as connection updates.
+- Define and test the native CLI response to unsolicited HTTP `101`;
+  it must not treat an unrequested upgrade as a successful operation.
+- Bind the [ticket streamed-body oracle](../../crates/garcon-http/tests/oracles/ticket-streamed-body.ts)
+  listeners to `127.0.0.1`.
 
-Historical checks for #1075, not verification of the current tree. An item
-is done only when its check is recorded here.
+## Post-Parity JS Compatibility and Internal Debt
 
-| # | Item | Status | Check |
-| --- | --- | --- | --- |
-| 1 | Gate and push the lift candidate | done | `fce0b96f3`: gate green including release-mode workspace tests and the native smoke stage |
-| 2 | Baseline 12-cell evidence run and completeness census at the candidate | done | All twelve cells and the census at `fce0b96f3`. Original-side coverage is complete on every lane, with nothing stale or missing: 715 of 716 strict goldens matched on Local, 710 of 711 on controller-dials, 713 of 714 on worker-dials; the three unmatched are a golden that depended on `TMPDIR` (fixed) and one original-side race on each dial lane (declared). No difference in the run is a Rust behavior defect. Recorded in `parity/evidence/fce0b96f3473ce2268bf1bba98c0c82111f1bd97/README.md`; the twelve first reports (55,153 lines) are archived outside the repository with their checksums in that file |
-| 3 | Findings from the baseline run triaged | done | Every difference of the baseline run is explained and fixed (3a to 3c); none is a Rust behavior defect, and the independent test audit agrees with each classification it checked. A re-check of the twelve flagged suites on the four-core host at `2ad8761d1`, five runs on every lane against both stacks, confirmed the fixes hold (58 of 70 cells equal in all runs) and found three new fixture races, fixed (3d). The differences of the two final runs are triaged under 14g |
-| 3a | Test fixtures that race what they capture | done | Each got a barrier on observable state, not a longer timeout, and was reproduced deterministically first, on the original as well where the original can lose the race. `delegated-start-progress` and `garcon-stop-agent`: the parent tail raced the end of capture; eight unstable declarations removed. `shell-continuity`: the immediate redial raced the proxy being re-enabled and the worker could be crashed before the bulk lane was ready; the proxy now holds connections and one more declaration is removed. `codex-scripted-provider-admission`: the server was restarted while the settings broadcast was still being built, which both stacks drop at shutdown (lost in 3 of 110 Rust runs and 1 of 110 original runs pinned to four cores; 0 of 40 each after). Antigravity steering: the held model reply was released on the interrupted terminal, which can beat `session/cancel` to the agent on either stack (the original loses it on its own Local lane in 11 of 12 runs behind a logging proxy; 0 of 72 after). Claude and Antigravity probe readers parsed a log line that was still being appended. `executor-terminal-pressure`: see 3c |
-| 3b | Golden gaps | done | A Local `executor-cli` golden depended on a literal temporary path; the title now aliases its temporary root. An `executor-shutdown` title was added without a Local golden; the golden was recorded and two declarations for unused lanes were removed. Trace coverage is now checked on the dial lanes and nightly on Local (#1124). |
-| 3c | Terminal output behind a stalled link | done | The original reads the PTY into an unbounded in-process queue ahead of its link bound, so behind a stalled link its memory grows with the output and whether it detaches the subscriber depends on timing; the native worker reads through a bounded channel and detaches. The cross-stack suite keeps the writable-burst title, sized from the host TCP buffers so delivery is exact by construction; the bound is pinned by a Rust test over a real loopback link and a PTY channel test; the difference is recorded in `known-differences.md` |
-| 3d | Fixture races found by the re-check | done | `executor-cli` on Local: the shell's trailing prompt arrives as its own frame on the Rust worker and lost to the test closing its client (fixed: the helper waits for the prompt). Antigravity steering and ledger titles on Local: a late `settings-changed` for the interactive start can land before teardown now that a barrier lengthens the run, on the original as well (8 of 10 original captures); the titles now wait for that publication, and ten strict entries gained the one frame. Antigravity ledger on the controller-dials hybrid: the test replays a held `session/cancel` that can land on the next prompt and cancel it (reproduced once in 65 runs on four cores, with the CLI's own log showing the cancel handled 2.5 ms after the second prompt started); the stopped turn's trailing output was committed as it should be. The test now discards its held cancel instead of replaying it (240 of 240 pinned runs match the unchanged golden). `delegated-start-progress`, crash title, in the gate's smoke stage: the test crashed without waiting for the parent's acknowledgment turn, losing its last six frames when that turn was slow (reproduced in 3 of 3 runs on both stacks by holding one reply; 36 of 36 after) |
-| 4 | Robustness: panic and containment audit | done | Audit at the candidate: no panic source reachable from external input or routine environment failure was found (no `unwrap`, `todo!` or `unimplemented!` in production; 265 `expect` or `assert` sites classed as invariants); the process survives a task panic; eight Medium containment gaps and two Low |
-| 4a | Robustness: independent check of the audit and of failures unwinding cannot contain | done | One High (4b). Otherwise clean by input or by reading: every recursive JSON walk at the parse limit of 3,072 levels on 2 MiB stacks, string slicing at computed offsets, indexing, time arithmetic, 104 `Drop` impls, C callbacks, 20 `unsafe` sites, allocation sized from input; 148 invariant sites read and 14 attacked with inputs. Not proven: `RefCell` re-entrancy through dynamic dispatch, wrapped integer arithmetic reaching an index, invariant sites in `garcon-runtime`, `garcon-base`, `garcon-stores`, `garcon-js` and `garcon-ledger` |
-| 4b | Robustness: Code Mode parser aborts the process on deeply nested model-supplied source | done | Found by the independent check: a recursive-descent parser with no depth limit overflowed the stack on 32,767 nested brackets within the 64 KiB limit, where the original returns null and keeps serving. Now the projection runs inline when its worst-case stack need provably fits, otherwise on a short-lived thread with a reserved stack; a thread that cannot start, or a panic, yields no projection. 132 input shapes attacked at the inline threshold on 1, 2 and 8 MiB callers in release and debug with no abort; the tests also run in the Windows job |
-| 4c | Robustness: explicit stack sizes | done | Each server binary runs its runtime on a thread with a fixed 8 MiB stack (`SERVER_STACK_BYTES`), as do the blocking pool, the task worker and the search workers; PTY threads have an explicit 2 MiB stack; Codex config overrides refuse more than 128 nested levels; the model catalog canonicalization grows its stack per level and is tested at the parse limit of 3,072 levels on a 2 MiB stack |
-| 4d | Tests that passed without executing | done | The Shell process suite looked up shells with no `PATH` and ran 19 of its 22 tests zero times; fixed, first real run 22/22, and confirmed by breaking the code under test three ways. A workspace sweep found no second vacuous suite. CI now installs every shell family and requires them; three ignored release-only tests run in CI and the gate; six tests that re-run a child by name assert that exactly one test ran; a Windows-only test runs in the Windows job |
-| 5 | Robustness: containment policy, fixes and planted-panic tests | done | The approved design (draft ADR-034) was checked against the original's catch and finally blocks and the ordering census for no added await, spawn, hop or yield, and its planted-panic tests were run with containment off, guards off and plants off. Merged: the primitive and panic hook, fatal shutdown for a dead accept loop or lease heartbeat, the task queue shutdown livelock, the request path (500 JSON on a kept-alive connection, WebSocket fault message, peer state released by a guard), the Claude provider, review scanner, metadata repair and transcript search, the shared provider layer with Pi, Amp, Factory and Shell, the Codex app-server reader and shared futures, the execution coordinator, the shared ACP runtime with Antigravity and Cursor, the link, worker CLI gateway, terminals and integration registry, and OpenCode. The independent audit switched off containment, the planted faults and every guard, one site at a time, in release builds: every new guard is pinned by a test that fails without it. Three guards the audit found untested were resolved on the evidence: one proved reachable and got its test (an abandoned ACP turn whose converter callback unwinds), and three backstops proved unreachable in a running process and were removed (the coordinator's drain re-arm and the CLI update service's two slot clears on drop) |
-| 5a | Robustness: consolidation and decision record | done | One panic-log helper (`PanicReport::log_agent`, `warn_agent`) replaces the per-crate wrappers at 27 call sites; the shared `ScopeGuard` replaces two bespoke guards; four containment APIs with no production caller are deleted; `SessionRelease` is `BrowserSessionGuard` so the guard check covers it. No test fault hook was pruned: every production plant is reached by a merged test. ADR-034 records the policy as built. One deliberate difference: when a provider logger itself panics, the report goes to stderr at error level where two call paths dropped it silently |
-| 5b | Robustness: shared futures that a panic would poison | done | A census found the `.shared()` futures in shipping code that do real work and were not contained. Fixed, each with a planted-panic test in which two concurrent waiters receive the same contained error and the next call succeeds: the Amp and Factory turn termination (a panic now fails every abort with the same error, as the original does, instead of poisoning the turn), the latest-version cache (a panicking lookup is forgotten instead of failing that key until restart), the CLI update service (a panic no longer leaves a stale error in its in-flight slot or a run marked running forever) and the ACP process exit. Three other sites only await channels or already-contained work and are left |
-| 6 | Robustness: enforce the no-panic rule mechanically | done | Clippy denies `todo!`, `unimplemented!` and `dbg!` workspace-wide, and a structural test counts each shipping crate's `unwrap`, `unwrap_err`, `expect`, `expect_err`, `panic!` and `unreachable!` outside test code against a checked-in table that must match exactly, so each added or removed site is a deliberate table change in the same commit (`workspace_structure.rs`, `PANIC_SITES`) |
-| 7 | Cleanliness review of the Rust workspace | done | Review at the candidate: four must-fix items (7a to 7d), then a follow-up simplification review whose pre-merge items are 7e and whose after-merge items are listed below |
-| 7a | `garcon-server` becomes native-only | done | The front door (proxy, shadow, fallback, about 1,900 production lines) and `GARCON_RS_CONTROLLER` are deleted; launchers, packaging, Docker, CI and the replay tooling no longer name them; replay against native shows no fallback |
-| 7b | Remove the "not ported" scaffolding | done | No path can answer `501 {"error":"not ported"}`; each former path answers as the original does and is pinned by a recorded case or oracle; `UnportedRequest` and `GARCON_RS_UNPORTED_LOG` are gone |
-| 7c | Rewrite the entry documents for a maintainer | done | `README.md` is a workspace guide, `MAP.md` is ownership and open follow-ups, `RULES.md` has no campaign procedure, no tracked file names a home-directory path |
-| 7d | Document the ordering helpers honestly | done | `microtask_hop` and `spawn_started` say which uses are contract boundaries, which are shutdown-ownership registrations and which are port-era test timing, and what new code should use instead |
-| 7e | Simplification review, pre-merge items | done | The executor's RPC server answers an unknown method with the original's text instead of "is not ported yet"; admission leases release on drop and two wrappers that only released them are deleted; the Rust Docker image stops inheriting the TypeScript image; stale comments, an always-empty fixture field and three pure re-export files are removed; the image workflow triggers on Rust changes |
-| 7f | Strict-matching review: defects and workarounds of the original that the port had copied | done | Reviewed at `63a257a68`: ten copied defects found, five other suspects cleared. Fixed before merge: the Amp thread export reads its child's output from a pipe instead of a temporary file (a workaround for a Bun pipe bug that also wrote transcripts to `TMPDIR`); `GARCON_LOG_LEVEL=constructor` and `__proto__` no longer silence logging (a prototype-chain accident); the unused `garcon_js::to_fixed` is deleted; the ledger no longer removes SQLite's busy wait while it configures a connection, so opening a chat database that is momentarily locked waits instead of failing; the ledger's failure fence asks the codec error type whether it is a domain error instead of comparing a JavaScript class name; CLI requests to a loopback controller or gateway never go through a proxy, in both CLIs (the owner's decision). Everything else the review found is under After merge, Strict matching |
-| 8 | Statically linked executor (`x86_64-unknown-linux-musl`) | done | Packaged with the `dist` profile (49.8 MB), built and smoke-tested in CI. Proven static (`file`, `ldd`, `readelf`) and runs in an empty container; worker interop in both dial directions, the terminal, files and Git worker suites, DNS, TLS with a trusted and an untrusted CA, and `PATH` resolution all pass. One difference from the glibc build is recorded: a shebang-less executable is refused with `ENOEXEC`, as the original does, where glibc falls back to `sh` |
-| 8a | Release profile for shipped artifacts | done | `dist` in `Cargo.toml`: release plus thin LTO and one codegen unit, `panic = "unwind"`, debug and strip at the release defaults (symbols kept, no line tables). Packaging, the static executor, the Docker Rust stage and the benchmark driver build or read it; the gate, CI tests and source launches stay on release; the CI `rust-dist` job runs the smoke stage and both replays against the `dist` binaries, built with the packaging script's own `--bin` selection. Chosen from `BENCHMARKS.md` (Release Profiles): server 132 to 88 MiB, idle memory 14% lower, mixed throughput; fat LTO rejected for 9% slower streaming and a 5.5 GiB link |
-| 9 | Release test kit | done | #1075: the runbook was exercised at `63a257a68` against the standalone controller, combined controller and executor, and remote static executor in both dial directions, including refusal of an older workspace. The rebuilt kit at `c277a2084` passed packaging smoke. At `e3d5fed17` all four bundle binaries and the static executor are byte-identical; only three of 506 bundled files differ, all generated web version stamps. The runbook was not repeated against the rebuild. |
-| 10 | Separate release sign-off | deferred | #1075 merged on the recorded gate and CI evidence. No separate manual pass is recorded; the merge is not evidence that it ran. |
-| 11 | Windows test stability | done | `tlv5_obs_01_test_09` gained a child-process watchdog. #1121 separates fixture I/O from the scheduled-prompt stop/drain deadline; #1123 adds the Windows project-path tests and bounds re-executed ledger and provider-store tests. Windows packaging and residual test coverage are separate follow-ups below. |
-| 12 | Refresh `BENCHMARKS.md` and the PR description from the re-run at the candidate | done | Both stacks measured in one session at `5310f858e`; a second collector confirmed the turn rows and isolated the streaming gap |
-| 13 | Make the Rust server the default | done | #1075, Linux. No selector: Garcon runs as native binaries (`cargo run --release -p garcon-server` from the repository root, or the packaged binaries) and needs no Bun at run time. The original starts only through the explicit `:original` scripts. Releases ship the Linux x64 bundle (four binaries, web build, `SHA256SUMS`) and the static musl executor. The Docker default is native without Bun or `node_modules`, with arm64 cross-compiled. The bundle and Docker smokes cover startup without Bun on `PATH`. `--help` on each native binary names that binary. |
-| 13a | Platform coverage of the Rust default | done for Linux | Decided by the owner: Linux x64 release assets are the Rust bundle (binaries, web build, checksums) plus the static executor; no Windows asset ships until the Rust Windows build exists; macOS out of scope as before. The arm64 Docker image's binaries are cross-compiled, and the image is smoke-tested on a native arm64 runner; the suites, replays and evidence runs are x86-64 only. Windows artifacts are the first item under After merge, Platforms |
-| 14 | Restructure the repository | done | #1075 separated the workspaces without changing the wire contract. #1121 repaired the config oracle after #1117; #1122 and #1124 added continuous verification of corpus replay and layout. `00b7ba527` restored the root workspace, and `573be32c2` renamed the shared TypeScript contract package. |
-| 14a | Remove compile-time dependencies of Rust on TypeScript directories | done | `codex-model-catalog.json` lives in `garcon-agent-codex` and the TypeScript side reads it from there; no other production include, build input or runtime path reaches `server/`, `server-agents/` or `cli/`. The Rust binaries need neither Bun nor Node at run time |
-| 14b | Make the history-walking checks path-aware | done | `scripts/protocol-review-gate.ts` and `scripts/test-debt-gate.ts` resolve a file at whichever layout path it has in each commit, treat a pure move as unchanged, and refuse a tree that holds a moved root at both layouts. Three review rounds closed four ways to slip a wire change or an untyped test past them; per-commit decisions match the previous gate on all 2,445 commits against main, and the protocol gate is about three times faster |
-| 14c | Move verification tooling and data | done | The harness, scenario goldens and evidence are in `parity/`; unit cases and manifests stay with their owning crates. Layout and oracle inputs are checked (#1124, `717307361`). |
-| 14d | Move the Cargo workspace and crates | done | Manifest and lock file at the root, crates in `crates/` (`00b7ba527`). `native/src-tauri` is still its own workspace; the move did not edit the checksummed `cases.jsonl` files. |
-| 14e | Move the TypeScript server, providers and CLI | done | The reference workspaces are under `legacy/` (`00b7ba527`). The shared TypeScript package is now in `contract/` (`573be32c2`); `web/`, `integration-tests/` and `native/` remain at the root. |
-| 14f | Update documentation, workflows and oracles to the new layout | done | #1121 fixed the root-anchored `web/build` lookup; #1122 replays every original unit corpus in CI. The layout and oracle-anchor checks from #1124 now cover the restored root layout and broken relative Markdown links (`717307361`, `573be32c2`). |
-| 14g | Final 12-cell evidence run and census on the restructured tree | partial | #1075: the final matrix ran twice; lift not demonstrated. All twelve measured cells completed, but the matrix at `9592ad775b14d1733ac9e57ebde52d16a2f43df0` was not clean. The same-SHA original-side census matched 2,142 of 2,151 strict lane/title goldens, with nine unmatched, zero stale and exit 1. The run at `c277a2084` exposed a test proxy that held only the first chunk per direction and an original worker dropping a shell's startup output; both were fixed in `9592ad775`. That revision differed in seven classes, classified in the [evidence report](../../parity/evidence/9592ad775b14d1733ac9e57ebde52d16a2f43df0/README.md); none was a Rust behavior defect. Fixes after the measured revision, including the targeted publication waits in #1124, do not establish a lift. |
-| 15 | Final gate and merge | done | #1075 squash-merged as `e4e474bde`; its tree is identical to `c273e33a1` (43 checks passed, 8 release-only jobs skipped). The full gate passed for the released code and tests. Both replays matched 13,414 cases and 129 snapshots. Three full evidence runs found no Rust behavior defect, but none demonstrated a clean twelve-cell lift. |
+[ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+unlocks an estimated 5,100 to 6,300 lines of cleanup. Keep observable wire
+and disk contracts and change independently tested behavior explicitly.
 
-The baseline (item 2) and final runs (14g) are evidence for their recorded
-revisions. The later three-lane checks below do not replace the twelve-cell
-acceptance rule.
+- Replace `garcon_js::timer_delay` and its JavaScript 32-bit and NaN
+  `setTimeout` clamping with typed `Duration`s at the nine production callers.
+  Drop Bun's four-second HTTP idle-timer rounding.
+- Remove the roughly 25 to 30 `microtask_hop`s that only match port-era
+  scheduler timing. Use held barriers to prove ADR-033 order and shutdown
+  ownership still hold.
+- Remove `model_catalog_cache.rs`'s `__proto__` stripping and ICU ETag sorting.
+  Simplify `Opaque` integer-key ordering where no consumer requires it.
+- Replace hard-coded JavaScript engine diagnostics with native errors where
+  the public contract permits it; remove the unused `Failure::SyntaxError`
+  and its stack parser.
+- Replace byte-level lone-surrogate rewriting and the second parse with
+  one documented boundary policy. Move ISO-only callers off the 512-line
+  JavaScript date parser and use ordinary ordering where sorting is not
+  human-facing.
+- Remove stale `//! Ports ...` comments and about 585 lines of dead
+  unmanaged `garcon-ledger` branches. Consolidate remaining controller startup
+  `#[cfg(test)]` hooks and `NEXT_TEST_OPTIONS` thread-locals behind explicit
+  test setup.
+- Keep `garcon-base` together: shared primitives and common errors do not
+  form independent product roles, and splitting them would add crate edges
+  for the same consumers. Keep `garcon-contract` flat: shared wire
+  vocabulary is one owner, and moving files behind re-exports would churn
+  imports and fixture paths without improving the dependency graph.
 
-## After merge
+## Platforms and Profile-Guided Performance
 
-Follow-ups to the port. Completed changes and their remaining limits are
-recorded alongside open work.
-
-### Performance
-
-Measured against the original at the candidate; see [`BENCHMARKS.md`](BENCHMARKS.md).
-
-| Item | Gap | Cause | Plan |
-| --- | --- | --- | --- |
-| Reload of a 10,000-row chat | about 24% slower | The replacement rows are scanned a second time before the reply | Reuse the rows validated during staging for the preview fold; changes when the Reload reply is sent relative to other frames, so it needs new captures on all three lanes |
-| Fork of a 10,000-row chat | about 13% slower | Row decoding builds a normalized tree and then typed rows | Single-pass decode |
-| Broadcast fan-out to 64 subscribers | about 27% lower throughput | A streaming compressor per peer; the original shares a stateless one | Shared compression for identical frames |
-| 2 MiB file read through a remote worker | about 15% lower throughput | On the native controller's side of the link: the original controller with the Rust worker is the fastest pairing | Profile the controller's bulk receive and HTTP reply path |
-| Git comparison snapshot with more than 100 changed files | about 2x slower | Per-file path resolution | Resolve per directory or by file descriptor |
-| Streaming turn of 3,000 deltas sent in one unpaced burst | 12% lower turns/s on a fresh chat, 26% on an existing one (4.6 ms median per turn); the published benchmark row shows 2% because its samples follow many chat starts | Server-sent-event decoding on the main thread | Coalesce reads and decode in batches. A real provider paces its deltas, so this is a few milliseconds on a turn that lasts seconds |
-| Transcript page at 16 clients; chat list of 1,000 chats at one client; fan-out to 1 and 16 subscribers | 10 to 16% lower throughput, with lower p99 on native for paging | Not profiled | Profile after the larger items |
-| Link-time optimization moves single rows by 6 to 9% in either direction | Thin: one-chat turns 6% slower, 1,000-chat list 7% faster. Fat: streaming 9% slower | Not known. Candidates: little to gain where time is in syscalls, SQLite and the allocator; code layout; over-inlining of the event decoder | Compare instructions and cycles per turn across the three binaries with hardware counters, then a symbol-level diff |
-
-### Verification instrument
-
-What remains to demonstrate a lift, and what the current checks cover.
-
-- Startup-preferences observer, partial (#1124). Several strict fixtures now wait for the exact settings or display-name publication they caused before closing the socket. Interactive start still carries no settings revision and either stack can publish after the reply; the traced client does not have a default observation for all such starts. Add that only where the expected publication can be identified without confusing concurrent writers, refused starts or starts with no socket.
-- Full lift evidence, open. The later strict server comparison with restart groups found no unexpected assertion or trace difference across three lanes and matched all 2,159 strict trace entries (#1123 and #1124). That is not a new twelve-cell run with a same-revision census.
-- A general search-progress rule. The allowance covers three declared entries. A general rule cannot filter only the received side, because a golden that itself records progress frames would then fail against an identical capture. A general rule must preserve every recorded progress frame and its order.
-- Reconnect and delayed-steer fixtures, done (#1102 and #1100, shipped in #1123). The queue-reconnect and RPC-continuity fixtures no longer rely on a time margin; the Antigravity delayed-steer probe runs under the supervised pipeline. The lost bulk-save acknowledgement also has a native counterpart.
-- Worker replacement, covered (#1107, shipped in #1123). A revision-checked save committed before worker death reports an unknown outcome without replay to the replacement. A same-worker reconnect recovers the original reply. The replacement fixture establishes controller-local loss before releasing the worker leg.
-- Bulk reconnect, open. Three cuts in `executor-bulk-reconnect` (partial request, lost reply, lost acknowledgement) drop both legs at once. Six dial-lane declarations exclude `bulk.lastError.message`. Use one-sided barriers as in the worker-replacement test, then confirm strict captures against the original at each cut before retiring the six declarations.
-- Codex concurrent steering, fixture corrected (#1124). Both preliminary view reads finish before dispatch. The assertion follows request identity and ledger-to-origin-to-model order in either committed order. A server-side reversal is still valid; keep one strict recording (one reversal in 20 original runs before the fixture fix, none in 40 after). Do not add a second expected order without evidence that it is needed.
-- Local trace coverage, done (#1124). The nightly strict Local job captures both stacks, includes restart groups and checks completion and launch roles. The eight remote server legs already enforce trace coverage; a nightly pass does not supply the other cells of a lift.
-- Original unit replay and layout checks, done (#1122 and #1124). CI replays 433 corpora (64,674 cases at the change) without a path filter and rejects missing, empty or mismatching corpora. Layout checks reject retired roots and misplaced oracle and fixture operands; the moved config oracle uses the root-anchored `web/build` helper (#1121).
-- CI fixture fixes, done (#1121). The Linux desktop smoke waits for the X display; the scheduled-prompt Chromium test holds the preamble request and selects the conflict status by role and text; the Windows scheduled-prompt drain test bounds setup separately.
-- Ledger growth failure, partially covered (#1090, shipped in #1123). A real SQLite page-growth refusal during transcript append exercises rollback, the write fence and recovery. A volume filling during fsync or checkpoint is not covered by that test.
-- The scripted Codex Git guard is environment-based: a child that cleared its environment would bypass the transport allowlist and its audit. None does today.
-- The three Claude child-start titles are still declared unstable on the dial lanes; with the barrier they took the steered branch in 9 of 9 runs per lane and stack, so the declarations can be retired after repeated captures.
-- On Linux, fixture teardown now fails tests on a Rust-side stray after graceful shutdown by default (`e4f06df28a`). `GARCON_TEST_FAIL_ON_STRAYS=0` disables failure, not reporting or reaping. Original-side strays and those possibly left by an intentional crash are still report-only. Decide whether to fail on the original side too.
-- At `e4e474bde`, removing any one of 236 accepted differences reproduced its recorded difference and no other: 45 scenario entries, 25 suite-trace entries across 53 lane placements and 166 unit approvals. This is not a continuous check or a count of today's registries. Repeat the audit when they change materially.
-- The unit recorder treats `--help` after `unit record` as an invalid module operand and exits 1. Print command usage and exit 0.
-- The [ticket streamed-body wire oracle](../../crates/garcon-http/tests/oracles/ticket-streamed-body.ts) still binds the wildcard address. Bind test listeners to `127.0.0.1`.
-- A reference scheduled-prompt test uses `process.cwd()` as its new-chat project, assuming the checkout is under the default allowed project base. Give the fixture its own project base so an external checkout does not fail with `PROJECT_PATH_OUTSIDE_BASE`.
-
-### Platforms
-
-- Windows x64 release artifacts (item 13a), about one day. A `windows-latest`
-  job in `build-exe.yml` builds `garcon-controller`, `garcon-executor` and
-  `garcon-cli` with `--profile dist` through rustup, and `garcon-server` if it
-  builds there (unproven: the Windows smoke builds only the controller and
-  executor). It packages them with `web/build` and `SHA256SUMS` as
-  `garcon-v<version>-windows-x64.zip` and runs the bundle smoke made
-  `.exe`-aware: checksums are already computed in JavaScript, `bun.exe`
-  directories are dropped from `PATH`, and the PTY smoke already runs on
-  Windows. `release-assets.js` and its tests gain the input, and the README's
-  Windows recipe points at the bundle. The time goes into CI iterations of a
-  cold Windows `dist` LTO build, likely 30 to 45 minutes each. Risks: the
-  combined server on Windows, and LTO link memory on a 16 GB runner.
-
-- On the Windows smoke runner a whole controller shutdown after a stalled producer recovery takes more than 6 s where Linux takes 3.01 s. The test that exposed it (`stalled_handoff::shutdown_disposes_local_when_producer_recovery_stalls`) bounded the whole shutdown by twice one phase timeout, although the phases after the background drain have their own allowances and admitted writes must be settled (ADR-022); holding a later metadata or registry write on Linux reproduces the same outcome with a correct shutdown. The test now advances only the drain deadline and prints phase timings (`61422b43f`). With it, both Windows runs pass and show the rest of the shutdown taking 0.27 to 0.33 s after the drain deadline (chat surface closed by 0.17 s, listener stopped by 0.33 s), so the six seconds were not spent in a later phase: under the full parallel test run on that runner, the real three-second drain wait itself returned late. What delays it there (timer latency, or blocking work on the controller's thread such as the workspace lease heartbeat's file operations) is not known and should be measured before shipping a Windows build.
-- Slow transcript ledger open, partly addressed (#1094). An open taking at least 250 ms logs the SQLite and filesystem phase timings without chat identity, path or contents; fast opens log nothing. The Windows smoke exposes these logs (#1121). The instrumentation does not explain the observed 4.6 s Windows stall or the late shutdown timer above.
-- Windows environment lookup. The native controller snapshots exact-name UTF-8 keys and values, dropping non-Unicode entries; the native worker matches names ASCII-case-insensitively, takes the last match and converts values lossily. Decide on one lookup policy before changing either.
-- Unavailable OS home. Without an explicit or environment config directory the native controller can fall back to `.garcon` in the current directory; the native worker refuses when it cannot determine home. Decide whether the controller should also refuse.
-
-### Code
-
-- Controller storage, done (#1197, #1198, #1203, #1204 and #1208). Bounded-synchronous storage per [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage): `tickets.sqlite` and pull-request reviews run on FIFO worker threads; the managed per-chat ledger (`TranscriptLedgerStore::new_managed`) is the production default, with cold open, idle eviction, close, deletion, the handoff `FULL` checkpoint and background `PASSIVE` checkpoints off the loop, all four transcript scans bounded, `busy_timeout = 0` and `wal_autocheckpoint = 0` on the warm writer, and every reader and writer physically joined before the workspace lease is released. [EVENT-LOOP.md](EVENT-LOOP.md) is the maintainer guide. The limits that remain are the residuals ADR-035 accepts.
-- Second ordering pass: 84 sites that exist only to reproduce the original's
-  scheduling are caught by tests and removable. Analysis is recorded with the
-  port's research notes.
-- Transcript-search count readback, done in native (`90664e6fbc`). A failed read keeps the last published counts and retries with backoff to 30 s, coalescing further notes. Indexer admission can refresh immediately after restart. The original attempts only one retry; the difference is recorded.
-- Provider process trees, partial (#1099, `a3b5e3af28`; OpenCode `215f36e947`; shared reaper `92b978d8d5`). Native Unix Codex and OpenCode signal the rest of the owned group before reaping its leader, including cooperative stop and spontaneous exit. The Codex guard also covers unwind. Controlled-child tests pin group ownership. Same-group helpers intended to survive can be killed; other process groups, detached helpers and interactive PTYs are outside the sweep. Windows and the original are unchanged. Follow up with Windows Job Object ownership, equivalent tests before enabling the sweep for other providers, and pre-reap group identity for Shell escalation.
-- Shutdown signals, done on native Unix (#1096, `d1a386b82d`). SIGHUP and SIGQUIT take the orderly shutdown path for the controller and worker. SIGKILL and process aborts (for example, double panic or stack overflow) cannot drain and can leave children and stale runtime metadata. Parent-death hooks remain out of scope.
-- Interrupted staged Git blob reads, done (`188f4dd4f6`). Timeout or cancellation discards partial bytes and terminates the owned process group without draining stdout. This keeps the binary fallback for an optional probe but does not classify an interrupted partial result.
-- Worker project base. With no `--project-base-dir`, the native worker resolves a nonempty supplied Unix `HOME` from its current directory; the original worker options helper uses the ambient home even when given another environment snapshot. Decide which source the helper should use.
-- Between two consecutive handled producer frames (rows, run-ended) the link reader yields to the event loop, which lets timer- and I/O-woken work run where the original drains only queued microtasks. Recorded under the ADR-033 entry of `parity/known-differences.md`; revisit with the second ordering pass.
-- The original's Codex login PTY installs its listeners one microtask after spawn, the defect fixed for terminals in `35cbd3352` (`legacy/server-agents/codex/src/index.ts`); legacy only.
-- From the cleanliness review, should-fix soon after the merge:
-  - About 650 lines of test-only hooks (`#[cfg(test)]` thread-locals and fields) inside production modules, heaviest in the controller's chat-surface startup.
-  - Crates with more than one responsibility: `garcon-execution` (chat orchestration and the remote executor client), `garcon-base` (runtime primitives and domain errors), `garcon-contract` (155 flat files mixing wire types and parsers).
-  - Duplication across provider crates that belongs in `garcon-agents-common`, including history loaders and tool-use converters. Cursor and Antigravity already delegate ACP start/resume, binding publication and seed receipts to `AcpExecution`. Leave their remaining provider-specific setup separate: the five-file comparison estimated 1,877 to 1,836 lines, with more indirection.
-  - Public surface wider than its users: about half of the top-level public modules are used only by their own crate's tests.
-  - Split the remaining production files over 1,500 lines where responsibilities can be separated without moving an ordering boundary.
-  - Wording that only makes sense during the port (the `//! Ports ...` headers, "the original" in comments) and the JavaScript error strings kept for byte-exact replay, once the TypeScript server is no longer the reference. Expected steady state is roughly 285k to 295k production lines.
-- Provider children whose exit the operating system does not confirm at
-  shutdown are reported, not awaited (ADR-022). Revisit if it is ever observed.
-- Re-executed tests share a child-process watchdog; #1123 extended it to ledger and provider-store tests. The Windows smoke does not run every binary that uses it. Extend native Windows execution coverage before relying on the remaining tests there.
-- Remaining simplifications: narrow the public modules used only by their own tests and split the remaining production files over 1,500 lines. The pre-merge count was 186 test-only public modules. Two single-implementation traits were removed before the merge; `ChatExecutionCommands` is an API boundary and stays.
-- Provider simplifications, done (#1125). Amp and Factory share subprocess reaping, reader cleanup and termination containment (#1097, `2039a51678`); their runner files are 1,279 and 1,300 lines. OpenCode's private JavaScript helper module is gone; shared value semantics live in `garcon-js` (#1105).
-- Other simplifications, done (#1125). An absent Local executor is represented without a runtime stub, and startup test gates are per controller (#1111 and its follow-up). Unused generic helpers are deleted (#1113). Common diagnostic abort/timeout checks are shared (#1115), as are executor socket validation and typed RPC error ownership (#1118).
-- Indexing and string slicing, audited at `e4e474bde`. No failure on real input was found in the shipping paths covered. String slices: 214 sites, 175 proven locally, 38 by an enforced rule, and one in recording tooling, fixed in #1119. Array and slice indexing: 244 of 357 sites on external-input paths covered, none can fail; 113 internal sites not classified. JSON value indexing: 322 reads (null on miss) and 104 mutable keyed accesses, none on a receiver that outside data can make a non-object. Six map lookups cannot miss. About 145 sites depend on a rule enforced elsewhere; consider a lint with per-site allowances naming the rule.
-- A check that forbids an uncontained `.shared()` future was measured and not added: 44 sites in shipping code, of which 25 only await a channel or a ready value and would each need a table entry. The sites that do real work are contained (see item 5b).
-- The Lightpanda pin stays at 0.3.5: on 1.0.6 the same 47 end-to-end tests fail on both stacks (wait timeouts, new resource-load console errors, layout changes), so moving it means porting the suite. The download now retries and falls back to the project's image pinned by digest. The repository's Actions caches total 10.39 GiB against a 10 GB limit, so entries are evicted by size.
-- CLI paths, open. The bundled control preamble still names a pre-move CLI fallback. The original server's usage banner still prints `bun server/main.ts [options]`, but the entry point is `legacy/server/main.ts`. The config parity test compares only the options section. Update the bundled strings and their pinned recordings together, and correct the original usage banner.
-- The release build still needs Bun for packaging and the smokes (`rust-packaging.js`, `build-exe.js`, the bundle and Docker smokes, release bookkeeping). Replacing the first two with a Rust `xtask` is about half a day; the web build stays on Bun.
-- Two hops in `garcon-chats` (`agent_child_turn_replies.rs`) reproduce lock-await timing and have no holding test; they belong to the second ordering pass.
-- A static executor for `aarch64`: the same build shape as item 8, with its own toolchain and smoke run.
-- Launches on glibc run executable text without a shebang through `sh` (the standard library falls back as `execvp` does), where the original and the static build refuse with `ENOEXEC`. Recorded as a known difference; align the glibc build with the original.
-- The gate's Windows stage is Clippy for the Windows target with warnings denied. CI's Windows smoke builds the controller and executor and runs a selected set of their and other crates' tests, not the workspace suite or the release bundle.
-- On the dial lanes the original hands `session/cancel` to the agent 3 to 21 ms before the client sees the interrupted terminal; the Rust stack does it within about 9 ms either side. Both are allowed, and the fixture no longer depends on it; measure the abort dispatch across the link if a tighter margin is wanted.
-- `garcon-cli` help lists `--no-tls` only under connection updates although `executor create` accepts it, as in the original.
-
-### Strict matching
-
-From the review at `63a257a68` of where the port matches the original more strictly than anyone can observe, or copies a defect. Preserve what a client can observe or a caller reads; change an intentional comparison or behavior explicitly rather than treating all reference details as constraints.
-
-Copied defects fixed:
-
-- #1089 (`a2e5232afd`): native rejects a JSON `null` body with nonretryable 400 `VALIDATION_FAILED` on `POST /api/v1/chats/read`, `PUT /api/v1/app/saved-searches/reorder`, `POST /api/v1/chats/share` and `POST /api/v1/chats/title/generate`. Absolute-form HTTP(S) uses the request target's authority (difference pending owner review). Telegram recipient resolution cancels its long poll on disconnect before persistence is admitted; an admitted write still settles.
-- HTTP Host validation (`e7f2d12852`): duplicate or malformed Host is rejected before native route dispatch. The original listener's different behavior is recorded; valid absolute-form targets still use their own authority.
-
-Copied defects to fix:
-
-- `garcon_js::timer_delay` turns a delay above 2,147,483,647 ms, `NaN` or infinity into 1 ms, as `setTimeout` does; nine production files call it. Replace it with typed durations.
-- The model catalog ETag strips an own `__proto__` key and sorts with the ICU collator to reproduce the original's hash (`garcon-execution/src/model_catalog_cache.rs`).
-- An unsolicited HTTP 101 on a CLI request is reported as `UnrequestedUpgrade` by Bun fetch; the native client exposes status 101 without upgrading. Decide whether the native client should classify it as unconfirmed, as for a redirect. No recorded case pins this.
-
-Checked and kept as the original has it:
-
-- The ticket and pull-request review stores keep a zero SQLite busy timeout. Each database has exactly one connection in a running system, opened once under the controller's exclusive workspace lease. In native, each connection belongs to a dedicated FIFO thread joined before lease release. The CLI and executors reach the stores through controller HTTP and never open them. A live backup through the backup API or `VACUUM INTO` only reads, which does not block that connection's writes under WAL, so only an unsupported outside writer can cause `SQLITE_BUSY`, and that fences the store until restart on both stacks.
-- The rate limiter refreshing an address's position on a rejected attempt, the Shell native store's zero busy timeout, and three places where the port had already declined to copy the original (bounded terminal output, the existing fork target, the Codex startup writer).
-
-Verification changes and remaining constraints:
-
-- Unit-case outcome and order checks, done (#1124). New recordings distinguish returned errors from thrown errors and compare relative order of common object keys. The recorder rejects an expectation that would not replay its own samples. Replay still checks recorded diagnostic names and text and rejects a stale native approval; explicit legacy order exceptions remain.
-- Unit-case comparison relaxation, open (#1103 is not in this tree). Keep order and rejection diagnostics exact by default. Relax specific fields or subtrees only where their consumers cannot observe the difference; preserve recorded domain fields, acceptance versus rejection, arrays, serialized bytes, digests, wildcard controls and exact approvals.
-- Legacy outcomes, open. At the outcome census, 10,749 top-level legacy error outcomes in 139 of 433 corpora and 4 approval values had no returned/thrown marker. Backfilling requires recording from the original, updating manifests and checksums, and correcting any native adapter that encodes a throw as a return.
-- HTTP framing comparison, done (#1124). A raw HEAD request on a closing connection verifies that no body bytes arrive and checks the framing; recorded representation headers stay exact. For single-part GET 206, length is optional but must validate when supplied; bytes, range and type still match. For empty non-HEAD 431, missing and zero lengths are equivalent without relaxing status or body. Sixteen empty 431 length approvals were removed; two HEAD 431 length approvals remain. `Content-Disposition` and literal ETag comparisons were not relaxed.
-- The on-disk snapshot still compares SQLite JSON columns as strings. The original strict-matching inventory counted 52 lone-surrogate replacements among 70 known differences.
-- Next: simplify crate internals one at a time. Preserve exact wire and disk bytes, public diagnostics and failure fields read by callers. Re-evaluate each separately pinned behavior before removing it.
-
-Code those checks force, removable afterwards (estimated 5,100 to 6,300 production lines, 1.6% to 2.0%, spread across more than 25 crates):
-
-- Key order: the JavaScript key ordering inside `Opaque` and `serde_json`'s `preserve_order`, `ScheduledPrompt.from_definition`, the `original` fields on `TranscriptSearchStatusMessage` and `ExecutorListingEntry`, and log fields sorted in array-index order (`scoped_agent_logger.rs`).
-- Error text: about 35 hard-coded JavaScript engine messages across 13 crates at the strict-matching review (one embeds a five-line TypeScript expression in [Cursor's ACP model config](../../crates/garcon-agent-cursor/src/cursor_acp_model_config.rs)); `Failure::SyntaxError` and its stack parser, which no production code constructs; diagnostic names and most of the Node errno table. #1115 shares general abort and timeout name checks but retains specialized checks where changing them could affect retries and fallbacks.
-- Abort and timeout classification, open. Pi model discovery checks a concrete `NamedError` named `TimeoutError`. The shared provider `ModelCatalog` checks `LockAborted` or a concrete `NamedError` named `AbortError`. Both can miss a name carried only by `SharedDiagnosticError`, where the reference checks the thrown error's name. `AgentCatalogService` checks the name on a direct diagnostic and recognizes the wrapped name through `is_abort_error` in its other branch. Ledger adoption accepts any error named `AbortError`, where the original requires a DOMException. Decide separately whether to align the differing checks.
-- Lone surrogates: the byte-level JSON rewriter, the second parse and the raw-prompt plumbing across 17 callers, about 550 to 650 lines. Reject or replace uniformly at the boundary instead.
-- `garcon-js`: the 512-line JavaScript date parser, where 41 of 44 callers parse only ISO-8601; the pinned ICU collator (`icu_collator = "=2.3.0"`), used mostly to sort UUIDs, ASCII identifiers, header names and timestamps; and `trim`, `math_round`, `utf16`, `path::native` and `Number` on call sites with no JavaScript-facing contract. `Clock` and `OptionalNullable` stay and move out of the crate.
-- Bun HTTP quirks in `garcon-http`: the 4-second idle-timer rounding and the `HEAD`, range and file-header shapes.
-- Per-crate JavaScript shims: `noise_ws::TypeError`, `acp/json_values.rs`, and `acp/timers.rs`. Preserve ACP timer admission and test sub-millisecond and over-limit timeouts before consolidating with `timer_delay`.
-- Ordering: about 25 to 30 of the 72 `microtask_hop` sites reproduce scheduler timing only; they belong to the second ordering pass listed under Code.
-
-### Repository
-
-- Remove `legacy/` and the comparison tooling that needs it, once the original
-  is no longer wanted as a reference.
-- Recorded data was about 85% of #1075 by line count (trace goldens about
-  3.0M lines, recorded cases and corpora about 0.8M). Decide whether it stays
-  in the tree, moves to a separate repository or artifact store, or is trimmed
-  to regression baselines for the Rust server alone.
-- [`AGENTS.md`](../../AGENTS.md) server ownership and event-loop guidance,
-  done. Guidance for shipped behavior names its Rust owners under `crates/`
-  first, with a `Rust Server Development` section for the loop, storage,
-  teardown and verification rules. The TypeScript reference paths stay where
-  the instructions concern parity, the shared browser contracts and the
-  review gates.
-
-### Owner decisions
-
-The open product decisions are in
-[the ownership map](MAP.md#decisions-waiting-on-the-user), including
-the review of known differences. Older workspace formats are refused as
-decided in ADR-014; current-format adoption is covered, not the pre-V5
-bootstrap.
-
-## Decisions taken
-
-These decisions stand unless the repository owner revises them.
-
-| Decision | Where recorded |
-| --- | --- |
-| Native must match the original in per-chat, per-socket order a client relies on, in what a response or frame claims, and in anything that loses or changes data; it need not match cross-chat interleaving, which concurrent request wins a lock, or a late but delivered broadcast | ADR-033 |
-| After shutdown returns, no task writes, publishes or starts a process, except a child whose exit the operating system would not confirm, which is reported | ADR-022 |
-| A strict golden counts as verified when the original side of the evidence run matches it on its lane; goldens are not re-recorded only to attach a launch proof | `parity/README.md` |
-| CLI requests to a loopback controller or gateway never use a proxy, in both CLIs (2026-12-02) | `docs/cli.md` |
-| Fixes to copied defects retain a regression test and a recorded disposition for any client-visible difference | ADR-028; After merge, Strict matching |
-| Comparator tolerances, each audited by mutation with no leniency found: Pi compaction token counts within 64 with the same sign; a second terminal for a turn that already has one is dropped on original captures only; an unchanged processing re-publication is dropped only immediately after chat deletion; long strings stored as digest and length | `parity/README.md` |
-| Fixture and comparator fixes made after a measured revision do not retroactively demonstrate a twelve-cell lift | `parity/evidence/9592ad775b14d1733ac9e57ebde52d16a2f43df0/README.md` |
-| A reproduced fixture race is fixed in the fixture by a barrier on observable state, not declared; a declaration is used only for a class both stacks produce validly, as narrowly as the evidence supports (2026-12-02) | `parity/search-rebuild-progress.json`, `parity/trace-unstable.json` |
-| A defect of the original that makes the reference unreliable is fixed in `legacy/` at its cause when a unit test can force it (the worker's PTY listener ordering, `35cbd3352`) | `parity/evidence/9592ad775b14d1733ac9e57ebde52d16a2f43df0/README.md` |
-| A rejected start that reuses a chat ID publishes the committed terminal | `parity/known-differences.md` |
-| Codex steer timing is a known difference | `parity/known-differences.md` |
-| Evidence acceptance wording for rows that launch no changed role, for native captures rejected on declared original-only titles, and for original-only titles without a native trace | `parity/evidence/<sha>/README.md` of the run |
-| The Chromium cell's runner exit of 1 is accepted when its only cause is the 12 browser-only files that have no native counterpart | same |
-| Performance is not a reason against the Rust server: turns, settings, startup and memory are better than the original at the candidate; the remaining gaps are listed above and deferred | `BENCHMARKS.md` |
-| The shipped profile is thin LTO with one codegen unit; unwinding stays on because task-level panic containment depends on it | item 8a |
-| Every contained-panic log line carries `error`, `location` and `backtrace`, then the site's context fields; a contained panic is logged at error level even where the original logged a listener's throw at warn | ADR-034 |
-| Panic-containment backstops do not replace cooperative close paths (terminate and wait, cancel, drain) | ADR-034 |
-| Native's redial schedule is not changed to imitate the original's 1 ms timer clamp; the test that raced it is made deterministic | item 3a |
-| The three simultaneous bulk cuts in `executor-bulk-reconnect` do not compare the bulk-loss error message on the dial lanes: either side can detect loss first | `parity/trace-unstable.json` |
-| Code Mode: native projects every program up to the size limit where the original gives up at a depth that depends on its JIT state; a regular expression with more than 4,096 brackets is not projected; Codex config overrides nested more than 128 levels are refused | `parity/known-differences.md` |
-| The Cargo workspace, `crates/`, `parity/`, `legacy/` and `contract/` are at the repository root with `web/`, `integration-tests/` and `native/` | `00b7ba527`, `573be32c2` |
+- Package and smoke-test a Windows x64 `dist` bundle, including combined
+  `garcon-server`. Expand the Windows native test selection, investigate the
+  observed shutdown over six seconds and 4.6-second cold ledger open, and
+  use Job Objects to clean up owned provider process trees.
+- Unify controller and worker Windows environment lookup to use ASCII
+  case-insensitive keys, and refuse missing HOME consistently when no
+  explicit configuration directory is available.
+- Package and smoke-test a static Linux `aarch64` musl executor.
+- Extend Unix provider process-group cleanup beyond Codex and OpenCode with
+  owned-child tests. Resolve the worker's `HOME` and `--project-base-dir`
+  consistently from its execution environment.
+- Re-baseline [BENCHMARKS.md](BENCHMARKS.md) on `dist` binaries with
+  [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage)
+  managed storage. Profile before pursuing a single-pass preview fold on
+  10,000-row Reload, single-pass decode on 10,000-row Fork, shared WebSocket
+  frame compression at 64 subscribers, or parent-handle resolution for Git
+  comparisons with more than 100 files.

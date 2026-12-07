@@ -84,7 +84,6 @@ fn cli_runtime_paths_cases_match() {
             "/tests/cases/common/cli-runtime-paths"
         ),
         NativeRetirements {
-            sha256: "9f7914852c17d20c6d987ce39ade084be33e920d7256681d555dbdad81899570",
             cases: &[("cliGatewayRuntimeFile", 0..=0), ("cliRuntimeFile", 0..=3)],
         },
         |function, args| {
@@ -179,7 +178,6 @@ fn server_runtime_contract_cases_match() {
             "/tests/cases/common/server-runtime"
         ),
         NativeRetirements {
-            sha256: "106ce80ccb390ea0621b27d87d943719d0ccfbeefefdd137f516403345bc6d7d",
             cases: &[
                 ("parseServerRuntimeDescriptor", 0..=68),
                 ("parseCliRuntimeDescriptor", 0..=2),

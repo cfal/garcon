@@ -41,38 +41,24 @@ check the role split and other architectural constraints.
 
 | Evidence | Where to find it | What it establishes |
 | --- | --- | --- |
-| Unit tests and recorded calls | Crate-local tests, `tests/cases/` and `tests/unit-coverage.md` | Typed results, errors, format and local invariants for the tested inputs. The coverage tables link reference titles to evidence or name gaps. |
-| Public scenarios | [Scenario definitions](../../parity/scenarios/), [goldens](../../parity/golden/) and [parity CLI](../../parity/cli.ts) | HTTP status, contract headers, bodies, WebSocket exchanges and durable snapshots for the recorded scenarios. |
-| Shared integrations | [Server and browser suites](../../integration-tests/tests/), [suite runner](README.md#test-and-verify) | Assertion outcomes and launch evidence for the roles exercised, on Local and both executor dial directions where applicable. |
-| Provider compatibility | [SACS](../../integration-tests/tests/sacs/) and scripted provider suites | Shared capabilities and provider behavior using deterministic fixtures; not a claim about every live provider or model. |
-| Strict traces | [Lane goldens](../../parity/suite-traces/), [provenance guide](../../parity/README.md), [unstable original registry](../../parity/trace-unstable.json), [search rebuild progress allowances](../../parity/search-rebuild-progress.json) | Payloads and required order per chat and socket for the titles with strict goldens. A stale golden or an excluded title is not a match. |
-| Original-only tests | [Exact title registry](../../parity/suite-original-only.json) and [native counterparts](../../parity/suite-native-counterparts.json) | What depends on reference-only injection and which Rust tests cover it. A counterpart is not a matching two-stack run. |
-| Verification limits | [Coverage gaps](../../parity/coverage-gaps.md), [load-sensitive cases](../../parity/load-sensitive-tests.md), [known differences](../../parity/known-differences.md) | What remains unverified, which checks are timing-sensitive, and which differences have a recorded disposition. |
-| Performance | [Benchmark driver](../../parity/bench.ts) and `garcon-bench` | Process, request and workload measurements, not a parity check. Compare `dist` builds on an otherwise idle host. |
+| Native unit and table tests | Crate-local tests and `tests/cases/` | Typed results, errors, format and local invariants. Edit `cases.jsonl` directly and run the owning crate with `cargo test`. |
+| Native scenario replay | [Scenario definitions](../../parity/scenarios/), [goldens](../../parity/golden/) and [native report](../../parity/replay-report-native.md) | HTTP status, contract headers, bodies, WebSocket exchanges and durable snapshots for the recorded scenarios. Run `bun run parity:replay:native`. |
+| Native integration and browser suites | [Integration tests](../../integration-tests/tests/) and [workspace guide](README.md#test-and-verify) | Public behavior on Local and both executor dial directions where applicable. `GarconTestClient` checks [ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order) protocol order live. |
+| Provider compatibility | [SACS](../../integration-tests/tests/sacs/) and scripted and live provider suites | Shared capabilities and provider behavior on the configured test tier, not a claim about every live provider or model. |
+| Performance | [Benchmarks](BENCHMARKS.md) and `garcon-bench` | Process, request and workload measurements. Measure `dist` builds on an otherwise idle host. |
 
-[Archived reports](../../parity/evidence/) apply to the source and build recorded
-in each report. They are not a substitute for tests of a current change.
-The [ledger conformance map](../../crates/garcon-ledger/tests/cts-coverage.md) maps the
-transcript contract's individual requirements to their evidence.
-
-## Open Follow-ups
-
-[TODO.md](TODO.md) tracks remaining work and decisions. Use the evidence
-inventories above to find coverage gaps and known differences.
+The [ledger conformance map](../../crates/garcon-ledger/tests/cts-coverage.md)
+maps transcript requirements to evidence. Crate `tests/unit-coverage.md`
+tables, [known differences](../../parity/known-differences.md) and
+[archived parity reports](../../parity/evidence/) document the port, not
+required comparisons for a current change.
 
 <a id="open-questions"></a>
 
-## Decisions waiting on the user
+## Open Follow-ups
 
-1. **Provider output:** Keep [early typed validation](../../parity/known-differences.md#open-questions-from-map) of malformed Claude arrays, Codex usage totals and ACP session IDs, or carry unchecked values to the shared parser? The recommendation is to keep typed validation.
-2. **Existing fork target:** [Bun deletes an existing target after exclusive creation fails](../../legacy/server-agents/common/src/forking/fork-jsonl.ts#L479); [Rust takes ownership only after creation succeeds](../../crates/garcon-agents-common/src/forking/fork_jsonl.rs#L628). Keep the native behavior and decide whether to correct Bun too.
-3. **Older workspaces (ADR-014, ADOPT.09), resolved:** [Refuse older workspaces and direct them through Garcon 0.4.2 once](DECISIONS.md#adr-014-only-current-version-workspaces). The [current-format adoption evidence](../../crates/garcon-ledger/tests/cts-coverage.md#L407) covers the supported path; the pre-V5 bootstrap is intentionally unsupported.
-4. **Allocator:** No server-level stall was observed. Keep the allocator and run the [fork timing test](../../crates/garcon-agent-claude/src/fork_transcript/tests/long.rs#L126) in its own process; the [mounted long-chat check](../../integration-tests/tests/server/long-chat-responsiveness.test.ts#L23) covers server responsiveness.
-5. **View rotation (L02.05):** Amend the [catalog](../transcript-ledger-v5-cts.md#L317) to name manual native Reload and explicit Clear as the only rotation paths. [Both rotate; in-place handoff does not](../../crates/garcon-ledger/tests/cts-coverage.md#L284).
-6. **Same-view restart (A07):** Approve resetting the shared SPA's resend opt-out after a confirmed restart even when the view ID is unchanged. The [server test](../../integration-tests/tests/server/persistence-lifecycle.test.ts#L325) shows both controllers already recompute the candidates.
-7. **Redaction on both stacks (OBS.01, TEST.09):** [Handoff compaction](../../crates/garcon-ledger/tests/cts-coverage.md#L546) echoes prompt text in warnings and the 502; the [generic history-read log](../../crates/garcon-ledger/tests/verification-notes.md#permanent-warnings-tlv5-obs01) echoes its cause. The audit found raw error text at 50 of 119 warning paths on at least one stack; both rows stay partial pending the redaction decision.
-8. **Unowned Codex completions (L07.05):** Both stacks [drop raw unowned completions silently](../../crates/garcon-ledger/tests/cts-coverage.md#L311). Decide whether to add a pinned, content-free warning to both.
-9. **Known differences:** Review [JSON depth, 3,072 versus 40,000](../../parity/known-differences.md#L50), the [audit-row lone surrogate](../../parity/known-differences.md#L89), and the [two rejected-upload 413 behaviors, ACP exit drain, and ledger staging/deletion log detail](../../parity/known-differences.md#release-and-transport-behavior).
-    Rust allows ACP up to 100 ms to drain where Bun never waits; an exact Unix drain is possible, but Windows would need a separate mechanism.
-10. **Test rigor (OBS.04, TEST.01-05, TEST.08):** Non-blocking for the port unless an audit exposes a native difference. [TEST.03](../../crates/garcon-ledger/tests/cts-coverage.md#L540) still has 27 browser-suite content-identity assertions to convert.
-11. **Process:** Allow a scratch branch for [Windows CI](../../.github/workflows/rust-windows.yml) iteration under the [worktree policy](DECISIONS.md#adr-025-each-session-works-in-its-own-worktree)? Rename ["planted bug"](RULES.md#tests) to "mutation check"?
+[ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+records the accepted native behaviors and replaces the port's open decision
+list. The remaining native fixes are on the roadmap:
+[handoff and warning redaction, glibc `ENOEXEC`, and the same-view restart resend reset](TODO.md#security-correctness-and-cli-polish),
+and [Windows environment and missing-HOME handling](TODO.md#platforms-and-profile-guided-performance).

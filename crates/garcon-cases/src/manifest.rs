@@ -1,11 +1,11 @@
-//! A recording on disk: `cases.jsonl`, one case per line, and `manifest.json`
-//! with the number of cases and the case file's SHA-256.
+//! A case corpus on disk: `cases.jsonl`, one case per line, with optional
+//! `manifest.json` provenance and `known-differences.jsonl` approvals.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use crate::compare::first_difference_exact;
 use crate::markers;
@@ -25,32 +25,7 @@ pub struct RecordedCase {
 
 pub struct Recording {
     pub module: String,
-    pub sha256: String,
     pub cases: Vec<RecordedCase>,
-}
-
-fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            format!(
-                "{} not found; run `bun parity/cli.ts unit record`",
-                path.display()
-            )
-        } else {
-            format!("{}: {error}", path.display())
-        }
-    })
-}
-
-fn short(digest: &str) -> &str {
-    let mut units = 0;
-    for (index, ch) in digest.char_indices() {
-        units += ch.len_utf16();
-        if units > 12 {
-            return &digest[..index];
-        }
-    }
-    digest
 }
 
 #[expect(
@@ -149,7 +124,7 @@ fn read_known(directory: &Path, cases: &mut [RecordedCase]) -> Result<(), String
     let path = directory.join("known-differences.jsonl");
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
     for (index, line) in text.lines().enumerate() {
@@ -161,35 +136,31 @@ fn read_known(directory: &Path, cases: &mut [RecordedCase]) -> Result<(), String
     Ok(())
 }
 
-/// Reads a recording and fails when the case file is not the one the manifest
-/// was written for.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the manifest is written by the recorder, and this crate depends on no workspace crate"
+    reason = "the manifest holds case provenance, and this crate depends on no workspace crate"
 )]
+fn read_module(directory: &Path) -> Result<String, String> {
+    let path = directory.join("manifest.json");
+    let manifest: Value = match fs::read_to_string(&path) {
+        Ok(text) => {
+            serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Value::Null,
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    Ok(manifest
+        .get("module")
+        .and_then(Value::as_str)
+        .map_or_else(|| directory.display().to_string(), str::to_owned))
+}
+
+/// Reads cases, optional provenance, and any approved differences.
 pub fn read(directory: &Path) -> Result<Recording, String> {
     let cases_path = directory.join("cases.jsonl");
-    let cases = read_file(&cases_path)?;
-    let manifest: Value = serde_json::from_slice(&read_file(&directory.join("manifest.json"))?)
-        .map_err(|error| format!("{}: {error}", directory.join("manifest.json").display()))?;
-    let digest: String = Sha256::digest(&cases)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let recorded = manifest
-        .get("sha256")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "manifest.json has no sha256".to_owned())?;
-    if !digest.eq_ignore_ascii_case(recorded) {
-        return Err(format!(
-            "{} is not the recorded file (sha256 {}, manifest {}). A case file is never edited by hand; record again.",
-            cases_path.display(),
-            short(&digest),
-            short(recorded),
-        ));
-    }
-    let text =
-        String::from_utf8(cases).map_err(|error| format!("{}: {error}", cases_path.display()))?;
+    let text = fs::read_to_string(&cases_path)
+        .map_err(|error| format!("{}: {error}", cases_path.display()))?;
+    let module = read_module(directory)?;
     let mut parsed = Vec::new();
     for (index, line) in text.lines().enumerate() {
         if line.is_empty() {
@@ -200,24 +171,9 @@ pub fn read(directory: &Path) -> Result<Recording, String> {
                 .map_err(|error| format!("{}:{}: {error}", cases_path.display(), index + 1))?,
         );
     }
-    let module = manifest
-        .get("module")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "manifest.json has no module".to_owned())?
-        .to_owned();
-    let counted = manifest.get("cases").and_then(Value::as_u64);
-    if counted != Some(parsed.len() as u64) {
-        return Err(format!(
-            "{}: {} cases, manifest {}",
-            cases_path.display(),
-            parsed.len(),
-            counted.map_or_else(|| "?".to_owned(), |count| count.to_string())
-        ));
-    }
     read_known(directory, &mut parsed)?;
     Ok(Recording {
         module,
-        sha256: digest,
         cases: parsed,
     })
 }
@@ -226,31 +182,54 @@ pub fn read(directory: &Path) -> Result<Recording, String> {
 mod tests {
     use super::*;
 
+    const CASE: &str = r#"{"id":"parse#0","fn":"parse","args":[],"result":true}"#;
+
     #[test]
-    fn reports_checksum_mismatch_with_a_unicode_digest() {
+    fn edited_cases_ignore_the_manifest_digest_and_count() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("cases.jsonl"), CASE).unwrap();
+        fs::write(
+            directory.path().join("manifest.json"),
+            r#"{"module":"fixture.ts","cases":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}"#,
+        )
+        .unwrap();
+
+        let recording = read(directory.path()).unwrap();
+        assert_eq!(recording.module, "fixture.ts");
+        assert_eq!(recording.cases.len(), 1);
+        assert_eq!(recording.cases[0].id, "parse#0");
+    }
+
+    #[test]
+    fn uses_the_directory_when_module_provenance_is_absent() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        fs::write(directory.join("cases.jsonl"), CASE).unwrap();
+
+        let recording = read(directory).unwrap();
+        assert_eq!(recording.module, directory.display().to_string());
+        assert_eq!(recording.cases.len(), 1);
+
+        fs::write(directory.join("manifest.json"), "{}").unwrap();
+        assert_eq!(read(directory).unwrap().module, recording.module);
+    }
+
+    #[test]
+    fn malformed_case_reports_its_line() {
         let directory = tempfile::tempdir().unwrap();
         let cases = directory.path().join("cases.jsonl");
-        fs::write(&cases, "").unwrap();
-        for (recorded, prefix) in [
-            ("aaaaaaaaaaa\u{96ea}", "aaaaaaaaaaa\u{96ea}"),
-            ("aaaaaaaaaa\u{1f642}b", "aaaaaaaaaa\u{1f642}"),
-            ("aaaaaaaaaaa\u{1f642}b", "aaaaaaaaaaa"),
-        ] {
-            fs::write(
-                directory.path().join("manifest.json"),
-                serde_json::json!({"sha256": recorded}).to_string(),
-            )
-            .unwrap();
-            let error = read(directory.path())
-                .err()
-                .expect("a malformed checksum must be rejected");
-            assert_eq!(
-                error,
-                format!(
-                    "{} is not the recorded file (sha256 e3b0c44298fc, manifest {prefix}). A case file is never edited by hand; record again.",
-                    cases.display()
-                )
-            );
-        }
+        fs::write(&cases, format!("{CASE}\nnot JSON")).unwrap();
+        let error = read(directory.path()).err().expect("invalid case JSON");
+        assert!(error.starts_with(&format!("{}:2: ", cases.display())));
+    }
+
+    #[test]
+    fn malformed_manifest_is_not_treated_as_absent() {
+        let directory = tempfile::tempdir().unwrap();
+        let manifest = directory.path().join("manifest.json");
+        fs::write(directory.path().join("cases.jsonl"), CASE).unwrap();
+        fs::write(&manifest, "{").unwrap();
+        let error = read(directory.path()).err().expect("invalid manifest JSON");
+        assert!(error.starts_with(&format!("{}: ", manifest.display())));
     }
 }

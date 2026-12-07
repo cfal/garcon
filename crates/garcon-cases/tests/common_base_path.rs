@@ -172,17 +172,20 @@ fn recording_copy() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 #[test]
-#[should_panic(expected = "is not the recorded file (sha256")]
-fn an_edited_case_file_fails() {
+fn an_edited_case_file_replays() {
     let (_copy, directory) = recording_copy();
     let cases = directory.join("cases.jsonl");
     let text = fs::read_to_string(&cases).expect("the case file");
     fs::write(
         &cases,
-        text.replacen("\"args\":[\"/\"]", "\"args\":[\"/x\"]", 1),
+        format!(
+            "{text}\n{}\n",
+            r#"{"id":"parseBasePath#new","fn":"parseBasePath","args":["/new"],"result":"/new"}"#
+        ),
     )
     .expect("the edit");
-    replay(&directory, dispatch);
+    let stats = replay(&directory, dispatch);
+    assert_eq!(stats.passed, text.lines().count() + 1);
 }
 
 #[test]
@@ -201,7 +204,7 @@ fn a_result_that_differs_fails_on_that_field() {
 }
 
 #[test]
-#[should_panic(expected = "not found; run `bun parity/cli.ts unit record`")]
+#[should_panic(expected = "cases.jsonl:")]
 fn a_missing_recording_fails() {
     let empty = tempfile::tempdir().expect("a temporary directory");
     replay(empty.path(), dispatch);

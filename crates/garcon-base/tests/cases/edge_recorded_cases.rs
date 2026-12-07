@@ -42,7 +42,6 @@ fn server_runtime_cases_match() {
             "/tests/cases/server-common/server-runtime"
         ),
         NativeRetirements {
-            sha256: "33d34124cddf59a4dc5172006224c6b5fca48f853818ad6296704a23f0628d8a",
             cases: &[("createServerRuntimeProof", 0..=2)],
         },
         |function, args| match function {
@@ -252,7 +251,6 @@ fn edge_parity_cases_match() {
             "/tests/cases/server-common/edge-parity"
         ),
         NativeRetirements {
-            sha256: "91bfb476b3f9a2d59bff2d66c792358554cc0b64f0efd6c04b5dfb0d46393030",
             cases: &[("runtimeProofFixture", 0..=1)],
         },
         |function, args| match function {

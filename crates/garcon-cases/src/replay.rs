@@ -374,9 +374,8 @@ pub struct ReplayOptions<'a> {
     pub result_order_exceptions: &'a [ResultOrderException<'a>],
 }
 
-/// Native bindings for removed contracts. The original still replays the entire corpus.
+/// Named cases retained for provenance but no longer dispatched in Rust.
 pub struct NativeRetirements<'a> {
-    pub sha256: &'a str,
     /// Exact recorded IDs, grouped as `(function, first..=last)`.
     pub cases: &'a [(&'a str, RangeInclusive<usize>)],
 }
@@ -384,10 +383,6 @@ pub struct NativeRetirements<'a> {
 impl NativeRetirements<'_> {
     fn apply(self, recording: &mut manifest::Recording) -> usize {
         let module = &recording.module;
-        assert_eq!(
-            recording.sha256, self.sha256,
-            "{module}: stale retirement digest"
-        );
         assert!(!self.cases.is_empty(), "{module}: empty native retirement");
         let mut ids = BTreeMap::new();
         for (function, numbers) in self.cases {
@@ -498,8 +493,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    use sha2::{Digest, Sha256};
-
     use super::*;
 
     fn check<'a, F>(recording: &'a manifest::Recording, dispatch: &mut F) -> Report<'a>
@@ -647,13 +640,9 @@ mod tests {
             .collect();
         let text = format!("{}\n", lines.join("\n"));
         std::fs::write(directory.path().join("cases.jsonl"), &text).expect("the case file");
-        let digest: String = Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
         std::fs::write(
             directory.path().join("manifest.json"),
-            json!({ "module": "fixture.ts", "cases": cases.len(), "sha256": digest }).to_string(),
+            json!({ "module": "fixture.ts" }).to_string(),
         )
         .expect("the manifest");
         let read = manifest::read(directory.path()).expect("the recording reads back");
@@ -666,7 +655,7 @@ mod tests {
 
     #[test]
     fn retirement_replays_the_remaining_ids_of_the_same_function() {
-        let (dir, recording) = recording(&[
+        let (dir, _) = recording(&[
             ("parse", json!([0]), json!([0])),
             ("parse", json!([1]), json!([1])),
             ("parse", json!([2]), json!([2])),
@@ -675,7 +664,6 @@ mod tests {
         let stats = replay_with_native_retirements(
             dir.path(),
             NativeRetirements {
-                sha256: &recording.sha256,
                 cases: &[("parse", 1..=1)],
             },
             |function, args| {
@@ -688,14 +676,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "stale retirement digest")]
-    fn retirement_rejects_a_different_valid_recording() {
+    #[should_panic(expected = "duplicate retirement parse#0")]
+    fn retirement_rejects_duplicate_ids() {
         let (dir, _) = recording(&[("parse", json!([0]), json!([0]))]);
         replay_with_native_retirements(
             dir.path(),
             NativeRetirements {
-                sha256: "obsolete",
-                cases: &[("parse", 0..=0)],
+                cases: &[("parse", 0..=0), ("parse", 0..=0)],
             },
             echo,
         );
@@ -704,11 +691,10 @@ mod tests {
     #[test]
     #[should_panic(expected = "retirement names missing case parse#1")]
     fn retirement_rejects_an_unknown_id() {
-        let (dir, recording) = recording(&[("parse", json!([0]), json!([0]))]);
+        let (dir, _) = recording(&[("parse", json!([0]), json!([0]))]);
         replay_with_native_retirements(
             dir.path(),
             NativeRetirements {
-                sha256: &recording.sha256,
                 cases: &[("parse", 1..=1)],
             },
             echo,
@@ -718,14 +704,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "FAIL context#1 at $ (unhandled)")]
     fn retirement_does_not_allow_an_unhandled_survivor() {
-        let (dir, recording) = recording(&[
+        let (dir, _) = recording(&[
             ("probe", json!([]), json!([])),
             ("context", json!([]), json!([])),
         ]);
         replay_with_native_retirements(
             dir.path(),
             NativeRetirements {
-                sha256: &recording.sha256,
                 cases: &[("probe", 0..=0)],
             },
             |function, _| Err(CaseError::unhandled(function)),

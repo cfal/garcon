@@ -6,7 +6,6 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use garcon_cases::{javascript_number, markers, replay, text, unknown};
 
@@ -15,16 +14,12 @@ fn nan() -> Value {
     json!({ "$": "number", "value": "NaN" })
 }
 
-// A recording of `fixture.ts` with one case, written as the recorder writes it.
+// A one-case fixture with module provenance for the replay diagnostics.
 fn recording(directory: &Path, origin: &str, argument: Value, result: Value) {
     let case =
         json!({ "id": "f#0", "fn": "f", "args": [argument], "result": result, "origin": origin });
     let text = format!("{case}\n");
-    let digest: String = Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let manifest = json!({ "module": "fixture.ts", "cases": 1, "sha256": digest });
+    let manifest = json!({ "module": "fixture.ts" });
     fs::write(directory.join("cases.jsonl"), text).expect("the case file");
     fs::write(directory.join("manifest.json"), manifest.to_string()).expect("the manifest");
 }

@@ -1,10 +1,9 @@
-//! Replays unit cases recorded from the TypeScript original (ADR-020).
+//! Runs native table tests stored in `cases.jsonl` (ADR-036).
 //!
-//! `bun parity/cli.ts unit record` writes what the original's tests made
-//! its exported functions do, with trap inputs added, as `cases.jsonl` and a
-//! `manifest.json` holding the case file's SHA-256. A ported crate's test
-//! hands that directory to [`replay`] with a dispatcher that calls the ported
-//! function for a case's function name and arguments. Every case must match.
+//! A crate's test hands the case directory to [`replay`] with a dispatcher
+//! that calls the function named by each case. Every dispatched case must match.
+//! The original ADR-020 recordings can be edited directly; `manifest.json`
+//! supplies optional module provenance, not an integrity check.
 //! Wildcard results require an explicit case count with
 //! [`replay_with_expected_wildcards`].
 //!
