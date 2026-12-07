@@ -10,6 +10,8 @@ import { CODEX_BINARY } from '../../support/pinned-agent-binaries.js';
 
 interface SchemaNode {
   $ref?: string;
+  additionalProperties?: boolean | SchemaNode;
+  items?: SchemaNode;
   type?: string | string[];
   enum?: unknown[];
   required?: string[];
@@ -146,6 +148,7 @@ describe('pinned external Codex experimental schema compatibility', () => {
     ))!;
     expect(schema.anyOf!.map((variant) => variant.required)).toEqual([['fileId'], ['result']]);
     expect(schema.properties!.generationId.type).toEqual(['string', 'null']);
+    expect(schema.properties!.imageMetadata).toMatchObject({ type: 'object', additionalProperties: true });
     const images: Array<{ fileId?: string; result?: string }> = [
       { result: 'synthetic-image' },
       { fileId: 'synthetic-file' },
@@ -157,6 +160,7 @@ describe('pinned external Codex experimental schema compatibility', () => {
         revisedPrompt: null, savedPath: '/synthetic/image.png',
         inputImages: [{ path: '/synthetic/input.png', sha256: 'ab'.repeat(32) }],
         generationId: 'synthetic-generation',
+        imageMetadata: { synthetic: { id: 1 } },
         ...image,
       };
       const parsed = decodeItem(item);
@@ -182,6 +186,8 @@ describe('pinned external Codex experimental schema compatibility', () => {
       { fileId: 'synthetic-file', result: 3 },
       { result: 'synthetic', savedPath: 3 },
       { result: 'synthetic', generationId: 3 },
+      { result: 'synthetic', imageMetadata: null },
+      { result: 'synthetic', imageMetadata: [] },
       { result: 'synthetic', inputImages: {} },
       { result: 'synthetic', inputImages: [{ path: 3, sha256: 'synthetic' }] },
       { result: 'synthetic', inputImages: [{ path: '/synthetic/input.png', sha256: 3 }] },
@@ -309,6 +315,35 @@ describe('pinned external Codex experimental schema compatibility', () => {
     expect<unknown>(parseThreadItemsListResponse({ data: [{ ...entry, outputDeferred: false }] }).data).toEqual([entry]);
     for (const outputDeferred of [true, null, 'false', 0, {}]) {
       expect(() => parseThreadItemsListResponse({ data: [{ ...entry, outputDeferred }] })).toThrow('outputDeferred');
+    }
+  });
+
+  it('decodes prompt scoring metadata without including it in assistant messages', () => {
+    expect(definitions.AgentMessageModeration.properties!.promptWellbeingResults).toMatchObject({
+      type: ['array', 'null'], items: { $ref: '#/definitions/PromptWellbeingResult' },
+    });
+    const scoreSchema = definitions.PromptWellbeingResult;
+    expect(scoreSchema.required).toEqual(['inputItemId', 'labels', 'scores']);
+    expect(scoreSchema.properties!.scores).toMatchObject({
+      type: 'object', additionalProperties: { type: 'number' },
+    });
+
+    const result = { inputItemId: 'synthetic-input', labels: ['synthetic'], scores: { synthetic: 0.25 } };
+    const item = { type: 'agentMessage', id: 'synthetic-answer', ...itemFields.agentMessage };
+    const timestamp = '2026-10-01T00:00:00.000Z';
+    const expected = convertCodexAppServerItem(decodeItem(item), timestamp);
+    for (const promptWellbeingResults of [null, [], [result]]) {
+      const enriched = { ...item, moderation: { moderated: false, promptWellbeingResults } };
+      const parsed = decodeItem(enriched);
+      expect<unknown>(parsed).toEqual(enriched);
+      expect(convertCodexAppServerItem(parsed, timestamp)).toEqual(expected);
+    }
+    for (const promptWellbeingResults of [
+      {}, [null], [{ ...result, inputItemId: 1 }], [{ ...result, labels: [1] }],
+      [{ ...result, scores: [] }], [{ ...result, scores: { synthetic: '0.25' } }],
+    ]) {
+      expect(() => decodeItem({ ...item, moderation: { moderated: false, promptWellbeingResults } }))
+        .toThrow('promptWellbeingResults');
     }
   });
 

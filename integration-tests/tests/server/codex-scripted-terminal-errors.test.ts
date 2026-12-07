@@ -66,6 +66,10 @@ test.each([
     'Policy-restricted capacity is unavailable. Please try again later.'],
   ['inference_hook_denied', 'inferenceHookDenied', 'Synthetic inference hook denied this request.'],
   ['bio_policy', 'bioPolicy', 'Synthetic bio policy denied this request.'],
+  ['api_key_spend_limit_exceeded', 'apiKeySpendLimitExceeded', 'Your API key has reached its spend limit.'],
+  ['project_spend_limit_exceeded', 'projectSpendLimitExceeded', 'Your API project has reached its spend limit.'],
+  ['organization_spend_limit_exceeded', 'organizationSpendLimitExceeded',
+    'Your API organization has reached its spend limit.'],
 ] as const)('preserves terminal %s failures through native pagination and restart', async (code, errorInfo, message) => {
   const environment = await startScriptedCodexTestEnvironment();
   try {

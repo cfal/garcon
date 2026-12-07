@@ -121,7 +121,7 @@ describe('scripted Codex late subagent lifecycle', () => {
       expect(completedRows).toHaveLength(1);
       expect(completedRows[0]!.ordinal).toBeGreaterThan(terminals[0]!.ordinal);
       expect(afterRows.filter(row => row.kind === 'run-ended')).toEqual(terminals);
-      // Bounded absence only: the child result does not acknowledge the root scheduler in 0.171.0.
+      // Bounded absence only: the child result does not acknowledge the root scheduler.
       await Bun.sleep(1_000);
       expect(testEnvironment.model.requests()).toHaveLength(3);
       const settledEvents = fixture.client.eventsSince(cursor);

@@ -260,6 +260,11 @@ fn decodes_both_generated_image_representations_without_dropping_stored_file_ref
         schema["properties"]["generationId"]["type"],
         json!(["string", "null"])
     );
+    assert_eq!(schema["properties"]["imageMetadata"]["type"], "object");
+    assert_eq!(
+        schema["properties"]["imageMetadata"]["additionalProperties"],
+        true
+    );
     for (fields, expected) in [
         (
             json!({"result":"synthetic-image"}),
@@ -280,6 +285,7 @@ fn decodes_both_generated_image_representations_without_dropping_stored_file_ref
                 "revisedPrompt":null,"savedPath":"/synthetic/image.png",
                 "inputImages":[{"path":"/synthetic/input.png","sha256":"ab".repeat(32)}],
                 "generationId":"synthetic-generation",
+                "imageMetadata":{"synthetic":{"id":1}},
             }),
         );
         input.as_object_mut().unwrap().remove("result");
@@ -306,6 +312,8 @@ fn decodes_both_generated_image_representations_without_dropping_stored_file_ref
         json!({"fileId":"synthetic-file","result":3}),
         json!({"result":"synthetic","savedPath":3}),
         json!({"result":"synthetic","generationId":3}),
+        json!({"result":"synthetic","imageMetadata":null}),
+        json!({"result":"synthetic","imageMetadata":[]}),
         json!({"result":"synthetic","inputImages":{}}),
         json!({"result":"synthetic","inputImages":[{"path":3,"sha256":"synthetic"}]}),
         json!({"result":"synthetic","inputImages":[{"path":"/synthetic/input.png","sha256":3}]}),
@@ -510,6 +518,14 @@ fn decodes_moderation_metadata_without_interpreting_provider_owned_display_instr
         "boolean"
     );
     assert_eq!(
+        defs["AgentMessageModeration"]["properties"]["promptWellbeingResults"]["items"]["$ref"],
+        "#/definitions/PromptWellbeingResult"
+    );
+    assert_eq!(
+        defs["PromptWellbeingResult"]["required"],
+        json!(["inputItemId", "labels", "scores"])
+    );
+    assert_eq!(
         defs["AgentMessageModeration"]["properties"]["display"]["anyOf"],
         json!([
             {"$ref":"#/definitions/AgentMessageDisplay"},{"type":"null"},
@@ -599,6 +615,10 @@ fn decodes_moderation_metadata_without_interpreting_provider_owned_display_instr
         Value::Null,
         json!({"moderated":false}),
         json!({"moderated":true,"display":null}),
+        json!({"moderated":false,"promptWellbeingResults":null}),
+        json!({"moderated":false,"promptWellbeingResults":[
+            {"inputItemId":"synthetic-input","labels":["synthetic"],"scores":{"synthetic":0.25}}
+        ]}),
         json!({"moderated":false,"display":{"mode":"show","version":1,"trustedContacts":"skip","extraMetadata":"synthetic"}}),
     ];
     for display in &displays {
@@ -701,6 +721,22 @@ fn rejects_malformed_versioned_moderation_metadata() {
         json!({}),
         json!({"moderated":"true"}),
     ];
+    for results in [
+        json!({}),
+        json!([null]),
+        json!([{"inputItemId":1,"labels":[],"scores":{}}]),
+        json!([{"inputItemId":"synthetic-input","labels":[1],"scores":{}}]),
+        json!([{"inputItemId":"synthetic-input","labels":[],"scores":[]}]),
+        json!([{"inputItemId":"synthetic-input","labels":[],"scores":{"synthetic":"0.25"}}]),
+    ] {
+        assert_invalid_item(
+            item(
+                "agentMessage",
+                json!({"moderation":{"moderated":false,"promptWellbeingResults":results}}),
+            ),
+            "promptWellbeingResults",
+        );
+    }
     for moderation in bare.into_iter().chain(
         invalid
             .into_iter()

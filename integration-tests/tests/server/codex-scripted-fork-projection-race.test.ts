@@ -3,18 +3,19 @@ import { expect, test } from 'bun:test';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CodexAppServerClient, CodexAppServerRpcError } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
+import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
+import type { ThreadForkResponse } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/protocol.js';
 import { shellQuote } from '../../../legacy/cli/shell-quote.js';
+import { assistantContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
-import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { CODEX_BINARY } from '../../support/pinned-agent-binaries.js';
-import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
 const FORWARDER = fileURLToPath(new URL('../../support/scripted-codex-fork-forwarder.ts', import.meta.url));
+const SETTLED_REPLY = 'synthetic settled reply';
 const PENDING_REPLY = 'synthetic pending rollout reply';
 const AT_LOCK_TIMEOUT_MS = 4_000;
 
@@ -41,13 +42,13 @@ async function raceProjectors(
   threadId: string,
   rollout: string,
   releaseReply: () => void,
-): Promise<CodexAppServerRpcError> {
+): Promise<ThreadForkResponse[]> {
   const db = new Database(databasePath);
   const checkpoint = db.query<{ offset: number }, [string]>(
     'SELECT next_rollout_byte_offset AS offset FROM thread_history_projection_state WHERE thread_id = ?',
   );
   let start: number;
-  let outcomes: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  let outcomes: Promise<PromiseSettledResult<ThreadForkResponse>[]> | undefined;
   try {
     const traceOffsets = await Promise.all(readers.map(async ({ trace }) => (await stat(trace)).size));
     db.exec('BEGIN IMMEDIATE');
@@ -63,7 +64,9 @@ async function raceProjectors(
       expect(appended).toBeGreaterThan(start);
       expect(checkpoint.get(threadId)?.offset).toBe(start);
 
-      outcomes = Promise.allSettled(readers.map(({ client }) => client.request(frame.method, frame.params, 12_000)));
+      outcomes = Promise.allSettled(
+        readers.map(({ client }) => client.request<ThreadForkResponse>(frame.method, frame.params, 12_000)),
+      );
       // An attempted WAL writer lock proves each real reader has already read the old
       // checkpoint. Releasing after a sleep would not ensure they read the same suffix.
       await Promise.all(readers.map(({ trace }, index) => observe(`reader ${index} at the WAL writer lock`, async () => {
@@ -76,31 +79,23 @@ async function raceProjectors(
     }
     const results = await outcomes;
     expect(checkpoint.get(threadId)?.offset).toBeGreaterThan(start);
-    const rejected = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
-    const [refused, ...others] = rejected;
-    // The source writer can win the lock too. Both readers then report the same refusal.
-    if (!(refused instanceof CodexAppServerRpcError)
-      || others.some(other => !(other instanceof CodexAppServerRpcError)
-        || other.code !== refused.code || other.message !== refused.message)) {
-      throw new AggregateError(rejected, 'Expected a real Codex refusal from the readers.');
-    }
-    return refused;
+    return results.map(result => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
   } finally {
     db.close();
     await outcomes;
   }
 }
 
-for (const fork of [
-  { point: false, code: 'SOURCE_REVISION_CHANGED' },
-  { point: true, code: 'TRANSCRIPT_NOT_YET_PERSISTED' },
-] as const) {
-  test.skipIf(process.platform !== 'linux')(`pinned Codex projection race refuses a ${fork.point ? 'point' : 'whole'} fork before creating a chat`, async () => {
+for (const point of [false, true]) {
+  test.skipIf(process.platform !== 'linux')(`pinned Codex projects an overlapping suffix once during a ${point ? 'point' : 'whole'} fork`, async () => {
     const strace = Bun.which('strace');
     if (!strace) throw new Error('The Linux Codex projection race test requires strace.');
     const env = await startScriptedCodexTestEnvironment();
     const serverEnvironment = { ...env.serverEnvironment };
-    env.model.scriptTurn([codexAssistantMessage('synthetic settled reply')]);
+    env.model.scriptTurn([codexAssistantMessage(SETTLED_REPLY)]);
     env.model.scriptTurn([codexExecCommandCall('synthetic_tool', 'printf synthetic')]);
     const held = env.model.scriptHeldTurn([codexAssistantMessage(PENDING_REPLY)]);
     let codexHome = '';
@@ -120,6 +115,7 @@ for (const fork of [
         });
         const rollout = nativeSession?.value.path;
         if (!threadId || typeof rollout !== 'string') throw new Error('Expected a persisted rollout.');
+        const sourcePrefix = await readFile(rollout);
         const page = await fixture.client.getMessages(sourceChatId);
         const anchor = page.messages.find(row => row.message.type === 'assistant-message');
         if (!anchor) throw new Error('Expected a settled assistant row for the point fork.');
@@ -139,7 +135,7 @@ for (const fork of [
           };
         });
         let relay: Bun.Server<undefined> | undefined;
-        let providerRefusal: Promise<CodexAppServerRpcError> | undefined;
+        let providerForks: Promise<ThreadForkResponse[]> | undefined;
         try {
           await Promise.all(readers.map(({ client }) => client.listThreadTurns({
             threadId, itemsView: 'notLoaded', sortDirection: 'asc',
@@ -159,35 +155,45 @@ for (const fork of [
             async fetch(request) {
               const frame = await request.json() as ForkFrame;
               if (++races !== 1 || frame.method !== 'thread/fork' || frame.params.threadId !== threadId
-                || (typeof frame.params.lastTurnId === 'string') !== fork.point) {
+                || (typeof frame.params.lastTurnId === 'string') !== point) {
                 throw new Error('Unexpected Codex fork request.');
               }
-              // Sends the actual losing reader's error, irrespective of which reader wins.
-              providerRefusal = raceProjectors(frame, readers, databasePath, threadId, rollout, held.release);
-              const error = await providerRefusal;
-              return Response.json({ id: frame.id, error: { code: error.code, message: error.message, data: error.data } });
+              providerForks = raceProjectors(frame, readers, databasePath, threadId, rollout, held.release);
+              const [result] = await providerForks;
+              return Response.json({ id: frame.id, result });
             },
           });
           const chatId = fixture.newChatId();
-          const refusal = await rejectionOf(fixture.client.forkChat({
-            sourceChatId, chatId, ...(fork.point
+          await fixture.client.forkChat({
+            sourceChatId, chatId, ...(point
               ? { upToOrdinal: anchor.ordinal, transcriptViewId: page.transcriptViewId }
               : { allowHandoffFork: true }),
-          }));
+          });
           expect(races).toBe(1);
-          if (!providerRefusal) throw new Error('Garcon did not request a provider fork.');
-          expect((await providerRefusal).code).toBe(-32603);
-          expect(refusal).toBeInstanceOf(GarconApiError);
-          expect(refusal).toMatchObject({ status: 409, body: { errorCode: fork.code, retryable: true } });
-          const registry = JSON.parse(await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
-          expect(registry.sessions[chatId]).toBeUndefined();
+          if (!providerForks) throw new Error('Garcon did not request a provider fork.');
+          const forks = await providerForks;
+          const child = await waitForPersistedNativeSession({
+            chatId, directories: fixture.dirs, agentId: 'codex',
+          });
+          expect(child.agentSessionId).toBe(forks[0]!.thread.id);
+          expect(new Set([threadId, ...forks.map(fork => fork.thread.id)]).size).toBe(3);
+
+          const sourceAnswers = [SETTLED_REPLY, PENDING_REPLY];
+          const expected = point ? [SETTLED_REPLY] : sourceAnswers;
+          expect(assistantContents((await fixture.client.getMessages(chatId)).messages)).toEqual(expected);
+          for (const [index, { thread }] of forks.entries()) {
+            expect(thread.forkedFromId).toBe(threadId);
+            await expectNativeAnswers(readers[index]!.client, thread.id, expected);
+          }
           expect((await fixture.client.waitForTurnTerminal(sourceChatId, running.turnId, { afterIndex: runCursor })).type)
             .toBe('agent-run-finished');
+          await expectNativeAnswers(readers[0]!.client, threadId, sourceAnswers);
+          expect((await readFile(rollout)).subarray(0, sourcePrefix.length)).toEqual(sourcePrefix);
           env.model.assertSettled();
         } finally {
           held.release();
           await relay?.stop(true);
-          await providerRefusal?.catch(() => undefined);
+          await providerForks?.catch(() => undefined);
           await Promise.all(readers.map(({ client }) => client.shutdown()));
         }
       }, {
@@ -213,4 +219,11 @@ exec ${shellQuote(CODEX_BINARY)} "$@"
       await env.dispose();
     }
   }, 60_000);
+}
+
+async function expectNativeAnswers(client: CodexAppServerClient, threadId: string, expected: string[]): Promise<void> {
+  const page = await client.listThreadItems({ threadId, limit: 100, sortDirection: 'asc' });
+  expect(page.nextCursor).toBeNull();
+  expect(new Set(page.data.map(({ turnId, item }) => `${turnId}:${item.id}`)).size).toBe(page.data.length);
+  expect(page.data.flatMap(({ item }) => item.type === 'agentMessage' ? [item.text] : [])).toEqual(expected);
 }
