@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/shared/idle-session-purger.ts`.
+//! Ports `server-agents/common/src/shared/idle-session-purger.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::time::Duration;

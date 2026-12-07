@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/worktree-layout.ts`.
+//! Ports `server/runtime/git/worktree-layout.ts` (TypeScript reference).
 
 use garcon_js::path::native;
 use serde::Serialize;

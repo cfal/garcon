@@ -421,7 +421,6 @@ mod tests {
     use garcon_cases::{CaseError, javascript_number, replay, unknown};
     use garcon_js::{ManualClock, date_parse::date_parse};
     use serde::Serialize;
-    use tokio::{fs, process::Command};
 
     use super::*;
 
@@ -480,19 +479,6 @@ mod tests {
             "type":"content-replacement","sessionId":"source",
             "replacements":[{"messageId":"synthetic-cache-key","replacement":"generic replacement"}],
         }));
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("fork-input.json");
-        fs::write(
-            &path,
-            serde_json::to_vec(&json!({
-                "selectedEntries":selected,"sourceEntries":source,
-                "sourceAgentSessionId":"source","targetAgentSessionId":"target",
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-
         let next = AtomicU64::new(0);
         let transform = create_claude_fork_transcript_transformer(
             Arc::new(move || {
@@ -515,20 +501,6 @@ mod tests {
         assert_eq!(result.entries[0]["parentUuid"], result.entries[1]["uuid"]);
         assert_eq!(result.entries[1]["uuid"], result.entries[2]["uuid"]);
         assert_eq!(result.entries[3]["toolUseResult"].get("taskId"), None);
-        let original = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/fork-transcript.ts"
-            ))
-            .arg(path)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
-        );
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Output<'a> {
@@ -540,6 +512,9 @@ mod tests {
             expected_semantic_digest: result.expected_semantic_digest.as_deref().unwrap(),
         })
         .unwrap();
-        assert_eq!(actual, String::from_utf8(original.stdout).unwrap());
+        assert_eq!(
+            actual,
+            include_str!("../tests/fixtures/fork-transcript.json").trim_end()
+        );
     }
 }

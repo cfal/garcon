@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/native-session/jsonl-activity.ts`.
+//! Ports `server-agents/common/src/native-session/jsonl-activity.ts` (TypeScript reference).
 
 use std::io::{self, SeekFrom};
 use std::rc::Rc;
@@ -320,25 +320,18 @@ mod tests {
             r#"{"type":"housekeeping"}"#.to_owned(),
         ])
         .await;
-        let output = tokio::process::Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/jsonl-activity.ts"
-            ))
-            .arg(&native_path)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
         let mut outcomes = Vec::new();
         for tail in [None, Some(50), Some(8)] {
             outcomes.push(last_activity(&probe(tail), &native_path).await);
         }
-        assert_eq!(serde_json::to_vec(&outcomes).unwrap(), output.stdout);
+        assert_eq!(
+            outcomes,
+            [
+                ready(Some("2026-08-12T00:00:01.000Z")),
+                AgentNativeActivityResult::Unavailable,
+                AgentNativeActivityResult::Unavailable,
+            ]
+        );
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/shared/json-response.ts`.
+//! Ports `server-agents/common/src/shared/json-response.ts` (TypeScript reference).
 
 use std::borrow::Cow;
 

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/migration/version-1-record-migration.ts`.
+//! Ports `server-agents/common/src/migration/version-1-record-migration.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

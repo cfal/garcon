@@ -52,7 +52,7 @@ mod tests {
     use garcon_contract::agent_execution::AgentAttachmentKind;
     use garcon_js::path::native::basename;
     use serde_json::json;
-    use tokio::{fs, process::Command};
+    use tokio::fs;
 
     use super::*;
 
@@ -140,29 +140,6 @@ mod tests {
             attachment("spec.pdf", "application/pdf", "cGRm"),
             attachment("skipped.bin", "application/octet-stream", ""),
         ];
-        let directory = tempfile::tempdir().unwrap();
-        let input = directory.path().join("attachments.json");
-        fs::write(
-            &input,
-            serde_json::to_vec(&json!({"command":command, "attachments":attachments})).unwrap(),
-        )
-        .await
-        .unwrap();
-        let original = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/disk-attachments.ts"
-            ))
-            .arg(input)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
-        );
-
         let result = materialize_claude_disk_attachments(command, &attachments)
             .await
             .unwrap();
@@ -179,13 +156,20 @@ mod tests {
             .map(|input| input.name)
             .collect();
         result.cleanup().await;
-        let actual = serde_json::to_vec(
-            &json!({"command":command, "inlineNames":inline_names, "files":files}),
-        )
-        .unwrap();
         assert_eq!(
-            String::from_utf8(actual).unwrap(),
-            String::from_utf8(original.stdout).unwrap()
+            json!({"command": command, "inlineNames": inline_names, "files": files}),
+            json!({
+                "command": concat!(
+                    "Inspect these\n\nAttached files are available on disk:\n\n",
+                    "- <temp>/1-video.webm (original name: \"video.webm\")\n",
+                    r#"- <temp>/2-quoted_name_.xlsx (original name: "quoted \"name\".xlsx")"#,
+                ),
+                "inlineNames": ["table.csv", "spec.pdf"],
+                "files": [
+                    {"name": "1-video.webm", "content": "video-bytes"},
+                    {"name": "2-quoted_name_.xlsx", "content": "sheet-bytes"}
+                ]
+            })
         );
     }
 }

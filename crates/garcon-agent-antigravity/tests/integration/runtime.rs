@@ -932,11 +932,6 @@ async fn disposable_queries_use_plan_reject_permissions_and_only_fail_on_final_m
 async fn matches_bun_runtime_output_after_resume_and_native_failure() {
     bounded(async {
         let peer = Peer::new(None);
-        let oracle = tokio::process::Command::new("bun")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/runtime-wire.ts"))
-            .arg(&peer.binary).arg(peer.root.path()).kill_on_drop(true).output().await.unwrap();
-        assert!(oracle.status.success(), "{}", String::from_utf8_lossy(&oracle.stderr));
-
         let (runtime, send, mut events) = peer.runtime();
         let session = runtime.start_session(start(peer.request(&send, "First.", "first"))).await.unwrap();
         let first = ended(&mut events).await;
@@ -956,7 +951,7 @@ async fn matches_bun_runtime_output_after_resume_and_native_failure() {
             });
         }
         let actual = json!({"session":{"agentSessionId":session.agent_session_id,"nativePath":session.native_path},"output":output});
-        assert_eq!(serde_json::to_string(&actual).unwrap(), String::from_utf8(oracle.stdout).unwrap().trim_end());
+        assert_eq!(serde_json::to_string(&actual).unwrap(), include_str!("../fixtures/runtime-wire.json").trim_end());
         runtime.shutdown().await.unwrap();
     }).await;
 }

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/amp-cli.ts`.
+//! Ports `server-agents/amp/src/agents/amp/amp-cli.ts` (TypeScript reference).
 
 #[cfg(all(test, unix))]
 mod tests;

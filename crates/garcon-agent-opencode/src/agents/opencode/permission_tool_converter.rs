@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/permission-tool-converter.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/permission-tool-converter.ts` (TypeScript reference).
 
 use garcon_contract::chat_message_coercion::as_record;
 use garcon_contract::chat_types::ToolUseChatMessage;

@@ -46,24 +46,6 @@ mod tests {
 
     use super::*;
 
-    async fn original_activity(path: &std::path::Path) -> String {
-        let output = tokio::process::Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/native-activity.ts"
-            ))
-            .arg(path)
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    }
-
     #[tokio::test]
     async fn reports_recent_conversation_entries_not_claude_housekeeping() {
         let root = tempfile::tempdir().unwrap();
@@ -94,10 +76,6 @@ mod tests {
                 "kind":"ready", "value":{"lastEntryAt":"2026-08-12T00:00:01.000Z"},
             })
         );
-        assert_eq!(
-            serde_json::to_string(&ready).unwrap(),
-            original_activity(&path).await
-        );
 
         fs::write(&path, format!("{headers}{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"synthetic missing timestamp\"}}}}\n"))
             .await.unwrap();
@@ -109,10 +87,6 @@ mod tests {
             unavailable,
             AgentNativeActivityResult::Unavailable
         ));
-        assert_eq!(
-            serde_json::to_string(&unavailable).unwrap(),
-            original_activity(&path).await
-        );
     }
 
     #[tokio::test]
@@ -135,10 +109,6 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(serde_json::to_value(&activity).unwrap(), expected);
-            assert_eq!(
-                serde_json::to_string(&activity).unwrap(),
-                original_activity(&path).await
-            );
         };
 
         let assistant = |text, timestamp| {
@@ -251,10 +221,6 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(serde_json::to_value(&activity).unwrap(), expected);
-            assert_eq!(
-                serde_json::to_string(&activity).unwrap(),
-                original_activity(&path).await
-            );
         }
     }
 }

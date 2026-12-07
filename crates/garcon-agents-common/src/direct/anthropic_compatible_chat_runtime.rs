@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts`.
+//! Ports `server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts` (TypeScript reference).
 
 use std::time::Duration;
 

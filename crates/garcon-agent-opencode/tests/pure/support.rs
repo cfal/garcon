@@ -1,6 +1,5 @@
 //! Shared by the tests of the pure modules: a recorded argument as the
-//! port's event type, and the state of a turn or a session as the recorder's
-//! oracle reads it (`tests/oracles/turn-state.ts`).
+//! port's event type, and turn or session state in the recorded shape.
 
 use std::cell::RefCell;
 use std::rc::Rc;

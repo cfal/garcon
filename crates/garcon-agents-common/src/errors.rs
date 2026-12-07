@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/lib/errors.ts`. The directory is not a
+//! Ports `server-agents/common/src/lib/errors.ts` (TypeScript reference). The directory is not a
 //! module of this crate, because `lib` names the crate root.
 
 use std::borrow::Cow;

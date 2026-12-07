@@ -1,0 +1,3 @@
+{"id":2,"method":"thread/items/list","params":{"threadId":"thread","turnId":null,"cursor":null,"limit":100,"sortDirection":"asc"}}
+{"id":3,"method":"thread/items/list","params":{"threadId":"thread","turnId":null,"cursor":"second-page","limit":100,"sortDirection":"asc"}}
+{"id":4,"method":"thread/turns/list","params":{"threadId":"thread","cursor":null,"limit":100,"sortDirection":"asc","itemsView":"notLoaded"}}

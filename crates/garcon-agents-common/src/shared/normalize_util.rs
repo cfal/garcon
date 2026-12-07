@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/shared/normalize-util.ts`. Normalizes provider payloads into the canonical chat contract.
+//! Ports `server-agents/common/src/shared/normalize-util.ts` (TypeScript reference). Normalizes provider payloads into the canonical chat contract.
 
 use garcon_contract::chat_plan::{TodoItem, coerce_todo_items};
 use garcon_js::json::Opaque;

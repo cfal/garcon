@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/amp/src/agents/amp/tool-use-converter.ts`.
+//! Ports `server-agents/amp/src/agents/amp/tool-use-converter.ts` (TypeScript reference).
 
 use garcon_agents_common::shared::{
     normalize_util::normalize_tool_input, tool_use_helpers::canonicalize_tool_name,

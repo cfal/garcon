@@ -95,34 +95,6 @@ mod tests {
 
     use super::*;
 
-    async fn compare_original(
-        binary: &Path,
-        base_url: Option<&str>,
-        api_key: Option<&str>,
-        status: &ClaudeAuthStatus,
-    ) {
-        let original = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/claude-auth.ts"
-            ))
-            .arg(binary)
-            .arg(base_url.unwrap_or_default())
-            .arg(api_key.unwrap_or_default())
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
-        );
-        assert_eq!(
-            String::from_utf8(original.stdout).unwrap(),
-            serde_json::to_string(status).unwrap()
-        );
-    }
-
     #[tokio::test]
     async fn reads_only_the_configured_cli_and_short_circuits_environment_overrides() {
         let directory = tempfile::tempdir().unwrap();
@@ -148,7 +120,6 @@ mod tests {
             )
             .unwrap();
             let status = get_claude_auth_status(binary.as_os_str(), None, None).await;
-            compare_original(&binary, None, None, &status).await;
             assert_eq!(
                 (
                     status.authenticated,
@@ -165,13 +136,24 @@ mod tests {
             (None, Some("synthetic-key")),
         ] {
             let status = get_claude_auth_status(missing.as_os_str(), base, key).await;
-            assert!(status.authenticated);
-            assert!(!status.can_reauth);
-            compare_original(&missing, base, key, &status).await;
+            assert_eq!(
+                (
+                    status.authenticated,
+                    status.can_reauth,
+                    status.label.as_str()
+                ),
+                (true, false, "")
+            );
         }
         let status = get_claude_auth_status(missing.as_os_str(), None, None).await;
-        assert!(!status.authenticated);
-        compare_original(&missing, None, None, &status).await;
+        assert_eq!(
+            (
+                status.authenticated,
+                status.can_reauth,
+                status.label.as_str()
+            ),
+            (false, true, "")
+        );
     }
 
     #[tokio::test]
@@ -186,6 +168,5 @@ mod tests {
         assert!(!status.authenticated);
         assert!(status.can_reauth);
         assert!(status.label.is_empty());
-        compare_original(binary, None, None, &status).await;
     }
 }

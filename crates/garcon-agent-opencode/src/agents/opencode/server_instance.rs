@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/server-instance.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/server-instance.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},
@@ -710,30 +710,23 @@ exec /bin/sleep 60\n";
                 let directory = tempfile::tempdir().unwrap();
                 let missing = directory.path().join("missing-opencode");
                 let bare = std::path::Path::new("garcon-absent-opencode-55d3fb");
-                for executable in [bare, missing.as_path()] {
-                    let original = Command::new("bun")
-                        .args([
-                            "-e",
-                            r#"
-                      import { spawn } from 'node:child_process';
-                      try {
-                        const child = spawn(Bun.argv.at(-1), ['serve'], { stdio: 'ignore' });
-                        child.once('error', error => console.log(error.message));
-                      } catch (error) { console.log(error.message); }
-                    "#,
-                        ])
-                        .arg(executable)
-                        .output()
-                        .await
-                        .unwrap();
-                    assert!(original.status.success(), "{:?}", original.stderr);
+                for (executable, expected) in [
+                    (
+                        bare,
+                        format!("Executable not found in $PATH: \"{}\"", bare.display()),
+                    ),
+                    (
+                        missing.as_path(),
+                        format!(
+                            "ENOENT: no such file or directory, posix_spawn '{}'",
+                            missing.display()
+                        ),
+                    ),
+                ] {
                     let Err(error) = start_fake_cli(executable).await else {
                         panic!("the missing OpenCode process must not start")
                     };
-                    assert_eq!(
-                        error.to_string(),
-                        String::from_utf8(original.stdout).unwrap().trim_end()
-                    );
+                    assert_eq!(error.to_string(), expected);
                 }
             })
             .await;

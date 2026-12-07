@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/global-event-listener.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/global-event-listener.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},

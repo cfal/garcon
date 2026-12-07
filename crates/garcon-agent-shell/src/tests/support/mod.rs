@@ -1,4 +1,4 @@
-//! The host of `legacy/server-agents/shell/src/__tests__/integration.test.ts`: private
+//! The host of `server-agents/shell/src/__tests__/integration.test.ts` (TypeScript reference): private
 //! storage below a temporary root, the process environment, and migration and
 //! credential readers that must stay unused.
 

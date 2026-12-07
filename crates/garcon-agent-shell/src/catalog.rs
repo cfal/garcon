@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/catalog.ts`.
+//! Ports `server-agents/shell/src/catalog.ts` (TypeScript reference).
 
 use std::{
     ffi::{OsStr, OsString},

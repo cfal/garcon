@@ -182,7 +182,7 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
                 &gh,
                 include_bytes!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../legacy/server/remote/__tests__/fixtures/fake-gh.js"
+                    "/../garcon-runtime/tests/fixtures/fake-gh.js"
                 )),
                 0o755,
             )

@@ -1,6 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
 
 use garcon_cases::{CaseError, markers, replay, text, unknown};
 use garcon_contract::git::{
@@ -9,8 +8,6 @@ use garcon_contract::git::{
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
-use tokio::process::Command;
 use tokio::task::LocalSet;
 
 use super::file_history::{get_blame, get_file_history, get_graph};
@@ -127,46 +124,24 @@ fn recorded_worktree_mtime_matches() {
     });
 }
 
-async fn original_reads(base: &str, reads: Vec<Value>) -> Vec<Value> {
-    let mut bun = Command::new("bun")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/oracles/git-reads.ts"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    bun.stdin
-        .take()
+fn fixture(template: &str, project: &str) -> Vec<Value> {
+    let quote = |value: &str| {
+        serde_json::to_string(value)
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let name = std::path::Path::new(project)
+        .file_name()
         .unwrap()
-        .write_all(&serde_json::to_vec(&json!({ "base": base, "reads": reads })).unwrap())
-        .await
+        .to_str()
         .unwrap();
-    let output = bun.wait_with_output().await.unwrap();
-    assert!(
-        output.status.success(),
-        "original GitRuntime: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let mut results: Vec<Value> = garcon_js::json::from_slice(&output.stdout).unwrap();
-    for result in &mut results {
-        let fields = result.as_object_mut().unwrap();
-        assert_eq!(fields.shift_remove("executorId"), Some(json!("local")));
-        assert_eq!(
-            fields.shift_remove("instanceId"),
-            Some(json!("git-oracle-instance"))
-        );
-        assert!(
-            fields
-                .shift_remove("diagnostics")
-                .is_some_and(|value| value.is_object())
-        );
-    }
-    results
-}
-
-fn read(method: &str, request: Value) -> Value {
-    json!({ "method": method, "request": request })
+    garcon_js::json::from_str(
+        &template
+            .replace("<project>", &quote(project))
+            .replace("<project-name>", &quote(name)),
+    )
+    .unwrap()
 }
 
 #[cfg(unix)]
@@ -251,16 +226,10 @@ async fn compares_commit_history_and_snapshots_for_renames_type_changes_gitlinks
                 context: None,
                 body_candidate_count: None,
             };
-            let mut original = original_reads(
+            let original = fixture(
+                include_str!("../../tests/fixtures/git-commit-snapshots.json"),
                 project,
-                vec![
-                    read("getHistoryCommits", serialized(&history)),
-                    read("getCommitSnapshot", serialized(request("HEAD"))),
-                    read("getCommitSnapshot", serialized(request(first))),
-                    read("getCommitSnapshot", serialized(request("missing"))),
-                ],
-            )
-            .await;
+            );
             let history = serialized(get_history_commits(&history, None, None).await.unwrap());
             assert_eq!(history["nextOffset"], 2);
             assert_eq!(
@@ -282,17 +251,10 @@ async fn compares_commit_history_and_snapshots_for_renames_type_changes_gitlinks
                         4
                     );
                     assert_eq!(
-                        uuid::Uuid::parse_str(original[index]["documentId"].as_str().unwrap())
-                            .unwrap()
-                            .get_version_num(),
-                        4
-                    );
-                    assert_eq!(
                         lease.document.files_by_path.len(),
                         actual["files"].as_array().unwrap().len()
                     );
                     actual["documentId"] = json!("<document>");
-                    original[index]["documentId"] = json!("<document>");
                 }
                 assert_eq!(
                     actual.to_string(),
@@ -338,15 +300,14 @@ async fn compares_real_file_history_blame_and_graph_with_the_original_runtime() 
                 project_path: project.into(),
                 limit: None,
             };
-            let original = original_reads(
+            let mut original = fixture(
+                include_str!("../../tests/fixtures/git-file-history.json"),
                 project,
-                vec![
-                    read("getFileHistory", serialized(&history)),
-                    read("getBlame", serialized(&blame)),
-                    read("getGraph", serialized(&graph)),
-                ],
-            )
-            .await;
+            );
+            let date = repo.run(&["log", "-1", "--format=%ar"]).await;
+            for commit in original[2]["commits"].as_array_mut().unwrap() {
+                commit["date"] = json!(date.trim_end());
+            }
             let history = get_file_history(&history, None).await.unwrap();
             assert_eq!(history.commits.len(), 2);
             assert_eq!(history.commits[0].subject, "rename\u{1e}subject");
@@ -397,17 +358,11 @@ async fn dirty_detached_repository_quick_summary_and_fingerprint_match_the_origi
                 .await
                 .unwrap();
             }
-            let original = original_reads(
+            let mut original = fixture(
+                include_str!("../../tests/fixtures/git-working-summary.json"),
                 project,
-                vec![
-                    read("getQuickSummary", json!({ "projectPath": project })),
-                    read(
-                        "getWorkingTreeFingerprint",
-                        json!({ "projectPath": project }),
-                    ),
-                ],
-            )
-            .await;
+            );
+            original[1]["changedPathCount"] = json!(if cfg!(unix) { 4 } else { 3 });
             let trace = RefCell::new(Vec::new());
             let quick = serialized(
                 get_quick_summary(project, Some(&trace), None)
@@ -422,10 +377,14 @@ async fn dirty_detached_repository_quick_summary_and_fingerprint_match_the_origi
                     .await
                     .unwrap(),
             );
-            assert_eq!(
-                fingerprint["fingerprint"], original[1]["fingerprint"],
-                "$.fingerprint"
-            );
+            let hex = fingerprint["fingerprint"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("v1:")
+                .unwrap();
+            assert_eq!(hex.len(), 16);
+            assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+            original[1]["fingerprint"] = fingerprint["fingerprint"].clone();
             assert_eq!(fingerprint, original[1], "worktree fingerprint");
             let before = capture_working_tree_observation(project, None, None, None)
                 .await
@@ -818,12 +777,51 @@ async fn propagates_cancellation_during_optional_diff_collection() {
         .await;
 }
 
+fn worktree_wire(value: impl Serialize) -> Value {
+    #[cfg(windows)]
+    fn normalize_paths(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                for (key, field) in fields.iter_mut() {
+                    if matches!(
+                        key.as_str(),
+                        "path"
+                            | "projectPath"
+                            | "worktreePath"
+                            | "repoRoot"
+                            | "currentWorktreePath"
+                    ) && let Some(path) = field.as_str()
+                    {
+                        *field = garcon_js::path::native::normalize(path).into();
+                    } else {
+                        normalize_paths(field);
+                    }
+                }
+            }
+            Value::Array(values) => values.iter_mut().for_each(normalize_paths),
+            _ => {}
+        }
+    }
+
+    let value = serialized(value);
+    #[cfg(windows)]
+    let value = {
+        // Git for Windows can return slash-separated paths instead of native separators.
+        let mut value = value;
+        normalize_paths(&mut value);
+        value
+    };
+    value
+}
+
 #[tokio::test]
 async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_discovery() {
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;
-            let root = repo.path().canonicalize().unwrap();
+            let root = garcon_base::path_boundary::realpath(repo.path())
+                .await
+                .unwrap();
             let project = root.to_str().unwrap();
             let linked = root.join("Zed");
             let missing = root.join("apple");
@@ -843,11 +841,24 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
                 missing.to_str().unwrap(),
             ])
             .await;
-            std::fs::File::open(&linked)
-                .unwrap()
-                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_784_109_600))
-                .unwrap();
             tokio::fs::remove_dir_all(&missing).await.unwrap();
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::{
+                    FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+                };
+
+                options
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                    .access_mode(FILE_WRITE_ATTRIBUTES);
+            }
+            let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_784_109_600);
+            for path in [&root, &linked] {
+                options.open(path).unwrap().set_modified(modified).unwrap();
+            }
 
             let layout = WorktreeLayout {
                 worktree_root: project.into(),
@@ -855,40 +866,41 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
                 ref_format: "files".into(),
             };
             let admin = read_admin_worktree_records(&layout).await.unwrap().unwrap();
-            assert_eq!(admin[0].path, project);
+            assert_eq!(Path::new(&admin[0].path), root);
             assert_eq!(admin.len(), 3);
             assert!(
                 admin
                     .iter()
-                    .any(|entry| entry.path == missing.to_str().unwrap()
-                        && entry.branch == "missing")
+                    .any(|entry| Path::new(&entry.path) == missing && entry.branch == "missing")
             );
             let automatic = WorktreeOperations::default();
             let git = WorktreeOperations {
                 source: WorktreeSource::Git,
                 ..Default::default()
             };
-            let expected = original_reads(
-                project,
-                vec![
-                    read("getWorktrees", json!({ "projectPath": project })),
-                    read("getTargetCandidates", json!({ "projectPath": project })),
-                    read("getRepoInfo", json!({ "projectPath": project })),
-                ],
-            )
-            .await;
+            let template = include_str!("../../tests/fixtures/git-worktrees.json")
+                .replace(
+                    r#""<project>/Zed""#,
+                    &serde_json::to_string(&linked).unwrap(),
+                )
+                .replace(
+                    r#""<project>/apple""#,
+                    &serde_json::to_string(&missing).unwrap(),
+                );
+            let expected = fixture(&template, project);
             let result = automatic.get_worktrees(project, None).await.unwrap();
-            assert_eq!(result, git.get_worktrees(project, None).await.unwrap());
-            assert_eq!(serialized(&result), expected[0], "worktrees");
-            let paths: Vec<&str> = result
+            let wire = worktree_wire(&result);
+            assert_eq!(
+                wire,
+                worktree_wire(git.get_worktrees(project, None).await.unwrap())
+            );
+            assert_eq!(wire, expected[0], "worktrees");
+            let paths: Vec<&Path> = result
                 .worktrees
                 .iter()
-                .map(|entry| entry.path.as_str())
+                .map(|entry| Path::new(&entry.path))
                 .collect();
-            assert_eq!(
-                paths,
-                [project, linked.to_str().unwrap(), missing.to_str().unwrap()]
-            );
+            assert_eq!(paths, [&root, &linked, &missing]);
             assert_eq!(
                 result.worktrees[1].last_modified_at.as_deref(),
                 Some("2026-07-15T10:00:00.000Z")
@@ -896,7 +908,7 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
             assert!(result.worktrees[2].is_path_missing);
             assert_eq!(result.worktrees[2].last_modified_at, None);
             assert_eq!(
-                serialized(
+                worktree_wire(
                     automatic
                         .get_target_candidates(project, None)
                         .await
@@ -906,7 +918,7 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
                 "targets"
             );
             assert_eq!(
-                serialized(get_repo_info(project).await),
+                worktree_wire(get_repo_info(project).await),
                 expected[2],
                 "repo info"
             );
@@ -921,11 +933,13 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
             );
             let mut trace = Vec::new();
             assert_eq!(
-                automatic
-                    .get_worktrees(project, Some(&mut trace))
-                    .await
-                    .unwrap(),
-                result
+                worktree_wire(
+                    automatic
+                        .get_worktrees(project, Some(&mut trace))
+                        .await
+                        .unwrap()
+                ),
+                wire
             );
             assert!(trace.iter().any(|entry| entry.args[0] == "worktree"));
         })

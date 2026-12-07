@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/terminals/terminal-manager.ts`.
+//! Ports `server/runtime/terminals/terminal-manager.ts` (TypeScript reference).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

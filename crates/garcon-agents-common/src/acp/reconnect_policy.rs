@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/reconnect-policy.ts`.
+//! Ports `server-agents/common/src/acp/reconnect-policy.ts` (TypeScript reference).
 
 use garcon_interface::resources::ExecutorResult;
 use serde_json::{Map, Value};

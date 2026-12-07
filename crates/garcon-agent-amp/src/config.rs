@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/amp/src/config.ts`.
+//! Ports `server-agents/amp/src/config.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

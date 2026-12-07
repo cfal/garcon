@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/catalog/model-catalog.ts`.
+//! Ports `server-agents/common/src/catalog/model-catalog.ts` (TypeScript reference).
 
 use std::collections::HashSet;
 use std::rc::Rc;

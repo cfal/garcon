@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/reasoning-effort.ts`.
+//! Ports `server-agents/common/src/direct/reasoning-effort.ts` (TypeScript reference).
 
 use garcon_contract::chat_modes::{ThinkingMode, normalize_thinking_mode};
 use serde_json::Value;

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::errors::NamedError;
 use garcon_cases::child_test::run_child_test;
 use garcon_contract::chat_modes::ThinkingMode;
@@ -72,29 +73,54 @@ impl Capture {
             .map(|(_, value)| value.as_str())
     }
 
-    fn without_user_agent_value(&self) -> Self {
-        let mut capture = self.clone();
-        capture
-            .fields
-            .iter_mut()
-            .find(|(name, _)| name == "user-agent")
-            .unwrap()
-            .1
-            .clear();
-        capture
-    }
-
-    fn assert_matches_original(&self, original: &Self, context: &str) {
+    fn assert_request(&self, kind: &str, host: &str, redirected: bool) {
+        let (path, body) = match kind {
+            "chat" => (
+                "/v1/chat/completions",
+                r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"stream":true,"reasoning_effort":"low"}"#,
+            ),
+            "responses" => (
+                "/v1/responses",
+                r#"{"model":"fixture","input":[{"role":"user","content":"hello"}],"stream":true,"store":false,"reasoning":{"effort":"low"}}"#,
+            ),
+            "messages" => (
+                "/v1/messages",
+                r#"{"model":"fixture","max_tokens":4096,"messages":[{"role":"user","content":"hello"}],"stream":true,"output_config":{"effort":"low"}}"#,
+            ),
+            _ => panic!("unknown synthetic provider"),
+        };
+        let path = if redirected { "/redirect-target" } else { path };
         let manifest: serde_json::Value =
-            garcon_js::json::from_str(include_str!("../../../../package.json")).unwrap();
-        let expected_user_agent = format!("Garcon/{}", manifest["version"].as_str().unwrap());
-        assert_eq!(original.field("user-agent"), Some("Bun/1.4.3"));
-        assert_eq!(self.field("user-agent"), Some(expected_user_agent.as_str()));
+            garcon_js::json::parse(include_str!("../../../../package.json")).unwrap();
+        let user_agent = format!("Garcon/{}", manifest["version"].as_str().unwrap());
+        let length = body.len().to_string();
+        let mut fields = vec![
+            ("accept", "*/*"),
+            ("accept-encoding", "gzip, deflate, br, zstd"),
+            ("connection", "keep-alive"),
+            ("content-length", length.as_str()),
+            ("content-type", "application/json"),
+            ("host", host),
+            ("user-agent", user_agent.as_str()),
+        ];
+        if kind == "messages" {
+            fields.extend([
+                ("anthropic-version", "2023-06-01"),
+                ("x-api-key", "synthetic-token"),
+            ]);
+        } else {
+            fields.push(("authorization", "Bearer synthetic-token"));
+        }
+        fields.sort_unstable();
         assert_eq!(
-            self.without_user_agent_value(),
-            original.without_user_agent_value(),
-            "{context}"
+            self.fields,
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect::<Vec<_>>()
         );
+        assert_eq!(STANDARD.decode(&self.body).unwrap(), body.as_bytes());
+        assert_eq!(self.request_line, format!("POST {path} HTTP/1.1"));
     }
 }
 
@@ -102,8 +128,6 @@ impl Capture {
 #[serde(rename_all = "camelCase")]
 struct Started {
     base_url: String,
-    answer: String,
-    capture: Capture,
     target_origin: String,
 }
 
@@ -162,15 +186,14 @@ fn certificates(root: &Path) -> Certificates {
 }
 
 impl Running {
-    async fn start(kind: &str, encoding: &str, root: &Path, tls: Option<&Certificates>) -> Self {
+    async fn start(kind: &str, encoding: &str, tls: Option<&Certificates>) -> Self {
         let mut command = Command::new("bun");
         command
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/direct-provider-http.ts"
+                "/tests/fixtures/direct-provider-http-peer.ts"
             ))
             .args([kind, encoding])
-            .arg(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -186,12 +209,18 @@ impl Running {
         let mut child = command.spawn().unwrap();
         let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
         let first = next::<Started>(&mut stdout).await;
-        assert_eq!(first.answer, "answer");
         Self {
             child,
             stdout,
             first,
         }
+    }
+
+    async fn assert_request(&mut self, kind: &str, redirected: bool) -> Capture {
+        let request: Capture = next(&mut self.stdout).await;
+        let host = self.first.target_origin.strip_prefix("http://").unwrap();
+        request.assert_request(kind, host, redirected);
+        request
     }
 
     async fn shutdown(mut self) -> Finished {
@@ -329,7 +358,6 @@ async fn matches_original_requests_and_all_compressed_sse_replies() {
     if maybe_run_child().await {
         return;
     }
-    let root = tempfile::tempdir().unwrap();
     for (mode, encoding) in [
         ("chat", "gzip"),
         ("chat", "deflate"),
@@ -337,7 +365,7 @@ async fn matches_original_requests_and_all_compressed_sse_replies() {
         ("responses", "identity"),
         ("messages", "br"),
     ] {
-        let mut provider = Running::start(mode, encoding, root.path(), None).await;
+        let mut provider = Running::start(mode, encoding, None).await;
         child_case(
             "shared::provider_http_tests::matches_original_requests_and_all_compressed_sse_replies",
             &provider,
@@ -346,8 +374,7 @@ async fn matches_original_requests_and_all_compressed_sse_replies() {
             false,
         )
         .await;
-        let actual = next::<Capture>(&mut provider.stdout).await;
-        actual.assert_matches_original(&provider.first.capture, mode);
+        let actual = provider.assert_request(mode, false).await;
         assert_eq!(actual.field("accept"), Some("*/*"));
         assert_eq!(
             actual.field("accept-encoding"),
@@ -365,13 +392,11 @@ async fn verifies_private_ca_and_refuses_unknown_issuer() {
     }
     let root = tempfile::tempdir().unwrap();
     let tls = certificates(root.path());
-    let mut provider = Running::start("chat", "identity", root.path(), Some(&tls)).await;
+    let mut provider = Running::start("chat", "identity", Some(&tls)).await;
     let test = "shared::provider_http_tests::verifies_private_ca_and_refuses_unknown_issuer";
     child_case(test, &provider, "chat", None, true).await;
     child_case(test, &provider, "chat", Some(&tls.authority), false).await;
-    next::<Capture>(&mut provider.stdout)
-        .await
-        .assert_matches_original(&provider.first.capture, "private CA");
+    provider.assert_request("chat", false).await;
     provider.shutdown().await;
 }
 
@@ -380,7 +405,6 @@ async fn follows_same_origin_redirects_with_the_original_request() {
     if maybe_run_child().await {
         return;
     }
-    let root = tempfile::tempdir().unwrap();
     for (mode, kind, header, credential) in [
         (
             "same-chat",
@@ -390,7 +414,7 @@ async fn follows_same_origin_redirects_with_the_original_request() {
         ),
         ("same-messages", "messages", "x-api-key", "synthetic-token"),
     ] {
-        let mut provider = Running::start(mode, "identity", root.path(), None).await;
+        let mut provider = Running::start(mode, "identity", None).await;
         child_case(
             "shared::provider_http_tests::follows_same_origin_redirects_with_the_original_request",
             &provider,
@@ -399,14 +423,13 @@ async fn follows_same_origin_redirects_with_the_original_request() {
             false,
         )
         .await;
-        let actual = next::<Capture>(&mut provider.stdout).await;
-        actual.assert_matches_original(&provider.first.capture, mode);
+        let actual = provider.assert_request(kind, true).await;
         assert_eq!(actual.field(header), Some(credential));
         assert_eq!(
             provider.shutdown().await,
             Finished {
-                capture_count: 2,
-                same_origin_hops: 2
+                capture_count: 1,
+                same_origin_hops: 1
             }
         );
     }
@@ -418,20 +441,19 @@ async fn refuses_cross_origin_redirects_before_sending_bearer_or_api_key_request
     if maybe_run_child().await {
         return;
     }
-    let root = tempfile::tempdir().unwrap();
     for (mode, kind, hops) in [
         ("cross-chat", "chat", 0),
         ("cross-messages", "messages", 0),
-        ("chain-chat", "chat", 2),
+        ("chain-chat", "chat", 1),
     ] {
-        let provider = Running::start(mode, "identity", root.path(), None).await;
+        let provider = Running::start(mode, "identity", None).await;
         let mut command = child_command(TEST, kind, &provider.first.base_url);
         command.env(REDIRECT_TARGET, &provider.first.target_origin);
         run_child(command).await;
         assert_eq!(
             provider.shutdown().await,
             Finished {
-                capture_count: 1,
+                capture_count: 0,
                 same_origin_hops: hops
             },
             "{mode}"

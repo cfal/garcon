@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/commit-history.ts`.
+//! Ports `server/runtime/git/commit-history.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 

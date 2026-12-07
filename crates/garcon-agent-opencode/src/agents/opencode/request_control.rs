@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/request-control.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/request-control.ts` (TypeScript reference).
 
 use std::error::Error;
 use std::future::Future;

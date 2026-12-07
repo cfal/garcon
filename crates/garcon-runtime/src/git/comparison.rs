@@ -1,4 +1,4 @@
-//! Ports legacy/server/runtime/git/comparison.ts.
+//! Builds comparison snapshots and checks their revision and working-tree freshness.
 
 use std::rc::Rc;
 

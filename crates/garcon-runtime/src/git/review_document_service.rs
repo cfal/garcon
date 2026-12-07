@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/review-document-service.ts`.
+//! Ports `server/runtime/git/review-document-service.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::rc::Rc;

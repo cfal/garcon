@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/conflicts.ts`.
+//! Ports `server/runtime/git/conflicts.ts` (TypeScript reference).
 
 #[cfg(test)]
 mod tests;

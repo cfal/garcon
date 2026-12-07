@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/projects/project-service.ts`.
+//! Ports `server/runtime/projects/project-service.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

@@ -10,7 +10,7 @@ use garcon_cases::fixtures::write_executable;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tokio::{fs, process::Command, task::LocalSet};
+use tokio::{fs, task::LocalSet};
 
 const ORACLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles");
 
@@ -53,21 +53,7 @@ async fn isolated_codex_exec_matches_bun_on_arguments_stdin_and_result() {
             )
             .unwrap();
             for mode in ["file", "stdout", "failure"] {
-                let original_trace = root.path().join(format!("{mode}.original.json"));
                 let native_trace = root.path().join(format!("{mode}.rust.json"));
-                let oracle = Command::new("bun")
-                    .arg(format!("{ORACLES}/single-query.ts"))
-                    .arg(&binary)
-                    .arg(&original_trace)
-                    .arg(mode)
-                    .output()
-                    .await
-                    .unwrap();
-                assert!(
-                    oracle.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&oracle.stderr)
-                );
                 let result = run_single_query(
                     "Synthetic prompt.\n".into(),
                     CodexSingleQueryOptions {
@@ -107,15 +93,17 @@ async fn isolated_codex_exec_matches_bun_on_arguments_stdin_and_result() {
                     Ok(content) => json!({"content":content}),
                     Err(error) => json!({"error":error.to_string()}),
                 };
-                assert_eq!(
-                    serde_json::to_vec(&actual).unwrap(),
-                    oracle.stdout,
-                    "{mode}"
-                );
+                let expected_result = match mode {
+                    "file" => json!({"content": "Synthetic last message."}),
+                    "stdout" => json!({"content": "Synthetic stdout."}),
+                    "failure" => {
+                        json!({"error": "Codex exec failed with code 7: Synthetic CLI failure."})
+                    }
+                    _ => unreachable!(),
+                };
+                assert_eq!(actual, expected_result, "{mode}");
                 let trace = fs::read(&native_trace).await.unwrap();
-                let expected = fs::read(&original_trace).await.unwrap();
-                let actual: Value = garcon_js::json::from_slice(&trace).unwrap();
-                let original: Value = garcon_js::json::from_slice(&expected).unwrap();
+                let mut actual: Value = garcon_js::json::from_slice(&trace).unwrap();
                 let args = actual["args"].as_array().unwrap();
                 let sandbox = args.iter().position(|arg| arg == "--sandbox").unwrap();
                 assert_eq!(
@@ -140,20 +128,19 @@ async fn isolated_codex_exec_matches_bun_on_arguments_stdin_and_result() {
                     .await
                     .unwrap()
                 );
-                assert!(
-                    !fs::try_exists(
-                        Path::new(original["outputPath"].as_str().unwrap())
-                            .parent()
-                            .unwrap()
-                    )
-                    .await
-                    .unwrap()
-                );
-                let without_temp_path = |mut frame: Value| {
-                    frame["outputPath"] = Value::Null;
-                    serde_json::to_vec(&frame).unwrap()
-                };
-                assert_eq!(without_temp_path(actual), without_temp_path(original));
+                let mut expected: Value =
+                    garcon_js::json::parse(include_str!("../fixtures/single-query-request.json"))
+                        .unwrap();
+                if mode != "file" {
+                    let args = expected["args"].as_array_mut().unwrap();
+                    let effort = args
+                        .iter()
+                        .position(|arg| arg == "model_reasoning_effort=\"max\"")
+                        .unwrap();
+                    args.drain(effort - 1..=effort);
+                }
+                actual["outputPath"] = Value::Null;
+                assert_eq!(actual, expected, "{mode}");
             }
         })
         .await;

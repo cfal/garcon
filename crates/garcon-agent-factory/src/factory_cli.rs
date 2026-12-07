@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-cli.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-cli.ts` (TypeScript reference).
 
 #[cfg(all(test, unix))]
 mod tests;

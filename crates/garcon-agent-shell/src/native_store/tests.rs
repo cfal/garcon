@@ -1,4 +1,4 @@
-//! Ports the native-store tests of `legacy/server-agents/shell/src/__tests__/integration.test.ts`.
+//! Ports the native-store tests of `server-agents/shell/src/__tests__/integration.test.ts` (TypeScript reference).
 
 use std::rc::Rc;
 
@@ -14,7 +14,6 @@ use garcon_contract::{
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::ManualClock;
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -359,22 +358,10 @@ async fn original_reads_the_same_reconciled_database() {
         if result.result.outcome == CommandOutcomeKind::Unknown)
     );
 
-    let file = store.path(SESSION_ID).await.unwrap();
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/native-store.ts"
-        ))
-        .arg(&file)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        original.status.success(),
-        "{}",
-        String::from_utf8_lossy(&original.stderr)
+    assert_eq!(
+        serde_json::to_string(&outcomes).unwrap(),
+        include_str!("../../tests/fixtures/reconciled-native-store.json").trim_end()
     );
-    assert_eq!(serde_json::to_vec(&outcomes).unwrap(), original.stdout);
 }
 
 mod store_tests {

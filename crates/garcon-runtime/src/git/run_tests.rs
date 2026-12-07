@@ -371,26 +371,6 @@ async fn missing_and_non_executable_git_match_bun() {
             if non_executable {
                 std::fs::write(directory.path().join("git"), "not executable").unwrap();
             }
-            let original = tokio::process::Command::new("bun")
-                .args([
-                    "-e",
-                    r#"
-const cwd = Bun.argv.at(-1);
-try {
-  const child = Bun.spawn(['git', '--version'], { cwd, env: { PATH: cwd }, stdout: 'ignore' });
-  await child.exited;
-} catch (error) {
-  console.log(JSON.stringify({ code: error.code, message: error.message }));
-}
-"#,
-                    cwd,
-                ])
-                .output()
-                .await
-                .unwrap();
-            assert!(original.status.success(), "{:?}", original.stderr);
-            let expected: serde_json::Value =
-                garcon_js::json::from_slice(&original.stdout).unwrap();
             let error = run_git(
                 cwd,
                 args("--version"),
@@ -404,7 +384,7 @@ try {
             assert_eq!(
                 json!({ "code": diagnostic_error_code(ErrorInput::Error(error.as_ref())),
                     "message": error.to_string() }),
-                expected
+                json!({"code": "ENOENT", "message": "Executable not found in $PATH: \"git\""})
             );
         }
     })

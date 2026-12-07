@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/runtime-session.ts`.
+//! Ports `server-agents/common/src/acp/runtime-session.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};

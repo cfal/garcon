@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/status.ts`.
+//! Ports `server/runtime/git/status.ts` (TypeScript reference).
 
 #[cfg(test)]
 mod tests;

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/direct-openai-responses-compatible/src/index.ts`.
+//! Ports `server-agents/direct-openai-responses-compatible/src/index.ts` (TypeScript reference).
 
 use garcon_agents_common::direct::{
     integration::{DirectIntegrationOptions, create_direct_integration},

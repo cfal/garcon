@@ -1,4 +1,4 @@
-//! Replays the unit cases recorded from `legacy/server-agents/common/src/shared/transcript-timestamp.ts`.
+//! Replays the unit cases recorded from `server-agents/common/src/shared/transcript-timestamp.ts` (TypeScript reference).
 
 use garcon_agents_common::shared::transcript_timestamp::deterministic_transcript_timestamp;
 use garcon_base::errors::error_metadata;

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/history-loader.ts`.
+//! Ports `server-agents/factory/src/agents/factory/history-loader.ts` (TypeScript reference).
 
 use std::io;
 

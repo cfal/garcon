@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/review-patch.ts`.
+//! Ports `server/runtime/git/review-patch.ts` (TypeScript reference).
 
 use garcon_base::errors::NamedError;
 use garcon_contract::git::{
