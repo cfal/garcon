@@ -63,6 +63,9 @@ impl TranscriptLedgerService {
             },
         )?);
         if composition.inserted {
+            for listener in self.input_commits.iter_live() {
+                listener(chat_id, input.view_id);
+            }
             self.notifications.notify(TranscriptCommitEvent::Rows {
                 chat_id: chat_id.into(),
                 view_id: input.view_id.clone(),

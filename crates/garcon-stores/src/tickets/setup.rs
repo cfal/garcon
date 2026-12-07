@@ -74,8 +74,15 @@ pub async fn initialize_tickets(
 
 pub async fn prepare_tickets(workspace_dir: &Path) -> PreparedTickets {
     let store_options = TicketStoreOptions::default();
-    #[cfg(feature = "test-support")]
+    #[cfg(all(feature = "test-support", not(test)))]
     let store_options = NEXT_STORE_OPTIONS.take().unwrap_or(store_options);
+    prepare_tickets_with_options(workspace_dir, store_options).await
+}
+
+async fn prepare_tickets_with_options(
+    workspace_dir: &Path,
+    store_options: TicketStoreOptions,
+) -> PreparedTickets {
     match PreparedTicketService::open(workspace_dir, store_options).await {
         Ok(prepared) => PreparedTickets(Some(prepared)),
         Err(_) => {
@@ -86,12 +93,13 @@ pub async fn prepare_tickets(workspace_dir: &Path) -> PreparedTickets {
     }
 }
 
-#[cfg(feature = "test-support")]
+// Mounted controller tests still inject through their production open path.
+#[cfg(all(feature = "test-support", not(test)))]
 thread_local! {
     static NEXT_STORE_OPTIONS: std::cell::Cell<Option<TicketStoreOptions>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(all(feature = "test-support", not(test)))]
 pub fn use_store_options_for_next_open(options: TicketStoreOptions) -> impl Drop {
     let previous = NEXT_STORE_OPTIONS.replace(Some(options));
     garcon_base::panic_containment::defer(move || NEXT_STORE_OPTIONS.set(previous))

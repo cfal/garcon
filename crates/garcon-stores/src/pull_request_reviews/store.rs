@@ -179,18 +179,19 @@ pub struct ReviewStoreTestOptions {
     pub before_commit: Option<BeforeCommit>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+// Mounted controller tests still inject through their production open path.
+#[cfg(all(feature = "test-support", not(test)))]
 thread_local! {
     static NEXT_TEST_OPTIONS: RefCell<Option<ReviewStoreTestOptions>> = const { RefCell::new(None) };
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(all(feature = "test-support", not(test)))]
 pub fn use_store_options_for_next_open(options: ReviewStoreTestOptions) -> impl Drop {
     let previous = NEXT_TEST_OPTIONS.replace(Some(options));
     garcon_base::panic_containment::defer(move || NEXT_TEST_OPTIONS.set(previous))
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(all(feature = "test-support", not(test)))]
 pub(super) fn take_store_test_options() -> ReviewStoreTestOptions {
     NEXT_TEST_OPTIONS.take().unwrap_or_default()
 }

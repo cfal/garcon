@@ -1747,7 +1747,6 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
- "garcon-ledger",
  "getrandom 0.4.3",
  "indexmap",
  "jsonwebtoken",
