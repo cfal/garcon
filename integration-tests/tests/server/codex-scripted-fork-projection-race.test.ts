@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
@@ -55,21 +55,19 @@ async function raceProjectors(
   const checkpoint = db.query<{ offset: number }, [string]>(
     'SELECT next_rollout_byte_offset AS offset FROM thread_history_projection_state WHERE thread_id = ?',
   );
-  let start: number;
+  let replyEnd: number;
   let sourcePrefix: Buffer<ArrayBuffer>;
   let outcomes: Promise<PromiseSettledResult<ThreadForkResponse>[]> | undefined;
   try {
     const traceOffsets = await Promise.all(readers.map(async ({ trace }) => (await stat(trace)).size));
     db.exec('BEGIN IMMEDIATE');
     try {
-      const initialOffset = checkpoint.get(threadId)?.offset;
-      if (initialOffset === undefined) throw new Error('Expected a checkpoint for the settled turn.');
-      start = initialOffset;
+      const start = checkpoint.get(threadId)?.offset;
+      if (start === undefined) throw new Error('Expected a checkpoint for the settled turn.');
       releaseReply();
-      sourcePrefix = await observe('new canonical rollout suffix', async () => {
-        const bytes = await readFile(rollout);
-        const prefix = bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1);
-        return prefix.subarray(start).includes(PENDING_REPLY) ? prefix : undefined;
+      replyEnd = await observe('new canonical rollout suffix', async () => {
+        const prefix = await completeRolloutPrefix(rollout);
+        return prefix.subarray(start).includes(PENDING_REPLY) ? prefix.length : undefined;
       });
       expect(checkpoint.get(threadId)?.offset).toBe(start);
 
@@ -83,11 +81,12 @@ async function raceProjectors(
         return lines.find(line => line.includes(`${databasePath}-shm`) && line.includes('F_SETLK')
           && line.includes('l_type=F_WRLCK') && line.includes('l_start=120') && line.includes('EAGAIN'));
       })));
+      sourcePrefix = await completeRolloutPrefix(rollout);
     } finally {
       db.exec('ROLLBACK');
     }
     const results = await outcomes;
-    expect(checkpoint.get(threadId)?.offset).toBeGreaterThanOrEqual(sourcePrefix.length);
+    expect(checkpoint.get(threadId)?.offset).toBeGreaterThanOrEqual(replyEnd);
     const forks = results.map(result => {
       if (result.status === 'rejected') throw result.reason;
       return result.value;
@@ -125,6 +124,7 @@ for (const point of [false, true]) {
         });
         const rollout = nativeSession?.value.path;
         if (!threadId || typeof rollout !== 'string') throw new Error('Expected a persisted rollout.');
+        const settledPrefix = await completeRolloutPrefix(rollout);
         const page = await fixture.client.getMessages(sourceChatId);
         const anchor = page.messages.find(row => row.message.type === 'assistant-message');
         if (!anchor) throw new Error('Expected a settled assistant row for the point fork.');
@@ -157,6 +157,11 @@ for (const point of [false, true]) {
             chatId: sourceChatId, command: PENDING_PROMPT, permissionMode: 'bypassPermissions',
           }));
           await held.requested;
+          await observe('completed command in native history', async () => {
+            const { data } = await readers[0]!.client.listThreadItems({ threadId, sortDirection: 'asc', limit: 100 });
+            return data.find(({ item }) => item.type === 'commandExecution' && item.command.includes(COMMAND)
+              && item.exitCode === 0 && item.aggregatedOutput === 'synthetic');
+          });
           let races = 0;
           relay = Bun.serve({
             unix: relaySocket,
@@ -182,29 +187,37 @@ for (const point of [false, true]) {
           expect(races).toBe(1);
           if (!race) throw new Error('Garcon did not request a provider fork.');
           const { forks, sourcePrefix } = await race;
+          expect(sourcePrefix.subarray(0, settledPrefix.length)).toEqual(settledPrefix);
           const child = await waitForPersistedNativeSession({
             chatId, directories: fixture.dirs, agentId: 'codex',
           });
           expect(child.agentSessionId).toBe(forks[0]!.thread.id);
           expect(child.nativeSession?.value.path).toBe(forks[0]!.thread.path);
           expect(new Set([threadId, ...forks.map(fork => fork.thread.id)]).size).toBe(3);
-          const paths = forks.map(fork => fork.thread.path);
-          expect(paths.every(Boolean)).toBe(true);
-          expect(new Set([rollout, ...paths]).size).toBe(3);
+          const sessionRoot = await realpath(join(codexHome, 'sessions'));
+          const paths = await Promise.all(forks.map(async ({ thread }) => {
+            if (!thread.path) throw new Error('Expected a materialized child rollout.');
+            const path = await realpath(thread.path);
+            expect(path.startsWith(sessionRoot + sep)).toBe(true);
+            const [header] = (await readFile(path, 'utf8')).split('\n', 1);
+            expect(JSON.parse(header!)).toMatchObject({ type: 'session_meta', payload: { id: thread.id } });
+            return path;
+          }));
+          expect(new Set([await realpath(rollout), ...paths]).size).toBe(3);
 
-          const sourceContent = [
-            ['user', SEED_PROMPT], ['assistant', SETTLED_REPLY],
-            ['user', PENDING_PROMPT], ['command', COMMAND], ['result', 'synthetic'], ['assistant', PENDING_REPLY],
+          const sourceTurns = [
+            [['user', SEED_PROMPT], ['assistant', SETTLED_REPLY]],
+            [['user', PENDING_PROMPT], ['command', COMMAND], ['result', 'synthetic'], ['assistant', PENDING_REPLY]],
           ];
-          const expected = point ? sourceContent.slice(0, 2) : sourceContent;
-          expect(chatContent((await fixture.client.getMessages(chatId)).messages)).toEqual(expected);
+          const expected = point ? sourceTurns.slice(0, 1) : sourceTurns;
+          expect(chatContent((await fixture.client.getMessages(chatId)).messages)).toEqual(expected.flat());
           for (const [index, { thread }] of forks.entries()) {
             expect(thread.forkedFromId).toBe(threadId);
             await expectNativeContent(readers[index]!.client, thread.id, expected);
           }
           expect((await fixture.client.waitForTurnTerminal(sourceChatId, running.turnId, { afterIndex: runCursor })).type)
             .toBe('agent-run-finished');
-          await expectNativeContent(readers[0]!.client, threadId, sourceContent);
+          await expectNativeContent(readers[0]!.client, threadId, sourceTurns);
           const source = await waitForPersistedNativeSession({
             chatId: sourceChatId, directories: fixture.dirs, agentId: 'codex',
           });
@@ -243,6 +256,11 @@ exec ${shellQuote(CODEX_BINARY)} "$@"
   }, 60_000);
 }
 
+async function completeRolloutPrefix(path: string): Promise<Buffer<ArrayBuffer>> {
+  const bytes = await readFile(path);
+  return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1);
+}
+
 function chatContent(messages: readonly TranscriptMessage[]): unknown[][] {
   return messages.flatMap(({ message }) => {
     switch (message.type) {
@@ -255,24 +273,25 @@ function chatContent(messages: readonly TranscriptMessage[]): unknown[][] {
   });
 }
 
-async function expectNativeContent(client: CodexAppServerClient, threadId: string, expected: string[][]): Promise<void> {
+async function expectNativeContent(client: CodexAppServerClient, threadId: string, expected: string[][][]): Promise<void> {
   const turns = await client.listThreadTurns({ threadId, limit: 10, sortDirection: 'asc', itemsView: 'notLoaded' });
   expect(turns.nextCursor).toBeNull();
-  expect(turns.data).toHaveLength(expected.filter(([kind]) => kind === 'user').length);
+  expect(turns.data).toHaveLength(expected.length);
   const page = await client.listThreadItems({ threadId, limit: 100, sortDirection: 'asc' });
   expect(page.nextCursor).toBeNull();
   expect([...new Set(page.data.map(({ turnId }) => turnId))]).toEqual(turns.data.map(({ id }) => id));
   expect(new Set(page.data.map(({ turnId, item }) => `${turnId}:${item.id}`)).size).toBe(page.data.length);
-  const content = page.data.flatMap(({ item }) => {
+  const content = page.data.flatMap(({ turnId, item }) => {
+    const turn = turns.data.findIndex(({ id }) => id === turnId);
     switch (item.type) {
-      case 'userMessage': return [['user', item.content.map(input => input.type === 'text' ? input.text : input).join('')]];
-      case 'agentMessage': return [['assistant', item.text]];
+      case 'userMessage': return [[turn, 'user', item.content.map(input => input.type === 'text' ? input.text : input).join('')]];
+      case 'agentMessage': return [[turn, 'assistant', item.text]];
       case 'commandExecution':
         expect(item.command).toContain(COMMAND);
         expect(item.exitCode).toBe(0);
-        return [['command', COMMAND], ['result', item.aggregatedOutput]];
+        return [[turn, 'command', COMMAND], [turn, 'result', item.aggregatedOutput]];
       default: return [];
     }
   });
-  expect(content).toEqual(expected);
+  expect(content).toEqual(expected.flatMap((rows, turn) => rows.map(row => [turn, ...row])));
 }
