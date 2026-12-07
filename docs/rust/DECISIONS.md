@@ -6,7 +6,9 @@
 > shadowing, relay implementation and dual-mode startup in ADR-003, ADR-006,
 > ADR-009, ADR-010 and ADR-012 are historical too. ADR-023 describes role
 > composition, not the complete binary list. The reference-runtime pin in
-> [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies.
+> [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies to
+> retained test tooling. [ADR-036](#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+> supersedes the requirement to maintain and compare two implementations.
 > See the [workspace guide](README.md)
 > and [engineering rules](RULES.md) for current practice.
 
@@ -1192,3 +1194,55 @@ bounds filesystem I/O; an external reader holding a WAL snapshot can grow that
 chat's WAL; and once zero busy timeout is enabled on the warm writer, an
 unsupported external writer lock fences the affected chat with non-retryable
 `422` instead of blocking every socket.
+
+## ADR-036: Freeze the TypeScript Reference and End Differential Parity
+
+Status: accepted
+
+Rust (`crates/`) is the sole product implementation and behavioral authority.
+`legacy/server`, `legacy/server-agents`, and `legacy/cli` are frozen. Implement
+and verify new features, provider capabilities, routes, and bug fixes in Rust,
+with `contract/` and `web/` changes where needed. No TypeScript reference
+counterpart, `parity:record` run, or original-side replay is required.
+
+The integration CI cutover precedes this freeze. Server integration, browser
+E2E, live conformance, search scale and endurance, and Bombadil CI exercise
+`garcon-server`, `garcon-controller`, `garcon-executor`, and `garcon-cli` as
+applicable. `GarconTestClient` verifies [ADR-033](#adr-033-match-contract-order-not-scheduler-order)
+WebSocket protocol order live, rather than requiring the same scheduler order.
+
+Maintain the 433 `cases.jsonl` unit corpora directly as Rust table tests
+through `garcon-cases`; optional `manifest.json` files provide provenance,
+not SHA-256 or row-count locks. Keep the 129 black-box HTTP, WebSocket, and
+disk scenarios active through `bun run parity:replay:native`. The
+[committed baseline](../../parity/replay-report-native.md) records 13,409
+matching cases and 129 matching disk snapshots. Extract the remaining live
+dependencies before physically deleting `legacy/` and differential `parity/`.
+
+### Canonical Native Behavior
+
+- RFC 9112 absolute-form HTTP targets use the target authority; invalid
+  authority is rejected with 400. Rejected uploads use bounded 413 discard.
+- ACP drains stdout for up to 100 ms after child exit. Ledger staging and
+  deletion warnings are narrower, and event-loop stall logs report RSS.
+- OpenCode recovers after a transient missing binary. Codex and OpenCode clean
+  up their owned Unix process groups.
+- JSON is limited to 3,072 container levels. Malformed provider arrays, usage
+  totals, and ACP `sessionId` are rejected at the typed boundary.
+- A fork target collision preserves the existing target. Only manual native
+  Reload and explicit Clear rotate the view; in-place handoff does not.
+- [ADR-014](#adr-014-only-current-version-workspaces) stands: open pre-v10
+  workspaces once with Garcon v0.4.2 before opening them in Rust.
+
+### Native Fixes Still Required
+
+The following differences are not accepted as-is. The
+[roadmap](TODO.md) tracks their native fixes:
+
+- Redact handoff compaction prompts and warning cause chains (OBS.01/TEST.09).
+- Make Linux glibc refuse shebang-less executable text with `ENOEXEC`, as
+  static musl does.
+- Unify Windows controller and worker environment lookup to be
+  ASCII-case-insensitive, and refuse missing HOME consistently.
+- Reset the SPA resend opt-out on a confirmed server restart, even if the
+  view ID is unchanged.

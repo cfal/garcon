@@ -8,8 +8,8 @@ This is the operating model for how engineers design, implement, review, and evo
 - `docs/transcript-ledger-v5-design.md` is the governing transcript design; re-read it before changing transcript, ledger, history migration, provider publication, paging, replay, or transcript UX behavior.
 - Before changing execution, executor services, provider configuration, or their UI, read `docs/executor/transport.md`, `docs/file-structure.md`, and the relevant contract under `docs/executor/` or `docs/providers.md`. Current contracts supersede historical executor proposals.
 - Before changing `garcon-cli`, runtime discovery, or HTTP APIs used by the CLI, read `docs/cli.md` and `docs/executor/cli.md`. Executor CLI forwarding is part of the CLI contract, not optional follow-up work.
-- Before changing `crates/` or a controller route the Rust server serves, read `docs/rust/README.md`, `docs/rust/RULES.md`, `docs/rust/DECISIONS.md`, and `docs/rust/MAP.md`; before anything that runs on or leaves an event loop, a SQLite call, or shutdown, also read `docs/rust/EVENT-LOOP.md`. A native unit is done only when `bun run parity:replay` and `bun run parity:replay:native` both pass every recorded case and a planted bug in the unit fails the replay; re-record with `bun run parity:record` when the original's recorded behavior changes intentionally.
-- The TypeScript server, provider packages and CLI under `legacy/` are the reference implementation that `parity/` records and replays against. Start them only through the `:original` scripts (`bun run server:original`, `bun run start:original`, `bun run cli:original`).
+- Before changing `crates/` or a controller route the Rust server serves, read `docs/rust/README.md`, `docs/rust/RULES.md`, `docs/rust/DECISIONS.md`, and `docs/rust/MAP.md`; before anything that runs on or leaves an event loop, a SQLite call, or shutdown, also read `docs/rust/EVENT-LOOP.md`. Verify the native path with owning-crate tests, `garcon-cases`, `bun run parity:replay:native`, and native integrations as applicable.
+- Rust is the behavioral authority. ADR-036 freezes the TypeScript server, providers, and CLI under `legacy/`. Implement features and fixes in `crates/`, updating `contract/` and `web/` for shared DTOs and UI when needed. Do not dual-implement, run `parity:record`, or require original-side `parity:replay` for a native change.
 - Always git clone dependencies into /tmp to inspect if necessary
 - ALWAYS refer to Svelte 5, either docs or by cloning the repo, to make sure we're following best practices and canonical patterns
 - DO NOT add to tech debt. It is CRITICAL that we keep the architecture clean and rational, even if that means taking longer to fix or refactor what we're working on.
@@ -17,7 +17,7 @@ This is the operating model for how engineers design, implement, review, and evo
 - From the repository root, use `cargo run --release -p garcon-server -- --port 0` and a timeout to validate that the server can compile and start iff there have been code changes.
 - DO NOT kill or pkill any running server processes. When testing, always start a NEW server on a different port (e.g. `--port 0` for random or a specific unused port). The user's primary server must never be disrupted.
 - Run `bun run test` to validate your changes
-- New backend/provider/CLI tests must use TypeScript. The explicit exclusions in `tsconfig.tests.json` may only shrink; run `bun scripts/test-debt-gate.ts <base>` to check the branch against its review base.
+- Place native backend, provider, and CLI unit tests in their owning Rust crates and use TypeScript for black-box integration tests. The explicit exclusions in `tsconfig.tests.json` may only shrink; run `bun scripts/test-debt-gate.ts <base>` to check the branch against its review base.
 - DO NOT use `sed`, remove items using tools if needed.
 - DO NOT stop until the goal has been achieved
 - DO NOT run git commands that modify the git tree, treat it as read-only unless instructed.
@@ -94,7 +94,7 @@ Required for every known tool-use addition or change:
 
 ### Server Ownership
 
-The shipped server is the Rust workspace under `crates/`; `docs/rust/MAP.md` inventories its crates and `docs/file-structure.md` the full layout. The TypeScript reference under `legacy/` keeps the same ownership boundaries and is the implementation that `parity/` records and replays against. Each rule names the Rust owner, then the reference path. The reference lives under `legacy/`; do not recreate its retired top-level paths.
+The shipped server is the Rust workspace under `crates/`; `docs/rust/MAP.md` inventories its crates and `docs/file-structure.md` the full layout. Reference paths under `legacy/` identify frozen code, not a second owner for changes. Do not recreate the retired top-level paths.
 
 - `crates/garcon-controller/` owns application policy, durable controller state, composition, startup and shutdown, and the workspace lease. `crates/garcon-http/` owns the HTTP APIs and browser WebSocket delivery. `crates/garcon-execution/` owns chat execution, scheduling, and controller-side orchestration of executors (`legacy/server/controller/`).
 - `crates/garcon-runtime/` owns executor services; `crates/garcon-executor/` composes the worker and hosts provider integrations. Local and remote executors use the same runtime capabilities (`legacy/server/runtime/`).
@@ -187,7 +187,7 @@ Refactoring rules:
 
 # Rust Server Development
 
-`crates/` is the shipped server. The lints in `Cargo.toml`, `crates/garcon-server/tests/workspace_structure.rs`, and the checks at the end of this section enforce these rules. `docs/rust/EVENT-LOOP.md` explains the event loop and storage boundary, and `docs/rust/RULES.md` the porting rules.
+`crates/` is the shipped server. The lints in `Cargo.toml`, `crates/garcon-server/tests/workspace_structure.rs`, and the checks at the end of this section enforce these rules. `docs/rust/EVENT-LOOP.md` explains the event loop and storage boundary, and `docs/rust/RULES.md` the Rust engineering rules.
 
 ## Single-Threaded Runtime And State Ownership
 
@@ -216,7 +216,8 @@ Never block the controller or executor loop on a cold SQLite open or close, a mu
 ## Crate Architecture, Design Hygiene And Verification
 
 - Keep crate edges strictly acyclic and one-way (`docs/rust/MAP.md`, `workspace_structure.rs`). Keep modules and items `pub(crate)` or private unless another crate calls them. Prefer dependency injection over a `#[cfg(test)]` thread-local hook in a production module. Confine `garcon_js` semantics (`Opaque`, `Number`, `utf16`, lone-surrogate handling) to genuine JavaScript, wire, and disk contract boundaries, not internal Rust state.
-- Verify a Rust change with `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked -p garcon-server --test workspace_structure`, the tests of the owning crate and its dependents, the `unit-coverage` check, `bun scripts/protocol-review-gate.ts`, `bun run parity:replay` and `bun run parity:replay:native` on the pinned Bun 1.4.3, a planted-bug failure and restore proof, and the `storage_decision_gate` with `--option-a` when controller storage residency, pragmas, scans, or loop scheduling change.
+- Verify a Rust change with `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `cargo test` for the owning crate and its dependents, including `cargo test --locked -p garcon-server --test workspace_structure` for manifest or boundary changes. Edit `garcon-cases` tables directly and verify that a planted regression fails its native witness.
+- Run the relevant native `integration-tests` and `bun run parity:replay:native` scenarios on the pinned Bun 1.4.3 for affected public boundaries. Run `bun scripts/protocol-review-gate.ts <base>` before review and the `storage_decision_gate` with `--option-a` when controller storage residency, pragmas, scans, or loop scheduling change.
 
 # Frontend Development
 
@@ -497,7 +498,7 @@ A bug or flake first observed in a live suite or in production may only be close
 ### Remote Executor Coverage
 
 - Exercise changed cross-boundary workflows through public controller/worker startup on Local and both remote dial directions. Protocol doubles alone do not establish integration correctness. Use each provider's documented test tier; reference-provider behavior requires pinned scripted coverage.
-- CLI command/API changes require direct-controller and forwarded-path coverage. Keep `legacy/server/remote/transport/__tests__/cli-allowlist.test.ts` accounting for every `GarconClient` HTTP operation; extend gateway and dispatcher contract tests for validation, authority, response parity, and bounds. Exercise affected commands with real CLI processes in `integration-tests/tests/server/garcon-cli*.test.ts` and `executor-cli*.test.ts`, including both dial directions. Changes to discovery, grants, targeting, or recovery also need relevant provider/PTY inheritance, denial/revocation, restart, and uncertain-outcome regressions.
+- CLI command/API changes require direct-controller and forwarded-path coverage. Keep `crates/garcon-server/tests/remote_client/cli_allowlist.rs` accounting for every `GarconClient` HTTP operation; extend gateway and dispatcher contract tests for validation, authority, response parity, and bounds. Exercise affected commands with real CLI processes in `integration-tests/tests/server/garcon-cli*.test.ts` and `executor-cli*.test.ts`, including both dial directions. Changes to discovery, grants, targeting, or recovery also need relevant provider/PTY inheritance, denial/revocation, restart, and uncertain-outcome regressions.
 - Use deterministic barriers for disconnect before dispatch, side effects before reply, late settlement, session replacement, and separate controller/worker restarts. Assert no duplicate execution, false success, stale publication, or premature resource release.
 - Test identical paths/IDs on different executors, partial outages, and unavailable-to-ready transitions. Browser workflows must preserve drafts and owning-panel identity across switches, reconnects, and provider revocation; click and keyboard admission must agree.
 - Transport/bounds changes need slow progressing links, silent half-open connections, and mixed chat/Files/Git/PTY pressure. Assert bounded resources and process survival without claiming latency isolation.

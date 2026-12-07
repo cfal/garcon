@@ -97,7 +97,6 @@ fn recorded_antigravity_config_models_auth_and_prompt_cases_match() {
             "/tests/cases/config-models-auth"
         ),
         NativeRetirements {
-            sha256: "04e0eaf82c36def629e83c7346caa2934f90e81c41c72ac0ef226d9dac3b80fd",
             cases: &[("parseAntigravityModels", 0..=0)],
         },
         dispatch,

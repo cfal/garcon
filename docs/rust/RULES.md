@@ -1,16 +1,20 @@
 # Rust Engineering Rules
 
 Read these with the [workspace guide](README.md) and the relevant product
-contract before changing Rust code. The TypeScript reference and recordings
-pin existing behavior; they do not prescribe the shape of new Rust modules.
+contract before changing Rust code. Rust is the behavioral authority.
+[ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+freezes `legacy/`. Implement features and fixes in `crates/`, with
+`contract/` and `web/` changes for shared DTOs and UI. References to
+original behavior below describe existing boundaries, not a requirement
+to maintain a second implementation or to keep unobservable JS quirks.
 
 ## Compatibility
 
 - Preserve observable behavior in refactors, including validation order:
   when input is invalid in two ways, the first error is part of the contract.
-- Review intentional behavior changes explicitly. Update the contract and its
-  tests together, and record a reviewed divergence from the reference in the
-  [known-difference inventory](../../parity/known-differences.md) when applicable.
+- Review intentional behavior changes explicitly. Update the contract and
+  native tests together. Neither `parity:record` nor original-side
+  `parity:replay` is required.
 
 ## Crates
 
@@ -163,14 +167,9 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   converter's order is never read. The converter's replay names that subtree,
   and only it, in a `ResultOrderException` with the reason. The contract type
   does not change and gains no order switch.
-- A converter of the original that hands a raw array from the model to a
-  message (`changes`, `allowedPrompts`) becomes a call of the contract's
-  coercion for that field (`as_optional_changes`, `as_allowed_prompts`), the
-  function the shared parser applies on every read, never a normalization of
-  the converter's own. A recorded case whose raw array holds members that
-  function drops is listed in `known-differences.jsonl` with the reason "raw
-  array read as the shared parser reads it". Provisional until the user
-  confirms it (MAP.md, open questions).
+- A provider converter applies the contract's coercion for untrusted array
+  fields (`as_optional_changes`, `as_allowed_prompts`), not a normalization
+  of its own. Early typed validation is canonical under ADR-036.
 
 ## Strings
 
@@ -312,11 +311,12 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 
 ## Tests
 
-- Recorded unit cases must match N of N (ADR-020). Regenerate recordings from
-  the reference; never hand-edit a case or write a recorded result into code.
-- Preserve tests that pin observable behavior. Give equivalent Rust tests
-  the same names in snake case. Do not reproduce mocks of the reference's
-  implementation details. Never weaken or delete a test to make it pass.
+- Use `cargo test` for native unit and `garcon-cases` table tests. Edit
+  `cases.jsonl` directly with independent expectations; optional manifests
+  provide provenance, not a lock. Keep the exact retirement and stale-approval
+  checks. Never write a recorded result into a dispatcher.
+- Preserve tests that pin observable behavior. Do not reproduce mocks of the
+  reference's implementation details or weaken a test to make it pass.
 - A replay dispatcher is a thin adapter. It converts the recorded arguments
   to native parameter types, calls the implementation, and converts its
   value or error to the recorded form. It builds a result or an error only
@@ -336,22 +336,21 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   a property that is `undefined` is absent, and `undefined` in an array is
   `null`. A function that takes a JavaScript number gets the exact recorded
   number, negative zero, NaN, and the infinities included. A function that
-  takes a JSON value gets negative zero as `-0.0`. Every recorded case can be
-  delivered, so N of N has no exceptions: the recorder generates NaN and
-  infinity traps only for an argument that is itself a number, and with
-  `--guard` it keeps a trap variant of a typed argument only when the
-  original's own parser for that type accepts it. A dispatcher never skips a
-  case.
+  takes a JSON value gets negative zero as `-0.0`. NaN and infinity traps
+  belong only in arguments that can receive those values. A dispatcher never
+  skips a case.
 - A result with a wildcard is opted into by number:
   `replay_with_expected_wildcards(dir, count, dispatch)`, with a comment
   naming each one. Plain `replay` fails on any wildcard, so a nondeterministic
   recording cannot pass unnoticed. Prefer removing the randomness from the
   input.
-- Register provider integrations in the worker roster, preserving the
-  reference order. Run the provider's SACS and scripted-model suites.
-  When comparing worker behavior, hold the controller fixed and run each
-  worker in both dial directions on the same machine. Local is not evidence
-  for a standalone worker. Keep credential-backed live tests out of parity runs.
+- Run `bun run parity:replay:native` for affected public HTTP, WebSocket and
+  disk scenarios. Use native integration tests for behavior across roles,
+  including live ADR-033 order checks and both remote dial directions where
+  applicable. Local is not evidence for a standalone worker.
+- Register provider integrations in the worker roster and run the provider's
+  SACS and scripted-model suites where available. Credential-backed live
+  tests are a separate tier.
 - Only a test that a lane runs is named `*.test.ts` or `*.spec.ts`. A fixture
   suite, a recorder input, or an oracle script under `crates/` or `parity/` gets another
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
@@ -392,11 +391,9 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 - Use the Rust toolchain pinned in `rust-toolchain.toml`.
 - From the repository root, run `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
   -D warnings`, then `cargo test -p <crate>`.
-- The reference runtime of the original is the Bun that CI and the release
-  build pin, 1.4.3 (ADR-026). Record, replay, and run oracles with that Bun,
-  not with a newer one on the machine: the original itself behaves differently
-  on a newer Bun in places (a project path ending in a backslash; twelve
-  `bun:sqlite` behaviors in `research/sqlite.md`).
+- Use the Bun version CI pins, 1.4.3 (ADR-026), for test tooling, native
+  scenario replay and retained oracles. Those oracles can behave differently
+  on newer Bun versions.
 - Inherit versions from `[workspace.dependencies]` where available. Declare
   crate-specific dependencies in the owning crate's manifest.
 - For reference tests that use the checkout itself as a project, scope

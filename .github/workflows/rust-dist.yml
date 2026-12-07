@@ -90,11 +90,6 @@ jobs:
             exit 1
           fi
 
-      - name: Run native smoke suites
-        env:
-          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/target/dist
-        run: bash parity/native-smoke-stage.sh
-
       - name: Verify remote provider credential release on the shipped controller and executor
         working-directory: integration-tests
         env:
@@ -167,22 +162,6 @@ jobs:
         with:
           name: garcon-executor-linux-x86_64-musl
           path: dist/rust-static-executor/
-          if-no-files-found: error
-
-      # The original must replay its own recordings, so a TypeScript change to
-      # recorded behavior fails here until the recordings are made again.
-      - name: Replay recordings against the original
-        id: replay_original
-        run: bun run parity:replay --report "$RUNNER_TEMP/replay-original.md" --reload-jsonl "$RUNNER_TEMP/replay-original-reloads.jsonl"
-
-      - name: Upload original replay failure evidence
-        if: failure() && steps.replay_original.outcome == 'failure'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: original-replay-failure-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/replay-original.md
-            ${{ runner.temp }}/replay-original-reloads.jsonl
           if-no-files-found: error
 
       - name: Replay recordings against the native controller

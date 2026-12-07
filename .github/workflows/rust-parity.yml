@@ -47,30 +47,6 @@ jobs:
       - name: Install pinned scripted CLI fixtures
         run: bun install --cwd integration-tests --frozen-lockfile
 
-      - name: Replay original unit recordings
-        timeout-minutes: 10
-        env:
-          UNIT_REPLAY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
-        run: |
-          set -euo pipefail
-          if [ "$UNIT_REPLAY_BASE" = 0000000000000000000000000000000000000000 ]; then
-            UNIT_REPLAY_BASE=$(git rev-parse --verify 'HEAD^1^{commit}') || {
-              echo "Cannot replay a newly created branch without its first parent as a baseline." >&2
-              exit 1
-            }
-            printf 'New branch: using first parent %s as replay base.\n' "$UNIT_REPLAY_BASE"
-          fi
-          if ! git cat-file -e "$UNIT_REPLAY_BASE^{commit}"; then
-            git fetch --no-tags --depth=1 origin "$UNIT_REPLAY_BASE"
-          fi
-          base=$(git rev-parse --verify "$UNIT_REPLAY_BASE^{commit}")
-          head=$(git rev-parse HEAD)
-          printf 'Original unit replay: checkout %s, base %s\n' "$head" "$base" | tee -a "$GITHUB_STEP_SUMMARY"
-          bun parity/cli.ts unit replay-all "$base" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Check the lift difference inventory
-        run: bun test --max-concurrency=1 parity/src/__tests__/known-differences-inventory.test.ts
-
       - name: Run Rust unit tests
         env:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
