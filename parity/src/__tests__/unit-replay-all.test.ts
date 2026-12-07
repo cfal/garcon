@@ -3,12 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { writeCases } from '../unit/cases.js';
+import { CASES_FILE, MANIFEST_FILE, writeCases } from '../unit/cases.js';
 import { unitCli } from '../unit/cli.js';
 import { replayAllUnits } from '../unit/replay-all.js';
 
 const first = 'crates/example/tests/cases/first';
 const second = 'crates/example/tests/cases/nested/second';
+const extracted = 'crates/extracted/tests/cases/first';
 const source = 'contract/reference.ts';
 const directories: string[] = [];
 
@@ -62,6 +63,78 @@ test('the baseline corpus is the same recording after the layout move', async ()
   commit(root);
   expect(await replayAllUnits(root, base)).toEqual({
     summary: 'Original unit replay: 2/2 corpora, 2/2 cases matched', failures: [],
+  });
+});
+
+test.each(['crates', 'server/crates'])('replays a corpus moved from %s into another crate', async layout => {
+  const { root, base: initial } = await fixture();
+  const layoutMoved = layout === 'server/crates';
+  if (layoutMoved) {
+    await mkdir(join(root, 'server'));
+    await rename(join(root, 'crates'), join(root, layout));
+  }
+  const base = layoutMoved ? commit(root) : initial;
+  const before = layoutMoved ? `server/${first}` : first;
+  const module = 'crates/extracted/tests/reference.ts';
+  await mkdir(join(root, 'crates/extracted/tests/cases'), { recursive: true });
+  await rename(join(root, source), join(root, module));
+  await rename(join(root, before), join(root, extracted));
+  const rewritten = await writeCases(join(root, extracted), [answer], { ...manifest, module });
+  if (layoutMoved) {
+    await writeFile(join(root, extracted, MANIFEST_FILE), JSON.stringify(rewritten));
+  }
+  commit(root);
+  if (layoutMoved) {
+    const renames = git(root, 'diff', '--find-renames', '--diff-filter=R', '--name-status', base, 'HEAD', '--', 'crates', 'server/crates');
+    expect(renames).toContain(CASES_FILE);
+    expect(renames).not.toContain(MANIFEST_FILE);
+  }
+  expect(await replayAllUnits(root, base)).toEqual({
+    summary: 'Original unit replay: 1/1 corpora, 1/1 cases matched', failures: [],
+  });
+});
+
+test('moving only the case file still requires a manifest in the destination', async () => {
+  const { root, base } = await fixture();
+  await mkdir(join(root, extracted), { recursive: true });
+  await rename(join(root, first, CASES_FILE), join(root, extracted, CASES_FILE));
+  await rm(join(root, first), { recursive: true });
+  commit(root);
+  expect(await replayAllUnits(root, base)).toEqual({
+    summary: 'Original unit replay: 0/1 corpora, 0/0 cases matched',
+    failures: [`${extracted}: missing from HEAD: manifest.json`],
+  });
+});
+
+test('moving only the manifest does not retire the source corpus', async () => {
+  const { root, base } = await fixture();
+  await mkdir(join(root, extracted), { recursive: true });
+  await rename(join(root, first, MANIFEST_FILE), join(root, extracted, MANIFEST_FILE));
+  await rm(join(root, first), { recursive: true });
+  commit(root);
+  expect(await replayAllUnits(root, base)).toEqual({
+    summary: 'Original unit replay: 0/2 corpora, 0/0 cases matched',
+    failures: [
+      `${first}: missing from HEAD: cases.jsonl, manifest.json`,
+      `${extracted}: missing from HEAD: cases.jsonl`,
+    ],
+  });
+});
+
+test('renaming the case file and manifest to different directories does not retire the source', async () => {
+  const { root, base } = await fixture();
+  await mkdir(join(root, extracted), { recursive: true });
+  await mkdir(join(root, second), { recursive: true });
+  await rename(join(root, first, CASES_FILE), join(root, extracted, CASES_FILE));
+  await rename(join(root, first, MANIFEST_FILE), join(root, second, MANIFEST_FILE));
+  commit(root);
+  expect(await replayAllUnits(root, base)).toEqual({
+    summary: 'Original unit replay: 0/3 corpora, 0/0 cases matched',
+    failures: [
+      `${first}: missing from HEAD: cases.jsonl, manifest.json`,
+      `${second}: missing from HEAD: cases.jsonl`,
+      `${extracted}: missing from HEAD: manifest.json`,
+    ],
   });
 });
 
