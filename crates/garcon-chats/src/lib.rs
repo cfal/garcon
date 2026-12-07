@@ -31,7 +31,7 @@ mod debounced_save;
 #[cfg(test)]
 mod deep_transcript_tests;
 pub mod handoff_artifact;
-pub mod inter_agent_message_composition;
+mod inter_agent_message_composition;
 pub mod inter_agent_message_controller;
 pub mod last_selected_chat_state;
 pub mod metadata_store;

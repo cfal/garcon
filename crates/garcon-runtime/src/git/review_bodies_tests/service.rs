@@ -1,9 +1,6 @@
 use std::{cell::Cell, time::Duration};
 
-use garcon_base::{
-    errors::{NamedError, SharedDiagnosticError},
-    subscription::Subscription,
-};
+use garcon_base::errors::{NamedError, SharedDiagnosticError};
 use garcon_contract::git::{
     GitComparisonMode, GitComparisonRevisionEndpoint, GitComparisonRevisionKind,
     GitComparisonSnapshotOptions, GitComparisonSnapshotReady, GitComparisonSnapshotResponse,
@@ -20,7 +17,7 @@ use crate::git::{
     comparison::ComparisonOperations,
     diff_engine::DiffEngine,
     operation_context::with_git_operation,
-    review_document_service::testing::{PrefetchPhase, observe_prefetch},
+    review_document_service::testing::{Hook, PrefetchPhase},
 };
 
 struct Fixture {
@@ -33,6 +30,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::observed(None).await
+    }
+
+    async fn observed(hook: Option<Hook>) -> Self {
         let repo = GitFixture::with_commit().await;
         fs::write(repo.path().join("b.txt"), "initial b.txt\n")
             .await
@@ -44,7 +45,7 @@ impl Fixture {
             repo,
             engine: DiffEngine::new(registry.clone()),
             compare: ComparisonOperations::new(registry.clone(), None),
-            operations: GitReviewDocumentOperations::new(registry),
+            operations: GitReviewDocumentOperations::new_observed(registry, hook),
             temporary_index: TemporaryGitIndexEnvironment::default(),
         }
     }
@@ -192,18 +193,17 @@ fn one_body(response: Response, path: &str) -> GitReviewFilePatchBody {
 }
 
 struct FirstPrefetch {
-    _subscription: Subscription,
     entered: oneshot::Receiver<()>,
     release: oneshot::Sender<()>,
     loads: Rc<Cell<usize>>,
 }
 
-fn hold_first_prefetch() -> FirstPrefetch {
+fn hold_first_prefetch() -> (Hook, FirstPrefetch) {
     let (entered, started) = oneshot::channel();
     let (release, resume) = oneshot::channel();
     let barrier = Rc::new(RefCell::new(Some((entered, resume))));
     let loads = Rc::new(Cell::new(0));
-    let subscription = observe_prefetch(Rc::new({
+    let hook: Hook = Rc::new({
         let loads = loads.clone();
         move |phase| {
             let next = if phase == PrefetchPhase::Loading {
@@ -219,13 +219,15 @@ fn hold_first_prefetch() -> FirstPrefetch {
                 }
             })
         }
-    }));
-    FirstPrefetch {
-        _subscription: subscription,
-        entered: started,
-        release,
-        loads,
-    }
+    });
+    (
+        hook,
+        FirstPrefetch {
+            entered: started,
+            release,
+            loads,
+        },
+    )
 }
 
 fn abort_reason(index: usize) -> SharedDiagnosticError {
@@ -240,13 +242,13 @@ fn abort_reason(index: usize) -> SharedDiagnosticError {
 async fn settles_cancelled_queued_prefetches_before_the_active_body_load_completes() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new().await;
+            let (hook, hold) = hold_first_prefetch();
+            let fixture = Fixture::observed(Some(hook)).await;
             fixture.put("a.txt", "changed a\n").await;
             let snapshot = fixture.workbench(GitReviewMode::Working).await;
             let document = &snapshot.review_summary.document_id;
             let first = fixture.tracked_prefetch(document, "a.txt", None);
             tokio::pin!(first);
-            let hold = hold_first_prefetch();
             timeout(Duration::from_secs(5), async {
             tokio::select! {
                 entered = hold.entered => entered.unwrap(),
@@ -290,14 +292,14 @@ async fn settles_cancelled_queued_prefetches_before_the_active_body_load_complet
 async fn retains_each_queued_prefetch_operation_context_after_the_preceding_request_settles() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new().await;
+            let (hook, hold) = hold_first_prefetch();
+            let fixture = Fixture::observed(Some(hook)).await;
             fixture.put("a.txt", "changed a\n").await;
             fixture.put("b.txt", "changed b\n").await;
             let snapshot = fixture.workbench(GitReviewMode::Working).await;
             let document = &snapshot.review_summary.document_id;
             let first = fixture.tracked_prefetch(document, "a.txt", None);
             tokio::pin!(first);
-            let hold = hold_first_prefetch();
             timeout(Duration::from_secs(5), async {
             tokio::select! {
                 entered = hold.entered => entered.unwrap(),

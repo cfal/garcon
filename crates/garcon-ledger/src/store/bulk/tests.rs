@@ -40,6 +40,76 @@ async fn unmanaged_seed_port_refuses_managed_before_creating_a_ledger() {
     assert!(!root.path().join("ledger").exists());
 }
 
+#[tokio::test]
+async fn unmanaged_bulk_ports_do_not_mutate_a_managed_view_or_producer() {
+    use crate::service::TranscriptLedgerService;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new_managed(
+                    root.path().to_str().unwrap(),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
+            let key = store.register_chat_key("ledger").unwrap();
+            let source = seed_empty(&store, &key, "source").await;
+            let staging = stage_input("replacement", &[]);
+            let staging_id = staging.view_id.clone();
+            let mut staged = store
+                .stage_view_for_key(&key, &source.view_id, staging, None)
+                .await
+                .unwrap();
+            let pin = store.pin_installed(&key).unwrap();
+            let ledger = Rc::new(TranscriptLedgerService::new(
+                store.clone(),
+                Default::default(),
+            ));
+            let producer = ledger.open_producer(key.chat_id(), "synthetic").unwrap();
+            let refused = store.require_unmanaged_lifecycle().unwrap_err().to_string();
+
+            assert_eq!(
+                store
+                    .stage_view(key.chat_id(), stage_input("accidental", &[]))
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                refused
+            );
+            store.discard_staging_view(key.chat_id(), &staging_id).await;
+            assert_eq!(
+                store
+                    .replace_current_view(key.chat_id(), &source.view_id, &staging_id)
+                    .unwrap_err()
+                    .to_string(),
+                refused
+            );
+            assert_eq!(
+                ledger
+                    .replace_current_view(key.chat_id(), &source.view_id, &staging_id)
+                    .unwrap_err()
+                    .to_string(),
+                refused
+            );
+            assert!(!producer.closed());
+            assert_eq!(
+                store.current_view_for_pin(&key, &pin).unwrap(),
+                Some(source)
+            );
+
+            let replacement = ledger
+                .replace_managed_current_view(&mut staged, &pin)
+                .unwrap();
+            assert_eq!(replacement.view_id, staging_id);
+            assert!(producer.closed());
+            drop(pin);
+            ledger.drain_managed_for_shutdown().await.unwrap();
+        })
+        .await;
+}
+
 fn managed_row(id: usize) -> LedgerRowDraft {
     let at = "2026-01-01T00:00:00.000Z";
     LedgerRowDraft {

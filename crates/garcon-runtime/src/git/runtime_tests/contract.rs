@@ -3,8 +3,6 @@ mod transport;
 
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
-use futures::future::LocalBoxFuture;
-use garcon_base::subscription::Subscription;
 use garcon_contract::{
     git::{
         BranchOptions, CommitIndexOptions, CommitOptions, ConflictAcceptOptions,
@@ -29,35 +27,9 @@ use super::*;
 use crate::git::review_document_registry::{
     GitReviewDocumentRegistry, GitReviewDocumentRegistryOptions,
 };
+use crate::git::runtime::GitRuntimeHooks;
 #[cfg(unix)]
 use crate::git::tests::repository_lock_probe::probe_next_lock;
-
-type ValidationHook = Rc<dyn Fn(&str) -> LocalBoxFuture<'static, ()>>;
-
-thread_local! {
-    static VALIDATE_REPOSITORY: RefCell<Option<ValidationHook>> = const { RefCell::new(None) };
-    static ADMISSION_REFUSALS: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
-}
-
-pub(in crate::git) async fn observe_repository_validation(project: &str) {
-    let hook = VALIDATE_REPOSITORY.with_borrow(Clone::clone);
-    if let Some(hook) = hook {
-        hook(project).await;
-    }
-}
-
-pub(in crate::git) fn observe_admission_refusal(diagnostic: &Value) {
-    ADMISSION_REFUSALS.with_borrow_mut(|entries| {
-        if let Some(entries) = entries {
-            entries.push(diagnostic.clone());
-        }
-    });
-}
-
-fn observe_validation(hook: ValidationHook) -> Subscription {
-    let previous = VALIDATE_REPOSITORY.replace(Some(hook));
-    Subscription::new(move || drop(VALIDATE_REPOSITORY.replace(previous)))
-}
 
 struct Fixture {
     git: Rc<GitRuntime>,
@@ -104,7 +76,15 @@ impl Fixture {
         instance_id: &str,
         review_registry: Option<Rc<GitReviewDocumentRegistry>>,
     ) -> GitRuntime {
-        GitRuntime::new(GitRuntimeOptions {
+        GitRuntime::new(Self::options(base, instance_id, review_registry))
+    }
+
+    fn options(
+        base: &Path,
+        instance_id: &str,
+        review_registry: Option<Rc<GitReviewDocumentRegistry>>,
+    ) -> GitRuntimeOptions {
+        GitRuntimeOptions {
             scope: GitExecutorScope {
                 executor_id: "local".into(),
                 instance_id: instance_id.into(),
@@ -113,7 +93,7 @@ impl Fixture {
             child_environment: None,
             review_registry,
             assert_available: None,
-        })
+        }
     }
 
     fn project(&self) -> &str {
@@ -283,31 +263,47 @@ async fn executor_service_scopes_operations_and_rejects_untrusted_fields_before_
 async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_instances() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::new().await;
-            let replacement = Fixture::runtime(
-                fixture.repo.path().parent().unwrap(),
-                "other-instance",
-                None,
-            );
+            let mut fixture = Fixture::new().await;
             let arrivals = Rc::new(Cell::new(0));
             let (entered, arrivals_received) = oneshot::channel();
             let entered = Rc::new(RefCell::new(Some(entered)));
             let release = Rc::new(Barrier::new(GIT_MAX_CONCURRENT_QUERIES + 1));
-            let subscription = observe_validation(Rc::new({
+            let validate_repository = Box::new({
                 let (arrivals, release) = (arrivals.clone(), release.clone());
-                move |_| {
+                move |_: &str| {
                     let count = arrivals.get() + 1;
                     arrivals.set(count);
                     if count == GIT_MAX_CONCURRENT_QUERIES {
                         entered.borrow_mut().take().unwrap().send(()).unwrap();
                     }
                     let release = release.clone();
-                    Box::pin(async move {
+                    let held: futures::future::LocalBoxFuture<'static, ()> = Box::pin(async move {
                         release.wait().await;
-                    })
+                    });
+                    held
                 }
-            }));
-            assert!(ADMISSION_REFUSALS.replace(Some(Vec::new())).is_none());
+            });
+            let refusals = Rc::new(RefCell::new(Vec::new()));
+            let capture_refusal = || {
+                let refusals = refusals.clone();
+                Box::new(move |diagnostic: &Value| refusals.borrow_mut().push(diagnostic.clone()))
+            };
+            let base = fixture.repo.path().parent().unwrap();
+            let replacement = GitRuntime::new_observed(
+                Fixture::options(base, "other-instance", None),
+                GitRuntimeHooks {
+                    admission_refused: Some(capture_refusal()),
+                    ..Default::default()
+                },
+            );
+            fixture.git = Rc::new(GitRuntime::new_observed(
+                Fixture::options(base, "serving-one", None),
+                GitRuntimeHooks {
+                    validate_repository: Some(validate_repository),
+                    admission_refused: Some(capture_refusal()),
+                    ..Default::default()
+                },
+            ));
             let active: Vec<_> = (0..GIT_MAX_CONCURRENT_QUERIES)
                 .map(|_| {
                     let request = fixture.project_options();
@@ -329,7 +325,7 @@ async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_i
                 );
                 assert_eq!(error.status, 503);
             }
-            let refusals = ADMISSION_REFUSALS.take().unwrap();
+            let refusals = refusals.take();
             assert_eq!(refusals.len(), 1);
             let refusal = &refusals[0];
             assert_eq!(refusal["method"], "getRepoInfo");
@@ -342,7 +338,6 @@ async fn admits_normal_query_bursts_while_bounding_active_reads_across_serving_i
                 assert_eq!(operation["aborted"], false);
                 assert!(operation["ageMs"].is_number());
             }
-            drop(subscription);
             release.wait().await;
             for result in active {
                 assert!(result.await.unwrap().result.is_git_repository);
@@ -417,24 +412,34 @@ async fn validates_every_read_once_and_revalidates_mutations_after_locking() {
         .run_until(async {
             let fixture = Fixture::new().await;
             let checks = Rc::new(Cell::new(0));
-            let _observer = observe_validation(Rc::new({
-                let (checks, expected) = (checks.clone(), fixture.project().to_owned());
-                move |project| {
-                    assert_eq!(project, expected);
-                    checks.set(checks.get() + 1);
-                    Box::pin(async {})
-                }
-            }));
+            let observed = GitRuntime::new_observed(
+                Fixture::options(fixture.repo.path().parent().unwrap(), "observed", None),
+                GitRuntimeHooks {
+                    validate_repository: Some(Box::new({
+                        let (checks, expected) = (checks.clone(), fixture.project().to_owned());
+                        move |project| {
+                            assert_eq!(project, expected);
+                            checks.set(checks.get() + 1);
+                            Box::pin(async {})
+                        }
+                    })),
+                    ..Default::default()
+                },
+            );
+            fixture
+                .git
+                .get_repo_info(fixture.project_options(), None)
+                .await
+                .unwrap();
+            assert_eq!(checks.get(), 0);
             for count in [1, 2] {
-                fixture
-                    .git
+                observed
                     .get_repo_info(fixture.project_options(), None)
                     .await
                     .unwrap();
                 assert_eq!(checks.get(), count);
             }
-            fixture
-                .git
+            observed
                 .create_branch(
                     BranchOptions {
                         project_path: fixture.project().into(),

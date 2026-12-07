@@ -64,161 +64,18 @@ const SCHEDULER_LOCK: &str = "scheduled-prompts-scheduler";
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CronSchedule {
-    UtcInstant(i64),
-    Hourly,
-}
+mod cron;
+mod validation;
 
-pub trait CronJob {
-    fn stop(&self);
-}
-
-pub type CronCallback = Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>;
-
-pub trait CronRuntime {
-    fn schedule(
-        &self,
-        schedule: CronSchedule,
-        callback: CronCallback,
-    ) -> ExecutorResult<Box<dyn CronJob>>;
-}
-
-pub struct TokioCronRuntime(pub Rc<dyn Clock>);
-
-struct TokioCronJob(CancellationToken);
-
-impl CronJob for TokioCronJob {
-    fn stop(&self) {
-        self.0.cancel();
-    }
-}
-
-impl Drop for TokioCronJob {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-impl CronRuntime for TokioCronRuntime {
-    fn schedule(
-        &self,
-        schedule: CronSchedule,
-        callback: CronCallback,
-    ) -> ExecutorResult<Box<dyn CronJob>> {
-        let stop = CancellationToken::new();
-        let stopped = stop.clone();
-        let clock = Rc::clone(&self.0);
-        let next_hour = |now: i64| (now.div_euclid(HOUR_MS) + 1) * HOUR_MS;
-        let mut expected = match schedule {
-            CronSchedule::UtcInstant(at) => at,
-            CronSchedule::Hourly => next_hour(clock.now_ms()),
-        };
-        tokio::task::spawn_local(async move {
-            loop {
-                if stopped.is_cancelled() {
-                    break;
-                }
-                let remaining = expected - clock.now_ms();
-                if remaining > 0 {
-                    tokio::select! {
-                        () = stopped.cancelled() => break,
-                        () = tokio::time::sleep(Duration::from_millis(remaining.min(HOUR_MS) as u64)) => {}
-                    }
-                    continue;
-                }
-                // A stopped timer lets the callback it is running finish; the scheduler drains it.
-                // Contain the callback in place instead of selecting cancellation against it.
-                if let Err(report) = contain_future("execution.scheduled_prompts.cron", async {
-                    callback().await
-                })
-                .await
-                {
-                    report.log(
-                        &create_logger("scheduled-prompts"),
-                        "scheduled callback failed",
-                    );
-                }
-                if schedule != CronSchedule::Hourly {
-                    break;
-                }
-                expected = next_hour(clock.now_ms());
-            }
-        });
-        Ok(Box::new(TokioCronJob(stop)))
-    }
-}
-
-pub fn cron_expression_for_utc_instant(iso: &str) -> String {
-    let iso = date_parse(iso).and_then(|millis| to_iso_string(millis).ok());
-    let Some((date, time)) = iso.as_deref().and_then(|iso| iso.split_once('T')) else {
-        return "NaN NaN NaN NaN *".into();
-    };
-    let mut date = date.rsplit('-');
-    let mut time = time.split(':');
-    let field = |value: Option<&str>| {
-        value
-            .and_then(|field| field.parse::<u8>().ok())
-            .unwrap_or_default()
-    };
-    let day = field(date.next());
-    let month = field(date.next());
-    let hour = field(time.next());
-    let minute = field(time.next());
-    format!("{minute} {hour} {day} {month} *")
-}
-
-fn next_minute(now_ms: i64) -> i64 {
-    (now_ms.div_euclid(MINUTE_MS) + 1) * MINUTE_MS
-}
-
-fn run_source(prompt: &ScheduledPrompt) -> ScheduledPromptRunSource {
-    ScheduledPromptRunSource {
-        scheduled_prompt_id: prompt.id.clone(),
-        prompt_label: scheduled_prompt_label(&prompt.prompt),
-    }
-}
-
-fn validation_error(message: &str) -> ScheduledPromptDomainError {
-    ScheduledPromptDomainError::new("SCHEDULED_PROMPT_VALIDATION_FAILED", message, 400)
-}
-
-fn invalid_definition() -> ScheduledPromptDomainError {
-    validation_error("Scheduled prompt is invalid")
-}
-
-fn chat_not_found() -> ScheduledPromptDomainError {
-    ScheduledPromptDomainError::new("SESSION_NOT_FOUND", "Selected chat was not found", 404)
-}
-
-fn prompt_not_found() -> ScheduledPromptDomainError {
-    ScheduledPromptDomainError::new(
-        "SCHEDULED_PROMPT_NOT_FOUND",
-        "Scheduled prompt not found",
-        404,
-    )
-}
-
-fn schedule_duration_domain_error(error: ScheduleDurationError) -> ScheduledPromptDomainError {
-    use ScheduleDurationError::*;
-    let (code, message) = match error {
-        Missing => ("SCHEDULE_IN_DURATION_REQUIRED", "Duration is required"),
-        SubMinuteUnsupported => (
-            "SCHEDULE_IN_SUB_MINUTE_UNSUPPORTED",
-            "Seconds and milliseconds are not supported; use at least one minute",
-        ),
-        InvalidFormat => ("SCHEDULE_IN_DURATION_INVALID", "Duration format is invalid"),
-        TooShort => (
-            "SCHEDULE_IN_DURATION_TOO_SHORT",
-            "Duration must be at least one minute",
-        ),
-        TooLong => (
-            "SCHEDULE_IN_DURATION_TOO_LONG",
-            "Duration cannot exceed 365 days",
-        ),
-    };
-    ScheduledPromptDomainError::new(code, message, 400)
-}
+use cron::next_minute;
+pub use cron::{
+    CronCallback, CronJob, CronRuntime, CronSchedule, TokioCronRuntime,
+    cron_expression_for_utc_instant,
+};
+use validation::{
+    assert_valid_schedule_for_chat_request, invalid_definition, prompt_not_found, run_source,
+    schedule_duration_domain_error, validation_error,
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,30 +90,6 @@ pub struct ScheduledPromptCreationOutcomeUnknownError {
     pub schedule_id: String,
     #[source]
     cause: Box<dyn std::error::Error>,
-}
-
-fn assert_valid_schedule_for_chat_request(request: &ScheduleForChatRequest) -> ExecutorResult<()> {
-    let interval = request.interval_minutes;
-    let valid_interval =
-        interval.is_some_and(|value| is_scheduled_prompt_interval_minutes(&json!(value)));
-    let valid_first_run = match &request.first_run {
-        ScheduleForChatFirstRun::At { at_utc } => is_minute_aligned_iso(&json!(at_utc)),
-        ScheduleForChatFirstRun::AfterInterval => valid_interval,
-        ScheduleForChatFirstRun::After { minutes } => {
-            is_safe_integer(minutes.0)
-                && (1.0..=SCHEDULE_IN_MAX_DELAY_MINUTES as f64).contains(&minutes.0)
-        }
-    };
-    if interval.is_some() && !valid_interval
-        || !valid_first_run
-        || request
-            .end_at_utc
-            .as_ref()
-            .is_some_and(|end| interval.is_none() || !is_minute_aligned_iso(&json!(end)))
-    {
-        return Err(invalid_definition().into());
-    }
-    Ok(())
 }
 
 pub struct ScheduledPromptChat {
@@ -671,6 +504,54 @@ impl ScheduledPromptScheduler {
         .await
     }
 
+    async fn create_definition(
+        self: &Rc<Self>,
+        definition: ScheduledPromptDefinitionInput,
+        now: i64,
+        expected_revision: u64,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.assert_current_selection(&definition.target)?;
+        let prompt = prompt_from_definition(Uuid::new_v4().to_string(), definition, now, None)?;
+        if let Err(error) = self
+            .deps
+            .store
+            .create(prompt.clone(), expected_revision)
+            .await
+        {
+            if error
+                .downcast_ref::<ScheduledPromptWriteError>()
+                .is_some_and(|failure| failure.renamed)
+            {
+                return Err(ScheduledPromptCreationOutcomeUnknownError {
+                    schedule_id: prompt.id,
+                    cause: error,
+                }
+                .into());
+            }
+            return Err(error);
+        }
+        if let Err(error) = self.register(&prompt) {
+            if let Err(rollback_error) = self
+                .deps
+                .store
+                .remove(&prompt.id, self.deps.store.revision())
+                .await
+            {
+                return Err(ScheduledPromptCreationOutcomeUnknownError {
+                    schedule_id: prompt.id,
+                    cause: rollback_error,
+                }
+                .into());
+            }
+            return Err(error);
+        }
+        self.emit_invalidated(ScheduledPromptsInvalidationReason::Created);
+        Ok(ScheduledPromptCreationResult {
+            scheduled_prompt: prompt,
+            snapshot: self.snapshot(),
+        })
+    }
+
     async fn replace_and_register(
         self: &Rc<Self>,
         previous: ScheduledPrompt,
@@ -724,426 +605,6 @@ impl ScheduledPromptScheduler {
             Ok(self.snapshot())
         })
         .await
-    }
-
-    fn validate_definition(
-        &self,
-        raw: &Value,
-        now: i64,
-    ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
-        self.validate_definition_with_raw_prompt(raw, now, None)
-    }
-
-    fn validate_definition_with_raw_prompt(
-        &self,
-        raw: &Value,
-        now: i64,
-        raw_prompt: Option<String>,
-    ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
-        let mut definition =
-            normalize_scheduled_prompt_definition_input(raw).ok_or_else(invalid_definition)?;
-        definition.raw_prompt = raw_prompt;
-        self.validate_normalized_definition(definition, now)
-    }
-
-    fn validate_normalized_definition(
-        &self,
-        mut definition: ScheduledPromptDefinitionInput,
-        now: i64,
-    ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
-        let first_run_at = match &definition.schedule {
-            ScheduledPromptScheduleInput::Once(schedule) => &schedule.run_at_utc,
-            ScheduledPromptScheduleInput::Recurring(schedule) => &schedule.first_run_at_utc,
-        };
-        if date_parse(first_run_at).is_some_and(|time| time < next_minute(now)) {
-            return Err(validation_error("The first run must be at least the next minute").into());
-        }
-        let validation = &self.deps.validation;
-        let policy = match &mut definition.target {
-            ScheduledPromptTarget::ExistingChat(target) => {
-                let chat = validation
-                    .get_chat(&target.chat_id)
-                    .ok_or_else(chat_not_found)?;
-                let policy = if validation
-                    .has_agent(&chat.selection.agent_id, chat.executor_id.as_deref())
-                {
-                    Some(validation.chat_execution_policy(&target.chat_id)?)
-                } else {
-                    None
-                };
-                if policy != Some(AgentExecutionPolicy::Conversation)
-                    && target.expected_selection.is_none()
-                {
-                    target.expected_selection = Some(chat.selection);
-                }
-                policy
-            }
-            ScheduledPromptTarget::NewChat(target) => {
-                let executor = target.executor_id.as_deref();
-                validation.assert_executor_ready(executor)?;
-                if !validation.has_agent(&target.agent_id, executor) {
-                    return Err(ScheduledPromptDomainError::new(
-                        "UNSUPPORTED_AGENT",
-                        format!("Unsupported agent: {}", target.agent_id),
-                        422,
-                    )
-                    .into());
-                }
-                validation.assert_execution_mode_selection_supported(target)?;
-                Some(validation.execution_policy(&target.agent_id, executor)?)
-            }
-        };
-        if policy == Some(AgentExecutionPolicy::Conversation) {
-            definition.prompt = trim(&definition.prompt).to_owned();
-            if has_leading_slash_command(&definition.prompt) {
-                return Err(invalid_definition().into());
-            }
-        }
-        if !scheduled_prompt_fits_rendered_limit(&definition.prompt, None)? {
-            return Err(invalid_definition().into());
-        }
-        if let Some(token) = &definition.raw_prompt {
-            definition.raw_prompt = Some(garcon_js::json::map_json_string_chunks(
-                token,
-                |mut chunk, range| {
-                    if policy == Some(AgentExecutionPolicy::Conversation) {
-                        if range.start == 1 {
-                            chunk = garcon_js::trim_start(chunk);
-                        }
-                        if range.end == token.len() - 1 {
-                            chunk = garcon_js::trim_end(chunk);
-                        }
-                    }
-                    Ok(chunk.to_owned())
-                },
-            )?);
-        }
-        Ok(definition)
-    }
-
-    async fn validate_new_chat_target(
-        &self,
-        target: &NewChatScheduledPromptTarget,
-    ) -> ExecutorResult<()> {
-        let resolution = self
-            .deps
-            .inspect_project
-            .inspect(target.project_path.clone(), target.executor_id.clone())
-            .await;
-        let canonical = match resolution? {
-            ProjectResolution::Available {
-                effective_project_key,
-            } => effective_project_key,
-            ProjectResolution::Unavailable {
-                reason: ProjectUnavailableReason::OutsideBase,
-            } => {
-                return Err(ScheduledPromptDomainError::new(
-                    "PROJECT_PATH_OUTSIDE_BASE",
-                    "Project path is outside the allowed base directory",
-                    403,
-                )
-                .into());
-            }
-            ProjectResolution::Unavailable { .. } => {
-                return Err(ScheduledPromptDomainError::new(
-                    "PROJECT_PATH_NOT_FOUND",
-                    "Project path was not found",
-                    404,
-                )
-                .into());
-            }
-        };
-        let validation = &self.deps.validation;
-        if validation.execution_policy(&target.agent_id, target.executor_id.as_deref())?
-            == AgentExecutionPolicy::Conversation
-            && let PreambleSelectionChoice::Explicit {
-                ordered_preamble_ids,
-            } = &target.preamble_choice
-            && let Err(error) = validation.validate_explicit_preamble_selection(
-                &canonical,
-                target,
-                ordered_preamble_ids,
-            )
-        {
-            return Err(match as_domain_error(error.as_ref()) {
-                Some(domain) => ScheduledPromptDomainError {
-                    code: domain.code.as_str().into(),
-                    message: domain.message.clone(),
-                    status: domain.status,
-                    retryable: domain.retryable,
-                }
-                .into(),
-                None => error,
-            });
-        }
-        Ok(())
-    }
-
-    fn assert_current_selection(&self, target: &ScheduledPromptTarget) -> ExecutorResult<()> {
-        if let ScheduledPromptTarget::ExistingChat(target) = target
-            && let Some(expected) = &target.expected_selection
-        {
-            let chat = self
-                .deps
-                .validation
-                .get_chat(&target.chat_id)
-                .ok_or_else(chat_not_found)?;
-            if !scheduled_prompt_selection_matches(expected, &chat.selection) {
-                return Err(ScheduledPromptDomainError::new(
-                    "SCHEDULED_PROMPT_SELECTION_CHANGED",
-                    "Execution selection changed before scheduling. Check the chat mode and try again.", 409,
-                ).into());
-            }
-        }
-        Ok(())
-    }
-
-    async fn create_definition(
-        self: &Rc<Self>,
-        definition: ScheduledPromptDefinitionInput,
-        now: i64,
-        expected_revision: u64,
-    ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.assert_current_selection(&definition.target)?;
-        let prompt = prompt_from_definition(Uuid::new_v4().to_string(), definition, now, None)?;
-        if let Err(error) = self
-            .deps
-            .store
-            .create(prompt.clone(), expected_revision)
-            .await
-        {
-            if error
-                .downcast_ref::<ScheduledPromptWriteError>()
-                .is_some_and(|failure| failure.renamed)
-            {
-                return Err(ScheduledPromptCreationOutcomeUnknownError {
-                    schedule_id: prompt.id,
-                    cause: error,
-                }
-                .into());
-            }
-            return Err(error);
-        }
-        if let Err(error) = self.register(&prompt) {
-            if let Err(rollback_error) = self
-                .deps
-                .store
-                .remove(&prompt.id, self.deps.store.revision())
-                .await
-            {
-                return Err(ScheduledPromptCreationOutcomeUnknownError {
-                    schedule_id: prompt.id,
-                    cause: rollback_error,
-                }
-                .into());
-            }
-            return Err(error);
-        }
-        self.emit_invalidated(ScheduledPromptsInvalidationReason::Created);
-        Ok(ScheduledPromptCreationResult {
-            scheduled_prompt: prompt,
-            snapshot: self.snapshot(),
-        })
-    }
-
-    fn register(self: &Rc<Self>, prompt: &ScheduledPrompt) -> ExecutorResult<()> {
-        if self.stopped.get() || !prompt.enabled {
-            return Ok(());
-        }
-        self.stop_job(&prompt.id);
-        let expected_at = next_run_at(&prompt.schedule).to_owned();
-        let expected_ms = date_parse(&expected_at).ok_or(InvalidTimeValue)?;
-        let id = Rc::new(());
-        let callback_id = Rc::clone(&id);
-        let scheduler = Rc::downgrade(self);
-        let scheduled = prompt.clone();
-        let tasks = self.tasks.clone();
-        let job = self.deps.cron.schedule(
-            CronSchedule::UtcInstant(expected_ms),
-            Rc::new(move || {
-                let scheduler = scheduler.upgrade();
-                let scheduled = scheduled.clone();
-                let id = Rc::clone(&callback_id);
-                let expected_at = expected_at.clone();
-                Box::pin(tasks.track_future(async move {
-                    if let Some(scheduler) = scheduler
-                        && let Err(error) = scheduler
-                            .fire(&scheduled.id, &id, &expected_at, expected_ms)
-                            .await
-                    {
-                        create_logger("scheduled-prompts").error(&format!(
-                            "callback failed for prompt {}: {error}",
-                            scheduled.id
-                        ));
-                        let _ = scheduler.append_log(
-                            ScheduledPromptRunRecord {
-                                source: Some(run_source(&scheduled)),
-                                outcome: ScheduledPromptRunOutcome::Failed,
-                                chat_id: None,
-                                message: format!("Prompt scheduler failure: {error}."),
-                            },
-                            true,
-                        );
-                    }
-                }))
-            }),
-        )?;
-        self.jobs
-            .borrow_mut()
-            .insert(prompt.id.clone(), RegisteredJob { id, job });
-        Ok(())
-    }
-
-    async fn fire(
-        self: &Rc<Self>,
-        prompt_id: &str,
-        id: &Rc<()>,
-        expected: &str,
-        expected_ms: i64,
-    ) -> ExecutorResult<()> {
-        if !self
-            .jobs
-            .borrow()
-            .get(prompt_id)
-            .is_some_and(|job| Rc::ptr_eq(&job.id, id))
-        {
-            return Ok(());
-        }
-        let now = self.deps.clock.now_ms();
-        if now < expected_ms {
-            return Ok(());
-        }
-        self.stop_job(prompt_id);
-        if now.div_euclid(MINUTE_MS) != expected_ms.div_euclid(MINUTE_MS) {
-            return self
-                .with_schedule_lock(|| self.reconcile_missed(now, false))
-                .await;
-        }
-        let claim = self
-            .with_schedule_lock(|| async {
-                let claim = self
-                    .deps
-                    .store
-                    .claim_occurrence(prompt_id, expected)
-                    .await?;
-                if let Some(next) = claim
-                    .as_ref()
-                    .and_then(|claim| claim.next_scheduled_prompt.as_ref())
-                {
-                    self.register(next)?;
-                }
-                Ok::<_, Box<dyn std::error::Error>>(claim)
-            })
-            .await?;
-        let Some(claim) = claim else {
-            return Ok(());
-        };
-        let source = Some(run_source(&claim.scheduled_prompt));
-        let record = match self
-            .deps
-            .dispatcher
-            .dispatch(&claim.scheduled_prompt, expected)
-            .await
-        {
-            Ok(outcome) => ScheduledPromptRunRecord {
-                source,
-                outcome: outcome.outcome,
-                chat_id: Some(outcome.chat_id),
-                message: outcome.message,
-            },
-            Err(error) => ScheduledPromptRunRecord {
-                source,
-                outcome: ScheduledPromptRunOutcome::Failed,
-                chat_id: None,
-                message: format!("Prompt failed: {error}."),
-            },
-        };
-        self.append_log(record, false)?;
-        self.emit_invalidated(ScheduledPromptsInvalidationReason::Executed);
-        Ok(())
-    }
-
-    async fn reconcile_hourly(self: &Rc<Self>) {
-        let logger = create_logger("scheduled-prompts");
-        let result = contain_future(
-            "execution.scheduled_prompts.reconcile",
-            self.with_schedule_lock(|| async {
-                test_fault::maybe_panic("execution.scheduled_prompts.reconcile");
-                self.reconcile_missed(self.deps.clock.now_ms(), false).await
-            }),
-        )
-        .await;
-        let error = match result {
-            Ok(Ok(())) => return,
-            Ok(Err(error)) => {
-                logger.error(&format!("hourly reconciliation failed: {error}"));
-                error.to_string()
-            }
-            Err(report) => {
-                report.log(&logger, "hourly reconciliation failed");
-                "Internal server error".into()
-            }
-        };
-        let _ = self.append_log(
-            ScheduledPromptRunRecord {
-                source: None,
-                outcome: ScheduledPromptRunOutcome::Failed,
-                chat_id: None,
-                message: format!("Prompt reconciliation failed: {error}."),
-            },
-            true,
-        );
-    }
-
-    async fn reconcile_missed(
-        self: &Rc<Self>,
-        now: i64,
-        include_current_minute: bool,
-    ) -> ExecutorResult<()> {
-        let result = self
-            .deps
-            .store
-            .reconcile_missed(now, include_current_minute)
-            .await?;
-        if result.changed {
-            for event in result.events {
-                self.deps.run_log.append(
-                    ScheduledPromptRunRecord {
-                        source: Some(ScheduledPromptRunSource {
-                            scheduled_prompt_id: event.scheduled_prompt_id,
-                            prompt_label: event.prompt_label,
-                        }),
-                        outcome: ScheduledPromptRunOutcome::Missed,
-                        chat_id: None,
-                        message: event.message,
-                    },
-                    now,
-                )?;
-            }
-            self.rebuild_jobs()?;
-            self.emit_invalidated(ScheduledPromptsInvalidationReason::Missed);
-        }
-        Ok(())
-    }
-
-    fn stop_job(&self, id: &str) {
-        if let Some(job) = self.jobs.borrow_mut().shift_remove(id) {
-            job.job.stop();
-        }
-    }
-
-    fn stop_jobs(&self) {
-        for job in self.jobs.take().into_values() {
-            job.job.stop();
-        }
-    }
-
-    fn rebuild_jobs(self: &Rc<Self>) -> ExecutorResult<()> {
-        self.stop_jobs();
-        for prompt in self.deps.store.list() {
-            self.register(&prompt)?;
-        }
-        Ok(())
     }
 
     pub(super) fn snapshot(&self) -> ScheduledPromptsSnapshot {

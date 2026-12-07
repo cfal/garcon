@@ -28,7 +28,7 @@ use garcon_agents_common::{
         transcript_usage_history::create_transcript_usage_history,
         transcript_usage_scanner::TranscriptUsageScannerOptions,
     },
-    which::which,
+    which::which_async,
 };
 use garcon_contract::{
     agent_auth::{AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
@@ -442,10 +442,7 @@ impl AgentAuth for CodexAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         check_aborted(&signal)?;
         let command = resolve_process_cli()?.command;
-        if tokio::task::spawn_blocking(move || which(std::ffi::OsStr::new(&command)))
-            .await?
-            .is_none()
-        {
+        if which_async(command).await.is_none() {
             self.status.invalidate();
             return Ok(AgentAuthStatus {
                 authenticated: false,

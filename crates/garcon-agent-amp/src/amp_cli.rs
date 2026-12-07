@@ -119,7 +119,7 @@ pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
         })
 }
 
-fn spawn_amp_command(
+async fn spawn_amp_command(
     args: &[&str],
     cwd: Option<&str>,
     has_input: bool,
@@ -137,6 +137,7 @@ fn spawn_amp_command(
             command.current_dir(cwd);
         }
     })
+    .await
 }
 
 async fn run_amp_command(
@@ -145,7 +146,7 @@ async fn run_amp_command(
     input: Option<&str>,
     config: &AmpConfig,
 ) -> ExecutorResult<String> {
-    let child = spawn_amp_command(args, cwd, input.is_some(), config)?;
+    let child = spawn_amp_command(args, cwd, input.is_some(), config).await?;
     collect_output(child, input, "Amp", "Amp command").await
 }
 
@@ -196,7 +197,7 @@ pub async fn export_thread(
     let mut args = vec!["threads", "export"];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.push(id);
-    let child = spawn_amp_command(&args, Some(cwd), false, config)?;
+    let child = spawn_amp_command(&args, Some(cwd), false, config).await?;
     let wait = child.wait_with_output();
     let output = match signal {
         Some(signal) => tokio::select! {
@@ -395,7 +396,8 @@ impl AmpCliRuntime {
         self.assert_admitting()?;
         let key = format!("thread creation for chat {chat_id}");
         self.0.exits.assert_clear(&key)?;
-        let mut child = spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config)?;
+        let mut child =
+            spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config).await?;
         // Every settled return disarms this; only an unwind kills the creation process.
         let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         let stdout = child.stdout.take();
@@ -584,7 +586,8 @@ impl AmpCliRuntime {
             if !request.execution.project_path.is_empty() {
                 command.current_dir(&request.execution.project_path);
             }
-        })?;
+        })
+        .await?;
         let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         *turn.stdin.lock().await = child.stdin.take();
         let (child, readers) =

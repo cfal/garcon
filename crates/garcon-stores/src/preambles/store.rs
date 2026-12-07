@@ -28,6 +28,8 @@ use crate::{
     },
 };
 
+use crate::catalog_timestamp::CatalogTimestamp;
+
 use super::{
     Result,
     bundled::BundledPreambleDefinition,

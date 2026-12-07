@@ -9,7 +9,7 @@ use garcon_agent_opencode::agents::opencode::server_instance::{
     ServerEnvironment, build_open_code_server_env, merge_open_code_config_content,
 };
 use garcon_agent_opencode::agents::opencode::session_identity_plugin::{
-    GARCON_SESSION_IDENTITY_PLUGIN, path_to_file_url, resolve_session_identity_plugin_url,
+    GARCON_SESSION_IDENTITY_PLUGIN, path_to_file_url,
 };
 use garcon_js::OptionalNullable;
 use serde_json::Value;
@@ -41,7 +41,7 @@ fn variable<'a>(environment: &'a ServerEnvironment, key: &str) -> Option<&'a str
 fn built(variables: &[(&str, &str)], platform: &str) -> ServerEnvironment {
     build_open_code_server_env(
         Some(&environment(variables)),
-        Some(GARCON_PLUGIN_URL),
+        GARCON_PLUGIN_URL,
         Some(platform),
     )
     .expect("the server environment builds")
@@ -193,38 +193,6 @@ fn removes_case_insensitive_ambient_aliases_on_windows() {
 }
 
 #[test]
-fn resolves_the_plugin_through_an_absolute_file_url() {
-    let plugin_url = resolve_session_identity_plugin_url().expect("the plugin URL");
-
-    assert!(plugin_url.starts_with("file://"));
-    let plugin_path = percent_decode(plugin_url.trim_start_matches("file://"));
-    assert_eq!(
-        std::fs::read_to_string(&plugin_path).expect("the plugin file"),
-        GARCON_SESSION_IDENTITY_PLUGIN
-    );
-    // A second request answers with the file this process already wrote.
-    assert_eq!(
-        resolve_session_identity_plugin_url().expect("the plugin URL"),
-        plugin_url
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn removes_the_private_plugin_directory_when_the_owner_exits() {
-    let path = std::thread::spawn(|| {
-        let url = resolve_session_identity_plugin_url().expect("the plugin URL");
-        let path = std::path::PathBuf::from(percent_decode(url.trim_start_matches("file://")));
-        assert!(path.is_file());
-        path.parent().expect("the private directory").to_owned()
-    })
-    .join()
-    .expect("the plugin owner exits");
-
-    assert!(!path.exists());
-}
-
-#[test]
 fn includes_the_dependency_free_plugin_in_the_build() {
     let checked_in = std::fs::read_to_string(format!(
         "{CRATE}/../../legacy/server-agents/opencode/src/agents/opencode/garcon-session-identity.mjs"
@@ -280,22 +248,4 @@ fn keeps_compaction_enabled_without_the_retired_operation_identity_plugin() {
     assert!(!server_instance.contains("\"--pure\""));
     // The plugin the compiled original extracts at startup is embedded instead.
     assert!(GARCON_SESSION_IDENTITY_PLUGIN.contains("'shell.env'"));
-}
-
-// Reads the path of a `file:` URL the port wrote.
-fn percent_decode(path: &str) -> String {
-    let bytes = path.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).expect("hex digits");
-            decoded.push(u8::from_str_radix(hex, 16).expect("a byte"));
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).expect("UTF-8")
 }

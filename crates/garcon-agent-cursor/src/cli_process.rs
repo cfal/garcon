@@ -2,9 +2,9 @@ use std::{io, process::Stdio, time::Duration};
 
 use garcon_agents_common::{
     acp::{shutdown::AcpShutdown, transport::AcpCommand},
-    lifecycle::process_control::probe_executable,
+    lifecycle::process_control::probe_executable_async,
     shared::shared_probe::wait_unless_aborted,
-    spawn_failure::spawn_failure,
+    spawn_failure::spawn_failure_async,
 };
 use garcon_interface::resources::ExecutorResult;
 use tokio::{io::AsyncReadExt, process::Command, time::sleep};
@@ -26,19 +26,25 @@ pub(crate) async fn output(
     let shutdown = config.shutdown.as_ref();
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
     let path = std::env::var_os("PATH");
-    let child = probe_executable(&binary, path.as_deref(), || {
-        let mut command = Command::new(&binary);
-        command
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        AcpCommand::spawn(&mut command, shutdown, |error| {
-            spawn_failure(&binary, error).into()
-        })
-    })
-    .map_err(|error| spawn_failure(&binary, error))??;
+    if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
+        return Err(spawn_failure_async(&binary, error).await.into());
+    }
+    let mut command = Command::new(&binary);
+    command
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = match AcpCommand::spawn(&mut command, shutdown, Into::into) {
+        Ok(child) => child,
+        Err(error) => {
+            return Err(match error.downcast::<io::Error>() {
+                Ok(error) => spawn_failure_async(&binary, *error).await.into(),
+                Err(error) => error,
+            });
+        }
+    };
     // INFALLIBLE: both streams were configured as pipes.
     let mut stdout = child.take_stdout().expect("stdout pipe");
     let mut stderr = child.take_stderr().expect("stderr pipe");

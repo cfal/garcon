@@ -24,6 +24,8 @@ use crate::{
     },
 };
 
+use crate::catalog_timestamp::CatalogTimestamp;
+
 use super::{Result, errors::SnippetDomainError};
 
 const FILE_VERSION: u8 = 2;

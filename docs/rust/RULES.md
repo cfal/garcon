@@ -214,6 +214,13 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
 - Logic runs on one single-threaded runtime. Share state with `Rc`, `Cell`,
   and `RefCell`, not `Arc<Mutex<_>>`. Never hold a `RefCell` borrow across an
   `.await`; the workspace denies `clippy::await_holding_refcell_ref`.
+- [EVENT-LOOP.md](EVENT-LOOP.md) says what may run on that thread and which
+  off-loop primitive owns the rest. Before the workspace lease is released,
+  every SQLite writer, read-only worker and checkpoint connection is
+  physically closed and joined; on Windows the same join precedes any rename
+  or removal of a chat or session directory, which fails while a handle in it
+  is open. On Windows the server threads also hold `HighResolutionTimerGuard`,
+  the 1 ms timer period.
 - Keep an operation synchronous where its contract requires it to run without
   yielding. Do not split a section that must run to completion for
   correctness, or remove a deliberate yield used for fairness or bounded work
@@ -279,9 +286,19 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   test workspace carries that file and `workspace/api-provider-assignments.json`;
   without them the original runs its migration ladder over the seeds or fails
   to start.
-- SQLite schema text, pragmas and their order, `user_version`, and statements
-  are copied verbatim. Short statements run on the core thread, as
-  `bun:sqlite` does; long passes run off it.
+- SQLite schema text, `user_version`, statement text and stored formats are
+  contract and stay exact, as both implementations read each other's files.
+  A cold open keeps the pragma order `busy_timeout`, `journal_mode`,
+  `synchronous`, `foreign_keys`. Connection residency and the pragmas of an
+  installed writer follow
+  [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage) and
+  [EVENT-LOOP.md](EVENT-LOOP.md): the managed per-chat ledger
+  (`TranscriptLedgerStore::new_managed`) keeps warm `WAL`/`NORMAL` commits and
+  bounded reads on the loop with `busy_timeout = 0` and
+  `wal_autocheckpoint = 0`, and runs its cold open, close, background
+  `PASSIVE` checkpoints and handoff `FULL` checkpoint off the loop.
+  `tickets.sqlite`, pull-request reviews, `garcon-search` and
+  `ShellNativeStore` run on off-loop workers.
 - Node's `path.resolve`, `join`, `normalize`, and `relative` normalize `.` and
   `..` lexically; `std::path` does not. Use `garcon_js::path`, which mirrors
   the POSIX functions.

@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::subscription::Subscription;
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
     cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat},
@@ -85,6 +85,7 @@ pub struct AppendChatRowInput<'a> {
 }
 
 pub type LedgerListenerErrorHandler = dyn Fn(Box<dyn Error>);
+pub type InputCommitListener = dyn Fn(&str, &TranscriptViewId);
 
 #[derive(Default)]
 pub struct TranscriptLedgerServiceOptions {
@@ -96,11 +97,12 @@ pub struct TranscriptLedgerServiceOptions {
     pub command_sink: Option<Rc<GarconCommandSink>>,
 }
 
-/// Commits synchronously on the controller's LocalSet and defers listener delivery.
+/// Commits synchronously on the controller's LocalSet and defers transcript event delivery.
 pub struct TranscriptLedgerService {
     store: Rc<TranscriptLedgerStore>,
     clock: Rc<dyn Clock>,
     notifications: Rc<CommitNotifications>,
+    input_commits: Rc<ListenerSet<InputCommitListener>>,
     producers: ProducerState,
     prepared_inputs: RefCell<HashMap<(String, String), Rc<InputComposition>>>,
 }
@@ -121,6 +123,7 @@ impl TranscriptLedgerService {
             notifications: Rc::new(CommitNotifications::new(
                 options.on_listener_error.unwrap_or_else(|| Rc::new(|_| {})),
             )),
+            input_commits: Rc::default(),
             producers,
             prepared_inputs: RefCell::default(),
         }
@@ -146,6 +149,11 @@ impl TranscriptLedgerService {
     /// Subscribes to committed rows and view replacements.
     pub fn subscribe(&self, listener: Rc<TranscriptCommitListener>) -> Subscription {
         self.notifications.subscribe(listener)
+    }
+
+    /// Runs before the input can reach the provider, unlike deferred row notifications.
+    pub fn subscribe_input_committed(&self, listener: Rc<InputCommitListener>) -> Subscription {
+        self.input_commits.subscribe_unique(listener)
     }
 
     pub async fn drain_commit_notifications(&self) {
@@ -201,6 +209,7 @@ impl TranscriptLedgerService {
         expected_view_id: &TranscriptViewId,
         staging_view_id: &TranscriptViewId,
     ) -> LedgerResult<TranscriptView> {
+        self.store.require_unmanaged_lifecycle()?;
         self.close_producer(chat_id)?;
         let view = match self
             .store
@@ -312,6 +321,7 @@ impl TranscriptLedgerService {
         self.store.trim_idle_writers().await;
     }
 
+    /// Retires producers and waits for the store's terminal shutdown result.
     pub async fn drain_managed_for_shutdown(&self) -> LedgerResult<()> {
         self.retire_all_producers()?;
         self.store.close_managed_for_shutdown().await

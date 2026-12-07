@@ -1,3 +1,4 @@
+import type { AgentSteerRejectionReason } from '@garcon/server-agent-interface';
 import type { AcpClient } from './client.js';
 import type { AcpRpcError } from './errors.js';
 import type { AcpInitializeParams, AcpSessionConfigOption, AcpSessionModelState, AcpSessionPromptResult } from './protocol.js';
@@ -29,7 +30,7 @@ export interface AcpSessionStatePatch {
 
 export interface AcpSteeringProtocol {
   likelySuperseded(result: AcpSessionPromptResult): boolean;
-  refused(error: AcpRpcError): boolean;
+  rejectionReason(error: AcpRpcError): AgentSteerRejectionReason | null;
 }
 
 export interface AcpAgentPolicy {

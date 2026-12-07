@@ -1,13 +1,11 @@
 //! Ports `legacy/server-agents/antigravity/src/config.ts`.
 
-use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, rc::Rc};
+use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, path::PathBuf, rc::Rc};
 
-#[cfg(unix)]
-use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_agents_common::{
     acp::{policy::AcpChildEnv, shutdown::AcpShutdown},
     environment::read_environment::read_environment,
-    which::which,
+    which::{which, which_async},
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -42,9 +40,24 @@ impl AntigravityConfig {
     }
 
     pub fn binary(&self) -> ExecutorResult<String> {
-        let command = read_environment(self.environment.as_ref(), "GARCON_ANTIGRAVITY_BINARY")?;
-        which(OsStr::new(command.as_deref().unwrap_or("agy")))
-            .map(|path| path.to_string_lossy().into_owned())
+        let command = self.binary_name()?;
+        Self::resolved_binary(which(OsStr::new(&command)))
+    }
+
+    pub async fn binary_async(&self) -> ExecutorResult<String> {
+        let command = self.binary_name()?;
+        Self::resolved_binary(which_async(command).await)
+    }
+
+    fn binary_name(&self) -> ExecutorResult<String> {
+        Ok(
+            read_environment(self.environment.as_ref(), "GARCON_ANTIGRAVITY_BINARY")?
+                .unwrap_or_else(|| "agy".to_owned()),
+        )
+    }
+
+    fn resolved_binary(path: Option<PathBuf>) -> ExecutorResult<String> {
+        path.map(|path| path.to_string_lossy().into_owned())
             .ok_or_else(|| {
                 integration_error(Code::BINARY_NOT_FOUND,
                     "Antigravity CLI not found on this executor. Install agy or set GARCON_ANTIGRAVITY_BINARY.")
@@ -136,9 +149,8 @@ pub(crate) fn classify_launch_error(error: Box<dyn Error>, binary: Option<&str>)
 fn unlaunchable_binary_message(error: &io::Error, binary: &str) -> Option<String> {
     let errno = error.raw_os_error()?;
     let detail = match errno {
-        libc::ENOENT | libc::EACCES => {
-            return Some(spawn_failure(binary, io::Error::from_raw_os_error(errno)).to_string());
-        }
+        libc::ENOENT => "ENOENT: no such file or directory",
+        libc::EACCES => "EACCES: permission denied",
         libc::ENOTDIR => "ENOTDIR: not a directory",
         libc::EISDIR => "EISDIR: illegal operation on a directory",
         libc::ELOOP => "ELOOP: too many symbolic links encountered",

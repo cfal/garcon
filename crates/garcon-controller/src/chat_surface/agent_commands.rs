@@ -89,7 +89,7 @@ impl AgentCommandRuntime {
     pub(super) fn initialize(
         self: &Rc<Self>,
         options: AgentCommandRuntimeOptions<'_>,
-    ) -> ExecutionOperationResult<[Subscription; 2]> {
+    ) -> ExecutionOperationResult<[Subscription; 3]> {
         let execution = options.execution;
         let support = &execution.session_commands.support;
         let chats = &support.chats;
@@ -183,7 +183,15 @@ impl AgentCommandRuntime {
             }
             TranscriptCommitWork::Complete(Ok(()))
         }));
-        Ok([removed, replaced])
+        let runtime = Rc::downgrade(self);
+        let input = options
+            .ledger
+            .subscribe_input_committed(Rc::new(move |chat_id, view_id| {
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.commands.note_user_input(chat_id, view_id);
+                }
+            }));
+        Ok([removed, replaced, input])
     }
 
     pub(super) fn shutdown(&self) {

@@ -1000,8 +1000,6 @@ dependencies = [
  "icu_normalizer",
  "indexmap",
  "libc",
- "num-bigint 0.4.8",
- "num-traits",
  "regress",
  "serde",
  "serde_json",

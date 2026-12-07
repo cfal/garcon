@@ -1,17 +1,15 @@
 //! Ports `legacy/server-agents/pi/src/agents/pi/tool-use-converter.ts`.
 
-use garcon_agents_common::shared::normalize_util::normalize_tool_input;
+use garcon_agents_common::shared::{
+    normalize_util::normalize_tool_input,
+    tool_use_helpers::{as_number, canonicalize_tool_name, owned_string as string},
+};
 use garcon_contract::chat_types::ToolUseChatMessage as Row;
 use garcon_js::{
-    Number,
     json::{self, Opaque},
-    parse_int, trim, utf16,
+    utf16,
 };
 use serde_json::{Map, Value};
-
-fn string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
 
 fn required_string(value: Option<&Value>) -> String {
     // Matches Pi's primitive coercion; malformed calls retain empty canonical inputs.
@@ -26,42 +24,6 @@ fn required_string(value: Option<&Value>) -> String {
             .unwrap_or_default(),
         _ => String::new(),
     }
-}
-
-fn number(value: &Value) -> Option<Number> {
-    let parsed = match value {
-        Value::String(text) => {
-            let text = trim(text);
-            if text.is_empty() {
-                0.0
-            } else if let Some((radix, digits)) =
-                [(16, ['x', 'X']), (8, ['o', 'O']), (2, ['b', 'B'])]
-                    .into_iter()
-                    .find_map(|(radix, prefix)| {
-                        Some((radix, text.strip_prefix('0')?.strip_prefix(prefix)?))
-                    })
-            {
-                if !digits.chars().all(|digit| digit.is_digit(radix)) {
-                    return None;
-                }
-                parse_int(digits, radix)?
-            } else {
-                text.parse().ok()?
-            }
-        }
-        _ => json::as_number(value)?,
-    };
-    parsed.is_finite().then_some(Number(parsed))
-}
-
-fn canonicalize(name: &str) -> String {
-    trim(name)
-        .to_lowercase()
-        .chars()
-        .filter(|character| {
-            !matches!(character, '_' | '-') && !trim(character.encode_utf8(&mut [0; 4])).is_empty()
-        })
-        .collect()
 }
 
 fn parse_edits(value: &Value) -> (Option<String>, Option<String>) {
@@ -133,7 +95,7 @@ pub fn convert_pi_tool_use(
     } else {
         tool_name
     };
-    let key = canonicalize(name);
+    let key = canonicalize_tool_name(name);
     let mcp_input = || {
         Opaque::from_value(Value::Object(
             input.as_object().cloned().unwrap_or_else(Map::new),
@@ -168,7 +130,7 @@ pub fn convert_pi_tool_use(
             timestamp,
             tool_id,
             query: string(&input["query"]).unwrap_or_default(),
-            limit: number(&input["limit"]),
+            limit: as_number(&input["limit"]),
         },
         "listmcpresources" | "listmcpresourcetemplates" | "readmcpresource" => Row::Mcp {
             timestamp,
@@ -187,8 +149,8 @@ pub fn convert_pi_tool_use(
             timestamp,
             tool_id,
             file_path: required_string(input.get("path")),
-            offset: number(&input["offset"]),
-            limit: number(&input["limit"]),
+            offset: as_number(&input["offset"]),
+            limit: as_number(&input["limit"]),
             end_line: None,
         },
         "ls" => Row::List {
@@ -229,7 +191,7 @@ pub fn convert_pi_tool_use(
             timestamp,
             tool_id,
             raw_name: name.to_owned(),
-            input: normalize_tool_input(args),
+            input: normalize_tool_input(args.map(Opaque::as_value)),
         },
     }
 }

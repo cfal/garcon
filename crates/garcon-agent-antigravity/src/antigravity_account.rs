@@ -44,14 +44,18 @@ impl AntigravityAccount {
             config.clone(),
         ))));
         let binary = Rc::new(RefCell::new(None));
-        let mut login_options = CliLoginControllerOptions::new(
+        let mut login_options = CliLoginControllerOptions::new_async(
             {
                 let config = config.clone();
                 let binary = binary.clone();
                 move || {
-                    let command = antigravity_login_command(&config)?;
-                    binary.replace(Some(command.executable.to_string_lossy().into_owned()));
-                    Ok(command)
+                    let config = config.clone();
+                    let binary = binary.clone();
+                    Box::pin(async move {
+                        let command = antigravity_login_command(&config).await?;
+                        binary.replace(Some(command.executable.to_string_lossy().into_owned()));
+                        Ok(command)
+                    })
                 }
             },
             CliLoginMode::BrowserCode,

@@ -1,22 +1,22 @@
 //! Ports `legacy/server-agents/pi/src/index.ts`.
 
 pub mod config;
-pub mod execution;
+mod execution;
 pub mod history_loader;
 pub mod lazy_runtime;
 pub mod message_converter;
-pub mod native_activity;
+mod native_activity;
 pub mod pi_auth;
 pub mod pi_cli;
 pub mod pi_models;
-pub mod pi_process_lifecycle;
+mod pi_process_lifecycle;
 pub mod pi_rpc_client;
 pub mod pi_rpc_protocol;
 pub mod pi_rpc_runtime;
 mod pi_rpc_session_state;
 pub mod pi_session_paths;
 pub mod runtime_types;
-pub mod session_projection;
+mod session_projection;
 pub mod tool_use_converter;
 
 use std::{future::Future, rc::Rc};

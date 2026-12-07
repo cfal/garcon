@@ -347,6 +347,14 @@ impl AgentCommandComposition {
         )
     }
 
+    pub fn note_user_input(&self, chat_id: &str, view_id: &TranscriptViewId) {
+        if let Some(controllers) = self.controllers.get() {
+            controllers
+                .chat_id_discovery
+                .note_user_input(chat_id, view_id);
+        }
+    }
+
     pub fn discard_source(&self, chat_id: &str) {
         if let Some(controllers) = self.controllers.get() {
             controllers.starts.discard_source(chat_id);

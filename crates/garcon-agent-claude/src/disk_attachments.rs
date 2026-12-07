@@ -17,7 +17,8 @@ pub struct MaterializedClaudeDiskAttachments<'a> {
 }
 
 impl MaterializedClaudeDiskAttachments<'_> {
-    pub fn file_paths(&self) -> impl Iterator<Item = &str> {
+    #[cfg(test)]
+    fn file_paths(&self) -> impl Iterator<Item = &str> {
         self.files.files.iter().map(|file| file.path.as_str())
     }
 

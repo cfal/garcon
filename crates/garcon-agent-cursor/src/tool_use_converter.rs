@@ -3,14 +3,10 @@
 use garcon_agents_common::{
     acp::event_converter::as_object,
     shared::normalize_util::{normalize_todo_items, normalize_tool_input},
+    shared::tool_use_helpers::normalize_plan_steps,
 };
-use garcon_contract::{
-    chat_message_coercion::as_optional_changes, chat_plan::PlanStep, chat_types::ToolUseChatMessage,
-};
-use garcon_js::{
-    json::{Opaque, parse},
-    trim,
-};
+use garcon_contract::{chat_message_coercion::as_optional_changes, chat_types::ToolUseChatMessage};
+use garcon_js::{json::parse, trim};
 use serde_json::{Map, Value};
 
 use crate::json_values::{canonicalize, first_value, number, string};
@@ -138,7 +134,7 @@ pub fn convert_cursor_tool_use(timestamp: &str, part: &Value) -> ToolUseChatMess
         timestamp,
         tool_id,
         raw_name: name,
-        input: normalize_tool_input(Some(&Opaque::from_value(input.clone()))),
+        input: normalize_tool_input(Some(input)),
     })
 }
 
@@ -244,15 +240,7 @@ fn typed_tool(
         "updateplan" => Tool::UpdatePlan {
             timestamp,
             tool_id,
-            todos: normalize_todo_items(first_value(input, &["items", "todos"])).map(|items| {
-                items
-                    .into_iter()
-                    .map(|item| PlanStep {
-                        content: item.content,
-                        status: item.status.into(),
-                    })
-                    .collect()
-            }),
+            todos: normalize_plan_steps(first_value(input, &["items", "todos"])),
         },
         "task" => Tool::Task {
             timestamp,

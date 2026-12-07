@@ -8,7 +8,7 @@ written as the original writes them. The rows of the files stand in the table of
 
 ## poster.test.ts
 
-Counterparts in `src/pull_request_reviews/poster_worker/scenarios.rs` drive the poster
+Counterparts in `src/pull_request_reviews/poster_worker/scenarios_tests.rs` drive the poster
 and its SQLite worker through scripted executor outcomes. The executor-side
 actor race and lost GitHub reply are separately exercised by
 `garcon-runtime/src/gh/tests.rs` (`fences_changed_repositories_accounts_and_pr_heads_before_posting`

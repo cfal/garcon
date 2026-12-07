@@ -1,6 +1,7 @@
 use garcon_agents_common::shared::normalize_util::{
     normalize_todo_items, normalize_tool_input, normalize_tool_result_content,
 };
+use garcon_agents_common::shared::tool_use_helpers::normalize_plan_steps;
 use garcon_contract::{
     chat_message_coercion::as_optional_changes,
     chat_types::{
@@ -23,7 +24,7 @@ use crate::{
         codex_code_mode_result_tool_id, create_codex_code_mode_bash_messages,
         project_codex_code_mode_commands, remember_codex_code_mode_result,
     },
-    jsonl_tool_use_converter::{convert_codex_wait_function_call, normalize_plan_steps},
+    jsonl_tool_use_converter::convert_codex_wait_function_call,
     subagent_lifecycle::{
         convert_codex_inter_agent_lifecycle, convert_codex_subagent_activity,
         convert_codex_subagent_lifecycle_text,
@@ -330,7 +331,7 @@ fn convert_web_search(item: &Value, timestamp: &str, id: &str) -> Vec<ChatMessag
 
 fn convert_dynamic_tool_call(item: &Value, timestamp: &str, id: &str) -> Vec<ChatMessage> {
     let arguments = item.get("arguments").cloned().map(Opaque::from_value);
-    let input = normalize_tool_input(arguments.as_ref());
+    let input = normalize_tool_input(arguments.as_deref());
     let name = string(item, "tool").unwrap_or_default();
     let namespace = match item.get("namespace") {
         Some(Value::Null) => OptionalNullable::NULL,
@@ -432,7 +433,7 @@ fn convert_mcp_tool_call(item: &Value, timestamp: &str, id: &str) -> Vec<ChatMes
         tool_id: id.into(),
         server: string(item, "server").unwrap_or_default().into(),
         tool: string(item, "tool").unwrap_or_default().into(),
-        input: normalize_tool_input(arguments.as_ref()),
+        input: normalize_tool_input(arguments.as_deref()),
     })];
     if item["status"] != "inProgress" {
         messages.push(tool_result(

@@ -173,10 +173,8 @@ impl AgentRuntimeExecution for ClaudeExecution {
         publish: AgentRuntimePublisher,
     ) -> ExecutorResult<()> {
         resolve_claude_model(&request.context.model)?;
-        let native_path = self
-            .native_sessions
-            .decode(request.native_session.as_ref())?
-            .path;
+        self.native_sessions
+            .decode(request.native_session.as_ref())?;
         let env_overrides = self.endpoint_environment(&request.context).await?;
         self.runtime
             .run_claude_turn(ClaudeResumeRequest {
@@ -188,7 +186,6 @@ impl AgentRuntimeExecution for ClaudeExecution {
                     publish,
                 ),
                 agent_session_id: request.agent_session_id,
-                native_path,
             })
             .await
     }
@@ -266,9 +263,6 @@ impl ClaudeExecution {
             .prepare_claude_project_path_update(ClaudeProjectPathUpdate {
                 chat_id: request.chat.chat_id,
                 agent_session_id: Some(agent_session_id.clone()),
-                previous_project_path: request.chat.project_path.clone(),
-                next_project_path: request.next_project_path.clone(),
-                native_path: native.path.clone(),
             })
             .await?;
         check_signal(&request.signal)?;
