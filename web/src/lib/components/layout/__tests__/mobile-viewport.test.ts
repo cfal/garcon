@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { computeMobileViewportMetrics } from '../mobile-viewport';
+import {
+	computeEffectiveViewportWidth,
+	computeMobileViewportMetrics,
+	computeMobileViewportWidthMetrics,
+} from '../mobile-viewport';
 
 describe('computeMobileViewportMetrics', () => {
 	it('uses visual viewport height without subtracting offsetTop', () => {
@@ -28,17 +32,17 @@ describe('computeMobileViewportMetrics', () => {
 		expect(metrics.keyboardVisible).toBe(true);
 	});
 
-	it('uses the pre-keyboard baseline when innerHeight shrinks with the visual viewport', () => {
+	it('treats matching window and visual viewport shrinkage as a layout resize without keyboard occlusion', () => {
 		const metrics = computeMobileViewportMetrics({
 			visualViewportHeight: 500,
 			visualViewportOffsetTop: 0,
 			windowInnerHeight: 500,
-			baselineAppHeight: 800,
 		});
 
 		expect(metrics.appHeight).toBe(500);
-		expect(metrics.keyboardHeight).toBe(300);
-		expect(metrics.keyboardVisible).toBe(true);
+		expect(metrics.viewportOffsetTop).toBe(0);
+		expect(metrics.keyboardHeight).toBe(0);
+		expect(metrics.keyboardVisible).toBe(false);
 	});
 
 	it('reports the keyboard hidden when the viewport matches the window height', () => {
@@ -59,10 +63,166 @@ describe('computeMobileViewportMetrics', () => {
 			visualViewportHeight: 756,
 			visualViewportOffsetTop: 0,
 			windowInnerHeight: 800,
-			baselineAppHeight: 800,
 		});
 
 		expect(metrics.keyboardVisible).toBe(false);
 		expect(metrics.keyboardHeight).toBe(0);
+	});
+
+	it('clamps stale or rubber-band offsetTop to zero when visual viewport fills window height', () => {
+		const metrics = computeMobileViewportMetrics({
+			visualViewportHeight: 618,
+			visualViewportOffsetTop: 120,
+			windowInnerHeight: 618,
+		});
+
+		expect(metrics.appHeight).toBe(618);
+		expect(metrics.viewportOffsetTop).toBe(0);
+		expect(metrics.viewportCenterY).toBe(309);
+		expect(metrics.keyboardHeight).toBe(0);
+		expect(metrics.keyboardVisible).toBe(false);
+	});
+
+	it('clamps excessive offsetTop to the remaining layout height during keyboard occlusion', () => {
+		const metrics = computeMobileViewportMetrics({
+			visualViewportHeight: 400,
+			visualViewportOffsetTop: 350,
+			windowInnerHeight: 618,
+		});
+
+		expect(metrics.appHeight).toBe(400);
+		expect(metrics.viewportOffsetTop).toBe(218);
+		expect(metrics.viewportCenterY).toBe(418);
+		expect(metrics.keyboardHeight).toBe(218);
+		expect(metrics.keyboardVisible).toBe(true);
+	});
+
+	it('ignores stale offsetTop paired with a status-bar-sized height discrepancy', () => {
+		const metrics = computeMobileViewportMetrics({
+			visualViewportHeight: 756,
+			visualViewportOffsetTop: 120,
+			windowInnerHeight: 800,
+		});
+
+		expect(metrics.viewportOffsetTop).toBe(44);
+		expect(metrics.keyboardVisible).toBe(false);
+		expect(metrics.keyboardHeight).toBe(0);
+	});
+});
+
+describe('computeEffectiveViewportWidth', () => {
+	it('returns the minimum positive width across window, document, and unzoomed visual viewport', () => {
+		expect(
+			computeEffectiveViewportWidth({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+				visualViewportWidth: 382,
+				visualViewportScale: 1,
+			}),
+		).toBe(382);
+	});
+
+	it('ignores visualViewportWidth when zoomed in', () => {
+		expect(
+			computeEffectiveViewportWidth({
+				windowInnerWidth: 951,
+				documentClientWidth: 951,
+				visualViewportWidth: 475,
+				visualViewportScale: 2,
+			}),
+		).toBe(951);
+	});
+
+	it('returns undefined when no finite positive widths are present', () => {
+		expect(
+			computeEffectiveViewportWidth({
+				windowInnerWidth: 0,
+				documentClientWidth: Number.NaN,
+				visualViewportWidth: -10,
+			}),
+		).toBeUndefined();
+	});
+});
+
+describe('computeMobileViewportWidthMetrics', () => {
+	it('returns unconstrained metrics when visual width matches layout width', () => {
+		expect(
+			computeMobileViewportWidthMetrics({
+				windowInnerWidth: 382,
+				documentClientWidth: 382,
+				visualViewportWidth: 382,
+				visualViewportOffsetLeft: 0,
+				visualViewportScale: 1,
+			}),
+		).toEqual({
+			layoutWidth: 382,
+			constrainedWidth: null,
+			viewportOffsetLeft: 0,
+			viewportInsetRight: 0,
+			viewportCenterX: null,
+		});
+	});
+
+	it('computes asymmetric horizontal confinement for iPhone Duo front-panel side controls', () => {
+		expect(
+			computeMobileViewportWidthMetrics({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+				visualViewportWidth: 382,
+				visualViewportOffsetLeft: 0,
+				visualViewportScale: 1,
+			}),
+		).toEqual({
+			layoutWidth: 466,
+			constrainedWidth: 382,
+			viewportOffsetLeft: 0,
+			viewportInsetRight: 84,
+			viewportCenterX: 191,
+		});
+
+		expect(
+			computeMobileViewportWidthMetrics({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+				visualViewportWidth: 382,
+				visualViewportOffsetLeft: 84,
+				visualViewportScale: 1,
+			}),
+		).toEqual({
+			layoutWidth: 466,
+			constrainedWidth: 382,
+			viewportOffsetLeft: 84,
+			viewportInsetRight: 0,
+			viewportCenterX: 275,
+		});
+	});
+
+	it('ignores sub-threshold deltas, transient tiny widths, and zoomed viewports', () => {
+		expect(
+			computeMobileViewportWidthMetrics({
+				windowInnerWidth: 382,
+				documentClientWidth: 382,
+				visualViewportWidth: 376,
+				visualViewportScale: 1,
+			}).constrainedWidth,
+		).toBeNull();
+
+		expect(
+			computeMobileViewportWidthMetrics({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+				visualViewportWidth: 120,
+				visualViewportScale: 1,
+			}).constrainedWidth,
+		).toBeNull();
+
+		expect(
+			computeMobileViewportWidthMetrics({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+				visualViewportWidth: 300,
+				visualViewportScale: 1.5,
+			}).constrainedWidth,
+		).toBeNull();
 	});
 });
