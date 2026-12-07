@@ -52,6 +52,13 @@ export const STARTUP_PREFERENCES_EXCEPTIONS = {
     status: 500,
     reason: 'The scripted native start fails before preferences are saved; verify no settings write.',
   },
+  refusedPiSessionDirectory: {
+    kind: 'verified-refusal',
+    suite: 'pi-scripted-session-directory',
+    title: /^does not bind a Pi session until its directory can be created$/,
+    status: 500,
+    reason: 'The blocked directory refuses the start before preferences are saved; verify no settings write.',
+  },
   absentCodexCli: {
     kind: 'verified-refusal',
     suite: 'codex-optional-cli',

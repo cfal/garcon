@@ -119,7 +119,10 @@ function createFakePiProcess(options = {}) {
   function respond(id, body, delayMs = 0) {
     setTimeout(() => {
       if (closed) return;
-      stdoutController.enqueue(encoder.encode(`${JSON.stringify({ id, ...body })}\n`));
+      const events = body.command === 'get_state' ? options.getStateEvents ?? [] : [];
+      stdoutController.enqueue(encoder.encode(
+        [{ id, ...body }, ...events].map(row => JSON.stringify(row) + '\n').join(''),
+      ));
     }, delayMs);
   }
 
@@ -413,14 +416,18 @@ describe('PiRpcRuntime', () => {
   });
 
   it('rejects startSession when the process exits before readiness', async () => {
-    spawnMock.mockImplementation(() => {
-      const fake = createFakePiProcess();
-      fakes.push(fake);
-      setTimeout(() => fake.close(1), 1);
-      return fake.proc;
-    });
     const runtime = createRuntime();
-    await expect(runtime.startSession(baseStartRequest())).rejects.toBeDefined();
+    const onSessionActivated = mock(() => {});
+    spawnOptions.push({ setSteeringModeBehavior: 'hold' });
+    const exited = runtime.startSession(baseStartRequest({ onSessionActivated }));
+    (await waitForSpawn()).close(1);
+    await expect(exited).rejects.toBeDefined();
+
+    spawnOptions.push({ getStateEvents: [{ type: 'agent_start' }] });
+    await expect(runtime.startSession(baseStartRequest({ onSessionActivated })))
+      .rejects.toThrow('Pi session retired during startup');
+    expect(onSessionActivated).not.toHaveBeenCalled();
+    expect(fakes[1].commands.some(command => command.type === 'prompt')).toBe(false);
     await runtime.shutdown();
   });
 

@@ -139,12 +139,11 @@ async function runPiCommand(
     env: buildPiCliEnv(),
     stdin: input == null ? 'ignore' : 'pipe',
     stdout: 'pipe',
-    stderr: 'pipe',
+    stderr: 'ignore',
     signal,
   });
 
-  const [, stdout, exitCode, inputFailure] = await Promise.all([
-    (proc.stderr as ReadableStream).pipeTo(new WritableStream()),
+  const [stdout, exitCode, inputFailure] = await Promise.all([
     new Response(proc.stdout as ReadableStream).text(),
     proc.exited,
     captureSingleQueryInputFailure(proc.stdin, input, 'Pi'),

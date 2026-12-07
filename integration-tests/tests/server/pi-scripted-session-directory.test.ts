@@ -18,7 +18,7 @@ test('does not bind a Pi session until its directory can be created', async () =
       const cursor = fixture.client.markEvents();
       const failure = await rejectionOf(fixture.client.startChat(scriptedPiStartRequest({
         chatId, projectPath: fixture.dirs.project, command: 'synthetic first prompt',
-      })));
+      }), 'refusedPiSessionDirectory'));
       expect(failure).toMatchObject({ status: 500 });
       expect(fixture.client.eventsSince(cursor).some(event =>
         event.type === 'chat-session-created' && event.chatId === chatId,

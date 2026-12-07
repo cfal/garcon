@@ -167,6 +167,7 @@ impl PiRuntime for PiRpcRuntime {
             self.accepting_operations()?;
             let started = {
                 let session = session.borrow();
+                assert_pi_session_live(&session)?;
                 PiStartedSession {
                     agent_session_id: session.id.clone(),
                     native_path: session.native_path.clone(),
@@ -697,7 +698,8 @@ impl PiRpcRuntime {
         let open = || {
             client.check_stdout()?;
             assert_pi_execution_open(request)?;
-            self.accepting_operations()
+            self.accepting_operations()?;
+            assert_pi_session_live(&session.borrow())
         };
         open()?;
         client
@@ -736,21 +738,11 @@ impl PiRpcRuntime {
                 )
                 .into());
             }
-        } else {
-            if !native::is_absolute(session_file) {
-                return Err(format!(
-                    "Pi readiness handshake returned a relative session file: {session_file}"
-                )
-                .into());
-            }
-            // Pi defers directory creation until the first write, after Garcon binds the session.
-            tokio::fs::create_dir_all(native::dirname(session_file))
-                .await
-                .map_err(|error| format!("Pi could not prepare its session directory: {error}"))?;
-            open()?;
-            let mut session = session.borrow_mut();
-            session.id = session_id.to_owned();
-            session.native_path = Some(native::normalize(session_file));
+        } else if !native::is_absolute(session_file) {
+            return Err(format!(
+                "Pi readiness handshake returned a relative session file: {session_file}"
+            )
+            .into());
         }
         let model = &data["model"];
         let resolved = model["provider"]
@@ -781,8 +773,23 @@ impl PiRpcRuntime {
                 .into());
             }
         }
+        let native_path = if resume.is_none() {
+            let path = native::normalize(session_file);
+            // Pi defers directory creation until the first write, after Garcon binds the session.
+            tokio::fs::create_dir_all(native::dirname(&path))
+                .await
+                .map_err(|error| format!("Pi could not prepare its session directory: {error}"))?;
+            Some(path)
+        } else {
+            None
+        };
         open()?;
-        session.borrow_mut().state = SessionState::Idle;
+        let mut session = session.borrow_mut();
+        if let Some(path) = native_path {
+            session.id = session_id.to_owned();
+            session.native_path = Some(path);
+        }
+        session.state = SessionState::Idle;
         Ok(())
     }
 
@@ -1604,6 +1611,19 @@ impl Drop for LaunchGuard<'_> {
     fn drop(&mut self) {
         self.release();
     }
+}
+
+fn assert_pi_session_live(session: &PiRpcSession) -> ExecutorResult<()> {
+    if session.state == SessionState::Retiring
+        || session.client.is_none()
+        || session
+            .process
+            .as_ref()
+            .is_none_or(|process| process.exit_receiver().borrow().is_some())
+    {
+        return Err(provider_failure("Pi session retired during startup").into());
+    }
+    Ok(())
 }
 
 fn command<const N: usize>(kind: &str, values: [(&str, Value); N]) -> Map<String, Value> {

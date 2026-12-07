@@ -39,11 +39,12 @@ function createCompletedProc(stdoutText = 'pi response') {
   };
 }
 
-function createFailedProc(exitCode, stderrText = 'boom') {
+function createFailedProc(exitCode, stderrText = 'boom', stdoutText = '') {
   const encoder = new TextEncoder();
   return {
     stdout: new ReadableStream({
       start(controller) {
+        if (stdoutText) controller.enqueue(encoder.encode(stdoutText));
         controller.close();
       },
     }),
@@ -123,11 +124,11 @@ describe('Pi single-query and spawn helpers', () => {
   });
 
   it('surfaces single-query failures without raw CLI output', async () => {
-    spawnMock.mockReturnValueOnce(createFailedProc(3, 'no session found'));
+    spawnMock.mockReturnValueOnce(createFailedProc(3, 'synthetic stderr', 'synthetic stdout'));
     await expect(runSingleQuery('hello', {
       cwd: path.join(tempRoot, 'project'),
       model: 'github-copilot/gpt-5.4',
-    }, testPiConfig)).rejects.toThrow('Pi command failed with code 3. Check Pi on this executor.');
+    }, testPiConfig)).rejects.toThrow(/^Pi command failed with code 3\. Check Pi on this executor\.$/);
   });
 
   it('scrubs nested Pi session environment and preserves extension configuration', async () => {

@@ -69,6 +69,12 @@ export interface PiModelReader {
 const READY_TIMEOUT_MS = 60_000;
 const STEER_RESPONSE_TIMEOUT_MS = 15_000;
 
+function assertPiSessionLive(session: PiRpcSession): void {
+  if (session.state === 'retiring' || !session.client || !session.process || session.process.exitCode != null) {
+    throw new AgentIntegrationError('PROVIDER_FAILURE', 'Pi session retired during startup', false);
+  }
+}
+
 export class PiRpcRuntime {
   readonly #config: PiConfig;
   readonly #logger: AgentLogger;
@@ -119,6 +125,7 @@ export class PiRpcRuntime {
       session = await this.#spawnSession(request, null);
       assertPiExecutionOpen(request);
       this.#assertAcceptingOperations();
+      assertPiSessionLive(session);
       this.#sessions.set(session.id, session);
       const started = { agentSessionId: session.id, nativePath: session.nativePath };
       request.onSessionActivated?.(started);
@@ -510,14 +517,16 @@ export class PiRpcRuntime {
     request: PiStartRequest | PiResumeRequest,
     resume: { agentSessionId: string; nativePath: string } | null,
   ): Promise<void> {
-    assertPiExecutionOpen(request);
-    this.#assertAcceptingOperations();
+    const open = () => {
+      assertPiExecutionOpen(request);
+      this.#assertAcceptingOperations();
+      assertPiSessionLive(session);
+    };
+    open();
     await client.send({ type: 'set_steering_mode', mode: 'all' }, READY_TIMEOUT_MS);
-    assertPiExecutionOpen(request);
-    this.#assertAcceptingOperations();
+    open();
     const state = await client.send({ type: 'get_state' }, READY_TIMEOUT_MS);
-    assertPiExecutionOpen(request);
-    this.#assertAcceptingOperations();
+    open();
     const data = state.data ?? {};
     const sessionId = typeof data.sessionId === 'string' ? data.sessionId : '';
     const sessionFile = typeof data.sessionFile === 'string' ? data.sessionFile : '';
@@ -532,27 +541,14 @@ export class PiRpcRuntime {
         );
       }
       const canonicalSessionFile = await canonicalExistingPiSessionPath(sessionFile);
-      assertPiExecutionOpen(request);
-      this.#assertAcceptingOperations();
+      open();
       if (!canonicalSessionFile || canonicalSessionFile !== resume.nativePath) {
         throw new Error(
           `Pi resumed session file ${sessionFile} instead of ${resume.nativePath}`,
         );
       }
-    } else {
-      if (!path.isAbsolute(sessionFile)) {
-        throw new Error(`Pi readiness handshake returned a relative session file: ${sessionFile}`);
-      }
-      // Pi defers directory creation until the first write, after Garcon binds the session.
-      try {
-        await mkdir(path.dirname(sessionFile), { recursive: true });
-      } catch (error) {
-        throw new Error(`Pi could not prepare its session directory: ${errorMessage(error)}`);
-      }
-      assertPiExecutionOpen(request);
-      this.#assertAcceptingOperations();
-      session.id = sessionId;
-      session.nativePath = path.normalize(sessionFile);
+    } else if (!path.isAbsolute(sessionFile)) {
+      throw new Error(`Pi readiness handshake returned a relative session file: ${sessionFile}`);
     }
 
     // --model is a pattern; verify what actually resolved.
@@ -576,8 +572,18 @@ export class PiRpcRuntime {
         `Pi thinking level is ${String(data.thinkingLevel)} instead of ${effectiveThinking}`,
       );
     }
-    assertPiExecutionOpen(request);
-    this.#assertAcceptingOperations();
+    if (!resume) {
+      const nativePath = path.normalize(sessionFile);
+      // Pi defers directory creation until the first write, after Garcon binds the session.
+      try {
+        await mkdir(path.dirname(nativePath), { recursive: true });
+      } catch (error) {
+        throw new Error(`Pi could not prepare its session directory: ${errorMessage(error)}`);
+      }
+      open();
+      session.id = sessionId;
+      session.nativePath = nativePath;
+    }
     session.state = 'idle';
   }
 
