@@ -10,5 +10,6 @@ pub mod shared_probe;
 pub mod single_query_control;
 pub mod single_query_input;
 pub use garcon_outbound::sse;
+pub mod tool_use_helpers;
 pub mod transcript_order;
 pub mod transcript_timestamp;

@@ -22,7 +22,7 @@
 //!   changes its environment, so the live PATH is that one.
 //! - Windows is compile-checked only: Bun.which was not probed there.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// `Bun.which(name)`: the path of the first executable `name` on the live
@@ -38,6 +38,26 @@ pub fn which(name: &OsStr) -> Option<PathBuf> {
 /// tests that supply them.
 pub fn which_in(name: &OsStr, path: Option<&OsStr>, cwd: &Path) -> Option<PathBuf> {
     platform::which_in(name, path, cwd)
+}
+
+/// Probes the live PATH without blocking the async runtime.
+pub async fn which_async(name: impl AsRef<OsStr>) -> Option<PathBuf> {
+    let name = name.as_ref().to_owned();
+    tokio::task::spawn_blocking(move || which(&name))
+        .await
+        .ok()?
+}
+
+/// Probes the supplied PATH without blocking the async runtime.
+pub async fn which_in_async(
+    name: impl AsRef<OsStr>,
+    path: Option<OsString>,
+    cwd: PathBuf,
+) -> Option<PathBuf> {
+    let name = name.as_ref().to_owned();
+    tokio::task::spawn_blocking(move || which_in(&name, path.as_deref(), &cwd))
+        .await
+        .ok()?
 }
 
 #[cfg(unix)]
@@ -238,6 +258,31 @@ mod tests {
 
     fn lookup(name: &str, path: Option<&str>, cwd: &str) -> Option<PathBuf> {
         which_in(OsStr::new(name), path.map(OsStr::new), Path::new(cwd))
+    }
+
+    #[tokio::test]
+    async fn async_resolvers_match_synchronous_path_and_explicit_path_searches() {
+        let layout = layout();
+        for (name, path) in [
+            ("tool", Some("second:first")),
+            ("silent", Some("first:second")),
+            ("broken", Some("first")),
+            ("missing", Some("first")),
+            ("./first/link", None),
+            ("tool", None),
+        ] {
+            assert_eq!(
+                super::which_in_async(name, path.map(Into::into), PathBuf::from(&layout.root))
+                    .await,
+                lookup(name, path, &layout.root)
+            );
+        }
+        for name in ["sh", "garcon-no-such-executable-6d21e7"] {
+            assert_eq!(
+                super::which_async(name).await,
+                super::which(OsStr::new(name))
+            );
+        }
     }
 
     #[test]

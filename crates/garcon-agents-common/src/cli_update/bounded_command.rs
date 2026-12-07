@@ -11,7 +11,7 @@ use super::installer_environment::Environment;
 use crate::lifecycle::process_control::spawn_in_own_session;
 #[cfg(unix)]
 use crate::lifecycle::process_control::{TerminationSignal, signal_group};
-use crate::spawn_failure::spawn_failure_in;
+use crate::spawn_failure::spawn_failure_in_async;
 
 const KILL_GRACE: Duration = Duration::from_secs(1);
 const MAX_PARTIAL_LINE_CHARS: usize = 4_096;
@@ -55,14 +55,17 @@ pub async fn run_bounded_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = spawn_in_own_session(&mut command).map_err(|error| {
-        let path = options
-            .env
-            .get("PATH")
-            .or_else(|| options.env.get("Path"))
-            .map(OsStr::new);
-        spawn_failure_in(executable, path, error)
-    })?;
+    let mut child = match spawn_in_own_session(&mut command) {
+        Ok(child) => child,
+        Err(error) => {
+            let path = options
+                .env
+                .get("PATH")
+                .or_else(|| options.env.get("Path"))
+                .map(OsStr::new);
+            return Err(spawn_failure_in_async(executable, path, error).await);
+        }
+    };
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("Child did not report a process ID"))?;

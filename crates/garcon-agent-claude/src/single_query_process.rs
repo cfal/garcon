@@ -50,7 +50,8 @@ pub async fn run_claude_single_query_process(
             environment,
         },
         Stdio::null,
-    )?;
+    )
+    .await?;
     let exited = process.exited.shared();
     let result = {
         let status = exited.clone();

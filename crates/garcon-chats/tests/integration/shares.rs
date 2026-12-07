@@ -1,6 +1,9 @@
 use std::{future::ready, path::Path, process::Command, rc::Rc, sync::Arc, time::Duration};
 
-use garcon_chats::{shares::page::SharePage, transcript_rendering::TranscriptRenderingWorker};
+use garcon_chats::{
+    shares::{page::SharePage, render_share_rows},
+    transcript_rendering::TranscriptRenderingWorker,
+};
 use garcon_contract::{
     chat_types::parse_chat_message,
     cli_presentation::{CliBodyDisclosure, CliRowFormat},
@@ -105,7 +108,7 @@ async fn publish_for(store: &ShareStore, chat_id: &str, rows: &[StoredLedgerRow]
     let mut request = publication(rows.len() as u64);
     request.chat_id = chat_id.into();
     store
-        .publish(chat_id, request, rows.to_vec(), None)
+        .publish(chat_id, request, render_share_rows(rows.to_vec()), None)
         .await
         .unwrap()
         .share_token
@@ -143,7 +146,12 @@ async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
     let mut request = publication(1);
     request.content_start_ordinal = 1;
     let token = shares
-        .publish(CHAT, request, stored_rows(root.path()).await, None)
+        .publish(
+            CHAT,
+            request,
+            render_share_rows(stored_rows(root.path()).await),
+            None,
+        )
         .await
         .unwrap()
         .share_token;
@@ -278,7 +286,12 @@ async fn render(root: &Path) -> Value {
     let mut gap = Duration::ZERO;
     let mut heartbeat = tokio::time::interval(Duration::from_millis(1));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let future = worker.render_share_snapshot(header, p.content_start_ordinal, rows, None);
+    let future = worker.render_share_snapshot(
+        header,
+        p.content_start_ordinal,
+        render_share_rows(rows),
+        None,
+    );
     tokio::pin!(future);
     let artifacts = loop {
         tokio::select! {
@@ -351,7 +364,12 @@ async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
     assert_eq!(selected.messages.len(), 2);
     assert!(selected.messages[1].contains("withheld"));
     let entry = store
-        .publish(CHAT, publication(4), stored_rows(root.path()).await, None)
+        .publish(
+            CHAT,
+            publication(4),
+            render_share_rows(stored_rows(root.path()).await),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(entry.share_token, token);
@@ -413,7 +431,12 @@ async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin()
     let mut request = publication(row.row.ordinal);
     request.content_start_ordinal = 1;
     let token = shares
-        .publish(CHAT, request, stored_rows(root.path()).await, None)
+        .publish(
+            CHAT,
+            request,
+            render_share_rows(stored_rows(root.path()).await),
+            None,
+        )
         .await
         .unwrap()
         .share_token;
@@ -495,14 +518,24 @@ async fn a_failed_index_rename_does_not_publish_or_revoke_a_share_in_memory() {
     std::fs::create_dir(&path).unwrap();
     assert!(
         store
-            .publish(CHAT, publication(4), stored_rows(root.path()).await, None)
+            .publish(
+                CHAT,
+                publication(4),
+                render_share_rows(stored_rows(root.path()).await),
+                None
+            )
             .await
             .is_err()
     );
     assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
     std::fs::remove_dir(&path).unwrap();
     let entry = store
-        .publish(CHAT, publication(4), stored_rows(root.path()).await, None)
+        .publish(
+            CHAT,
+            publication(4),
+            render_share_rows(stored_rows(root.path()).await),
+            None,
+        )
         .await
         .unwrap();
     std::fs::remove_file(&path).unwrap();

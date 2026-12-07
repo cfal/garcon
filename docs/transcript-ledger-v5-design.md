@@ -342,9 +342,10 @@ Disabled, unsupported, and unavailable-route outcomes each append one typed
 error notice. Native import drops request markers and reconstructs an exact
 hidden disclosure input as the single success notice.
 The hidden turn's identity remains a recursion fence for its view: its own
-markers and later markers with no active-run attribution are suppressed until
-view replacement or deletion. When no discovery delivery is pending, markers
-correlated to a different run remain eligible.
+markers are suppressed until conversational user input commits after its
+reservation. Later markers with no active-run attribution remain suppressed
+until view replacement or deletion. When no discovery delivery is pending,
+markers correlated to a different run remain eligible.
 
 Revision 26 adds provider-neutral chat-ID auto-discovery as a core
 canonicalization and control-steering rule. An assistant message beginning
@@ -1663,10 +1664,10 @@ The guarantee is durable before provider dispatch, not durable at send:
   appends one outcome notice; provider completion is not part of discovery and
   any later failure uses the ordinary provider/run error path.
   The direct route registers its control-turn identity before provider
-  dispatch. Discovery suppresses markers correlated to that turn and, because
-  late provider rows carry no active-run attribution, every later uncorrelated
-  marker until view replacement or deletion. Outside the per-chat in-flight
-  delivery gate, a marker correlated to a different run remains eligible. This
+  dispatch. A conversational `user-input` committed after that reservation
+  lifts suppression for markers correlated to that turn; uncorrelated markers
+  remain suppressed until view replacement or deletion. Outside the per-chat
+  in-flight delivery gate, a marker correlated to a different run remains eligible. This
   conservative recursion fence may drop an independent uncorrelated request
   rather than recursively dispatching a control turn's late output. After a
   delivery settles, a later marker from the same emitting run is eligible

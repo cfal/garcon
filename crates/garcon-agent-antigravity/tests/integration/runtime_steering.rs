@@ -159,7 +159,7 @@ async fn keeps_the_original_prompt_in_charge_of_the_turn_when_agy_refuses_a_stee
 
         assert_eq!(
             steer_json(&steered),
-            json!({ "kind": "rejected", "reason": "provider-rejected", "message": AGY_STEER_REFUSAL })
+            json!({ "kind": "rejected", "reason": "turn-not-steerable", "message": AGY_STEER_REFUSAL })
         );
         assert!(running_after_refusal);
         assert_eq!(run_ended(&h.events)[0]["outcome"], "finished");
@@ -642,7 +642,7 @@ async fn a_refused_steer_cannot_supersede_its_predecessor_in_the_same_pipe_read(
         let result = joined(refused).await.unwrap();
         assert_eq!(
             pick(&steer_json(&result), &["kind", "reason"]),
-            json!({ "kind": "rejected", "reason": "provider-rejected" })
+            json!({ "kind": "rejected", "reason": "turn-not-steerable" })
         );
         assert_eq!(joined(queued).await.unwrap(), AgentSteerResult::Accepted);
         agent.batch_output(|| {

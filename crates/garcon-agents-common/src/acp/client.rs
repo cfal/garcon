@@ -91,7 +91,7 @@ impl AcpClient {
     }
 
     pub async fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<AcpClientConnection> {
-        let connected = self.transport.connect(spec);
+        let connected = self.transport.connect(spec).await;
         // The original awaits the connect even when spawning fails.
         microtask_hop().await;
         connected?;

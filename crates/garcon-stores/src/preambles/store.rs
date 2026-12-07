@@ -21,16 +21,13 @@ use garcon_contract::preambles::{
     PreambleDefinition, PreambleErrorCode, PreambleScope, PreamblesSnapshot, is_preamble_id,
     normalize_preamble,
 };
-use garcon_js::{
-    clock::{InvalidTimeValue, to_iso_string},
-    date_parse::date_parse,
-    is_safe_integer, json,
-    path::native,
-};
+use garcon_js::{clock::to_iso_string, is_safe_integer, json, path::native};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
 use tokio_util::task::TaskTracker;
+
+use crate::catalog_timestamp::CatalogTimestamp;
 
 use super::{
     Result,
@@ -468,11 +465,11 @@ impl PreambleStore {
         .await
     }
 
-    pub async fn update(
+    pub(super) async fn update(
         self: &Rc<Self>,
         id: String,
         definition: PreambleDefinition,
-        updated_at: String,
+        updated_at: CatalogTimestamp,
         expected_revision: u64,
         validate_short_name: impl FnOnce() -> Result<()> + 'static,
         retain: RetainReferences,
@@ -484,9 +481,7 @@ impl PreambleStore {
                 .find(|entry| entry.id == id)
                 .ok_or_else(not_found)?;
             validate_short_name()?;
-            let previous = date_parse(&current.updated_at).ok_or(InvalidTimeValue)?;
-            let updated_at = date_parse(&updated_at).ok_or(InvalidTimeValue)?;
-            current.updated_at = to_iso_string(updated_at.max(previous + 1))?;
+            current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.definition = definition;
             Ok(())
         })

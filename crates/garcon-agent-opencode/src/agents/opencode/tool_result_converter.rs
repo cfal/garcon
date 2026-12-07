@@ -2,23 +2,16 @@
 
 use std::borrow::Cow;
 
-use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
+use garcon_agents_common::shared::{
+    normalize_util::normalize_tool_result_content,
+    tool_use_helpers::{as_number, canonicalize_tool_name},
+};
 use garcon_js::{
     json::{Opaque, to_js_string},
     string_to_number, trim, trim_start,
 };
 use indexmap::IndexSet;
 use serde_json::{Map, Value};
-
-use super::tool_use_converter::strip_name_separators;
-
-fn as_number(value: &Value) -> Option<f64> {
-    value
-        .as_str()
-        .map(string_to_number)
-        .or_else(|| garcon_js::json::as_number(value))
-        .filter(|number| number.is_finite())
-}
 
 fn output_lines(output: &Value) -> Vec<Cow<'_, str>> {
     if let Some(lines) = output.as_array() {
@@ -93,7 +86,7 @@ fn normalize_glob_result(state: &Value, output: &Value) -> Map<String, Value> {
                     .filter(|name| name.is_string())
                     .cloned()
                     .collect(),
-                as_number(count),
+                as_number(count).map(|n| n.0),
             )
         } else {
             let count = &state["metadata"]["count"];
@@ -103,7 +96,7 @@ fn normalize_glob_result(state: &Value, output: &Value) -> Map<String, Value> {
                     .filter(|line| is_glob_path_line(line))
                     .map(|line| Value::String(line.into_owned()))
                     .collect(),
-                as_number(count),
+                as_number(count).map(|n| n.0),
             )
         };
     search_result(filenames, count)
@@ -119,6 +112,7 @@ fn normalize_grep_result(state: &Value, output: &Value) -> Map<String, Value> {
         .map(Value::from)
         .collect();
     let matches = as_number(&state["metadata"]["matches"])
+        .map(|n| n.0)
         .or_else(|| lines.first().and_then(|line| grep_header_count(line)))
         .unwrap_or(0.0);
     let mut result = search_result(filenames, None);
@@ -152,7 +146,7 @@ pub fn normalize_open_code_tool_result_content(tool_name: &Value, state: &Value)
         )),
         _ => Cow::Borrowed(&state["output"]),
     };
-    let key = strip_name_separators(tool_name.as_str().unwrap_or_default());
+    let key = canonicalize_tool_name(tool_name.as_str().unwrap_or_default());
     if state["status"].as_str() != Some("error") {
         match key.as_str() {
             "glob" | "globtooluse" => {

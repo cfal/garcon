@@ -1,5 +1,7 @@
-use garcon_agents_common::shared::normalize_util::{normalize_todo_items, normalize_tool_input};
-use garcon_contract::{chat_plan::PlanStep, chat_types::ToolUseChatMessage};
+use garcon_agents_common::shared::{
+    normalize_util::normalize_tool_input, tool_use_helpers::normalize_plan_steps,
+};
+use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_js::{
     Number,
     json::{Opaque, as_number, from_str},
@@ -21,7 +23,11 @@ pub fn convert_codex_wait_function_call(
     call_id: &str,
     arguments: Option<&Opaque>,
 ) -> Option<ToolUseChatMessage> {
-    wait_from_input(timestamp, call_id, &normalize_tool_input(arguments))
+    wait_from_input(
+        timestamp,
+        call_id,
+        &normalize_tool_input(arguments.map(Opaque::as_value)),
+    )
 }
 
 fn wait_from_input(timestamp: &str, call_id: &str, input: &Opaque) -> Option<ToolUseChatMessage> {
@@ -44,7 +50,7 @@ pub fn convert_codex_function_call(timestamp: &str, payload: &Opaque) -> ToolUse
     let name = payload["name"].as_str().unwrap_or("unknown");
     let id = payload["call_id"].as_str().unwrap_or_default();
     let arguments = payload.get("arguments").cloned().map(Opaque::from_value);
-    let input = normalize_tool_input(arguments.as_ref());
+    let input = normalize_tool_input(arguments.as_deref());
     if name == "request_user_input" {
         return codex_historical_user_input(timestamp, id, &input);
     }
@@ -87,18 +93,6 @@ pub fn convert_codex_function_call(timestamp: &str, payload: &Opaque) -> ToolUse
         _ => {}
     }
     unknown_tool(timestamp, id, name, input)
-}
-
-pub(crate) fn normalize_plan_steps(raw: &Value) -> Option<Vec<PlanStep>> {
-    normalize_todo_items(raw).map(|items| {
-        items
-            .into_iter()
-            .map(|item| PlanStep {
-                content: item.content,
-                status: item.status.into(),
-            })
-            .collect()
-    })
 }
 
 fn shell_command(arguments: &Opaque) -> Option<String> {
@@ -148,7 +142,7 @@ pub fn convert_codex_custom_tool_call(
         };
     }
     let raw = raw.cloned().map(Opaque::from_value);
-    unknown_tool(timestamp, id, name, normalize_tool_input(raw.as_ref()))
+    unknown_tool(timestamp, id, name, normalize_tool_input(raw.as_deref()))
 }
 
 fn unknown_tool(timestamp: &str, id: &str, name: &str, input: Opaque) -> ToolUseChatMessage {

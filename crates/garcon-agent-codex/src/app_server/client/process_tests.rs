@@ -88,8 +88,11 @@ impl Fixture {
         stream
     }
 
-    fn spawn(&self, client: &CodexAppServerClient) -> Rc<CodexAppServerProcess> {
-        client.spawn(self.binary.to_str().unwrap(), &[]).unwrap();
+    async fn spawn(&self, client: &CodexAppServerClient) -> Rc<CodexAppServerProcess> {
+        client
+            .spawn(self.binary.to_str().unwrap(), &[])
+            .await
+            .unwrap();
         client.0.state.borrow().process.clone().unwrap()
     }
 }
@@ -111,7 +114,7 @@ async fn assert_responsive(stream: &mut UnixStream) {
 async fn shutdown_group(mode: &str, code: i32) {
     let fixture = Fixture::new();
     let client = fixture.client(mode);
-    let process = fixture.spawn(&client);
+    let process = fixture.spawn(&client).await;
     let member = fixture.peer(b'G').await;
     let detached = if mode == "eof" {
         Some(fixture.peer(b'D').await)
@@ -266,7 +269,7 @@ async fn a_panicking_exit_watch_still_publishes_the_exit() {
         .run_until(timeout(LIMIT, async {
             let fixture = Fixture::new();
             let client = fixture.client("eof");
-            let process = fixture.spawn(&client);
+            let process = fixture.spawn(&client).await;
             let member = fixture.peer(b'G').await;
             let _detached = fixture.peer(b'D').await;
             let mut exited = process.exited.clone();
@@ -284,7 +287,7 @@ async fn a_panicking_exit_watch_still_publishes_the_exit() {
             // Simulates reuse with a second fixture-owned group, never a live system PID.
             let replacement = Fixture::new();
             let replacement_client = replacement.client("term");
-            let new_process = replacement.spawn(&replacement_client);
+            let new_process = replacement.spawn(&replacement_client).await;
             let mut probe = replacement.peer(b'G').await;
             let stale = CodexAppServerProcess {
                 pid: new_process.pid,

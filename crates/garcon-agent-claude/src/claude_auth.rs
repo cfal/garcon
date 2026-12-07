@@ -1,6 +1,6 @@
 use std::{ffi::OsStr, process::Stdio};
 
-use garcon_agents_common::lifecycle::process_control::probe_executable;
+use garcon_agents_common::lifecycle::process_control::probe_executable_async;
 use garcon_js::{json, trim};
 use serde::Serialize;
 use serde_json::Value;
@@ -38,15 +38,14 @@ pub async fn get_claude_auth_status(
 
     // Running the CLI follows its own configuration directory and auth storage rules.
     let path = std::env::var_os("PATH");
-    let probe = probe_executable(binary, path.as_deref(), || async {
-        Command::new(binary)
-            .args(["auth", "status"])
-            .stdin(Stdio::null())
-            .output()
-            .await
-    });
-    let output = match probe {
-        Ok(probe) => probe.await,
+    let output = match probe_executable_async(binary, path.as_deref()).await {
+        Ok(()) => {
+            Command::new(binary)
+                .args(["auth", "status"])
+                .stdin(Stdio::null())
+                .output()
+                .await
+        }
         Err(error) => Err(error),
     };
     let Ok(output) = output else {

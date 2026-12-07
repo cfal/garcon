@@ -793,4 +793,4 @@ fn with_message(
 mod tests;
 
 #[cfg(test)]
-mod scenarios;
+mod scenarios_tests;

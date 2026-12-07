@@ -82,7 +82,7 @@ async fn drains_real_cli_pipes_and_preserves_ordered_json_lines_and_redacted_std
                 });
             "#.into()],
             cwd: directory.path().to_owned(), environment: std::env::vars_os().collect(),
-        }).unwrap();
+        }).await.unwrap();
         let log = Rc::new(Logger::default());
         let (transport, mut events) = transport(child, log.clone(), None);
         let writes = (1..=3).map(|seq| transport.write_line(format!("{{\"order\":{seq}}}"), Default::default())).collect::<Vec<_>>();
@@ -119,6 +119,7 @@ async fn signalling_a_live_child_keeps_its_exit_observable() {
         cwd: directory.path().to_owned(),
         environment: std::env::vars_os().collect(),
     })
+    .await
     .unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut ready = String::new();
@@ -162,6 +163,7 @@ async fn stdout_driver_panic_retires_and_reaps_the_child() {
                     cwd: directory.path().to_owned(),
                     environment: std::env::vars_os().collect(),
                 })
+                .await
                 .unwrap();
                 let (send_message, mut messages) = mpsc::unbounded_channel();
                 let (send_failure, mut failures) = mpsc::unbounded_channel();
