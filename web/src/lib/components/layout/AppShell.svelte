@@ -474,6 +474,9 @@
 		requestProjectPath: requestProjectPathChat,
 		requestParent: (chat: ChatSessionRecord) =>
 			chatActionDialogs.requestParent(chat, m.sidebar_chats_new_chat()),
+		toggleArchive(chat: ChatSessionRecord): void {
+			void chatActionController.toggleArchive(chat.id);
+		},
 		configurePreambles(chat: ChatSessionRecord, transcriptViewId: string): void {
 			appShell.openChatPreambleSelection(chat.id, transcriptViewId);
 		},
