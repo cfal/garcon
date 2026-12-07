@@ -8,6 +8,7 @@ use tokio::{sync::Notify, task::LocalSet};
 
 use super::super::SettingsFeaturePatch;
 use super::*;
+use garcon_base::json_file_store::AtomicWriteFailure;
 
 #[path = "tests/chat_order.rs"]
 mod chat_order;
@@ -22,15 +23,19 @@ struct PausedWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl SettingsWriter for PausedWriter {
-    async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
+impl AtomicJsonWriter<ProjectSettings> for PausedWriter {
+    async fn write_json(
+        &self,
+        path: &str,
+        settings: &ProjectSettings,
+    ) -> Result<(), AtomicWriteFailure> {
         if self.pause.get() {
             *self.held_search.borrow_mut() =
                 settings.saved_chat_searches.first().map(|s| s.id.clone());
             self.started.notify_one();
             self.proceed.notified().await;
         }
-        self.real.write(path, settings).await
+        self.real.write_json(path, settings).await
     }
 }
 
@@ -141,19 +146,23 @@ struct FaultWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl SettingsWriter for FaultWriter {
-    async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
+impl AtomicJsonWriter<ProjectSettings> for FaultWriter {
+    async fn write_json(
+        &self,
+        path: &str,
+        settings: &ProjectSettings,
+    ) -> Result<(), AtomicWriteFailure> {
         self.writes.set(self.writes.get() + 1);
         if let Some(renamed) = self.failure.get() {
             if renamed {
-                self.real.write(path, settings).await?;
+                self.real.write_json(path, settings).await?;
             }
-            return Err(WriteFailure {
+            return Err(AtomicWriteFailure {
                 renamed,
-                source: "synthetic write failure".into(),
+                cause: "synthetic write failure".into(),
             });
         }
-        self.real.write(path, settings).await
+        self.real.write_json(path, settings).await
     }
 }
 
@@ -710,22 +719,26 @@ mod desired_archive_state {
     }
 
     #[async_trait::async_trait(?Send)]
-    impl SettingsWriter for PausedFaultWriter {
-        async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
+    impl AtomicJsonWriter<ProjectSettings> for PausedFaultWriter {
+        async fn write_json(
+            &self,
+            path: &str,
+            settings: &ProjectSettings,
+        ) -> Result<(), AtomicWriteFailure> {
             if let Some(renamed) = self.failure.get() {
                 if renamed {
-                    self.real.write(path, settings).await?;
+                    self.real.write_json(path, settings).await?;
                 }
-                return Err(WriteFailure {
+                return Err(AtomicWriteFailure {
                     renamed,
-                    source: "synthetic write failure".into(),
+                    cause: "synthetic write failure".into(),
                 });
             }
             if self.pause.replace(false) {
                 self.started.notify_one();
                 self.proceed.notified().await;
             }
-            self.real.write(path, settings).await
+            self.real.write_json(path, settings).await
         }
     }
 

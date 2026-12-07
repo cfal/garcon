@@ -481,7 +481,7 @@ impl ScheduledPromptWriter for UnconfirmedWrite {
         JsonFileStore::default().write(path, file).await?;
         Err(ScheduledPromptWriteError {
             renamed: true,
-            source: io::Error::other("Directory sync failed").into(),
+            cause: io::Error::other("Directory sync failed").into(),
         })
     }
 }

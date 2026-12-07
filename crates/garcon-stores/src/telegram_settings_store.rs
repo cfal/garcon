@@ -6,7 +6,7 @@ use std::io;
 use std::rc::Rc;
 
 use garcon_base::errors::NamedError;
-use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
+use garcon_base::json_file_store::{AtomicJsonWriter, JsonFileStore};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::listener_set::ListenerSet;
 use garcon_base::persistence::Persistence;
@@ -68,35 +68,6 @@ pub struct TelegramPendingRecipientLink {
     pub offset: Option<Number>,
 }
 
-#[async_trait::async_trait(?Send)]
-trait NotificationWriter {
-    async fn write(
-        &self,
-        path: &str,
-        candidate: &NotificationSecretsSnapshot,
-    ) -> Result<(), BoxError>;
-}
-
-#[async_trait::async_trait(?Send)]
-impl NotificationWriter for JsonFileStore {
-    async fn write(
-        &self,
-        path: &str,
-        candidate: &NotificationSecretsSnapshot,
-    ) -> Result<(), BoxError> {
-        self.write_json_file_atomic(
-            path,
-            candidate,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                ..Default::default()
-            },
-        )
-        .await?;
-        Ok(())
-    }
-}
-
 pub struct TelegramSettingsStore {
     file_path: String,
     clock: Rc<dyn Clock>,
@@ -104,7 +75,7 @@ pub struct TelegramSettingsStore {
     snapshot: RefCell<TelegramSecrets>,
     write_lock: KeyedLock,
     persistence: Persistence,
-    writer: Rc<dyn NotificationWriter>,
+    writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
     listeners: ListenerSet<ChangeListener>,
 }
 
@@ -114,7 +85,8 @@ impl TelegramSettingsStore {
     }
 
     pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Self, BoxError> {
-        let writer: Rc<dyn NotificationWriter> = Rc::new(JsonFileStore::default());
+        let writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>> =
+            Rc::new(JsonFileStore::default());
         #[cfg(feature = "test-support")]
         let writer = testing::next_writer().unwrap_or(writer);
         Self::open_with(config_dir, clock, random_link_code, writer).await
@@ -124,12 +96,15 @@ impl TelegramSettingsStore {
         config_dir: &str,
         clock: Rc<dyn Clock>,
         link_code: fn() -> io::Result<String>,
-        writer: Rc<dyn NotificationWriter>,
+        writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
     ) -> Result<Self, BoxError> {
         tokio::fs::create_dir_all(config_dir).await?;
         let file_path = native::join(&[config_dir, "notifications.json"]);
         let snapshot = read(&file_path).await?;
-        writer.write(&file_path, &snapshot).await?;
+        writer
+            .write_json(&file_path, &snapshot)
+            .await
+            .map_err(|error| error.cause)?;
         Ok(Self {
             file_path,
             clock,
@@ -297,7 +272,10 @@ impl TelegramSettingsStore {
                 let mut snapshot = read(&self.file_path).await?;
                 let (result, changed) = update(&mut snapshot.telegram)?;
                 if changed {
-                    self.writer.write(&self.file_path, &snapshot).await?;
+                    self.writer
+                        .write_json(&self.file_path, &snapshot)
+                        .await
+                        .map_err(|error| error.cause)?;
                     self.snapshot.replace(snapshot.telegram);
                 }
                 Ok::<_, BoxError>((result, changed))
@@ -399,14 +377,16 @@ pub mod testing {
 
     use tokio::sync::oneshot;
 
-    use super::{BoxError, JsonFileStore, NotificationSecretsSnapshot, NotificationWriter};
+    use garcon_base::json_file_store::AtomicWriteFailure;
+
+    use super::{AtomicJsonWriter, JsonFileStore, NotificationSecretsSnapshot};
 
     thread_local! {
-        static NEXT_WRITER: RefCell<Option<Rc<dyn NotificationWriter>>> =
+        static NEXT_WRITER: RefCell<Option<Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>>> =
             const { RefCell::new(None) };
     }
 
-    pub(super) fn next_writer() -> Option<Rc<dyn NotificationWriter>> {
+    pub(super) fn next_writer() -> Option<Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>> {
         NEXT_WRITER.with_borrow_mut(Option::take)
     }
 
@@ -416,7 +396,7 @@ pub mod testing {
     }
 
     pub struct WriteGate {
-        inner: Rc<dyn NotificationWriter>,
+        inner: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
         hold: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     }
 
@@ -457,18 +437,18 @@ pub mod testing {
     }
 
     #[async_trait::async_trait(?Send)]
-    impl NotificationWriter for WriteGate {
-        async fn write(
+    impl AtomicJsonWriter<NotificationSecretsSnapshot> for WriteGate {
+        async fn write_json(
             &self,
             path: &str,
             candidate: &NotificationSecretsSnapshot,
-        ) -> Result<(), BoxError> {
+        ) -> Result<(), AtomicWriteFailure> {
             let held = self.hold.borrow_mut().take();
             if let Some((arrived, released)) = held {
                 let _ = arrived.send(());
                 let _ = released.await;
             }
-            self.inner.write(path, candidate).await
+            self.inner.write_json(path, candidate).await
         }
     }
 }

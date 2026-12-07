@@ -1,7 +1,6 @@
 use std::{future::Future, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
-use garcon_base::event_loop::spawn_started;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -26,6 +25,7 @@ use super::{
     RegistryError, RegistryEvent, State, provider_ids,
 };
 use crate::{
+    debounced_save::DebouncedSave,
     registry_contracts::{
         CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistryEntry, EntryField,
         StoredEntry,
@@ -499,31 +499,19 @@ impl ChatRegistry {
         if self.writes.is_closed() {
             return;
         }
-        let cancel = tokio_util::sync::CancellationToken::new();
-        if let Some(old) = self.state.borrow_mut().timer.replace(cancel.clone()) {
-            old.cancel();
-        }
-        let registry = Rc::downgrade(self);
-        let delay = self.options.save_delay;
-        self.writes.spawn_local(async move {
-            tokio::select! { biased;
-                () = cancel.cancelled() => {},
-                () = tokio::time::sleep(delay) => {
-                    let Some(registry) = registry.upgrade() else { return };
-                    registry.state.borrow_mut().timer.take();
-                    if let Err(error) = registry.flush_ordered().await {
-                        use garcon_base::log::Logger;
-                        garcon_base::log::create_logger("chats:registry").warn(&format!("sessions: failed to persist registry: {error}"));
-                    }
+        DebouncedSave::schedule(
+            self,
+            |registry| &registry.save_timer,
+            &self.writes,
+            self.options.save_delay,
+            |registry| async move {
+                if let Err(error) = registry.flush_ordered().await {
+                    use garcon_base::log::Logger;
+                    garcon_base::log::create_logger("chats:registry")
+                        .warn(&format!("sessions: failed to persist registry: {error}"));
                 }
-            }
-        });
-    }
-
-    fn cancel_save(&self) {
-        if let Some(timer) = self.state.borrow_mut().timer.take() {
-            timer.cancel();
-        }
+            },
+        );
     }
 
     async fn write_snapshot(&self, snapshot: &ChatRegistrySnapshot) -> Result<(), RegistryError> {
@@ -563,16 +551,14 @@ impl ChatRegistry {
 
     pub async fn flush(self: &Rc<Self>) -> Result<(), RegistryError> {
         let owner = self.clone();
-        spawn_started(
-            self.writes
-                .track_future(async move { owner.flush_ordered().await }),
-        )
-        .await?
+        self.writes
+            .run_started(async move { owner.flush_ordered().await })
+            .await
     }
 
     fn stop_save_scheduling(&self) {
         self.writes.close();
-        self.cancel_save();
+        self.save_timer.cancel();
     }
 
     pub async fn drain(&self) {
@@ -602,7 +588,7 @@ impl ChatRegistry {
     }
 
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
-        self.cancel_save();
+        self.save_timer.cancel();
         let _lock = self.persistence.lock(&self.write_lock).await?;
         self.flush_current().await
     }
@@ -751,12 +737,13 @@ impl ChatRegistry {
             return Ok(None);
         };
         let owner = self.clone();
-        spawn_started(self.writes.track_future(async move {
-            owner
-                .finish_live_write(entry, previous, revision, events)
-                .await
-        }))
-        .await?
+        self.writes
+            .run_started(async move {
+                owner
+                    .finish_live_write(entry, previous, revision, events)
+                    .await
+            })
+            .await
     }
 
     async fn finish_live_write(
@@ -766,7 +753,7 @@ impl ChatRegistry {
         revision: u64,
         events: Vec<RegistryEvent>,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
-        self.cancel_save();
+        self.save_timer.cancel();
         let (lock, flushed) = match self.persistence.lock(&self.write_lock).await {
             Ok(lock) => (Some(lock), self.flush_current().await),
             Err(error) => (None, Err(error.into())),
@@ -914,11 +901,9 @@ impl ChatRegistry {
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let owner = self.clone();
         let id = id.to_owned();
-        spawn_started(
-            self.writes
-                .track_future(async move { owner.write_phased(&id, update).await }),
-        )
-        .await?
+        self.writes
+            .run_started(async move { owner.write_phased(&id, update).await })
+            .await
     }
 
     async fn write_phased(

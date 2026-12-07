@@ -5,11 +5,11 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::persistence::Persistence;
+use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     errors::NamedError,
-    event_loop::{microtask_hop, spawn_started},
-    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
+    event_loop::microtask_hop,
+    json_file_store::{AtomicJsonWriter, JsonFileStore},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     reference_retention::{ReferenceLease, RetainReferences},
@@ -22,7 +22,6 @@ use garcon_contract::settings::{
 use garcon_js::json::Opaque;
 use garcon_js::{json, path::native};
 use serde_json::{Map, Value};
-use tokio_util::task::TaskTracker;
 
 use super::settings_shared::{
     normalize_remote_settings_version, normalize_ui_settings, optional_string,
@@ -68,43 +67,13 @@ pub struct SettingsStoreOptions {
     pub retain_provider_references: Option<RetainReferences>,
 }
 
-struct WriteFailure {
-    renamed: bool,
-    source: BoxError,
-}
-
-#[async_trait::async_trait(?Send)]
-trait SettingsWriter {
-    async fn write(&self, file_path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure>;
-}
-
-#[async_trait::async_trait(?Send)]
-impl SettingsWriter for JsonFileStore {
-    async fn write(&self, file_path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
-        self.write_json_file_atomic(
-            file_path,
-            settings,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|error| WriteFailure {
-            renamed: matches!(&error, WriteFileError::Atomic(error) if error.renamed),
-            source: error.into(),
-        })?;
-        Ok(())
-    }
-}
-
 pub struct SettingsStore {
     file_path: String,
     current: RefCell<Rc<ProjectSettings>>,
     write_lock: KeyedLock,
     persistence: Persistence,
-    catalog_mutations: TaskTracker,
-    writer: Rc<dyn SettingsWriter>,
+    catalog_mutations: DetachedWrites,
+    writer: Rc<dyn AtomicJsonWriter<ProjectSettings>>,
     options: SettingsStoreOptions,
     pending: RefCell<Option<PendingDurability>>,
     listeners: ListenerSet<ChangeListener>,
@@ -138,7 +107,7 @@ impl SettingsStore {
     async fn open_with_writer(
         workspace_dir: &str,
         options: SettingsStoreOptions,
-        writer: Rc<dyn SettingsWriter>,
+        writer: Rc<dyn AtomicJsonWriter<ProjectSettings>>,
     ) -> Result<Rc<Self>, BoxError> {
         tokio::fs::create_dir_all(workspace_dir).await?;
         let file_path = native::join(&[workspace_dir, "project-settings.json"]);
@@ -148,7 +117,7 @@ impl SettingsStore {
             current: RefCell::new(Rc::new(settings)),
             write_lock: KeyedLock::new(),
             persistence: Persistence::default(),
-            catalog_mutations: TaskTracker::new(),
+            catalog_mutations: DetachedWrites::new(),
             writer,
             options,
             pending: RefCell::new(None),
@@ -224,8 +193,7 @@ impl SettingsStore {
     }
 
     pub async fn drain_catalog_mutations(&self) {
-        self.catalog_mutations.close();
-        self.catalog_mutations.wait().await;
+        self.catalog_mutations.drain().await;
     }
 
     pub(super) async fn mutate_detached<T: 'static>(
@@ -233,11 +201,9 @@ impl SettingsStore {
         change: impl FnOnce(&mut ProjectSettings) -> Result<Mutation<T>, BoxError> + 'static,
     ) -> Result<T, BoxError> {
         let store = self.clone();
-        spawn_started(
-            self.catalog_mutations
-                .track_future(async move { store.mutate(change).await }),
-        )
-        .await?
+        self.catalog_mutations
+            .run_started(async move { store.mutate(change).await })
+            .await
     }
 
     pub(super) async fn mutate<T>(
@@ -270,9 +236,9 @@ impl SettingsStore {
         let current = self.snapshot();
         let providers = self.retain_providers(&current, &current)?;
         self.writer
-            .write(&self.file_path, &current)
+            .write_json(&self.file_path, &current)
             .await
-            .map_err(|error| error.source)?;
+            .map_err(|error| error.cause)?;
         drop(providers);
         self.publish(Vec::new())
     }
@@ -289,7 +255,7 @@ impl SettingsStore {
             &generation_references(&previous, "executorId"),
         )?;
         let providers = self.retain_providers(&candidate, &previous)?;
-        if let Err(error) = self.writer.write(&self.file_path, &candidate).await {
+        if let Err(error) = self.writer.write_json(&self.file_path, &candidate).await {
             if error.renamed {
                 let mut pending = self.pending.borrow_mut();
                 let pending = pending.get_or_insert_with(|| PendingDurability {
@@ -304,7 +270,7 @@ impl SettingsStore {
                 pending.notifications.extend(notifications);
                 self.current.replace(candidate);
             }
-            return Err(error.source);
+            return Err(error.cause);
         }
         self.current.replace(candidate);
         drop(providers);

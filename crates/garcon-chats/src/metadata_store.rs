@@ -19,10 +19,10 @@ use async_trait::async_trait;
 use futures::{Stream, StreamExt, future::LocalBoxFuture};
 use garcon_base::{
     event_loop::{EventLoopSteps, yield_to_event_loop},
-    json_file_store::{JsonFileStore, JsonWriteOptions},
+    json_file_store::{AtomicJsonWriter, JsonFileStore, repair_private_permissions},
     log::{Logger, create_logger},
     panic_containment::{contain_future, defer},
-    persistence::Persistence,
+    persistence::{DetachedWrites, Persistence},
     stored_json::parse_stored_json,
     subscription::Subscription,
 };
@@ -32,11 +32,11 @@ use garcon_ledger::store::LedgerPin;
 use indexmap::IndexMap;
 use serde::Serialize;
 use tokio::sync::{Mutex, oneshot};
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     carryover::segments::carry_over_revision,
     chat_activity_outcomes::{ActivityOutcomeAttempt, ChatActivityOutcomes},
+    debounced_save::DebouncedSave,
     registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, RegistryEvent},
 };
@@ -129,16 +129,9 @@ pub trait MetadataWriter {
 #[async_trait(?Send)]
 impl MetadataWriter for JsonFileStore {
     async fn write(&self, path: &Path, snapshot: &MetadataSnapshot) -> Result<(), BoxError> {
-        self.write_json_file_atomic(
-            &path.to_string_lossy(),
-            snapshot,
-            JsonWriteOptions {
-                mode: Some(0o600),
-                trailing_newline: None,
-            },
-        )
-        .await?;
-        Ok(())
+        self.write_json(&path.to_string_lossy(), snapshot)
+            .await
+            .map_err(|failure| failure.cause)
     }
 }
 
@@ -185,8 +178,8 @@ pub struct MetadataIndex {
     validated: RefCell<HashSet<String>>,
     closed: Cell<bool>,
     repair_waiters: RefCell<Option<Vec<oneshot::Sender<()>>>>,
-    save_timer: RefCell<Option<CancellationToken>>,
-    saves: TaskTracker,
+    save_timer: DebouncedSave,
+    saves: DetachedWrites,
     write_lock: Mutex<()>,
     persistence: Persistence,
 }
@@ -232,8 +225,8 @@ impl MetadataIndex {
                 validated: RefCell::new(HashSet::new()),
                 closed: Cell::new(false),
                 repair_waiters: RefCell::new(None),
-                save_timer: RefCell::new(None),
-                saves: TaskTracker::new(),
+                save_timer: DebouncedSave::default(),
+                saves: DetachedWrites::new(),
                 write_lock: Mutex::new(()),
                 persistence: Persistence::default(),
             }
@@ -381,7 +374,7 @@ impl MetadataIndex {
 
     pub async fn close(&self) {
         self.closed.set(true);
-        self.cancel_save_timer();
+        self.save_timer.cancel();
         let (sender, receiver) = oneshot::channel();
         if let Some(waiters) = self.repair_waiters.borrow_mut().as_mut() {
             waiters.push(sender);
@@ -710,42 +703,27 @@ impl MetadataIndex {
         if self.closed.get() || self.options.path.is_none() {
             return;
         }
-        let cancel = CancellationToken::new();
-        if let Some(previous) = self.save_timer.replace(Some(cancel.clone())) {
-            previous.cancel();
-        }
-        let index = Rc::downgrade(self);
-        let delay = self.options.save_delay;
-        self.saves.spawn_local(async move {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => {},
-                () = tokio::time::sleep(delay) => {
-                    let Some(index) = index.upgrade() else { return; };
-                    index.save_timer.borrow_mut().take();
-                    if let Err(error) = index.save().await {
-                        warn(&format!("metadata: failed to save chat metadata: {error}"));
-                    }
+        DebouncedSave::schedule(
+            self,
+            |index| &index.save_timer,
+            &self.saves,
+            self.options.save_delay,
+            |index| async move {
+                if let Err(error) = index.save().await {
+                    warn(&format!("metadata: failed to save chat metadata: {error}"));
                 }
-            }
-        });
-    }
-
-    fn cancel_save_timer(&self) {
-        if let Some(timer) = self.save_timer.borrow_mut().take() {
-            timer.cancel();
-        }
+            },
+        );
     }
 
     pub async fn drain_saves(&self) {
-        self.saves.close();
-        self.saves.wait().await;
+        self.saves.drain().await;
     }
 
     pub async fn flush(self: &Rc<Self>) -> Result<(), BoxError> {
-        self.cancel_save_timer();
+        self.save_timer.cancel();
         let index = self.clone();
-        tokio::task::spawn_local(self.saves.track_future(async move { index.save().await })).await?
+        self.saves.run(async move { index.save().await }).await
     }
 
     pub fn cancel_save_waits(&self) {
@@ -806,17 +784,13 @@ async fn load_persisted(path: Option<&Path>) -> IndexMap<String, ChatMetadata> {
             return IndexMap::new();
         }
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(error) =
-            tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
-        {
-            warn(&format!(
-                "metadata: failed to repair chat-metadata.json permissions: {error}"
-            ));
-        }
-    }
+    repair_private_permissions(
+        path,
+        &create_logger("chats:metadata-store"),
+        "metadata",
+        METADATA_FILE,
+    )
+    .await;
     let parsed = match parse_stored_json(&String::from_utf8_lossy(&raw), METADATA_FILE) {
         Ok(parsed) => parsed,
         Err(error) => {

@@ -5,7 +5,10 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::{chat_board_error::as_chat_board_error, json_file_store::JsonFileStore};
+use garcon_base::{
+    chat_board_error::as_chat_board_error,
+    json_file_store::{AtomicBytesWriter, AtomicWriteFailure, JsonFileStore},
+};
 use garcon_contract::chat_boards::{
     ChatBoardCatalog, ChatBoardInvalidationReason, CreateChatBoardRequest, DeleteChatBoardRequest,
     ReorderChatBoardsRequest, UpdateChatBoardRequest, normalize_chat_board,
@@ -14,10 +17,7 @@ use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 
 use super::{
-    Result,
-    errors::ChatBoardCatalogCommittedUnknownError,
-    service::ChatBoardService,
-    store::{CatalogWriter, ChatBoardStore},
+    errors::ChatBoardCatalogCommittedUnknownError, service::ChatBoardService, store::ChatBoardStore,
 };
 
 const BUN_ID: &str = "ad055ad1-84b9-44ae-83e6-8670941b7d8d";
@@ -176,27 +176,36 @@ async fn emits_the_exact_committed_revision_and_reason_once() {
 struct UnconfirmedWrite;
 
 #[async_trait::async_trait(?Send)]
-impl CatalogWriter for UnconfirmedWrite {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()> {
-        JsonFileStore::default()
-            .write_file_atomic(path, payload, Some(0o600))
-            .await?;
-        Err(
-            ChatBoardCatalogCommittedUnknownError(std::io::Error::other("directory sync").into())
-                .into(),
-        )
+impl AtomicBytesWriter for UnconfirmedWrite {
+    async fn write_bytes(
+        &self,
+        path: &str,
+        payload: &[u8],
+    ) -> std::result::Result<(), AtomicWriteFailure> {
+        JsonFileStore::default().write_bytes(path, payload).await?;
+        Err(AtomicWriteFailure::new(
+            true,
+            std::io::Error::other("directory sync").into(),
+        ))
     }
 }
 
 struct RejectFirstWrite(Cell<bool>);
 
 #[async_trait::async_trait(?Send)]
-impl CatalogWriter for RejectFirstWrite {
-    async fn write(&self, path: &str, payload: &[u8]) -> Result<()> {
+impl AtomicBytesWriter for RejectFirstWrite {
+    async fn write_bytes(
+        &self,
+        path: &str,
+        payload: &[u8],
+    ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.0.replace(false) {
-            return Err(std::io::Error::other("before rename").into());
+            return Err(AtomicWriteFailure::new(
+                false,
+                std::io::Error::other("before rename").into(),
+            ));
         }
-        CatalogWriter::write(&JsonFileStore::default(), path, payload).await
+        JsonFileStore::default().write_bytes(path, payload).await
     }
 }
 

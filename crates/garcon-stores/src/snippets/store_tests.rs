@@ -1,9 +1,11 @@
 use std::{path::Path, process::Command};
 
+use garcon_base::json_file_store::{AtomicWriteFailure, WriteFileError};
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::*;
+use crate::revisioned_catalog::MAX_REVISION;
 
 const EPOCH: &str = "2026-11-28T10:20:30.000Z";
 const ORACLE: &str = concat!(
@@ -284,15 +286,25 @@ struct FaultWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl Writer for FaultWriter {
-    async fn write(&self, path: &str, file: &SnippetsFile) -> Result<()> {
+impl AtomicBytesWriter for FaultWriter {
+    async fn write_bytes(
+        &self,
+        path: &str,
+        payload: &[u8],
+    ) -> std::result::Result<(), AtomicWriteFailure> {
         self.started.notify_one();
         self.finished.notified().await;
         if self.rename {
-            JsonFileStore::default().write(path, file).await?;
-            Err(SnippetCatalogCommittedUnknownError("simulated sync failure".into()).into())
+            JsonFileStore::default().write_bytes(path, payload).await?;
+            Err(AtomicWriteFailure::new(
+                true,
+                "simulated sync failure".into(),
+            ))
         } else {
-            Err("simulated rename failure".into())
+            Err(AtomicWriteFailure::new(
+                false,
+                "simulated rename failure".into(),
+            ))
         }
     }
 }
@@ -769,14 +781,19 @@ async fn keeps_a_post_rename_snippet_name_reserved_across_catalogs() {
     struct SyncFailure;
 
     #[async_trait::async_trait(?Send)]
-    impl Writer for SyncFailure {
-        async fn write(&self, path: &str, file: &SnippetsFile) -> Result<()> {
-            JsonFileStore::default().write(path, file).await?;
-            if file.revision == 2 {
-                Err(
-                    SnippetCatalogCommittedUnknownError("injected directory sync failure".into())
-                        .into(),
-                )
+    impl AtomicBytesWriter for SyncFailure {
+        async fn write_bytes(
+            &self,
+            path: &str,
+            payload: &[u8],
+        ) -> std::result::Result<(), AtomicWriteFailure> {
+            JsonFileStore::default().write_bytes(path, payload).await?;
+            let parsed: Value = garcon_js::json::from_slice(payload).unwrap();
+            if parsed["revision"] == 2 {
+                Err(AtomicWriteFailure::new(
+                    true,
+                    "injected directory sync failure".into(),
+                ))
             } else {
                 Ok(())
             }

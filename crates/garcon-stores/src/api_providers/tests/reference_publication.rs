@@ -39,13 +39,17 @@ struct GatedWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl<T: Serialize> SnapshotWriter<T> for GatedWriter {
-    async fn write(&self, path: &str, value: &T) -> Result<()> {
+impl<T: Serialize> AtomicJsonWriter<T> for GatedWriter {
+    async fn write_json(
+        &self,
+        path: &str,
+        value: &T,
+    ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.hold_next.replace(false) {
             self.writing.notify_one();
             self.release.notified().await;
         }
-        self.disk.write(path, value).await
+        self.disk.write_json(path, value).await
     }
 }
 

@@ -1,11 +1,14 @@
 use std::cell::Cell;
 
-use garcon_base::{json_file_store::JsonFileStore, reference_retention::ReferenceLease};
+use garcon_base::{
+    json_file_store::{AtomicBytesWriter, AtomicWriteFailure, JsonFileStore},
+    reference_retention::ReferenceLease,
+};
 use garcon_contract::preambles::{PREAMBLE_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUNT};
 use garcon_js::ManualClock;
 use tokio::task::LocalSet;
 
-use crate::{preambles::store::CatalogWriter, snippets::store::SnippetStore};
+use crate::snippets::store::SnippetStore;
 
 use super::*;
 use crate::preambles::matching::applicable_preambles;
@@ -80,12 +83,19 @@ struct Writer {
 }
 
 #[async_trait::async_trait(?Send)]
-impl CatalogWriter for Writer {
-    async fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
+impl AtomicBytesWriter for Writer {
+    async fn write_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+    ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.refuse.get() {
-            return Err("Synthetic pre-rename refusal".into());
+            return Err(AtomicWriteFailure::new(
+                false,
+                "Synthetic pre-rename refusal".into(),
+            ));
         }
-        self.disk.write(path, bytes).await
+        self.disk.write_bytes(path, bytes).await
     }
 }
 

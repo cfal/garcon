@@ -11,10 +11,10 @@ use garcon_base::executor_connection_url::{
     ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url,
     parse_connection_url, validate_executor_socket_url,
 };
-use garcon_base::persistence::Persistence;
+use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     domain_error::DomainError,
-    json_file_store::{JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError},
+    json_file_store::{AtomicJsonWriter, JsonFileStore, ReadJsonStateError},
     keyed_lock::KeyedLock,
     private_file::assert_private_file,
 };
@@ -29,7 +29,6 @@ use garcon_contract::{
 use garcon_js::{path::native, trim, utf16};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
-use tokio_util::task::TaskTracker;
 
 use super::public_url::executor_public_url;
 
@@ -123,46 +122,6 @@ struct ExecutorConfigUpgradeError {
     cause: Option<BoxError>,
 }
 
-struct WriteFailure {
-    renamed: bool,
-    source: BoxError,
-}
-
-#[async_trait::async_trait(?Send)]
-trait ConfigWriter {
-    async fn write(
-        &self,
-        path: &str,
-        executors: &[RemoteExecutorConfig],
-    ) -> std::result::Result<(), WriteFailure>;
-}
-
-#[async_trait::async_trait(?Send)]
-impl ConfigWriter for JsonFileStore {
-    async fn write(
-        &self,
-        path: &str,
-        executors: &[RemoteExecutorConfig],
-    ) -> std::result::Result<(), WriteFailure> {
-        self.write_json_file_atomic(
-            path,
-            &StoredConfig {
-                version: 1,
-                executors,
-            },
-            JsonWriteOptions {
-                mode: Some(0o600),
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|error| WriteFailure {
-            renamed: matches!(&error, WriteFileError::Atomic(error) if error.renamed),
-            source: error.into(),
-        })
-    }
-}
-
 #[derive(Default)]
 struct State {
     executors: Vec<RemoteExecutorConfig>,
@@ -174,8 +133,8 @@ pub struct ExecutorConfigStore {
     state: RefCell<State>,
     lock: KeyedLock,
     persistence: Persistence,
-    writes: TaskTracker,
-    writer: Rc<dyn ConfigWriter>,
+    writes: DetachedWrites,
+    writer: Rc<dyn for<'a> AtomicJsonWriter<StoredConfig<'a>>>,
     executor_id: fn() -> String,
     executor_secret: fn() -> io::Result<String>,
 }
@@ -197,7 +156,7 @@ impl ExecutorConfigStore {
 
     async fn open_with(
         workspace: &str,
-        writer: Rc<dyn ConfigWriter>,
+        writer: Rc<dyn for<'a> AtomicJsonWriter<StoredConfig<'a>>>,
         executor_id: fn() -> String,
         executor_secret: fn() -> io::Result<String>,
     ) -> Result<Rc<Self>> {
@@ -215,7 +174,7 @@ impl ExecutorConfigStore {
             }),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
-            writes: TaskTracker::new(),
+            writes: DetachedWrites::new(),
             writer,
             executor_id,
             executor_secret,
@@ -223,8 +182,7 @@ impl ExecutorConfigStore {
     }
 
     pub async fn drain(&self) {
-        self.writes.close();
-        self.writes.wait().await;
+        self.writes.drain().await;
     }
 
     pub fn list(&self) -> Vec<RemoteExecutorConfig> {
@@ -390,18 +348,19 @@ impl ExecutorConfigStore {
     {
         let store = self.clone();
         // A disconnected caller must not release the write lock before a rename settles.
-        tokio::task::spawn_local(self.writes.track_future(async move {
-            store
-                .persistence
-                .run_exclusive(&store.lock, WRITE_LOCK, || async {
-                    if store.state.borrow().uncertain_executor_id.is_some() {
-                        return Err(unavailable().into());
-                    }
-                    operation(store.clone()).await
-                })
-                .await?
-        }))
-        .await?
+        self.writes
+            .run(async move {
+                store
+                    .persistence
+                    .run_exclusive(&store.lock, WRITE_LOCK, || async {
+                        if store.state.borrow().uncertain_executor_id.is_some() {
+                            return Err(unavailable().into());
+                        }
+                        operation(store.clone()).await
+                    })
+                    .await?
+            })
+            .await
     }
 
     fn assert_label_available(&self, label: &str, id: Option<&str>) -> Result<()> {
@@ -425,14 +384,18 @@ impl ExecutorConfigStore {
 
     async fn save(&self, candidate: Vec<RemoteExecutorConfig>, id: &str) -> Result<()> {
         assert_unique_executors(&candidate)?;
-        if let Err(failure) = self.writer.write(&self.path, &candidate).await {
+        let snapshot = StoredConfig {
+            version: 1,
+            executors: &candidate,
+        };
+        if let Err(failure) = self.writer.write_json(&self.path, &snapshot).await {
             if failure.renamed {
                 self.state.replace(State {
                     executors: candidate,
                     uncertain_executor_id: Some(id.into()),
                 });
             }
-            return Err(failure.source);
+            return Err(failure.cause);
         }
         self.state.borrow_mut().executors = candidate;
         Ok(())
@@ -612,6 +575,8 @@ mod tests {
     use serde_json::json;
     use tokio::{sync::Notify, task::LocalSet};
 
+    use garcon_base::json_file_store::AtomicWriteFailure;
+
     use super::*;
 
     #[derive(Default)]
@@ -621,22 +586,22 @@ mod tests {
     }
 
     #[async_trait::async_trait(?Send)]
-    impl ConfigWriter for FaultWriter {
-        async fn write(
+    impl<'config> AtomicJsonWriter<StoredConfig<'config>> for FaultWriter {
+        async fn write_json(
             &self,
             path: &str,
-            executors: &[RemoteExecutorConfig],
-        ) -> std::result::Result<(), WriteFailure> {
+            config: &StoredConfig<'config>,
+        ) -> std::result::Result<(), AtomicWriteFailure> {
             if let Some(renamed) = self.fail.take() {
                 if renamed {
-                    ConfigWriter::write(&self.disk, path, executors).await?;
+                    self.disk.write_json(path, config).await?;
                 }
-                return Err(WriteFailure {
+                return Err(AtomicWriteFailure {
                     renamed,
-                    source: "synthetic disk failure".into(),
+                    cause: "synthetic disk failure".into(),
                 });
             }
-            ConfigWriter::write(&self.disk, path, executors).await
+            self.disk.write_json(path, config).await
         }
     }
 
@@ -728,17 +693,17 @@ mod tests {
     }
 
     #[async_trait::async_trait(?Send)]
-    impl ConfigWriter for StagedWriter {
-        async fn write(
+    impl<'config> AtomicJsonWriter<StoredConfig<'config>> for StagedWriter {
+        async fn write_json(
             &self,
             path: &str,
-            executors: &[RemoteExecutorConfig],
-        ) -> std::result::Result<(), WriteFailure> {
+            config: &StoredConfig<'config>,
+        ) -> std::result::Result<(), AtomicWriteFailure> {
             if !self.held.replace(true) {
                 self.started.notify_one();
                 self.release.notified().await;
             }
-            ConfigWriter::write(&self.disk, path, executors).await
+            self.disk.write_json(path, config).await
         }
     }
 

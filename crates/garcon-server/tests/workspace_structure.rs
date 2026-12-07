@@ -140,12 +140,18 @@ fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
         "garcon-stores/src/settings/store.rs",
         "garcon-stores/src/shares/store.rs",
         "garcon-chats/src/metadata_store.rs",
-        "garcon-stores/src/api_providers/mod.rs",
+        "garcon-stores/src/api_providers/store.rs",
+        "garcon-stores/src/api_providers/assignments.rs",
     ] {
         let source = std::fs::read_to_string(crates_root().join(path)).unwrap();
         let production = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
         assert!(production.contains("json_file_store::"), "{path}");
-        assert!(production.contains(".write_json_file_atomic("), "{path}");
+        if path == "garcon-stores/src/shares/store.rs" {
+            assert!(production.contains(".write_json_file_atomic("), "{path}");
+        } else {
+            assert!(production.contains("AtomicJsonWriter"), "{path}");
+            assert!(production.contains(".write_json("), "{path}");
+        }
         assert!(!production.contains("fs::write("), "{path}");
     }
 }

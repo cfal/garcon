@@ -6,10 +6,14 @@ use std::future::Future;
 use std::io;
 use std::rc::Rc;
 
-use garcon_base::persistence::Persistence;
+use garcon_base::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
-    domain_error::DomainError, errors::NamedError, json_file_store::JsonFileStore,
-    keyed_lock::KeyedLock, listener_set::ListenerSet, reference_retention::ReferenceLease,
+    domain_error::DomainError,
+    errors::NamedError,
+    json_file_store::{AtomicJsonWriter, JsonFileStore},
+    keyed_lock::KeyedLock,
+    listener_set::ListenerSet,
+    reference_retention::ReferenceLease,
     subscription::Subscription,
 };
 use garcon_contract::{
@@ -26,14 +30,13 @@ use garcon_js::{Clock, clock::to_iso_string, json, path::native, trim, utf16};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
-use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::reference_writes::ApiProviderReferenceWrites;
-use super::{Listener, Result, SnapshotWriter, js_truthy, publish, renamed_write, revision};
+use super::{Listener, Result, js_truthy, publish, revision};
 
 const WRITE_LOCK: &str = "profiles";
-const MAX_REVISION: i64 = (1 << 53) - 1;
+use crate::revisioned_catalog::MAX_REVISION;
 
 #[derive(Clone)]
 pub struct StoredApiProvider {
@@ -177,10 +180,10 @@ pub struct ApiProviderStore {
     unavailable: Cell<bool>,
     lock: KeyedLock,
     persistence: Persistence,
-    tasks: TaskTracker,
+    tasks: DetachedWrites,
     references: Rc<ApiProviderReferenceWrites>,
     listeners: ListenerSet<Listener>,
-    writer: Rc<dyn SnapshotWriter<Snapshot>>,
+    writer: Rc<dyn AtomicJsonWriter<Snapshot>>,
 }
 
 impl ApiProviderStore {
@@ -195,7 +198,7 @@ impl ApiProviderStore {
     pub(super) async fn open_with_writer(
         config_dir: &str,
         clock: Rc<dyn Clock>,
-        writer: Rc<dyn SnapshotWriter<Snapshot>>,
+        writer: Rc<dyn AtomicJsonWriter<Snapshot>>,
     ) -> Result<Rc<Self>> {
         let path = native::join(&[config_dir, "api-providers.json"]);
         tokio::fs::create_dir_all(config_dir).await?;
@@ -211,7 +214,7 @@ impl ApiProviderStore {
             unavailable: Cell::new(false),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
-            tasks: TaskTracker::new(),
+            tasks: DetachedWrites::new(),
             references: Rc::new(ApiProviderReferenceWrites::default()),
             listeners: ListenerSet::default(),
             writer,
@@ -221,8 +224,7 @@ impl ApiProviderStore {
     }
 
     pub async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
+        self.tasks.drain().await;
     }
 
     pub fn on_changed(&self, listener: Rc<Listener>) -> Subscription {
@@ -362,7 +364,7 @@ impl ApiProviderStore {
             {
                 return Err(configuration_changed().into());
             }
-            if provider.revision >= MAX_REVISION {
+            if provider.revision >= MAX_REVISION as i64 {
                 return Err("API provider revision exhausted".into());
             }
             provider.revision += 1;
@@ -435,16 +437,16 @@ impl ApiProviderStore {
         &self,
         operation: impl Future<Output = Result<T>> + 'static,
     ) -> Result<T> {
-        tokio::task::spawn_local(self.tasks.track_future(operation)).await?
+        self.tasks.run(operation).await
     }
 
     async fn write(&self, snapshot: Snapshot) -> Result<()> {
-        if let Err(error) = self.writer.write(&self.path, &snapshot).await {
-            if renamed_write(error.as_ref()) {
+        if let Err(error) = self.writer.write_json(&self.path, &snapshot).await {
+            if error.renamed {
                 self.unavailable.set(true);
             }
             publish(&self.listeners)?;
-            return Err(error);
+            return Err(error.cause);
         }
         self.snapshot.replace(snapshot);
         publish(&self.listeners)
