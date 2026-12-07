@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-transcript-source.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-transcript-source.ts` (TypeScript reference).
 
 use std::rc::Rc;
 

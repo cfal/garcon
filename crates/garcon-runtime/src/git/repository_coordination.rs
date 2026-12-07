@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/repository-coordination.ts`.
+//! Ports `server/runtime/git/repository-coordination.ts` (TypeScript reference).
 
 use std::future::Future;
 use std::rc::Rc;

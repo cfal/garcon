@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/stashes.ts`.
+//! Ports `server/runtime/git/stashes.ts` (TypeScript reference).
 
 use garcon_contract::git::{
     GitMutationResult, GitStashEntry, GitStashesResult, StashCreateOptions, StashRefOptions,

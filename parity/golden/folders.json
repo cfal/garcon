@@ -322,7 +322,8 @@
           "workspace/carryover-transcripts/tmp": "0700",
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
-          "workspace/transcript-ledgers": "0700"
+          "workspace/transcript-ledgers": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -3848,7 +3849,8 @@
           "workspace/carryover-transcripts/tmp": "0700",
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
-          "workspace/transcript-ledgers": "0700"
+          "workspace/transcript-ledgers": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {

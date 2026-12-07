@@ -1,7 +1,6 @@
 use std::{
     future::Future,
     path::Path,
-    process::Command,
     rc::Rc,
     task::{Context, Poll, Waker},
     time::Instant,
@@ -70,8 +69,6 @@ pub(super) fn initialize(
 
 #[tokio::test(start_paused = true)]
 async fn staging_batches_count_utf16_units_and_survive_connection_eviction() {
-    let original_root = tempfile::tempdir().unwrap();
-    let original = oracle("unicode-batch", original_root.path());
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     initialize(&store, "ledger", "current", &[]);
@@ -106,7 +103,6 @@ async fn staging_batches_count_utf16_units_and_survive_connection_eviction() {
         stored, 6,
         "the first batch crosses the cap in UTF-16 units, not UTF-8 bytes"
     );
-    assert_eq!(json!({"firstBatchRows": stored}), original);
     database.close().unwrap();
     initialize(&store, "other", "other-view", &[]);
     assert_eq!(stage.await.unwrap().status, TranscriptViewStatus::Staging);
@@ -168,25 +164,6 @@ async fn closing_a_chat_abandons_a_suspended_stage() {
     );
 }
 
-fn oracle(mode: &str, root: &Path) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/staging-store-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    garcon_js::json::from_slice(&output.stdout).unwrap()
-}
-
 fn notices(count: usize, label: &str) -> Vec<LedgerRowDraft> {
     (0..count)
         .map(|index| notice(&format!("{label} {index}")))
@@ -226,9 +203,11 @@ fn row_count(root: &Path, view_id: &str) -> i64 {
 
 #[tokio::test]
 async fn staged_cutover_and_storage_match_bun_in_both_directions() {
-    let original_root = tempfile::tempdir().unwrap();
-    let original = oracle("write", original_root.path());
-    assert_eq!(read_current(original_root.path()), original);
+    let original: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/staging-store-oracle-write.json"
+    )))
+    .unwrap();
 
     let native_root = tempfile::tempdir().unwrap();
     let root = native_root.path();
@@ -314,7 +293,6 @@ async fn staged_cutover_and_storage_match_bun_in_both_directions() {
         })
         .await;
     store.close().unwrap();
-    assert_eq!(oracle("read", root), read_current(root));
     assert_eq!(read_current(root), original);
 }
 

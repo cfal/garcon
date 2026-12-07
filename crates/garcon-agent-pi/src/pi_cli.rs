@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-cli.ts`.
+//! Ports `server-agents/pi/src/agents/pi/pi-cli.ts` (TypeScript reference).
 
 use std::{ffi::OsStr, process::Stdio};
 

@@ -160,14 +160,11 @@ async function verifyWindowsIpcTeardown(
 
 export function controllerLaunch(repoRoot: string) {
   const controller = process.env.GARCON_TEST_CONTROLLER ?? 'rust';
-  if (controller === 'original') return { controller, command: [process.execPath, 'legacy/server/main.ts'] };
-  if (controller === 'rust') {
-    return {
-      controller,
-      command: [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server')],
-    };
-  }
-  throw new Error(`Unknown controller: ${controller}`);
+  if (controller !== 'rust') throw new Error(`Unknown controller: ${controller}`);
+  return {
+    controller,
+    command: [requireRustTestBinary(repoRoot, process.env.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server')],
+  };
 }
 
 export class GarconProcess {

@@ -1,17 +1,14 @@
 import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import type { FileRevision, ReadTextResponse, SaveTextResponse } from '../../../contract/file-contracts.js';
 import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
-import { tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
-import { createExecutorSecret, executorConnectionUrl, parseConnectionUrl } from '../../../legacy/server/remote/transport/connection-url.js';
-import { getFileRevision } from '../../../legacy/server/runtime/files/file-revision.js';
-import { countedSaveWorker } from '../../support/counted-save-worker.js';
+import type { ProxyConnection } from '../../support/tcp-link-proxy.js';
+import { getFileRevision } from '../../support/filesystem-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
-import { backendsForTrace, reusableListenPort } from '../../support/execution-backend.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 import { BULK_BACKENDS, observePending, waitForBulk, waitForFileText, withBulkFixture } from '../../support/executor-bulk-fixture.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 for (const backend of backendsForTrace(BULK_BACKENDS)) {
@@ -97,75 +94,5 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
         content: 'explicit edit on the replacement', revision: fresh.revision,
       });
     });
-  }, 120_000);
-
-  test(`only the original worker is asked about the parked save during reconciliation (${backend})`, async () => {
-    await withIntegrationFixture('counted-save-restart', async fixture => {
-      const { client, dirs } = fixture;
-      const outbound = backend === 'remote-controller-dials';
-      const cursor = client.markEvents();
-      const register = (direction: 'controller-connects' | 'executor-connects', connectionUrl?: string) =>
-        client.post<ExecutorConnection & { id: string }>('/api/v1/executors', { label: 'Save peer', direction, noTls: true, connectionUrl });
-      const inbound = outbound ? null : await register('executor-connects');
-      const connection = inbound && parseConnectionUrl(inbound.connectionUrl);
-      const secret = connection?.secret ?? createExecutorSecret();
-      const first = countedSaveWorker(secret, dirs.project);
-      const second = countedSaveWorker(secret, dirs.project);
-      let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
-      try {
-        const port = outbound ? await reusableListenPort() : 0;
-        const connect = (peer: typeof first) => {
-          if (!connection) return peer.link.listen(port, '127.0.0.1');
-          const url = new URL(connection.socketUrl);
-          url.protocol = 'ws:';
-          url.host = new URL(fixture.garcon.baseUrl).host;
-          peer.link.dial(url.href);
-        };
-        const listener = connect(first);
-        if (listener) proxy = await tcpLinkProxy(new URL(listener));
-        const { id: executorId } = inbound ?? await register('controller-connects', executorConnectionUrl(proxy!.url, secret));
-        const ready = (instanceId: string, afterIndex: number) => client.waitForEvent(
-          (e): e is ExecutorsChangedMessage => e.type === 'executors-changed'
-            && e.executors.some(peer => peer.id === executorId && peer.instanceId === instanceId
-              && peer.availability === 'ready' && peer.bulk?.availability === 'ready'),
-          'save peer bulk ready', { afterIndex, timeoutMs: 30_000 });
-        await ready(first.instanceId, cursor);
-        await writeFile(join(dirs.project, 'file.txt'), 'original');
-        const route = `/api/v1/files/text?${new URLSearchParams({ executorId, projectPath: dirs.project, path: 'file.txt' })}`;
-        const save = (content: string, expectedRevision: FileRevision) =>
-          client.put<SaveTextResponse>(route, { content, expectedRevision, conflictResolution: 'reject' });
-        const before = await client.get<ReadTextResponse>(route);
-        const { call: same, id: sameId } = await first.dropNextSaveReply('same-worker reconnect', () => save('same worker', before.revision));
-        expect(same.settled).toBe(false);
-        first.link.bulk!.close();
-        const saved = await same.result;
-        expect(first.saves).toEqual([sameId]);
-        expect(first.reconciliations.flat()).toContain(sameId);
-
-        const { call: pending, id: parkedId } = await first.dropNextSaveReply('worker replacement', () => save('old worker', saved.revision));
-        expect(pending.settled).toBe(false);
-        const replacing = client.markEvents();
-        // A redial can arrive while neither worker listens. The proxy holds it without publishing a refusal.
-        const redial = proxy && withTimeout(proxy.holdConnections(), 30_000,
-          () => 'Controller did not redial the proxy before worker replacement');
-        await Promise.all([first.link.dispose(), redial]);
-        if (proxy) expect(proxy.heldConnections).toBeGreaterThan(0);
-        connect(second);
-        proxy?.releaseConnections();
-        await ready(second.instanceId, replacing);
-        expect(await rejectionOf(pending.result)).toMatchObject({ status: 503, body: { errorCode: 'FILE_SAVE_OUTCOME_UNKNOWN' } });
-        const reopened = await client.get<ReadTextResponse>(route);
-        const fresh = await save('new worker', reopened.revision);
-        expect(fresh.revision).not.toBe(reopened.revision);
-        expect(first.saves).toEqual([sameId, parkedId]);
-        expect(second.reconciliations.length).toBeGreaterThan(0);
-        expect(second.reconciliations.flat()).not.toContain(parkedId);
-        expect(second.saves).toHaveLength(1);
-        expect(first.saves).not.toContain(second.saves[0]!);
-      } finally {
-        try { await first.dispose(); await second.dispose(); }
-        finally { await proxy?.close(); }
-      }
-    }, { executionBackend: 'in-process' });
   }, 120_000);
 }

@@ -2,19 +2,32 @@
 
 #![cfg(unix)]
 
-use std::{net::UdpSocket, path::Path, process::Stdio, rc::Rc, time::Duration};
+use std::{
+    net::UdpSocket, os::unix::fs::FileTypeExt, path::Path, process::Stdio, rc::Rc, time::Duration,
+};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::executor_connection_url::{create_executor_secret, parse_connection_url};
+use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
-use garcon_link::{
-    noise_ws::{NoiseClientOptions, connect_noise_web_socket},
-    websocket_link::EXECUTOR_NOISE_CONTEXT,
+use garcon_cases::fixtures::write_executable;
+use garcon_contract::{
+    chat_modes::ThinkingMode, gh::GhMethod, git_execution::gh_operation_timeout_ms,
 };
-use serde_json::Value;
+use garcon_interface::services::AgentSingleQueryRequest;
+use garcon_js::json::Opaque;
+use garcon_link::{
+    link_handshake::LinkRole,
+    noise_ws::{NoiseClientOptions, connect_noise_web_socket},
+    rpc::{ExecutorRpc, RpcResult},
+    rpc_connection::ExecutorRpcConnection,
+    rpc_protocol::{ExecutorDescription, method},
+    websocket_link::{EXECUTOR_NOISE_CONTEXT, WebSocketLink, WebSocketLinkOptions},
+};
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     process::{Child, ChildStdout, Command},
     time::timeout,
 };
@@ -22,36 +35,337 @@ use url::Url;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
+const EXECUTOR_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+fn controller(
+    secret: String,
+) -> (
+    Rc<WebSocketLink>,
+    tokio::sync::mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>>,
+    Subscription,
+) {
+    let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret);
+    options.no_tls = true;
+    options.executor_id = Some(EXECUTOR_ID.into());
+    let link = WebSocketLink::new(options).unwrap();
+    let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+    let session = link
+        .on_session(Rc::new({
+            let link = Rc::downgrade(&link);
+            move |transport| {
+                let connection = ExecutorRpcConnection::new(
+                    link.upgrade().unwrap(),
+                    transport,
+                    Default::default(),
+                )?;
+                assert!(send.send(connection).is_ok());
+                Ok(())
+            }
+        }))
+        .unwrap();
+    (link, receive, session)
+}
+
+async fn connected(
+    receive: &mut tokio::sync::mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>>,
+) -> Rc<ExecutorRpcConnection> {
+    let connection = receive.recv().await.unwrap();
+    connection.primary.transport.ready().await.unwrap();
+    connection.activate().unwrap();
+    connection
+}
+
+async fn call(rpc: &Rc<ExecutorRpc>, id: &str, method: &str, request: Value) -> RpcResult {
+    rpc.call(id, method, Opaque::from_value(request), Default::default())
+        .await
+}
+
+async fn start_integration(rpc: &Rc<ExecutorRpc>, id: &str) {
+    for method in [
+        method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
+        method::LIFECYCLE_START,
+    ] {
+        call(rpc, id, method, Value::Null).await.unwrap();
+    }
+}
+
+fn assert_missing(path: &Path) {
+    assert_eq!(
+        path.symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound,
+        "{path:?}"
+    );
+}
+
+async fn send_signal(signal: &str, pid: u32) -> bool {
+    Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .output()
+        .await
+        .unwrap()
+        .status
+        .success()
+}
+
 #[tokio::test]
 async fn hangup_and_quit_shut_down_the_executor_and_reap_its_provider() {
-    garcon_cases::shutdown_process::assert_signal_shutdown(
-        env!("CARGO_BIN_EXE_garcon-executor"),
-        "executor",
+    const SIGN_IN_URL: &str = "https://example.test/authorize/synthetic-login";
+    timeout(
+        DEADLINE,
+        tokio::task::LocalSet::new().run_until(async {
+            for signal in ["-HUP", "-QUIT"] {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path().canonicalize().unwrap();
+                let data = root.join("executor");
+                let endpoint = data.join(".ipc/cli.sock");
+                let predecessor = data.join("runtime.json");
+                let lease = data.join(".garcon-workspace.lock");
+                let login = root.join("claude");
+                let pid_file = root.join("login.pid");
+                let guard = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                let port = guard.local_addr().unwrap().port();
+                let bun = garcon_agents_common::which::which("bun".as_ref()).unwrap();
+                write_executable(
+                    &login,
+                    format!(
+                        r#"#!{bun}
+import {{ connect }} from 'node:net';
+import {{ writeFileSync }} from 'node:fs';
+if (Bun.argv.slice(2).join(' ') !== 'auth login') process.exit(2);
+const socket = connect({port}, '127.0.0.1', () => {{
+  writeFileSync({pid_file}, String(process.pid));
+  console.log('{SIGN_IN_URL}');
+}});
+socket.on('close', () => process.exit());
+"#,
+                        bun = bun.display(),
+                        pid_file = serde_json::to_string(&pid_file).unwrap()
+                    ),
+                    0o700,
+                )
+                .unwrap();
+                let mut child = command(&root)
+                    .env("CLAUDE_BINARY", login)
+                    .args([
+                        "--listen",
+                        "0",
+                        "--no-tls",
+                        "--bind-address",
+                        "0.0.0.0",
+                        "--config-dir",
+                        root.to_str().unwrap(),
+                    ])
+                    .spawn()
+                    .unwrap();
+                let (frame, text, stdout) = first_frame(&mut child).await;
+                assert_eq!(frame["type"], "executor-listening");
+                assert!(endpoint.metadata().unwrap().file_type().is_socket());
+                assert_missing(&predecessor);
+                assert!(lease.is_dir());
+                let mut url = Url::parse(frame["url"].as_str().unwrap()).unwrap();
+                url.set_host(Some("127.0.0.1")).unwrap();
+                let (link, mut receive, _session) = controller(secret(&root).await);
+                link.dial(url.as_str()).unwrap();
+                let rpc = connected(&mut receive).await;
+                start_integration(&rpc.primary, "claude").await;
+                let (login, guard_connection) = tokio::join!(
+                    call(&rpc.primary, "claude", method::AUTH_LAUNCH_LOGIN, json!({})),
+                    guard.accept(),
+                );
+                let (_socket, _) = guard_connection.unwrap();
+                let login = login.unwrap().unwrap();
+                assert_eq!(login["deviceAuth"]["url"], SIGN_IN_URL);
+                let pid: u32 = tokio::fs::read_to_string(pid_file)
+                    .await
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!(send_signal("-0", pid).await);
+                let output = signal_child(signal, child, stdout, text).await;
+                for line in output.lines() {
+                    assert!(garcon_js::json::parse(line).is_ok(), "{line}");
+                }
+                for path in [endpoint, predecessor, lease] {
+                    assert_missing(&path);
+                }
+                if send_signal("-0", pid).await {
+                    let state = Command::new("ps")
+                        .args(["-o", "pid,ppid,pgid,stat,command", "-p", &pid.to_string()])
+                        .output()
+                        .await
+                        .unwrap();
+                    panic!(
+                        "Claude survived {signal}:\n{}\nWorker output:\n{output}",
+                        String::from_utf8_lossy(&state.stdout)
+                    );
+                }
+                link.dispose().await;
+            }
+        }),
     )
-    .await;
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn provider_and_executor_service_children_cannot_inherit_the_consumed_native_controller_credential()
  {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/worker-child-environment.ts"
-        ))
-        .arg(env!("CARGO_BIN_EXE_garcon-executor"))
-        .arg(root)
-        .kill_on_drop(true)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    timeout(
+        DEADLINE,
+        tokio::task::LocalSet::new().run_until(async {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let capture = root.join("children.jsonl");
+            let bun = garcon_agents_common::which::which("bun".as_ref()).unwrap();
+            let source = include_str!("fixtures/worker-child-environment.ts");
+            let path = std::env::join_paths(
+                std::iter::once(root.clone())
+                    .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+            )
+            .unwrap();
+            for name in ["amp", "claude", "cursor-agent", "codex", "gh"] {
+                write_executable(
+                    &root.join(name),
+                    format!("#!{}\n{source}", bun.display()),
+                    0o700,
+                )
+                .unwrap();
+            }
+
+            let secret = URL_SAFE_NO_PAD.encode([7; 32]);
+            let (link, mut receive, _session) = controller(secret.clone());
+            let mut url = Url::parse(&link.listen(0, "0.0.0.0", None).await.unwrap()).unwrap();
+            url.set_host(Some("127.0.0.1")).unwrap();
+            url.set_fragment(Some(&format!("secret={secret}")));
+            let mut worker = command(&root)
+                .env("GARCON_CONTROLLER_URL", url.as_str())
+                .env("GARCON_CODEX_CLI", root.join("codex"))
+                .env("ENV_CAPTURE", &capture)
+                .env("ENV_SENTINEL", "preserved")
+                .env("PATH", path)
+                .args(["--config-dir", root.to_str().unwrap(), "--no-tls"])
+                .spawn()
+                .unwrap();
+            let (_, text, stdout) = first_frame(&mut worker).await;
+            let rpc = connected(&mut receive).await;
+            let description = call(&rpc.primary, "", method::EXECUTOR_DESCRIBE, json!({}))
+                .await
+                .unwrap()
+                .unwrap();
+            let description: ExecutorDescription =
+                garcon_js::json::from_slice(&garcon_js::json::to_vec(&description).unwrap())
+                    .unwrap();
+            for id in ["amp", "claude", "cursor", "codex"] {
+                start_integration(&rpc.primary, id).await;
+            }
+            let query = |id, model: &str| {
+                let settings = description
+                    .integrations
+                    .iter()
+                    .find(|item| item.descriptor.id == id)
+                    .unwrap()
+                    .settings
+                    .defaults
+                    .clone();
+                call(
+                    &rpc.primary,
+                    id,
+                    method::SINGLE_QUERY_RUN,
+                    serde_json::to_value(AgentSingleQueryRequest {
+                        prompt: "synthetic".into(),
+                        model: model.into(),
+                        thinking_mode: ThinkingMode::Medium,
+                        timeout_ms: None,
+                        settings,
+                        endpoint: None,
+                        signal: Default::default(),
+                    })
+                    .unwrap(),
+                )
+            };
+            for id in ["amp", "claude", "cursor"] {
+                let status = call(&rpc.primary, id, method::AUTH_STATUS, json!({}))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(status["authenticated"], true, "{id}");
+            }
+            assert_eq!(
+                query("amp", "smart").await.unwrap().unwrap().as_str(),
+                Some("synthetic")
+            );
+            assert!(
+                query("claude", "sonnet")
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Claude Code 2.1.237 is unsupported")
+            );
+            assert_eq!(
+                query("codex", "gpt-5.4").await.unwrap().unwrap().as_str(),
+                Some("synthetic")
+            );
+            let bulk = rpc.bulk.wait(None, None).await.unwrap();
+            let method = GhMethod::GetStatus;
+            let status = call(
+                &bulk,
+                "",
+                method.rpc_method(),
+                json!({"input": {}, "budgetMs": gh_operation_timeout_ms(method)}),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(status["login"], "synthetic");
+            let login = call(&rpc.primary, "codex", method::AUTH_LAUNCH_LOGIN, json!({}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(login["deviceAuth"]["code"], "AAAA-BBBB");
+
+            let captured = tokio::fs::read_to_string(capture).await.unwrap();
+            let mut evidence = captured
+                .lines()
+                .map(|line| {
+                    let record = garcon_js::json::parse(line).unwrap();
+                    let command = record["command"].as_str().unwrap();
+                    let key = format!("{}:{command}", record["tool"].as_str().unwrap());
+                    assert_eq!(record["sentinel"], "preserved", "{key}");
+                    assert_eq!(record["runtime"], "executor", "{key}");
+                    assert_eq!(record["configDir"], json!(root), "{key}");
+                    assert_eq!(
+                        record["credential"],
+                        if command == "login --device-auth" {
+                            json!("")
+                        } else {
+                            Value::Null
+                        },
+                        "{key}"
+                    );
+                    key
+                })
+                .collect::<Vec<_>>();
+            evidence.sort_unstable();
+            assert_eq!(
+                evidence,
+                [
+                    "amp:query",
+                    "amp:usage",
+                    "claude:--version",
+                    "claude:auth status",
+                    "codex:login --device-auth",
+                    "codex:login status",
+                    "codex:query",
+                    "cursor-agent:status --format json",
+                    "gh:auth status --json hosts",
+                ]
+            );
+            stop_child(worker, stdout, text).await;
+            link.dispose().await;
+        }),
+    )
+    .await
+    .unwrap();
 }
 
 fn command(root: &Path) -> Command {
@@ -60,6 +374,7 @@ fn command(root: &Path) -> Command {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", root)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -80,16 +395,18 @@ async fn first_frame(child: &mut Child) -> (Value, String, BufReader<ChildStdout
     (frame, line, stdout)
 }
 
-async fn stop_child(child: Child, mut stdout: BufReader<ChildStdout>, mut text: String) -> String {
+async fn stop_child(child: Child, stdout: BufReader<ChildStdout>, text: String) -> String {
+    signal_child("-TERM", child, stdout, text).await
+}
+
+async fn signal_child(
+    signal: &str,
+    child: Child,
+    mut stdout: BufReader<ChildStdout>,
+    mut text: String,
+) -> String {
     let child_id = child.id().expect("the test worker is still running");
-    assert!(
-        Command::new("kill")
-            .args(["-TERM", &child_id.to_string()])
-            .status()
-            .await
-            .unwrap()
-            .success()
-    );
+    assert!(send_signal(signal, child_id).await);
     let (status, stdout) = timeout(DEADLINE, async {
         tokio::join!(child.wait_with_output(), stdout.read_to_string(&mut text))
     })

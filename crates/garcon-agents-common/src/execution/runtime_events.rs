@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/execution/runtime-events.ts`.
+//! Ports `server-agents/common/src/execution/runtime-events.ts` (TypeScript reference).
 
 use std::{any::Any, error::Error, rc::Rc};
 

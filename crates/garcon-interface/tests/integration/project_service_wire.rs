@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use garcon_contract::tickets::TicketProjectDefault;
 use garcon_interface::execution_runtime::*;
 use garcon_js::json::from_str;
@@ -12,19 +10,7 @@ fn round_trip<T: DeserializeOwned + Serialize>(wire: &str) {
 
 #[test]
 fn project_service_dtos_round_trip_bun_json() {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/project-service-wire-fixtures.ts"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let fixtures = String::from_utf8(output.stdout).unwrap();
+    let fixtures = include_str!("../fixtures/project-service-wire.jsonl");
     let lines: Vec<_> = fixtures.lines().collect();
     assert_eq!(lines.len(), 16);
     round_trip::<ExecutorInfo>(lines[0]);

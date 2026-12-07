@@ -6,7 +6,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
-import type { AgentOwnershipJournalFileV5 } from '../../../legacy/server/controller/chats/agent-ownership-journal-format.js';
+import type { AgentOwnershipJournalFileV5 } from '../../support/ownership-journal-fixture.js';
 import { join } from 'node:path';
 import {
   assistantContents,

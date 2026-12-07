@@ -113,7 +113,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # \ud800",
+                    "content": ": > create-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -164,7 +164,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # \ud800",
+                    "content": ": > create-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -221,7 +221,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # \ud800",
+                    "content": ": > create-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -340,7 +340,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > create-must-not-run; # \ud800",
+                    "content": ": > create-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -478,7 +478,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > edit-must-not-run; # \udc01",
+                    "content": ": > edit-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{queue-ordinary.body.entryId}}",
                     "kind": "turn",
@@ -540,7 +540,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > edit-must-not-run; # \udc01",
+                    "content": ": > edit-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{queue-ordinary.body.entryId}}",
                     "kind": "turn",
@@ -608,7 +608,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": ": > edit-must-not-run; # \udc01",
+                    "content": ": > edit-must-not-run; # �",
                     "createdAt": "{{timestamp}}",
                     "id": "{{queue-ordinary.body.entryId}}",
                     "kind": "turn",
@@ -758,7 +758,8 @@
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
-          "workspace/transcript-ledgers/{{start.body.chat.id}}": "0700"
+          "workspace/transcript-ledgers/{{start.body.chat.id}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -881,7 +882,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-queue ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": ": > edit-must-not-run; # \udc01",
+                  "lastMessage": ": > edit-must-not-run; # �",
                   "source": "live",
                   "transcriptViewId": "{{view.body.transcriptViewId}}"
                 }
@@ -1527,7 +1528,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "queue-create-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-create-input\",\"message\":{\"content\":\": > create-must-not-run; # \\ud800\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-create-input\",\"message\":{\"content\":\": > create-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{view.body.transcriptViewId}}",
@@ -1543,7 +1544,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "queue-edit-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-edit-input\",\"message\":{\"content\":\": > edit-must-not-run; # \\udc01\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-edit-input\",\"message\":{\"content\":\": > edit-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{view.body.transcriptViewId}}",
@@ -1630,7 +1631,8 @@
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
-          "workspace/transcript-ledgers/{{start.body.chat.id}}": "0700"
+          "workspace/transcript-ledgers/{{start.body.chat.id}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {
@@ -1753,7 +1755,7 @@
                   "createdAt": "{{timestamp}}",
                   "firstMessage": "while [ ! -d release-shell-queue ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
-                  "lastMessage": ": > edit-must-not-run; # \udc01",
+                  "lastMessage": ": > edit-must-not-run; # �",
                   "source": "live",
                   "transcriptViewId": "{{view.body.transcriptViewId}}"
                 }
@@ -2400,7 +2402,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "queue-create-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-create-input\",\"message\":{\"content\":\": > create-must-not-run; # \\ud800\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-create-input\",\"message\":{\"content\":\": > create-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{view.body.transcriptViewId}}",
@@ -2416,7 +2418,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "queue-edit-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-edit-input\",\"message\":{\"content\":\": > edit-must-not-run; # \\udc01\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"queue-edit-input\",\"message\":{\"content\":\": > edit-must-not-run; # �\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{view.body.transcriptViewId}}",

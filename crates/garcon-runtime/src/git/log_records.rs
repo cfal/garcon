@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/log-records.ts`.
+//! Ports `server/runtime/git/log-records.ts` (TypeScript reference).
 
 use super::git_domain_error::GitDomainError;
 

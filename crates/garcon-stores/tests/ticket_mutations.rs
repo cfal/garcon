@@ -1,5 +1,4 @@
-//! Ports the workflow, comment and relationship tests of
-//! `legacy/server/controller/tickets/__tests__/{service,comments,relationships}.test.js`.
+//! Ticket workflow, comment, and relationship mutation tests.
 
 use std::{
     cell::{Cell, RefCell},

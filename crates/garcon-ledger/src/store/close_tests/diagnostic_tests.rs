@@ -37,37 +37,17 @@ fn tlv5_test_09_probes_permanent_storage_warnings_on_both_stacks() {
         String::from_utf8_lossy(&native.stdout),
         String::from_utf8_lossy(&native.stderr),
     );
-    let original = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/storage-warning-privacy.ts"
-        ))
-        .arg(root.path().join("original"))
-        .env(LOG_LEVEL_VARIABLE, "warn")
-        .output()
-        .unwrap();
-
-    for (stack, output) in [("native", native), ("Bun", original)] {
-        let logs = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{stack}: {logs}");
-        for warning in [
-            "Deleted transcript ledger removal failed",
-            "Ledger connection eviction failed; chat is fenced",
-            "Passive checkpoint failed on ledger close",
-            "Transcript staging view cleanup failed",
-        ] {
-            assert_eq!(logs.matches(warning).count(), 1, "{stack}: {logs}");
-        }
-        if stack == "Bun" {
-            assert!(
-                logs.contains(
-                    "[routes:chats] sessions: error reading messages for diagnostic-chat:"
-                )
-            );
-        }
-        assert!(!logs.contains(ROW), "{stack}: {logs}");
-        eprintln!("{stack}: storage warning probes\n{logs}");
+    let logs = String::from_utf8_lossy(&native.stderr);
+    // The verification notes still name the historical fixture path.
+    let warnings: [String; 4] = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/oracles/storage-warning-privacy.ts"
+    )))
+    .unwrap();
+    for warning in warnings {
+        assert_eq!(logs.matches(&warning).count(), 1, "{logs}");
     }
+    assert!(!logs.contains(ROW), "{logs}");
 }
 
 fn native_probe(root: &Path) {

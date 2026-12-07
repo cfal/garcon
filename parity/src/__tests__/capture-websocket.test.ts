@@ -72,7 +72,7 @@ function standIn(reload?: (socket: Bun.ServerWebSocket<string>) => void): Starte
 async function capture(step: ScenarioStep, reload?: Parameters<typeof standIn>[0], witness?: (evidence: ReloadCaptureEvidence) => void) {
   const server = standIn(reload);
   try {
-    const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date()), { reload: witness }) as CapturedSocket;
+    const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date()), witness) as CapturedSocket;
     return { raw, recorded: normalizeCapture(raw, server) };
   } finally {
     await server.stop();

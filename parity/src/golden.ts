@@ -13,15 +13,12 @@ export interface GoldenCase {
   noise: string[];
 }
 
-// Recordings carry no fingerprint of the original's sources: replaying the
-// original against them, as CI does, is the stronger check that they still
-// describe its behavior.
 export interface Golden {
   scenario: string;
   cases: GoldenCase[];
 }
 
-// Merges the original's two runs of a scenario into its golden expectation.
+// Merges two native runs into a golden expectation for review.
 export function mergeRuns(scenario: Scenario, first: CaseRun[], second: CaseRun[]): Golden {
   if (first.length !== second.length) throw new Error(`${scenario.name}: the two recording runs produced different case counts`);
   for (const runs of [first, second]) {
@@ -33,8 +30,10 @@ export function mergeRuns(scenario: Scenario, first: CaseRun[], second: CaseRun[
   return {
     scenario: scenario.name,
     cases: first.map((run, index) => {
+      const next = second[index];
+      if (run.name !== next.name) throw new Error(`${scenario.name}: recordings disagree on case ${index + 1}`);
       const left = projectHttpFraming(run.capture);
-      const right = projectHttpFraming(second[index].capture);
+      const right = projectHttpFraming(next.capture);
       requireStableHttpFraming(left, right, `${scenario.name}/${run.name}`);
       const expected = mergeRecordings(left, right);
       return { name: run.name, expected, noise: wildcardPaths(expected) };

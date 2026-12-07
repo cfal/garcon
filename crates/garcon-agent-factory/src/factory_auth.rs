@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/factory/src/agents/factory/factory-auth.ts`.
+//! Ports `server-agents/factory/src/agents/factory/factory-auth.ts` (TypeScript reference).
 
 use garcon_interface::resources::ExecutorResult;
 

@@ -244,7 +244,8 @@
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700",
           "workspace/transcript-ledgers/{{continue.body.chat.id}}": "0700",
-          "workspace/transcript-ledgers/{{source-view.body.chatId}}": "0700"
+          "workspace/transcript-ledgers/{{source-view.body.chatId}}": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {

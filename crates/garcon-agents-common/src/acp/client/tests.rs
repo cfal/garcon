@@ -257,23 +257,9 @@ async fn falls_back_only_on_a_recoverable_resume_error_and_keeps_the_native_sess
 async fn matches_the_original_client_and_reconnect_wire_bytes() {
     use std::time::Duration;
 
-    let mut oracle = tokio::process::Command::new("bun");
-    oracle
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/acp-client-wire.ts"
-        ))
-        .kill_on_drop(true);
-    let oracle = tokio::time::timeout(Duration::from_secs(5), oracle.output())
-        .await
-        .expect("original ACP client must finish")
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
-    let expected: Value = garcon_js::json::from_slice(&oracle.stdout).unwrap();
+    let expected: Value =
+        garcon_js::json::parse(include_str!("../../../tests/fixtures/acp-client-wire.json"))
+            .unwrap();
 
     LocalSet::new().run_until(tokio::time::timeout(Duration::from_secs(5), async {
         let (client, control, mut received) = client(Some("oauth-personal"));

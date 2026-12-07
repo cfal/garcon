@@ -2,11 +2,8 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptRunLogEntry } from '../../../contract/scheduled-prompts.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { GarconClient } from '../../../legacy/cli/garcon-client.js';
-import { cliConfigDir, cliImplementation, withCliFixture, runCli, cliRuntime } from '../../support/cli-fixture.js';
+import { cliConfigDir, withCliFixture, runCli, cliRuntime } from '../../support/cli-fixture.js';
 import { inspectCliContext, invokeCliProbe } from '../../support/ipc-cli-probe.js';
-import { rejectionOf } from '../../support/promise-assertions.js';
 
 const future = '2099-01-01T09:00:00.000Z';
 interface ScheduleResult { revision: number; scheduledPrompt: ScheduledPrompt }
@@ -93,9 +90,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
 
       const runtime = cliRuntime(fixture);
       const configDir = cliConfigDir(fixture, runtime);
-      const original = cliImplementation(runtime) === 'original';
-      const previousInstance = original ? (await discoverRuntime({ configDir, runtime })).instanceId
-        : (await inspectCliContext(fixture, runtime)).controllerInstance;
+      const previousInstance = (await inspectCliContext(fixture, runtime)).controllerInstance;
       const filePath = join(fixture.dirs.workspace, 'scheduled-prompts.json');
       await fixture.restartGarcon({ beforeStart: async () => {
         const file = JSON.parse(await readFile(filePath, 'utf8')) as { prompts: ScheduledPrompt[] };
@@ -106,16 +101,10 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       expect(persisted.scheduledPrompt).toEqual(edited.scheduledPrompt);
       // Fresh endpoint credentials isolate the controller-generation fence from transport and authentication failures.
       const deletion = { id, expectedRevision: persisted.revision };
-      if (original) {
-        const currentConnection = await discoverRuntime({ configDir, runtime });
-        const staleClient = new GarconClient({ ...currentConnection, instanceId: previousInstance });
-        expect(await rejectionOf(staleClient.deleteScheduledPrompt(deletion))).toMatchObject({ errorCode: 'CLI_CONTROLLER_CHANGED' });
-      } else {
-        const stale = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime, 'stale-schedule-delete', {
-          instance: previousInstance, body: JSON.stringify(deletion),
-        });
-        expect(stale).toMatchObject({ status: 409, body: { errorCode: 'CLI_CONTROLLER_CHANGED' } });
-      }
+      const stale = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime, 'stale-schedule-delete', {
+        instance: previousInstance, body: JSON.stringify(deletion),
+      });
+      expect(stale).toMatchObject({ status: 409, body: { errorCode: 'CLI_CONTROLLER_CHANGED' } });
       expect(await invoke(['show', id])).toEqual(persisted);
       const history = await invoke<{ retention: string; capacity: number; runLog: ScheduledPromptRunLogEntry[] }>(['history', literal.scheduledPrompt.id, '--limit', '1']);
       expect(history).toMatchObject({ retention: 'controller-process', capacity: 200 });

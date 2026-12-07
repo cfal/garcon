@@ -1,35 +1,46 @@
 import { expect, it } from 'bun:test';
-import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { AgentCatalog } from '../../../contract/agents.js';
 import type { SharedModelOption } from '../../../contract/models.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { PI_DISCOVERY_MODELS, preparePiModelDiscoveryFixture } from '../../support/pi-model-discovery-fixture.js';
 import { PI_BINARY } from '../../support/pinned-agent-binaries.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-function createPiHome() {
-  return mkdtempDisposable(join(tmpdir(), 'garcon-pi-discovery-'));
-}
+async function discover(
+  name: string,
+  { env = {}, prepare }: {
+    env?: Record<string, string> | ((home: string) => Record<string, string>);
+    prepare?: (home: string) => Promise<unknown>;
+  } = {},
+): Promise<SharedModelOption[]> {
+  const node = Bun.which('node');
+  if (!node) throw new Error('The pinned Pi CLI requires Node.');
 
-async function discover(home: string, env: Record<string, string> = {}): Promise<SharedModelOption[]> {
-  const modulePath = new URL('../../../legacy/server-agents/pi/src/agents/pi/pi-models.ts', import.meta.url).href;
-  const proc = Bun.spawn([process.execPath, '--no-install', '-e', `
-    const { getPiAvailableModels } = await import(${JSON.stringify(modulePath)});
-    console.log(JSON.stringify(await getPiAvailableModels(${JSON.stringify(PI_BINARY)})));
-  `], {
-    cwd: home,
-    env: { HOME: home, PATH: process.env.PATH, PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'), ...env },
-    stdout: 'pipe', stderr: 'pipe',
+  return withIntegrationFixture(name, async ({ client }) => {
+    const query = new URLSearchParams({ agent: 'pi', executorId: client.executorId });
+    const { catalog } = await client.get<{ catalog: AgentCatalog }>(`/api/v1/models?${query}`);
+    expect(catalog.agents.map(agent => agent.id)).toEqual(['pi']);
+    return [...catalog.agents[0]!.models];
+  }, {
+    executionBackend: 'in-process',
+    resolveServerEnvironment: ({ home }) => ({
+      PATH: join(home, 'bin'), PI_CODING_AGENT_DIR: join(home, '.pi', 'agent'),
+      ...(typeof env === 'function' ? env(home) : env),
+    }),
+    prepareWorkspace: async ({ home }) => {
+      const bin = join(home, 'bin');
+      await mkdir(bin, { recursive: true });
+      await symlink(node, join(bin, 'node'));
+      await symlink(PI_BINARY, join(bin, 'pi'));
+      await prepare?.(home);
+    },
   });
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error(err);
-  return JSON.parse(out);
 }
 
 it('discovers configured legacy, native, and virtual extension models through the installed CLI', async () => {
-  await using home = await createPiHome();
-  await preparePiModelDiscoveryFixture(home.path);
-  const models = await discover(home.path);
+  const models = await discover('pi-extension-models', { prepare: preparePiModelDiscoveryFixture });
   expect(models.map((model) => model.value).sort()).toEqual(PI_DISCOVERY_MODELS);
   expect(models).toContainEqual({ value: 'garcon-discovery/physical', label: 'garcon-discovery: physical', supportsImages: false });
   expect(models).toContainEqual({ value: 'garcon-native/native', label: 'garcon-native: native', supportsImages: false });
@@ -37,10 +48,9 @@ it('discovers configured legacy, native, and virtual extension models through th
 }, 30_000);
 
 it('discovers the renamed Azure provider without duplicating classifier variants through the CLI', async () => {
-  await using home = await createPiHome();
-  const models = await discover(home.path, {
+  const models = await discover('pi-azure-models', { env: {
     AZURE_OPENAI_API_KEY: 'synthetic-key', OPENAI_API_KEY: 'synthetic-key', GEMINI_API_KEY: 'synthetic-key',
-  });
+  } });
   const values = models.map((model) => model.value);
   expect(values).toContain('azure/gpt-5.4');
   expect(values).toContain('azure/deepseek-v4-pro');
@@ -59,26 +69,28 @@ it('discovers the renamed Azure provider without duplicating classifier variants
 }, 30_000);
 
 it.each([false, true])('discovers the offline OpenRouter catalog with an empty personalized snapshot: %s', async (empty) => {
-  await using home = await createPiHome();
-  const agentDir = join(home.path, '.pi', 'agent');
-  await mkdir(agentDir, { recursive: true });
-  const chatModel = {
-    id: 'garcon-personalized', name: 'Personalized', provider: 'openrouter',
-    api: 'openai-completions', baseUrl: 'http://127.0.0.1:1/v1',
-    reasoning: false, input: ['text', 'image'], contextWindow: 8192, maxTokens: 1024,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  };
-  await writeFile(join(agentDir, 'models-store.json'), JSON.stringify({
-    openrouter: {
-      checkedAt: 1,
-      models: empty ? [] : [chatModel, {
-        ...chatModel, type: 'classifier', id: 'classifier-only', api: 'typesafe-system-one',
-      }],
+  const models = await discover('pi-openrouter-models', {
+    env: home => ({ OPENROUTER_API_KEY: 'synthetic-key', NODE_OPTIONS: `--require="${join(home, 'no-network.cjs')}"` }),
+    prepare: async home => {
+      const agentDir = join(home, '.pi', 'agent');
+      await mkdir(agentDir, { recursive: true });
+      const chatModel = {
+        id: 'garcon-personalized', name: 'Personalized', provider: 'openrouter',
+        api: 'openai-completions', baseUrl: 'http://127.0.0.1:1/v1',
+        reasoning: false, input: ['text', 'image'], contextWindow: 8192, maxTokens: 1024,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      };
+      await writeFile(join(agentDir, 'models-store.json'), JSON.stringify({
+        openrouter: {
+          checkedAt: 1,
+          models: empty ? [] : [chatModel, {
+            ...chatModel, type: 'classifier', id: 'classifier-only', api: 'typesafe-system-one',
+          }],
+        },
+      }));
+      await writeFile(join(home, 'no-network.cjs'), "globalThis.fetch = () => { process.exit(79); };");
     },
-  }));
-  const guard = join(home.path, 'no-network.cjs');
-  await writeFile(guard, "globalThis.fetch = () => { process.exit(79); };");
-  const models = await discover(home.path, { OPENROUTER_API_KEY: 'synthetic-key', NODE_OPTIONS: `--require="${guard}"` });
+  });
   if (empty) {
     expect(models.length).toBeGreaterThan(1);
     expect(models.every((model) => model.value.startsWith('openrouter/'))).toBe(true);
@@ -90,11 +102,16 @@ it.each([false, true])('discovers the offline OpenRouter catalog with an empty p
 }, 30_000);
 
 it('distinguishes a signed-out installation from broken model configuration', async () => {
-  await using home = await createPiHome();
-  expect(await discover(home.path)).toEqual([]);
-  const agentDir = join(home.path, '.pi', 'agent');
-  await mkdir(agentDir, { recursive: true });
-  await writeFile(join(agentDir, 'models.json'), '{invalid');
-  const failure = await rejectionOf(discover(home.path));
-  expect(failure).toMatchObject({ message: expect.stringContaining('discovery errors') });
+  expect(await discover('pi-signed-out')).toEqual([]);
+  const failure = await rejectionOf(discover('pi-broken-models', {
+    prepare: async home => {
+      const agentDir = join(home, '.pi', 'agent');
+      await mkdir(agentDir, { recursive: true });
+      await writeFile(join(agentDir, 'models.json'), '{invalid');
+    },
+  }));
+  expect(failure).toMatchObject({
+    status: 503,
+    body: { error: 'Model discovery unavailable', reason: expect.stringContaining('discovery errors') },
+  });
 }, 30_000);

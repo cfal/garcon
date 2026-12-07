@@ -1,4 +1,1 @@
 /node_modules
-/evidence/**/*.log
-/evidence/**/*.xml
-/evidence/**/report.pending

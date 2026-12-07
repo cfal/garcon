@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command, time::Instant};
+use std::{path::Path, time::Instant};
 
 use crate::{
     codec::{StoredLedgerRow, decode_ledger_row},
@@ -56,22 +56,6 @@ fn ignored(index: usize) -> LedgerRowDraft {
     }
 }
 
-fn bun(root: &Path, mode: &str) -> Value {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/native-activity-oracle.ts"
-        ))
-        .arg(mode)
-        .arg(root)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    eprint!("{stderr}");
-    from_slice(&output.stdout).unwrap()
-}
-
 fn initialize(
     store: &TranscriptLedgerStore,
     chat_id: &str,
@@ -120,12 +104,15 @@ fn native(root: &Path, write: bool) -> Vec<TranscriptNativeActivityState> {
 
 #[test]
 fn tlv5_l09_04_store_unit_01_watermark_matches_bun_for_ledgers_from_both_writers() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "write");
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/native-activity-oracle-write.json"
+    )))
+    .unwrap();
     let port = tempfile::tempdir().unwrap();
     let expected_cases = expected.as_array().unwrap();
-    for (root, write) in [(original.path(), false), (port.path(), true)] {
-        let rust_read = native(root, write);
+    for write in [true, false] {
+        let rust_read = native(port.path(), write);
         assert_eq!(rust_read.len(), expected_cases.len());
         for (index, (actual, expected)) in rust_read.into_iter().zip(expected_cases).enumerate() {
             assert_eq!(
@@ -135,7 +122,6 @@ fn tlv5_l09_04_store_unit_01_watermark_matches_bun_for_ledgers_from_both_writers
             );
         }
     }
-    assert_eq!(bun(port.path(), "read"), expected);
 }
 
 #[tokio::test]
@@ -207,8 +193,11 @@ async fn staged_evidence_is_invisible_and_malformed_relevant_payload_fences_only
 
 #[tokio::test]
 async fn native_activity_scans_a_long_excluded_suffix() {
-    let original = tempfile::tempdir().unwrap();
-    let expected = bun(original.path(), "measure");
+    let expected: Value = garcon_js::json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/native-activity-oracle-measure.json"
+    )))
+    .unwrap();
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let mut rows = vec![cases().remove(0)];

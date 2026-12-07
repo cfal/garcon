@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/prompt-response.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/prompt-response.ts` (TypeScript reference).
 
 use std::error::Error;
 

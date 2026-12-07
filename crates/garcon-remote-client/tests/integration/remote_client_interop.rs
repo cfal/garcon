@@ -45,11 +45,6 @@ use url::Url;
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DEADLINE: Duration = Duration::from_secs(20);
 
-enum Worker {
-    Bun,
-    Rust(PathBuf),
-}
-
 struct Fixture {
     _root: tempfile::TempDir,
     config: PathBuf,
@@ -82,15 +77,8 @@ impl Fixture {
         fixture
     }
 
-    fn command(&self, worker: &Worker) -> Command {
-        let mut command = match worker {
-            Worker::Bun => {
-                let mut command = Command::new("bun");
-                command.args(["legacy/server/main.ts", "executor"]);
-                command
-            }
-            Worker::Rust(path) => Command::new(path),
-        };
+    fn command(&self, worker: &Path) -> Command {
+        let mut command = Command::new(worker);
         command
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .env_clear()
@@ -105,7 +93,7 @@ impl Fixture {
         command
     }
 
-    fn spawn(&self, worker: &Worker, controller_address: Option<&str>) -> Child {
+    fn spawn(&self, worker: &Path, controller_address: Option<&str>) -> Child {
         let mut command = self.command(worker);
         command
             .args(["--no-tls", "--config-dir"])
@@ -120,7 +108,7 @@ impl Fixture {
         command.spawn().unwrap()
     }
 
-    async fn advertised_url(&self, worker: &Worker, address: &str) -> String {
+    async fn advertised_url(&self, worker: &Path, address: &str) -> String {
         let mut address = Url::parse(address).unwrap();
         if address.host_str() == Some("0.0.0.0") {
             address.set_host(Some("127.0.0.1")).unwrap();
@@ -195,7 +183,7 @@ async fn wait_ready(client: &dyn ManagedRemoteExecutor) {
     drop(_off_bulk);
 }
 
-async fn real_worker(worker: &Worker, controller_dials: bool) {
+async fn real_worker(worker: &Path, controller_dials: bool) {
     let fixture = Fixture::new().await;
     let (client, link, mut child) = if controller_dials {
         let mut child = fixture.spawn(worker, None);
@@ -451,23 +439,13 @@ async fn real_worker(worker: &Worker, controller_dials: bool) {
 }
 
 #[tokio::test]
-async fn original_worker_supports_both_dial_directions() {
-    LocalSet::new()
-        .run_until(async {
-            real_worker(&Worker::Bun, true).await;
-            real_worker(&Worker::Bun, false).await;
-        })
-        .await;
-}
-
-#[tokio::test]
 #[ignore = "the remote-client unit gate supplies the separately built worker binary"]
 async fn native_worker_supports_both_dial_directions() {
     let binary = std::env::var_os("GARCON_TEST_RUST_EXECUTOR_BINARY")
         .expect("the unit gate supplies a worker binary");
     LocalSet::new()
         .run_until(async {
-            let worker = Worker::Rust(binary.into());
+            let worker = PathBuf::from(binary);
             real_worker(&worker, true).await;
             real_worker(&worker, false).await;
         })

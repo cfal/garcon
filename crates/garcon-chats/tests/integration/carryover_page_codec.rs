@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command};
+use std::{fs, io::Read, path::Path};
 
 use garcon_chats::carryover::{
     page_codec::{
@@ -7,32 +7,81 @@ use garcon_chats::carryover::{
     },
     segment_types::{CarryOverPageDescriptor, parse_carry_over_segment_index},
 };
-use garcon_contract::chat_types::parse_chat_messages;
 use garcon_js::json;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
 const SEGMENT_ID: &str = "12345678-1234-4123-8123-123456789abc";
 
-fn bun(mode: &str, path: &Path) {
-    let output = Command::new("bun")
-        .args([
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/carryover-page-codec.ts"
-            ),
-            mode,
-        ])
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+fn restore_fixture(root: &Path) {
+    std::fs::create_dir_all(root.join("pages")).unwrap();
+    std::fs::write(
+        root.join("bad-json.br"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/bad-json.br"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/bad.json"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("descriptors.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/descriptors.json"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("filtered-row.br"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/filtered-row.br"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("invalid-brotli.br"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/invalid-brotli.br"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pages/000000.json.br"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/pages/000000.json.br"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pages/000001.json.br"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/pages/000001.json.br"
+        )),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("pages/000002.json.br"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/carryover-pages/pages/000002.json.br"
+        )),
+    )
+    .unwrap();
 }
 
 fn descriptors(path: &Path, message_count: usize) -> Vec<CarryOverPageDescriptor> {
@@ -52,13 +101,11 @@ fn descriptors(path: &Path, message_count: usize) -> Vec<CarryOverPageDescriptor
 #[tokio::test]
 async fn bun_and_rust_read_each_others_brotli_pages_with_canonical_json_bytes() {
     let bun_dir = tempdir().unwrap();
-    bun("write", bun_dir.path());
-    let expected = fs::read(bun_dir.path().join("messages.json")).unwrap();
-    let canonical = json::from_slice(&expected).unwrap();
-    let messages = parse_chat_messages(&canonical).unwrap();
+    restore_fixture(bun_dir.path());
+    const CANONICAL_SHA256: &str =
+        "d74ca56d42bd6887419189c29c9f3c83f37168b7d807c1079b766bb61dbdee56";
     let mut decoded = Vec::new();
-    let original_descriptors =
-        descriptors(&bun_dir.path().join("descriptors.json"), messages.len());
+    let original_descriptors = descriptors(&bun_dir.path().join("descriptors.json"), 258);
     for page in &original_descriptors {
         decoded.extend(
             decode_carry_over_page(&bun_dir.path().join(&page.file), page, None)
@@ -67,18 +114,11 @@ async fn bun_and_rust_read_each_others_brotli_pages_with_canonical_json_bytes() 
         );
     }
     let encoded = serde_json::to_vec(&decoded).unwrap();
-    assert_eq!(encoded.len(), expected.len());
-    assert_eq!(
-        encoded
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right),
-        None
-    );
+    assert_eq!(format!("{:x}", Sha256::digest(encoded)), CANONICAL_SHA256);
 
     let rust_dir = tempdir().unwrap();
     fs::create_dir(rust_dir.path().join("pages")).unwrap();
-    let pages = encode_carry_over_pages(messages, None).await.unwrap();
+    let pages = encode_carry_over_pages(decoded, None).await.unwrap();
     let mut descriptors = Vec::new();
     for page in pages {
         let path = rust_dir.path().join(&page.descriptor.file);
@@ -111,12 +151,27 @@ async fn bun_and_rust_read_each_others_brotli_pages_with_canonical_json_bytes() 
             .map(|page| page.compressed_bytes)
             .collect::<Vec<_>>(),
     );
-    fs::write(
-        rust_dir.path().join("descriptors.json"),
-        serde_json::to_vec(&descriptors).unwrap(),
-    )
-    .unwrap();
-    bun("check", rust_dir.path());
+    let mut aggregate = Vec::new();
+    assert_eq!(descriptors.len(), original_descriptors.len());
+    for page in &descriptors {
+        let compressed = fs::read(rust_dir.path().join(&page.file)).unwrap();
+        assert_eq!(compressed.len() as u64, page.compressed_bytes);
+        let mut bytes = Vec::new();
+        brotli::Decompressor::new(compressed.as_slice(), 4096)
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes.len() as u64, page.uncompressed_bytes);
+        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), page.sha256);
+        let values: Vec<garcon_js::json::Opaque> = json::from_slice(&bytes).unwrap();
+        aggregate.extend(values);
+    }
+    assert_eq!(
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&aggregate).unwrap())
+        ),
+        CANONICAL_SHA256
+    );
 }
 
 #[derive(Deserialize)]
@@ -139,7 +194,7 @@ struct BadDescriptor {
 #[tokio::test]
 async fn rejects_damaged_pages_and_keeps_io_and_abort_distinct() {
     let dir = tempdir().unwrap();
-    bun("write", dir.path());
+    restore_fixture(dir.path());
     let bad: Vec<BadPage> =
         json::from_slice(&fs::read(dir.path().join("bad.json")).unwrap()).unwrap();
     for fixture in bad {

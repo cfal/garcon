@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc};
+use std::rc::Rc;
 
 use garcon_agent_codex::native_activity::create_codex_native_activity_probe;
 use garcon_agents_common::native_session::path_native_session::{
@@ -37,33 +37,13 @@ async fn native_activity_ignores_bookkeeping_but_does_not_invent_a_timestamp() {
             .last_activity(reference.clone(), CancellationToken::new())
             .await
             .unwrap();
-        if missing_timestamp {
-            assert_eq!(native, AgentNativeActivityResult::Unavailable);
+        let expected = if missing_timestamp {
+            r#"{"kind":"unavailable"}"#
         } else {
-            assert!(
-                matches!(&native, AgentNativeActivityResult::Ready { value } if value.last_entry_at.as_deref() == Some("2026-08-12T00:00:01.000Z"))
-            );
-        }
-        assert_matches_bun(&path, &native).await;
+            r#"{"kind":"ready","value":{"lastEntryAt":"2026-08-12T00:00:01.000Z"}}"#
+        };
+        assert_eq!(serde_json::to_string(&native).unwrap(), expected);
     }
-}
-
-async fn assert_matches_bun(path: &Path, native: &AgentNativeActivityResult) {
-    let oracle = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/native-activity.ts"
-        ))
-        .arg(path)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
-    assert_eq!(serde_json::to_vec(native).unwrap(), oracle.stdout);
 }
 
 #[tokio::test]
@@ -149,6 +129,5 @@ async fn tlv5_l09_01_l09_02_a10_codex_uses_the_bounded_tail_and_only_its_creatio
             .await
             .unwrap();
         assert_eq!(native, expected);
-        assert_matches_bun(&path, &native).await;
     }
 }

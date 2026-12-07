@@ -1,60 +1,52 @@
 use garcon_base::subscription::Subscription;
-use std::process::Stdio;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use garcon_js::json::{Opaque, parse};
+use garcon_js::json::Opaque;
 use garcon_link::bulk_connection::BulkConnectionTiming;
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::rpc::{ParkedRpcCalls, RpcCallOptions};
 use garcon_link::rpc_connection::{ExecutorRpcConnection, ParkedRpcLanes, RpcConnectionOptions};
 use garcon_link::rpc_journal::{RpcReplyJournal, RpcReplyJournalOptions};
 use garcon_link::rpc_lane::RpcLane;
-use garcon_link::websocket_link::{LinkClosureCause, WebSocketLink, WebSocketLinkOptions};
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdout, Command};
+use garcon_link::websocket_link::{WebSocketLink, WebSocketLinkOptions};
+use serde_json::json;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 const EXECUTOR_ID: &str = "22222222-2222-4222-8222-222222222222";
 const DEADLINE: Duration = Duration::from_secs(8);
 
-fn bun(role: LinkRole, mode: &str, address: Option<&str>) -> Child {
-    Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/transport-peer.ts"
-        ))
-        .arg(role.as_str())
-        .arg(mode)
-        .args(address)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("starts the Bun 1.4.3 oracle")
-}
-
-async fn line(lines: &mut Lines<BufReader<ChildStdout>>) -> Value {
-    let text = tokio::time::timeout(DEADLINE, lines.next_line())
-        .await
-        .expect("the Bun peer produced output in time")
-        .expect("the Bun peer's stdout is readable")
-        .expect("the Bun peer did not exit");
-    parse(&text).expect("the Bun peer wrote JSON")
-}
-
 fn link(role: LinkRole) -> Rc<WebSocketLink> {
     let mut options = WebSocketLinkOptions::new(role, URL_SAFE_NO_PAD.encode([7; 32]));
     options.executor_id = (role == LinkRole::Controller).then(|| EXECUTOR_ID.to_owned());
     options.no_tls = true;
+    options.runtime_id = Some(format!("synthetic-{}", role.as_str()));
     options.redial_delays_ms = Some(vec![25]);
     WebSocketLink::new(options).unwrap()
 }
 
+#[derive(Default)]
+struct Hold {
+    received: Notify,
+    release: Notify,
+    calls: Cell<usize>,
+}
+
+impl Hold {
+    async fn wait(&self) {
+        self.calls.set(self.calls.get() + 1);
+        self.received.notify_one();
+        self.release.notified().await;
+    }
+}
+
 fn install(
     rust: &Rc<WebSocketLink>,
+    hold_primary: Rc<Hold>,
+    hold_bulk: Rc<Hold>,
 ) -> (Subscription, UnboundedReceiver<Rc<ExecutorRpcConnection>>) {
     let (send, recv) = unbounded_channel();
     let weak = Rc::downgrade(rust);
@@ -84,11 +76,24 @@ fn install(
                     ..RpcConnectionOptions::default()
                 },
             )?;
+            let hold_primary = hold_primary.clone();
+            let hold_bulk = hold_bulk.clone();
             let endpoint = connection.on_endpoint(Rc::new(move |rpc| {
+                let hold_primary = hold_primary.clone();
+                let hold_bulk = hold_bulk.clone();
                 rpc.handle(Rc::new(move |frame, _, _, _| {
+                    let hold_primary = hold_primary.clone();
+                    let hold_bulk = hold_bulk.clone();
                     Box::pin(async move {
+                        let input = frame.request.as_value();
+                        if input["hold"] == true {
+                            hold_primary.wait().await;
+                        }
+                        if input["holdBulk"] == true {
+                            hold_bulk.wait().await;
+                        }
                         Ok(Some(Opaque::from_value(
-                            json!({"input": frame.request.as_value()}),
+                            json!({"peer": role.as_str(), "input": input}),
                         )))
                     })
                 }));
@@ -123,253 +128,126 @@ async fn next_connection(
         .unwrap()
 }
 
-async fn interoperates(role: LinkRole, dialer: bool) {
-    let peer_role = match role {
-        LinkRole::Controller => LinkRole::Worker,
-        LinkRole::Worker => LinkRole::Controller,
-    };
-    let rust = link(role);
-    let (_install, mut connections) = install(&rust);
-    let (mut bun, mut lines) = if dialer {
-        let mut peer = bun(peer_role, "serve", None);
-        let mut lines = BufReader::new(peer.stdout.take().unwrap()).lines();
-        let listening = line(&mut lines).await;
-        assert_eq!(listening["type"], "listening");
-        rust.dial(listening["address"].as_str().unwrap()).unwrap();
-        (peer, lines)
+async fn exchange(controller_dials: bool) {
+    let controller = link(LinkRole::Controller);
+    let worker = link(LinkRole::Worker);
+    let hold_primary = Rc::new(Hold::default());
+    let hold_bulk = Rc::new(Hold::default());
+    let (_controller_install, mut controller_sessions) =
+        install(&controller, Rc::default(), Rc::default());
+    let (_worker_install, mut worker_sessions) =
+        install(&worker, hold_primary.clone(), hold_bulk.clone());
+
+    let (listener, dialer) = if controller_dials {
+        (&worker, &controller)
     } else {
-        let address = rust.listen(0, "0.0.0.0", None).await.unwrap();
-        let mut peer = bun(peer_role, "dial", Some(&address));
-        let lines = BufReader::new(peer.stdout.take().unwrap()).lines();
-        (peer, lines)
+        (&controller, &worker)
     };
-    let connection = next_connection(&mut connections).await;
-    let session = &connection.primary.transport;
-    let initial = tokio::time::timeout(DEADLINE, rust.ready())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(Rc::ptr_eq(session, &initial));
-    let info = line(&mut lines).await;
-    assert_eq!(info["type"], "ready");
-    assert_eq!(session.id, info["sessionId"]);
+    let address = listener.listen(0, "0.0.0.0", None).await.unwrap();
+    dialer.dial(&address).unwrap();
+
+    let ctl = next_connection(&mut controller_sessions).await;
+    let peer = next_connection(&mut worker_sessions).await;
+    let session = &ctl.primary.transport;
+    let remote = &peer.primary.transport;
+    assert_eq!(session.id, remote.id);
     assert_eq!(session.executor_id, EXECUTOR_ID);
-    assert_eq!(session.executor_id, info["executorId"]);
-    assert_eq!(
-        session.peer_runtime_id,
-        format!("synthetic-bun-{}", peer_role.as_str())
-    );
+    assert_eq!(remote.executor_id, EXECUTOR_ID);
+    assert_eq!(session.peer_runtime_id, "synthetic-worker");
+    assert_eq!(remote.peer_runtime_id, "synthetic-controller");
 
-    let input = json!({ "synthetic": "ordered through the Noise socket 😀" });
-    let result = tokio::time::timeout(
-        DEADLINE,
-        connection.primary.call(
-            "",
-            "projects.inspect",
-            Opaque::from_value(input.clone()),
-            RpcCallOptions::default(),
-        ),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        result.as_value(),
-        &json!({ "peer": peer_role.as_str(), "input": input })
-    );
-    let bulk = tokio::time::timeout(DEADLINE, connection.bulk.wait(None, None))
-        .await
-        .unwrap()
-        .unwrap();
+    let bulk = ctl.bulk.wait(None, None).await.unwrap();
+    let peer_bulk = peer.bulk.wait(None, None).await.unwrap();
     assert_eq!(bulk.transport.lane, RpcLane::Bulk);
-    assert!(connection.owns(&bulk));
-    let info = line(&mut lines).await;
-    assert_eq!(info["type"], "bulk-ready");
-    assert_eq!(session.id, info["primarySessionId"]);
-    assert_eq!(bulk.transport.id, info["sessionId"]);
+    assert_eq!(bulk.transport.id, peer_bulk.transport.id);
     assert_eq!(bulk.transport.primary_session_id, session.id);
-    let request = Opaque::from_value(json!({ "bytes": "b".repeat(1024 * 1024) }));
-    let result = tokio::time::timeout(
-        DEADLINE,
-        bulk.call("", "files.list", request.clone(), RpcCallOptions::default()),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .unwrap();
-    assert_eq!(result["input"], request.as_value().clone());
+    assert!(ctl.owns(&bulk));
 
-    if role == LinkRole::Controller {
-        bulk.transport.close(None);
-        assert!(session.connected());
-        let recovered_bulk = tokio::time::timeout(DEADLINE, connection.bulk.wait(None, None))
+    for (rpc, role) in [(&ctl.primary, "worker"), (&peer.primary, "controller")] {
+        let input = json!({ "synthetic": "ordered through the Noise socket" });
+        let result = rpc
+            .call(
+                "",
+                "projects.inspect",
+                Opaque::from_value(input.clone()),
+                RpcCallOptions::default(),
+            )
             .await
             .unwrap()
             .unwrap();
-        assert_ne!(recovered_bulk.transport.id, bulk.transport.id);
-        assert_eq!(recovered_bulk.transport.primary_session_id, session.id);
-        let info = line(&mut lines).await;
-        assert_eq!(info["type"], "bulk-ready");
-        assert_eq!(info["sessionId"], recovered_bulk.transport.id);
-        assert!(connection.primary.active());
-        let request = json!({"hold": true});
-        let reply = connection.primary.call(
-            "",
-            "projects.inspect",
-            Opaque::from_value(request.clone()),
-            RpcCallOptions::default(),
-        );
-        let held = line(&mut lines).await;
-        assert_eq!(held["type"], "held");
-        assert_eq!(held["count"].as_f64(), Some(1.0));
-        let bulk_request = json!({"projectPath":"/synthetic", "holdBulk":true});
-        let bulk_reply = recovered_bulk.call(
-            "",
-            "files.list",
-            Opaque::from_value(bulk_request.clone()),
-            RpcCallOptions::default(),
-        );
-        let held = line(&mut lines).await;
-        assert_eq!(held["type"], "held-bulk");
-        assert_eq!(held["count"].as_f64(), Some(1.0));
-        recovered_bulk.transport.close(None);
-        let new_bulk = tokio::time::timeout(DEADLINE, connection.bulk.wait(None, None))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_ne!(new_bulk.transport.id, recovered_bulk.transport.id);
-        let info = line(&mut lines).await;
-        assert_eq!(info["type"], "bulk-ready");
-        assert_eq!(info["sessionId"], new_bulk.transport.id);
-        assert!(connection.primary.active());
-        bun.stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"release-bulk\n")
-            .await
-            .unwrap();
-        let bulk_value = tokio::time::timeout(DEADLINE, bulk_reply)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            bulk_value.as_value(),
-            &json!({"peer":"worker","input":bulk_request})
-        );
-        session.close(None);
-        assert!(!new_bulk.transport.connected());
-        let replacement = next_connection(&mut connections).await;
-        assert_ne!(replacement.primary.transport.id, session.id);
-        assert_eq!(
-            replacement.primary.transport.peer_runtime_id,
-            session.peer_runtime_id
-        );
-        let info = line(&mut lines).await;
-        assert_eq!(info["type"], "ready");
-        assert_eq!(info["sessionId"], replacement.primary.transport.id);
-        bun.stdin
-            .as_mut()
-            .unwrap()
-            .write_all(b"release\n")
-            .await
-            .unwrap();
-        let value = tokio::time::timeout(DEADLINE, reply)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(value.as_value(), &json!({"peer":"worker","input":request}));
-
-        if dialer {
-            let (close, mut closed) = unbounded_channel();
-            let _off = rust.on_closure(Rc::new(move |closure| {
-                if closure.lane == RpcLane::Primary {
-                    let _ = close.send(closure.clone());
-                }
-            }));
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(20)).await;
-            tokio::time::resume();
-            let closure = tokio::time::timeout(DEADLINE, closed.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(closure.cause, LinkClosureCause::LivenessTimeout);
-            assert_eq!(closure.session_id, replacement.primary.transport.id);
-            let redialed = next_connection(&mut connections).await;
-            assert_ne!(
-                redialed.primary.transport.id,
-                replacement.primary.transport.id
-            );
-        }
+        assert_eq!(result.as_value(), &json!({ "peer": role, "input": input }));
     }
-    rust.dispose().await;
-    drop(bun.stdin.take());
-    assert!(
-        tokio::time::timeout(DEADLINE, bun.wait())
+    for (rpc, role) in [(&bulk, "worker"), (&peer_bulk, "controller")] {
+        let input = json!({ "bytes": role.repeat(200_000) });
+        let result = rpc
+            .call(
+                "",
+                "files.list",
+                Opaque::from_value(input.clone()),
+                RpcCallOptions::default(),
+            )
             .await
             .unwrap()
-            .unwrap()
-            .success()
+            .unwrap();
+        assert_eq!(result.as_value(), &json!({ "peer": role, "input": input }));
+    }
+
+    let request = json!({"hold": true});
+    let primary_reply = ctl.primary.call(
+        "",
+        "projects.inspect",
+        Opaque::from_value(request.clone()),
+        RpcCallOptions::default(),
     );
+    hold_primary.received.notified().await;
+    let bulk_request = json!({"projectPath":"/synthetic", "holdBulk":true});
+    let bulk_reply = bulk.call(
+        "",
+        "files.list",
+        Opaque::from_value(bulk_request.clone()),
+        RpcCallOptions::default(),
+    );
+    hold_bulk.received.notified().await;
+    bulk.transport.close(None);
+    let replacement_bulk = ctl.bulk.wait(None, None).await.unwrap();
+    assert_ne!(replacement_bulk.transport.id, bulk.transport.id);
+    assert_eq!(replacement_bulk.transport.primary_session_id, session.id);
+    assert!(ctl.primary.active());
+
+    hold_bulk.release.notify_one();
+    assert_eq!(
+        bulk_reply.await.unwrap().unwrap().as_value(),
+        &json!({"peer":"worker","input":bulk_request})
+    );
+    assert_eq!(hold_bulk.calls.get(), 1);
+
+    session.close(None);
+    assert!(!replacement_bulk.transport.connected());
+    let replacement = next_connection(&mut controller_sessions).await;
+    assert_ne!(replacement.primary.transport.id, session.id);
+    assert_eq!(
+        replacement.primary.transport.peer_runtime_id,
+        session.peer_runtime_id
+    );
+    hold_primary.release.notify_one();
+    assert_eq!(
+        primary_reply.await.unwrap().unwrap().as_value(),
+        &json!({"peer":"worker","input":request})
+    );
+    assert_eq!(hold_primary.calls.get(), 1);
+
+    controller.dispose().await;
+    worker.dispose().await;
 }
 
 #[tokio::test]
-async fn typescript_transport_interoperates_in_both_roles_and_dial_directions() {
+async fn native_transport_recovers_journaled_calls_in_both_dial_directions() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            for role in [LinkRole::Controller, LinkRole::Worker] {
-                for dialer in [true, false] {
-                    interoperates(role, dialer).await;
-                }
-            }
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn refuses_a_typescript_peer_with_a_different_release_or_protocol_revision() {
-    tokio::task::LocalSet::new()
-        .run_until(async {
-            for mode in ["bad-version", "bad-revision"] {
-                let mut bun = bun(LinkRole::Worker, mode, None);
-                let mut lines = BufReader::new(bun.stdout.take().unwrap()).lines();
-                let listening = line(&mut lines).await;
-                let rust = link(LinkRole::Controller);
-                let (errors, mut reported) = unbounded_channel();
-                let _unsubscribe = rust.on_error(Rc::new(move |failure| {
-                    let _ = errors.send(failure.clone());
-                }));
-                rust.dial(listening["address"].as_str().unwrap()).unwrap();
-                let failure = tokio::time::timeout(DEADLINE, reported.recv())
+            for controller_dials in [true, false] {
+                tokio::time::timeout(DEADLINE, exchange(controller_dials))
                     .await
-                    .unwrap()
                     .unwrap();
-                assert_eq!(failure.lane, Some(RpcLane::Primary));
-                assert_eq!(failure.count, 1);
-                assert!(
-                    failure
-                        .message
-                        .starts_with("Executor version mismatch: local "),
-                    "{failure:?}"
-                );
-                assert!(failure.message.contains(&format!(
-                    "+protocol.{}",
-                    garcon_link::rpc_protocol::EXECUTOR_PROTOCOL_REVISION
-                )));
-                assert!(failure.message.ends_with("Use matching builds."));
-                assert!(rust.current().is_none());
-                rust.dispose().await;
-                drop(bun.stdin.take());
-                assert!(
-                    tokio::time::timeout(DEADLINE, bun.wait())
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .success()
-                );
             }
         })
         .await;

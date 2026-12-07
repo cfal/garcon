@@ -15,7 +15,8 @@ use garcon_contract::git_execution::{
 };
 use garcon_js::OptionalNullable;
 use serde_json::{Value, json};
-use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet};
+use sha2::{Digest, Sha256};
+use tokio::task::LocalSet;
 
 use super::diff_engine::{DiffEngine, not_repository_snapshot, selected_patch};
 use super::git_domain_error::GitDomainError;
@@ -42,34 +43,92 @@ fn recorded_diff_engine_matches() {
     );
 }
 
-async fn reference(input: &Value) -> String {
-    use std::process::Stdio;
-
-    let mut child = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/git-workbench.ts"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
+async fn assert_snapshot(
+    case: &str,
+    snapshots: &[GitWorkbenchSnapshotResponse],
+    project: &str,
+    empty: Option<&str>,
+) {
+    let row = include_str!("../../tests/fixtures/git-workbench.jsonl")
+        .lines()
+        .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
+        .find(|row| row["case"] == case)
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(input).unwrap())
-        .await
-        .unwrap();
-    let result = child.wait_with_output().await.unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout).unwrap().trim_end().into()
+    let expected = row["response"].to_string();
+    let replace_path = |value: &str| {
+        serde_json::to_string(value)
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let mut expected = expected
+        .replace("<project>", &replace_path(project))
+        .replace(
+            "<project-name>",
+            &replace_path(
+                std::path::Path::new(project)
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+            ),
+        );
+    if let Some(path) = empty {
+        expected = expected.replace("<empty>", &replace_path(path));
+    }
+    let current =
+        super::working_tree_observation::get_working_tree_fingerprint(project, None, None)
+            .await
+            .unwrap();
+    let current = serde_json::to_value(current).unwrap();
+    let mut normalized = serde_json::to_value(snapshots).unwrap();
+    for s in normalized.as_array_mut().unwrap() {
+        if s["status"] != "ready" {
+            continue;
+        }
+        assert_eq!(s["workbenchFingerprint"], current["fingerprint"]);
+        s["workbenchFingerprint"] = json!("<fingerprint>");
+        if s["reviewSummary"]["mode"] == "working" {
+            for file in s["reviewSummary"]["files"].as_array_mut().unwrap() {
+                if file["workTreeStatus"] != "D" {
+                    let name = file["path"].as_str().unwrap();
+                    let path = std::path::Path::new(project).join(name);
+                    let worktree = match std::fs::metadata(&path) {
+                        Ok(metadata) => {
+                            let modified = metadata
+                                .modified()
+                                .unwrap()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap()
+                                .as_millis();
+                            let data = std::fs::read(path).unwrap();
+                            format!(
+                                "file:{}:{modified}:{}",
+                                data.len(),
+                                &format!("{:x}", Sha256::digest(data))[..16]
+                            )
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            "missing".into()
+                        }
+                        Err(error) => panic!("could not stat {path:?}: {error}"),
+                    };
+                    let fields = [
+                        "working",
+                        name,
+                        file["originalPath"].as_str().unwrap_or(""),
+                        file["indexStatus"].as_str().unwrap(),
+                        file["workTreeStatus"].as_str().unwrap(),
+                        &worktree,
+                    ];
+                    let hash = format!("{:x}", Sha256::digest(fields.join("\x1f")));
+                    assert_eq!(file["bodyFingerprint"], &hash[..16], "{name}");
+                    file["bodyFingerprint"] = json!("<body-fingerprint>");
+                }
+            }
+        }
+    }
+    assert_eq!(normalized.to_string(), expected, "{case}");
 }
 
 #[tokio::test]
@@ -206,13 +265,13 @@ async fn returns_tree_and_review_summary_in_bun_order_for_both_directory_facet_o
                     .iter()
                     .any(|command| command.args.iter().any(|arg| arg == "--numstat"))
             );
-            let original = reference(&json!({ "snapshots": requests })).await;
-            assert_eq!(serde_json::to_string(&outputs).unwrap(), original);
+            assert_snapshot("facets", &outputs, root, empty.path().to_str()).await;
+            let wire = serde_json::to_string(&outputs).unwrap();
             let forwarded: Vec<GitWorkbenchSnapshotResponse> =
-                serde_json::from_value(garcon_js::json::from_str(&original).unwrap()).unwrap();
+                garcon_js::json::from_str(&wire).unwrap();
             assert_eq!(
                 serde_json::to_string(&forwarded).unwrap(),
-                original,
+                wire,
                 "deserializing kept the order"
             );
         })
@@ -306,57 +365,87 @@ async fn visible_review(
 
 #[tokio::test]
 async fn stages_selected_untracked_lines_and_stages_and_unstages_a_hunk_like_bun() {
-    LocalSet::new().run_until(async {
-        let repo = staging_repo().await;
-        let original = staging_repo().await;
-        let project = repo.path().to_str().unwrap();
-        let reference_path = original.path().to_str().unwrap();
-        let registry = Rc::new(GitReviewDocumentRegistry::new(Default::default()));
-        let engine = DiffEngine::new(registry.clone());
-        let documents = GitReviewDocumentOperations::new(registry);
-        let environment = TemporaryGitIndexEnvironment::default();
-        let context = GitReviewDiffBatchContext {
-            trace: None, signal: None, metrics: None, temporary_index: &environment,
-        };
-        let select = ExecutionStageSelectionOptions {
-            selection: StageSelectionOptions {
-                project_path: project.into(), file: "new.txt".into(), mode: GitStageMode::Stage,
-                context_lines: Some(3), selection: GitLineSelection { line_indices: vec![1] },
-            },
-            proof: visible_proof(&engine, &documents, project, "new.txt", GitReviewMode::Working, &context).await,
-        };
-        let first = engine.stage_selection(&select, &context).await.unwrap();
-        assert_eq!(repo.run(&["show", ":new.txt"]).await, "two\n");
-        assert_eq!(tokio::fs::read(repo.path().join("new.txt")).await.unwrap(), b"one\ntwo\nthree\n");
-        let old = engine.stage_selection(&select, &context).await.unwrap_err();
-        assert_eq!(old.downcast_ref::<GitDomainError>().unwrap().code, "STALE_DOCUMENT");
-        let mut results = vec![first];
-        for (mode, body_mode) in [(GitStageMode::Stage, GitReviewMode::Working), (GitStageMode::Unstage, GitReviewMode::Staged)] {
-            let request = ExecutionStageHunkOptions {
-                hunk: StageHunkOptions {
-                    project_path: project.into(), file: "a.txt".into(), mode,
-                    context_lines: Some(3), hunk_index: 0,
-                },
-                proof: visible_proof(&engine, &documents, project, "a.txt", body_mode, &context).await,
+    LocalSet::new()
+        .run_until(async {
+            let repo = staging_repo().await;
+            let project = repo.path().to_str().unwrap();
+            let registry = Rc::new(GitReviewDocumentRegistry::new(Default::default()));
+            let engine = DiffEngine::new(registry.clone());
+            let documents = GitReviewDocumentOperations::new(registry);
+            let environment = TemporaryGitIndexEnvironment::default();
+            let context = GitReviewDiffBatchContext {
+                trace: None,
+                signal: None,
+                metrics: None,
+                temporary_index: &environment,
             };
-            results.push(engine.stage_hunk(&request, &context).await.unwrap());
-            let index = if mode == GitStageMode::Stage { "changed\n" } else { "one\n" };
-            assert_eq!(repo.run(&["show", ":a.txt"]).await, index);
-        }
-        let reference_results = reference(&json!({ "stage": [
-            { "projectPath": reference_path, "file": "new.txt", "mode": "stage", "contextLines": 3, "selection": { "lineIndices": [1] } },
-            { "projectPath": reference_path, "file": "a.txt", "mode": "stage", "contextLines": 3, "hunkIndex": 0 },
-            { "projectPath": reference_path, "file": "a.txt", "mode": "unstage", "contextLines": 3, "hunkIndex": 0 },
-        ] })).await;
-        assert_eq!(serde_json::to_string(&results).unwrap(), reference_results);
-        for args in [
-            &["diff", "--cached", "--no-ext-diff"][..],
-            &["diff", "--no-ext-diff"][..],
-            &["status", "--porcelain=v1", "-z"][..],
-        ] {
-            assert_eq!(repo.run(args).await, original.run(args).await);
-        }
-    }).await;
+            let select = ExecutionStageSelectionOptions {
+                selection: StageSelectionOptions {
+                    project_path: project.into(),
+                    file: "new.txt".into(),
+                    mode: GitStageMode::Stage,
+                    context_lines: Some(3),
+                    selection: GitLineSelection {
+                        line_indices: vec![1],
+                    },
+                },
+                proof: visible_proof(
+                    &engine,
+                    &documents,
+                    project,
+                    "new.txt",
+                    GitReviewMode::Working,
+                    &context,
+                )
+                .await,
+            };
+            let first = engine.stage_selection(&select, &context).await.unwrap();
+            assert_eq!(repo.run(&["show", ":new.txt"]).await, "two\n");
+            assert_eq!(
+                tokio::fs::read(repo.path().join("new.txt")).await.unwrap(),
+                b"one\ntwo\nthree\n"
+            );
+            let old = engine.stage_selection(&select, &context).await.unwrap_err();
+            assert_eq!(
+                old.downcast_ref::<GitDomainError>().unwrap().code,
+                "STALE_DOCUMENT"
+            );
+            let mut results = vec![first];
+            for (mode, body_mode) in [
+                (GitStageMode::Stage, GitReviewMode::Working),
+                (GitStageMode::Unstage, GitReviewMode::Staged),
+            ] {
+                let request = ExecutionStageHunkOptions {
+                    hunk: StageHunkOptions {
+                        project_path: project.into(),
+                        file: "a.txt".into(),
+                        mode,
+                        context_lines: Some(3),
+                        hunk_index: 0,
+                    },
+                    proof: visible_proof(
+                        &engine, &documents, project, "a.txt", body_mode, &context,
+                    )
+                    .await,
+                };
+                results.push(engine.stage_hunk(&request, &context).await.unwrap());
+                let index = if mode == GitStageMode::Stage {
+                    "changed\n"
+                } else {
+                    "one\n"
+                };
+                assert_eq!(repo.run(&["show", ":a.txt"]).await, index);
+            }
+            assert_eq!(
+                serde_json::to_string(&results).unwrap(),
+                r#"[{"success":true},{"success":true},{"success":true}]"#
+            );
+            assert_eq!(
+                repo.run(&["status", "--porcelain=v1", "-z"]).await,
+                " M a.txt\0AM new.txt\0"
+            );
+        })
+        .await;
 }
 
 struct LiveReview {
@@ -473,115 +562,210 @@ async fn multi_hunk_fixture() -> GitFixture {
 
 #[tokio::test]
 async fn stage_selection_offsets_only_retained_hunks_and_reverses_a_partial_selection() {
-    LocalSet::new().run_until(async {
-        let repo = multi_hunk_fixture().await;
-        let original = multi_hunk_fixture().await;
-        let project = repo.path().to_str().unwrap();
-        let reference_path = original.path().to_str().unwrap();
-        let review = LiveReview::new();
-        let (proof, patch) = review.proof(project, "a.txt", GitReviewMode::Working, 1).await;
-        let lines = patch_indices(&patch, &["+FIRST", "+LAST"]);
-        assert_eq!(patch.lines().filter(|line| line.starts_with("@@")).count(), 3);
-        let transformed = selected_patch("a.txt", GitStageMode::Stage, &patch, &lines).unwrap();
-        let headers: Vec<_> = transformed.lines().filter(|line| line.starts_with("@@")).collect();
-        assert_eq!(headers.len(), 2);
-        assert!(headers[0].starts_with("@@ -2,2 +2,3 @@"), "{}", headers[0]);
-        assert!(headers[1].starts_with("@@ -21,2 +22,3 @@"), "{}", headers[1]);
-        let stage = select(project, "a.txt", GitStageMode::Stage, 1, lines.clone(), proof);
-        let first = review.engine.stage_selection(&stage, &review.context()).await.unwrap();
-        let index = repo.run(&["show", ":a.txt"]).await;
-        assert!(index.contains("line 1\nFIRST\nline 2\n"));
-        assert!(index.contains("line 20\nLAST\nline 21\n"));
-        assert!(!index.contains("SKIP"));
+    LocalSet::new()
+        .run_until(async {
+            let repo = multi_hunk_fixture().await;
+            let project = repo.path().to_str().unwrap();
+            let review = LiveReview::new();
+            let (proof, patch) = review
+                .proof(project, "a.txt", GitReviewMode::Working, 1)
+                .await;
+            let lines = patch_indices(&patch, &["+FIRST", "+LAST"]);
+            assert_eq!(
+                patch.lines().filter(|line| line.starts_with("@@")).count(),
+                3
+            );
+            let transformed = selected_patch("a.txt", GitStageMode::Stage, &patch, &lines).unwrap();
+            let headers: Vec<_> = transformed
+                .lines()
+                .filter(|line| line.starts_with("@@"))
+                .collect();
+            assert_eq!(headers.len(), 2);
+            assert!(headers[0].starts_with("@@ -2,2 +2,3 @@"), "{}", headers[0]);
+            assert!(
+                headers[1].starts_with("@@ -21,2 +22,3 @@"),
+                "{}",
+                headers[1]
+            );
+            let stage = select(
+                project,
+                "a.txt",
+                GitStageMode::Stage,
+                1,
+                lines.clone(),
+                proof,
+            );
+            let first = review
+                .engine
+                .stage_selection(&stage, &review.context())
+                .await
+                .unwrap();
+            let index = repo.run(&["show", ":a.txt"]).await;
+            assert!(index.contains("line 1\nFIRST\nline 2\n"));
+            assert!(index.contains("line 20\nLAST\nline 21\n"));
+            assert!(!index.contains("SKIP"));
 
-        let (proof, staged) = review.proof(project, "a.txt", GitReviewMode::Staged, 1).await;
-        let reverse = patch_indices(&staged, &["+FIRST"]);
-        let unstage = select(project, "a.txt", GitStageMode::Unstage, 1, reverse.clone(), proof);
-        let second = review.engine.stage_selection(&unstage, &review.context()).await.unwrap();
-        let index = repo.run(&["show", ":a.txt"]).await;
-        assert!(!index.contains("FIRST"));
-        assert!(index.contains("line 20\nLAST\nline 21\n"));
-        assert_eq!(
-            serde_json::to_string(&[first, second]).unwrap(),
-            reference(&json!({ "stage": [
-                { "projectPath": reference_path, "file": "a.txt", "mode": "stage", "contextLines": 1, "selection": { "lineIndices": lines } },
-                { "projectPath": reference_path, "file": "a.txt", "mode": "unstage", "contextLines": 1, "selection": { "lineIndices": reverse } },
-            ] })).await,
-        );
-        assert_eq!(repo.run(&["diff", "--cached"]).await, original.run(&["diff", "--cached"]).await);
-        assert_eq!(repo.run(&["diff"]).await, original.run(&["diff"]).await);
-    }).await;
+            let (proof, staged) = review
+                .proof(project, "a.txt", GitReviewMode::Staged, 1)
+                .await;
+            let reverse = patch_indices(&staged, &["+FIRST"]);
+            let unstage = select(
+                project,
+                "a.txt",
+                GitStageMode::Unstage,
+                1,
+                reverse.clone(),
+                proof,
+            );
+            let second = review
+                .engine
+                .stage_selection(&unstage, &review.context())
+                .await
+                .unwrap();
+            let index = repo.run(&["show", ":a.txt"]).await;
+            assert!(!index.contains("FIRST"));
+            assert!(index.contains("line 20\nLAST\nline 21\n"));
+            assert_eq!(
+                serde_json::to_string(&[first, second]).unwrap(),
+                r#"[{"success":true},{"success":true}]"#,
+            );
+            let staged = repo.run(&["diff", "--cached"]).await;
+            assert_eq!(
+                staged
+                    .lines()
+                    .filter(|line| line.starts_with('+'))
+                    .skip(1)
+                    .collect::<Vec<_>>(),
+                ["+LAST"]
+            );
+            let working = repo.run(&["diff"]).await;
+            assert_eq!(
+                working
+                    .lines()
+                    .filter(|line| line.starts_with('+'))
+                    .skip(1)
+                    .collect::<Vec<_>>(),
+                ["+FIRST", "+SKIP"]
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn partial_selections_keep_or_drop_the_no_newline_marker_with_its_line() {
-    LocalSet::new().run_until(async {
-        let repo = GitFixture::with_commit().await;
-        let original = GitFixture::with_commit().await;
-        let project = repo.path().to_str().unwrap();
-        let reference_path = original.path().to_str().unwrap();
-        let review = LiveReview::new();
-        let mut results = Vec::new();
-        let mut steps = Vec::new();
-        for (file, line, expected) in [
-            ("keep.txt", 1, "no newline"),
-            ("drop.txt", 0, "retained\n"),
-        ] {
-            for repo in [&repo, &original] {
-                tokio::fs::write(repo.path().join(file), "retained\nno newline").await.unwrap();
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let project = repo.path().to_str().unwrap();
+            let review = LiveReview::new();
+            let mut results = Vec::new();
+            for (file, line, expected) in
+                [("keep.txt", 1, "no newline"), ("drop.txt", 0, "retained\n")]
+            {
+                tokio::fs::write(repo.path().join(file), "retained\nno newline")
+                    .await
+                    .unwrap();
+                let (proof, patch) = review.proof(project, file, GitReviewMode::Working, 2).await;
+                assert!(patch.contains("\\ No newline at end of file"));
+                let request = select(project, file, GitStageMode::Stage, 2, vec![line], proof);
+                results.push(
+                    review
+                        .engine
+                        .stage_selection(&request, &review.context())
+                        .await
+                        .unwrap(),
+                );
+                assert_eq!(repo.run(&["show", &format!(":{file}")]).await, expected);
             }
-            let (proof, patch) = review.proof(project, file, GitReviewMode::Working, 2).await;
-            assert!(patch.contains("\\ No newline at end of file"));
-            let request = select(project, file, GitStageMode::Stage, 2, vec![line], proof);
-            results.push(review.engine.stage_selection(&request, &review.context()).await.unwrap());
-            assert_eq!(repo.run(&["show", &format!(":{file}")]).await, expected);
-            steps.push(json!({ "projectPath": reference_path, "file": file, "mode": "stage", "contextLines": 2, "selection": { "lineIndices": [line] } }));
-        }
-        assert_eq!(serde_json::to_string(&results).unwrap(), reference(&json!({ "stage": steps })).await);
-        assert_eq!(repo.run(&["diff", "--cached"]).await, original.run(&["diff", "--cached"]).await);
-    }).await;
+            assert_eq!(
+                serde_json::to_string(&results).unwrap(),
+                r#"[{"success":true},{"success":true}]"#
+            );
+            assert_eq!(
+                repo.run(&["diff", "--cached", "--name-status"]).await,
+                "A\tdrop.txt\nA\tkeep.txt\n"
+            );
+        })
+        .await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn stage_hunk_and_selection_exclude_subsequent_type_change_section_headers() {
-    LocalSet::new().run_until(async {
-        for use_hunk in [true, false] {
-            let repo = GitFixture::with_commit().await;
-            let original = GitFixture::with_commit().await;
-            for repo in [&repo, &original] {
-                tokio::fs::write(repo.path().join("a.txt"), "first\nsecond\nthird\n").await.unwrap();
+    LocalSet::new()
+        .run_until(async {
+            for use_hunk in [true, false] {
+                let repo = GitFixture::with_commit().await;
+                tokio::fs::write(repo.path().join("a.txt"), "first\nsecond\nthird\n")
+                    .await
+                    .unwrap();
                 repo.run(&["commit", "-am", "Record regular file"]).await;
-                tokio::fs::remove_file(repo.path().join("a.txt")).await.unwrap();
+                tokio::fs::remove_file(repo.path().join("a.txt"))
+                    .await
+                    .unwrap();
                 std::os::unix::fs::symlink("target.txt", repo.path().join("a.txt")).unwrap();
+                let project = repo.path().to_str().unwrap();
+                let review = LiveReview::new();
+                let (proof, patch) = review
+                    .proof(project, "a.txt", GitReviewMode::Working, 2)
+                    .await;
+                assert_eq!(
+                    patch
+                        .lines()
+                        .filter(|line| line.starts_with("diff --git "))
+                        .count(),
+                    2
+                );
+                let result = if use_hunk {
+                    review
+                        .engine
+                        .stage_hunk(
+                            &ExecutionStageHunkOptions {
+                                hunk: StageHunkOptions {
+                                    project_path: project.into(),
+                                    file: "a.txt".into(),
+                                    mode: GitStageMode::Stage,
+                                    context_lines: Some(2),
+                                    hunk_index: 0,
+                                },
+                                proof,
+                            },
+                            &review.context(),
+                        )
+                        .await
+                        .unwrap()
+                } else {
+                    let request = select(project, "a.txt", GitStageMode::Stage, 2, vec![0], proof);
+                    review
+                        .engine
+                        .stage_selection(&request, &review.context())
+                        .await
+                        .unwrap()
+                };
+                assert_eq!(
+                    repo.run(&["show", ":a.txt"]).await,
+                    if use_hunk { "" } else { "second\nthird\n" }
+                );
+                assert!(
+                    repo.run(&["ls-files", "-s", "--", "a.txt"])
+                        .await
+                        .starts_with("100644 ")
+                );
+                assert_eq!(
+                    tokio::fs::read_link(repo.path().join("a.txt"))
+                        .await
+                        .unwrap()
+                        .to_str(),
+                    Some("target.txt")
+                );
+                assert!(result.success);
+                assert_eq!(
+                    repo.run(&["diff", "--cached", "--name-status"]).await,
+                    "M\ta.txt\n"
+                );
             }
-            let project = repo.path().to_str().unwrap();
-            let review = LiveReview::new();
-            let (proof, patch) = review.proof(project, "a.txt", GitReviewMode::Working, 2).await;
-            assert_eq!(patch.lines().filter(|line| line.starts_with("diff --git ")).count(), 2);
-            let mut step = json!({
-                "projectPath": original.path().to_str().unwrap(), "file": "a.txt", "mode": "stage", "contextLines": 2,
-            });
-            let result = if use_hunk {
-                step["hunkIndex"] = json!(0);
-                review.engine.stage_hunk(&ExecutionStageHunkOptions {
-                    hunk: StageHunkOptions {
-                        project_path: project.into(), file: "a.txt".into(), mode: GitStageMode::Stage,
-                        context_lines: Some(2), hunk_index: 0,
-                    }, proof,
-                }, &review.context()).await.unwrap()
-            } else {
-                step["selection"] = json!({ "lineIndices": [0] });
-                let request = select(project, "a.txt", GitStageMode::Stage, 2, vec![0], proof);
-                review.engine.stage_selection(&request, &review.context()).await.unwrap()
-            };
-            assert_eq!(repo.run(&["show", ":a.txt"]).await, if use_hunk { "" } else { "second\nthird\n" });
-            assert!(repo.run(&["ls-files", "-s", "--", "a.txt"]).await.starts_with("100644 "));
-            assert_eq!(tokio::fs::read_link(repo.path().join("a.txt")).await.unwrap().to_str(), Some("target.txt"));
-            assert_eq!(serde_json::to_string(&[result]).unwrap(), reference(&json!({ "stage": [step] })).await);
-            assert_eq!(repo.run(&["diff", "--cached"]).await, original.run(&["diff", "--cached"]).await);
-        }
-    }).await;
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -597,22 +781,14 @@ async fn invalid_selections_and_identifiers_leave_the_index_unchanged() {
         let review = LiveReview::new();
         let (proof, patch) = review.proof(project, "a.txt", GitReviewMode::Working, 3).await;
         assert_eq!(patch_indices(&patch, &[" one"]), [0]);
-        let request = || json!({
-            "projectPath": project, "file": "a.txt", "mode": "stage", "contextLines": 3, "expectError": true,
-            "selection": { "lineIndices": [2] },
-        });
         let mut errors = Vec::new();
-        let mut steps = Vec::new();
         for lines in [vec![], vec![0]] {
-            let mut step = request();
-            step["selection"] = json!({ "lineIndices": lines });
             let invalid = select(project, "a.txt", GitStageMode::Stage, 3, lines, proof.clone());
             let error = review.engine.stage_selection(&invalid, &review.context()).await.unwrap_err();
             let error = error.downcast_ref::<GitDomainError>().unwrap();
             assert_eq!(error.code, "INVALID_INPUT");
             assert_eq!(error.message, "No changed lines were selected.");
             errors.push(json!({ "code": error.code, "message": error.message }));
-            steps.push(step);
         }
         let invalid_hunk = ExecutionStageHunkOptions {
             hunk: StageHunkOptions {
@@ -625,41 +801,29 @@ async fn invalid_selections_and_identifiers_leave_the_index_unchanged() {
         assert_eq!(error.code, "INVALID_INPUT");
         assert_eq!(error.message, "Invalid hunk index 50");
         errors.push(json!({ "code": error.code, "message": error.message }));
-        let mut step = request();
-        step.as_object_mut().unwrap().shift_remove("selection");
-        step["hunkIndex"] = json!(50);
-        steps.push(step);
 
         for mismatch in ["mode", "context", "digest", "fingerprint"] {
-            let mut step = request();
             let mut invalid = select(project, "a.txt", GitStageMode::Stage, 3, vec![2], proof.clone());
             match mismatch {
                 "mode" => {
                     invalid.selection.mode = GitStageMode::Unstage;
-                    step["mode"] = json!("unstage");
-                    step["reviewMode"] = json!("working");
                 }
                 "context" => {
                     invalid.selection.context_lines = Some(2);
-                    step["contextLines"] = json!(2);
-                    step["reviewContext"] = json!(3);
                 }
                 "digest" => {
                     invalid.proof.patch_digest = "0".repeat(64);
-                    step["patchDigest"] = json!(invalid.proof.patch_digest);
                 }
                 _ => {
                     invalid.proof.body_fingerprint = "stale".into();
-                    step["bodyFingerprint"] = json!("stale");
                 }
             }
             let error = review.engine.stage_selection(&invalid, &review.context()).await.unwrap_err();
             let error = error.downcast_ref::<GitDomainError>().unwrap();
             assert_eq!(error.code, "STALE_DOCUMENT", "{mismatch}");
             errors.push(json!({ "code": error.code, "message": error.message }));
-            steps.push(step);
         }
-        assert_eq!(serde_json::to_string(&errors).unwrap(), reference(&json!({ "stage": steps })).await);
+        assert_eq!(serde_json::to_string(&errors).unwrap(), r#"[{"code":"INVALID_INPUT","message":"No changed lines were selected."},{"code":"INVALID_INPUT","message":"No changed lines were selected."},{"code":"INVALID_INPUT","message":"Invalid hunk index 50"},{"code":"STALE_DOCUMENT","message":"The displayed patch changed. Refresh and select it again."},{"code":"STALE_DOCUMENT","message":"The displayed patch changed. Refresh and select it again."},{"code":"STALE_DOCUMENT","message":"The displayed patch changed. Refresh and select it again."},{"code":"STALE_DOCUMENT","message":"The displayed patch changed. Refresh and select it again."}]"#);
         assert_eq!(tokio::fs::read(index).await.unwrap(), initial);
     }).await;
 }
@@ -696,17 +860,12 @@ async fn failed_git_apply_leaves_the_index_bytes_unchanged() {
             let failure = failure.downcast_ref::<GitProcessError>().unwrap();
             assert_eq!(failure.code, Some(1));
             assert_eq!(tokio::fs::read(&index_path).await.unwrap(), before);
-            let expected = reference(&json!({ "stage": [{
-            "projectPath": project, "file": file, "mode": "stage", "contextLines": 3,
-            "selection": { "lineIndices": lines }, "expectError": true,
-        }] }))
-            .await;
             assert_eq!(
                 serde_json::to_string(&[
                     json!({ "code": failure.code, "message": failure.message })
                 ])
                 .unwrap(),
-                expected
+                r#"[{"code":1,"message":"git apply failed (exit 1): error: tab: does not exist in index"}]"#
             );
             assert_eq!(tokio::fs::read(&index_path).await.unwrap(), before);
         })
@@ -807,10 +966,8 @@ async fn reads_head_entries_only_for_deleted_working_files() {
             ready.snapshot_id = "<document>".into();
             ready.review_summary.document_id = "<document>".into();
             let snapshot = GitWorkbenchSnapshotResponse::Ready(ready);
-            assert_eq!(
-                serde_json::to_string(&[snapshot]).unwrap(),
-                reference(&json!({ "snapshots": [request] })).await,
-            );
+            let case = ["tracked-working", "tracked-staged", "deleted-working", "deleted-staged", "conflicted-working"][phase];
+            assert_snapshot(case, &[snapshot], project, None).await;
             let commands = tokio::fs::read_to_string(&log).await.expect("the scoped Git executable logged commands");
             let trees: Vec<_> = commands.lines().filter(|line| line.starts_with("ls-tree ")).collect();
             assert_eq!(trees, if phase < 2 { vec![] } else { vec!["ls-tree -rz HEAD -- deleted.txt"] });

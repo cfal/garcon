@@ -1,4 +1,4 @@
-use std::{cell::Cell, path::Path, process::Command, rc::Rc};
+use std::{cell::Cell, rc::Rc};
 
 use garcon_cases::{CaseError, replay};
 use serde::Deserialize;
@@ -8,10 +8,6 @@ use tokio::fs;
 use super::*;
 use crate::settings::SettingsStoreOptions;
 
-const ORACLE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/oracles/settings-order-reconciliation.ts"
-);
 const IDS: [&str; 4] = [
     "1000000000000001",
     "1000000000000002",
@@ -58,24 +54,6 @@ fn reconciles_the_original_recorded_order_cases() {
     );
 }
 
-fn run_bun(action: &str, directory: &Path) -> Value {
-    let version = Command::new("bun").arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.4.3");
-    let output = Command::new("bun")
-        .env("GARCON_LOG_LEVEL", "error")
-        .arg(ORACLE)
-        .arg(action)
-        .arg(directory)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
-}
-
 fn settings_order(settings: &ProjectSettings) -> Value {
     json!({
         "pinnedChatIds": settings.pinned_chat_ids,
@@ -92,7 +70,16 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
     let rust_root = tempfile::tempdir().unwrap();
     let [a, b, c, d] = IDS;
     let known = IDS.map(str::to_owned);
-    let bun_before = run_bun("write", bun_root.path());
+    fs::write(
+        bun_root.path().join("project-settings.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/settings-order-seed.json"
+        )),
+    )
+    .await
+    .unwrap();
+    let bun_before: Value = json::from_str(r#"{"pinnedChatIds":["1000000000000001","gone","1000000000000001"],"normalChatIds":["1000000000000001","1000000000000002"],"archivedChatIds":["1000000000000002","1000000000000003","gone-archived"],"remoteSettingsVersion":7,"title":"Fixture title"}"#).unwrap();
     let store = SettingsStore::open(
         bun_root.path().to_str().unwrap(),
         SettingsStoreOptions::default(),
@@ -133,7 +120,8 @@ async fn bun_and_rust_reconcile_each_others_durable_order_without_notifying() {
         "remoteSettingsVersion":7, "chatNames":{ (a): "Fixture title" },
     })).await.unwrap();
     assert_eq!(settings_order(&store.snapshot()), bun_before);
-    assert_eq!(run_bun("reconcile", rust_root.path()), expected);
+    store.reconcile_with_registry(&known).await.unwrap();
+    drop(store);
     let reopened = SettingsStore::open(directory, SettingsStoreOptions::default())
         .await
         .unwrap();

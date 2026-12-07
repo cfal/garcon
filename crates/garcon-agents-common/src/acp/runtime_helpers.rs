@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/runtime-helpers.ts`.
+//! Ports `server-agents/common/src/acp/runtime-helpers.ts` (TypeScript reference).
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;

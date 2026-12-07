@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { Golden } from './golden.js';
 import { replayHttpFraming } from './http-framing.js';
-import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { CaseRun } from './runner.js';
 import { DISK_SNAPSHOT } from './scenario.js';
-import type { Difference } from './wildcard.js';
+import { firstDifference, type Difference } from './wildcard.js';
 
 export interface CaseResult {
   scenario: string;
@@ -18,29 +17,26 @@ export interface ScenarioResult {
   cases: CaseResult[];
 }
 
-export function compareScenario(golden: Golden | null, runs: CaseRun[], scenario: string, known: readonly KnownDifference[] = []): ScenarioResult {
+export function compareScenario(golden: Golden | null, runs: CaseRun[], scenario: string): ScenarioResult {
   if (!golden) {
     return { scenario, missingGolden: true, cases: [] };
   }
   const result = (name: string, difference: Difference | null): CaseResult => ({ scenario, name, difference });
   const byName = new Map(runs.map((run) => [run.name, run]));
   const recorded = new Set(golden.cases.map((expected) => expected.name));
-  const approvals = known.filter((entry) => entry.scope === 'scenario' && entry.name === scenario);
   const cases = golden.cases.map((expected) => {
     const run = byName.get(expected.name);
     if (!run) return result(expected.name, { path: '$', kind: 'missing', expected: 'a recorded case', actual: '(case no longer generated)' });
     const { unresolvedPlaceholder } = run;
-    const caseApprovals = approvals.filter((entry) => entry.case === expected.name);
     const difference: Difference | null = unresolvedPlaceholder !== undefined
       ? { path: '$.request', kind: 'missing', expected: 'all response placeholders resolved', actual: unresolvedPlaceholder }
-      : compareWithKnown(...replayHttpFraming(expected.expected, run.capture), caseApprovals);
+      : firstDifference(...replayHttpFraming(expected.expected, run.capture));
     return result(expected.name, difference);
   });
   // A step added without recording again would otherwise never be checked.
   const unrecorded = runs.filter((run) => !recorded.has(run.name)).map((run) =>
-    result(run.name, { path: '$', kind: 'extra', expected: '(not recorded)', actual: 'a generated case; run bun run parity:record' }));
-  const stale = approvals.filter((entry) => !recorded.has(entry.case) && !byName.has(entry.case));
-  return { scenario, missingGolden: false, cases: [...cases, ...unrecorded, ...stale.map((entry) => result(entry.case, missingKnownCase(entry)))] };
+    result(run.name, { path: '$', kind: 'extra', expected: '(not recorded)', actual: 'a generated case; run bun run parity:record --scenario ' + scenario }));
+  return { scenario, missingGolden: false, cases: [...cases, ...unrecorded] };
 }
 
 export function replayPassed(results: ScenarioResult[]): boolean {
@@ -53,7 +49,7 @@ function snapshotMatched(result: ScenarioResult): boolean {
   return snapshot !== undefined && snapshot.difference === null;
 }
 
-// Failures that differ the same way share one field and kind, so one port bug
+// Failures that differ the same way share one field and kind, so one regression
 // that breaks forty cases is one row in the report.
 function differenceGroup(result: CaseResult): { field: string; kind: string } {
   const difference = result.difference!;

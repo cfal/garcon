@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/session-identity-plugin.ts`
+//! Ports `server-agents/opencode/src/agents/opencode/session-identity-plugin.ts` (TypeScript reference)
 //! and the pre-main module that prepares the plugin for a compiled build.
 
 use std::error::Error;

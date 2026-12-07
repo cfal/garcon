@@ -3,8 +3,8 @@ import { expect, test } from 'bun:test';
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CodexAppServerClient, CodexAppServerRpcError } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
-import { shellQuote } from '../../../legacy/cli/shell-quote.js';
+import { CodexAppServerProbe, CodexAppServerRpcError } from '../../support/codex-app-server-probe.js';
+import { shellQuote } from '../../support/shell-quote.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -36,7 +36,7 @@ async function observe<T>(name: string, sample: () => Promise<T | undefined>): P
 
 async function raceProjectors(
   frame: ForkFrame,
-  readers: readonly { client: CodexAppServerClient; trace: string }[],
+  readers: readonly { client: CodexAppServerProbe; trace: string }[],
   databasePath: string,
   threadId: string,
   rollout: string,
@@ -128,9 +128,9 @@ for (const fork of [
           const trace = join(fixture.dirs.root, `codex-reader-${index}.strace`);
           return {
             trace,
-            client: new CodexAppServerClient({
+            client: new CodexAppServerProbe({
               env: { ...env.serverEnvironment, HOME: dirname(codexHome), CODEX_HOME: codexHome },
-              resolveCommand: async () => CODEX_BINARY,
+              command: CODEX_BINARY,
               spawn: (command, args, options) => Bun.spawn({
                 cmd: [strace, '-qq', '-f', '--kill-on-exit', '-yy', '-e', 'trace=fcntl', '-o', trace, command, ...args],
                 env: options.env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',

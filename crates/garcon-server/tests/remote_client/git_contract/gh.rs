@@ -56,7 +56,7 @@ async fn configure(fixture: &Fixture) {
         .args(["-m", "755"])
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../legacy/server/remote/__tests__/fixtures/fake-gh.js"
+            "/tests/fixtures/fake-gh.js"
         ))
         .arg(bin.join("gh"))
         .output()

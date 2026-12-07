@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/worktree-admin.ts`.
+//! Ports `server/runtime/git/worktree-admin.ts` (TypeScript reference).
 
 use std::fs::Metadata;
 use std::io::{self, ErrorKind};

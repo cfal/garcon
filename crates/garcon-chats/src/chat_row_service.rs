@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/chat-row-service.ts`.
-
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{

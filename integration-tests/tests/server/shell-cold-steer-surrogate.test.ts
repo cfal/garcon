@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentRunFailedMessage, AgentRunFinishedMessage } from '../../../contract/ws-events.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withTimeout } from '../../support/deferred.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
@@ -42,7 +42,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
               restart.then(() => { throw new Error('Executor reconnected before the steer'); }),
             ]), 10_000, () => 'The replacement controller did not report listener readiness');
             observer = await GarconTestClient.connect(baseUrl, {
-              authToken, executorId: client.executorId, traceAfterControllerRestart: true,
+              authToken, executorId: client.executorId,
             });
             cursor = observer.markEvents();
             const queued = await observer.steer({

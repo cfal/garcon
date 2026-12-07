@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use garcon_contract::file_contracts::{
     CanonicalFileIdentity, DirectoryEntry, FileRevisionResponse, FileTreeResponse, SaveTextResponse,
 };
@@ -26,19 +24,7 @@ fn round_trip_parsed<T: Serialize>(wire: &str, parse: impl FnOnce(&Value) -> Opt
 
 #[test]
 fn resource_and_service_dtos_round_trip_bun_json() {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/service-wire-fixtures.ts"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let fixtures = String::from_utf8(output.stdout).unwrap();
+    let fixtures = include_str!("../fixtures/service-wire.jsonl");
     let lines: Vec<_> = fixtures.lines().collect();
     assert_eq!(lines.len(), 24);
     let scope = round_trip::<AgentResourceScope>(lines[0]);

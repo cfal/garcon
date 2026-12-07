@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/acp/__tests__/transport.test.ts`.
+//! Ports `server-agents/common/src/acp/__tests__/transport.test.ts` (TypeScript reference).
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -886,20 +886,10 @@ setInterval(() => {}, 10000);
     }
 
     pub(super) async fn matches_the_originals_json_rpc_wire_bytes() {
-        let mut original = tokio::process::Command::new("bun");
-        original
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/acp-transport-wire.ts"
-            ))
-            .kill_on_drop(true);
-        let original = within(original.output()).await.unwrap();
-        assert!(
-            original.status.success(),
-            "{}",
-            String::from_utf8_lossy(&original.stderr)
-        );
-        let expected: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
+        let expected: Value = garcon_js::json::parse(include_str!(
+            "../../../tests/fixtures/acp-transport-wire.json"
+        ))
+        .unwrap();
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 1000.0);
         let stderr = Rc::new(RefCell::new(Vec::new()));

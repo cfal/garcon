@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/tool-use-converter.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/tool-use-converter.ts` (TypeScript reference).
 
 use std::{collections::HashSet, sync::LazyLock};
 

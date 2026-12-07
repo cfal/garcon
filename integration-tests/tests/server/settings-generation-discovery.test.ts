@@ -2,13 +2,11 @@ import { expect, test } from 'bun:test';
 import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CLI_SERVER_INSTANCE_HEADER } from '../../../contract/server-runtime.js';
 import { normalizeEffectiveGenerationSettingsResponse, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
-import { cliConfigDir, cliImplementation } from '../../support/cli-fixture.js';
+import { cliConfigDir } from '../../support/cli-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -41,24 +39,11 @@ test('serves the effective generation projection only to the browser', async () 
     await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
     for (const role of ['controller', 'executor'] as const) {
       const configDir = cliConfigDir(fixture, role);
-      if (cliImplementation(role) === 'rust') {
-        const denied = await invokeCliProbe<{ status: number; body: unknown }>(
-          configDir, role, 'unlisted-effective-generation', { body: '' },
-        );
-        if (role === 'controller') expect(denied).toEqual({ status: 404, body: null });
-        else expect(denied).toMatchObject({ status: 403, body: { errorCode: 'CLI_ACCESS_DENIED' } });
-      } else {
-        const connection = await discoverRuntime({ configDir, runtime: role });
-        const response = await fetch(connection.baseUrl + path, {
-          headers: {
-            Authorization: `Bearer ${connection.localCapability}`,
-            [CLI_SERVER_INSTANCE_HEADER]: connection.instanceId,
-          },
-        });
-        const body = await response.json();
-        expect(response.status).toBe(403);
-        expect(body).toMatchObject({ errorCode: 'CLI_ACCESS_DENIED' });
-      }
+      const denied = await invokeCliProbe<{ status: number; body: unknown }>(
+        configDir, role, 'unlisted-effective-generation', { body: '' },
+      );
+      if (role === 'controller') expect(denied).toEqual({ status: 404, body: null });
+      else expect(denied).toMatchObject({ status: 403, body: { errorCode: 'CLI_ACCESS_DENIED' } });
     }
   }, {
     executionBackend: 'remote-executor-dials',

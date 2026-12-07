@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/git/run.ts`.
+//! Ports `server/runtime/git/run.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

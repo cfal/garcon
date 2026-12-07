@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/__tests__/operation-routing.test.js`.
+//! Ports `server-agents/opencode/src/agents/opencode/__tests__/operation-routing.test.js` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},

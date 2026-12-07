@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/page-codec.ts`.
-
 use std::{
     fs::File,
     io::{self, Read},

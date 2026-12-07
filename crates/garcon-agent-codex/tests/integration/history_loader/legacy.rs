@@ -123,20 +123,6 @@ async fn legacy_history_matches_bun_in_rollout_order_and_fails_closed_for_invali
             .await
             .unwrap();
     }
-    let oracle = tokio::process::Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/history-loader.ts"
-        ))
-        .arg(directory.path())
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        oracle.status.success(),
-        "{}",
-        String::from_utf8_lossy(&oracle.stderr)
-    );
 
     let mut output = Vec::new();
     for (name, strict) in [
@@ -167,5 +153,8 @@ async fn legacy_history_matches_bun_in_rollout_order_and_fails_closed_for_invali
         };
         output.push(value);
     }
-    assert_eq!(serde_json::to_vec(&output).unwrap(), oracle.stdout);
+    assert_eq!(
+        serde_json::to_string(&output).unwrap(),
+        include_str!("../../fixtures/legacy-history.json").trim_end()
+    );
 }

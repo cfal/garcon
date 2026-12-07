@@ -287,8 +287,8 @@ Dispatch is concurrent and asynchronous. A start or catalog request can require 
 
 ## Forwarding Allowlist
 
-`CLI_OPERATIONS` in `legacy/server/remote/transport/cli-protocol.ts` is the authoritative
-method/path registry. `legacy/server/remote/transport/__tests__/cli-allowlist.test.ts`
+`CLI_OPERATIONS` in `crates/garcon-link/src/cli_protocol.rs` is the authoritative
+method/path registry. `crates/garcon-server/tests/remote_client/cli_allowlist.rs`
 checks it against the HTTP operations emitted by the client. Every entry declares
 its lane, mutation semantics, deadline, and management permission. Additions
 require explicit contract and authorization tests; a route prefix never grants

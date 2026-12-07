@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/opencode.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/opencode.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},

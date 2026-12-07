@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/prepared-store.ts`.
-
 use std::cell::RefCell;
 
 use garcon_contract::executors::{ExecutorId, effective_executor_id};

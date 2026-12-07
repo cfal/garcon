@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/shared/attachment-files.ts`.
+//! Ports `server-agents/common/src/shared/attachment-files.ts` (TypeScript reference).
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;

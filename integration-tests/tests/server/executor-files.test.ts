@@ -5,7 +5,7 @@ import type { DirectoryEntry, ReadTextResponse, SaveTextResponse, FileIdentityRe
 import { MAX_FILE_VIEW_BYTES } from '../../../contract/file-contracts.js';
 import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { descriptorPathsDirectory } from '../../../legacy/server/runtime/files/directory-creation.js';
+import { descriptorPathsDirectory } from '../../support/filesystem-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {

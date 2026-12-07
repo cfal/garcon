@@ -2,7 +2,6 @@ mod service;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::rc::Rc;
 
 use garcon_cases::{CaseError, replay, round_tripped};
@@ -17,7 +16,6 @@ use garcon_contract::git_result_validation::validate_git_result;
 use garcon_js::Number;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::task::LocalSet;
 
@@ -216,8 +214,6 @@ async fn bounds_individual_encoded_bodies_without_shrinking_the_document_budget(
         .await;
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct Registration<'a> {
     project_path: &'a str,
     source_cache_key: &'a str,
@@ -244,37 +240,6 @@ impl Registration<'_> {
             })
             .unwrap()
     }
-}
-
-async fn bun_review_bodies(registration: &Registration<'_>, requests: &[Value]) -> String {
-    let mut child = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/git-review-bodies.ts"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(
-            &serde_json::to_vec(&json!({ "registration": registration, "requests": requests }))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let result = child.wait_with_output().await.unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout).unwrap().trim_end().into()
 }
 
 #[tokio::test]
@@ -344,7 +309,13 @@ async fn loads_multiple_revision_files_with_one_git_diff_process() {
         }
         assert_eq!(
             serde_json::to_string(&Compared { results, diffs }).unwrap(),
-            bun_review_bodies(&registration, &requests).await,
+            include_str!("../../tests/fixtures/revision-review-bodies.json")
+                .trim_end()
+                .replace(
+                    "<root>/missing.txt",
+                    serde_json::to_string(&repo.path().join("missing.txt")).unwrap().trim_matches('"'),
+                )
+                .replace("<root>", serde_json::to_string(path).unwrap().trim_matches('"')),
         );
     }).await;
 }

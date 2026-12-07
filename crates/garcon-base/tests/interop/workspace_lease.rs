@@ -1,23 +1,66 @@
-use std::path::Path;
+use std::{io::Write, path::Path, process::Stdio, time::Duration};
 
 use garcon_base::workspace_lease::{
-    AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME, WorkspaceLeaseOptions, acquire_workspace_lease,
+    AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME, WorkspaceInUseError, WorkspaceLeaseOptions,
+    acquire_workspace_lease,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
 use tokio::task::LocalSet;
 
-fn original(mode: &str, path: &Path) -> Command {
-    let mut command = Command::new("bun");
-    command
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/workspace_lease_oracle.ts"
-        ))
-        .arg(mode)
-        .arg(path)
-        .kill_on_drop(true);
-    command
+const CHILD_WORKSPACE: &str = "GARCON_WORKSPACE_LEASE_TEST_CHILD";
+
+async fn hold_in_child(path: &Path) -> Child {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "workspace_lease::workspace_lease_child",
+            "--nocapture",
+        ])
+        .env(CHILD_WORKSPACE, path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let mut line = String::new();
+            assert_ne!(
+                stdout.read_line(&mut line).await.unwrap(),
+                0,
+                "child never acquired the lease"
+            );
+            if line.trim_end() == "acquired" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    child.stdout = Some(stdout.into_inner());
+    child
+}
+
+#[tokio::test]
+async fn workspace_lease_child() {
+    let Some(path) = std::env::var_os(CHILD_WORKSPACE) else {
+        return;
+    };
+    LocalSet::new()
+        .run_until(async {
+            let lease = acquire_workspace_lease(Path::new(&path), options())
+                .await
+                .unwrap();
+            println!("acquired");
+            std::io::stdout().flush().unwrap();
+            let mut signal = [0];
+            tokio::io::stdin().read_exact(&mut signal).await.unwrap();
+            assert_eq!(signal, [b'r']);
+            lease.release().await.unwrap();
+        })
+        .await;
 }
 
 fn options() -> WorkspaceLeaseOptions {
@@ -56,16 +99,7 @@ async fn recovers_a_stale_lease_after_the_owning_process_is_killed() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().join("workspace");
-            let mut child = original("hold", &workspace)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut stdout = BufReader::new(child.stdout.take().unwrap());
-            let mut ready = String::new();
-            stdout.read_line(&mut ready).await.unwrap();
-            assert_eq!(ready.trim_end(), "acquired");
-
+            let mut child = hold_in_child(&workspace).await;
             child.kill().await.unwrap();
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             assert!(lock.is_dir());
@@ -89,29 +123,16 @@ async fn rejects_a_second_owner_and_allows_acquisition_after_release() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().join("workspace");
-            let mut child = original("hold", &workspace)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut stdout = BufReader::new(child.stdout.take().unwrap());
-            let mut ready = String::new();
-            tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                stdout.read_line(&mut ready),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            assert_eq!(ready.trim_end(), "acquired");
+            let mut child = hold_in_child(&workspace).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             assert!(lock.is_dir());
             assert_eq!(std::fs::read_dir(&lock).unwrap().count(), 0);
             let Err(AcquireWorkspaceLeaseError::InUse(error)) =
                 acquire_workspace_lease(&workspace, options()).await
             else {
-                panic!("Original lease did not exclude Rust");
+                panic!("Child lease did not exclude the parent");
             };
+            assert_eq!(WorkspaceInUseError::CODE, "WORKSPACE_IN_USE");
             assert_eq!(error.workspace_dir, workspace.canonicalize().unwrap());
             assert!(
                 error
@@ -119,9 +140,15 @@ async fn rejects_a_second_owner_and_allows_acquisition_after_release() {
                     .ends_with("Lock file is already being held")
             );
             let mut stdin = child.stdin.take().unwrap();
-            stdin.write_all(b"release\n").await.unwrap();
+            stdin.write_all(b"r").await.unwrap();
             drop(stdin);
-            assert!(child.wait().await.unwrap().success());
+            assert!(
+                tokio::time::timeout(Duration::from_secs(10), child.wait())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .success()
+            );
             assert!(!lock.exists());
             let acquired = acquire_workspace_lease(&workspace, options())
                 .await
@@ -150,31 +177,17 @@ async fn canonicalizes_symlinked_workspace_paths() {
             #[cfg(not(unix))]
             let alias = workspace.clone();
             assert!(workspace.join(WORKSPACE_LOCK_NAME).is_dir());
-            assert!(matches!(
-                acquire_workspace_lease(&alias, options()).await,
-                Err(AcquireWorkspaceLeaseError::InUse(_))
-            ));
-            let output = original("try", &alias).output().await.unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout).trim_end(),
-                "WORKSPACE_IN_USE"
-            );
+            let Err(AcquireWorkspaceLeaseError::InUse(error)) =
+                acquire_workspace_lease(&alias, options()).await
+            else {
+                panic!("Alias acquired the same workspace twice");
+            };
+            assert_eq!(error.workspace_dir, workspace.canonicalize().unwrap());
             lease.release().await.unwrap();
-            let output = original("try", &alias).output().await.unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout).trim_end(),
-                "acquired"
-            );
+            let alias_lease = acquire_workspace_lease(&alias, options()).await.unwrap();
+            assert!(workspace.join(WORKSPACE_LOCK_NAME).is_dir());
+            alias_lease.release().await.unwrap();
+            assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
         })
         .await;
 }

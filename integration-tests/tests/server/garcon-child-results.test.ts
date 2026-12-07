@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AgentChildOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
 import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
-import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/chats/registry-contracts.js';
+import type { ChatRegistrySnapshot } from '../../support/persisted-chat.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 

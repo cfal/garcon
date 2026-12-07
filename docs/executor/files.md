@@ -32,14 +32,14 @@ The limits below describe the supported protocol.
 
 | Area | Current behavior |
 | --- | --- |
-| [ExecutionRuntimeApi](../../legacy/server-agents/interface/src/contracts/execution-runtime.ts) | Local and remote executors expose the typed `getFilesService()` and advertise file support. |
-| [File routes](../../legacy/server/controller/routes/files.ts) | Resolve executor-qualified targets and route browsing, identity, revisions, reads, text saves, and directory creation through the selected service. |
+| [ExecutionRuntimeApi](../../crates/garcon-interface/src/execution_runtime.rs) | Local and remote executors expose the typed `get_files_service()` and advertise file support. |
+| [File routes](../../crates/garcon-http/src/routes/files.rs) | Resolve executor-qualified targets and route browsing, identity, revisions, reads, text saves, and directory creation through the selected service. |
 | [File contracts](../../contract/file-contracts.ts) | Define executor-qualified canonical root/relative-path identity, opaque revisions, conflict policy, tree responses, and a 4 MiB content limit. |
-| [Revision operations](../../legacy/server/runtime/files/file-revision.ts) | Read bytes with before/after revision checks on an opened handle. Revisions derive from filesystem metadata, not a content hash. |
+| [Revision operations](../../crates/garcon-runtime/src/files/file_revision.rs) | Read bytes with before/after revision checks on an opened handle. Revisions derive from filesystem metadata, not a content hash. |
 | Directory creation | Creates one named child of an existing directory inside the executor's project base. Never creates intermediate directories or replaces an existing entry. |
 | Text saves | Serialize Garcon writes using a file lock, re-resolve the target, compare the expected revision, and return a revision from the opened write handle. The current implementation truncates/writes in place; it is not an atomic rename. |
 | [Browser file sessions](../../web/src/lib/files/sessions/file-session-registry.svelte.ts) | Own executor-qualified live documents, views, and save/conflict handling. |
-| [Executor RPC](../../legacy/server/remote/transport/rpc-protocol.ts) | Already carries executor-level methods such as project inspection alongside provider calls. A second generic RPC framework is unnecessary. |
+| [Executor RPC](../../crates/garcon-link/src/rpc_protocol.rs) | Already carries executor-level methods such as project inspection alongside provider calls. A second generic RPC framework is unnecessary. |
 
 Local and remote use the same executor-service implementation and editor behavior, without parallel route implementations.
 

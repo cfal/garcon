@@ -1,5 +1,3 @@
-use std::{path::Path, process::Command};
-
 use garcon_js::{Number, json::from_slice};
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_stored_ledger_row, encode_ledger_draft},
@@ -7,36 +5,8 @@ use garcon_ledger::{
 };
 use rusqlite::{Connection, params};
 
-fn bun(operation: &str, root: &Path) -> Vec<u8> {
-    let output = Command::new("bun")
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/codec_store_oracle.ts"
-        ))
-        .arg(operation)
-        .arg(root)
-        .output()
-        .expect("start Bun store oracle");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .as_bytes()
-        .to_owned()
-}
-
-#[test]
-fn tlv5_perm_03_store_reopen_01_durable_incarnation_round_trips_through_bun() {
-    let root = tempfile::tempdir().unwrap();
-    let expected = bun("write", root.path());
-    let database_path = root.path().join("synthetic-chat").join("ledger.sqlite");
-    let database = Connection::open(&database_path).unwrap();
-    assert_eq!(rusqlite::version(), "3.54.1");
-    let stored = database
+fn stored_rows(database: &Connection) -> Vec<StoredLedgerRow> {
+    database
         .prepare("SELECT view_id, ordinal, kind, at, client_message_id, payload_json FROM transcript_rows ORDER BY ordinal")
         .unwrap()
         .query_map([], |row| {
@@ -51,9 +21,31 @@ fn tlv5_perm_03_store_reopen_01_durable_incarnation_round_trips_through_bun() {
         })
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
+#[test]
+fn tlv5_perm_03_store_reopen_01_durable_incarnation_round_trips_through_bun() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("synthetic-chat");
+    std::fs::create_dir(&directory).unwrap();
+    let database_path = directory.join("ledger.sqlite");
+    let database = Connection::open(&database_path).unwrap();
+    database
+        .execute_batch(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/permission-rows-v3.sql"
+        )))
         .unwrap();
+    let stored = stored_rows(&database);
+    let expected = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/codec_store_oracle-write.json"
+    ))
+    .trim_end()
+    .as_bytes();
     assert_eq!(stored.len(), 3);
-    let mut decoded = stored
+    let decoded = stored
         .iter()
         .map(decode_stored_ledger_row)
         .collect::<Result<Vec<_>, _>>()
@@ -106,10 +98,19 @@ fn tlv5_perm_03_store_reopen_01_durable_incarnation_round_trips_through_bun() {
             encoded.client_message_id, garcon_js::json::stringify(&value)],
     ).unwrap();
     database.close().unwrap();
-    decoded.push(new_row);
+    let database = Connection::open(database_path).unwrap();
+    let reopened = stored_rows(&database)
+        .iter()
+        .map(decode_stored_ledger_row)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
     assert_eq!(
-        bun("read", root.path()),
-        serde_json::to_vec(&decoded).unwrap(),
-        "Rust codec to Bun store"
+        serde_json::to_vec(&reopened).unwrap(),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/codec-store-reopen.json"
+        ))
+        .trim_end()
+        .as_bytes()
     );
 }

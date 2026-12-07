@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/snippets/service.ts`.
-
 use std::{future::Future, pin::Pin, rc::Rc};
 
 use garcon_contract::{

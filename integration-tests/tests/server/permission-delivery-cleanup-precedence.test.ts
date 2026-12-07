@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import type { ChatActivityUpdatedMessage, ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

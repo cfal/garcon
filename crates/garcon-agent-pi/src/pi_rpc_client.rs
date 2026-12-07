@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/pi/src/agents/pi/pi-rpc-client.ts`.
+//! Ports `server-agents/pi/src/agents/pi/pi-rpc-client.ts` (TypeScript reference).
 
 #[cfg(test)]
 mod tests;

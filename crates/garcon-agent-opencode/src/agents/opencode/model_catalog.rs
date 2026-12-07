@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/opencode/src/agents/opencode/model-catalog.ts`.
+//! Ports `server-agents/opencode/src/agents/opencode/model-catalog.ts` (TypeScript reference).
 
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_js::{

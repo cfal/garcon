@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
+import { CodexAppServerProbe } from '../../support/codex-app-server-probe.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { isolatedEnvironment } from '../../support/garcon-process.js';
@@ -116,8 +116,8 @@ test.each([
       const nativeEnv = isolatedEnvironment(fixture.executionDirs.home, {
         ...environment.serverEnvironment, CODEX_HOME: join(fixture.executionDirs.home, '.codex'),
       });
-      const codex = new CodexAppServerClient({
-        resolveCommand: async () => environment.serverEnvironment.GARCON_CODEX_CLI!,
+      const codex = new CodexAppServerProbe({
+        command: environment.serverEnvironment.GARCON_CODEX_CLI!,
         spawn: (command, args) => Bun.spawn([command, ...args], {
           env: nativeEnv, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
         }),

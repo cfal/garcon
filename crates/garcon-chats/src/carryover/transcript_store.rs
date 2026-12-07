@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/transcript-store.ts`.
-
 use std::{
     cell::RefCell,
     error::Error,

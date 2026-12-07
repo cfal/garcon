@@ -4,11 +4,8 @@
 // persisted registry, and that the continuation actually receives the archived
 // history as its carried context.
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { ChatLineage } from '../../../contract/chat-parentage.js';
 import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
-import { CURRENT_WORKSPACE_VERSION } from '../../../legacy/server/controller/migrations/index.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -139,49 +136,6 @@ describe('self handoff', () => {
       expect(replay.chat.title).toBe('Topic (2)');
       expect(nested.chat.title).toBe('Topic (2) (1)');
       expect(replacement.chat.title).toBe('Topic (1)');
-    });
-  }, 60_000);
-
-  test.skipIf((process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust')('migrates legacy fork counters from a version 7 workspace', async () => {
-    await withIntegrationFixture('self-handoff-legacy-counters', async (fixture) => {
-      const { sourceChatId, second, nested, replacement } = await exerciseHandoffNames(fixture);
-      const registryPath = join(fixture.dirs.workspace, 'chats.json');
-      let beforeMigration: unknown;
-      await fixture.restartGarcon({
-        beforeStart: async () => {
-          const registry = JSON.parse(await readFile(registryPath, 'utf8')) as {
-            version: number;
-            sessions: Record<string, Record<string, unknown> & { lineage: ChatLineage | null; parentChatId: string | null }>;
-          };
-          beforeMigration = structuredClone(registry);
-          registry.version = 5;
-          for (const [chatId, entry] of Object.entries(registry.sessions)) {
-            expect(entry).not.toHaveProperty('nextForkOrdinal');
-            const { lineage, parentChatId, ...rest } = entry;
-            let parentChat = null;
-            if (lineage) {
-              parentChat = {
-                chatId: lineage.sourceChatId, relation: lineage.kind,
-                transcriptViewId: lineage.transcriptViewId, ordinal: lineage.ordinal,
-              };
-            } else if (parentChatId !== null) {
-              parentChat = { chatId: parentChatId, relation: 'delegation' };
-            }
-            Object.assign(registry.sessions, { [chatId]: { ...rest, parentChat, nextForkOrdinal: 42 } });
-          }
-          await writeFile(registryPath, JSON.stringify(registry));
-          await writeFile(join(fixture.dirs.workspace, 'workspace-version.json'), JSON.stringify({ version: 7 }));
-        },
-      });
-
-      expect(JSON.parse(await readFile(registryPath, 'utf8'))).toEqual(beforeMigration);
-      expect(JSON.parse(await readFile(join(fixture.dirs.workspace, 'workspace-version.json'), 'utf8')))
-        .toEqual({ version: CURRENT_WORKSPACE_VERSION });
-      const chats = (await fixture.client.listChats()).sessions;
-      expect(chats.find((chat) => chat.id === sourceChatId)?.title).toBe('Topic');
-      expect(chats.find((chat) => chat.id === second.chat.id)?.title).toBe('Topic (2)');
-      expect(chats.find((chat) => chat.id === replacement.chat.id)?.title).toBe('Topic (1)');
-      expect(chats.find((chat) => chat.id === nested.chat.id)?.title).toBe('Topic (2) (1)');
     });
   }, 60_000);
 

@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/execution/producer-adapter.ts`.
+//! Ports `server-agents/common/src/execution/producer-adapter.ts` (TypeScript reference).
 
 use std::{
     cell::{Cell, RefCell},

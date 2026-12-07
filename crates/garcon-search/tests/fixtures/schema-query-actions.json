@@ -1,0 +1,50 @@
+[
+  {
+    "kind": "build",
+    "chatId": "literal",
+    "transcriptViewId": "literal-view",
+    "targetThrough": 3,
+    "expectedAfterOrdinal": 0,
+    "mode": "replace",
+    "advanceTo": 3,
+    "rows": [
+      {
+        "ordinal": 1,
+        "role": "tool",
+        "body": "731 decoy synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context synthetic context #731.\u0085then\ufeffmore \ud83d\udc69\u200d\ud83d\udcbb",
+        "timestamp": null
+      },
+      {
+        "ordinal": 2,
+        "role": "user",
+        "body": "abc-123 checked\u00a0CAF\u00c9",
+        "timestamp": "2026-01-01T00:00:00.000Z"
+      },
+      {
+        "ordinal": 3,
+        "role": "system",
+        "body": "quartz remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable remarkable marker",
+        "timestamp": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "finish": true
+  },
+  {
+    "kind": "build",
+    "chatId": "noise",
+    "transcriptViewId": "noise-view",
+    "targetThrough": 1,
+    "expectedAfterOrdinal": 0,
+    "mode": "replace",
+    "advanceTo": 1,
+    "rows": [
+      {
+        "ordinal": 1,
+        "role": "assistant",
+        "body": "731 synthetic without hash ABC 123 marker",
+        "timestamp": null
+      }
+    ],
+    "finish": true
+  }
+]

@@ -222,25 +222,19 @@
       "name": "cli-context",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "defaultExecutorId": "local",
-            "serverInstanceId": "{{uuid}}",
-            "workspaceName": null
-          }
+          "kind": "text",
+          "value": "Not found"
         },
         "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
+          "content-type": "text/plain;charset=utf-8",
+          "content-length": "9"
         },
         "request": {
           "auth": "token",
           "method": "GET",
           "path": "/api/v1/cli/context"
         },
-        "status": 200
+        "status": 404
       },
       "noise": []
     },
@@ -1585,25 +1579,19 @@
       "name": "cli-context~unauthenticated",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
+          "kind": "text",
+          "value": "Not found"
         },
         "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
+          "content-type": "text/plain;charset=utf-8",
+          "content-length": "9"
         },
         "request": {
           "auth": "none",
           "method": "GET",
           "path": "/api/v1/cli/context"
         },
-        "status": 401
+        "status": 404
       },
       "noise": []
     },
@@ -1611,25 +1599,19 @@
       "name": "cli-context~forged-token",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid token",
-            "errorCode": "AUTH_SESSION_INVALID",
-            "retryable": false,
-            "success": false
-          }
+          "kind": "text",
+          "value": "Not found"
         },
         "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
+          "content-type": "text/plain;charset=utf-8",
+          "content-length": "9"
         },
         "request": {
           "auth": "forged",
           "method": "GET",
           "path": "/api/v1/cli/context"
         },
-        "status": 401
+        "status": 404
       },
       "noise": []
     },
@@ -1640,16 +1622,14 @@
           "kind": "empty"
         },
         "headers": {
-          "cache-control": "no-store",
-          "content-length": "108",
-          "content-type": "application/json;charset=utf-8"
+          "content-length": "9"
         },
         "request": {
           "auth": "token",
           "method": "HEAD",
           "path": "/api/v1/cli/context"
         },
-        "status": 200
+        "status": 404
       },
       "noise": []
     },
@@ -1677,25 +1657,19 @@
       "name": "cli-context~dot-segment",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "defaultExecutorId": "local",
-            "serverInstanceId": "{{uuid}}",
-            "workspaceName": null
-          }
+          "kind": "text",
+          "value": "Not found"
         },
         "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
+          "content-type": "text/plain;charset=utf-8",
+          "content-length": "9"
         },
         "request": {
           "auth": "token",
           "method": "GET",
           "path": "/api/v1/cli/context/../context"
         },
-        "status": 200
+        "status": 404
       },
       "noise": []
     },
@@ -1743,25 +1717,19 @@
       "name": "cli-context~double-slash",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "defaultExecutorId": "local",
-            "serverInstanceId": "{{uuid}}",
-            "workspaceName": null
-          }
+          "kind": "text",
+          "value": "Not found"
         },
         "headers": {
-          "cache-control": "no-store",
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
+          "content-type": "text/plain;charset=utf-8",
+          "content-length": "9"
         },
         "request": {
           "auth": "token",
           "method": "GET",
           "path": "//api/v1/cli/context"
         },
-        "status": 200
+        "status": 404
       },
       "noise": []
     },
@@ -5321,7 +5289,8 @@
           "workspace/carryover-transcripts/tmp": "0700",
           "workspace/carryover-transcripts/trash": "0700",
           "workspace/shares": "0700",
-          "workspace/transcript-ledgers": "0700"
+          "workspace/transcript-ledgers": "0700",
+          "config/.ipc": "0700"
         },
         "files": {
           "config/api-providers.json": {

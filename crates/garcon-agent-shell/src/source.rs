@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/source.ts`.
+//! Ports `server-agents/shell/src/source.ts` (TypeScript reference).
 
 use garcon_contract::chat_types::CommandOutputFormat;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};

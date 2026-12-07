@@ -1,4 +1,4 @@
-//! Ports `legacy/server/runtime/projects/ticket-project-default.ts`.
+//! Ports `server/runtime/projects/ticket-project-default.ts` (TypeScript reference).
 
 use std::ffi::OsString;
 use std::ops::AsyncFn;
@@ -516,29 +516,10 @@ mod tests {
                     "missing",
                     "primary ",
                 ];
-                let input = root.join("ticket-requests.json");
-                fs::write(&input, serde_json::to_vec(&paths).unwrap())
-                    .await
-                    .unwrap();
-                let mut peer = Command::new("bun");
-                peer.arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/files-peer.ts"
+                let original: Vec<Value> = garcon_js::json::from_str(include_str!(
+                    "../../tests/fixtures/ticket-project-defaults.json"
                 ))
-                .arg(&root)
-                .arg("ticket-defaults")
-                .arg(input)
-                .kill_on_drop(true);
-                let output = tokio::time::timeout(Duration::from_secs(20), peer.output())
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert!(
-                    output.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let original: Vec<Value> = garcon_js::json::from_slice(&output.stdout).unwrap();
+                .unwrap();
                 assert_eq!(original.len(), paths.len());
                 let service =
                     ProjectService::new(root.to_str().unwrap(), Rc::new(|_| Ok(()))).unwrap();

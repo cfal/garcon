@@ -5,6 +5,7 @@ import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { GarconTestClient } from './garcon-client.js';
 import { createIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
+import { StartupPreferencesRevisions } from './startup-preferences-observer.js';
 import { rejectionOf, throwingRejectionOf } from './promise-assertions.js';
 
 class HeldSettingsSocket extends EventTarget {
@@ -90,6 +91,7 @@ async function withHeldSocket(run: (fixture: IntegrationFixture, socket: HeldSet
   const intercept = spyOn(GarconTestClient, 'connect').mockImplementationOnce((url, options) =>
     connect.call(GarconTestClient, url, {
       ...options,
+      startupPreferences: new StartupPreferencesRevisions(),
       createWebSocket: (wsUrl, protocols) => gated = new HeldSettingsSocket(wsUrl, protocols),
     }));
   let fixture: IntegrationFixture | undefined;
@@ -171,7 +173,7 @@ test('normal teardown rejects a committed frame never delivered to its owning so
     expect(persisted.version).toBe(version);
     expect(persisted.recentAgentSettings[0]?.agentId).toBe(fixture.directAgents.openAi.agentId);
     expect(await throwingRejectionOf(fixture.dispose())).toThrow(new RegExp(
-      `Startup preferences on socket generation 1:.*timed out.*trace socket 1:.*"persistedVersion":${persisted.version}.*publication not observed`,
+      `Startup preferences on socket generation 1:.*timed out.*"persistedVersion":${persisted.version}.*publication not observed`,
     ));
     expect(gated.closeStarted.settled).toBe(true);
     expect(origin.events().some(event => event.type === 'settings-changed' && event.settings.version === gated.version)).toBe(false);

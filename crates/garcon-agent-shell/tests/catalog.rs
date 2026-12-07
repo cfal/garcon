@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/shell/src/__tests__/catalog.test.ts`.
+//! Ports `server-agents/shell/src/__tests__/catalog.test.ts` (TypeScript reference).
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 

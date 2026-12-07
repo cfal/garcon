@@ -281,19 +281,12 @@ mod tests {
                 };
                 let (reply, ()) = tokio::join!(inspect, delete);
                 let reply = reply.unwrap();
-                let recording: Value = garcon_js::json::from_str(include_str!(
-                    "../../../../../parity/golden/chat-controls-seeded.json"
-                ))
-                .unwrap();
-                let expected = &recording["cases"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|case| case["name"] == "validate-chat-explicit-path")
-                    .unwrap()["expected"];
+                let expected: Value = garcon_js::json::from_str(include_str!(
+                    "../../../tests/fixtures/golden/chat-controls-seeded.json"
+                )).unwrap();
                 assert_eq!(u64::from(reply.status().as_u16()), expected["status"].as_u64().unwrap());
                 let body: Value = garcon_js::json::from_slice(reply.body().as_ref().unwrap()).unwrap();
-                assert_eq!(body, expected["body"]["value"]);
+                assert_eq!(body, expected["body"]);
                 registry.flush().await.unwrap();
             })
             .await;

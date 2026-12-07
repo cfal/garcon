@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { originalBuild, type ServerBuild } from '../../../../parity/src/environment.js';
 
 // Run from the repository root with the pinned Bun, strace, and a garcon-server binary.
 const binary = process.argv[2];
@@ -18,7 +17,7 @@ const chunk = Buffer.concat([
   Buffer.from(`${chunkSize.toString(16)}\r\n`), Buffer.alloc(chunkSize, 'x'), Buffer.from('\r\n'),
 ]);
 
-async function start(build: ServerBuild, root: string, httpBodyLimit: number) {
+async function start(root: string, httpBodyLimit: number) {
   const home = join(root, 'home');
   const project = join(root, 'project');
   await mkdir(home);
@@ -26,14 +25,14 @@ async function start(build: ServerBuild, root: string, httpBodyLimit: number) {
   const child = Bun.spawn({
     cmd: ['strace', '-D', '-ff', '-ttt', '-yy', '-s', '0',
       '-e', 'trace=read,readv,recvfrom,recvmsg,recvmmsg',
-      '-o', join(root, 'trace'), ...build.command,
+      '-o', join(root, 'trace'), resolve(binary),
       '--port', '0', '--bind-address', '0.0.0.0', '--disable-auth',
       '--config-dir', join(root, 'config'), '--workspace-dir', join(root, 'workspace'),
       '--project-base-dir', project],
     cwd: repo,
     env: {
       HOME: home, PATH: process.env.PATH ?? '', LANG: 'C.UTF-8', TZ: 'UTC',
-      GARCON_WEB_BUILD_DIR: join(repo, 'parity/fixtures/web-build'),
+      GARCON_WEB_BUILD_DIR: join(import.meta.dir, '../fixtures/web-build'),
       GARCON_HTTP_IDLE_TIMEOUT_SECONDS: '2',
       GARCON_MAX_REQUEST_BODY_SIZE: String(httpBodyLimit),
     },
@@ -61,7 +60,7 @@ async function start(build: ServerBuild, root: string, httpBodyLimit: number) {
   ]);
   if (!port) {
     await stop();
-    throw new Error(`${build.label} startup failed: ${output.replaceAll(root, '<fixture>')}`);
+    throw new Error(`Native server startup failed: ${output.replaceAll(root, '<fixture>')}`);
   }
   return { port, stop };
 }
@@ -156,23 +155,21 @@ async function tracedReads(root: string, serverPort: number, clientPort: number,
 }
 
 for (const httpBodyLimit of [50 * 1024 * 1024, 1024 * 1024]) {
-  for (const build of [originalBuild(), { label: 'native', command: [resolve(binary)] }]) {
-    const root = await mkdtemp(join(parent, 'ticket-stream-'));
-    let server: Awaited<ReturnType<typeof start>> | undefined;
-    try {
-      server = await start(build, root, httpBodyLimit);
-      const observed = [];
-      for (const finish of [true, false]) observed.push({ finish, ...await upload(server.port, finish) });
-      await server.stop();
-      for (const { localPort, responseAt, ...result } of observed) {
-        console.log(JSON.stringify({
-          build: build.label, httpBodyLimit, ticketBodyLimit: limit, ...result,
-          ...await tracedReads(root, server.port, localPort, responseAt),
-        }));
-      }
-    } finally {
-      if (server) await server.stop();
-      await rm(root, { recursive: true, force: true });
+  const root = await mkdtemp(join(parent, 'ticket-stream-'));
+  let server: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    server = await start(root, httpBodyLimit);
+    const observed = [];
+    for (const finish of [true, false]) observed.push({ finish, ...await upload(server.port, finish) });
+    await server.stop();
+    for (const { localPort, responseAt, ...result } of observed) {
+      console.log(JSON.stringify({
+        httpBodyLimit, ticketBodyLimit: limit, ...result,
+        ...await tracedReads(root, server.port, localPort, responseAt),
+      }));
     }
+  } finally {
+    if (server) await server.stop();
+    await rm(root, { recursive: true, force: true });
   }
 }

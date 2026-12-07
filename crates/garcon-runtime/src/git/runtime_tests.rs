@@ -20,7 +20,7 @@ use garcon_js::{Number, OptionalNullable};
 use serde_json::json;
 use tokio::sync::{Barrier, oneshot};
 use tokio::time::timeout;
-use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet};
+use tokio::{process::Command, task::LocalSet};
 
 use crate::ChildEnvironment;
 
@@ -266,42 +266,6 @@ async fn rejects_foreign_documents_and_paths_and_preserves_typed_non_repository_
     }).await;
 }
 
-async fn reference(project: &str, action: &str, env: Option<&ChildEnvironment>) -> String {
-    let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
-        .find(|path| path.is_file())
-        .unwrap();
-    let mut command = Command::new(bun);
-    if let Some(env) = env {
-        command.env_clear().envs(env.iter().cloned());
-    }
-    let mut child = command
-        .arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/oracles/git-runtime.ts"
-        ))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(&json!({"projectPath": project, "action": action})).unwrap())
-        .await
-        .unwrap();
-    let output = child.wait_with_output().await.unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap().trim_end().into()
-}
-
 #[tokio::test]
 async fn review_diagnostic_fields_follow_the_bun_runtime_order() {
     LocalSet::new()
@@ -365,7 +329,7 @@ async fn review_diagnostic_fields_follow_the_bun_runtime_order() {
             }
             assert_eq!(
                 serde_json::to_string(&response).unwrap(),
-                reference(project, "review", None).await
+                include_str!("../../tests/fixtures/git-review-diagnostic.json").trim_end()
             );
         })
         .await;
@@ -409,6 +373,6 @@ async fn worker_path_is_inherited_and_truncation_follows_diagnostics_for_commit_
         assert_eq!(stage.output_truncated, Some(true));
         assert_eq!(commit.result.output.len(), 32768);
         let wire = format!("[{},{}]", serde_json::to_string(&commit).unwrap(), serde_json::to_string(&stage).unwrap());
-        assert_eq!(wire, reference(project, "mutations", Some(&env)).await);
+        assert_eq!(wire, include_str!("../../tests/fixtures/git-mutation-diagnostics.json").trim_end().replace("<truncated-output>", &"x".repeat(32_768)));
     }).await;
 }

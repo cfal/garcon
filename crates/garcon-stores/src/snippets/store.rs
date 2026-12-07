@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/snippets/store.ts`.
-
 use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::persistence::Persistence;

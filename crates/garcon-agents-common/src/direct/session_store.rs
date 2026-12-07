@@ -1,4 +1,4 @@
-//! Ports `legacy/server-agents/common/src/direct/session-store.ts`.
+//! Ports `server-agents/common/src/direct/session-store.ts` (TypeScript reference).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/settings/saved-search-store.ts`.
-
 use std::{collections::HashMap, error::Error, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
@@ -147,37 +145,21 @@ impl SettingsStore {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use std::path::Path;
 
     use serde_json::json;
 
     use super::*;
     use crate::settings::SettingsStoreOptions;
 
-    fn bun(action: &str, path: &Path) -> Value {
-        let result = Command::new("bun")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/oracles/settings-saved-searches.ts"
-            ))
-            .arg(action)
-            .arg(path)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        garcon_js::json::from_slice(&result.stdout).unwrap()
-    }
-
     #[tokio::test]
     async fn bun_and_rust_read_each_others_saved_searches_without_emitting_settings_changes() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let before = bun("write", root.path());
+                let path = root.path().join("project-settings.json");
+                std::fs::write(&path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/settings-saved-searches-seed.json"))).unwrap();
+                let before: Value = garcon_js::json::from_str(r#"{"searches":[{"id":"a","title":null,"query":"tag:first","showAsSidebarPill":true,"showInSidebarMenu":false,"showInSearchDialog":false,"createdAt":"2026-11-28T00:00:00.000Z","updatedAt":"2026-11-28T00:00:00.000Z"},{"id":"b","title":null,"query":"tag:second","showAsSidebarPill":true,"showInSidebarMenu":false,"showInSearchDialog":false,"createdAt":"2026-11-28T00:00:00.000Z","updatedAt":"2026-11-28T00:00:00.000Z"},{"id":"c","title":null,"query":"tag:third","showAsSidebarPill":true,"showInSidebarMenu":false,"showInSearchDialog":false,"createdAt":"2026-11-28T00:00:00.000Z","updatedAt":"2026-11-28T00:00:00.000Z"}]}"#).unwrap();
                 let store = SettingsStore::open(
                     root.path().to_str().unwrap(),
                     SettingsStoreOptions::default(),
@@ -190,10 +172,9 @@ mod tests {
                     serde_json::to_value(store.saved_searches()).unwrap(),
                     before["searches"]
                 );
-                let path = root.path().join("project-settings.json");
                 assert_eq!(
                     tokio::fs::read_to_string(&path).await.unwrap(),
-                    before["disk"].as_str().unwrap()
+                    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/settings-saved-searches-seed.json"))
                 );
                 assert_eq!(
                     store
@@ -204,7 +185,7 @@ mod tests {
                 );
                 assert_eq!(
                     tokio::fs::read_to_string(&path).await.unwrap(),
-                    before["disk"].as_str().unwrap()
+                    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/settings-saved-searches-seed.json"))
                 );
                 store
                     .reorder_saved_searches(&json!([" b ", "c", "b", 0]), &json!(["c", "b"]))
@@ -222,15 +203,11 @@ mod tests {
                     .await
                     .unwrap();
                 drop(stop);
-                let after = bun("read", root.path());
-                assert_eq!(
-                    serde_json::to_value(store.saved_searches()).unwrap(),
-                    after["searches"]
-                );
-                assert_eq!(
-                    tokio::fs::read_to_string(path).await.unwrap(),
-                    after["disk"].as_str().unwrap()
-                );
+                let after: Value = garcon_js::json::from_str(r#"{"searches":[{"id":"a","title":null,"query":"tag:first","showAsSidebarPill":true,"showInSidebarMenu":false,"showInSearchDialog":false,"createdAt":"2026-11-28T00:00:00.000Z","updatedAt":"2026-11-28T00:00:00.000Z"},{"id":"c","title":"Third first","query":"tag:third","showAsSidebarPill":true,"showInSidebarMenu":false,"showInSearchDialog":false,"createdAt":"2026-11-28T00:00:00.000Z","updatedAt":"2026-11-28T00:00:00.000Z"},{"id":"b","title":null,"query":"tag:second","showAsSidebarPill":true,"showInSidebarMenu":false,"showInSearchDialog":false,"createdAt":"2026-11-28T00:00:00.000Z","updatedAt":"2026-11-28T00:00:00.000Z"}]}"#).unwrap();
+                let actual = serde_json::to_value(store.saved_searches()).unwrap();
+                assert_eq!(actual, after["searches"]);
+                let reopened = open(root.path()).await;
+                assert_eq!(reopened.saved_searches(), store.saved_searches());
                 assert_eq!(after["searches"][0]["id"], "a");
                 assert_eq!(after["searches"][1]["id"], "c");
                 assert_eq!(after["searches"][1]["title"], "Third first");

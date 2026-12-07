@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/carryover/compaction.ts`.
-
 use std::{error::Error, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;

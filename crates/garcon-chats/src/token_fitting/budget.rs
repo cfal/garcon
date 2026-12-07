@@ -1,5 +1,3 @@
-//! Ports `legacy/server/controller/chats/token-fitting/budget.ts`.
-
 pub use super::tokenx::{estimate_handoff_tokens, estimate_handoff_tokens_utf16};
 
 pub const COMPACTION_QUERY_ATTEMPTS: usize = 2;

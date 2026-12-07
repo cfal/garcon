@@ -13,7 +13,7 @@ Settings > Providers -> GET /api/v1/agents/cli-updates?executorId[&refresh=1][&a
                      POST /api/v1/agents/cli-updates { agentId, executorId }
   -> AgentCliUpdateService (controller): one call per integration with the facet
     -> AgentIntegration.cliUpdates on the executor (Local or remote)
-      -> CliUpdateService (legacy/server-agents/common/src/cli-update)
+      -> CliUpdateService (crates/garcon-agents-common/src/cli_update)
 ```
 
 - `cliUpdates` is a nullable `AgentIntegration` facet. Claude and Codex
