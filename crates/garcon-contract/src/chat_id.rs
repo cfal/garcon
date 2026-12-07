@@ -3,31 +3,16 @@
 use std::fmt;
 use std::ops::Deref;
 use std::str::FromStr;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use garcon_js::json::{Opaque, as_number};
-use garcon_js::{is_integer, is_safe_integer, utf16};
+use garcon_js::{is_integer, is_safe_integer};
 
 pub const CHAT_ID_LENGTH: usize = 16;
-
-// Without the `u` flag `\d` is ASCII-only in JavaScript, where it is Unicode
-// in the `regex` crate.
-static CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
-    Regex::new(r"^[0-9]{16}$").expect("CHAT_ID_PATTERN compiles")
-});
-static LEGACY_SECONDS_CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
-    Regex::new(r"^[0-9]{10}$").expect("LEGACY_SECONDS_CHAT_ID_PATTERN compiles")
-});
-static LEGACY_MILLISECONDS_CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
-    Regex::new(r"^[0-9]{13}$").expect("LEGACY_MILLISECONDS_CHAT_ID_PATTERN compiles")
-});
+const LEGACY_SECONDS_CHAT_ID_LENGTH: usize = 10;
+const LEGACY_MILLISECONDS_CHAT_ID_LENGTH: usize = 13;
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_CHAT_ID: u64 = 9_007_199_254_740_991;
@@ -124,17 +109,29 @@ impl InvalidChatIdError {
     }
 }
 
+/// Reads `text` as a number when it holds exactly `length` ASCII digits, the
+/// only digits `\d` admits in the original's patterns.
+fn ascii_digits(text: &str, length: usize) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != length || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(
+        bytes
+            .iter()
+            .fold(0, |value, byte| value * 10 + u64::from(byte - b'0')),
+    )
+}
+
 fn microseconds_of(text: &str) -> Result<u64, InvalidChatIdError> {
     let invalid = || {
         InvalidChatIdError::new(InvalidChatIdValue::Json(Opaque::from_value(Value::String(
             text.to_owned(),
         ))))
     };
-    if !CHAT_ID_PATTERN.is_match(text) {
+    let Some(epoch_micros) = ascii_digits(text, CHAT_ID_LENGTH) else {
         return Err(invalid());
-    }
-    // INFALLIBLE: the pattern admits 16 ASCII digits, which a `u64` holds.
-    let epoch_micros = text.parse().expect("16 digits parse as u64");
+    };
     if epoch_micros > MAX_SAFE_CHAT_ID {
         return Err(invalid());
     }
@@ -201,12 +198,14 @@ pub fn legacy_chat_id_to_canonical(value: &Value) -> Result<Option<ChatId>, Inva
     let Some(text) = value.as_str() else {
         return Ok(None);
     };
-    if !LEGACY_SECONDS_CHAT_ID_PATTERN.is_match(text)
-        && !LEGACY_MILLISECONDS_CHAT_ID_PATTERN.is_match(text)
+    if ascii_digits(text, LEGACY_SECONDS_CHAT_ID_LENGTH).is_none()
+        && ascii_digits(text, LEGACY_MILLISECONDS_CHAT_ID_LENGTH).is_none()
     {
         return Ok(None);
     }
-    let padded = utf16::pad_end(text, CHAT_ID_LENGTH, "0");
+    let mut padded = String::with_capacity(CHAT_ID_LENGTH);
+    padded.push_str(text);
+    padded.extend(std::iter::repeat_n('0', CHAT_ID_LENGTH - text.len()));
     ChatId::parse_str(&padded).map(Some)
 }
 

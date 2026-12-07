@@ -73,7 +73,6 @@ pub struct WorkspaceFeaturesOptions<'a> {
 
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
-    notifier: Rc<TelegramNotifier>,
     telegram_requests: TrackedTasks,
     telegram_writes: tokio_util::task::TaskTracker,
     telegram_persistence: garcon_base::persistence::Persistence,
@@ -220,7 +219,6 @@ pub fn compose_workspace_features(
     ])?;
     Ok(WorkspaceFeatures {
         reviews,
-        notifier,
         telegram_requests,
         telegram_writes,
         telegram_persistence,
@@ -311,10 +309,6 @@ impl WorkspaceFeatures {
 
     pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
         self.reviews.clone()
-    }
-
-    pub fn notifier(&self) -> Rc<TelegramNotifier> {
-        self.notifier.clone()
     }
 
     pub fn routes(&self) -> &RouteMap<Route> {
