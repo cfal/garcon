@@ -7,7 +7,7 @@ import type { ChatIdRequestSink, AgentStartRequestSink, AgentResumeRequestSink, 
 import { AgentCommandRejections } from './agent-command-rejections.js';
 import { TicketCommandController, type TicketCommandControllerOptions } from '../tickets/command-controller.js';
 import type { TicketRuntime } from '../tickets/setup.js';
-import { transcriptViewId } from '../ledger/contracts.js';
+import { transcriptViewId, type TranscriptViewId } from '../ledger/contracts.js';
 import type { TranscriptAdoptionService } from '../ledger/adoption.js';
 import type { TranscriptLedgerService } from '../ledger/service.js';
 import type { SettingsStore } from '../settings/store.js';
@@ -157,6 +157,10 @@ export class AgentCommandComposition {
       chatMutationLock: options.chatMutationLock,
       isEnabled: () => commandEnabled(options.settings, 'sendMessage'),
     });
+  }
+
+  noteUserInput(chatId: string, viewId: TranscriptViewId): void {
+    this.#chatIdDiscovery?.noteUserInput(chatId, viewId);
   }
 
   discardSource(chatId: string): void {

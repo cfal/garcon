@@ -21,7 +21,10 @@ use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
 };
-use garcon_interface::{errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult};
+use garcon_interface::{
+    errors::AgentIntegrationErrorCode as Code, resources::ExecutorResult,
+    services::AgentSteerRejectionReason,
+};
 use garcon_js::trim;
 use serde_json::{Value, json};
 
@@ -350,11 +353,13 @@ impl AcpSteeringProtocol for AntigravitySteering {
             && result.get("usage").is_none_or(Value::is_null)
     }
 
-    fn refused(&self, error: &AcpRpcError) -> bool {
-        error.has_code(-32603.0)
+    fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason> {
+        // An unanswered permission or question makes the turn temporarily unsteerable.
+        (error.has_code(-32603.0)
             && error
                 .message
-                .contains("answer it or send session/cancel, then send this prompt again")
+                .contains("answer it or send session/cancel, then send this prompt again"))
+        .then_some(AgentSteerRejectionReason::TurnNotSteerable)
     }
 }
 

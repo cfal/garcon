@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
 use garcon_interface::resources::ExecutorResult;
+use garcon_interface::services::AgentSteerRejectionReason;
 use serde_json::Value;
 
 use crate::chats::artificial_native_path::create_artificial_native_path;
@@ -28,7 +29,7 @@ pub type AcpChildEnv = BTreeMap<String, Option<String>>;
 
 pub trait AcpSteeringProtocol {
     fn likely_superseded(&self, result: &AcpSessionPromptResult) -> bool;
-    fn refused(&self, error: &AcpRpcError) -> bool;
+    fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason>;
 }
 
 #[derive(Default)]
