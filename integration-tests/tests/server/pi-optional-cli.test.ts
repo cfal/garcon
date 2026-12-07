@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, symlink } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentCatalog } from '../../../contract/agents.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -32,7 +32,8 @@ test('a missing Pi on PATH reports discovery unavailable and a new install is pi
       const bin = join(home, 'bin');
       await mkdir(bin, { recursive: true });
       await symlink(node, join(bin, 'node'));
-      await preparePiModelDiscoveryFixture(home);
+      const agentDir = await preparePiModelDiscoveryFixture(home);
+      await writeFile(join(agentDir, 'models.json'), '{invalid');
     },
   });
 }, 30_000);

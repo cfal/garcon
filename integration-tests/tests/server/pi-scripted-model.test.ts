@@ -298,6 +298,16 @@ describe('Pi against a scripted model', () => {
   }, 120_000);
 
   test('resumes the same native session through the publisher issued after transcript reload', async () => {
+    environment?.dispose();
+    environment = startScriptedPiTestEnvironment({ extensionSource: `
+export default function (pi) {
+  pi.on('agent_end', ({ messages }) => {
+    const message = messages.findLast(({ role }) => role === 'assistant');
+    if (message) pi.appendUsage({ kind: 'synthetic-subagent', provider: message.provider,
+      model: message.model, usage: message.usage });
+  });
+}
+` });
     const testEnvironment = requireEnvironment();
     const firstPrompt = marker('RELOAD_FIRST_PROMPT');
     const firstReply = marker('RELOAD_FIRST_REPLY');
@@ -322,11 +332,14 @@ describe('Pi against a scripted model', () => {
         afterIndex: firstCursor,
       });
       const sessionBeforeReload = await piNativeSession(fixture, chatId);
-      const viewBeforeReload = (await fixture.client.getMessages(chatId)).transcriptViewId;
+      expect(await readFile(sessionBeforeReload.path, 'utf8')).toContain('"kind":"synthetic-subagent"');
+      const beforeReload = await fixture.client.getMessages(chatId);
+      expect(beforeReload.messages.map(({ message }) => message.type)).toEqual(['user-message', 'assistant-message']);
 
       await reloadUntilNativeContains(fixture, chatId, firstReply);
       const reloaded = await fixture.client.getMessages(chatId);
-      expect(reloaded.transcriptViewId).not.toBe(viewBeforeReload);
+      expect(reloaded.transcriptViewId).not.toBe(beforeReload.transcriptViewId);
+      expect(reloaded.messages.map(({ message }) => message.type)).toEqual(['user-message', 'assistant-message']);
       expect(userContents(reloaded.messages)).toEqual([firstPrompt]);
       expect(assistantContents(reloaded.messages)).toEqual([firstReply]);
 
