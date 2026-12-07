@@ -16,7 +16,7 @@
 </script>
 
 <Dialog.Root open onOpenChange={(value) => !value && onClose()}>
-	<Dialog.Content class="flex max-h-[85dvh] flex-col sm:max-w-4xl" data-pr-repositories-dialog>
+	<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col sm:max-w-4xl" data-pr-repositories-dialog>
 		<Dialog.Header>
 			<Dialog.Title>{m.pull_request_repositories()}</Dialog.Title>
 			<Dialog.Description>{m.pull_request_repositories_description()}</Dialog.Description>

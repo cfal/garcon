@@ -111,7 +111,7 @@
 							isLoading={branchSelector.isLoading}
 							{isMobile}
 							side="top"
-							menuClass="w-[min(36rem,calc(100vw-2rem))]"
+							menuClass="w-[min(36rem,calc(var(--app-width,100vw)-2rem))]"
 							triggerClass={cn(targetButtonClass, 'min-w-0 max-w-44 sm:max-w-80')}
 							iconClass="h-3.5 w-3.5 shrink-0"
 							labelClass="max-w-32 text-xs font-medium text-foreground"

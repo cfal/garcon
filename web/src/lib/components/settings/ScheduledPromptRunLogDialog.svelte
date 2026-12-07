@@ -26,7 +26,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={(value) => !value && onClose()}>
-	<Dialog.Content class="flex max-h-[80dvh] flex-col sm:max-w-2xl">
+	<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.8)] flex-col sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>{m.scheduled_prompts_run_log()}</Dialog.Title>
 			<Dialog.Description>{m.scheduled_prompts_run_log_description()}</Dialog.Description>

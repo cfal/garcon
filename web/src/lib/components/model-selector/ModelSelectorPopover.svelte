@@ -100,15 +100,15 @@
 	const surfaceIsSettings = $derived(mode.surface === 'settings');
 	const contentWidthClass = $derived.by(() => {
 		if (showExecutor) {
-			if (!showAgent && !sourceSelectionEnabled) return 'w-[min(34rem,calc(100vw-1rem))]';
-			return showEffort ? 'w-[min(74rem,calc(100vw-1rem))]' : 'w-[min(62rem,calc(100vw-1rem))]';
+			if (!showAgent && !sourceSelectionEnabled) return 'w-[min(34rem,calc(var(--app-width,100vw)-1rem))]';
+			return showEffort ? 'w-[min(74rem,calc(var(--app-width,100vw)-1rem))]' : 'w-[min(62rem,calc(var(--app-width,100vw)-1rem))]';
 		}
-		if (!showAgent && !sourceSelectionEnabled) return 'w-[min(22rem,calc(100vw-1rem))]';
+		if (!showAgent && !sourceSelectionEnabled) return 'w-[min(22rem,calc(var(--app-width,100vw)-1rem))]';
 		if (showAgent && sourceSelectionEnabled && showEffort) {
-			return 'w-[min(62rem,calc(100vw-1rem))]';
+			return 'w-[min(62rem,calc(var(--app-width,100vw)-1rem))]';
 		}
-		if (showAgent && sourceSelectionEnabled) return 'w-[min(50rem,calc(100vw-1rem))]';
-		return 'w-[min(38rem,calc(100vw-1rem))]';
+		if (showAgent && sourceSelectionEnabled) return 'w-[min(50rem,calc(var(--app-width,100vw)-1rem))]';
+		return 'w-[min(38rem,calc(var(--app-width,100vw)-1rem))]';
 	});
 	const contentHeightClass = $derived.by(() => {
 		return !showAgent && !sourceSelectionEnabled ? 'h-[18rem]' : 'h-[26rem]';

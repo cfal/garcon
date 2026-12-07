@@ -80,7 +80,7 @@
 		surface?.type === 'file' ? files.get(surface.fileSessionId)?.fullPath : null,
 	);
 	const contentClass = $derived(
-		chatMetadata || filePath ? 'w-80 max-w-[calc(100vw-1rem)]' : 'w-64',
+		chatMetadata || filePath ? 'w-80 max-w-[calc(var(--app-width,100vw)-1rem)]' : 'w-64',
 	);
 
 	function surfaceKind(targetSurfaceId: string): ActiveSurfaceKind {

@@ -433,7 +433,7 @@ describe('sidebar search interactions', () => {
 
 		const dialogContent = document.querySelector('[data-search-dialog-content]');
 		expect(dialogContent?.className).toContain('h-[var(--app-height)]');
-		expect(dialogContent?.className).toContain('w-screen');
+		expect(dialogContent?.className).toContain('w-[var(--app-width,100%)]');
 		expect(dialogContent?.className).toContain('min-[769px]:pointer-fine:max-w-3xl');
 		expect(dialogContent?.className).toContain('min-[769px]:pointer-fine:rounded-2xl');
 

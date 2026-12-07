@@ -113,7 +113,7 @@
 		}}
 	>
 		<Dialog.Content
-			class="w-[calc(100%-2rem)] max-w-lg overflow-visible rounded-xl border border-border bg-popover p-0 shadow-2xl"
+			class="w-[calc(var(--app-width,100%)-2rem)] max-w-lg overflow-visible rounded-xl border border-border bg-popover p-0 shadow-2xl"
 			showCloseButton={false}
 			aria-label={m.git_target()}
 		>

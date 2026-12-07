@@ -105,7 +105,7 @@
 		<PopoverContent
 			role="dialog"
 			align="start"
-			class="w-80 max-w-[calc(100vw-24px)] p-2"
+			class="w-80 max-w-[calc(var(--app-width,100vw)-24px)] p-2"
 			aria-label={messages.label}
 			data-ticket-dialog-owner={trigger?.closest<HTMLElement>('[data-tickets-panel]')?.dataset
 				.ticketsPanel}

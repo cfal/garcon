@@ -49,7 +49,7 @@
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
 	<Dialog.Content
-		class="safe-viewport-dialog top-[var(--app-viewport-center-y)] h-auto max-h-[calc(var(--app-height)-1rem)] max-w-3xl overflow-x-hidden overflow-y-auto p-0 sm:top-[50%] sm:max-h-[90dvh] sm:max-w-3xl"
+		class="safe-viewport-dialog top-[var(--app-viewport-center-y,50%)] h-auto max-h-[calc(var(--app-height,100dvh)-1rem)] max-w-3xl overflow-x-hidden overflow-y-auto p-0 sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-3xl"
 		showCloseButton={false}
 		onOpenAutoFocus={(e) => {
 			// Prevent default auto-focus on the first input (project path),

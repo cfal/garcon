@@ -111,7 +111,7 @@
 <Dialog.Root open={appShell.showSettings} onOpenChange={handleOpenChange}>
 	<Dialog.Content
 		preventBodyPointerEvents={false}
-		class="safe-viewport-dialog h-[85dvh] max-h-[50rem] max-w-[calc(100%-1rem)] sm:max-w-5xl flex flex-col gap-0 p-0 overflow-hidden"
+		class="safe-viewport-dialog h-[min(calc(var(--app-height,100dvh)*0.85),50rem)] max-h-[calc(var(--app-height,100dvh)-1rem)] max-w-[calc(var(--app-width,100%)-1rem)] sm:max-w-5xl flex flex-col gap-0 p-0 overflow-hidden"
 		showCloseButton={true}
 	>
 		<Dialog.Header class="px-6 py-3 border-b border-border">

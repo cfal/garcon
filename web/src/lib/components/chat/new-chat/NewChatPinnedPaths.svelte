@@ -82,7 +82,7 @@
 
 {#snippet pickerContent()}
 	<div
-		class="max-h-[min(24rem,55dvh)] space-y-4 overflow-y-auto overscroll-contain p-1"
+		class="max-h-[min(24rem,calc(var(--app-height,100dvh)*0.55))] space-y-4 overflow-y-auto overscroll-contain p-1"
 		data-executor-pins-picker
 	>
 		{#each otherGroups as group (group.executorId)}
@@ -159,7 +159,7 @@
 						bind:ref={content}
 						onOpenAutoFocus={focusPicker}
 						onCloseAutoFocus={restoreFocus}
-						class="top-auto bottom-0 left-0 max-w-full translate-x-0 translate-y-0 gap-3 rounded-b-none rounded-t-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+						class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-height,100dvh))] bottom-auto left-[var(--app-viewport-offset-left,0px)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none translate-x-0 -translate-y-full gap-3 rounded-b-none rounded-t-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
 						showCloseButton={false}
 					>
 						<div class="flex items-center justify-between gap-3">
@@ -192,7 +192,7 @@
 						align="start"
 						collisionPadding={8}
 						aria-label={m.chat_new_chat_pinned_paths_other_executors()}
-						class="w-[min(26rem,calc(100vw-1rem))] max-h-(--bits-popover-content-available-height) overflow-y-auto p-3"
+						class="w-[min(26rem,calc(var(--app-width,100vw)-1rem))] max-h-(--bits-popover-content-available-height) overflow-y-auto p-3"
 					>
 						{@render pickerContent()}
 					</Popover.Content>

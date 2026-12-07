@@ -128,7 +128,7 @@
 	}}
 >
 	<Dialog.Content
-		class="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+		class="max-h-[calc(var(--app-height,100dvh)-2rem)] overflow-y-auto"
 		onCloseAutoFocus={restoreFocus}
 		onOpenAutoFocus={(event) => {
 			event.preventDefault();

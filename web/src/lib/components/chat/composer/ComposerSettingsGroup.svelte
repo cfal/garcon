@@ -148,7 +148,7 @@
 		{side}
 		sideOffset={8}
 		collisionPadding={8}
-		class="w-64 max-w-[calc(100vw-1rem)]"
+		class="w-64 max-w-[calc(var(--app-width,100vw)-1rem)]"
 		getFocusReturnTarget={() => menuTrigger}
 		onCloseAutoFocus={menu.onCloseAutoFocus}
 	>

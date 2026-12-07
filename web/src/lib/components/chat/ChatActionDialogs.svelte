@@ -151,7 +151,7 @@
 </Dialog.Root>
 
 <Dialog.Root open={detailsOpen} onOpenChange={handleDetailsOpenChange}>
-	<Dialog.Content class="max-w-2xl overflow-hidden p-0 sm:max-h-[85vh]">
+	<Dialog.Content class="max-w-2xl overflow-hidden p-0 sm:max-h-[calc(var(--app-height,100dvh)*0.85)]">
 		<Dialog.Header class="min-w-0 max-w-full overflow-hidden px-6 pt-6 pb-1 pr-12">
 			<Dialog.Title class="block min-w-0 max-w-full truncate">
 				{chatDetailsDialog?.chatTitle || m.sidebar_chats_unnamed()}

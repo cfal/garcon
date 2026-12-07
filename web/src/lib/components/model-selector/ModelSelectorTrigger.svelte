@@ -125,7 +125,7 @@
 				{align}
 				{side}
 				collisionPadding={8}
-				class="w-64 max-w-[calc(100vw-1rem)]"
+				class="w-64 max-w-[calc(var(--app-width,100vw)-1rem)]"
 				getFocusReturnTarget={() => standaloneAnchor() ?? triggerNode}
 				onCloseAutoFocus={menu.onCloseAutoFocus}
 			>

@@ -252,7 +252,7 @@ describe('ComposerStatusBar', () => {
 		});
 
 		const menuClass = document.querySelector('[data-slot="popover-content"]')?.className ?? '';
-		expect(menuClass).toContain('w-[min(36rem,calc(100vw-2rem))]');
+		expect(menuClass).toContain('w-[min(36rem,calc(var(--app-width,100vw)-2rem))]');
 
 		const search = screen.getByRole('combobox', { name: 'Find a ref' });
 		await fireEvent.input(search, { target: { value: 'feature' } });
@@ -320,7 +320,7 @@ describe('ComposerStatusBar', () => {
 		const branchText = within(heading).getByText(longBranch);
 		const dialogClass = heading.closest('[data-slot="dialog-content"]')?.className ?? '';
 		const headerClass = heading.closest('[data-slot="dialog-header"]')?.className ?? '';
-		expect(dialogClass).toContain('w-[calc(100%-2rem)]');
+		expect(dialogClass).toContain('w-[calc(var(--app-width,100%)-2rem)]');
 		expect(dialogClass).toContain('sm:max-w-2xl');
 		expect(headerClass).toContain('min-w-0');
 		expect(headerClass).toContain('max-w-full');

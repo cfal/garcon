@@ -72,7 +72,7 @@
 			onCloseAutoFocus={(event) => {
 				if (placement === 'hidden') event.preventDefault();
 			}}
-			class="w-64 max-w-[calc(100vw-1rem)]"
+			class="w-64 max-w-[calc(var(--app-width,100vw)-1rem)]"
 		>
 			{@render children()}
 		</DropdownMenuContent>

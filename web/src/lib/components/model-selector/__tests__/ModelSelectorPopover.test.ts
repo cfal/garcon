@@ -833,7 +833,7 @@ describe('ModelSelectorPopover', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
 		expect(await screen.findByText('Provider')).toBeTruthy();
 		expect(document.querySelector('[data-popover-content]')?.getAttribute('class')).toContain(
-			'w-[min(50rem,calc(100vw-1rem))]',
+			'w-[min(50rem,calc(var(--app-width,100vw)-1rem))]',
 		);
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Amp' }));
@@ -842,7 +842,7 @@ describe('ModelSelectorPopover', () => {
 			expect(screen.queryByText('Provider')).toBeNull();
 		});
 		expect(document.querySelector('[data-popover-content]')?.getAttribute('class')).toContain(
-			'w-[min(50rem,calc(100vw-1rem))]',
+			'w-[min(50rem,calc(var(--app-width,100vw)-1rem))]',
 		);
 		const listbox = await screen.findByRole('listbox', { name: 'Model' });
 		expect(within(listbox).getByText('Amp Medium')).toBeTruthy();

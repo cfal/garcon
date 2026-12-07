@@ -329,11 +329,12 @@ describe('NewChatDialog', () => {
 			.querySelector('[data-slot="dialog-content"]')
 			?.getAttribute('class');
 
-		expect(contentClass).toContain('top-[var(--app-viewport-center-y)]');
+		expect(contentClass).toContain('top-[var(--app-viewport-center-y,50%)]');
 		expect(contentClass).toContain('translate-y-[-50%]');
 		expect(contentClass).toContain('safe-viewport-dialog');
-		expect(contentClass).toContain('max-h-[calc(var(--app-height)-1rem)]');
-		expect(contentClass).toContain('sm:top-[50%]');
+		expect(contentClass).toContain('max-h-[calc(var(--app-height,100dvh)-1rem)]');
+		expect(contentClass).toContain('sm:max-h-[calc(var(--app-height,100dvh)-2rem)]');
+		expect(contentClass).not.toContain('sm:top-[50%]');
 		expect(contentClass).not.toContain('top-auto');
 		expect(contentClass).not.toContain('bottom-0');
 		expect(contentClass).not.toContain('translate-y-0');

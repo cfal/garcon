@@ -392,4 +392,19 @@ describe('QueuedInputEditorDialog', () => {
 			expect(screen.getByRole('button', { name: m.chat_queue_queue_draft_as_new() })).toBeTruthy();
 		});
 	});
+
+	it('anchors to the confined right viewport inset instead of the raw layout edge', async () => {
+		renderDialog(queue([entry(0)]));
+		await editMessage();
+		const dialog = await screen.findByRole('dialog');
+		expect(dialog.classList.contains('right-[var(--app-viewport-inset-right,0px)]')).toBe(true);
+		expect(dialog.classList.contains('left-auto')).toBe(true);
+		expect(dialog.classList.contains('top-[var(--app-viewport-offset-top,0px)]')).toBe(true);
+		expect(dialog.classList.contains('h-[var(--app-height,100dvh)]')).toBe(true);
+		expect(dialog.classList.contains('max-h-[var(--app-height,100dvh)]')).toBe(true);
+		expect(dialog.classList.contains('w-[var(--app-width,100%)]')).toBe(true);
+		expect(dialog.classList.contains('right-0')).toBe(false);
+		expect(dialog.classList.contains('inset-y-0')).toBe(false);
+		expect(dialog.classList.contains('h-dvh')).toBe(false);
+	});
 });
