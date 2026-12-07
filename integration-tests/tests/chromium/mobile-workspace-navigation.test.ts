@@ -23,6 +23,31 @@ test('keeps the mobile shell full height across non-keyboard viewport discrepanc
       await page.waitForFunction(() =>
         document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 800,
       );
+
+      async function settledBoundingBox(locator: ReturnType<typeof page.locator>) {
+        await locator.waitFor({ state: 'visible' });
+        await locator.evaluate(async (element) => {
+          await Promise.all(
+            element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+          );
+        });
+        return (await locator.boundingBox())!;
+      }
+
+      // Let initial route composer autofocus settle, then blur so resume models non-keyboard recovery.
+      await page.waitForFunction(() => document.querySelector('textarea') !== null);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                (document.activeElement as HTMLElement | null)?.blur();
+                resolve();
+              }),
+            ),
+          ),
+      );
+      await page.waitForFunction(() => document.activeElement === document.body);
       const bounds = await shell.boundingBox();
       expect(bounds!.y).toBe(0);
       expect(bounds!.height).toBe(800);
@@ -62,6 +87,477 @@ test('keeps the mobile shell full height across non-keyboard viewport discrepanc
     await page.reload({ waitUntil: 'domcontentloaded' });
     await assertFullHeight();
     fixture.assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel confinement, and stale offsetTop', async () => {
+  await withChromiumFixture('iphone-duo-viewport', async (fixture) => {
+    const { page, integration } = fixture;
+    await page.setViewportSize({ width: 669, height: 902 });
+    await page.goto(integration.garcon.baseUrl, { waitUntil: 'domcontentloaded' });
+    const shell = page.locator('.mobile-shell');
+    const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
+    const menu = page.locator('[data-mobile-current-chat-menu]').getByRole('button');
+
+    async function assertMobileShellFits(expectedWidth: number, expectedHeight: number) {
+      await navigation.waitFor({ state: 'visible' });
+      await page.waitForFunction(
+        ({ width, height }) => {
+          const rect = document.querySelector('.mobile-shell')?.getBoundingClientRect();
+          const nav = document.querySelector('nav[aria-label="Workspace navigation"]')?.getBoundingClientRect();
+          return (
+            rect !== undefined &&
+            Math.abs(rect.top) <= 1 &&
+            Math.abs(rect.width - width) <= 1 &&
+            Math.abs(rect.height - height) <= 1 &&
+            nav !== undefined &&
+            Math.abs(nav.bottom - height) <= 1
+          );
+        },
+        { width: expectedWidth, height: expectedHeight },
+      );
+      const shellBox = await shell.boundingBox();
+      expect(shellBox).not.toBeNull();
+      expect(shellBox!.y).toBe(0);
+      expect(shellBox!.width).toBe(expectedWidth);
+      expect(shellBox!.height).toBe(expectedHeight);
+      const navBox = await navigation.boundingBox();
+      expect(navBox).not.toBeNull();
+      expect(navBox!.y + navBox!.height).toBe(expectedHeight);
+      const menuBox = await menu.boundingBox();
+      expect(menuBox).not.toBeNull();
+      expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+      expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(expectedWidth);
+    }
+
+    await assertMobileShellFits(669, 902);
+
+    // Staged width-first, height-later fold (669x902 -> 382x902 intermediate -> 382x618 settled) must not lock 902px.
+    await page.setViewportSize({ width: 382, height: 902 });
+    await page.waitForFunction(() => document.documentElement.clientWidth === 382);
+    await page.setViewportSize({ width: 382, height: 618 });
+    await assertMobileShellFits(382, 618);
+
+    // Folding from inner portrait (669x902) to front panel (382x618) must not trap keyboard mode.
+    await page.setViewportSize({ width: 669, height: 902 });
+    await assertMobileShellFits(669, 902);
+    await page.setViewportSize({ width: 382, height: 618 });
+    await assertMobileShellFits(382, 618);
+
+    // Stale visualViewport.offsetTop without keyboard occlusion must not create an empty top border.
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        height: { configurable: true, value: 618 },
+        offsetTop: { configurable: true, value: 120 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+      window.visualViewport!.dispatchEvent(new Event('scroll'));
+    });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-shell-transform') === '');
+    await assertMobileShellFits(382, 618);
+
+    // Transition from 382x800 directly into confined 466/382x678 must reset the height baseline even though visual width stays 382.
+    await page.setViewportSize({ width: 382, height: 800 });
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        width: { configurable: true, value: 382 },
+        height: { configurable: true, value: 800 },
+        offsetTop: { configurable: true, value: 0 },
+        offsetLeft: { configurable: true, value: 0 },
+        scale: { configurable: true, value: 1 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await assertMobileShellFits(382, 800);
+
+    // Front-panel horizontal confinement (466px layout with 84px right-side browser rail -> 382px visual width).
+    await page.setViewportSize({ width: 466, height: 678 });
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        width: { configurable: true, value: 382 },
+        height: { configurable: true, value: 678 },
+        offsetTop: { configurable: true, value: 0 },
+        offsetLeft: { configurable: true, value: 0 },
+        scale: { configurable: true, value: 1 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForFunction(() =>
+      document.documentElement.style.getPropertyValue('--app-width') === '382px' &&
+      document.documentElement.style.getPropertyValue('--app-height') === '',
+    );
+    await assertMobileShellFits(382, 678);
+
+    // Clear visualViewport overrides before transitioning to unfolded inner landscape (951x620, desktop).
+    await page.evaluate(() => {
+      const vv = window.visualViewport as unknown as Record<string, unknown>;
+      delete vv.width;
+      delete vv.height;
+      delete vv.offsetTop;
+      delete vv.offsetLeft;
+      delete vv.scale;
+    });
+    await page.setViewportSize({ width: 951, height: 620 });
+    await navigation.waitFor({ state: 'detached' });
+    expect(await shell.count()).toBe(0);
+
+    // Folding back from desktop inner landscape (951x620) to front panel (382x618) restores mobile layout.
+    await page.setViewportSize({ width: 382, height: 618 });
+    await assertMobileShellFits(382, 618);
+
+    fixture.assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('confines mobile overlays, sheets, and async resume recovery across iPhone Duo geometry', async () => {
+  await withChromiumFixture('iphone-duo-overlays', async (fixture) => {
+    const { page, integration } = fixture;
+    const chatId = integration.newChatId();
+    const prompt = 'Synthetic held Duo layout turn';
+    const held = integration.fakeProviders.openAi.holdNext({ lastUserText: prompt });
+
+    try {
+      const accepted = await integration.client.startDirectChat({
+        chatId,
+        content: prompt,
+        projectPath: integration.dirs.project,
+        agent: integration.directAgents.openAi,
+      });
+      await held.received;
+      await integration.client.pauseQueue(chatId);
+      await integration.client.enqueueNew(chatId, 'Synthetic Duo queued input');
+
+      await page.setViewportSize({ width: 382, height: 800 });
+      await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
+      const shell = page.locator('.mobile-shell');
+      const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
+      const queueTray = page.locator('[data-queue-status-summary]');
+      await navigation.waitFor({ state: 'visible' });
+      await queueTray.getByRole('button', { name: 'Edit queued message', exact: true }).waitFor({ state: 'visible' });
+      await page.waitForFunction(() =>
+        document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 800,
+      );
+
+      async function settledBoundingBox(locator: ReturnType<typeof page.locator>) {
+        await locator.waitFor({ state: 'visible' });
+        await locator.evaluate(async (element) => {
+          await Promise.all(
+            element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+          );
+        });
+        return (await locator.boundingBox())!;
+      }
+
+      // Focused-but-unoccluded resume on /chat must recover baseline height without clearing textarea focus.
+      await page.waitForFunction(() => document.querySelector('textarea') !== null);
+      await page.evaluate(() => {
+        const textarea = document.querySelector('textarea');
+        textarea?.focus();
+      });
+      await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
+
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.setViewportSize({ width: 382, height: 600 });
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+      await navigation.waitFor({ state: 'visible' });
+      await page.waitForFunction(() =>
+        document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 600 &&
+        document.documentElement.style.getPropertyValue('--app-height') === '',
+      );
+
+      // Reset to 382x800 with textarea focused and keyboard closed, then simulate occluded resume settling asynchronously.
+      await page.setViewportSize({ width: 382, height: 800 });
+      await page.waitForFunction(() =>
+        document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 800 &&
+        document.documentElement.style.getPropertyValue('--app-height') === '',
+      );
+      await page.waitForTimeout(450);
+
+      // Async stale occluded resume with focused textarea: first resume frame sees 600/500, then settles to 600/600 without resize.
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Object.defineProperties(window.visualViewport!, {
+          height: { configurable: true, value: 500 },
+          offsetTop: { configurable: true, value: 100 },
+          scale: { configurable: true, value: 1 },
+        });
+      });
+      await page.setViewportSize({ width: 382, height: 600 });
+      await navigation.waitFor({ state: 'detached' });
+      await page.evaluate(() => {
+        const w = window as unknown as Record<string, unknown>;
+        w.__occludedAppHeight = document.documentElement.style.getPropertyValue('--app-height');
+        w.__occludedNavDetached =
+          document.querySelector('nav[aria-label="Workspace navigation"]') === null;
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+        window.setTimeout(() => {
+          Object.defineProperties(window.visualViewport!, {
+            height: { configurable: true, value: 600 },
+            offsetTop: { configurable: true, value: 0 },
+          });
+          w.__resumeUpdateApplied = true;
+        }, 50);
+      });
+      await page.waitForFunction(
+        () => (window as unknown as Record<string, unknown>).__resumeUpdateApplied === true,
+      );
+      expect(
+        await page.evaluate(() => (window as unknown as Record<string, unknown>).__occludedAppHeight),
+      ).toBe('500px');
+      expect(
+        await page.evaluate(
+          () => (window as unknown as Record<string, unknown>).__occludedNavDetached,
+        ),
+      ).toBe(true);
+      await navigation.waitFor({ state: 'visible' });
+      await page.waitForFunction(() => {
+        const rect = document.querySelector('.mobile-shell')?.getBoundingClientRect();
+        const nav = document.querySelector('nav[aria-label="Workspace navigation"]')?.getBoundingClientRect();
+        return (
+          rect !== undefined &&
+          rect.top === 0 &&
+          Math.abs(rect.height - 600) <= 1 &&
+          nav !== undefined &&
+          Math.abs(nav.bottom - 600) <= 1 &&
+          document.documentElement.style.getPropertyValue('--app-height') === '' &&
+          document.documentElement.style.getPropertyValue('--app-shell-transform') === ''
+        );
+      });
+
+      const scenarios = [
+        { offsetLeft: 0, visibleStart: 0, visibleEnd: 382 },
+        { offsetLeft: 84, visibleStart: 84, visibleEnd: 466 },
+      ] as const;
+
+      for (const { offsetLeft, visibleStart, visibleEnd } of scenarios) {
+        await page.setViewportSize({ width: 466, height: 678 });
+        await page.evaluate((nextOffsetLeft) => {
+          Object.defineProperties(window.visualViewport!, {
+            width: { configurable: true, value: 382 },
+            height: { configurable: true, value: 678 },
+            offsetTop: { configurable: true, value: 0 },
+            offsetLeft: { configurable: true, value: nextOffsetLeft },
+            scale: { configurable: true, value: 1 },
+          });
+          window.visualViewport!.dispatchEvent(new Event('resize'));
+        }, offsetLeft);
+        await page.waitForFunction((expectedLeft) => {
+          const style = document.documentElement.style;
+          return (
+            style.getPropertyValue('--app-width') === '382px' &&
+            style.getPropertyValue('--app-viewport-offset-left') === `${expectedLeft}px`
+          );
+        }, offsetLeft);
+        await page.waitForFunction(({ start, end }) => {
+          const rect = document.querySelector('.mobile-shell')?.getBoundingClientRect();
+          const nav = document.querySelector('nav[aria-label="Workspace navigation"]')?.getBoundingClientRect();
+          return (
+            rect !== undefined &&
+            Math.abs(rect.left - start) <= 1 &&
+            Math.abs(rect.right - end) <= 1 &&
+            Math.abs(rect.height - 678) <= 1 &&
+            nav !== undefined &&
+            nav.left >= start - 1 &&
+            nav.right <= end + 1 &&
+            Math.abs(nav.bottom - 678) <= 1
+          );
+        }, { start: visibleStart, end: visibleEnd });
+
+        const shellBox = (await shell.boundingBox())!;
+        expect(Math.abs(shellBox.x - visibleStart)).toBeLessThanOrEqual(1);
+        expect(Math.abs(shellBox.width - 382)).toBeLessThanOrEqual(1);
+        expect(Math.abs(shellBox.height - 678)).toBeLessThanOrEqual(1);
+
+        // Mobile chat drawer must anchor at visibleStart without double-shifting by transform.
+        await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
+        const drawer = page.locator('[data-workspace-chat-list]');
+        await drawer.waitFor({ state: 'visible' });
+        await page.waitForFunction(({ start, maxEnd }) => {
+          const rect = document.querySelector('[data-workspace-chat-list]')?.getBoundingClientRect();
+          return rect !== undefined && Math.abs(rect.left - start) <= 1 && rect.right <= maxEnd + 1;
+        }, { start: visibleStart, maxEnd: visibleEnd });
+        const drawerBox = (await drawer.boundingBox())!;
+        expect(Math.abs(drawerBox.x - visibleStart)).toBeLessThanOrEqual(1);
+        expect(Math.abs(drawerBox.width - Math.round(382 * 0.85))).toBeLessThanOrEqual(2);
+        expect(drawerBox.x + drawerBox.width).toBeLessThanOrEqual(visibleEnd);
+        expect(Math.abs(drawerBox.height - 678)).toBeLessThanOrEqual(1);
+
+        // Full-screen mobile search dialog and previously w-full SavedSearchManagerDialog.
+        await drawer.getByRole('button', { name: 'Search chats...', exact: true }).click();
+        const searchDialog = page.locator('[data-search-dialog-content]');
+        const searchBox = await settledBoundingBox(searchDialog);
+        expect(Math.abs(searchBox.x - visibleStart)).toBeLessThanOrEqual(1);
+        expect(Math.abs(searchBox.width - 382)).toBeLessThanOrEqual(1);
+        expect(Math.abs(searchBox.x + searchBox.width - visibleEnd)).toBeLessThanOrEqual(1);
+
+        await searchDialog.getByRole('button', { name: 'Manage searches', exact: true }).click();
+        const savedSearchDialog = page.getByRole('dialog', { name: 'Manage saved searches' });
+        const savedBox = await settledBoundingBox(savedSearchDialog);
+        expect(Math.abs(savedBox.x - visibleStart)).toBeLessThanOrEqual(1);
+        expect(Math.abs(savedBox.width - 382)).toBeLessThanOrEqual(1);
+        expect(Math.abs(savedBox.x + savedBox.width - visibleEnd)).toBeLessThanOrEqual(1);
+        await savedSearchDialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await savedSearchDialog.waitFor({ state: 'detached' });
+
+        await searchDialog.getByRole('button', { name: 'Close search', exact: true }).click();
+        await searchDialog.waitFor({ state: 'detached' });
+        if (await drawer.isVisible().catch(() => false)) {
+          await page.keyboard.press('Escape');
+          await drawer.waitFor({ state: 'detached' });
+        }
+
+        // Right-anchored QueuedInputEditorDialog must stay inside [visibleStart, visibleEnd].
+        await queueTray.getByRole('button', { name: 'Edit queued message', exact: true }).click();
+        const queueDialog = page.getByRole('dialog', { name: 'Edit queued message' });
+        const queueBox = await settledBoundingBox(queueDialog);
+        expect(Math.abs(queueBox.x - visibleStart)).toBeLessThanOrEqual(1);
+        expect(Math.abs(queueBox.x + queueBox.width - visibleEnd)).toBeLessThanOrEqual(1);
+        expect(Math.abs(queueBox.width - 382)).toBeLessThanOrEqual(1);
+        expect(Math.abs(queueBox.height - 678)).toBeLessThanOrEqual(1);
+        if (offsetLeft === 0) {
+          await page.evaluate(() => {
+            Object.defineProperties(window.visualViewport!, {
+              height: { configurable: true, value: 360 },
+              offsetTop: { configurable: true, value: 40 },
+            });
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+          });
+          await page.waitForFunction(() => {
+            const style = document.documentElement.style;
+            const rect = document
+              .querySelector('[role="dialog"][aria-label], [role="dialog"]')
+              ?.getBoundingClientRect();
+            return (
+              style.getPropertyValue('--app-height') === '360px' &&
+              style.getPropertyValue('--app-viewport-offset-top') === '40px' &&
+              rect !== undefined &&
+              Math.abs(rect.top - 40) <= 1 &&
+              Math.abs(rect.height - 360) <= 1
+            );
+          });
+          const queueKeyboardBox = await settledBoundingBox(queueDialog);
+          expect(Math.abs(queueKeyboardBox.y - 40)).toBeLessThanOrEqual(1);
+          expect(Math.abs(queueKeyboardBox.height - 360)).toBeLessThanOrEqual(1);
+          expect(Math.abs(queueKeyboardBox.x - visibleStart)).toBeLessThanOrEqual(1);
+          expect(Math.abs(queueKeyboardBox.width - 382)).toBeLessThanOrEqual(1);
+          const cancelButton = queueDialog.getByRole('button', { name: 'Cancel', exact: true });
+          const cancelBox = await settledBoundingBox(cancelButton);
+          expect(cancelBox.y).toBeGreaterThanOrEqual(39);
+          expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(401);
+          await page.evaluate(() => {
+            Object.defineProperties(window.visualViewport!, {
+              height: { configurable: true, value: 678 },
+              offsetTop: { configurable: true, value: 0 },
+            });
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+          });
+          await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '');
+        }
+        await queueDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await queueDialog.waitFor({ state: 'detached' });
+
+        // Safe-viewport dialog (Settings) keeps symmetric horizontal gutters inside the visible strip.
+        await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
+        await drawer.waitFor({ state: 'visible' });
+        await drawer.getByRole('button', { name: 'More actions', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+        const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
+        const settingsBox = await settledBoundingBox(settingsDialog);
+        expect(settingsBox.x).toBeGreaterThanOrEqual(visibleStart + 15);
+        expect(settingsBox.x + settingsBox.width).toBeLessThanOrEqual(visibleEnd - 15);
+        expect(settingsBox.width).toBeLessThanOrEqual(382 - 30);
+        if (offsetLeft === 0) {
+          await page.evaluate(() => {
+            Object.defineProperties(window.visualViewport!, {
+              height: { configurable: true, value: 360 },
+              offsetTop: { configurable: true, value: 40 },
+            });
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+          });
+          await page.waitForFunction(() => {
+            const style = document.documentElement.style;
+            const rect = document.querySelector('.safe-viewport-dialog')?.getBoundingClientRect();
+            return (
+              style.getPropertyValue('--app-height') === '360px' &&
+              style.getPropertyValue('--app-viewport-offset-top') === '40px' &&
+              rect !== undefined &&
+              rect.top >= 39 &&
+              rect.bottom <= 401
+            );
+          });
+          const settingsKeyboardBox = await settledBoundingBox(settingsDialog);
+          expect(settingsKeyboardBox.y).toBeGreaterThanOrEqual(39);
+          expect(settingsKeyboardBox.y + settingsKeyboardBox.height).toBeLessThanOrEqual(401);
+          await page.evaluate(() => {
+            Object.defineProperties(window.visualViewport!, {
+              height: { configurable: true, value: 678 },
+              offsetTop: { configurable: true, value: 0 },
+            });
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+          });
+          await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '');
+        }
+        await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await settingsDialog.waitFor({ state: 'detached' });
+        if (await drawer.isVisible().catch(() => false)) {
+          await page.keyboard.press('Escape');
+          await drawer.waitFor({ state: 'detached' });
+        }
+
+        // Default Dialog.Content (Command palette) centers inside the confined visual width.
+        await page.keyboard.press('Control+p');
+        const palette = page.getByRole('dialog', { name: 'Command palette' });
+        const paletteBox = await settledBoundingBox(palette);
+        expect(paletteBox.x).toBeGreaterThanOrEqual(visibleStart + 15);
+        expect(paletteBox.x + paletteBox.width).toBeLessThanOrEqual(visibleEnd - 15);
+        expect(Math.abs(paletteBox.width - (382 - 32))).toBeLessThanOrEqual(2);
+        if (offsetLeft === 0) {
+          await page.evaluate(() => {
+            Object.defineProperties(window.visualViewport!, {
+              height: { configurable: true, value: 360 },
+              offsetTop: { configurable: true, value: 40 },
+            });
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+          });
+          await page.waitForFunction(() => {
+            const style = document.documentElement.style;
+            return (
+              style.getPropertyValue('--app-height') === '360px' &&
+              style.getPropertyValue('--app-viewport-offset-top') === '40px'
+            );
+          });
+          const paletteKeyboardBox = await settledBoundingBox(palette);
+          expect(paletteKeyboardBox.y).toBeGreaterThanOrEqual(39);
+          expect(paletteKeyboardBox.y + paletteKeyboardBox.height).toBeLessThanOrEqual(401);
+          await page.evaluate(() => {
+            Object.defineProperties(window.visualViewport!, {
+              height: { configurable: true, value: 678 },
+              offsetTop: { configurable: true, value: 0 },
+            });
+            window.visualViewport!.dispatchEvent(new Event('resize'));
+          });
+          await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '');
+        }
+        await page.keyboard.press('Escape');
+        await palette.waitFor({ state: 'detached' });
+      }
+
+      held.releaseEcho();
+      await integration.client.waitForTurnTerminal(chatId, accepted.turnId!);
+      fixture.assertNoBrowserErrors();
+    } finally {
+      held.releaseEcho();
+    }
   });
 }, 120_000);
 
