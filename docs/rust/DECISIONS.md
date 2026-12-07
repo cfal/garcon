@@ -1134,9 +1134,11 @@ speculative write-behind, or commit-first asynchronous `publish()`:
 
 - Keep current-thread Tokio with `LocalSet`, loop-owned controller state, and
   synchronous committed warm SQLite reads and writes on installed per-chat
-  ledgers. (In combined `garcon-server` mode, the Local shell provider's native
-  store still performs synchronous SQLite on the loop and is tracked separately
-  from the three controller stores.)
+  ledgers. Provider-owned SQLite stores, such as the Local shell provider's
+  native store in `garcon-agent-shell`, follow the same rule: in combined
+  `garcon-server` mode and on the executor they execute on an off-loop worker
+  rather than blocking the shared or executor loop. The boundary and its
+  primitives are described in [EVENT-LOOP.md](EVENT-LOOP.md).
 - Host `tickets.sqlite` and the pull-request-reviews store on dedicated FIFO
   worker threads with bounded admission, panic containment, and ordered drain
   before workspace lease release.

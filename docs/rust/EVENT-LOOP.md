@@ -1,0 +1,267 @@
+# Event Loop And Storage Boundaries
+
+What may run on the controller and executor loops of the shipped Rust server,
+what must leave them, and which primitive owns each kind of work. The decisions
+are [ADR-017](DECISIONS.md#adr-017-one-core-thread),
+[ADR-022](DECISIONS.md#adr-022-the-controller-and-the-executor-are-separate-crate-graphs),
+[ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order),
+[ADR-034](DECISIONS.md#adr-034-contain-a-panic-where-the-original-catches-its-error-and-release-state-by-guards)
+and [ADR-035](DECISIONS.md#adr-035-bounded-synchronous-controller-storage); the
+enforceable rules are in [RULES.md](RULES.md).
+
+## One Loop Per Role
+
+Each server binary calls `run_on_server_thread`
+(`crates/garcon-base/src/runtime_thread.rs`): a dedicated thread with the 8 MiB
+`SERVER_STACK_BYTES` stack, a current-thread Tokio runtime from
+`build_server_runtime`, and one `LocalSet` that every local task runs on.
+
+`garcon-controller` runs the controller alone. `garcon-server` is combined: it
+builds the Local executor (`Executor::start`) on the controller's `LocalSet`
+after the workspace and provider policy are open and before the listener binds
+(`run_starting_local` in `crates/garcon-controller/src/server.rs`), so
+controller and Local executor share one loop. `garcon-executor`, and the
+`executor` subcommand of `garcon-server`, run the worker on its own server
+thread and runtime (`crates/garcon-executor/src/cli.rs`).
+
+Loop state is owned with `Rc`, `Cell` and `RefCell`; `Arc` and `Mutex` are only
+for state shared with worker threads, links or FFI. No `RefCell` borrow spans an
+`.await` (`clippy::await_holding_refcell_ref` is denied), and an async port used
+through a reference is `#[async_trait(?Send)]` behind `Rc<dyn Trait>`. Other
+threads receive owned input and return a result; they never touch loop state.
+
+Observable order is the per-chat, per-socket contract order of
+[ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order), not a
+scheduler interleaving. `microtask_hop` and `spawn_started`
+(`crates/garcon-base/src/event_loop.rs`) stay only where a documented contract
+or a shutdown-registration boundary needs the original's first `await`.
+
+## The Trade-off ADR-035 Keeps
+
+One wanted property is synchronous committed success: when `publish()` returns,
+the row is committed and survives a process crash, so everything that follows
+may rely on it. The other is a loop that never waits for disk. Moving the
+connection to another thread resolves nothing: either the loop waits for the
+commit and can still be stalled by the disk, or `publish()` returns before the
+commit is known and every consumer waits for a later acknowledgement.
+
+The shipped decision keeps `publish()` synchronous on a warm `WAL`/`NORMAL`
+writer. A warm single-row commit or bounded read measured a p99 below 0.2 ms on
+Linux ext4, a Linux bind mount and native Windows. With no `await` inside a
+publish, "check, write, update state, register for broadcast" is atomic for free
+and two publishes for one chat never overlap.
+
+The commit consumers that rely on that durability are browser `chat-messages`
+fanout; the metadata index of previews and run outcomes; search synchronization;
+session listeners into the chat registry (`chats.json`); the remote producer
+acknowledgement and its settled frontier; permission state and actionability;
+run-end listeners, ownership release and queue transitions; and embedded-command
+dispatch.
+
+The accepted residual, stated in ADR-035: an operating system stall of a warm
+read, write or fsync still pauses the loop, no timeout bounds file I/O, and an
+external reader can grow a chat's WAL.
+
+## Choosing The Primitive
+
+`TranscriptLedgerStore::new_managed` is the production constructor, so the table
+assumes managed residency.
+
+| Work | Owner | Where it runs |
+| --- | --- | --- |
+| Warm committed append or bounded read on an installed chat ledger | Inline call under a `LedgerPin` | Controller loop |
+| Cold open and probe, idle eviction, explicit close, trash deletion, `HandoffFull`, staging batches, abandoned-staging cleanup | Managed ledger lifecycle (`crates/garcon-ledger/src/blocking_store.rs`, `crates/garcon-ledger/src/store/residency.rs`) | Blocking pool, at most four ledger opens at once |
+| Background checkpoints | `PassiveCheckpoints` (`crates/garcon-ledger/src/store/passive_checkpoint.rs`) | Blocking pool, on a separate connection, at most two at once |
+| `last_run_outcome` | Read-only activity worker (`crates/garcon-ledger/src/store/activity.rs`) | Blocking pool, read-only connection, pages of 256 rows |
+| Handoff `rows_after` | `scan_rows_after` on the pinned warm connection | Loop, in bounded pages with a yield between pages |
+| Resend candidates and input composition | Connection-local resend cache (`crates/garcon-ledger/src/input_composition.rs`) | Loop on a cache hit; the exact SQL scan on a miss |
+| `tickets.sqlite` and pull-request reviews | Private SQLite worker (`crates/garcon-stores/src/private_sqlite/worker.rs`) | One FIFO thread per database |
+| Derived search index | `garcon-search` | Search workers |
+| Provider native SQLite logs, such as `ShellNativeStore` (`crates/garcon-agent-shell/src/native_store.rs`) | Off-loop worker, under the same rule as the controller stores | Worker thread |
+| Pure CPU or serialization transform of stored rows or large payloads | `TaskWorker` (`crates/garcon-base/src/task_worker.rs`) | Its own thread |
+| Incremental passes that must touch loop-owned state | `EventLoopSteps` (`crates/garcon-base/src/event_loop.rs`) | Loop, one turn per pass |
+| A bounded synchronous operating system, filesystem or CPU call | `tokio::task::spawn_blocking` | Blocking pool |
+
+`TaskWorker` suits a pure whole-transcript transform: an export, a share, a
+handoff artifact or token fitting. Feed it rows as the ledger stores them and
+take its output as bytes, so the loop neither decodes nor serializes the
+transcript.
+
+`EventLoopSteps` suits a pass that must touch `Rc` or `RefCell` state, or work
+that arrives incrementally from I/O: a history import, a ledger reload, a
+handoff continuation. Create one named instance per operation
+(`EventLoopSteps::new("<operation>")`) and share it across the consecutive
+passes with `for_each`, `try_for_each`, or `due` followed by `next().await`.
+Once a pass has spent its 10 ms budget, `next()` yields to the loop; a pass that
+took 50 ms or more is reported with the operation's name. Revalidate watermarks,
+generations and ownership after every pass.
+
+`spawn_blocking` suits one bounded synchronous call: a trash rename or orphan
+sweep, an asset's compressed encoding, a carryover page codec, password hashing,
+an executable lookup on `PATH`. Never detach one that holds a workspace or chat
+file handle across teardown or rename.
+
+## Managed Ledger Invariants
+
+### Pins
+
+- A workflow takes its pin on its async path, before its synchronous section:
+  `ensure_open_pinned(key)` where creating the ledger is authorized, and
+  `probe_existing_pinned(key)` for an existing-only lookup, which returns `None`
+  without creating anything.
+- A synchronous callback, such as a producer publish, a permission reply, a
+  queue admission or a commit fanout, never cold-opens or evicts. It uses a pin
+  its workflow already holds, or `pin_installed(key)`, which pins an installed
+  writer synchronously and never opens one.
+- A pinned chat is never evicted. Idle writers beyond the cache size, 10 by
+  default, are retired while unpinned; the cap is exceeded temporarily rather
+  than breaking a pin. An open still settles when its requester is gone, and one
+  that finishes after a delete is closed.
+
+### Checkout Exclusivity
+
+There is one `ConnectionEntry` per chat incarnation: the store epoch, the chat
+ID and the chat's lifetime. A checkout takes it. The slot is marked exclusive
+before the loop yields, with a `CheckoutReason` of `EvictIdle`, `Close`,
+`Delete`, `HandoffFull` or `StageBatch`
+(`crates/garcon-ledger/src/store/residency/checkout.rs`). Admitted uses drain,
+then the writer itself moves to the blocking job, so no loop write and no second
+open runs on that chat while it is checked out. `HandoffFull` and `StageBatch`
+return the writer; `EvictIdle`, `Close` and `Delete` retire it. The off-loop job
+is never a second serving writer on a chat.
+
+### Pragmas
+
+- A cold open runs off the loop with `busy_timeout = 5000`, set before
+  `journal_mode = WAL` so setup can wait for a connection that holds the
+  database exclusively, then `synchronous` and `foreign_keys`
+  (`crates/garcon-ledger/src/connection_setup.rs`). The read-only activity
+  connection keeps that wait; the background checkpoint connection uses
+  `busy_timeout = 0`.
+- `configure_warm_writer` switches the installed warm writer to
+  `busy_timeout = 0` and `wal_autocheckpoint = 0`. Automatic checkpoints, which
+  measured 5 to 28 ms about every 168 rows, no longer run on the loop.
+- A checked-out writer keeps the warm settings, except that `HandoffFull` sets
+  `busy_timeout = 5000` around `PRAGMA wal_checkpoint(FULL)`. `HandoffFull` and
+  `StageBatch` both call `restore_checked_out_writer` before the writer returns,
+  whatever the outcome.
+
+Never raise the warm `busy_timeout` and never re-enable `wal_autocheckpoint` on
+an installed writer. Zero busy timeout bounds lock waits only, not disk I/O.
+
+### Bounded Scans
+
+No transcript scan may walk the whole history on the serving loop.
+
+- `last_run_outcome` pages newest first in 256-row pages on the read-only
+  worker, against a fixed view and high watermark, and rechecks the incarnation
+  before returning. At most nine reads are admitted at once: one running and
+  eight queued.
+- The handoff boundary's `rows_after` runs on the pinned warm connection in
+  pages bounded by 1,000 rows or 4 MiB of payload
+  (`crates/garcon-ledger/src/store/read_pages.rs`). Every row is decoded, the
+  loop gets a turn between pages, and the incarnation and head are rechecked
+  afterwards. A corrupt row still fails closed.
+- Resend candidates and input composition read the connection-local cache on
+  `ConnectionEntry.memory.resend`: the window since the last stopping row and
+  the eight most recent closed windows. A hit returns the exact candidates with
+  no SQL. A managed open fills it off the loop; every committed append records
+  into it.
+- A stopping row is a provider row that is not presentation-only, a
+  `PermissionRequested` row, or a `RunEnded` row other than `Interrupted`. The
+  candidates are the non-literal user inputs since that row, in ascending
+  ordinal order.
+
+An uncached read keeps the exact scan instead of truncating. After a failed or
+skipped hydration, a rehydration or a view replacement, or for a watermark older
+than the retained windows, the backwards SQL scan decodes every row it visits up
+to the stopping row and fails closed on a corrupt row, installing the same read
+or write fence as before. A corrupt row never fails an open; the next resend or
+compose read that reaches it fails inside that fence.
+
+One difference is disclosed: while a connection stays warm, external on-disk
+corruption of a row the cache already skipped is not decoded again on a cache
+hit. It is detected after a cold reopen, on a page or replay read, on an
+uncached watermark read, or on rehydration.
+
+### External Locks And WAL Growth
+
+In-process handles never contend with the warm writer: it is the sole writer, a
+background checkpoint is `PASSIVE` only, and the activity connection is
+read-only. Any `SQLITE_BUSY` or `422` under normal in-process concurrency is a
+defect, not contention, and a stop.
+
+An external writer lock is refused instead of waited for. An external
+`BEGIN IMMEDIATE` makes a warm write fail at once with a write fence and a
+non-retryable `422 TRANSCRIPT_UNAVAILABLE`; reads of prior rows still succeed
+and other chats are unaffected. An external `EXCLUSIVE` lock fences reads and
+writes. No retry is added.
+
+WAL growth has no write refusal and no hard quota. A background checkpoint is
+due once a writer has recorded 128 commits or 2 MiB of row bytes. Afterwards the
+`ledger:checkpoint` logger warns when 4,096 or more frames remain
+uncheckpointed or the log holds 8,192 or more frames (rate-limited to 2x growth
+or 60 s intervals while lagged), and logs the recovery when
+the lag clears. Close keeps its best-effort `PASSIVE` checkpoint; an incomplete
+or failed one is diagnostic and never blocks close, delete or lease release.
+
+## Shutdown And Handle Custody
+
+The controller's close (`crates/garcon-controller/src/server/cleanup.rs`) runs
+in this order:
+
+1. Seal admission: workspace writes close, executors quiesce, handoffs stop,
+   scheduled prompts and workspace features stop, and browser sockets drain.
+2. Drain executor configuration and mutations, dispose the chat surface with its
+   flushes, close executor sockets, and stop the web and CLI listeners.
+3. Drain and seal each store owner, wait for admitted HTTP workspace writes,
+   close workspace features and tickets, and wait for every persistence owner
+   and flush. The ticket worker joins its thread here.
+4. Finish ledger retirement. `LedgerRetirement`, installed when the ledger
+   opens, seals ledger admissions, seals and joins the activity readers and
+   background checkpoints, checks out and physically closes every writer off the
+   loop, joins the lifecycle tasks and waits for tracked trash removals. Closure
+   that cannot be proven is `LedgerNotDrained`.
+5. Release the `ControllerLease` last.
+
+On `LedgerNotDrained` the lease is not released, and the ledger and the lease
+are retained until the process exits. An already-joined failed JSON or metadata
+flush does not hold the lease. A drain phase has a deadline, 3 s in production;
+an expired deadline cancels queued lock waits, never persistence that owns the
+lock.
+
+Every resource is owned as soon as it opens (`ControllerResources`), so a
+cancelled or failed startup unwinds through the same close while still holding
+the lease. Local executor disposal settles provider writes under the same lease,
+before it is released.
+
+On Windows a directory cannot be renamed or removed while a handle to a file in
+it is open, so every SQLite and file handle on a chat or session directory is
+closed and joined first. A delete retires the chat's background checkpoints and
+activity readers, closes its writer, and only then renames the directory to
+`.trash` on the blocking pool; the removal is joined before the lease is
+released.
+
+## Instrumentation And Gates
+
+- `ActivityTracker::track_activity` and `with_activity`
+  (`crates/garcon-base/src/event_loop_stalls.rs`) name the work that was
+  running. The watchdog samples every 100 ms and logs a stall of 250 ms or more
+  with those activities.
+- `EventLoopSteps` reports a pass of 50 ms or more with its operation's name.
+- On Windows, `HighResolutionTimerGuard`
+  (`crates/garcon-base/src/timer_resolution.rs`) holds the 1 ms timer period:
+  `run_on_server_thread` holds one for the life of the server thread, and
+  `Controller::start` holds one for the controller's lifetime through shutdown
+  and ledger retirement. On other systems it does nothing.
+- `long-chat-responsiveness.test.ts` in `integration-tests/tests/server/` holds
+  the mounted long-chat check in every execution lane.
+- The [storage decision gate](../../.github/workflows/storage-decision-gate.yml)
+  captures held ledger I/O and warm measurements on hosted Linux and Windows
+  through `storage_decision_gate::captures_ledger_lifecycle_gate`, then scores
+  the pair with `bun scripts/storage-serving-gate.ts` and `--option-a`: a p99
+  under 25 ms for each probe family
+  (authenticated request, correlated pong, append), progress before each held
+  operation is released, zero refusals and timeouts, and the warm pragmas read
+  back on live writers. Run it whenever controller storage residency, pragmas,
+  scans or loop scheduling change.
