@@ -14,6 +14,9 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export function cliImplementation(runtime?: RuntimeKind): 'original' | 'rust' {
   if (runtime === undefined) {
     const { GARCON_TEST_CLI, GARCON_TEST_CONTROLLER, GARCON_TEST_WORKER, GARCON_TEST_RUST_CLI_BINARY } = process.env;
+    if (GARCON_TEST_CLI !== undefined && GARCON_TEST_CLI !== 'original' && GARCON_TEST_CLI !== 'rust') {
+      throw new Error(`Unknown cli implementation: ${GARCON_TEST_CLI}`);
+    }
     return GARCON_TEST_CLI === 'original'
       || (GARCON_TEST_CONTROLLER === 'original' && GARCON_TEST_WORKER === 'original' && !GARCON_TEST_RUST_CLI_BINARY)
       ? 'original' : 'rust';

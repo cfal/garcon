@@ -80,5 +80,7 @@ test('CLI selection defaults to Rust while preserving explicit reference runs', 
     expect(() => cliCommand()).toThrow(process.env.GARCON_TEST_RUST_CLI_BINARY);
     process.env.GARCON_TEST_CLI = 'original';
     expect(cliCommand()[1]).toEndWith('legacy/cli/main.ts');
+    process.env.GARCON_TEST_CLI = 'invalid';
+    expect(() => cliImplementation()).toThrow('Unknown cli implementation: invalid');
   });
 });
