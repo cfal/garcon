@@ -598,13 +598,9 @@ describe('Settings', () => {
 			expect(onLocalToggle).toHaveBeenCalledWith('reduceMotion');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			expect(screen.getByText('Hide tool calls')).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Bash' })).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Exec' })).toBeTruthy();
-			expect(screen.getByText('File reads and searches')).toBeTruthy();
-			expect(screen.getByText('File changes')).toBeTruthy();
-			expect(screen.getByText('Web searches and fetches')).toBeTruthy();
-			expect(screen.getByText('Tasks and plans')).toBeTruthy();
-			expect(screen.getByText('Provider and MCP tools')).toBeTruthy();
+			expect(screen.getByRole('switch', { name: 'Hide all tool call types' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: /^Choose hidden tool calls:/ })).toBeTruthy();
+			expect(screen.queryByRole('switch', { name: 'Bash' })).toBeNull();
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
 			const overlayBackdropEffects = screen.getByRole('switch', {
 				name: 'Dim and blur behind overlays',

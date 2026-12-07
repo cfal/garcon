@@ -6,7 +6,6 @@
 	import {
 		FILE_OPEN_PLACEMENT_VALUES,
 		FORK_OPEN_PLACEMENT_VALUES,
-		HIDEABLE_TOOL_GROUPS,
 		IMAGE_CACHE_SIZE_MIB_VALUES,
 		isFileOpenPlacement,
 		isForkOpenPlacement,
@@ -21,21 +20,13 @@
 	import { getAppShell, getFileSessions, getLocalSettings } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import CompletionSoundSettings from './CompletionSoundSettings.svelte';
+	import HiddenToolCallsSetting from './HiddenToolCallsSetting.svelte';
 
 	const ls = getLocalSettings();
 	const appShell = getAppShell();
 	const files = getFileSessions();
 	let recoveryCleanupStatus = $state<string | null>(null);
 	let clearingRecovery = $state(false);
-	const hideableToolGroupLabels = {
-		bash: m.settings_chat_hidden_tool_bash,
-		exec: m.settings_chat_hidden_tool_exec,
-		'file-reads': m.settings_chat_hidden_tool_file_reads,
-		'file-changes': m.settings_chat_hidden_tool_file_changes,
-		web: m.settings_chat_hidden_tool_web,
-		tasks: m.settings_chat_hidden_tool_tasks,
-		provider: m.settings_chat_hidden_tool_provider,
-	} as const;
 	type FilePlacementSettingKey =
 		'textEditorOpenPlacement' | 'imageViewerOpenPlacement' | 'markdownViewerOpenPlacement';
 	const fileOpenPlacementLabels: Record<FileOpenPlacementPreference, () => string> = {
@@ -183,18 +174,7 @@
 				() => ls.toggle('allowDirectChats'),
 				m.settings_chat_allow_direct_chats_description(),
 			)}
-			<div class="py-2">
-				<div class="text-sm font-medium text-foreground">{m.settings_chat_hidden_tools()}</div>
-				<div class="mt-2 rounded-md border border-border bg-background/50 px-3">
-					{#each HIDEABLE_TOOL_GROUPS as group (group.id)}
-						{@render settingRow(
-							hideableToolGroupLabels[group.id](),
-							ls.areToolTypesHidden(group.toolTypes),
-							() => ls.setToolTypesHidden(group.toolTypes, !ls.areToolTypesHidden(group.toolTypes)),
-						)}
-					{/each}
-				</div>
-			</div>
+			<HiddenToolCallsSetting />
 			{@render settingRow(m.settings_chat_auto_scroll_to_bottom(), ls.autoScrollToBottom, () =>
 				ls.toggle('autoScrollToBottom'),
 			)}
