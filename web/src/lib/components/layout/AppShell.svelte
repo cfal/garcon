@@ -55,7 +55,7 @@
 	import NewChatDialog from '../chat/new-chat/NewChatDialog.svelte';
 	import FileDirtyUnloadGuard from '../files/FileDirtyUnloadGuard.svelte';
 	import WorkspaceCloseGuard from '$lib/components/workspace/WorkspaceCloseGuard.svelte';
-	import { bindMobileViewport } from './mobile-viewport-binding';
+	import { bindMobileViewport, bindViewportWidth, measureEffectiveViewportWidth } from './mobile-viewport-binding';
 	import { ChatActionController } from '$lib/components/chat/chat-action-controller.svelte';
 	import { ChatActionDialogsState } from '$lib/components/chat/chat-action-dialogs-state.svelte';
 	import AppShellChatDialogs from './AppShellChatDialogs.svelte';
@@ -157,7 +157,7 @@
 	});
 
 	let isMobile = $derived(workspace.isMobile);
-	let viewportWidth = $state<number>();
+	let viewportWidth = $state<number | undefined>(measureEffectiveViewportWidth());
 	const mobileBreakpointMatches = $derived(
 		viewportWidth === undefined ? undefined : viewportWidth <= 768,
 	);
@@ -213,6 +213,7 @@
 			? SURFACE_KINDS[surfaceKind(mobileActiveDescriptor)].phoneNavigation !== 'tab-bar'
 			: false,
 	);
+	const showMobileBottomBar = $derived(isMobile && !mobileKeyboardVisible && !hidesMobileTabBar);
 	let notificationDesktopInlineStartPx = $derived(
 		!isMobile && !hideChatList && !chatListAutohideActive && localSettings.chatListDock === 'left'
 			? sidebarWidth + 16
@@ -282,11 +283,10 @@
 	});
 
 	$effect(() => {
-		const mode = isMobile || !hoverCapability.current ? 'layout-or-overlay' : 'overlay-only';
 		const unbindViewport = bindMobileViewport((metrics) => {
 			mobileKeyboardVisible = metrics.keyboardVisible;
 			appShell.keyboardHeight = metrics.keyboardHeight;
-		}, mode);
+		});
 		if (!unbindViewport) return;
 		return () => {
 			unbindViewport();
@@ -306,6 +306,9 @@
 
 	onMount(() => {
 		void sessions.refreshChats();
+		return bindViewportWidth((width) => {
+			viewportWidth = width;
+		});
 	});
 
 	function handleChatSelect(chatId: string, drawerSelection?: DrawerComposerSelection): void {
@@ -760,41 +763,13 @@
 	</div>
 {/snippet}
 
-<svelte:window bind:innerWidth={viewportWidth} />
-
 <div
-	class="flex w-screen overflow-hidden bg-background text-foreground"
+	class="app-shell flex overflow-hidden bg-background text-foreground"
 	class:mobile-shell={isMobile}
-	class:h-dvh={!isMobile}
+	class:app-shell-pad-bottom={!showMobileBottomBar && !mobileKeyboardVisible}
 	class:flex-col={isMobile}
 >
-	{#if isMobile}
-		<DialogPrimitive.Root
-			open={appShell.sidebarOpen}
-			onOpenChange={(open) => {
-				if (!open) mobileDrawer.close();
-			}}
-		>
-			<DialogPrimitive.Overlay
-				class="fixed inset-0 z-40 transient-backdrop"
-				onclick={mobileDrawer.close}
-			/>
-			<DialogPrimitive.Content
-				data-workspace-chat-list
-				aria-label={m.layout_chat_list()}
-				class="fixed inset-y-0 left-0 z-50 h-full w-[85%] max-w-sm bg-card shadow-2xl"
-				onOpenAutoFocus={mobileDrawer.captureReturnTarget}
-				onCloseAutoFocus={mobileDrawer.onCloseAutoFocus}
-				onfocusin={() => workspace.noteChatListFocus()}
-				onpointerdown={mobileDrawer.onPointerDown}
-				{@attach appShell.sidebarOpen ? mobileDrawer.layer : undefined}
-			>
-				{@render sidebarContent(true, mobileDrawer.selectChat)}
-			</DialogPrimitive.Content>
-		</DialogPrimitive.Root>
-	{/if}
-
-	<div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+	<div class="app-shell-content flex min-h-0 min-w-0 flex-1 overflow-hidden">
 		{#if !isMobile}
 			{@render desktopChatList(localSettings.chatListDock)}
 		{/if}
@@ -810,7 +785,7 @@
 					chatActions={workspaceChatActions}
 				/>
 			</div>
-			{#if isMobile && !mobileKeyboardVisible && !hidesMobileTabBar}
+			{#if showMobileBottomBar}
 				<BottomTabBar
 					activeItem={mobileActiveTab}
 					extras={mobileNavigationExtras}
@@ -821,6 +796,32 @@
 		</div>
 	</div>
 </div>
+
+{#if isMobile}
+	<DialogPrimitive.Root
+		open={appShell.sidebarOpen}
+		onOpenChange={(open) => {
+			if (!open) mobileDrawer.close();
+		}}
+	>
+		<DialogPrimitive.Overlay
+			class="fixed inset-0 z-40 transient-backdrop"
+			onclick={mobileDrawer.close}
+		/>
+		<DialogPrimitive.Content
+			data-workspace-chat-list
+			aria-label={m.layout_chat_list()}
+			class="fixed top-[var(--app-viewport-offset-top,0px)] left-[var(--app-viewport-offset-left,0px)] z-50 h-[var(--app-height,100dvh)] w-[calc(var(--app-width,100%)*0.85)] max-w-sm bg-card text-foreground pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] shadow-2xl"
+			onOpenAutoFocus={mobileDrawer.captureReturnTarget}
+			onCloseAutoFocus={mobileDrawer.onCloseAutoFocus}
+			onfocusin={() => workspace.noteChatListFocus()}
+			onpointerdown={mobileDrawer.onPointerDown}
+			{@attach appShell.sidebarOpen ? mobileDrawer.layer : undefined}
+		>
+			{@render sidebarContent(true, mobileDrawer.selectChat)}
+		</DialogPrimitive.Content>
+	</DialogPrimitive.Root>
+{/if}
 
 <SidebarSearchDialogs
 	chats={sessions.orderedChats}
