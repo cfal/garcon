@@ -1,7 +1,10 @@
 import { expect, spyOn, test } from 'bun:test';
 import { DelayedExitProcess } from '../../lifecycle/__tests__/process-exit-conformance.js';
 
-export function singleQueryIoConformance(query: (prompt: string) => Promise<string>): void {
+export function singleQueryIoConformance(
+  query: (prompt: string) => Promise<string>,
+  exitFailure = 'command failed with code 1: Synthetic authentication failure',
+): void {
   test.each([0, 1])('collects output before input and preserves process failure with exit %i', async exitCode => {
     const child = new DelayedExitProcess();
     child.pushStderr('Synthetic authentication failure');
@@ -15,7 +18,7 @@ export function singleQueryIoConformance(query: (prompt: string) => Promise<stri
     const spawn = spyOn(Bun, 'spawn').mockReturnValue(child);
     try {
       await expect(query('x'.repeat(512 * 1024))).rejects.toThrow(
-        exitCode === 0 ? 'synthetic EPIPE' : 'command failed with code 1: Synthetic authentication failure',
+        exitCode === 0 ? 'synthetic EPIPE' : exitFailure,
       );
       expect(write).toHaveBeenCalledTimes(1);
     } finally {

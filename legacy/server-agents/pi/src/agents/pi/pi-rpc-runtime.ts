@@ -2,6 +2,7 @@
 // `agent_end` can be followed by retries or queued continuations.
 
 import crypto from 'node:crypto';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
   ErrorMessage,
@@ -542,6 +543,14 @@ export class PiRpcRuntime {
       if (!path.isAbsolute(sessionFile)) {
         throw new Error(`Pi readiness handshake returned a relative session file: ${sessionFile}`);
       }
+      // Pi defers directory creation until the first write, after Garcon binds the session.
+      try {
+        await mkdir(path.dirname(sessionFile), { recursive: true });
+      } catch (error) {
+        throw new Error(`Pi could not prepare its session directory: ${errorMessage(error)}`);
+      }
+      assertPiExecutionOpen(request);
+      this.#assertAcceptingOperations();
       session.id = sessionId;
       session.nativePath = path.normalize(sessionFile);
     }

@@ -65,7 +65,7 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
     assert_eq!(success, "echo: fixture prompt");
     assert_eq!(
         failure.to_string(),
-        "Pi command failed with code 7: synthetic exit diagnostic"
+        "Pi command failed with code 7. Check Pi on this executor."
     );
     let actual = serde_json::to_vec(&[success, failure.to_string()]).unwrap();
     assert_eq!(actual, original.stdout);
@@ -132,12 +132,12 @@ async fn rejects_the_default_model_because_pi_requires_an_explicit_selection() {
 }
 
 #[tokio::test]
-async fn surfaces_single_query_failures_with_the_exit_code_and_stderr_details() {
+async fn surfaces_single_query_failures_without_raw_cli_output() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("fake-pi");
     garcon_cases::fixtures::write_executable(
         &binary,
-        b"#!/bin/sh\nprintf 'no session found\\n' >&2\nexit 3\n",
+        b"#!/bin/sh\nprintf 'synthetic stdout\\n'\nprintf 'synthetic stderr\\n' >&2\nexit 3\n",
         0o700,
     )
     .unwrap();
@@ -147,7 +147,7 @@ async fn surfaces_single_query_failures_with_the_exit_code_and_stderr_details() 
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        "Pi command failed with code 3: no session found"
+        "Pi command failed with code 3. Check Pi on this executor."
     );
 }
 
@@ -163,7 +163,7 @@ async fn collects_output_before_input_and_preserves_process_failure_with_exit() 
         ),
         (
             b"#!/bin/sh\nexec 0<&-\ndd if=/dev/zero bs=65536 count=8 2>/dev/null\nprintf 'Synthetic authentication failure\\n' >&2\nexit 1\n".as_slice(),
-            "Pi command failed with code 1: Synthetic authentication failure",
+            "Pi command failed with code 1. Check Pi on this executor.",
         ),
     ] {
         garcon_cases::fixtures::write_executable(&binary, script, 0o700).unwrap();

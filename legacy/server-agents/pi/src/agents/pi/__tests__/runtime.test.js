@@ -122,12 +122,12 @@ describe('Pi single-query and spawn helpers', () => {
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
-  it('surfaces single-query failures with the exit code and stderr details', async () => {
+  it('surfaces single-query failures without raw CLI output', async () => {
     spawnMock.mockReturnValueOnce(createFailedProc(3, 'no session found'));
     await expect(runSingleQuery('hello', {
       cwd: path.join(tempRoot, 'project'),
       model: 'github-copilot/gpt-5.4',
-    }, testPiConfig)).rejects.toThrow('Pi command failed with code 3: no session found');
+    }, testPiConfig)).rejects.toThrow('Pi command failed with code 3. Check Pi on this executor.');
   });
 
   it('scrubs nested Pi session environment and preserves extension configuration', async () => {

@@ -143,17 +143,17 @@ async function runPiCommand(
     signal,
   });
 
-  const [stdout, stderr, exitCode, inputFailure] = await Promise.all([
+  const [, stdout, exitCode, inputFailure] = await Promise.all([
+    (proc.stderr as ReadableStream).pipeTo(new WritableStream()),
     new Response(proc.stdout as ReadableStream).text(),
-    new Response(proc.stderr as ReadableStream).text(),
     proc.exited,
     captureSingleQueryInputFailure(proc.stdin, input, 'Pi'),
   ]);
   signal?.throwIfAborted();
 
   if (exitCode !== 0) {
-    const details = (stderr || stdout || '').trim();
-    throw new Error(`Pi command failed with code ${exitCode}${details ? `: ${details}` : ''}`);
+    // Model-config diagnostics can include credential fragments.
+    throw new Error(`Pi command failed with code ${exitCode}. Check Pi on this executor.`);
   }
   if (inputFailure) throw inputFailure.error;
   return stdout;

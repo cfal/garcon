@@ -98,3 +98,31 @@ it('distinguishes a signed-out installation from broken model configuration', as
   const failure = await rejectionOf(discover(home.path));
   expect(failure).toMatchObject({ message: expect.stringContaining('discovery errors') });
 }, 30_000);
+
+it('does not return credential fragments from Pi text-mode startup diagnostics', async () => {
+  await using home = await createPiHome();
+  const agentDir = join(home.path, '.pi', 'agent');
+  await mkdir(agentDir, { recursive: true });
+  const fragment = 's3cr3t';
+  await writeFile(join(agentDir, 'models.json'), `{"providers":{"synthetic":{"apiKey":${fragment}}}}`);
+  const env = { HOME: home.path, PATH: process.env.PATH, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1' };
+  const model = 'garcon-discovery/nonexistent';
+  const raw = Bun.spawnSync([
+    PI_BINARY, '--mode', 'text', '--no-session', '--no-tools', '--model', model, 'synthetic prompt',
+  ], { cwd: home.path, env });
+  expect(raw.exitCode).toBe(1);
+  expect(raw.stderr.toString()).toContain('models.json error');
+  expect(raw.stderr.toString()).toContain(fragment);
+
+  const cliModule = new URL('../../../legacy/server-agents/pi/src/agents/pi/pi-cli.ts', import.meta.url).href;
+  const safe = Bun.spawnSync([process.execPath, '--no-install', '-e', `
+    const { runSingleQuery } = await import(${JSON.stringify(cliModule)});
+    const { createPiConfig } = await import(${JSON.stringify(new URL('../../../legacy/server-agents/pi/src/config.ts', import.meta.url).href)});
+    const config = createPiConfig({ get: name => name === 'GARCON_PI_BINARY' ? ${JSON.stringify(PI_BINARY)} : undefined });
+    await runSingleQuery('synthetic prompt', { model: ${JSON.stringify(model)} }, config)
+      .catch(error => console.log(error.message));
+  `], { cwd: home.path, env });
+  expect(safe.exitCode).toBe(0);
+  expect(safe.stdout.toString().trim()).toBe('Pi command failed with code 1. Check Pi on this executor.');
+  expect(safe.stderr.toString()).not.toContain(fragment);
+}, 30_000);

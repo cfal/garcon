@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { waitForVisibleResponse } from '../../support/live-agent.js';
+import { reloadUntilNativeContains, waitForVisibleResponse } from '../../support/live-agent.js';
 import { piNativeSession, scriptedPiStartRequest, startScriptedPiTestEnvironment } from '../../support/scripted-pi.js';
 
 test('keeps a successful Bash result when Pi cannot save the full output', async () => {
@@ -37,11 +37,18 @@ export default function (pi) {
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
       const { messages } = await fixture.client.getMessages(chatId);
       expect(messagesOfType(messages, 'bash-tool-use')).toEqual([expect.objectContaining({ toolId })]);
-      expect(messagesOfType(messages, 'tool-result')).toEqual([
+      const results = messagesOfType(messages, 'tool-result');
+      expect(results).toEqual([
         expect.objectContaining({ toolId, isError: false }),
       ]);
+      expect(JSON.stringify(results[0]?.content)).toContain('synthetic-tail');
+      expect(JSON.stringify(results[0]?.content)).toContain(warning);
       const native = await piNativeSession(fixture, chatId);
       expect(await Bun.file(native.path).text()).toContain('"fullOutputError":');
+      await reloadUntilNativeContains(fixture, chatId, reply);
+      const reloaded = (await fixture.client.getMessages(chatId)).messages;
+      expect(messagesOfType(reloaded, 'bash-tool-use')).toEqual(messagesOfType(messages, 'bash-tool-use'));
+      expect(messagesOfType(reloaded, 'tool-result')).toEqual(results);
       environment.model.assertSettled();
     }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
   } finally {

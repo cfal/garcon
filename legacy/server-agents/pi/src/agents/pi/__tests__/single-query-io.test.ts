@@ -5,4 +5,4 @@ singleQueryIoConformance(prompt => runSingleQuery(prompt, { model: 'synthetic-mo
   binary: () => 'synthetic-pi', sessionDirectoryOverride: () => null,
   agentDirectoryOverride: () => null,
   homeDirectory: () => '/workspace', isTestEnvironment: () => true,
-}));
+}), 'Pi command failed with code 1. Check Pi on this executor.');

@@ -174,7 +174,7 @@ async fn run_pi_command(
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .kill_on_drop(true);
         if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
             command.current_dir(cwd);
@@ -192,15 +192,10 @@ async fn run_pi_command(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
     if code != 0 {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.strip_prefix('\u{feff}').unwrap_or(&stderr);
-        let details = trim(if stderr.is_empty() { stdout } else { stderr });
-        return Err(if details.is_empty() {
-            format!("Pi command failed with code {code}")
-        } else {
-            format!("Pi command failed with code {code}: {details}")
-        }
-        .into());
+        // Model-config diagnostics can include credential fragments.
+        return Err(
+            format!("Pi command failed with code {code}. Check Pi on this executor.").into(),
+        );
     }
     if let Some(error) = input_failure {
         return Err(error);

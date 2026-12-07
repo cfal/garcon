@@ -743,6 +743,11 @@ impl PiRpcRuntime {
                 )
                 .into());
             }
+            // Pi defers directory creation until the first write, after Garcon binds the session.
+            tokio::fs::create_dir_all(native::dirname(session_file))
+                .await
+                .map_err(|error| format!("Pi could not prepare its session directory: {error}"))?;
+            open()?;
             let mut session = session.borrow_mut();
             session.id = session_id.to_owned();
             session.native_path = Some(native::normalize(session_file));
